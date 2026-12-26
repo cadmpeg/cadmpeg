@@ -1,31 +1,34 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Parallel, coaxial, and meridian intersection candidate families.
+//! The components of carrier intersections that run along or about an axis.
 
-use crate::vecmath::{add, normalize, scale, sub};
-use cadmpeg_ir::geometry::analytic::LineCurve;
-use cadmpeg_ir::geometry::section::CylinderSection;
-use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
-use cadmpeg_ir::math::{planar::line_circle_intersections, Point2, Point3, Vector3};
+use crate::vecmath::{add, cross, normalize, scale, sub};
+use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve, LineCurve};
+use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
+use cadmpeg_ir::geometry::{derive_reference_direction, CurveGeometry, SolvedCurveGeometry};
+use cadmpeg_ir::math::planar::{
+    circle_intersections, circle_touch, line_circle_intersections, line_circle_touch, line_crossing,
+};
+use cadmpeg_ir::math::{power_of_two_bound, scale_power_of_two, Point2, Point3, Vector3};
+use cadmpeg_ir::units::FinitePoint2;
 
-use crate::decode::analytic::equations::{circular_cone, CarrierEquation};
+use crate::decode::analytic::equations::{
+    circular_cone, CarrierEquation, ConeEquation, CylinderEquation, PlaneEquation, TorusEquation,
+};
 use crate::vecmath::dot;
 
 const EPS_APEX_PLANE_ROUNDOFF: f64 = 8.0 * f64::EPSILON;
 const EPS_AXIS_ALIGNMENT: f64 = 1.0e-10;
-const EPS_CENTER_ALIGNMENT: f64 = 1.0e-9;
-const EPS_TANGENT_ROOT: f64 = 1.0e-9;
-const EPS_NONZERO_SLOPE: f64 = 1.0e-12;
-const EPS_POSITIVE_RADIUS: f64 = 1.0e-12;
 const EPS_AXIS_ORTHO: f64 = 1.0e-10;
+const EPS_CONTACT: f64 = 1.0e-9;
+const EPS_DETERMINANT: f64 = 1.0e-12;
 const EPS_GEOMETRY_AGREEMENT: f64 = 1.0e-9;
-const EPS_DISTANCE_NONZERO: f64 = 1.0e-12;
-const EPS_PLANE_CYLINDER_SECANT: f64 = 1.0e-9;
-const EPS_HEIGHT_RESIDUAL: f64 = 1.0e-12;
+const EPS_METRIC_AGREEMENT: f64 = 1.0e-10;
+const EPS_PARALLEL_SINE: f64 = 1.0e-12;
 const EPS_RADIUS_NONZERO: f64 = 1.0e-12;
 const EPS_SLOPE_NONZERO: f64 = 1.0e-12;
-const EPS_METRIC_AGREEMENT: f64 = 1.0e-10;
-const EPS_DETERMINANT: f64 = 1.0e-12;
-const EPS_PARAMETER_DEDUP: f64 = 1.0e-9;
+
+/// One component of an intersection, with the name of its construction.
+pub(in super::super) type Component = (CurveGeometry, &'static str);
 
 #[derive(Clone, Debug, Default)]
 pub(in super::super) enum FixedCandidates<T> {
@@ -103,21 +106,11 @@ impl<T> IntoIterator for FixedCandidates<T> {
     }
 }
 
-fn axial_split(origin: [f64; 3], point: [f64; 3], axis: [f64; 3]) -> (f64, [f64; 3]) {
-    let relative = sub(point, origin);
-    let axial = dot(relative, axis);
-    (axial, sub(relative, scale(axis, axial)))
-}
-
-fn axial_point(origin: [f64; 3], axis: [f64; 3], offset: f64) -> [f64; 3] {
-    add(origin, scale(axis, offset))
-}
-
 pub(super) fn line_candidate(
     origin: [f64; 3],
     direction: [f64; 3],
     tag: &'static str,
-) -> Option<(CurveGeometry, &'static str)> {
+) -> Option<Component> {
     LineCurve::try_new(Point3::from(origin), Vector3::from(direction))
         .ok()
         .map(|line| (CurveGeometry::Solved(SolvedCurveGeometry::Line(line)), tag))
@@ -129,10 +122,10 @@ pub(super) fn circle_candidate(
     reference: [f64; 3],
     radius: f64,
     tag: &'static str,
-) -> Option<(CurveGeometry, &'static str)> {
+) -> Option<Component> {
     Some((
         CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-            cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+            CircleCurve::try_new(
                 Point3::from(center),
                 Vector3::from(axis),
                 Vector3::from(reference),
@@ -144,330 +137,301 @@ pub(super) fn circle_candidate(
     ))
 }
 
-pub(in super::super) fn parallel_plane_cylinder_generator_candidates(
-    first: CarrierEquation,
-    second: CarrierEquation,
-) -> FixedCandidates<(CurveGeometry, &'static str)> {
-    let ((CarrierEquation::Plane(plane), CarrierEquation::Cylinder(cylinder))
-    | (CarrierEquation::Cylinder(cylinder), CarrierEquation::Plane(plane))) = (first, second)
-    else {
-        return FixedCandidates::default();
-    };
-    let Some((CylinderSection::Rulings { middle, across }, axis)) = cylinder.section(plane) else {
-        return FixedCandidates::default();
-    };
-    if across.norm() <= EPS_PLANE_CYLINDER_SECANT * cylinder.radius {
-        return FixedCandidates::default();
-    }
-    [-1.0, 1.0]
-        .into_iter()
-        .filter_map(|side| {
-            line_candidate(
-                middle.translated(across, side).into(),
-                (*axis.as_raw()).into(),
-                "plane_cylinder_secant_generator",
-            )
-        })
-        .collect()
+/// The figure of a carrier in one plane: across a direction it runs along, or
+/// through an axis it turns about, where `v` runs along that axis.
+#[derive(Clone, Copy)]
+enum Figure {
+    Line([Point2; 2]),
+    Circle(Point2, f64),
 }
 
-pub(in super::super) fn parallel_cylinder_generator_candidates(
-    first: CarrierEquation,
-    second: CarrierEquation,
-) -> FixedCandidates<(CurveGeometry, &'static str)> {
-    let (CarrierEquation::Cylinder(first), CarrierEquation::Cylinder(second)) = (first, second)
-    else {
-        return FixedCandidates::default();
-    };
-    let (Some(first_axis), Some(second_axis)) = (normalize(first.axis), normalize(second.axis))
-    else {
-        return FixedCandidates::default();
-    };
-    if (dot(first_axis, second_axis).abs() - 1.0).abs() > EPS_AXIS_ORTHO
-        || first.radius <= 0.0
-        || second.radius <= 0.0
-    {
-        return FixedCandidates::default();
-    }
-    let (_, transverse) = axial_split(first.origin, second.origin, first_axis);
-    let distance = transverse[0].hypot(transverse[1]).hypot(transverse[2]);
-    let scale = first.radius.max(second.radius).max(distance);
-    let first_radius = first.radius / scale;
-    let second_radius = second.radius / scale;
-    let separation = distance / scale;
-    if separation <= EPS_DISTANCE_NONZERO
-        || separation >= first_radius + second_radius - EPS_GEOMETRY_AGREEMENT
-        || separation <= (first_radius - second_radius).abs() + EPS_GEOMETRY_AGREEMENT
-    {
-        return FixedCandidates::default();
-    }
-    let center_direction = transverse.map(|value| value / distance);
-    let along = 0.5
-        * (separation
-            + (first_radius - second_radius) * (first_radius + second_radius) / separation);
-    let height_squared = (first_radius - along) * (first_radius + along);
-    if height_squared <= EPS_HEIGHT_RESIDUAL {
-        return FixedCandidates::default();
-    }
-    let Some(perpendicular) = normalize(<[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(first_axis)
-            .cross(cadmpeg_ir::math::Vector3::from(center_direction)),
-    )) else {
-        return FixedCandidates::default();
-    };
-    let along = along * scale;
-    let base: [f64; 3] =
-        std::array::from_fn(|index| first.origin[index] + along * center_direction[index]);
-    let height = height_squared.sqrt() * scale;
-    [-height, height]
-        .into_iter()
-        .filter_map(|offset| {
-            let origin: [f64; 3] =
-                std::array::from_fn(|index| base[index] + offset * perpendicular[index]);
-            line_candidate(origin, first_axis, "parallel_cylinder_secant_generator")
-        })
-        .collect()
-}
-
-pub(in super::super) fn coaxial_cylinder_sphere_circle_candidates(
-    first: CarrierEquation,
-    second: CarrierEquation,
-) -> FixedCandidates<(CurveGeometry, &'static str)> {
-    let ((CarrierEquation::Cylinder(cylinder), CarrierEquation::Sphere(sphere))
-    | (CarrierEquation::Sphere(sphere), CarrierEquation::Cylinder(cylinder))) = (first, second)
-    else {
-        return FixedCandidates::default();
-    };
-    let Some(axis) = normalize(cylinder.axis) else {
-        return FixedCandidates::default();
-    };
-    let (_, transverse) = axial_split(cylinder.origin, sphere.center, axis);
-    let scale = sphere.radius.max(cylinder.radius);
-    if sphere.radius <= 0.0
-        || cylinder.radius <= 0.0
-        || transverse[0].hypot(transverse[1]).hypot(transverse[2]) > EPS_CENTER_ALIGNMENT * scale
-    {
-        return FixedCandidates::default();
-    }
-    let sphere_radius = sphere.radius / scale;
-    let cylinder_radius = cylinder.radius / scale;
-    let offset_squared = (sphere_radius - cylinder_radius) * (sphere_radius + cylinder_radius);
-    let offset_tolerance = EPS_TANGENT_ROOT;
-    if offset_squared < -offset_tolerance {
-        return FixedCandidates::default();
-    }
-    let Some(reference) = normalize(cylinder.ref_direction) else {
-        return FixedCandidates::default();
-    };
-    let (offsets, tag) = if offset_squared.abs() <= offset_tolerance {
-        ([Some(0.0), None], "coaxial_cylinder_sphere_tangent_circle")
-    } else {
-        let offset = offset_squared.sqrt() * scale;
-        (
-            [Some(-offset), Some(offset)],
-            "coaxial_cylinder_sphere_secant_circle",
-        )
-    };
-    offsets
-        .into_iter()
-        .flatten()
-        .filter_map(|offset| {
-            let center = axial_point(sphere.center, axis, offset);
-            circle_candidate(center, axis, reference, cylinder.radius, tag)
-        })
-        .collect()
-}
-
-pub(in super::super) fn coaxial_cone_cylinder_circle_candidates(
-    first: CarrierEquation,
-    second: CarrierEquation,
-) -> FixedCandidates<(CurveGeometry, &'static str)> {
-    let ((CarrierEquation::Cone(cone), CarrierEquation::Cylinder(cylinder))
-    | (CarrierEquation::Cylinder(cylinder), CarrierEquation::Cone(cone))) = (first, second)
-    else {
-        return FixedCandidates::default();
-    };
-    if !circular_cone(cone) {
-        return FixedCandidates::default();
-    }
-    let (Some(cone_axis), Some(cylinder_axis), Some(reference)) = (
-        normalize(cone.axis()),
-        normalize(cylinder.axis),
-        normalize(cone.ref_direction()),
-    ) else {
-        return FixedCandidates::default();
-    };
-    if (dot(cone_axis, cylinder_axis).abs() - 1.0).abs() > EPS_AXIS_ORTHO {
-        return FixedCandidates::default();
-    }
-    let (_, transverse) = axial_split(cone.origin(), cylinder.origin, cone_axis);
-    let scale = cone.radius().max(cylinder.radius);
-    let slope = cone.half_angle().tan();
-    if Vector3::from(transverse).norm() > EPS_GEOMETRY_AGREEMENT * scale
-        || cylinder.radius <= EPS_RADIUS_NONZERO * scale
-        || cone.radius() < 0.0
-        || slope.abs() <= EPS_SLOPE_NONZERO
-    {
-        return FixedCandidates::default();
-    }
-    [cylinder.radius, -cylinder.radius]
-        .into_iter()
-        .filter_map(|signed_radius| {
-            let parameter = (signed_radius - cone.radius()) / slope;
-            let center = axial_point(cone.origin(), cone_axis, parameter);
-            circle_candidate(
-                center,
-                cone_axis,
-                reference,
-                cylinder.radius,
-                "coaxial_cone_cylinder_secant_circle",
-            )
-        })
-        .collect()
-}
-
-pub(in super::super) fn coaxial_cones_section_candidates(
-    first: CarrierEquation,
-    second: CarrierEquation,
-) -> FixedCandidates<(CurveGeometry, &'static str)> {
-    let (CarrierEquation::Cone(first), CarrierEquation::Cone(second)) = (first, second) else {
-        return FixedCandidates::default();
-    };
-    let (Some(first_axis), Some(second_axis), Some(reference), Some(second_reference)) = (
-        normalize(first.axis()),
-        normalize(second.axis()),
-        normalize(first.ref_direction()),
-        normalize(second.ref_direction()),
-    ) else {
-        return FixedCandidates::default();
-    };
-    let axis_alignment = dot(first_axis, second_axis);
-    if (axis_alignment.abs() - 1.0).abs() > EPS_AXIS_ORTHO
-        || dot(first_axis, reference).abs() > EPS_AXIS_ORTHO
-        || dot(second_axis, second_reference).abs() > EPS_AXIS_ORTHO
-    {
-        return FixedCandidates::default();
-    }
-    let first_y = <[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(first_axis)
-            .cross(cadmpeg_ir::math::Vector3::from(reference)),
-    );
-    let second_y = <[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(second_axis)
-            .cross(cadmpeg_ir::math::Vector3::from(second_reference)),
-    );
-    let second_metric = |direction: [f64; 3]| {
-        let x = dot(direction, second_reference);
-        let y = dot(direction, second_y) / second.ratio();
-        x.mul_add(x, y * y)
-    };
-    let metric_xx = second_metric(reference);
-    let metric_yy = second_metric(first_y);
-    let metric_xy = dot(reference, second_reference).mul_add(
-        dot(first_y, second_reference),
-        dot(reference, second_y) * dot(first_y, second_y) / (second.ratio() * second.ratio()),
-    );
-    let metric_scale_squared = metric_xx;
-    let metric_coefficient_scale = metric_xx.abs().max(metric_yy.abs()).max(1.0);
-    if metric_scale_squared <= 0.0
-        || !metric_scale_squared.is_finite()
-        || !metric_yy.is_finite()
-        || !metric_xy.is_finite()
-        || metric_xy.abs() > EPS_METRIC_AGREEMENT * metric_coefficient_scale
-        || (metric_yy - metric_scale_squared / (first.ratio() * first.ratio())).abs()
-            > EPS_METRIC_AGREEMENT * metric_coefficient_scale
-    {
-        return FixedCandidates::default();
-    }
-    let metric_scale = metric_scale_squared.sqrt();
-    let (second_origin_axial, transverse) =
-        axial_split(first.origin(), second.origin(), first_axis);
-    let scale = first
-        .radius()
-        .max(second.radius())
-        .max(second_origin_axial.abs());
-    let first_slope = first.half_angle().tan();
-    let second_slope = axis_alignment * second.half_angle().tan();
-    let second_intercept = second.radius() - second_slope * second_origin_axial;
-    if Vector3::from(transverse).norm() > EPS_GEOMETRY_AGREEMENT * scale
-        || first.radius() < 0.0
-        || second.radius() < 0.0
-        || first_slope.abs() <= EPS_SLOPE_NONZERO
-        || second_slope.abs() <= EPS_SLOPE_NONZERO
-    {
-        return FixedCandidates::default();
+impl Figure {
+    /// The figure with `u` multiplied. A circle takes only a factor of one or
+    /// minus one.
+    fn widened(self, factor: f64) -> Self {
+        let widen = |point: Point2| Point2::new(factor * point.u, point.v);
+        match self {
+            Self::Line(ends) => Self::Line(ends.map(widen)),
+            Self::Circle(center, radius) => Self::Circle(widen(center), radius),
+        }
     }
 
-    let mut parameters = FixedCandidates::<f64>::default();
-    let scaled_first_slope = metric_scale * first_slope;
-    let scaled_first_radius = metric_scale * first.radius();
-    let slope_scale = scaled_first_slope.abs().max(second_slope.abs()).max(1.0);
-    let intercept_scale = first
-        .radius()
-        .max(scaled_first_radius.abs())
-        .max(second_intercept.abs())
-        .max(second.radius());
-    for radial_sense in [-1.0, 1.0] {
-        let denominator = scaled_first_slope - radial_sense * second_slope;
-        let numerator = radial_sense * second_intercept - scaled_first_radius;
-        if denominator.abs() <= EPS_DETERMINANT * slope_scale {
-            if numerator.abs() <= EPS_GEOMETRY_AGREEMENT * intercept_scale {
-                return FixedCandidates::default();
+    /// The points where the figures meet, each with whether they only touch
+    /// there. A chord too shallow to tell from a contact is one contact.
+    fn meets(self, other: Self) -> FixedCandidates<(Point2, bool)> {
+        let contact = |point: FinitePoint2| std::iter::once((point.get(), true)).collect();
+        let crossings = |points: [Option<FinitePoint2>; 2]| {
+            let points = points.into_iter().flatten();
+            points.map(|point| (point.get(), false)).collect()
+        };
+        match (self, other) {
+            (Self::Line([a, b]), Self::Line([c, d])) => {
+                crossings([line_crossing(a, b, c, d, EPS_PARALLEL_SINE), None])
             }
-            continue;
-        }
-        let parameter = numerator / denominator;
-        let radius = (first.radius() + parameter * first_slope).abs();
-        if radius <= EPS_RADIUS_NONZERO * scale {
-            continue;
-        }
-        if !parameters
-            .iter()
-            .any(|known| (parameter - known).abs() <= EPS_PARAMETER_DEDUP * scale)
-        {
-            parameters.push(parameter);
+            (Self::Line([start, end]), Self::Circle(center, radius))
+            | (Self::Circle(center, radius), Self::Line([start, end])) => {
+                if let Some((_, point)) = line_circle_touch(start, end, center, radius, EPS_CONTACT)
+                {
+                    return contact(point);
+                }
+                crossings(
+                    line_circle_intersections(start, end, center, radius)
+                        .map_or([None; 2], |hits| hits.map(|(_, point)| Some(point))),
+                )
+            }
+            (Self::Circle(first, first_radius), Self::Circle(second, second_radius)) => {
+                if (second.u - first.u).hypot(second.v - first.v) <= EPS_CONTACT {
+                    return FixedCandidates::default();
+                }
+                circle_touch(first, first_radius, second, second_radius, EPS_CONTACT).map_or_else(
+                    || {
+                        crossings(
+                            circle_intersections(first, first_radius, second, second_radius)
+                                .unwrap_or_default(),
+                        )
+                    },
+                    contact,
+                )
+            }
         }
     }
-    parameters
-        .into_iter()
-        .filter_map(|parameter| {
-            let radius = (first.radius() + parameter * first_slope).abs();
-            let center = axial_point(first.origin(), first_axis, parameter);
-            let (geometry, tag) = if circular_cone(first) {
-                circle_candidate(
-                    center,
-                    first_axis,
-                    reference,
-                    radius,
-                    "coaxial_cones_circle",
-                )?
-            } else {
-                let (ellipse, _) = cadmpeg_ir::geometry::analytic::EllipseCurve::try_from_semiaxes(
-                    Point3::from(center),
-                    Vector3::from(first_axis),
-                    Vector3::from(reference),
-                    [radius, radius * first.ratio()],
-                )
-                .ok()?;
-                (
-                    CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse)),
-                    "coaxial_cones_ellipse",
-                )
-            };
-            Some((geometry, tag))
-        })
-        .collect()
 }
 
-pub(in super::super) fn apex_plane_cone_generator_candidates(
+/// The power of two next above a length. Division by it is exact.
+fn length_unit(length: f64) -> Option<f64> {
+    Some(scale_power_of_two(1.0, power_of_two_bound(length)?)?.get())
+}
+
+/// The sense in which one direction runs along another, or `None` where they
+/// are not parallel.
+fn axis_sense(first: [f64; 3], second: [f64; 3]) -> Option<f64> {
+    let alignment = dot(first, second);
+    ((alignment.abs() - 1.0).abs() <= EPS_AXIS_ALIGNMENT).then(|| 1.0_f64.copysign(alignment))
+}
+
+/// The figure of `form` through `axis`, in units of `unit` from `base`, a point
+/// of the axis. `None` where the form does not turn about that axis.
+fn meridian(form: RevolvedForm, base: [f64; 3], axis: [f64; 3], unit: f64) -> Option<Figure> {
+    let offset = sub(form.origin.into(), base).map(|value| value / unit);
+    let rise = dot(offset, axis);
+    if Vector3::from(sub(offset, scale(axis, rise))).norm() > EPS_CONTACT {
+        return None;
+    }
+    let sense = axis_sense(form.z.into(), axis);
+    Some(match form.profile {
+        RevolvedProfile::Ruled { radius, slope, .. } => {
+            let slope = sense? * slope;
+            let radius = radius / unit - slope * rise;
+            Figure::Line([Point2::new(radius, 0.0), Point2::new(radius + slope, 1.0)])
+        }
+        RevolvedProfile::Circular { offset, radius } => {
+            if offset != 0.0 {
+                sense?;
+            }
+            Figure::Circle(Point2::new(offset / unit, rise), radius / unit)
+        }
+    })
+}
+
+/// The width of the sections of `second` along the reference of `first`, in
+/// units of its own radius, where the sections of both cones have one shape.
+fn similar_section_width(
+    first: RevolvedForm,
+    second: RevolvedForm,
+    ratios: [f64; 2],
+) -> Option<f64> {
+    let [[xx, xy], [yx, yy]] = [first.x, first.y]
+        .map(|direction| [direction.dot(second.x), direction.dot(second.y) / ratios[1]]);
+    let [along, across] = [xx.mul_add(xx, xy * xy), yx.mul_add(yx, yy * yy)];
+    let tolerance = EPS_METRIC_AGREEMENT * along.max(across).max(1.0);
+    (tolerance.is_finite()
+        && xx.mul_add(yx, xy * yy).abs() <= tolerance
+        && (across - along / (ratios[0] * ratios[0])).abs() <= tolerance)
+        .then(|| along.sqrt().recip())
+}
+
+/// The circles, or ellipses of two elliptical cones, in which two carriers
+/// that turn about one axis meet. A point on the axis is no component.
+pub(super) fn coaxial_sections(
     first: CarrierEquation,
     second: CarrierEquation,
-) -> FixedCandidates<(CurveGeometry, &'static str)> {
-    let ((CarrierEquation::Plane(plane), CarrierEquation::Cone(cone))
-    | (CarrierEquation::Cone(cone), CarrierEquation::Plane(plane))) = (first, second)
-    else {
-        return FixedCandidates::default();
+) -> FixedCandidates<Component> {
+    let rank = |carrier: &CarrierEquation| match carrier {
+        CarrierEquation::Plane(_) | CarrierEquation::Sphere(_) => 0,
+        CarrierEquation::Torus(_) => 1,
+        CarrierEquation::Cylinder(_) => 2,
+        CarrierEquation::Cone(_) => 3,
     };
+    let (framing, other) = if rank(&second) > rank(&first) {
+        (second, first)
+    } else {
+        (first, second)
+    };
+    framed_coaxial_sections(framing, other).unwrap_or_default()
+}
+
+/// [`coaxial_sections`] in the frame of `framing`.
+fn framed_coaxial_sections(
+    framing: CarrierEquation,
+    other: CarrierEquation,
+) -> Option<FixedCandidates<Component>> {
+    let form = framing.revolved_form()?;
+    let origin = form.origin.into();
+    let place = match other {
+        CarrierEquation::Plane(plane) => plane.origin,
+        _ => other.revolved_form()?.origin.into(),
+    };
+    let (axis, reference) = if let CarrierEquation::Sphere(_) = framing {
+        let between = sub(place, origin);
+        let distance = Vector3::from(between).norm();
+        if distance == 0.0 {
+            return None;
+        }
+        let axis = between.map(|value| value / distance);
+        (axis, derive_reference_direction(Vector3::from(axis)).into())
+    } else {
+        (form.z.into(), form.x.into())
+    };
+    let axial = dot(sub(place, origin), axis);
+    let base = add(origin, scale(axis, axial));
+    let extent = |carrier| match carrier {
+        CarrierEquation::Plane(_) => 0.0,
+        CarrierEquation::Cylinder(cylinder) => cylinder.radius,
+        CarrierEquation::Cone(cone) => cone.radius().abs().max(axial.abs()),
+        CarrierEquation::Sphere(sphere) => sphere.radius,
+        CarrierEquation::Torus(torus) => torus.major_radius.max(torus.minor_radius),
+    };
+    let unit = length_unit(extent(framing).max(extent(other)))?;
+    let (figure, ratio) = match (framing, other) {
+        (_, CarrierEquation::Plane(plane)) => {
+            axis_sense(normalize(plane.normal)?, axis)?;
+            (
+                Figure::Line([Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)]),
+                1.0,
+            )
+        }
+        (CarrierEquation::Cone(first), CarrierEquation::Cone(second)) => {
+            let second_form = other.revolved_form()?;
+            let ratios = [first.ratio(), second.ratio()];
+            let width = similar_section_width(form, second_form, ratios)?;
+            let ratio = if circular_cone(first) {
+                1.0
+            } else {
+                first.ratio()
+            };
+            (
+                meridian(second_form, base, axis, unit)?.widened(width),
+                ratio,
+            )
+        }
+        (CarrierEquation::Cone(cone), _) if !circular_cone(cone) => return None,
+        _ => (meridian(other.revolved_form()?, base, axis, unit)?, 1.0),
+    };
+    let own = meridian(form, base, axis, unit)?;
+    let mut met = FixedCandidates::<(Point2, bool)>::default();
+    for side in [1.0, -1.0] {
+        for (point, touches) in figure.meets(own.widened(side)) {
+            let point = Point2::new(point.u.abs(), point.v);
+            let known = met
+                .iter()
+                .any(|(known, _)| (point.u - known.u).hypot(point.v - known.v) <= EPS_CONTACT);
+            if point.u > EPS_CONTACT && !known {
+                met.push((point, touches));
+            }
+        }
+    }
+    let sections = met.into_iter().filter_map(|(point, touches)| {
+        let center = add(base, scale(axis, point.v * unit));
+        let radius = point.u * unit;
+        if ratio == 1.0 {
+            let tag = coaxial_tag(framing, other, touches)?;
+            return circle_candidate(center, axis, reference, radius, tag);
+        }
+        let (ellipse, _) = EllipseCurve::try_from_semiaxes(
+            Point3::from(center),
+            Vector3::from(axis),
+            Vector3::from(reference),
+            [radius, radius * ratio],
+        )
+        .ok()?;
+        Some((
+            CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse)),
+            "coaxial_cones_ellipse",
+        ))
+    });
+    Some(sections.collect())
+}
+
+fn coaxial_tag(
+    framing: CarrierEquation,
+    other: CarrierEquation,
+    touches: bool,
+) -> Option<&'static str> {
+    use CarrierEquation::{Cone, Cylinder, Plane, Sphere, Torus};
+    let [touching, crossing] = match (framing, other) {
+        (Cone(_), Cone(_)) => ["coaxial_cones_circle"; 2],
+        (Cone(_), Cylinder(_)) => ["coaxial_cone_cylinder_secant_circle"; 2],
+        (Cone(_), Torus(_)) => ["coaxial_cone_torus_circle"; 2],
+        (Cone(_), Sphere(_)) => [
+            "coaxial_cone_sphere_tangent_circle",
+            "coaxial_cone_sphere_secant_circle",
+        ],
+        (Cylinder(_), Torus(_)) => [
+            "coaxial_cylinder_torus_tangent_circle",
+            "coaxial_cylinder_torus_secant_circle",
+        ],
+        (Cylinder(_), Sphere(_)) => [
+            "coaxial_cylinder_sphere_tangent_circle",
+            "coaxial_cylinder_sphere_secant_circle",
+        ],
+        (Torus(_), Torus(_)) => ["coaxial_tori_tangent_circle", "coaxial_tori_secant_circle"],
+        (Torus(_), Sphere(_)) => [
+            "coaxial_sphere_torus_tangent_circle",
+            "coaxial_sphere_torus_secant_circle",
+        ],
+        (Torus(_), Plane(_)) => ["plane_torus_tangent_circle", "plane_torus_secant_circle"],
+        (Sphere(_), Sphere(_)) => ["sphere_intersection_circle"; 2],
+        _ => return None,
+    };
+    Some(if touches { touching } else { crossing })
+}
+
+/// The lines along which two parallel cylinders meet.
+pub(super) fn parallel_cylinder_generators(
+    first: CylinderEquation,
+    second: CylinderEquation,
+) -> Option<FixedCandidates<Component>> {
+    let axis = normalize(first.axis)?;
+    axis_sense(axis, normalize(second.axis)?)?;
+    let offset = sub(second.origin, first.origin);
+    let transverse = sub(offset, scale(axis, dot(offset, axis)));
+    let distance = Vector3::from(transverse).norm();
+    let unit = length_unit(first.radius.max(second.radius).max(distance))?;
+    let along = transverse.map(|value| value / distance);
+    let across = cross(axis, along);
+    let section = |center, radius| Figure::Circle(Point2::new(center / unit, 0.0), radius / unit);
+    let lines = section(0.0, first.radius)
+        .meets(section(distance, second.radius))
+        .into_iter()
+        .filter_map(|(point, touches)| {
+            let origin = add(
+                add(first.origin, scale(along, point.u * unit)),
+                scale(across, point.v * unit),
+            );
+            let tag = if touches {
+                "parallel_cylinder_tangent_line"
+            } else {
+                "parallel_cylinder_secant_generator"
+            };
+            line_candidate(origin, axis, tag)
+        });
+    Some(lines.collect())
+}
+
+pub(super) fn apex_plane_cone_generators(
+    plane: PlaneEquation,
+    cone: ConeEquation,
+) -> FixedCandidates<Component> {
     let Some(normal) = normalize(plane.normal) else {
         return FixedCandidates::default();
     };
@@ -497,14 +461,10 @@ pub(in super::super) fn apex_plane_cone_generator_candidates(
     {
         return FixedCandidates::default();
     }
-    let reference = cadmpeg_ir::geometry::derive_reference_direction(Vector3::from(normal));
+    let reference = derive_reference_direction(Vector3::from(normal));
     let plane_u = [reference.x, reference.y, reference.z];
-    let plane_v = <[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(normal).cross(cadmpeg_ir::math::Vector3::from(plane_u)),
-    );
-    let y_axis = <[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(axis).cross(cadmpeg_ir::math::Vector3::from(x_axis)),
-    );
+    let plane_v = cross(normal, plane_u);
+    let y_axis = cross(axis, x_axis);
     let cone_coordinates = |direction: [f64; 3]| {
         [
             dot(direction, x_axis),
@@ -530,7 +490,10 @@ pub(in super::super) fn apex_plane_cone_generator_candidates(
         .max(1.0);
     let determinant = quadratic_uu.mul_add(quadratic_vv, -quadratic_uv * quadratic_uv);
     let determinant_tolerance = EPS_DETERMINANT * coefficient_scale * coefficient_scale;
-    if determinant > determinant_tolerance {
+    let touches = determinant.abs() <= determinant_tolerance
+        || circular_cone(cone)
+            && (dot(normal, axis).abs() - cone.half_angle().sin()).abs() <= EPS_AXIS_ORTHO;
+    if determinant > determinant_tolerance && !touches {
         return FixedCandidates::default();
     }
     let angle = 0.5 * (2.0 * quadratic_uv).atan2(quadratic_uu - quadratic_vv);
@@ -544,7 +507,7 @@ pub(in super::super) fn apex_plane_cone_generator_candidates(
         + quadratic_vv * sine * sine;
     let second_value = quadratic_uu * sine * sine - 2.0 * quadratic_uv * cosine * sine
         + quadratic_vv * cosine * cosine;
-    let directions: FixedCandidates<[f64; 3]> = if determinant.abs() <= determinant_tolerance {
+    let directions: FixedCandidates<[f64; 3]> = if touches {
         if first_value.abs() <= second_value.abs() {
             std::iter::once(first_direction).collect()
         } else {
@@ -576,297 +539,14 @@ pub(in super::super) fn apex_plane_cone_generator_candidates(
     };
     directions
         .into_iter()
-        .filter_map(|direction| {
-            Some((
-                CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                    cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                        Point3::from(apex),
-                        Vector3::from(direction),
-                    )
-                    .ok()?,
-                )),
-                tag,
-            ))
-        })
+        .filter_map(|direction| line_candidate(apex, direction, tag))
         .collect()
 }
 
-pub(in super::super) fn coaxial_cone_sphere_circle_candidates(
-    first: CarrierEquation,
-    second: CarrierEquation,
-) -> FixedCandidates<(CurveGeometry, &'static str)> {
-    let ((CarrierEquation::Cone(cone), CarrierEquation::Sphere(sphere))
-    | (CarrierEquation::Sphere(sphere), CarrierEquation::Cone(cone))) = (first, second)
-    else {
-        return FixedCandidates::default();
-    };
-    if !circular_cone(cone) {
-        return FixedCandidates::default();
-    }
-    let Some(axis) = normalize(cone.axis()) else {
-        return FixedCandidates::default();
-    };
-    let (sphere_axial, transverse) = axial_split(cone.origin(), sphere.center, axis);
-    let scale = cone.radius().max(sphere.radius).max(sphere_axial.abs());
-    if transverse[0].hypot(transverse[1]).hypot(transverse[2]) > EPS_CENTER_ALIGNMENT * scale {
-        return FixedCandidates::default();
-    }
-    let slope = cone.half_angle().tan();
-    if slope.abs() <= EPS_NONZERO_SLOPE || cone.radius() < 0.0 {
-        return FixedCandidates::default();
-    }
-    let radial_origin = cone.radius() / scale;
-    let Some(parameters) = line_circle_intersections(
-        Point2::new(radial_origin, 0.0),
-        Point2::new(radial_origin + slope, 1.0),
-        Point2::new(0.0, sphere_axial / scale),
-        sphere.radius / scale,
-    )
-    .map(|hits| hits.map(|(parameter, _)| parameter.get())) else {
-        return FixedCandidates::default();
-    };
-    let Some(reference) = normalize(cone.ref_direction()) else {
-        return FixedCandidates::default();
-    };
-    let tag = if parameters[0] == parameters[1] {
-        "coaxial_cone_sphere_tangent_circle"
-    } else {
-        "coaxial_cone_sphere_secant_circle"
-    };
-    parameters
-        .into_iter()
-        .enumerate()
-        .filter(|(index, parameter)| *index == 0 || *parameter != parameters[0])
-        .filter_map(|(_, parameter)| {
-            let parameter = parameter * scale;
-            let radius = (cone.radius() + parameter * slope).abs();
-            if radius <= EPS_POSITIVE_RADIUS * scale {
-                return None;
-            }
-            let center = axial_point(cone.origin(), axis, parameter);
-            circle_candidate(center, axis, reference, radius, tag)
-        })
-        .collect()
-}
-
-pub(in super::super) fn coaxial_cone_torus_circle_candidates(
-    first: CarrierEquation,
-    second: CarrierEquation,
-) -> FixedCandidates<(CurveGeometry, &'static str)> {
-    let ((CarrierEquation::Cone(cone), CarrierEquation::Torus(torus))
-    | (CarrierEquation::Torus(torus), CarrierEquation::Cone(cone))) = (first, second)
-    else {
-        return FixedCandidates::default();
-    };
-    if !circular_cone(cone) {
-        return FixedCandidates::default();
-    }
-    let (Some(cone_axis), Some(torus_axis), Some(reference)) = (
-        normalize(cone.axis()),
-        normalize(torus.axis),
-        normalize(cone.ref_direction()),
-    ) else {
-        return FixedCandidates::default();
-    };
-    if (dot(cone_axis, torus_axis).abs() - 1.0).abs() > EPS_AXIS_ORTHO {
-        return FixedCandidates::default();
-    }
-    let (torus_axial, transverse) = axial_split(cone.origin(), torus.center, cone_axis);
-    let scale = cone
-        .radius()
-        .max(torus.major_radius)
-        .max(torus.minor_radius)
-        .max(torus_axial.abs());
-    let slope = cone.half_angle().tan();
-    if transverse[0].hypot(transverse[1]).hypot(transverse[2]) > EPS_GEOMETRY_AGREEMENT * scale
-        || cone.radius() < 0.0
-        || torus.major_radius <= EPS_RADIUS_NONZERO * scale
-        || torus.minor_radius <= EPS_RADIUS_NONZERO * scale
-        || slope.abs() <= EPS_SLOPE_NONZERO
-    {
-        return FixedCandidates::default();
-    }
-
-    let mut parameters = FixedCandidates::<f64>::default();
-    for radial_sense in [-1.0, 1.0] {
-        let radial_origin = radial_sense * cone.radius() / scale;
-        let Some(roots) = line_circle_intersections(
-            Point2::new(radial_origin, 0.0),
-            Point2::new(radial_origin + radial_sense * slope, 1.0),
-            Point2::new(torus.major_radius / scale, torus_axial / scale),
-            torus.minor_radius / scale,
-        )
-        .map(|hits| hits.map(|(parameter, _)| parameter.get())) else {
-            continue;
-        };
-        for root in roots {
-            let parameter = root * scale;
-            let radius = radial_sense * (cone.radius() + parameter * slope);
-            if radius <= EPS_RADIUS_NONZERO * scale {
-                continue;
-            }
-            if !parameters
-                .iter()
-                .any(|known| (parameter - known).abs() <= EPS_PARAMETER_DEDUP * scale)
-            {
-                parameters.push(parameter);
-            }
-        }
-    }
-    parameters
-        .into_iter()
-        .filter_map(|parameter| {
-            let radius = (cone.radius() + parameter * slope).abs();
-            let center = axial_point(cone.origin(), cone_axis, parameter);
-            circle_candidate(
-                center,
-                cone_axis,
-                reference,
-                radius,
-                "coaxial_cone_torus_circle",
-            )
-        })
-        .collect()
-}
-
-pub(in super::super) fn coaxial_cylinder_torus_circle_candidates(
-    first: CarrierEquation,
-    second: CarrierEquation,
-) -> FixedCandidates<(CurveGeometry, &'static str)> {
-    let ((CarrierEquation::Cylinder(cylinder), CarrierEquation::Torus(torus))
-    | (CarrierEquation::Torus(torus), CarrierEquation::Cylinder(cylinder))) = (first, second)
-    else {
-        return FixedCandidates::default();
-    };
-    let (Some(cylinder_axis), Some(torus_axis), Some(reference)) = (
-        normalize(cylinder.axis),
-        normalize(torus.axis),
-        normalize(cylinder.ref_direction),
-    ) else {
-        return FixedCandidates::default();
-    };
-    if (dot(cylinder_axis, torus_axis).abs() - 1.0).abs() > EPS_AXIS_ALIGNMENT {
-        return FixedCandidates::default();
-    }
-    let (_, transverse) = axial_split(cylinder.origin, torus.center, cylinder_axis);
-    let scale = torus
-        .major_radius
-        .max(torus.minor_radius)
-        .max(cylinder.radius);
-    if transverse[0].hypot(transverse[1]).hypot(transverse[2]) > EPS_CENTER_ALIGNMENT * scale {
-        return FixedCandidates::default();
-    }
-    let radial_delta = cylinder.radius - torus.major_radius;
-    let radial_scale = torus.minor_radius.max(radial_delta.abs());
-    let minor = torus.minor_radius / radial_scale;
-    let delta = radial_delta / radial_scale;
-    let height_squared = (minor - delta.abs()) * (minor + delta.abs());
-    let height_tolerance = EPS_TANGENT_ROOT;
-    if height_squared < -height_tolerance || cylinder.radius <= EPS_POSITIVE_RADIUS * scale {
-        return FixedCandidates::default();
-    }
-    let (offsets, tag) = if height_squared.abs() <= height_tolerance {
-        ([Some(0.0), None], "coaxial_cylinder_torus_tangent_circle")
-    } else {
-        let height = height_squared.sqrt() * radial_scale;
-        (
-            [Some(-height), Some(height)],
-            "coaxial_cylinder_torus_secant_circle",
-        )
-    };
-    offsets
-        .into_iter()
-        .flatten()
-        .filter_map(|offset| {
-            let center = axial_point(torus.center, torus_axis, offset);
-            circle_candidate(center, torus_axis, reference, cylinder.radius, tag)
-        })
-        .collect()
-}
-
-pub(in super::super) fn axis_normal_plane_torus_circle_candidates(
-    first: CarrierEquation,
-    second: CarrierEquation,
-) -> FixedCandidates<(CurveGeometry, &'static str)> {
-    let ((CarrierEquation::Plane(plane), CarrierEquation::Torus(torus))
-    | (CarrierEquation::Torus(torus), CarrierEquation::Plane(plane))) = (first, second)
-    else {
-        return FixedCandidates::default();
-    };
-    let (Some(normal), Some(axis), Some(reference)) = (
-        normalize(plane.normal),
-        normalize(torus.axis),
-        normalize(torus.ref_direction),
-    ) else {
-        return FixedCandidates::default();
-    };
-    if (dot(normal, axis).abs() - 1.0).abs() > EPS_AXIS_ALIGNMENT {
-        return FixedCandidates::default();
-    }
-    let relative: [f64; 3] = std::array::from_fn(|index| plane.origin[index] - torus.center[index]);
-    let axial = dot(relative, axis);
-    let scale = torus.major_radius.max(torus.minor_radius);
-    let radial_scale = torus.minor_radius.max(axial.abs());
-    let minor = torus.minor_radius / radial_scale;
-    let height = axial / radial_scale;
-    let radial_offset_squared = (minor - height.abs()) * (minor + height.abs());
-    let radial_offset_tolerance = EPS_TANGENT_ROOT;
-    if radial_offset_squared < -radial_offset_tolerance {
-        return FixedCandidates::default();
-    }
-    let center = axial_point(torus.center, axis, axial);
-    let (radii, tag) = if radial_offset_squared.abs() <= radial_offset_tolerance {
-        (
-            [Some(torus.major_radius), None],
-            "plane_torus_tangent_circle",
-        )
-    } else {
-        let radial_offset = radial_offset_squared.sqrt() * radial_scale;
-        (
-            [
-                Some(torus.major_radius - radial_offset),
-                Some(torus.major_radius + radial_offset),
-            ],
-            "plane_torus_secant_circle",
-        )
-    };
-    radii
-        .into_iter()
-        .flatten()
-        .filter(|radius| *radius > EPS_POSITIVE_RADIUS * scale)
-        .filter_map(|radius| circle_candidate(center, axis, reference, radius, tag))
-        .collect()
-}
-
-fn meridian_circle_intersections(
-    first_center: [f64; 2],
-    first_radius: f64,
-    second_center: [f64; 2],
-    second_radius: f64,
-) -> FixedCandidates<[f64; 2]> {
-    use cadmpeg_ir::math::{planar::circle_intersections, Point2};
-    circle_intersections(
-        Point2::new(first_center[0], first_center[1]),
-        first_radius,
-        Point2::new(second_center[0], second_center[1]),
-        second_radius,
-    )
-    .unwrap_or_default()
-    .into_iter()
-    .flatten()
-    .map(|point| [point.u, point.v])
-    .collect()
-}
-
-pub(in super::super) fn axis_containing_plane_torus_circle_candidates(
-    first: CarrierEquation,
-    second: CarrierEquation,
-) -> FixedCandidates<(CurveGeometry, &'static str)> {
-    let ((CarrierEquation::Plane(plane), CarrierEquation::Torus(torus))
-    | (CarrierEquation::Torus(torus), CarrierEquation::Plane(plane))) = (first, second)
-    else {
-        return FixedCandidates::default();
-    };
+pub(super) fn axis_containing_plane_torus_circles(
+    plane: PlaneEquation,
+    torus: TorusEquation,
+) -> FixedCandidates<Component> {
     let (Some(normal), Some(axis)) = (normalize(plane.normal), normalize(torus.axis)) else {
         return FixedCandidates::default();
     };
@@ -882,9 +562,7 @@ pub(in super::super) fn axis_containing_plane_torus_circle_candidates(
     {
         return FixedCandidates::default();
     }
-    let Some(radial) = normalize(<[f64; 3]>::from(
-        cadmpeg_ir::math::Vector3::from(normal).cross(cadmpeg_ir::math::Vector3::from(axis)),
-    )) else {
+    let Some(radial) = normalize(cross(normal, axis)) else {
         return FixedCandidates::default();
     };
     [-1.0, 1.0]
@@ -900,101 +578,6 @@ pub(in super::super) fn axis_containing_plane_torus_circle_candidates(
                 torus.minor_radius,
                 "axis_containing_plane_torus_meridian_circle",
             )
-        })
-        .collect()
-}
-
-pub(in super::super) fn coaxial_sphere_torus_circle_candidates(
-    first: CarrierEquation,
-    second: CarrierEquation,
-) -> FixedCandidates<(CurveGeometry, &'static str)> {
-    let ((CarrierEquation::Sphere(sphere), CarrierEquation::Torus(torus))
-    | (CarrierEquation::Torus(torus), CarrierEquation::Sphere(sphere))) = (first, second)
-    else {
-        return FixedCandidates::default();
-    };
-    let (Some(axis), Some(reference)) = (normalize(torus.axis), normalize(torus.ref_direction))
-    else {
-        return FixedCandidates::default();
-    };
-    let (axial, transverse) = axial_split(sphere.center, torus.center, axis);
-    let scale = torus
-        .major_radius
-        .max(torus.minor_radius)
-        .max(sphere.radius);
-    if Vector3::from(transverse).norm() > EPS_CENTER_ALIGNMENT * scale {
-        return FixedCandidates::default();
-    }
-    let intersections = meridian_circle_intersections(
-        [0.0, 0.0],
-        sphere.radius,
-        [torus.major_radius, axial],
-        torus.minor_radius,
-    );
-    let tag = match intersections.len() {
-        1 => "coaxial_sphere_torus_tangent_circle",
-        2 => "coaxial_sphere_torus_secant_circle",
-        _ => return FixedCandidates::default(),
-    };
-    intersections
-        .into_iter()
-        .filter_map(|[radius, center_axial]| {
-            let radius = radius.abs();
-            if radius <= EPS_POSITIVE_RADIUS * scale {
-                return None;
-            }
-            let center = axial_point(sphere.center, axis, center_axial);
-            circle_candidate(center, axis, reference, radius, tag)
-        })
-        .collect()
-}
-
-pub(in super::super) fn coaxial_tori_circle_candidates(
-    first: CarrierEquation,
-    second: CarrierEquation,
-) -> FixedCandidates<(CurveGeometry, &'static str)> {
-    let (CarrierEquation::Torus(first), CarrierEquation::Torus(second)) = (first, second) else {
-        return FixedCandidates::default();
-    };
-    let (Some(first_axis), Some(second_axis), Some(reference)) = (
-        normalize(first.axis),
-        normalize(second.axis),
-        normalize(first.ref_direction),
-    ) else {
-        return FixedCandidates::default();
-    };
-    if (dot(first_axis, second_axis).abs() - 1.0).abs() > EPS_AXIS_ALIGNMENT {
-        return FixedCandidates::default();
-    }
-    let (axial, transverse) = axial_split(first.center, second.center, first_axis);
-    let scale = first
-        .major_radius
-        .max(first.minor_radius)
-        .max(second.major_radius)
-        .max(second.minor_radius);
-    if Vector3::from(transverse).norm() > EPS_CENTER_ALIGNMENT * scale {
-        return FixedCandidates::default();
-    }
-    let intersections = meridian_circle_intersections(
-        [first.major_radius, 0.0],
-        first.minor_radius,
-        [second.major_radius, axial],
-        second.minor_radius,
-    );
-    let tag = match intersections.len() {
-        1 => "coaxial_tori_tangent_circle",
-        2 => "coaxial_tori_secant_circle",
-        _ => return FixedCandidates::default(),
-    };
-    intersections
-        .into_iter()
-        .filter_map(|[radius, center_axial]| {
-            let radius = radius.abs();
-            if radius <= EPS_POSITIVE_RADIUS * scale {
-                return None;
-            }
-            let center = axial_point(first.center, first_axis, center_axial);
-            circle_candidate(center, first_axis, reference, radius, tag)
         })
         .collect()
 }

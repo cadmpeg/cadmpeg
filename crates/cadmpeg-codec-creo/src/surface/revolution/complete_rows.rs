@@ -6,10 +6,9 @@ use super::super::{
     PositionalConeFrame, PositionalTorusFrame, SurfaceKind, SurfaceParameterRecord,
     SurfacePrototypeRecord, EPS_INLINE_WITNESS,
 };
+use crate::psb::token::LOCAL_SYSTEM_PREFIX;
 use crate::{psb, scalar};
 use cadmpeg_core::decode::View;
-
-const LOCAL_SYSTEM_PREFIX: [u8; 3] = [psb::token::SCALAR_BODY, 4, 3];
 
 const NAMED_FIELD_CLOSE: [u8; 2] = [0xf1, psb::token::ENTITY_REF];
 

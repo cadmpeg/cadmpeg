@@ -8,14 +8,14 @@ use super::super::{
     InlineSurfaceBody, InlineSurfaceCarrier, InlineType26MinorRadius, PositionalCylinderFrame,
     SurfaceParameterRecord, SurfacePrototypeRecord, EPS_INLINE_WITNESS,
 };
-use crate::psb::token::{COMPOUND_CLOSE, ENTITY_REF, NAMED_RECORD, SCALAR_BODY};
+use crate::psb::token::{
+    COMPOUND_CLOSE, ENTITY_REF, LOCAL_SYSTEM_PREFIX, NAMED_RECORD, SCALAR_BODY,
+};
 use crate::{psb, scalar};
 
 const FRAME_END: u8 = 0xe1;
 
 const EPS_ANGULAR_LIMITS: f64 = 4.0e-9;
-
-const FRAME_BODY: [u8; 3] = [SCALAR_BODY, 4, 3];
 
 enum Token {
     Value(f64),
@@ -207,7 +207,7 @@ pub(in crate::surface) fn layout(
 
 fn frame_field(body: &[u8]) -> Option<([f64; 12], usize)> {
     let mut view = View::over_retained(body);
-    (view.array::<3>()? == FRAME_BODY).then_some(())?;
+    (view.array::<3>()? == LOCAL_SYSTEM_PREFIX).then_some(())?;
     let slots = run::<12>(&mut view)?;
     Some((slots, view.read_len()))
 }

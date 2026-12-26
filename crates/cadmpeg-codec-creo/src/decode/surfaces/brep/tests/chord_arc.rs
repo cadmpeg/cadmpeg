@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::CurveId;
@@ -86,14 +86,12 @@ fn native_parameter_loops_admit_circle_arc_and_line_chord() {
         source_object: None,
     };
     let model_curves = vec![circle.clone(), line];
-    let typed_nonlinear_curve_ids = BTreeSet::from([10]);
     let curve_positions = crate::decode::uniqueness::NumberedIdentityPositions::new(
         model_curves.iter().map(|curve| curve.id.as_str()),
         "creo:visibgeom:curve#",
     );
     let source_carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
     let evidence = NativeCurveEvidence {
-        typed_nonlinear_curve_ids: &typed_nonlinear_curve_ids,
         model_curves: &model_curves,
         curve_positions: &curve_positions,
         source_carriers: &source_carriers,
@@ -151,7 +149,6 @@ fn native_parameter_loops_admit_circle_arc_and_line_chord() {
         &solved_vertices,
         &native_pcurves,
         NativeCurveEvidence {
-            typed_nonlinear_curve_ids: &typed_nonlinear_curve_ids,
             model_curves: &wrong_curves,
             curve_positions: &wrong_positions,
             source_carriers: &source_carriers,
@@ -268,14 +265,12 @@ fn native_parameter_loops_order_a_circle_arc_segment_with_a_polygon() {
     };
     let mut model_curves = vec![circle, line];
     model_curves.extend(square_curves);
-    let typed_nonlinear_curve_ids = BTreeSet::from([10]);
     let curve_positions = crate::decode::uniqueness::NumberedIdentityPositions::new(
         model_curves.iter().map(|curve| curve.id.as_str()),
         "creo:visibgeom:curve#",
     );
     let source_carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
     let evidence = NativeCurveEvidence {
-        typed_nonlinear_curve_ids: &typed_nonlinear_curve_ids,
         model_curves: &model_curves,
         curve_positions: &curve_positions,
         source_carriers: &source_carriers,

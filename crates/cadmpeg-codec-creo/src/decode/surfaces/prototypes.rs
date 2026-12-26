@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Surface prototype parameters and first-instance prototype surfaces.
 
-use crate::decode::source_carriers::SurfaceRecord;
+use crate::decode::source_carriers::CarrierRecord;
 use crate::vecmath::normalize;
 use std::collections::BTreeMap;
+
+use crate::decode::uniqueness::UniqueById;
 
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{nurbs::NurbsSurface, SolvedSurfaceGeometry, SurfaceGeometry};
@@ -48,39 +50,27 @@ fn prototype_vector_array(
     record: &crate::surface::SurfacePrototypeRecord,
     name: &str,
 ) -> Option<Vec<[f64; 3]>> {
-    let field = record.field(name)?;
-    let crate::surface::SurfaceNamedValue::ScalarArray(array) = &field.value else {
+    let crate::surface::SurfaceNamedValue::ScalarArray(array) = &record.field(name)?.value else {
         return None;
     };
-    if array.count() != 3 {
-        return None;
-    }
-    let mut triples = Vec::new();
-    for coordinates in array.values().chunks_exact(3) {
-        let [Some(x), Some(y), Some(z)] = coordinates else {
-            return None;
-        };
-        triples.push([*x, *y, *z]);
-    }
-    Some(triples)
+    (array.count() == 3).then_some(())?;
+    array
+        .values()
+        .chunks_exact(3)
+        .map(|vector| Some([vector[0]?, vector[1]?, vector[2]?]))
+        .collect()
 }
 
 fn prototype_parameter_array(
     record: &crate::surface::SurfacePrototypeRecord,
     name: &str,
 ) -> Option<Vec<f64>> {
-    let field = record.field(name)?;
-    let crate::surface::SurfaceNamedValue::CountedScalarArray(array) = &field.value else {
-        return None;
-    };
-    let mut parameters = Vec::new();
-    for value in array.values() {
-        let Some(value) = value else {
-            return None;
-        };
-        parameters.push(*value);
+    match &record.field(name)?.value {
+        crate::surface::SurfaceNamedValue::CountedScalarArray(array) => {
+            array.values().iter().copied().collect()
+        }
+        _ => None,
     }
-    Some(parameters)
 }
 
 fn prototype_spline_nurbs(
@@ -190,7 +180,7 @@ fn prototype_analytic_local_frame(
     };
     let Some(body) = field
         .body
-        .strip_prefix(&[crate::psb::token::SCALAR_BODY, 4, 3])
+        .strip_prefix(&crate::psb::token::LOCAL_SYSTEM_PREFIX)
     else {
         return Ok(generic);
     };
@@ -782,23 +772,19 @@ pub(in super::super) fn transfer_first_instance_prototype_surfaces(
             &crate::identity::VISIBGEOM_SURFACE,
             row.id,
         )?;
-        if ir.geometry.surfaces.iter().any(|surface| surface.id == id) {
-            continue;
-        }
-        source_carriers.admit_row_surface(
+        transferred += usize::from(source_carriers.admit_row_surface(
             ctx,
             ir,
             annotations,
             id,
             geometry,
-            SurfaceRecord {
+            CarrierRecord {
                 section: section.name(),
                 offset: record.offset,
                 tag: "first_instance_surface_prototype",
                 object: format_args!("{}:{}", section.name(), row.id),
             },
-        )?;
-        transferred += 1;
+        )?);
     }
     Ok(transferred)
 }
@@ -967,22 +953,21 @@ pub(in super::super) fn transfer_positional_spline_replays(
             &crate::identity::VISIBGEOM_SURFACE,
             row.id,
         )?;
-        if ir.geometry.surfaces.iter().any(|surface| surface.id == id) {
-            continue;
-        }
-        source_carriers.admit_row_surface(
+        if !source_carriers.admit_row_surface(
             ctx,
             ir,
             annotations,
             id,
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)),
-            SurfaceRecord {
+            CarrierRecord {
                 section: section.name(),
                 offset: parameter.body_offset,
                 tag: "positional_spline_prototype_replay",
                 object: format_args!("{}:{}", section.name(), row.id),
             },
-        )?;
+        )? {
+            continue;
+        }
         if inherited_extents {
             losses.push(crate::loss::CreoLossCode::SplineRowExtentsAssumed.note(format!(
                 "Spline surface {} assumes omitted array extents from the preceding complete spline row", row.id
@@ -991,18 +976,6 @@ pub(in super::super) fn transfer_positional_spline_replays(
         transferred += 1;
     }
     Ok(transferred)
-}
-
-fn legacy_carrier_counts(ids: impl IntoIterator<Item = u32>) -> BTreeMap<u32, usize> {
-    let mut counts = BTreeMap::new();
-    for id in ids {
-        if let Some(count) = counts.get_mut(&id) {
-            *count += 1;
-        } else {
-            counts.insert(id, 1);
-        }
-    }
-    counts
 }
 
 pub(in super::super) fn transfer_legacy_ascii_surface_carriers(
@@ -1019,22 +992,35 @@ pub(in super::super) fn transfer_legacy_ascii_surface_carriers(
     ) {
         return Ok(0);
     }
-    let carrier_counts = legacy_carrier_counts(
-        scan.surfaces
-            .legacy_carriers
-            .iter()
-            .map(|carrier| carrier.surface_id),
-    );
+    let [visible, nonvisible] = [
+        LegacySurfaceNamespace::Visible,
+        LegacySurfaceNamespace::NonVisible,
+    ]
+    .map(|namespace| {
+        let carriers = scan.surfaces.legacy_carriers.iter();
+        UniqueById::new(
+            carriers.filter(|carrier| carrier.namespace == namespace),
+            |carrier| carrier.surface_id,
+        )
+    });
 
     let mut transferred = 0;
     for carrier in &scan.surfaces.legacy_carriers {
-        if carrier_counts.get(&carrier.surface_id) != Some(&1) {
+        let (carriers, rows, namespace) = match carrier.namespace {
+            LegacySurfaceNamespace::Visible => (
+                &visible,
+                &scan.surfaces.rows,
+                &crate::identity::VISIBGEOM_SURFACE,
+            ),
+            LegacySurfaceNamespace::NonVisible => (
+                &nonvisible,
+                &scan.surfaces.nonvisible_rows,
+                &crate::identity::NOVISGEOM_SURFACE,
+            ),
+        };
+        if carriers.get(carrier.surface_id).is_none() {
             continue;
         }
-        let rows = match carrier.namespace {
-            LegacySurfaceNamespace::Visible => &scan.surfaces.rows,
-            LegacySurfaceNamespace::NonVisible => &scan.surfaces.nonvisible_rows,
-        };
         let Some(row) = crate::surface::unique_surface_row(rows, carrier.surface_id) else {
             continue;
         };
@@ -1176,21 +1162,14 @@ pub(in super::super) fn transfer_legacy_ascii_surface_carriers(
             }
             _ => continue,
         };
-        let namespace = match carrier.namespace {
-            LegacySurfaceNamespace::Visible => &crate::identity::VISIBGEOM_SURFACE,
-            LegacySurfaceNamespace::NonVisible => &crate::identity::NOVISGEOM_SURFACE,
-        };
         let id = crate::identity::compose_checked::<SurfaceId>(namespace, carrier.surface_id)?;
-        if ir.geometry.surfaces.iter().any(|surface| surface.id == id) {
-            continue;
-        }
-        source_carriers.admit_row_surface(
+        transferred += usize::from(source_carriers.admit_row_surface(
             ctx,
             ir,
             annotations,
             id,
             geometry,
-            SurfaceRecord {
+            CarrierRecord {
                 section: "legacy_ascii",
                 offset: carrier.offset,
                 tag: "legacy_surface_prototype_carrier",
@@ -1200,8 +1179,7 @@ pub(in super::super) fn transfer_legacy_ascii_surface_carriers(
                     carrier.surface_id
                 ),
             },
-        )?;
-        transferred += 1;
+        )?);
     }
     Ok(transferred)
 }

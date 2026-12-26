@@ -9,16 +9,19 @@ use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{
-    pcurve::Pcurve, Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, Surface,
-    SurfaceGeometry,
+    pcurve::Pcurve, Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, SolvedCurveGeometry,
+    SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{CurveId, EdgeId, SurfaceId};
 use cadmpeg_ir::products::Occurrence;
 use cadmpeg_ir::scalar::PositiveReal;
-use cadmpeg_ir::topology::{Body, Coedge, Edge, EdgeCarrier, Face, Point, Vertex};
+use cadmpeg_ir::topology::{
+    Body, Coedge, Edge, EdgeCarrier, Face, IncreasingParameterInterval, Point, Vertex,
+};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::{AnnotationBuilder, Exactness, SourceObjectAssociation};
 
+use super::analytic::pcurves::NamedSurfaces;
 use super::feature_record::FeatureRecord;
 use super::operation::Operation;
 use super::parameter::Parameter;
@@ -27,12 +30,36 @@ use super::sketch_ids::sketch_feature_id;
 use super::sketch_transfer::constraints::reconcile_constraint_parameter_reference;
 use super::uniqueness::exactly_one;
 
+/// The stored record that a carrier comes from.
 #[derive(Clone, Copy)]
-pub(super) struct SurfaceRecord<'a> {
+pub(super) struct CarrierRecord<'a> {
     pub(super) section: &'a str,
     pub(super) offset: usize,
     pub(super) tag: &'a str,
     pub(super) object: std::fmt::Arguments<'a>,
+}
+
+impl CarrierRecord<'_> {
+    fn annotated(
+        self,
+        annotations: &mut AnnotationBuilder,
+        id: impl Into<cadmpeg_ir::annotations::AnnotationKey>,
+        unknown: bool,
+    ) -> Result<SourceObjectAssociation, CodecError> {
+        super::native::annotate(
+            annotations,
+            id,
+            self.section,
+            cadmpeg_core::decode::u64_from_index(self.offset),
+            self.tag,
+            if unknown {
+                Exactness::Unknown
+            } else {
+                Exactness::Derived
+            },
+        )?;
+        crate::identity::source_object(self.object)
+    }
 }
 
 #[derive(Default)]
@@ -240,6 +267,7 @@ impl SourceUnitCarriers {
         ir: &mut CadIr,
         mut surface: Surface,
     ) -> Result<(), CodecError> {
+        ctx.charge_entities(1, "admit Creo model surfaces")?;
         let source_id =
             SurfaceId::mint(surface.id.as_str().to_owned()).map_err(CodecError::malformed)?;
         let source_geometry = surface.geometry.clone();
@@ -254,6 +282,8 @@ impl SourceUnitCarriers {
         Ok(())
     }
 
+    /// Admits the carrier of a stored surface row. Returns false and changes
+    /// nothing when the unit holds a surface of this identity.
     pub(super) fn admit_row_surface(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -261,31 +291,84 @@ impl SourceUnitCarriers {
         annotations: &mut AnnotationBuilder,
         id: SurfaceId,
         geometry: SurfaceGeometry,
-        record: SurfaceRecord<'_>,
+        record: CarrierRecord<'_>,
+    ) -> Result<bool, CodecError> {
+        if self.holds_surface(&id) {
+            return Ok(false);
+        }
+        let unknown = matches!(
+            geometry,
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. })
+        );
+        let surface = Surface {
+            source_object: Some(record.annotated(annotations, &id, unknown)?),
+            id,
+            geometry,
+        };
+        self.admit_surface(ctx, ir, surface)?;
+        Ok(true)
+    }
+
+    /// Admits the carrier of a stored curve row, as [`Self::admit_row_surface`]
+    /// does for a surface.
+    pub(super) fn admit_row_curve(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        ir: &mut CadIr,
+        annotations: &mut AnnotationBuilder,
+        id: CurveId,
+        geometry: CurveGeometry,
+        record: CarrierRecord<'_>,
+    ) -> Result<bool, CodecError> {
+        if self.holds_curve(&id) {
+            return Ok(false);
+        }
+        let unknown = matches!(
+            geometry,
+            CurveGeometry::Solved(SolvedCurveGeometry::Unknown { .. })
+        );
+        let curve = Curve {
+            parameter_range: None,
+            source_object: Some(record.annotated(annotations, &id, unknown)?),
+            id,
+            geometry,
+        };
+        self.admit_curve(ctx, ir, curve)?;
+        Ok(true)
+    }
+
+    /// Gives a stored curve row the carrier that its boundary proves: at
+    /// `position` where the model holds the curve, else as a new curve.
+    pub(super) fn settle_row_curve(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        ir: &mut CadIr,
+        annotations: &mut AnnotationBuilder,
+        position: Option<usize>,
+        (id, geometry, range): (CurveId, CurveGeometry, Option<IncreasingParameterInterval>),
+        record: CarrierRecord<'_>,
     ) -> Result<(), CodecError> {
-        super::native::annotate(
-            annotations,
-            &id,
-            record.section,
-            cadmpeg_core::decode::u64_from_index(record.offset),
-            record.tag,
-            Exactness::Derived,
-        )?;
-        ctx.charge_entities(1, "admit Creo model surfaces")?;
-        self.admit_surface(
-            ctx,
-            ir,
-            Surface {
-                id,
-                geometry,
-                source_object: Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id: crate::identity::source_object_id_checked(record.object)?,
-                    instance_path: Vec::new(),
-                }),
-            },
-        )
+        let source_object = record.annotated(annotations, &id, false)?;
+        if let Some(position) = position {
+            let curve = &mut ir.geometry.curves[position];
+            curve.parameter_range = range.or(curve.parameter_range);
+            return self.replace_curve_geometry(ctx, curve, geometry);
+        }
+        let curve = Curve {
+            id,
+            geometry,
+            parameter_range: range,
+            source_object: Some(source_object),
+        };
+        self.admit_curve(ctx, ir, curve)
+    }
+
+    pub(super) fn holds_surface(&self, id: &SurfaceId) -> bool {
+        self.surfaces.contains_key(id)
+    }
+
+    pub(super) fn holds_curve(&self, id: &CurveId) -> bool {
+        self.curves.contains_key(id)
     }
 
     pub(super) fn replace_surface_geometry(
@@ -316,6 +399,7 @@ impl SourceUnitCarriers {
         ir: &mut CadIr,
         mut curve: Curve,
     ) -> Result<(), CodecError> {
+        ctx.charge_entities(1, "admit Creo model curves")?;
         let source_id =
             CurveId::mint(curve.id.as_str().to_owned()).map_err(CodecError::malformed)?;
         let source_geometry = curve.geometry.clone();
@@ -527,7 +611,7 @@ impl SourceUnitCarriers {
         &self,
         ctx: &DecodeContext<'_>,
         ir: &mut CadIr,
-        pcurve: Pcurve,
+        mut pcurve: Pcurve,
         surface_id: &SurfaceId,
         surfaces: &crate::decode::uniqueness::ExactIdPositions,
     ) -> Result<(), CodecError> {
@@ -548,37 +632,6 @@ impl SourceUnitCarriers {
                 })
                 .transpose()?
         };
-        Self::push_pcurve(ctx, ir, pcurve, scales)
-    }
-
-    pub(super) fn admit_pcurve_with_source_surface(
-        &self,
-        ctx: &DecodeContext<'_>,
-        ir: &mut CadIr,
-        pcurve: Pcurve,
-        source_surface: &SurfaceGeometry,
-    ) -> Result<(), CodecError> {
-        let scales = self
-            .length_scale_mm
-            .and_then(|scale| {
-                source_surface.solved().map(|geometry| {
-                    crate::decode::build::units::surface_parameter_scales(
-                        ctx,
-                        geometry,
-                        scale.get(),
-                    )
-                })
-            })
-            .transpose()?;
-        Self::push_pcurve(ctx, ir, pcurve, scales)
-    }
-
-    fn push_pcurve(
-        ctx: &DecodeContext<'_>,
-        ir: &mut CadIr,
-        mut pcurve: Pcurve,
-        scales: Option<[f64; 2]>,
-    ) -> Result<(), CodecError> {
         if let Some(scales) = scales {
             pcurve.geometry = pcurve.geometry.scaled_coordinates_owned(ctx, scales)?
                 .map_err(|_refusal| {
@@ -634,11 +687,51 @@ impl SourceUnitCarriers {
         }
     }
 
-    pub(super) fn remove_surface(&mut self, id: &SurfaceId) {
-        self.topology_bound_planes.remove(id);
-        self.topology_bound_cylinders.remove(id);
-        self.surfaces.remove(id);
+    /// The stored geometry of the visible surface `number`.
+    pub(super) fn visible_surface<'a>(
+        &'a self,
+        ir: &'a CadIr,
+        number: u32,
+    ) -> Option<NamedSurfaces<&'a SurfaceGeometry>> {
+        let surfaces = &ir.geometry.surfaces;
+        let found = NamedSurfaces::find(surfaces, "creo:visibgeom:surface#", number)?;
+        Some(found.map(|position| self.surface_geometry(&surfaces[position])))
     }
+
+    /// The stored geometry of the surface under the visible face `number`.
+    pub(super) fn visible_face_surface<'a>(
+        &'a self,
+        ir: &'a CadIr,
+        number: u32,
+    ) -> Option<&'a SurfaceGeometry> {
+        let face = visible_face(ir, number)?;
+        let surfaces = ir.geometry.surfaces.iter();
+        let surface = exactly_one(surfaces.filter(|surface| surface.id == face.surface))?;
+        Some(self.surface_geometry(surface))
+    }
+
+    /// The stored geometry of the only visible curve `number`.
+    pub(super) fn visible_curve<'a>(
+        &'a self,
+        ir: &'a CadIr,
+        number: u32,
+    ) -> Option<&'a CurveGeometry> {
+        let curve = exactly_one(ir.geometry.curves.iter().filter(|curve| {
+            crate::identity::matches_numbered_identity(
+                curve.id.as_str(),
+                "creo:visibgeom:curve#",
+                number,
+            )
+        }))?;
+        Some(self.curve_geometry(curve))
+    }
+}
+
+/// The only visible face `number`.
+pub(super) fn visible_face(ir: &CadIr, number: u32) -> Option<&Face> {
+    exactly_one(ir.geometry.faces.iter().filter(|face| {
+        crate::identity::matches_numbered_identity(face.id.as_str(), "creo:visibgeom:face#", number)
+    }))
 }
 
 #[cfg(test)]

@@ -19,6 +19,7 @@ use crate::decode::uniqueness::exactly_one;
 use cadmpeg_core::bytes::{find_from as find, find_in};
 use cadmpeg_core::decode::{bounded_len, DecodeContext};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::geometry::analytic::CylinderSurface;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{NonNegativeLength, PositiveAngle, PositiveLength};
 use cadmpeg_ir::transform::Transform;
@@ -821,6 +822,14 @@ impl PositionalCylinderFrame {
         let radius = PositiveLength::new(radius)?;
         Self::with_admitted_dimensions(origin, axis, ref_direction, radius, length)
     }
+    pub(crate) fn carrier(&self) -> CylinderSurface {
+        CylinderSurface::new(
+            self.frame.finite_origin(),
+            self.frame.orthonormal_frame(),
+            self.radius,
+        )
+    }
+
     pub(crate) fn with_admitted_dimensions(
         origin: [f64; 3],
         axis: [f64; 3],
@@ -6852,7 +6861,7 @@ pub(crate) fn prototype_cone_frame(record: &SurfacePrototypeRecord) -> Option<Po
     let local_system = record.field("local_sys")?;
     local_system
         .body
-        .starts_with(&[0xf9, 0x04, 0x03])
+        .starts_with(&psb::token::LOCAL_SYSTEM_PREFIX)
         .then_some(())?;
     let SurfaceNamedValue::ScalarSequence(angles) = &record.field("half_angle")?.value else {
         return None;
@@ -7237,6 +7246,10 @@ fn plane_local_system_compound_close(
     Ok(structural_close)
 }
 
+fn continues_point_tuple(name: &str, cursor: &mut psb::Cursor<'_>) -> bool {
+    matches!(name, "i_pnts" | "i_points") && cursor.take_slice_if(&[psb::token::SCALAR_BODY, 0x00])
+}
+
 fn named_spline_scalar_slots(
     family: &SurfacePrototypeFamily,
     name: &str,
@@ -7249,9 +7262,7 @@ fn named_spline_scalar_slots(
     let mut cursor = psb::Cursor::new(body);
     let mut continued_tuple = false;
     while slots.len() < count {
-        if matches!(name, "i_pnts" | "i_points")
-            && cursor.take_slice_if(&[psb::token::SCALAR_BODY, 0x00])
-        {
+        if continues_point_tuple(name, &mut cursor) {
             continued_tuple = true;
             continue;
         }
@@ -7263,11 +7274,7 @@ fn named_spline_scalar_slots(
         };
         slots.push((value, body[start..cursor.pos()].to_vec()));
     }
-    if matches!(name, "i_pnts" | "i_points")
-        && continued_tuple
-        && cursor.pos() == body.len()
-        && slots.len() + 1 == count
-    {
+    if continued_tuple && cursor.pos() == body.len() && slots.len() + 1 == count {
         slots.push((Some(0.0), Vec::new()));
     }
     if slots.len() != count {
@@ -7308,9 +7315,7 @@ fn named_vector_scalar_body_len(
     let mut cursor = psb::Cursor::at(body, values_start);
     let mut slots = 0;
     while slots < slot_count {
-        if matches!(name, "i_pnts" | "i_points")
-            && cursor.take_slice_if(&[psb::token::SCALAR_BODY, 0x00])
-        {
+        if continues_point_tuple(name, &mut cursor) {
             continue;
         }
         cursor.take_with(|data, pos| named_spline_scalar_slot(family, name, data, pos, cache))?;

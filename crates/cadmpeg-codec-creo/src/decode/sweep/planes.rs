@@ -4,6 +4,7 @@
 use super::super::uniqueness::exactly_one;
 use crate::container::ContainerScan;
 use crate::decode::analytic::equations::PlaneEquation;
+use crate::decode::analytic::pcurves::NamedSurfaces;
 use crate::decode::analytic::planes::{placed_planes, reconciled_model_plane};
 use crate::decode::operation::{ExtrudeExtent, SweepTravel};
 use crate::feature::entity::{FeatureEntityTable, FeatureEntityTableEntry};
@@ -227,19 +228,11 @@ fn cylinder_frame_agrees_with_model(
     frame: &PositionalCylinderFrame,
     source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
 ) -> bool {
-    let mut model_surfaces = ir.geometry.surfaces.iter().filter(|surface| {
-        crate::identity::matches_numbered_identity(
-            surface.id.as_str(),
-            "creo:visibgeom:surface#",
-            surface_id,
-        )
-    });
-    let surface = match (model_surfaces.next(), model_surfaces.next()) {
-        (None, None) => return true,
-        (Some(surface), None) => surface,
-        _ => return false,
+    let geometry = match source_carriers.visible_surface(ir, surface_id) {
+        None => return true,
+        Some(NamedSurfaces::Unique(geometry)) => geometry,
+        Some(NamedSurfaces::Duplicate) => return false,
     };
-    let geometry = source_carriers.surface_geometry(surface);
     let Some(SolvedSurfaceGeometry::Cylinder(cylinder_surface)) = geometry.solved() else {
         return matches!(
             geometry,

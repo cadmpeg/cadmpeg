@@ -31,7 +31,7 @@ use crate::decode::analytic::pcurves::{
 use crate::decode::analytic::stored_samples::{self, EPS_STORED_SAMPLE};
 use crate::decode::operation::RevolutionAxis;
 use crate::decode::sketch_transfer::identity::semantic_saved_section_entities;
-use crate::decode::source_carriers::{SourceUnitCarriers, SurfaceRecord};
+use crate::decode::source_carriers::{CarrierRecord, SourceUnitCarriers};
 use crate::decode::surfaces::intersection_resolve::curve_contains_points;
 use crate::decode::surfaces::prototypes::unique_surface_prototype_associations;
 use crate::lane_refusal::JoinedLaneRecords;
@@ -45,7 +45,7 @@ use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
-    Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
+    CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
     SurfaceGeometry,
 };
 
@@ -60,7 +60,7 @@ const EPS_MAJOR_RADIUS: f64 = 1.0e-10;
 use crate::decode::section::SectionGeometry;
 use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::{AnnotationBuilder, Exactness, SourceObjectAssociation};
+use cadmpeg_ir::{AnnotationBuilder, Exactness};
 use std::collections::BTreeSet;
 
 fn push_saved_spline_loss(
@@ -325,39 +325,25 @@ pub(in super::super) fn transfer_saved_spline_curves(
                 &crate::identity::FEATDEFS_SAVED_SPLINE_CURVE,
                 format_args!("{}:{suffix}", definition.identity.id()),
             )?;
-            if ir.geometry.curves.iter().any(|curve| curve.id == curve_id) {
+            if source_carriers.holds_curve(&curve_id) {
                 continue;
             }
             let Some(placed) = placed_section_nurbs(transform, &nurbs) else {
                 continue;
             };
-            annotate(
-                annotations,
-                &curve_id,
-                "FeatDefs",
-                cadmpeg_core::decode::u64_from_index(spline.offset),
-                "placed_saved_interpolation_spline",
-                Exactness::Derived,
-            )?;
-            ctx.charge_entities(1, "admit Creo model curves")?;
-            source_carriers.admit_curve(
+            transferred += usize::from(source_carriers.admit_row_curve(
                 ctx,
                 ir,
-                Curve {
-                    parameter_range: None,
-                    id: curve_id,
-                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(placed)),
-                    source_object: Some(SourceObjectAssociation {
-                        geometry_role: None,
-                        format: cadmpeg_ir::codec_id!("creo"),
-                        object_id: crate::identity::source_object_id_checked(format_args!(
-                            "FeatDefs:saved_spline#{suffix}"
-                        ))?,
-                        instance_path: Vec::new(),
-                    }),
+                annotations,
+                curve_id,
+                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(placed)),
+                CarrierRecord {
+                    section: "FeatDefs",
+                    offset: spline.offset,
+                    tag: "placed_saved_interpolation_spline",
+                    object: format_args!("FeatDefs:saved_spline#{suffix}"),
                 },
-            )?;
-            transferred += 1;
+            )?);
         }
     }
     Ok(transferred)
@@ -517,23 +503,19 @@ pub(in super::super) fn transfer_feature_extrusion_surfaces(
                 &crate::identity::VISIBGEOM_SURFACE,
                 surface_id,
             )?;
-            if ir.geometry.surfaces.iter().any(|surface| surface.id == id) {
-                continue;
-            }
-            source_carriers.admit_row_surface(
+            transferred += usize::from(source_carriers.admit_row_surface(
                 ctx,
                 ir,
                 annotations,
                 id,
                 geometry,
-                SurfaceRecord {
+                CarrierRecord {
                     section: "FeatDefs",
                     offset: segment.offset,
                     tag: "protextrude_section_carrier",
                     object: format_args!("VisibGeom:{surface_id}"),
                 },
-            )?;
-            transferred += 1;
+            )?);
         }
 
         for (internal_id, section_geometry, offset) in
@@ -567,23 +549,19 @@ pub(in super::super) fn transfer_feature_extrusion_surfaces(
                 &crate::identity::VISIBGEOM_SURFACE,
                 native_surface_id,
             )?;
-            if ir.geometry.surfaces.iter().any(|surface| surface.id == id) {
-                continue;
-            }
-            source_carriers.admit_row_surface(
+            transferred += usize::from(source_carriers.admit_row_surface(
                 ctx,
                 ir,
                 annotations,
                 id,
                 geometry,
-                SurfaceRecord {
+                CarrierRecord {
                     section: "FeatDefs",
                     offset,
                     tag: "protextrude_saved_section_carrier",
                     object: format_args!("VisibGeom:{native_surface_id}"),
                 },
-            )?;
-            transferred += 1;
+            )?);
         }
 
         let splines = semantic_saved_section_entities(definition)
@@ -676,57 +654,29 @@ pub(in super::super) fn transfer_feature_extrusion_surfaces(
                 &crate::identity::FEATURE_EXTRUSION_DIRECTRIX,
                 format_args!("{feature_id}:{internal_id}"),
             )?;
-            if !ir.geometry.curves.iter().any(|curve| curve.id == curve_id) {
-                annotate(
-                    annotations,
-                    &curve_id,
-                    "FeatDefs",
-                    cadmpeg_core::decode::u64_from_index(spline.offset),
-                    "protextrude_spline_directrix",
-                    Exactness::Derived,
-                )?;
-                ctx.charge_entities(1, "admit Creo model curves")?;
-                source_carriers.admit_curve(
-                    ctx,
-                    ir,
-                    Curve {
-                        parameter_range: None,
-                        id: curve_id.clone(),
-                        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(directrix)),
-                        source_object: Some(SourceObjectAssociation {
-                            geometry_role: None,
-                            format: cadmpeg_ir::codec_id!("creo"),
-                            object_id: crate::identity::source_object_id_checked(format_args!(
-                                "FeatDefs:saved_spline#{internal_id}"
-                            ))?,
-                            instance_path: Vec::new(),
-                        }),
-                    },
-                )?;
-            }
+            source_carriers.admit_row_curve(
+                ctx,
+                ir,
+                annotations,
+                curve_id.clone(),
+                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(directrix)),
+                CarrierRecord {
+                    section: "FeatDefs",
+                    offset: spline.offset,
+                    tag: "protextrude_spline_directrix",
+                    object: format_args!("FeatDefs:saved_spline#{internal_id}"),
+                },
+            )?;
             let surface_id = crate::identity::compose_checked::<SurfaceId>(
                 &crate::identity::VISIBGEOM_SURFACE,
                 native_surface_id,
             )?;
-            if ir
-                .geometry
-                .surfaces
-                .iter()
-                .any(|item| item.id == surface_id)
-            {
+            if source_carriers.holds_surface(&surface_id) {
                 continue;
             }
             let procedural_id = crate::identity::compose_checked::<ProceduralSurfaceId>(
                 &crate::identity::FEATURE_EXTRUSION_CONSTRUCTION,
                 format_args!("{feature_id}:{internal_id}"),
-            )?;
-            annotate(
-                annotations,
-                &surface_id,
-                "FeatDefs",
-                cadmpeg_core::decode::u64_from_index(spline.offset),
-                "protextrude_spline_surface",
-                Exactness::Derived,
             )?;
             annotate(
                 annotations,
@@ -736,21 +686,17 @@ pub(in super::super) fn transfer_feature_extrusion_surfaces(
                 "protextrude_spline_surface_construction",
                 Exactness::Derived,
             )?;
-            ctx.charge_entities(1, "admit Creo model surfaces")?;
-            source_carriers.admit_surface(
+            source_carriers.admit_row_surface(
                 ctx,
                 ir,
-                Surface {
-                    id: surface_id.clone(),
-                    geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
-                    source_object: Some(SourceObjectAssociation {
-                        geometry_role: None,
-                        format: cadmpeg_ir::codec_id!("creo"),
-                        object_id: crate::identity::source_object_id_checked(format_args!(
-                            "VisibGeom:{native_surface_id}"
-                        ))?,
-                        instance_path: Vec::new(),
-                    }),
+                annotations,
+                surface_id.clone(),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
+                CarrierRecord {
+                    section: "FeatDefs",
+                    offset: spline.offset,
+                    tag: "protextrude_spline_surface",
+                    object: format_args!("VisibGeom:{native_surface_id}"),
                 },
             )?;
             let Some((lower_knot, upper_knot)) = directrix_range else {
@@ -998,7 +944,7 @@ pub(in crate::decode) fn transfer_envelope_replay_surfaces(
             &crate::identity::VISIBGEOM_SURFACE,
             row.id,
         )?;
-        if ir.geometry.surfaces.iter().any(|surface| surface.id == id) {
+        if source_carriers.holds_surface(&id) {
             continue;
         }
         let [(first, section)] = candidates.as_slice() else {
@@ -1033,34 +979,19 @@ pub(in crate::decode) fn transfer_envelope_replay_surfaces(
         {
             continue;
         }
-        annotate(
-            annotations,
-            &id,
-            section.name(),
-            cadmpeg_core::decode::u64_from_index(row.offset),
-            "angular_envelope_carrier_replay",
-            Exactness::Derived,
-        )?;
-        ctx.charge_entities(1, "admit Creo sweep envelope replay surfaces")?;
-        source_carriers.admit_surface(
+        transferred += usize::from(source_carriers.admit_row_surface(
             ctx,
             ir,
-            Surface {
-                id,
-                geometry,
-                source_object: Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id: crate::identity::source_object_id_checked(format_args!(
-                        "{}:{}",
-                        section.name(),
-                        row.id
-                    ))?,
-                    instance_path: Vec::new(),
-                }),
+            annotations,
+            id,
+            geometry,
+            CarrierRecord {
+                section: section.name(),
+                offset: row.offset,
+                tag: "angular_envelope_carrier_replay",
+                object: format_args!("{}:{}", section.name(), row.id),
             },
-        )?;
-        transferred += 1;
+        )?);
     }
     if transferred != 0 {
         losses.push(CreoLossCode::CarrierSweepEnvelopeReplays.note(format!(
@@ -1523,7 +1454,7 @@ pub(in crate::decode) fn transfer_sampled_sweep_circles(
             &crate::identity::VISIBGEOM_CURVE,
             record.curve_id,
         )?;
-        if ir.geometry.curves.iter().any(|curve| curve.id == id) {
+        if source_carriers.holds_curve(&id) {
             continue;
         }
         let index = ModelSurfaceIndex::new(&ir.geometry.surfaces);
@@ -1542,34 +1473,19 @@ pub(in crate::decode) fn transfer_sampled_sweep_circles(
             losses.push(CreoLossCode::SampledPcurveCarrierUnresolved.note(format!("Curve {} at byte {} has no unique circular sweep construction from its complete paired charts",record.curve_id,record.offset)));
             continue;
         };
-        annotate(
-            annotations,
-            &id,
-            "VisibGeom",
-            cadmpeg_core::decode::u64_from_index(record.offset),
-            "sampled_sweep_circle",
-            Exactness::Derived,
-        )?;
-        ctx.charge_entities(1, "admit Creo sampled sweep circles")?;
-        source_carriers.admit_curve(
+        transferred += usize::from(source_carriers.admit_row_curve(
             ctx,
             ir,
-            Curve {
-                id,
-                geometry,
-                parameter_range: None,
-                source_object: Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id: crate::identity::source_object_id_checked(format_args!(
-                        "VisibGeom:{}",
-                        record.curve_id
-                    ))?,
-                    instance_path: Vec::new(),
-                }),
+            annotations,
+            id,
+            geometry,
+            CarrierRecord {
+                section: "VisibGeom",
+                offset: record.offset,
+                tag: "sampled_sweep_circle",
+                object: format_args!("VisibGeom:{}", record.curve_id),
             },
-        )?;
-        transferred += 1;
+        )?);
     }
     if transferred != 0 {
         losses.push(CreoLossCode::CarrierSampledSweepCircles.note(format!(
@@ -1928,7 +1844,7 @@ pub(in crate::decode) fn transfer_hole_generators(
         }
         let id =
             crate::identity::compose_checked::<CurveId>(&crate::identity::VISIBGEOM_CURVE, row.id)?;
-        if ir.geometry.curves.iter().any(|curve| curve.id == id) {
+        if source.holds_curve(&id) {
             continue;
         }
         let Some(points) = points.get(&row.id).copied() else {
@@ -1963,33 +1879,15 @@ pub(in crate::decode) fn transfer_hole_generators(
     }
     let mut transferred = BTreeSet::new();
     for (id, curve, offset, geometry) in candidates.into_iter().flatten() {
-        crate::decode::native::annotate(
-            annotations,
-            &id,
-            "VisibGeom",
-            cadmpeg_core::decode::u64_from_index(offset),
-            "bounded_hole_generator",
-            Exactness::Derived,
-        )?;
-        ctx.charge_entities(1, "admit Creo hole generators")?;
-        source.admit_curve(
-            ctx,
-            ir,
-            Curve {
-                id: id.clone(),
-                parameter_range: None,
-                geometry,
-                source_object: Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("creo"),
-                    object_id: crate::identity::source_object_id_checked(format_args!(
-                        "VisibGeom:{curve}"
-                    ))?,
-                    instance_path: Vec::new(),
-                }),
-            },
-        )?;
-        transferred.insert(id);
+        let record = CarrierRecord {
+            section: "VisibGeom",
+            offset,
+            tag: "bounded_hole_generator",
+            object: format_args!("VisibGeom:{curve}"),
+        };
+        if source.admit_row_curve(ctx, ir, annotations, id.clone(), geometry, record)? {
+            transferred.insert(id);
+        }
     }
     Ok(transferred)
 }

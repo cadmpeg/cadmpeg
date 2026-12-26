@@ -3,8 +3,8 @@
 
 use crate::decode::analytic::equations::{CarrierEquation, ConeEquation, PlaneEquation};
 use crate::decode::analytic::planes::{point_on_carrier, solve_carriers};
-use crate::decode::surfaces::intersection_candidates::coaxial_cones_section_candidates;
-use crate::decode::surfaces::intersection_resolve::select_unique_curve_candidate;
+use crate::decode::surfaces::intersection_resolve::resolve_curve_candidates;
+use crate::decode::surfaces::intersections::carrier_intersection_components;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 
 const EPS_COAXIAL_CIRCLE: f64 = 1.0e-12;
@@ -37,10 +37,10 @@ fn coaxial_cone_components_respect_axis_orientation_and_coincidence() {
         )
         .expect("valid test cone"),
     );
-    let candidates = coaxial_cones_section_candidates(first, second);
+    let candidates = carrier_intersection_components(first, second);
     assert_eq!(candidates.len(), 2);
     assert!(matches!(
-        select_unique_curve_candidate(candidates, [[6.0, 0.0, 4.0], [0.0, 6.0, 4.0]]),
+        resolve_curve_candidates(candidates, Some([[6.0, 0.0, 4.0], [0.0, 6.0, 4.0]])),
         Some(
             (
                 CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)),
@@ -76,7 +76,7 @@ fn coaxial_cone_components_respect_axis_orientation_and_coincidence() {
         )
         .expect("valid test cone"),
     );
-    let reversed_candidates = coaxial_cones_section_candidates(first, reversed);
+    let reversed_candidates = carrier_intersection_components(first, reversed);
     assert_eq!(reversed_candidates.len(), 2);
     assert!(reversed_candidates
         .iter()
@@ -86,7 +86,7 @@ fn coaxial_cone_components_respect_axis_orientation_and_coincidence() {
                     let radius = circle_curve.radius().get();
                     (center.z - 4.0 / 3.0).abs() < EPS_FILLET_CIRCLE && (radius - 10.0 / 3.0).abs() < EPS_FILLET_CIRCLE
                 })));
-    assert!(coaxial_cones_section_candidates(first, first).is_empty());
+    assert!(carrier_intersection_components(first, first).is_empty());
     let shifted = CarrierEquation::Cone(
         ConeEquation::new(
             [1.0, 0.0, 0.0],
@@ -98,7 +98,7 @@ fn coaxial_cone_components_respect_axis_orientation_and_coincidence() {
         )
         .expect("valid test cone"),
     );
-    assert!(coaxial_cones_section_candidates(first, shifted).is_empty());
+    assert!(carrier_intersection_components(first, shifted).is_empty());
 
     let CarrierEquation::Cone(mut elliptical_first_equation) = first else {
         panic!("unexpected branch");
@@ -126,9 +126,9 @@ fn coaxial_cone_components_respect_axis_orientation_and_coincidence() {
     )
     .expect("valid test cone");
     let elliptical_second = CarrierEquation::Cone(elliptical_second_equation);
-    let candidates = coaxial_cones_section_candidates(elliptical_first, elliptical_second);
+    let candidates = carrier_intersection_components(elliptical_first, elliptical_second);
     assert_eq!(candidates.len(), 2);
-    let selected = select_unique_curve_candidate(candidates, [[6.0, 0.0, 4.0], [0.0, 3.0, 4.0]])
+    let selected = resolve_curve_candidates(candidates, Some([[6.0, 0.0, 4.0], [0.0, 3.0, 4.0]]))
         .expect("selected coaxial elliptical-cone section");
     assert!(
         matches!(&selected, (CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse_curve)), "coaxial_cones_ellipse")
@@ -162,7 +162,7 @@ fn coaxial_cone_components_respect_axis_orientation_and_coincidence() {
     )
     .expect("valid test cone");
     let incompatible_frame = CarrierEquation::Cone(elliptical_second_equation);
-    assert!(coaxial_cones_section_candidates(elliptical_first, incompatible_frame).is_empty());
+    assert!(carrier_intersection_components(elliptical_first, incompatible_frame).is_empty());
 
     elliptical_second_equation = ConeEquation::new(
         elliptical_second_equation.origin(),
@@ -174,10 +174,11 @@ fn coaxial_cone_components_respect_axis_orientation_and_coincidence() {
     )
     .expect("valid test cone");
     let reciprocal_swapped = CarrierEquation::Cone(elliptical_second_equation);
-    let candidates = coaxial_cones_section_candidates(elliptical_first, reciprocal_swapped);
+    let candidates = carrier_intersection_components(elliptical_first, reciprocal_swapped);
     assert_eq!(candidates.len(), 2);
-    let selected = select_unique_curve_candidate(candidates, [[14.0, 0.0, 12.0], [0.0, 7.0, 12.0]])
-        .expect("selected reciprocal-frame cone section");
+    let selected =
+        resolve_curve_candidates(candidates, Some([[14.0, 0.0, 12.0], [0.0, 7.0, 12.0]]))
+            .expect("selected reciprocal-frame cone section");
     assert!(
         matches!(&selected, (CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse_curve)), "coaxial_cones_ellipse")
                 if {
@@ -217,9 +218,9 @@ fn a_section_of_cones_that_are_wider_across_the_reference_is_an_ellipse() {
             .expect("valid test cone"),
         )
     };
-    let candidates = coaxial_cones_section_candidates(cone(1.0, 1.0), cone(4.0, 0.5));
+    let candidates = carrier_intersection_components(cone(1.0, 1.0), cone(4.0, 0.5));
     let Some((CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse)), _)) =
-        select_unique_curve_candidate(candidates, [[7.0, 0.0, 6.0], [0.0, 14.0, 6.0]])
+        resolve_curve_candidates(candidates, Some([[7.0, 0.0, 6.0], [0.0, 14.0, 6.0]]))
     else {
         panic!("the section at z = 6 is an ellipse");
     };
