@@ -1560,3 +1560,48 @@ mod symmetric_measure;
 mod tapered_through_all;
 mod target_place;
 mod turned_component;
+
+#[test]
+fn a_computed_offset_of_zero_charges_its_parameter() {
+    use cadmpeg_ir::design::expr::{AddOp, Expression, Neutral, Node};
+    use cadmpeg_ir::design::parameter::ParameterDefinition;
+
+    for (role, start) in [
+        ("Side1Offset", DesignExtrudeStart::ProfilePlane),
+        ("ProfileOffset", DesignExtrudeStart::FromFace),
+    ] {
+        for (text, count) in [("0 mm", 0), ("5 mm", 1)] {
+            let form = Form {
+                start,
+                ..to(DesignExtrudeExtent::OneSidedToFace)
+            };
+            let mut document = length(document(form), role, 0.0).groups([
+                end(1, 120, 121),
+                faces(2, 130, 131, DesignExtrudeFaceRole::Start),
+            ]);
+            let node = crate::design_v11::parameters::literal(text, Some(&LENGTH)).unwrap();
+            let node = if count == 0 {
+                node
+            } else {
+                Node::add(node.clone(), AddOp::Subtract, node)
+            };
+            document.parameters[0].definition =
+                ParameterDefinition::Expression(Expression::Neutral(Neutral(node)));
+            let stated = document.stated();
+            assert_eq!(
+                stated
+                    .losses
+                    .iter()
+                    .filter(|loss| {
+                        loss.code == F3dLossCode::FeatureParameterValueUnbound.kind()
+                    })
+                    .count(),
+                count
+            );
+            assert!(matches!(
+                limits(&stated).1,
+                Limit::ToGeometry { offset: None, .. }
+            ));
+        }
+    }
+}
