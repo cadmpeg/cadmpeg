@@ -12,64 +12,105 @@ const NO_RECORD: u32 = u32::MAX;
 /// Minimum byte length of the `u64` LE total record length prefix in versions 182+.
 pub(crate) const RECORD_LEN_PREFIX_BYTES: u64 = 8;
 const RECORD_LEN_PREFIX_U32_BYTES: u64 = 4;
+#[expect(dead_code)]
 const OFF_UUID: usize = 0x38;
+#[expect(dead_code)]
 const UUID_LEN: usize = 16;
 
 const BY_REF_ENTRY_BYTES: u64 = 16;
-const CHAIN_ADDR_ENTRY_BYTES: u64 = 16;
 
 /// Known `Vectorworks` record type numbers.
 pub(crate) mod kind {
     pub(crate) const END: u8 = 0;
     pub(crate) const LINE: u8 = 2;
+    #[expect(dead_code)]
     pub(crate) const RECTANGLE: u8 = 3;
+    #[expect(dead_code)]
     pub(crate) const OVAL: u8 = 4;
+    #[expect(dead_code)]
     pub(crate) const POLYGON: u8 = 5;
+    #[expect(dead_code)]
     pub(crate) const ARC: u8 = 6;
+    #[expect(dead_code)]
     pub(crate) const LOCUS_3D: u8 = 9;
+    #[expect(dead_code)]
     pub(crate) const TEXT: u8 = 10;
     pub(crate) const GROUP: u8 = 11;
+    #[expect(dead_code)]
     pub(crate) const ROUNDED_RECTANGLE: u8 = 13;
+    #[expect(dead_code)]
     pub(crate) const SYMBOL: u8 = 15;
+    #[expect(dead_code)]
     pub(crate) const SYMBOL_DEFINITION: u8 = 16;
+    #[expect(dead_code)]
     pub(crate) const LOCUS: u8 = 17;
+    #[expect(dead_code)]
     pub(crate) const WORKSHEET: u8 = 18;
+    #[expect(dead_code)]
     pub(crate) const POLYLINE: u8 = 21;
+    #[expect(dead_code)]
     pub(crate) const EXTRUDE: u8 = 24;
+    #[expect(dead_code)]
     pub(crate) const POLYGON_3D: u8 = 25;
     pub(crate) const LAYER: u8 = 31;
     pub(crate) const REF_TABLE: u8 = 33;
+    #[expect(dead_code)]
     pub(crate) const SWEEP: u8 = 34;
+    #[expect(dead_code)]
     pub(crate) const MULTIPLE_EXTRUDE: u8 = 38;
+    #[expect(dead_code)]
     pub(crate) const MESH: u8 = 40;
+    #[expect(dead_code)]
     pub(crate) const MESH_FACE: u8 = 41;
+    #[expect(dead_code)]
     pub(crate) const PROFILE_GRID: u8 = 42;
+    #[expect(dead_code)]
     pub(crate) const VIEW: u8 = 43;
+    #[expect(dead_code)]
     pub(crate) const RECORD_FORMAT: u8 = 47;
+    #[expect(dead_code)]
     pub(crate) const RECORD: u8 = 48;
+    #[expect(dead_code)]
     pub(crate) const SAVED_VIEW: u8 = 49;
     pub(crate) const NAME_LIST: u8 = 55;
+    #[expect(dead_code)]
     pub(crate) const CLASS_LIST: u8 = 57;
+    #[expect(dead_code)]
     pub(crate) const DIMENSION: u8 = 63;
+    #[expect(dead_code)]
     pub(crate) const HATCH: u8 = 66;
+    #[expect(dead_code)]
     pub(crate) const WALL: u8 = 68;
+    #[expect(dead_code)]
     pub(crate) const SLAB: u8 = 71;
     pub(crate) const USER_DATA: u8 = 76;
+    #[expect(dead_code)]
     pub(crate) const CSG_SOLID: u8 = 84;
+    #[expect(dead_code)]
     pub(crate) const POLY_MESH: u8 = 85;
+    #[expect(dead_code)]
     pub(crate) const PLUG_IN_OBJECT: u8 = 86;
     pub(crate) const CLASS: u8 = 94;
+    #[expect(dead_code)]
     pub(crate) const SOLID: u8 = 95;
+    #[expect(dead_code)]
     pub(crate) const LINE_TYPE: u8 = 96;
+    #[expect(dead_code)]
     pub(crate) const TEXTURE: u8 = 97;
+    #[expect(dead_code)]
     pub(crate) const NURBS_CURVE: u8 = 111;
+    #[expect(dead_code)]
     pub(crate) const NURBS_SURFACE: u8 = 113;
     pub(crate) const BODY: u8 = 114;
+    #[expect(dead_code)]
     pub(crate) const BITMAP_FILL: u8 = 119;
+    #[expect(dead_code)]
     pub(crate) const GRADIENT: u8 = 120;
+    #[expect(dead_code)]
     pub(crate) const VIEWPORT: u8 = 122;
 
     /// Returns a human-readable label for known record type numbers.
+    #[expect(dead_code)]
     pub(crate) const fn label(rec_type: u8) -> Option<&'static str> {
         match rec_type {
             END => Some("end"),
@@ -175,6 +216,7 @@ impl RecordHeaderLayout {
         matches!(self, Self::V195 | Self::V200)
     }
 
+    #[expect(dead_code)]
     const fn off_field_08(self) -> usize {
         if self.is_u32_framed() {
             0x04
@@ -207,6 +249,7 @@ impl RecordHeaderLayout {
         }
     }
 
+    #[expect(dead_code)]
     const fn off_flags(self) -> usize {
         if self.is_u32_framed() {
             0x13
@@ -215,6 +258,7 @@ impl RecordHeaderLayout {
         }
     }
 
+    #[expect(dead_code)]
     const fn off_class_num(self) -> usize {
         if self.is_u32_framed() {
             0x14
@@ -223,6 +267,7 @@ impl RecordHeaderLayout {
         }
     }
 
+    #[expect(dead_code)]
     const fn off_class_attr_flags(self) -> usize {
         if self.is_u32_framed() {
             0x18
@@ -239,6 +284,7 @@ impl RecordHeaderLayout {
         }
     }
 
+    #[expect(dead_code)]
     const fn off_kind_2e(self) -> usize {
         if self.is_u32_framed() {
             0x1e
@@ -254,11 +300,13 @@ pub(crate) enum RecordWalkError {
     TruncatedLengthPrefix {
         offset: usize,
         remaining: usize,
+        prefix_bytes: u8,
     },
     LengthTooSmall {
         index: u32,
         offset: usize,
         declared_len: u64,
+        prefix_bytes: u8,
     },
     LengthExceedsAddressSpace {
         index: u32,
@@ -285,15 +333,20 @@ pub(crate) enum RecordWalkError {
 impl RecordWalkError {
     pub(crate) fn describe(&self) -> String {
         match self {
-            Self::TruncatedLengthPrefix { offset, remaining } => format!(
-                "truncated 8-byte record length prefix at body offset {offset} ({remaining} byte(s) remaining)"
+            Self::TruncatedLengthPrefix {
+                offset,
+                remaining,
+                prefix_bytes,
+            } => format!(
+                "truncated {prefix_bytes}-byte record length prefix at body offset {offset} ({remaining} byte(s) remaining)"
             ),
             Self::LengthTooSmall {
                 index,
                 offset,
                 declared_len,
+                prefix_bytes,
             } => format!(
-                "invalid record length {declared_len} (< 8) for record {index} at body offset {offset}"
+                "invalid record length {declared_len} (< {prefix_bytes}) for record {index} at body offset {offset}"
             ),
             Self::LengthExceedsAddressSpace {
                 index,
@@ -329,18 +382,11 @@ impl RecordWalkError {
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct WalkReport {
     pub(crate) record_count: u64,
-    pub(crate) consumed_bytes: usize,
     pub(crate) error: Option<RecordWalkError>,
     pub(crate) work_capped: bool,
     pub(crate) tree_anomalies: u64,
     pub(crate) first_tree_anomaly: Option<String>,
     pub(crate) zero_parent_records: u64,
-    pub(crate) uuid_records: u64,
-    pub(crate) known_type_records: u64,
-    pub(crate) flagged_records: u64,
-    pub(crate) class_styled_records: u64,
-    pub(crate) class_assigned_records: u64,
-    pub(crate) nonzero_header_markers: u64,
 }
 
 /// Borrowed typed view over a single unpacked body record.
@@ -381,6 +427,7 @@ impl<'a> Record<'a> {
         View::u32_le_at(self.bytes, self.layout.off_ref_num()).unwrap_or(0)
     }
 
+    #[expect(dead_code)]
     pub(crate) fn flags(self) -> u8 {
         self.bytes
             .get(self.layout.off_flags())
@@ -388,10 +435,12 @@ impl<'a> Record<'a> {
             .unwrap_or(0)
     }
 
+    #[expect(dead_code)]
     pub(crate) fn class_num(self) -> u32 {
         View::u32_le_at(self.bytes, self.layout.off_class_num()).unwrap_or(0)
     }
 
+    #[expect(dead_code)]
     pub(crate) fn class_attr_flags(self) -> u16 {
         View::u16_le_at(self.bytes, self.layout.off_class_attr_flags()).unwrap_or(0)
     }
@@ -405,10 +454,12 @@ impl<'a> Record<'a> {
         }
     }
 
+    #[expect(dead_code)]
     pub(crate) fn kind_2e(self) -> u16 {
         View::u16_le_at(self.bytes, self.layout.off_kind_2e()).unwrap_or(0)
     }
 
+    #[expect(dead_code)]
     pub(crate) fn field_08(self) -> u64 {
         let offset = self.layout.off_field_08();
         if self.layout.is_u32_framed() {
@@ -427,6 +478,7 @@ impl<'a> Record<'a> {
         }
     }
 
+    #[expect(dead_code)]
     pub(crate) fn uuid(self) -> [u8; UUID_LEN] {
         let mut out = [0_u8; UUID_LEN];
         if self.layout.has_uuid() {
@@ -458,10 +510,6 @@ impl<'a> RecordIter<'a> {
             finished: false,
         }
     }
-
-    pub(crate) const fn consumed_bytes(&self) -> usize {
-        self.offset
-    }
 }
 
 impl<'a> Iterator for RecordIter<'a> {
@@ -480,11 +528,13 @@ impl<'a> Iterator for RecordIter<'a> {
         } else {
             View::u64_le_at(tail, 0)
         };
+        let prefix_bytes = if self.layout.is_u32_framed() { 4 } else { 8 };
         let Some(declared_len) = declared_len_opt else {
             self.finished = true;
             return Some(Err(RecordWalkError::TruncatedLengthPrefix {
                 offset: self.offset,
                 remaining: tail.len(),
+                prefix_bytes,
             }));
         };
         if self.next_index == NO_RECORD {
@@ -500,6 +550,7 @@ impl<'a> Iterator for RecordIter<'a> {
                 index,
                 offset: self.offset,
                 declared_len,
+                prefix_bytes,
             }));
         }
         let Some(rec_len) = index_from_u64(declared_len) else {
@@ -652,6 +703,9 @@ impl<'a> RecordTree<'a> {
                         CodecError::Malformed("record node retention charge overflow".into())
                     })?;
                 ctx.retain_bytes(bytes, "vwx.record-nodes")?;
+                nodes.try_reserve(batch).map_err(|_| {
+                    CodecError::Malformed("out of memory while growing record node table".into())
+                })?;
                 nodes_charged = nodes_charged
                     .checked_add(batch)
                     .ok_or_else(|| CodecError::Malformed("record node count overflow".into()))?;
@@ -664,32 +718,9 @@ impl<'a> RecordTree<'a> {
                 report.zero_parent_records =
                     checked_inc(report.zero_parent_records, "zero_parent_records")?;
             }
-            if rec.uuid() != [0_u8; UUID_LEN] {
-                report.uuid_records = checked_inc(report.uuid_records, "uuid_records")?;
-            }
-            if kind::label(rec_type).is_some() {
-                report.known_type_records =
-                    checked_inc(report.known_type_records, "known_type_records")?;
-            }
-            if rec.flags() != 0 {
-                report.flagged_records = checked_inc(report.flagged_records, "flagged_records")?;
-            }
-            if rec.class_attr_flags() != 0 {
-                report.class_styled_records =
-                    checked_inc(report.class_styled_records, "class_styled_records")?;
-            }
-            if rec.class_num() != 0 {
-                report.class_assigned_records =
-                    checked_inc(report.class_assigned_records, "class_assigned_records")?;
-            }
-            if rec.field_08() != 0 || rec.field_10() != 0 || rec.kind_2e() != 0 {
-                report.nonzero_header_markers =
-                    checked_inc(report.nonzero_header_markers, "nonzero_header_markers")?;
-            }
 
             let parent = if idx == 0 {
                 if parent_addr != 0 {
-                    ctx.retain_bytes(CHAIN_ADDR_ENTRY_BYTES, "vwx.record-chain")?;
                     addr_pos.insert(parent_addr, 0);
                     chain.push(OpenFrame {
                         addr: parent_addr,
@@ -702,9 +733,6 @@ impl<'a> RecordTree<'a> {
                 while chain.len() > pos + 1 {
                     if let Some(popped) = chain.pop() {
                         addr_pos.remove(&popped.addr);
-                        if closed_addrs.capacity() == closed_addrs.len() {
-                            ctx.retain_bytes(CHAIN_ADDR_ENTRY_BYTES, "vwx.record-closed-addrs")?;
-                        }
                         closed_addrs.insert(popped.addr);
                     }
                 }
@@ -736,9 +764,6 @@ impl<'a> RecordTree<'a> {
             } else {
                 let prev_idx = idx - 1;
                 let depth = chain.len();
-                if addr_pos.capacity() == addr_pos.len() {
-                    ctx.retain_bytes(CHAIN_ADDR_ENTRY_BYTES, "vwx.record-chain")?;
-                }
                 addr_pos.insert(parent_addr, depth);
                 chain.push(OpenFrame {
                     addr: parent_addr,
@@ -800,7 +825,9 @@ impl<'a> RecordTree<'a> {
                             CodecError::Malformed("ref index retention charge overflow".into())
                         })?;
                     ctx.retain_bytes(bytes, "vwx.record-ref-index")?;
-                    by_ref.reserve(grow);
+                    by_ref.try_reserve(grow).map_err(|_| {
+                        CodecError::Malformed("out of memory while growing ref index".into())
+                    })?;
                 }
                 by_ref.insert(ref_num, idx);
             }
@@ -810,7 +837,6 @@ impl<'a> RecordTree<'a> {
             report.record_count = checked_inc(report.record_count, "record_count")?;
         }
 
-        report.consumed_bytes = iter.consumed_bytes();
         Ok(Self {
             body: body.window(),
             layout,
@@ -956,7 +982,7 @@ mod tests {
     use crate::test_support::build_record;
 
     #[test]
-    fn builds_nested_tree_and_ref_lookup_for_v200_and_v195() {
+    fn builds_nested_tree_and_ref_lookup_across_layouts() {
         for layout in [
             RecordHeaderLayout::V146,
             RecordHeaderLayout::V182,
@@ -1051,6 +1077,14 @@ mod tests {
         assert_eq!(tree.len(), 1);
         assert_eq!(tree.by_ref(10), Some(0));
         assert!(tree.walk_report().error.is_some());
+        ctx.finish_session().unwrap();
+
+        let (ctx, view) =
+            DecodeContext::from_root_bytes(&[2, 0, 0, 0], &arena, &DecodePolicy::default())
+                .unwrap();
+        let tree_u32 = RecordTree::parse(&ctx, view, RecordHeaderLayout::V146, &work).unwrap();
+        let desc = tree_u32.walk_report().error.as_ref().unwrap().describe();
+        assert!(desc.contains("(< 4)"), "{desc}");
         ctx.finish_session().unwrap();
     }
 

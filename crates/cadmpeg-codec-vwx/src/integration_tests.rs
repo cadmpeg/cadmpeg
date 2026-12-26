@@ -582,8 +582,10 @@ fn emits_layout_unsupported_for_legacy84_big_endian_and_unknown_version() {
         .iter()
         .any(|loss| VwxLossCode::LayoutUnsupported.matches(loss)));
 
+    let doc_9e0 = build_doc_header(0x9e0, 0, 25.4, "Millimeters", "mm", 0, [0.0, 0.0]);
     let unknown_ver = build_vwx(&VwxFixtureSpec {
         format_version: 299,
+        doc_header_override: Some(&doc_9e0),
         body_bytes: b"opaque",
         ..VwxFixtureSpec::default()
     });
@@ -595,6 +597,14 @@ fn emits_layout_unsupported_for_legacy84_big_endian_and_unknown_version() {
         .losses
         .iter()
         .any(|loss| VwxLossCode::LayoutUnsupported.matches(loss)));
+    assert!(!decoded_ver
+        .ir()
+        .source
+        .as_ref()
+        .unwrap()
+        .attributes
+        .contains_key("vwx.primary_unit"));
+    assert!(decoded_ver.ir().model.product_definitions.is_empty());
 }
 
 #[test]
