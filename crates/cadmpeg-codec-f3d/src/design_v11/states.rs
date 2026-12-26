@@ -101,7 +101,6 @@ use cadmpeg_core::decode::{
 };
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::edit::state_view::ResolvedStateView;
 use cadmpeg_ir::design::evaluation::{
     BaseChain, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
@@ -256,7 +255,9 @@ struct ScopeCurrentView<'a> {
 
 impl<'a> ScopeCurrentView<'a> {
     #[cfg(test)]
-    fn from_resolved(view: &'a ResolvedStateView<'_>) -> Self {
+    fn from_resolved(
+        view: &'a cadmpeg_ir::design::edit::state_view::ResolvedStateView<'_>,
+    ) -> Self {
         Self {
             current: Current::new(view.records()),
             owners: view.owners(),
