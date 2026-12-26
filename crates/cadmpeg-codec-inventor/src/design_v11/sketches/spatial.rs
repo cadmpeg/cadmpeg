@@ -441,7 +441,7 @@ fn project_record(
 ) -> Result<(), CodecError> {
     let token = record.identity.segment_token.as_str();
     let ordinal = record.identity.record_ordinal;
-    let Ok(owner) = crate::feature::history_feature_id(&record.identity) else {
+    let Ok(owner) = crate::record_identity::history_feature_id(&record.identity) else {
         counts.unemitted += 1;
         return Ok(());
     };

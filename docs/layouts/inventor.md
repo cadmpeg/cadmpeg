@@ -1499,11 +1499,11 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 9 | `options` | `bytes[9]` | little | spec | Mirror auxiliary payloads follow the versioned content header and stamps. · value `[0, 0, 0, 0, 0, 0, 0, 0, 0]` |
 
-## `pm_dc_mirror_instance_map_single_tail_v19`
+## `pm_dc_mirror_instance_map_single_tail`
 
 Spec §13 · layout: byte offsets · size: 56 B
 
-Offsets start after the segment-major-19 content header.
+Offsets start after the state content header, which has no stamps. Segment major version 19 stores a qualified reference in `source`; version 25 stores a source index.
 
 Parsed by:
 - `crates/cadmpeg-codec-inventor/src/feature/mirror/instance_map.rs`

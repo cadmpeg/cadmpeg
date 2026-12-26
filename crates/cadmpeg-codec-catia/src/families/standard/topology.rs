@@ -1,19 +1,12 @@
 //! The edge rows, trim records, and closed face boundaries of standard nested
 //! CATIA V5 B-rep streams.
 
-use crate::families::standard::trim_packet::TrimPacket;
 use crate::solve::closed_walk::closes;
 use cadmpeg_ir::disjoint_set;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector};
+use cadmpeg_ir::units::FinitePoint3;
 
 /// The big-endian handles of one counted edge row, at least two.
 pub(crate) type EdgeRow = Vec<u32>;
-
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct TrimRecord {
-    pub(crate) packet: TrimPacket,
-    pub(super) frame_vector: Option<FiniteVector<3>>,
-}
 
 /// One physical edge's use within a face boundary ([spec §5.4](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/catia.md#54-physical-edge-identity-and-portvertex-collapse)).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

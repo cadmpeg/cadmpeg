@@ -233,7 +233,7 @@ impl From<BTreeMap<EntityRef, NameEntry>> for NameTable {
 
 /// The names of one entity. An entry holds at least one of `name` and
 /// `native`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct NameEntry {

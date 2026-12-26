@@ -77,7 +77,7 @@ pub(super) fn write(
     out: &mut Sink,
     profile: &EmitterProfile<'_>,
     xmt: u32,
-    owner: u32,
+    owner: super::Attachment,
     polyline: &PolylineCurve,
     plan: &PolylinePlan,
 ) -> Result<(), CodecError> {
@@ -91,10 +91,7 @@ pub(super) fn write(
     node(out, POLYLINE, xmt, |f| {
         f.u32(xmt);
         f.ptr(1)?;
-        f.ptr(owner)?;
-        f.ptr(1)?;
-        f.ptr(1)?;
-        f.ptr(1)?;
+        f.carrier(owner)?;
         f.byte(b'+');
         f.ptr(plan.data)
     })?;

@@ -273,9 +273,10 @@ fn rules(
         let radius = length(style, style.bend_radius)
             .and_then(|radius| NonNegativeLength::try_from(radius).ok())
             .map(Dimension::Literal);
-        let id =
-            SheetMetalRuleId::mint(crate::feature::history_feature_id(&style.identity)?.as_str())
-                .map_err(CodecError::malformed)?;
+        let id = SheetMetalRuleId::mint(
+            crate::record_identity::history_feature_id(&style.identity)?.as_str(),
+        )
+        .map_err(CodecError::malformed)?;
         let allowance = match (active.is_some(), factor, style_factor(style)) {
             (_, Some(rule), StyleFactor::Absent) => Some(rule),
             (_, Some(rule), StyleFactor::Value(parameter)) if parameter == rule => Some(rule),

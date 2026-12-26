@@ -18,6 +18,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use self::intersection::FoundSteps;
+use self::links::{Attachment, Neighbours};
 use super::construction::{NoConeRecord, NoRecord, SurfaceCurveRecord, SurfaceRecord};
 use super::parts::PartStructure;
 use super::{describe, EmitterProfile};
@@ -29,7 +30,6 @@ use crate::xt::carrier::geometry_work::{
 use crate::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, ResourceLimit};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::use_intervals::UseIntervals;
 use cadmpeg_ir::display::DisplayIndex;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
@@ -54,6 +54,7 @@ use cadmpeg_ir::topology::{
     BodyKind, Color, Face, IncreasingParameterInterval, LoopBoundary, PcurveUse, Sense,
 };
 use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_lower::use_intervals::UseIntervals;
 
 pub(super) const TRANSMIT_DESCRIPTION: &str = ": TRANSMIT FILE (partition)";
 
@@ -78,6 +79,7 @@ struct Indices {
     face_colour_values: BTreeMap<FaceId, (u32, Color)>,
     colour_identifier: Option<u32>,
     colour_definition: Option<u32>,
+    body_list: Option<u32>,
     next: u32,
 }
 
@@ -85,6 +87,8 @@ struct Indices {
 struct EdgeFins {
     ends: u32,
     starts: u32,
+    /// The fin that runs along the edge, which the EDGE names.
+    forward: u32,
 }
 
 #[derive(Default)]
@@ -127,6 +131,8 @@ enum SurfacePlan {
         sense: Sense,
     },
 }
+
+const VERTEX_LOOP_SENSE: u8 = b'?';
 
 const NULL_REAL: f64 = crate::xt::driver::MISSING_TOLERANCE;
 
@@ -331,6 +337,7 @@ struct Sources<'a> {
     reversed_nurbs_offsets: BTreeSet<SurfaceId>,
     mesh_normals: BTreeMap<SurfaceId, Vec<[f64; 3]>>,
     found: &'a FoundSteps,
+    links: links::Links,
 }
 
 struct Owners<'a> {
@@ -452,6 +459,17 @@ impl Fields<'_> {
         pointer::write(self.bytes, value).ok_or_else(|| {
             CodecError::malformed("XT transmit node index exceeds the pointer range")
         })
+    }
+
+    fn attachment(&mut self, place: Attachment) -> Result<(), CodecError> {
+        self.ptr(place.owner)?;
+        self.ptr(place.next)?;
+        self.ptr(place.previous)
+    }
+
+    fn carrier(&mut self, place: Attachment) -> Result<(), CodecError> {
+        self.attachment(place)?;
+        self.ptr(place.geometric_owner)
     }
 
     fn u32(&mut self, value: u32) {
@@ -621,11 +639,13 @@ pub(super) fn write_stream(
         reversed_nurbs_offsets: crate::xt::carrier::offset::reversed_nurbs_offsets(ir),
         mesh_normals: mesh::shading(ir),
         found,
+        links: links::Links::default(),
     };
     sources.indices.next = 2;
     allocate_indices(&mut sources)?;
     allocate_fins(&mut sources)?;
     assembly::allocate(&mut sources)?;
+    links::allocate(&mut sources)?;
     let meshes = sources
         .surface_plans
         .values()
@@ -656,6 +676,7 @@ pub(super) fn write_stream(
             declared: None,
         }
     };
+    links::write_body_list(&mut out, &sources)?;
     write_points(&mut out, &mut sources)?;
     write_vertices(&mut out, &mut sources)?;
     write_fins(&mut out, &mut sources)?;
@@ -669,7 +690,9 @@ pub(super) fn write_stream(
     write_surfaces(&mut out, &mut sources)?;
     write_curves(&mut out, &mut sources)?;
     write_pcurve_families(&mut out, &mut sources)?;
+    links::write_geometric_owners(&mut out, &sources)?;
     write_colour_attributes(&mut out, &mut sources)?;
+    links::write_attribute_lists(&mut out, &sources)?;
     out.extend_from_slice(&kind::TERMINATOR.to_be_bytes());
     Fields { bytes: &mut out }.ptr(1)?;
     Ok(out.bytes)
@@ -705,6 +728,9 @@ pub fn write_transmit_header(
 }
 
 fn allocate_indices(sources: &mut Sources<'_>) -> Result<(), CodecError> {
+    if sources.ir.geometry.bodies.len() > 1 && sources.parts.assemblies.is_empty() {
+        sources.indices.body_list = Some(sources.take()?);
+    }
     for body in &sources.ir.geometry.bodies {
         allocate(
             &mut sources.indices.bodies,
@@ -960,43 +986,60 @@ fn allocate_indices(sources: &mut Sources<'_>) -> Result<(), CodecError> {
 }
 
 fn allocate_fins(sources: &mut Sources<'_>) -> Result<(), CodecError> {
-    let mut by_edge: BTreeMap<EdgeId, Vec<CoedgeId>> = BTreeMap::new();
+    let mut by_edge: BTreeMap<EdgeId, Vec<(CoedgeId, Sense)>> = BTreeMap::new();
     for coedge in &sources.ir.geometry.coedges {
-        by_edge
-            .entry(coedge.edge.clone())
-            .or_default()
-            .push(coedge.id.clone());
+        let uses = by_edge.entry(coedge.edge.clone()).or_default();
+        match coedge.sense {
+            Sense::Forward => uses.insert(0, (coedge.id.clone(), coedge.sense)),
+            Sense::Reversed => uses.push((coedge.id.clone(), coedge.sense)),
+        }
     }
     for coedge in &sources.ir.geometry.coedges {
         let xmt = sources.take()?;
         sources.fins.coedges.insert(coedge.id.clone(), xmt);
     }
     for edge in &sources.ir.geometry.edges {
-        let coedges: &[CoedgeId] = by_edge.get(&edge.id).map_or(&[], Vec::as_slice);
+        let coedges: &[(CoedgeId, Sense)] = by_edge.get(&edge.id).map_or(&[], Vec::as_slice);
         match coedges {
-            [first, second] => {
+            [(first, _), (second, _)] => {
                 let ends = need(&sources.fins.coedges, first, "coedge fin")?;
                 let starts = need(&sources.fins.coedges, second, "coedge fin")?;
-                sources
-                    .fins
-                    .edges
-                    .insert(edge.id.clone(), EdgeFins { ends, starts });
+                sources.fins.edges.insert(
+                    edge.id.clone(),
+                    EdgeFins {
+                        ends,
+                        starts,
+                        forward: ends,
+                    },
+                );
             }
-            [first] => {
+            [(first, sense)] => {
                 let ends = need(&sources.fins.coedges, first, "coedge fin")?;
                 let starts = sources.take()?;
-                sources
-                    .fins
-                    .edges
-                    .insert(edge.id.clone(), EdgeFins { ends, starts });
+                sources.fins.edges.insert(
+                    edge.id.clone(),
+                    EdgeFins {
+                        ends,
+                        starts,
+                        forward: if *sense == Sense::Forward {
+                            ends
+                        } else {
+                            starts
+                        },
+                    },
+                );
             }
             [] => {
                 let ends = sources.take()?;
                 let starts = sources.take()?;
-                sources
-                    .fins
-                    .edges
-                    .insert(edge.id.clone(), EdgeFins { ends, starts });
+                sources.fins.edges.insert(
+                    edge.id.clone(),
+                    EdgeFins {
+                        ends,
+                        starts,
+                        forward: ends,
+                    },
+                );
             }
             _ => {
                 return Err(CodecError::NotImplemented(format!(
@@ -1683,7 +1726,8 @@ fn write_pcurve_carrier(out: &mut Sink, carrier: &PcurveCarrier) -> Result<(), C
         f.u32(distinct);
         f.byte(1);
         f.byte(u8::from(carrier.periodic));
-        f.byte(0);
+        // A periodic curve is closed.
+        f.byte(u8::from(carrier.periodic));
         f.byte(u8::from(carrier.rational));
         f.byte(0);
         f.ptr(carrier.ids.vertices)?;
@@ -1700,17 +1744,14 @@ fn write_pcurve_carrier(out: &mut Sink, carrier: &PcurveCarrier) -> Result<(), C
 fn write_trimmed_curve(
     out: &mut Sink,
     xmt: u32,
-    owner: u32,
+    owner: Attachment,
     basis: u32,
     ends: &TrimEnds,
 ) -> Result<(), CodecError> {
     node(out, kind::TRIMMED_CURVE, xmt, |f| {
         f.u32(xmt);
         f.ptr(1)?;
-        f.ptr(owner)?;
-        f.ptr(1)?;
-        f.ptr(1)?;
-        f.ptr(1)?;
+        f.carrier(owner)?;
         f.byte(b'+');
         f.ptr(basis)?;
         for point in ends.points {
@@ -1732,17 +1773,15 @@ fn write_pcurve_families(out: &mut Sink, sources: &mut Sources<'_>) -> Result<()
         .iter()
         .chain(sources.edge_trims.values())
     {
-        write_trimmed_curve(out, trimmed.xmt, 1, trimmed.basis, &trimmed.ends)?;
+        let owner = sources.links.attachment(trimmed.xmt, 1);
+        write_trimmed_curve(out, trimmed.xmt, owner, trimmed.basis, &trimmed.ends)?;
     }
     for surface_curve in &sources.surface_curves {
         let surface = need(&sources.indices.surfaces, &surface_curve.surface, "surface")?;
         node(out, kind::SP_CURVE, surface_curve.xmt, |f| {
             f.u32(surface_curve.xmt);
             f.ptr(1)?;
-            f.ptr(1)?;
-            f.ptr(1)?;
-            f.ptr(1)?;
-            f.ptr(1)?;
+            f.carrier(sources.links.attachment(surface_curve.xmt, 1))?;
             f.sense(surface_curve.sense);
             f.ptr(surface)?;
             f.ptr(surface_curve.basis)?;
@@ -1764,13 +1803,12 @@ fn write_points(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecEr
             .map(|vertex| need(&sources.indices.vertices, vertex, "vertex"))
             .transpose()?
             .unwrap_or(1);
+        let owner = sources.links.attachment(xmt, owner);
         let position = point.position().get();
         node(out, kind::POINT, xmt, |f| {
             f.u32(xmt);
             f.ptr(1)?;
-            f.ptr(owner)?;
-            f.ptr(1)?;
-            f.ptr(1)?;
+            f.attachment(owner)?;
             f.vector([
                 metres(position.x, sources.profile),
                 metres(position.y, sources.profile),
@@ -1794,36 +1832,22 @@ fn write_vertices(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), Codec
             }
         }
     }
-    let edges = &sources.owners.edges;
-    let mut first_coedges: BTreeMap<&VertexId, &CoedgeId> = BTreeMap::new();
-    for coedge in &sources.ir.geometry.coedges {
-        if let Some(edge) = edges.get(&coedge.edge) {
-            for vertex in edge.vertices() {
-                first_coedges.entry(vertex).or_insert(&coedge.id);
-            }
-        }
-    }
     for vertex in &sources.ir.geometry.vertices {
         let xmt = need(&sources.indices.vertices, &vertex.id, "vertex")?;
         let point = need(&sources.indices.points, &vertex.point, "point")?;
-        let halfedge = first_coedges
-            .get(&vertex.id)
-            .map(|coedge| need(&sources.fins.coedges, coedge, "coedge fin"))
-            .transpose()?
-            .unwrap_or(1);
-        let tolerance = vertex
-            .tolerance
-            .map_or(0.0, |value| metres(value.get(), sources.profile));
+        let halfedge = sources.links.first_fin(xmt);
+        let tolerance = tolerance(vertex.tolerance, sources.profile);
+        let linked = sources.links.neighbours(xmt);
         let previous = free_previous
             .get(&vertex.id)
             .map(|previous| need(&sources.indices.vertices, previous, "vertex"))
             .transpose()?
-            .unwrap_or(1);
+            .unwrap_or(linked.previous);
         let next = free_next
             .get(&vertex.id)
             .map(|next| need(&sources.indices.vertices, next, "vertex"))
             .transpose()?
-            .unwrap_or(1);
+            .unwrap_or(linked.next);
         node(out, kind::VERTEX, xmt, |f| {
             f.u32(xmt);
             f.ptr(1)?;
@@ -1832,7 +1856,7 @@ fn write_vertices(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), Codec
             f.ptr(next)?;
             f.ptr(point)?;
             f.real(tolerance);
-            f.ptr(1)?;
+            f.ptr(sources.links.owner(xmt))?;
             Ok(())
         })?;
     }
@@ -1891,7 +1915,7 @@ fn write_fins(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecErro
             f.ptr(other)?;
             f.ptr(edge_xmt)?;
             f.ptr(curve)?;
-            f.ptr(1)?;
+            f.ptr(sources.links.next_fin(xmt))?;
             f.sense(coedge.sense);
             Ok(())
         })?;
@@ -1912,11 +1936,41 @@ fn write_fins(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecErro
             f.ptr(1)?;
             f.ptr(1)?;
             f.ptr(1)?;
-            f.ptr(1)?;
-            f.sense(Sense::Forward);
+            f.ptr(sources.links.next_fin(fin))?;
+            f.byte(VERTEX_LOOP_SENSE);
             Ok(())
         })?;
     }
+    for fin in end_fins(sources)? {
+        let edge_xmt = need(&sources.indices.edges, fin.edge, "edge")?;
+        let vertex = need(&sources.indices.vertices, fin.vertex, "vertex")?;
+        node(out, kind::FIN, fin.xmt, |f| {
+            f.ptr(1)?;
+            f.ptr(1)?;
+            f.ptr(fin.xmt)?;
+            f.ptr(fin.xmt)?;
+            f.ptr(vertex)?;
+            f.ptr(fin.other)?;
+            f.ptr(edge_xmt)?;
+            f.ptr(1)?;
+            f.ptr(sources.links.next_fin(fin.xmt))?;
+            f.sense(fin.sense);
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+/// A fin that no coedge states: one side of an open or a wire edge.
+struct EndFin<'a> {
+    xmt: u32,
+    other: u32,
+    edge: &'a EdgeId,
+    vertex: &'a VertexId,
+    sense: Sense,
+}
+
+fn end_fins<'a>(sources: &Sources<'a>) -> Result<Vec<EndFin<'a>>, CodecError> {
     let mut use_senses: BTreeMap<&EdgeId, Vec<Sense>> = BTreeMap::new();
     for coedge in &sources.ir.geometry.coedges {
         use_senses
@@ -1924,53 +1978,36 @@ fn write_fins(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecErro
             .or_default()
             .push(coedge.sense);
     }
-    let coedge_fins: std::collections::BTreeSet<u32> =
-        sources.fins.coedges.values().copied().collect();
+    let coedge_fins: BTreeSet<u32> = sources.fins.coedges.values().copied().collect();
+    let mut found = Vec::new();
     for edge in &sources.ir.geometry.edges {
         let fins = need_fins(&sources.fins.edges, &edge.id)?;
-        let edge_xmt = need(&sources.indices.edges, &edge.id, "edge")?;
-        let has_coedge_ends = coedge_fins.contains(&fins.ends);
-        let has_coedge_starts = coedge_fins.contains(&fins.starts);
-        if !has_coedge_ends {
-            let end = need(&sources.indices.vertices, &edge_ends(edge)?.end, "vertex")?;
-            node(out, kind::FIN, fins.ends, |f| {
-                f.ptr(1)?;
-                f.ptr(1)?;
-                f.ptr(fins.ends)?;
-                f.ptr(fins.ends)?;
-                f.ptr(end)?;
-                f.ptr(fins.starts)?;
-                f.ptr(edge_xmt)?;
-                f.ptr(1)?;
-                f.ptr(1)?;
-                f.sense(Sense::Forward);
-                Ok(())
-            })?;
+        if !coedge_fins.contains(&fins.ends) {
+            found.push(EndFin {
+                xmt: fins.ends,
+                other: fins.starts,
+                edge: &edge.id,
+                vertex: &edge_ends(edge)?.end,
+                sense: Sense::Forward,
+            });
         }
-        if !has_coedge_starts {
+        if !coedge_fins.contains(&fins.starts) {
             let ends = edge_ends(edge)?;
             let (vertex, sense) = match use_senses.get(&edge.id).map(Vec::as_slice) {
                 Some([Sense::Reversed]) => (&ends.end, Sense::Forward),
                 Some([Sense::Forward]) => (&ends.start, Sense::Reversed),
                 _ => (&ends.start, Sense::Forward),
             };
-            let vertex = need(&sources.indices.vertices, vertex, "vertex")?;
-            node(out, kind::FIN, fins.starts, |f| {
-                f.ptr(1)?;
-                f.ptr(1)?;
-                f.ptr(fins.starts)?;
-                f.ptr(fins.starts)?;
-                f.ptr(vertex)?;
-                f.ptr(fins.ends)?;
-                f.ptr(edge_xmt)?;
-                f.ptr(1)?;
-                f.ptr(1)?;
-                f.sense(sense);
-                Ok(())
-            })?;
+            found.push(EndFin {
+                xmt: fins.starts,
+                other: fins.ends,
+                edge: &edge.id,
+                vertex,
+                sense,
+            });
         }
     }
-    Ok(())
+    Ok(found)
 }
 
 fn edge_ends(
@@ -1979,6 +2016,14 @@ fn edge_ends(
     edge.ends.as_ref().ok_or_else(|| {
         CodecError::NotImplemented(format!("cannot write the vertex-free XT edge {}", edge.id))
     })
+}
+
+/// A node without a stated tolerance holds the null real.
+fn tolerance(
+    value: Option<cadmpeg_ir::scalar::PositiveLength>,
+    profile: &EmitterProfile<'_>,
+) -> f64 {
+    value.map_or(NULL_REAL, |value| metres(value.get(), profile))
 }
 
 fn write_edges(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecError> {
@@ -2005,30 +2050,30 @@ fn write_edges(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecErr
             ) => need(&sources.indices.curves, curve, "curve")?,
             _ => 1,
         };
-        let tolerance = edge
-            .tolerance
-            .map_or(0.0, |value| metres(value.get(), sources.profile));
+        let tolerance = tolerance(edge.tolerance, sources.profile);
+        let on_curve = sources.links.on_carrier(xmt);
+        let linked = sources.links.neighbours(xmt);
         let previous = wire_previous
             .get(&edge.id)
             .map(|previous| need(&sources.indices.edges, previous, "edge"))
             .transpose()?
-            .unwrap_or(1);
+            .unwrap_or(linked.previous);
         let next = wire_next
             .get(&edge.id)
             .map(|next| need(&sources.indices.edges, next, "edge"))
             .transpose()?
-            .unwrap_or(1);
+            .unwrap_or(linked.next);
         node(out, kind::EDGE, xmt, |f| {
             f.u32(xmt);
             f.ptr(1)?;
             f.real(tolerance);
-            f.ptr(fins.ends)?;
+            f.ptr(fins.forward)?;
             f.ptr(previous)?;
             f.ptr(next)?;
             f.ptr(curve)?;
-            f.ptr(1)?;
-            f.ptr(1)?;
-            f.ptr(1)?;
+            f.ptr(on_curve.next)?;
+            f.ptr(on_curve.previous)?;
+            f.ptr(sources.links.owner(xmt))?;
             Ok(())
         })?;
     }
@@ -2085,16 +2130,6 @@ fn serialized_face_sense(face: &Face, reversed_normals: &BTreeSet<SurfaceId>) ->
 }
 
 fn write_faces(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecError> {
-    let mut next_face: BTreeMap<FaceId, FaceId> = BTreeMap::new();
-    let child_lists = sources.ir.geometry.child_lists();
-    for shell in &sources.ir.geometry.shells {
-        let faces = child_lists.stated_shell_faces(&shell.id);
-        for pair in faces.windows(2) {
-            if let [first, second] = pair {
-                next_face.insert(first.id.clone(), second.id.clone());
-            }
-        }
-    }
     let reversed_normals: BTreeSet<SurfaceId> =
         crate::xt::carrier::offset::transposed_surfaces(sources.ir)
             .into_iter()
@@ -2111,35 +2146,32 @@ fn write_faces(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecErr
             .map(|loop_id| need(&sources.indices.loops, loop_id, "loop"))
             .transpose()?
             .unwrap_or(1);
-        let next = next_face
-            .get(&face.id)
-            .map(|next| need(&sources.indices.faces, next, "face"))
-            .transpose()?
-            .unwrap_or(1);
+        let Neighbours { previous, next } = sources.links.neighbours(xmt);
+        let on_surface = sources.links.on_carrier(xmt);
+        let front = sources.links.front(&face.shell);
+        let [next_front, previous_front] = front.map_or([1, 1], |_| [next, previous]);
         let attribute = sources
             .indices
             .face_attributes
             .get(&face.id)
             .copied()
             .unwrap_or(1);
-        let tolerance = face
-            .tolerance
-            .map_or(0.0, |value| metres(value.get(), sources.profile));
+        let tolerance = tolerance(face.tolerance, sources.profile);
         node(out, kind::FACE, xmt, |f| {
             f.u32(xmt);
             f.ptr(attribute)?;
             f.real(tolerance);
             f.ptr(next)?;
-            f.ptr(1)?;
+            f.ptr(previous)?;
             f.ptr(first_loop)?;
             f.ptr(shell)?;
             f.ptr(surface)?;
             f.sense(serialized_face_sense(face, &reversed_normals));
-            f.ptr(1)?;
-            f.ptr(1)?;
-            f.ptr(1)?;
-            f.ptr(1)?;
-            f.ptr(1)?;
+            f.ptr(on_surface.next)?;
+            f.ptr(on_surface.previous)?;
+            f.ptr(next_front)?;
+            f.ptr(previous_front)?;
+            f.ptr(front.unwrap_or(1))?;
             Ok(())
         })?;
     }
@@ -2188,16 +2220,36 @@ fn write_shells(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecEr
             .map(|vertex| need(&sources.indices.vertices, vertex, "vertex"))
             .transpose()?
             .unwrap_or(1);
+        // The one shell of a sheet lies on both sides of its faces.
+        let front_face = if sources.links.front(&shell.id) == Some(xmt) {
+            face
+        } else {
+            1
+        };
         node(out, kind::SHELL, xmt, |f| {
             f.u32(xmt);
             f.ptr(1)?;
             f.ptr(body)?;
-            f.ptr(1)?;
+            f.ptr(sources.links.neighbours(xmt).next)?;
             f.ptr(face)?;
             f.ptr(edge)?;
             f.ptr(vertex)?;
             f.ptr(region)?;
+            f.ptr(front_face)?;
+            Ok(())
+        })?;
+    }
+    for shell in &sources.links.void_shells {
+        node(out, kind::SHELL, shell.xmt, |f| {
+            f.u32(shell.xmt);
             f.ptr(1)?;
+            f.ptr(1)?;
+            f.ptr(sources.links.neighbours(shell.xmt).next)?;
+            f.ptr(1)?;
+            f.ptr(1)?;
+            f.ptr(1)?;
+            f.ptr(shell.region)?;
+            f.ptr(shell.front)?;
             Ok(())
         })?;
     }
@@ -2205,6 +2257,14 @@ fn write_shells(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecEr
 }
 
 fn write_regions(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecError> {
+    let sheets: BTreeSet<&BodyId> = sources
+        .ir
+        .geometry
+        .bodies
+        .iter()
+        .filter(|body| body.kind == BodyKind::Sheet)
+        .map(|body| &body.id)
+        .collect();
     for region in &sources.ir.geometry.regions {
         let xmt = need(&sources.indices.regions, &region.id, "region")?;
         let body = need(&sources.indices.bodies, &region.body, "body")?;
@@ -2214,19 +2274,55 @@ fn write_regions(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecE
             .map(|shell| need(&sources.indices.shells, shell, "shell"))
             .transpose()?
             .unwrap_or(1);
-        node(out, kind::REGION, xmt, |f| {
-            f.u32(xmt);
-            f.ptr(1)?;
-            f.ptr(body)?;
-            f.ptr(1)?;
-            f.ptr(1)?;
-            f.ptr(first_shell)?;
-            f.byte(b'S');
-            Ok(())
-        })?;
+        // A sheet lies in the infinite void of its body.
+        let side = if sheets.contains(&region.body) {
+            VOID_REGION
+        } else {
+            SOLID_REGION
+        };
+        write_region(out, sources, xmt, body, first_shell, side)?;
+    }
+    for region in &sources.links.void_regions {
+        write_region(
+            out,
+            sources,
+            region.xmt,
+            region.body,
+            region.shell,
+            VOID_REGION,
+        )?;
     }
     Ok(())
 }
+
+const SOLID_REGION: u8 = b'S';
+
+const VOID_REGION: u8 = b'V';
+
+fn write_region(
+    out: &mut Sink,
+    sources: &Sources<'_>,
+    xmt: u32,
+    body: u32,
+    shell: u32,
+    side: u8,
+) -> Result<(), CodecError> {
+    let Neighbours { previous, next } = sources.links.neighbours(xmt);
+    node(out, kind::REGION, xmt, |f| {
+        f.u32(xmt);
+        f.ptr(1)?;
+        f.ptr(body)?;
+        f.ptr(next)?;
+        f.ptr(previous)?;
+        f.ptr(shell)?;
+        f.byte(side);
+        Ok(())
+    })
+}
+
+const BODY_STATE: u8 = 1;
+
+const NOMINAL_GEOMETRY_OFF: u8 = 1;
 
 fn write_bodies(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecError> {
     let highest = sources
@@ -2236,14 +2332,6 @@ fn write_bodies(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecEr
         .ok_or_else(|| CodecError::malformed("XT transmit stream holds no node identity"))?;
     for body in &sources.ir.geometry.bodies {
         let xmt = need(&sources.indices.bodies, &body.id, "body")?;
-        let first_region = sources
-            .ir
-            .geometry
-            .stated_body_regions(&body.id)
-            .next()
-            .map(|region| need(&sources.indices.regions, &region.id, "region"))
-            .transpose()?
-            .unwrap_or(1);
         let first_shell = sources
             .ir
             .geometry
@@ -2259,10 +2347,12 @@ fn write_bodies(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecEr
             BodyKind::General => 6,
         };
         let ref_instance = sources.parts_indices.body_instance(&body.id);
+        let heads = sources.links.heads(xmt);
+        let attribute_chains = sources.links.attribute_chains(xmt);
         node(out, kind::BODY, xmt, |f| {
             f.u32(highest);
             f.ptr(1)?;
-            f.ptr(1)?;
+            f.ptr(attribute_chains)?;
             f.ptr(1)?;
             f.ptr(1)?;
             f.ptr(1)?;
@@ -2272,17 +2362,17 @@ fn write_bodies(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecEr
             f.ptr(ref_instance)?;
             f.ptr(1)?;
             f.ptr(1)?;
-            f.byte(0);
+            f.byte(BODY_STATE);
             f.ptr(1)?;
             f.byte(body_type);
-            f.byte(0);
+            f.byte(NOMINAL_GEOMETRY_OFF);
             f.ptr(first_shell)?;
-            f.ptr(1)?;
-            f.ptr(1)?;
-            f.ptr(1)?;
-            f.ptr(first_region)?;
-            f.ptr(1)?;
-            f.ptr(1)?;
+            f.ptr(heads.surface)?;
+            f.ptr(heads.curve)?;
+            f.ptr(heads.point)?;
+            f.ptr(heads.region)?;
+            f.ptr(heads.edge)?;
+            f.ptr(heads.vertex)?;
             Ok(())
         })?;
     }
@@ -2292,7 +2382,9 @@ fn write_bodies(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecEr
 fn write_surfaces(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecError> {
     for surface in &sources.ir.geometry.surfaces {
         let xmt = need(&sources.indices.surfaces, &surface.id, "surface")?;
-        let owner = surface_owner(sources, &surface.id)?;
+        let owner = sources
+            .links
+            .attachment(xmt, surface_owner(sources, &surface.id)?);
         let plan = sources
             .surface_plans
             .get(&surface.id)
@@ -2674,7 +2766,7 @@ fn analytic_record(
     out: &mut Sink,
     kind: u16,
     xmt: u32,
-    owner: u32,
+    owner: Attachment,
     values: impl FnOnce(&mut Fields<'_>) -> Result<(), CodecError>,
 ) -> Result<(), CodecError> {
     sensed_record(out, kind, xmt, owner, Sense::Forward, values)
@@ -2684,17 +2776,14 @@ fn sensed_record(
     out: &mut Sink,
     kind: u16,
     xmt: u32,
-    owner: u32,
+    owner: Attachment,
     sense: Sense,
     values: impl FnOnce(&mut Fields<'_>) -> Result<(), CodecError>,
 ) -> Result<(), CodecError> {
     node(out, kind, xmt, |f| {
         f.u32(xmt);
         f.ptr(1)?;
-        f.ptr(owner)?;
-        f.ptr(1)?;
-        f.ptr(1)?;
-        f.ptr(1)?;
+        f.carrier(owner)?;
         f.sense(sense);
         values(f)
     })
@@ -2703,7 +2792,9 @@ fn sensed_record(
 fn write_curves(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecError> {
     for curve in &sources.ir.geometry.curves {
         let xmt = need(&sources.indices.curves, &curve.id, "curve")?;
-        let owner = curve_owner(sources, &curve.id)?;
+        let owner = sources
+            .links
+            .attachment(xmt, curve_owner(sources, &curve.id)?);
         let plan = sources
             .curve_plans
             .get(&curve.id)
@@ -2788,17 +2879,14 @@ fn write_curves(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecEr
                 let (surface_curve, surface_curve_owner) = match trim {
                     Some((surface_curve, ends)) => {
                         write_trimmed_curve(out, xmt, owner, surface_curve, &ends)?;
-                        (surface_curve, 1)
+                        (surface_curve, sources.links.attachment(surface_curve, 1))
                     }
                     None => (xmt, owner),
                 };
                 node(out, kind::SP_CURVE, surface_curve, |f| {
                     f.u32(surface_curve);
                     f.ptr(1)?;
-                    f.ptr(surface_curve_owner)?;
-                    f.ptr(1)?;
-                    f.ptr(1)?;
-                    f.ptr(1)?;
+                    f.carrier(surface_curve_owner)?;
                     f.byte(b'+');
                     f.ptr(surface)?;
                     f.ptr(basis.main)?;
@@ -2823,7 +2911,7 @@ fn write_nurbs_surface(
     sources: &mut Sources<'_>,
     surface: &cadmpeg_ir::geometry::Surface,
     xmt: u32,
-    owner: u32,
+    owner: Attachment,
     nurbs: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
     ids: NurbsIds,
 ) -> Result<(), CodecError> {
@@ -2861,10 +2949,7 @@ fn write_nurbs_surface(
     node(out, kind::B_SURFACE, xmt, |f| {
         f.u32(xmt);
         f.ptr(1)?;
-        f.ptr(owner)?;
-        f.ptr(1)?;
-        f.ptr(1)?;
-        f.ptr(1)?;
+        f.carrier(owner)?;
         f.byte(sense);
         f.ptr(descriptor)?;
         f.ptr(data)?;
@@ -2891,8 +2976,9 @@ fn write_nurbs_surface(
         f.u32(u_distinct);
         f.u32(v_distinct);
         f.byte(u8::from(rational));
-        f.byte(0);
-        f.byte(0);
+        // A surface is closed in a direction in which it is periodic.
+        f.byte(u8::from(nurbs.u_periodic()));
+        f.byte(u8::from(nurbs.v_periodic()));
         f.byte(0x0c);
         f.short(if rational { 4 } else { 3 });
         f.ptr(vertices)?;
@@ -2915,7 +3001,7 @@ fn write_nurbs_curve(
     sources: &mut Sources<'_>,
     curve: &cadmpeg_ir::geometry::Curve,
     xmt: u32,
-    owner: u32,
+    owner: Attachment,
     nurbs: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
     ids: NurbsIds,
 ) -> Result<(), CodecError> {
@@ -2941,10 +3027,7 @@ fn write_nurbs_curve(
     node(out, kind::B_CURVE, xmt, |f| {
         f.u32(xmt);
         f.ptr(1)?;
-        f.ptr(owner)?;
-        f.ptr(1)?;
-        f.ptr(1)?;
-        f.ptr(1)?;
+        f.carrier(owner)?;
         f.byte(b'+');
         f.ptr(descriptor)?;
         f.ptr(data)?;
@@ -2962,7 +3045,8 @@ fn write_nurbs_curve(
         f.u32(distinct);
         f.byte(1);
         f.byte(u8::from(nurbs.periodic()));
-        f.byte(0);
+        // A periodic curve is closed.
+        f.byte(u8::from(nurbs.periodic()));
         f.byte(u8::from(rational));
         f.byte(0);
         f.ptr(vertices)?;
@@ -3124,6 +3208,12 @@ fn write_knot_array(out: &mut Sink, xmt: u32, values: &[(f64, u16)]) -> Result<(
     })
 }
 
+/// The action codes and the legal owner flags of `SDL/TYSA_COLOUR`
+/// (`parasolid.md` §10 "The declaration of this class").
+const COLOUR_ACTIONS: [u8; 8] = [0, 0, 0, 0, 3, 5, 0, 0];
+
+const COLOUR_LEGAL_OWNERS: [u8; 14] = [0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0];
+
 /// Write the face-colour attribute family records.
 ///
 /// One type-79 identifier names the profile's colour class, one type-80
@@ -3148,9 +3238,9 @@ fn write_colour_attributes(out: &mut Sink, sources: &mut Sources<'_>) -> Result<
         f.ptr(1)?;
         f.ptr(identifier)?;
         f.u32(sources.profile.color_attribute_code);
-        f.bytes(&[0; 8]);
+        f.bytes(&COLOUR_ACTIONS);
         f.ptr(1)?;
-        f.bytes(&[0; 14]);
+        f.bytes(&COLOUR_LEGAL_OWNERS);
         f.bytes(&[2]);
         Ok(())
     })?;
@@ -3162,14 +3252,15 @@ fn write_colour_attributes(out: &mut Sink, sources: &mut Sources<'_>) -> Result<
             continue;
         };
         let owner = need(&sources.indices.faces, &face.id, "face")?;
+        let of_type = sources.links.neighbours(attribute);
         node_with_count(out, kind::ATTRIBUTE, Some(1), attribute, |f| {
             f.u32(attribute);
             f.ptr(definition)?;
             f.ptr(owner)?;
             f.ptr(1)?;
             f.ptr(1)?;
-            f.ptr(1)?;
-            f.ptr(1)?;
+            f.ptr(of_type.next)?;
+            f.ptr(of_type.previous)?;
             f.ptr(values)?;
             Ok(())
         })?;
@@ -3193,6 +3284,7 @@ impl Fields<'_> {
 mod assembly;
 mod declaration;
 pub(super) mod intersection;
+mod links;
 mod mesh;
 mod polyline;
 

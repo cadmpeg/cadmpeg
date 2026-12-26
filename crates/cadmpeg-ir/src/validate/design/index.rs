@@ -100,7 +100,8 @@ impl<'a> DesignIndex<'a> {
             if let FeatureOperation::SheetMetal(sheet) = &feature.definition.operation {
                 use crate::design::ops::sheet_metal::SheetMetalKind;
                 let target = match &sheet.kind {
-                    SheetMetalKind::AttachedBend { plate, .. } => Some(plate),
+                    SheetMetalKind::AttachedBend { plate, .. }
+                    | SheetMetalKind::UnchangedBend { plate } => Some(plate),
                     SheetMetalKind::UnchangedCorner { bend } => Some(bend),
                     _ => None,
                 };

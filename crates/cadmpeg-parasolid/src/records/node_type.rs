@@ -52,6 +52,8 @@ pub const OFFSET_SURF: u16 = 60;
 pub const SWEPT_SURF: u16 = 67;
 /// A spun surface, `SPUN_SURF`.
 pub const SPUN_SURF: u16 = 68;
+pub(crate) const LIST: u16 = 70;
+pub(crate) const POINTER_LIS_BLOCK: u16 = 74;
 /// An attribute-definition key string, `ATT_DEF_ID`.
 pub const ATT_DEF_ID: u16 = 79;
 /// An attribute definition, `ATTRIB_DEF`.
@@ -89,6 +91,7 @@ pub(crate) const CURVE_DATA: u16 = 135;
 pub(crate) const NURBS_CURVE: u16 = 136;
 /// A curve given by a parameter-space B-curve on a surface, `SP_CURVE`.
 pub const SP_CURVE: u16 = 137;
+pub(crate) const GEOMETRIC_OWNER: u16 = 141;
 pub(crate) const INTERSECTION_DATA: u16 = 204;
 
 /// The node name of the base schema for one primary node type.

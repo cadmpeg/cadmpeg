@@ -378,7 +378,7 @@ fn check_replaced_agreements_on(
 
 pub(crate) struct EdgeRecoveryOverlayPlan {
     pub(crate) overlay: EdgeRecoveryOverlay,
-    pub(crate) sampled: cadmpeg_ir::codec::write::edge_recovery::SampledRecovery,
+    pub(crate) sampled: cadmpeg_lower::edge_recovery::SampledRecovery,
 }
 
 pub(crate) fn recover_tolerant_edges_overlay(
@@ -413,8 +413,7 @@ pub(crate) fn recover_tolerant_edges_overlay(
     if candidate_ordinals.is_empty() {
         let mut empty = cadmpeg_ir::CadIr::empty();
         empty.tolerances = ir.tolerances;
-        let recovered =
-            cadmpeg_ir::codec::write::edge_recovery::recover_edge_curves(&empty, context)?;
+        let recovered = cadmpeg_lower::edge_recovery::recover_edge_curves(&empty, context)?;
         return Ok(EdgeRecoveryOverlayPlan {
             overlay: EdgeRecoveryOverlay {
                 recovered_edges: HashSet::new(),
@@ -563,7 +562,7 @@ pub(crate) fn recover_tolerant_edges_overlay(
     }
 
     let initial_curve_len = subset.geometry.curves.len();
-    let recovered = cadmpeg_ir::codec::write::edge_recovery::recover_edge_curves(&subset, context)?;
+    let recovered = cadmpeg_lower::edge_recovery::recover_edge_curves(&subset, context)?;
     let mut recovered_edges = recovered.recovered_edges;
     let mut sampled = recovered.sampled;
     if recovered_edges.is_empty() {
@@ -626,22 +625,18 @@ pub(crate) fn recover_tolerant_edges_overlay(
 pub(crate) fn recover_tolerant_edges<'a>(
     ir: &'a cadmpeg_ir::CadIr,
     context: &DecodeContext<'_>,
-) -> Result<
-    cadmpeg_ir::codec::write::edge_recovery::EdgeRecovery<'a>,
-    cadmpeg_core::decode::ResourceLimit,
-> {
+) -> Result<cadmpeg_lower::edge_recovery::EdgeRecovery<'a>, cadmpeg_core::decode::ResourceLimit> {
     use cadmpeg_ir::topology::EdgeCarrier;
 
     let prep = prepare_tolerant_edges(ir);
     if prep.replaced.is_empty() {
-        return cadmpeg_ir::codec::write::edge_recovery::recover_edge_curves(ir, context);
+        return cadmpeg_lower::edge_recovery::recover_edge_curves(ir, context);
     }
     let mut working = ir.clone();
     for ordinal in &prep.replaced {
         working.geometry.edges[*ordinal].carrier = EdgeCarrier::Free;
     }
-    let recovered =
-        cadmpeg_ir::codec::write::edge_recovery::recover_edge_curves(&working, context)?;
+    let recovered = cadmpeg_lower::edge_recovery::recover_edge_curves(&working, context)?;
     let mut recovered_edges = recovered.recovered_edges;
     let mut sampled = recovered.sampled;
     let mut document = recovered.document.into_owned();
@@ -656,7 +651,7 @@ pub(crate) fn recover_tolerant_edges<'a>(
         context,
     )?;
     sampled.retain(|edge| recovered_edges.contains(edge));
-    Ok(cadmpeg_ir::codec::write::edge_recovery::EdgeRecovery {
+    Ok(cadmpeg_lower::edge_recovery::EdgeRecovery {
         document: std::borrow::Cow::Owned(document),
         recovered_edges,
         sampled,

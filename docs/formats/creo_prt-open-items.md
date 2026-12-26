@@ -117,9 +117,10 @@ or scalar roles in other fields.
 ### SE-09. Remaining plane-envelope scalar forms
 
 **Question.** Which complete encodings, numeric values, and state transitions
-apply to the remaining positional plane-envelope and bounded outline forms?
+apply to plane envelopes without a complete admitted row rotation, and to
+bounded named outline forms?
 
-**Known.** `creo_prt.md` §3.4 "Plane row bodies contain envelope/domain data" through `creo_prt.md` §3.4 "In the frame-bound held-coordinate outline form" define the standard stateful envelope scalars (with the angular-stream scalar production of §4.1.1 as fallback when that lane does not consume all ten slots, including constant-replacement heads and counted `e7` repeats), the complete literal fallback and four-unit domain compatibility production, the leading-compact and structural-prefix terminal scalar frames, the held-coordinate form, and the planar-envelope plane forms. Section 8.1 defines the bounded datum-outline
+**Known.** `creo_prt.md` §3.4 "A complete positional plane row stores two scalar groups." defines the ten envelope slots, canonical terminal reference, twelve rotation and origin slots, positional first-instance wrapper, scalar widths, bounded repeats, rectangle-to-box check, and point-box placement. `creo_prt.md` §3.4 "Plane row bodies contain envelope/domain data" through `creo_prt.md` §3.4 "In the frame-bound held-coordinate outline form" define the standard stateful envelope scalars (with the angular-stream scalar production of §4.1.1 as fallback when that lane does not consume all ten slots, including constant-replacement heads and counted `e7` repeats), the complete literal fallback and four-unit domain compatibility production, the leading-compact and structural-prefix terminal scalar frames, the held-coordinate form, and the planar-envelope plane forms. Section 8.1 defines the bounded datum-outline
 `73` and `bb` mappings to IEEE high words `3f e8` and `bf e8`. Those two
 mappings do not define every scalar prefix or every envelope field.
 
@@ -1631,7 +1632,23 @@ as a non-body component. An unmaterialized next target
 prevents a complete roster; equal opaque body-ID images alone do not establish
 a general multibody grammar.
 
-**Need.** Parse and bind complete body/root records, every unique chain target,
+The ND single-root form stores a positive `Geomlists.frst_geom_ptr`, a
+nonzero `first_quilt_ptr`, no `n_bodies`, and surface rows without `list_id`.
+Its counted quilt records can be complete while a surface chain reaches an
+unread target. Boundary-`00` rows outside unused quilt lists are assumed to
+belong to the one solid; boundary-`06`, `08`, and `f6` rows are assumed
+unowned. A boundary-`01` row can be assumed to belong to the unique
+same-feature quilt with an unread chain target. These assumptions have
+`topology.row-owners-inferred` notes. They do not establish the missing
+chain targets or a complete material roster. A used quilt names the solid
+root separately from the unused quilt rosters.
+
+**Need.** Save a single solid with a construction surface, then change that
+surface to a quilt, consume the quilt, and save again in both root and
+explicit-owner layouts. Compare the surface owner fields, boundary bytes,
+solid chain targets, quilt records, and same-feature rows. Save two solids
+with disconnected shells and compare their complete body/root records and
+material rosters. Bind every unique chain target
 and the same-model material regime before assigning shells. Preserve missing
 or conflicting membership and distinguish solids from nonsolid quilts.
 

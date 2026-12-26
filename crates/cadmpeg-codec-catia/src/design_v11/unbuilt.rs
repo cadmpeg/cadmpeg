@@ -17,7 +17,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
 use super::current;
-use super::names::held;
+use super::names::{held, pinned_positions};
 use super::selections::{picked_record, unread};
 use super::StaleRecords;
 use crate::loss::CatiaLossCode;
@@ -53,8 +53,9 @@ pub(super) fn settle(
     }
     let mut records = Records::new(ir);
     let dependencies = ir.design_dependencies().map_err(CodecError::malformed)?;
+    let pinned = pinned_positions(ctx, ir)?;
     let states = ir.design.scopes.iter().take(1).flat_map(|it| &it.current);
-    let current_held = held(&dependencies, states.map(|state| &state.at));
+    let current_held = held(&dependencies, &pinned, states.map(|state| &state.at));
     let Outside { all, with_result } = outside(ir, &current_held)?;
     records.outside = all;
     records.at = Anchor::Input;

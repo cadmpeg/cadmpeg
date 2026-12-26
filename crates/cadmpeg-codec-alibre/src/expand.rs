@@ -262,7 +262,7 @@ fn decode_assembly_with_facts<'a>(
     if light_config_carried {
         carried.push(LIGHT_CONFIGURATION_STREAM);
     }
-    losses.extend(container.undecoded_assembly_streams_loss(ctx, &carried));
+    losses.extend(container.undecoded_streams_loss(ctx, &carried));
     losses.extend(reference_losses(&model, constituents.as_deref()));
     if let Some(message) = part.unread.message() {
         losses.push(AlibreLossCode::AssemblyRecordUnreadable.note(message));

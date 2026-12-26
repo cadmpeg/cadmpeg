@@ -13,7 +13,7 @@ use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::geometry::periods::lifted;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
-use super::support::{Foot, Support};
+use crate::support::{Foot, Support};
 
 pub(super) const FIT_TARGET_MM: f64 = 5.0e-5;
 const SPLIT_DEPTH: usize = 7;
