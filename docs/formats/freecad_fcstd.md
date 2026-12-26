@@ -3752,7 +3752,10 @@ outside these admission limits, topology synthesis writes the bodies and the pro
 structure, and `fcstd/writer.history-omitted` states that the file holds no history and why.
 An edited input with a retained archive graph does not take this fallback.
 `export:evaluation.stale` names each stale or failed current state whose bodies are
-written. Topology synthesis leaves out each face whose surface, boundary, or edge curve
+written. In the B-rep text, an empty line follows the record of a face without a
+triangulation, because Open CASCADE reads that line in the search for one. Each `App::Part`
+has an `App::Origin`, without which FreeCAD cannot recompute it. Topology synthesis leaves
+out each face whose surface, boundary, or edge curve
 has no B-rep text form, each wire edge, free vertex, and subdivision cage of a shell, and
 each body of which no face remains. `fcstd/writer.record-omitted` names the record and the
 reason. The region of an omitted face is written as a compound of shells, not as a solid;

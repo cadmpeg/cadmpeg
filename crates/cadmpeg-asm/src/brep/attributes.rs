@@ -149,13 +149,18 @@ pub fn attribute_owner(record: &Record) -> Option<i64> {
 /// The numeric record-index key of an attribute id
 /// (`<format>:brep:attribute#<index>`), used to key records derived from that
 /// attribute.
+#[inline]
 pub fn attribute_key(attribute: &SourceAttribute) -> &str {
-    attribute
-        .id
-        .as_str()
-        .rsplit('#')
-        .next()
-        .unwrap_or(attribute.id.as_str())
+    let s = attribute.id.as_str();
+    let bytes = s.as_bytes();
+    let mut i = bytes.len();
+    while i > 0 {
+        i -= 1;
+        if bytes[i] == b'#' {
+            return &s[i + 1..];
+        }
+    }
+    s
 }
 
 pub(super) fn source_attribute(

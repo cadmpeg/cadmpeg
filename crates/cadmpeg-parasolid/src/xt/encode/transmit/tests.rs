@@ -59,7 +59,7 @@ fn a_coloured_cube_writes_its_attribute_family() {
     );
 }
 
-fn pcurve_model() -> cadmpeg_ir::document::CadIr {
+pub(super) fn pcurve_model() -> cadmpeg_ir::document::CadIr {
     use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry};
     use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
     use cadmpeg_ir::topology::PcurveUse;
@@ -223,7 +223,7 @@ fn carrier_stream() -> Vec<u8> {
     write_transmit_stream(&ir, &profile).expect("the carriers state a transmit stream")
 }
 
-fn extended_model() -> cadmpeg_ir::document::CadIr {
+pub(super) fn extended_model() -> cadmpeg_ir::document::CadIr {
     use cadmpeg_ir::geometry::analytic::LineCurve;
     use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::ids::{CurveId, PointId, ShellId, VertexId};
@@ -564,7 +564,13 @@ fn a_face_tolerance_states_its_metre_value() {
         .map(crate::xt::topology::FaceFields::tolerance)
         .collect();
     assert_eq!(tolerances.len(), 6);
-    assert_eq!(tolerances.iter().filter(|value| **value == 0.0).count(), 5);
+    assert_eq!(
+        tolerances
+            .iter()
+            .filter(|value| **value == crate::xt::driver::MISSING_TOLERANCE)
+            .count(),
+        5
+    );
     assert!(tolerances
         .iter()
         .any(|value| (value - 0.000_025).abs() <= 1.0e-18));
@@ -592,7 +598,7 @@ fn every_written_node_frames_under_the_base_schema() {
             count(kind::LINE),
             count(kind::PLANE),
         ],
-        [1, 1, 1, 6, 6, 12, 24, 8, 8, 12, 6]
+        [1, 2, 2, 6, 6, 12, 24, 8, 8, 12, 6]
     );
     assert_eq!(
         records.nodes().last().map(|node| node.range().end),
@@ -908,7 +914,7 @@ fn a_blend_whose_radius_sign_disagrees_with_its_first_support_states_the_side_si
     );
 }
 
-fn surface_curve_model(range: [f64; 2]) -> cadmpeg_ir::document::CadIr {
+pub(super) fn surface_curve_model(range: [f64; 2]) -> cadmpeg_ir::document::CadIr {
     surface_curve_model_with(range, false, 1)
 }
 
@@ -1004,6 +1010,68 @@ fn surface_curve_model_with(
         .expect("the construction attaches");
     ir.geometry.edges[0].carrier = cadmpeg_ir::topology::EdgeCarrier::unbounded(Some(curve));
     ir
+}
+
+/// The periodic and the closed mark of each B-curve and of each direction of
+/// each B-surface.
+fn periodic_and_closed(stream: &[u8]) -> Vec<(u16, Option<bool>, Option<bool>)> {
+    use crate::records::node_type as kind;
+    framed(stream)
+        .nodes()
+        .flat_map(|node| {
+            let names: &[[&str; 2]] = match node.kind() {
+                kind::NURBS_CURVE => &[["periodic", "closed"]],
+                kind::NURBS_SURF => &[["u_periodic", "u_closed"], ["v_periodic", "v_closed"]],
+                _ => &[],
+            };
+            names
+                .iter()
+                .map(|[periodic, closed]| {
+                    (node.kind(), node.logical(periodic), node.logical(closed))
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+#[test]
+fn a_periodic_spline_states_that_it_is_closed() {
+    use crate::records::node_type as kind;
+    use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
+    use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
+    use cadmpeg_ir::math::Point3;
+
+    let mut in_space = carrier_model();
+    let points = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]
+        .map(|[x, y]| {
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(x, y, 0.0)).expect("finite pole")
+        })
+        .to_vec();
+    let curve = NurbsCurve::new(
+        2,
+        vec![0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
+        NurbsPoles3::Polynomial { points },
+        true,
+    )
+    .expect("periodic curve");
+    in_space.geometry.curves.push(Curve {
+        id: cadmpeg_ir::ids::CurveId::mint("test:model:curve#periodic").expect("identity grammar"),
+        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+        parameter_range: None,
+        source_object: None,
+    });
+    let on_surface = surface_curve_model_with([0.0, 2.0], true, 1);
+    for (ir, kinds) in [
+        (in_space, &[kind::NURBS_CURVE, kind::NURBS_SURF][..]),
+        (on_surface, &[kind::NURBS_CURVE][..]),
+    ] {
+        let stream = write_transmit_stream(&ir, &profile()).expect("the model states a stream");
+        let marks = periodic_and_closed(&stream);
+        for expected in kinds {
+            assert!(marks.contains(&(*expected, Some(true), Some(true))));
+        }
+        assert!(marks.iter().all(|(_, periodic, closed)| periodic == closed));
+    }
 }
 
 #[test]

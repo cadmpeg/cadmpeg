@@ -11,7 +11,7 @@ use super::raw::{fingerprint, RawSabArchive, RevisionMeta};
 use super::summary::ChunkSummary;
 use crate::history::DeltaStateView;
 use crate::kernel_header::RefWidth;
-use crate::sab::{lex, Lexed, Record, ScanToken, SymStr, Token, TokenSlice};
+use crate::sab::{lex, lex_fast, Lexed, Record, ScanToken, SymStr, Token, TokenSlice};
 use crate::stream_error::{StreamError, StreamFormat};
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
@@ -102,6 +102,30 @@ impl ArchivedRecord {
     #[must_use]
     pub fn into_untracked_record(self) -> Record {
         self.record
+    }
+}
+
+/// Batch of records materialized from one [`BoundRevisions`] into a shared
+/// [`Token`] slab under one [`MemoryReservation`].
+#[derive(Debug)]
+pub struct MaterializedBatch {
+    records: Vec<Record>,
+    reservation: Option<MemoryReservation>,
+}
+
+impl MaterializedBatch {
+    /// The materialized records in batch position order.
+    #[must_use]
+    pub fn records(&self) -> &[Record] {
+        &self.records
+    }
+
+    /// Bytes held in the ledger while this batch lives.
+    #[must_use]
+    pub fn reserved_bytes(&self) -> u64 {
+        self.reservation
+            .as_ref()
+            .map_or(0, MemoryReservation::bytes)
     }
 }
 
@@ -202,169 +226,14 @@ impl<'a> ArchiveLease<'a> {
                 .try_reserve(requested)
                 .unwrap_or_else(|| ledger.reserve_mandatory(requested)),
         };
-        let (start, end) =
-            Self::extent(meta).ok_or_else(|| malformed("record extent overflows"))?;
-        let Some(bytes) = self.bytes.get(..end) else {
-            return Err(MaterializeError::Malformed(CodecError::malformed(
-                StreamError {
-                    format: StreamFormat::Binary,
-                    offset: end,
-                    reason: format!(
-                        "record stream declares its end at byte {end}, but the stream holds {} bytes",
-                        self.bytes.len()
-                    ),
-                },
-            )));
-        };
         let capacity = usize::try_from(meta.token_count())
             .map_err(|_| malformed("record token count exceeds the address space"))?;
         let mut tokens = Vec::with_capacity(capacity);
-        let mut parts = SmallStrParts::default();
-        let mut embedded = SmallStrParts::default();
-        let mut embedded_len = None::<usize>;
-        let width = self.archive.width;
-        let mut pos = start;
-        let mut depth = 0_usize;
-        let mut name_done = false;
-        let mut payload_start = true;
-        let mut unresolved_ref = false;
-        let mut flags = 0_u8;
-
-        loop {
-            if pos == end && depth == 0 && !parts.is_empty() {
-                break;
-            }
-            let token_offset = pos;
-            let (lexed, next) = lex(bytes, pos, width)
-                .map_err(|error| MaterializeError::Malformed(CodecError::malformed(error)))?;
-            pos = next;
-            match lexed {
-                Lexed::Terminator if depth == 0 => break,
-                Lexed::Terminator => {
-                    return Err(MaterializeError::Malformed(CodecError::malformed(
-                        StreamError {
-                            format: StreamFormat::Binary,
-                            offset: token_offset,
-                            reason: "record terminates inside a subtype scope".to_string(),
-                        },
-                    )));
-                }
-                Lexed::SubIdent(raw) if !name_done => {
-                    let text = raw.text().map_err(|error| {
-                        MaterializeError::Malformed(CodecError::malformed(error))
-                    })?;
-                    parts.push(text);
-                }
-                Lexed::Ident(raw) if !name_done => {
-                    let text = raw.text().map_err(|error| {
-                        MaterializeError::Malformed(CodecError::malformed(error))
-                    })?;
-                    parts.push(text);
-                    name_done = true;
-                    if parts.first() == Some("delta_state") {
-                        return Err(malformed("leased record does not frame to its extent"));
-                    }
-                }
-                Lexed::Ident(raw) => {
-                    let identifier = raw.text().map_err(|error| {
-                        MaterializeError::Malformed(CodecError::malformed(error))
-                    })?;
-                    if payload_start && parts.is_history_section_chain() {
-                        embedded.push(identifier);
-                        embedded_len = Some(embedded.len());
-                    }
-                    payload_start = false;
-                    if !unresolved_ref {
-                        flags |= TokenSlice::FLAG_HAS_PAYLOAD_IDENT;
-                        if identifier == "nubs" || identifier == "nurbs" {
-                            flags |= TokenSlice::FLAG_HAS_BSPLINE_MARKER;
-                        }
-                        tokens.push(Token::Ident(SymStr::intern(identifier)));
-                    }
-                }
-                Lexed::SubIdent(raw) => {
-                    let identifier = raw.text().map_err(|error| {
-                        MaterializeError::Malformed(CodecError::malformed(error))
-                    })?;
-                    if payload_start && parts.is_history_section_chain() {
-                        embedded.push(identifier);
-                    } else {
-                        payload_start = false;
-                    }
-                    if !unresolved_ref {
-                        flags |= TokenSlice::FLAG_HAS_PAYLOAD_IDENT;
-                        tokens.push(Token::SubIdent(SymStr::intern(identifier)));
-                    }
-                }
-                Lexed::Str(value) => {
-                    payload_start = false;
-                    name_done = true;
-                    if !unresolved_ref {
-                        tokens.push(ScanToken::Str(value).into_token());
-                    }
-                }
-                Lexed::Value(Token::SubtypeOpen) => {
-                    payload_start = false;
-                    depth += 1;
-                    name_done = true;
-                    if !unresolved_ref {
-                        flags |= TokenSlice::FLAG_HAS_SUBTYPE_OPEN;
-                        tokens.push(Token::SubtypeOpen);
-                    }
-                }
-                Lexed::Value(Token::SubtypeClose) => {
-                    payload_start = false;
-                    let Some(next_depth) = depth.checked_sub(1) else {
-                        return Err(MaterializeError::Malformed(CodecError::malformed(
-                            StreamError {
-                                format: StreamFormat::Binary,
-                                offset: token_offset,
-                                reason: "record closes an unopened subtype scope".to_string(),
-                            },
-                        )));
-                    };
-                    depth = next_depth;
-                    if !unresolved_ref {
-                        tokens.push(Token::SubtypeClose);
-                    }
-                }
-                Lexed::Value(Token::Ref(reference)) if reference >= 0 => {
-                    payload_start = false;
-                    name_done = true;
-                    if !unresolved_ref {
-                        match self.resolve(reference) {
-                            Some(slot) => {
-                                flags |= TokenSlice::FLAG_HAS_REF;
-                                tokens.push(Token::Ref(slot.get()));
-                            }
-                            None => {
-                                unresolved_ref = true;
-                            }
-                        }
-                    }
-                }
-                Lexed::Value(value) => {
-                    payload_start = false;
-                    name_done = true;
-                    if !unresolved_ref {
-                        tokens.push(value);
-                    }
-                }
-            }
-        }
-        if pos != end {
-            return Err(malformed("leased record does not frame to its extent"));
-        }
-        if unresolved_ref {
-            return Err(malformed("leased record names an unplaced revision"));
-        }
-        if flags & TokenSlice::FLAG_HAS_PAYLOAD_IDENT == 0 {
-            flags |= TokenSlice::FLAG_FLAT_CHUNKS;
-        }
-        let name = match embedded_len {
-            Some(len) => embedded.join_prefix(len),
-            None => parts.join_all(),
+        let (start, end, flags) = match self.archive.width {
+            RefWidth::Four => self.lex_record_into::<false>(meta, &mut tokens)?,
+            RefWidth::Eight => self.lex_record_into::<true>(meta, &mut tokens)?,
         };
+        let name = self.archive.kind_name(meta.kind()).to_owned();
         let token_slice = if tokens.is_empty() {
             TokenSlice::empty()
         } else if let Ok(len_u32) = u32::try_from(tokens.len()) {
@@ -390,6 +259,155 @@ impl<'a> ArchiveLease<'a> {
             },
             reservation,
         })
+    }
+
+    fn lex_record_into<const WIDE: bool>(
+        &self,
+        meta: &RevisionMeta,
+        tokens: &mut Vec<Token>,
+    ) -> Result<(usize, usize, u8), MaterializeError> {
+        let (start, end) =
+            Self::extent(meta).ok_or_else(|| malformed("record extent overflows"))?;
+        let Some(bytes) = self.bytes.get(..end) else {
+            return Err(MaterializeError::Malformed(CodecError::malformed(
+                StreamError {
+                    format: StreamFormat::Binary,
+                    offset: end,
+                    reason: format!(
+                        "record stream declares its end at byte {end}, but the stream holds {} bytes",
+                        self.bytes.len()
+                    ),
+                },
+            )));
+        };
+        let mut first_part = None::<&str>;
+        let mut pos = start;
+        let mut depth = 0_usize;
+        let mut name_done = false;
+        let mut unresolved_ref = false;
+        let mut flags = 0_u8;
+
+        loop {
+            if pos == end && depth == 0 && first_part.is_some() {
+                break;
+            }
+            let token_offset = pos;
+            let (lexed, next) = lex_fast::<WIDE>(bytes, pos)
+                .map_err(|error| MaterializeError::Malformed(CodecError::malformed(error)))?;
+            pos = next;
+            match lexed {
+                Lexed::Terminator if depth == 0 => break,
+                Lexed::Terminator => {
+                    return Err(MaterializeError::Malformed(CodecError::malformed(
+                        StreamError {
+                            format: StreamFormat::Binary,
+                            offset: token_offset,
+                            reason: "record terminates inside a subtype scope".to_string(),
+                        },
+                    )));
+                }
+                Lexed::SubIdent(raw) if !name_done => {
+                    let text = raw.text().map_err(|error| {
+                        MaterializeError::Malformed(CodecError::malformed(error))
+                    })?;
+                    if first_part.is_none() {
+                        first_part = Some(text);
+                    }
+                }
+                Lexed::Ident(raw) if !name_done => {
+                    let text = raw.text().map_err(|error| {
+                        MaterializeError::Malformed(CodecError::malformed(error))
+                    })?;
+                    if first_part.is_none() {
+                        first_part = Some(text);
+                    }
+                    name_done = true;
+                    if first_part == Some("delta_state") {
+                        return Err(malformed("leased record does not frame to its extent"));
+                    }
+                }
+                Lexed::Ident(raw) => {
+                    let identifier = raw.text().map_err(|error| {
+                        MaterializeError::Malformed(CodecError::malformed(error))
+                    })?;
+                    if !unresolved_ref {
+                        flags |= TokenSlice::FLAG_HAS_PAYLOAD_IDENT;
+                        if identifier == "nubs" || identifier == "nurbs" {
+                            flags |= TokenSlice::FLAG_HAS_BSPLINE_MARKER;
+                        }
+                        tokens.push(Token::Ident(SymStr::intern(identifier)));
+                    }
+                }
+                Lexed::SubIdent(raw) => {
+                    let identifier = raw.text().map_err(|error| {
+                        MaterializeError::Malformed(CodecError::malformed(error))
+                    })?;
+                    if !unresolved_ref {
+                        flags |= TokenSlice::FLAG_HAS_PAYLOAD_IDENT;
+                        tokens.push(Token::SubIdent(SymStr::intern(identifier)));
+                    }
+                }
+                Lexed::Str(value) => {
+                    name_done = true;
+                    if !unresolved_ref {
+                        tokens.push(ScanToken::Str(value).into_token());
+                    }
+                }
+                Lexed::Value(Token::SubtypeOpen) => {
+                    depth += 1;
+                    name_done = true;
+                    if !unresolved_ref {
+                        flags |= TokenSlice::FLAG_HAS_SUBTYPE_OPEN;
+                        tokens.push(Token::SubtypeOpen);
+                    }
+                }
+                Lexed::Value(Token::SubtypeClose) => {
+                    let Some(next_depth) = depth.checked_sub(1) else {
+                        return Err(MaterializeError::Malformed(CodecError::malformed(
+                            StreamError {
+                                format: StreamFormat::Binary,
+                                offset: token_offset,
+                                reason: "record closes an unopened subtype scope".to_string(),
+                            },
+                        )));
+                    };
+                    depth = next_depth;
+                    if !unresolved_ref {
+                        tokens.push(Token::SubtypeClose);
+                    }
+                }
+                Lexed::Value(Token::Ref(reference)) if reference >= 0 => {
+                    name_done = true;
+                    if !unresolved_ref {
+                        match self.resolve(reference) {
+                            Some(slot) => {
+                                flags |= TokenSlice::FLAG_HAS_REF;
+                                tokens.push(Token::Ref(slot.get()));
+                            }
+                            None => {
+                                unresolved_ref = true;
+                            }
+                        }
+                    }
+                }
+                Lexed::Value(value) => {
+                    name_done = true;
+                    if !unresolved_ref {
+                        tokens.push(value);
+                    }
+                }
+            }
+        }
+        if pos != end {
+            return Err(malformed("leased record does not frame to its extent"));
+        }
+        if unresolved_ref {
+            return Err(malformed("leased record names an unplaced revision"));
+        }
+        if flags & TokenSlice::FLAG_HAS_PAYLOAD_IDENT == 0 {
+            flags |= TokenSlice::FLAG_FLAT_CHUNKS;
+        }
+        Ok((start, end, flags))
     }
 
     fn resolve(&self, revision: i64) -> Option<SlotId> {
@@ -425,6 +443,11 @@ impl<'a> ArchiveLease<'a> {
         index: usize,
     ) -> Result<Option<ChunkSummary>, MaterializeError> {
         let meta = self.meta_checked(key)?;
+        if index == 0 {
+            if let Some(chunk_ref) = meta.chunk0() {
+                return Ok(Some(ChunkSummary::Ref(chunk_ref)));
+            }
+        }
         if let Ok(summary) = self.archive.chunk_of_meta(meta, index) {
             return Ok(summary);
         }
@@ -432,16 +455,27 @@ impl<'a> ArchiveLease<'a> {
             return Ok(None);
         }
         let (start, end) = Self::extent(meta).ok_or(MaterializeError::UnknownRevision)?;
+        match self.archive.width {
+            RefWidth::Four => self.chunk_stream::<false>(start, end, index),
+            RefWidth::Eight => self.chunk_stream::<true>(start, end, index),
+        }
+    }
+
+    fn chunk_stream<const WIDE: bool>(
+        &self,
+        start: usize,
+        end: usize,
+        index: usize,
+    ) -> Result<Option<ChunkSummary>, MaterializeError> {
         let Some(bytes) = self.bytes.get(..end) else {
             return Ok(None);
         };
-        let width = self.archive.width;
         let mut pos = start;
         let mut depth = 0_usize;
         let mut name_done = false;
         let mut chunk = 0_usize;
         while pos < end {
-            let (lexed, next) = lex(bytes, pos, width)
+            let (lexed, next) = lex_fast::<WIDE>(bytes, pos)
                 .map_err(|error| MaterializeError::Malformed(CodecError::malformed(error)))?;
             pos = next;
             match lexed {
@@ -491,96 +525,6 @@ impl<'a> ArchiveLease<'a> {
             }
         }
         Ok(None)
-    }
-}
-
-/// Stack-backed name-part buffer avoiding per-record heap allocations when
-/// materializing leased records (falls back to a `Vec` only beyond 8 parts).
-#[derive(Default)]
-struct SmallStrParts<'a> {
-    inline: [&'a str; 8],
-    inline_len: usize,
-    overflow: Vec<&'a str>,
-}
-
-impl<'a> SmallStrParts<'a> {
-    #[inline]
-    fn push(&mut self, part: &'a str) {
-        if self.overflow.is_empty() && self.inline_len < self.inline.len() {
-            self.inline[self.inline_len] = part;
-            self.inline_len += 1;
-        } else {
-            if self.overflow.is_empty() {
-                self.overflow.reserve(self.inline_len + 4);
-                self.overflow
-                    .extend_from_slice(&self.inline[..self.inline_len]);
-            }
-            self.overflow.push(part);
-        }
-    }
-
-    #[inline]
-    fn as_slice(&self) -> &[&'a str] {
-        if self.overflow.is_empty() {
-            &self.inline[..self.inline_len]
-        } else {
-            &self.overflow
-        }
-    }
-
-    #[inline]
-    fn is_empty(&self) -> bool {
-        self.as_slice().is_empty()
-    }
-
-    #[inline]
-    fn len(&self) -> usize {
-        self.as_slice().len()
-    }
-
-    #[inline]
-    fn first(&self) -> Option<&'a str> {
-        self.as_slice().first().copied()
-    }
-
-    #[inline]
-    fn is_history_section_chain(&self) -> bool {
-        matches!(
-            self.as_slice(),
-            ["End", "of", "ASM" | "ACIS", "History", "Section"]
-        )
-    }
-
-    fn join_all(&self) -> String {
-        Self::join_slice(self.as_slice())
-    }
-
-    fn join_prefix(&self, len: usize) -> String {
-        let slice = self.as_slice();
-        Self::join_slice(slice.get(..len).unwrap_or_default())
-    }
-
-    fn join_slice(parts: &[&str]) -> String {
-        match parts {
-            [] => String::new(),
-            [only] => (*only).to_owned(),
-            many => {
-                let total = many
-                    .iter()
-                    .map(|p| p.len())
-                    .sum::<usize>()
-                    .checked_add(many.len() - 1)
-                    .unwrap_or(0);
-                let mut out = String::with_capacity(total);
-                for (index, part) in many.iter().enumerate() {
-                    if index > 0 {
-                        out.push('-');
-                    }
-                    out.push_str(part);
-                }
-                out
-            }
-        }
     }
 }
 
@@ -655,6 +599,165 @@ impl<'a> BoundRevisions<'a> {
             .key_at(pos)
             .ok_or(MaterializeError::UnknownRevision)?;
         self.lease.materialize_as(key, ledger, authority)
+    }
+
+    /// Materialize every revision of this batch into one shared [`Token`] slab
+    /// under one [`MemoryReservation`].
+    pub fn materialize_all_as(
+        &self,
+        ledger: &MemoryLedger,
+        authority: ExecutionAuthority,
+    ) -> Result<MaterializedBatch, MaterializeError> {
+        let count = self.len();
+        if count == 0 {
+            return Ok(MaterializedBatch {
+                records: Vec::new(),
+                reservation: None,
+            });
+        }
+        let mut total_requested = 0_u64;
+        let mut total_tokens = 0_usize;
+        let mut overflow_slab = false;
+        for pos in 0..count {
+            let key = self
+                .batch
+                .key_at(pos)
+                .ok_or(MaterializeError::UnknownRevision)?;
+            let meta = self.lease.meta_checked(key)?;
+            let requested = meta.materialization_bytes();
+            if authority == ExecutionAuthority::SpeculativeWorker
+                && requested > MAX_MATERIALIZED_RECORD_BYTES
+            {
+                return Err(MaterializeError::ReservationDenied { requested });
+            }
+            total_requested = total_requested
+                .checked_add(requested)
+                .ok_or_else(|| malformed("batch materialization bytes overflow"))?;
+            let tok_len = usize::try_from(meta.token_count())
+                .map_err(|_| malformed("record token count exceeds the address space"))?;
+            match total_tokens.checked_add(tok_len) {
+                Some(sum) => total_tokens = sum,
+                None => overflow_slab = true,
+            }
+        }
+        if u32::try_from(total_tokens).is_err() {
+            overflow_slab = true;
+        }
+        let reservation =
+            match authority {
+                ExecutionAuthority::SpeculativeWorker => ledger
+                    .try_reserve(total_requested)
+                    .ok_or(MaterializeError::ReservationDenied {
+                        requested: total_requested,
+                    })?,
+                ExecutionAuthority::GlobalCoordinator => ledger
+                    .try_reserve(total_requested)
+                    .unwrap_or_else(|| ledger.reserve_mandatory(total_requested)),
+            };
+
+        if overflow_slab {
+            let mut records = Vec::with_capacity(count);
+            for pos in 0..count {
+                let key = self
+                    .batch
+                    .key_at(pos)
+                    .ok_or(MaterializeError::UnknownRevision)?;
+                let meta = self.lease.meta_checked(key)?;
+                let capacity = usize::try_from(meta.token_count())
+                    .map_err(|_| malformed("record token count exceeds the address space"))?;
+                let mut tokens = Vec::with_capacity(capacity);
+                let (start, end, flags) = match self.lease.archive.width {
+                    RefWidth::Four => self.lease.lex_record_into::<false>(meta, &mut tokens)?,
+                    RefWidth::Eight => self.lease.lex_record_into::<true>(meta, &mut tokens)?,
+                };
+                let token_slice = if tokens.is_empty() {
+                    TokenSlice::empty()
+                } else if let Ok(len_u32) = u32::try_from(tokens.len()) {
+                    TokenSlice::from_slab_parts(Arc::<[Token]>::from(tokens), 0, len_u32, flags)
+                } else {
+                    TokenSlice::from_vec(tokens)
+                };
+                let index = meta
+                    .resolved_slot()
+                    .index()
+                    .ok_or_else(|| malformed("record slot exceeds the address space"))?;
+                records.push(Record {
+                    index,
+                    name: self.lease.archive.kind_name(meta.kind()).to_owned(),
+                    tokens: token_slice,
+                    offset: start,
+                    len: end - start,
+                });
+            }
+            return Ok(MaterializedBatch {
+                records,
+                reservation: Some(reservation),
+            });
+        }
+
+        let mut slab_tokens = Vec::with_capacity(total_tokens);
+        let mut spans: Vec<(u32, u32, u8, usize, String, usize, usize)> = Vec::with_capacity(count);
+        match self.lease.archive.width {
+            RefWidth::Four => self.lex_batch::<false>(&mut slab_tokens, &mut spans)?,
+            RefWidth::Eight => self.lex_batch::<true>(&mut slab_tokens, &mut spans)?,
+        }
+        let slab: Option<Arc<[Token]>> =
+            (!slab_tokens.is_empty()).then(|| Arc::<[Token]>::from(slab_tokens));
+        let mut records = Vec::with_capacity(count);
+        for (tok_start, tok_len, flags, index, name, offset, len) in spans {
+            let tokens = match (&slab, tok_len) {
+                (Some(slab), len_u32) if len_u32 > 0 => {
+                    TokenSlice::from_slab_parts(Arc::clone(slab), tok_start, len_u32, flags)
+                }
+                _ => TokenSlice::empty(),
+            };
+            records.push(Record {
+                index,
+                name,
+                tokens,
+                offset,
+                len,
+            });
+        }
+        Ok(MaterializedBatch {
+            records,
+            reservation: Some(reservation),
+        })
+    }
+
+    fn lex_batch<const WIDE: bool>(
+        &self,
+        slab_tokens: &mut Vec<Token>,
+        spans: &mut Vec<(u32, u32, u8, usize, String, usize, usize)>,
+    ) -> Result<(), MaterializeError> {
+        for pos in 0..self.len() {
+            let key = self
+                .batch
+                .key_at(pos)
+                .ok_or(MaterializeError::UnknownRevision)?;
+            let meta = self.lease.meta_checked(key)?;
+            let tok_start = slab_tokens.len();
+            let (start, end, flags) = self.lease.lex_record_into::<WIDE>(meta, slab_tokens)?;
+            let tok_len = slab_tokens.len() - tok_start;
+            let tok_start_u32 = u32::try_from(tok_start)
+                .map_err(|_| malformed("batch token slab exceeds u32 index space"))?;
+            let tok_len_u32 = u32::try_from(tok_len)
+                .map_err(|_| malformed("record token count exceeds u32 index space"))?;
+            let index = meta
+                .resolved_slot()
+                .index()
+                .ok_or_else(|| malformed("record slot exceeds the address space"))?;
+            spans.push((
+                tok_start_u32,
+                tok_len_u32,
+                flags,
+                index,
+                self.lease.archive.kind_name(meta.kind()).to_owned(),
+                start,
+                end - start,
+            ));
+        }
+        Ok(())
     }
 }
 

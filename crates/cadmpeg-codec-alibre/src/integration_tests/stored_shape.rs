@@ -22,8 +22,10 @@ use cadmpeg_ir::Exactness;
 
 use super::history::operation;
 use super::{decode, LOFT, LOFT_HALF_WIDTH, LOFT_HEIGHT, P10A, P10B};
-use crate::history::{Curve, Feature, Frame, History, Operation, Primitive, Sketch, Support, Vec2};
+use crate::frame::{Frame, Vec2};
+use crate::history::{Feature, History, Operation};
 use crate::loss::AlibreLossCode;
+use crate::sketch::{Curve, Primitive, Sketch, Support};
 
 const LOFT_CIRCLE_RADIUS: f64 = 8.0;
 const LOFT_FIT_MM: f64 = 0.003;

@@ -38,9 +38,8 @@ use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{AppearanceBinding, AppearanceTarget};
+use cadmpeg_ir::codec::write::target::ResolvedWrite;
 use cadmpeg_ir::codec::write::{
-    edge_ranges::{state_edge_ranges, EdgeRangeNotes},
-    target::ResolvedWrite,
     ArenaCoverage, ArenaDisposition, ArenaDispositions, Consumption, EncodeInput, ExportBody,
     NativeDispositions, WritePath,
 };
@@ -65,6 +64,7 @@ use cadmpeg_ir::topology::{Body, Color, FaceBoundary, Sense};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::up_axis::UpAxis;
 use cadmpeg_ir::CadIr;
+use cadmpeg_lower::edge_ranges::{state_edge_ranges, EdgeRangeNotes};
 
 use crate::brep::nurbs::Nurbs;
 use crate::loss::UsdLossCode;

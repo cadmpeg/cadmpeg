@@ -1711,7 +1711,9 @@ macro_rules! declare_arena_name {
         }
 
         impl ArenaName {
-            pub(crate) fn record_kind(home: &str, field: &str) -> Option<crate::schema::EntityKind> {
+            /// The kind of the records in the arena `field` of the home `home`.
+            #[must_use]
+            pub fn record_kind(home: &str, field: &str) -> Option<crate::schema::EntityKind> {
                 $(if home == stringify!($home) && field == stringify!($field) {
                     return Some(<$ty as crate::schema::ArenaRecord>::KIND);
                 })*

@@ -67,6 +67,12 @@ impl SourceUnitCarriers {
         }
     }
 
+    /// A distance between source-unit positions, in millimetres.
+    pub(super) fn millimetres(&self, distance: f64) -> f64 {
+        self.length_scale_mm
+            .map_or(distance, |scale| distance * scale.get())
+    }
+
     fn scale_product_translation(&self, transform: &mut Transform) -> Result<(), CodecError> {
         if let Some(scale) = self.length_scale_mm {
             *transform = transform.scaled_translation(scale).ok_or_else(|| {
@@ -1236,6 +1242,15 @@ mod tests {
             assert!(matches!(error, CodecError::NotImplemented(_)), "{error}");
             assert!(ir.geometry.coedges.is_empty());
         });
+    }
+
+    #[test]
+    fn a_source_distance_is_stated_in_millimetres() {
+        let inch = SourceUnitCarriers::new(PositiveReal::new(25.4));
+        assert!((inch.millimetres(0.5) - 12.7).abs() <= 1.0e-12);
+        let millimetre = SourceUnitCarriers::new(PositiveReal::new(1.0));
+        assert!((millimetre.millimetres(0.5) - 0.5).abs() <= 1.0e-12);
+        assert!((SourceUnitCarriers::default().millimetres(0.5) - 0.5).abs() <= 1.0e-12);
     }
 
     #[test]

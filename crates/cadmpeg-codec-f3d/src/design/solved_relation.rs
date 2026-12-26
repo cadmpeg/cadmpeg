@@ -26,7 +26,7 @@ fn position_tolerance(size: f64, linear_tolerance: f64) -> f64 {
     linear_tolerance.max(EPS_POSITION * (1.0 + size))
 }
 
-pub(super) fn points_close(first: Point2, second: Point2, linear_tolerance: f64) -> bool {
+pub(crate) fn points_close(first: Point2, second: Point2, linear_tolerance: f64) -> bool {
     let size = [first.u, first.v, second.u, second.v]
         .into_iter()
         .fold(0.0_f64, |size, value| size.max(value.abs()));
