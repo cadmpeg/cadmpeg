@@ -824,13 +824,48 @@ fn acis_base_extensions_do_not_shift_shared_entity_fields() {
 }
 
 #[test]
-fn legacy_spline_context_is_reported_and_retained_with_its_solved_surface() {
+fn typed_acis_105_exactsur_decodes_without_legacy_extension_loss() {
     let source = b"105 0 1 0\n\
 body $-1 $1 $-1 $-1 #\n\
 lump $-1 $-1 $2 $0 #\n\
 shell $-1 $-1 $-1 $3 $1 #\n\
 face $-1 $-1 $-1 $2 $-1 $4 0 0 #\n\
 spline-surface $-1 0 { exactsur nubs 1 1 open open none none 2 2 0 1 1 1 0 1 1 1 0 0 0 10 0 0 0 10 0 10 10 0 0 } #\n\
+End-of-ACIS-data\n";
+    let result = cadmpeg_test_support::EditableDecodeResult::from(decode_bytes(source));
+    assert_eq!(result.ir().geometry.faces.len(), 1);
+    assert!(matches!(
+        result.ir().geometry.surfaces[0].geometry.solved(),
+        Some(SolvedSurfaceGeometry::Nurbs(_))
+    ));
+    assert!(
+        !result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == SatLossCode::SourceRecordExtensionsUnprojected.kind()),
+        "fully typed ACIS 1.5 exactsur should not emit legacy extension loss: {:?}",
+        result.report().losses
+    );
+    assert!(
+        !result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == SatLossCode::GeometryProceduralSurfaceUntyped.kind()),
+        "fully typed ACIS 1.5 exactsur should not be untyped: {:?}",
+        result.report().losses
+    );
+}
+
+#[test]
+fn legacy_spline_context_is_reported_and_retained_with_its_solved_surface() {
+    let source = b"105 0 1 0\n\
+body $-1 $1 $-1 $-1 #\n\
+lump $-1 $-1 $2 $0 #\n\
+shell $-1 $-1 $-1 $3 $1 #\n\
+face $-1 $-1 $-1 $2 $-1 $4 0 0 #\n\
+spline-surface $-1 0 { exactsur nubs 1 1 open open none none 2 2 0 1 1 1 0 1 1 1 0 0 0 10 0 0 0 10 0 10 10 0 0 unmodeled_tail } #\n\
 End-of-ACIS-data\n";
     let result = cadmpeg_test_support::EditableDecodeResult::from(decode_bytes(source));
     assert_eq!(result.ir().geometry.faces.len(), 1);

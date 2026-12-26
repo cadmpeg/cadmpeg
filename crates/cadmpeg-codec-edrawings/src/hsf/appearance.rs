@@ -1017,18 +1017,17 @@ fn collect_style_index<'a>(
         return;
     };
     let is_root = seg_id == tree.root();
-    if !is_root
+    let is_inactive_config = !is_root
         && segment.parent == Some(tree.root())
         && is_numbered(&segment.name, "config")
-        && active_config != Some(seg_id)
-    {
-        return;
-    }
-    if let Some(parent) = segment.parent {
-        if !is_root && needed.contains(segment.name.as_str()) {
-            out.entry((parent, segment.name.as_str()))
-                .and_modify(|slot| *slot = StyleMatch::Ambiguous)
-                .or_insert(StyleMatch::Unique(seg_id));
+        && active_config != Some(seg_id);
+    if !is_inactive_config {
+        if let Some(parent) = segment.parent {
+            if !is_root && needed.contains(segment.name.as_str()) {
+                out.entry((parent, segment.name.as_str()))
+                    .and_modify(|slot| *slot = StyleMatch::Ambiguous)
+                    .or_insert(StyleMatch::Unique(seg_id));
+            }
         }
     }
     for &child in &segment.children {
@@ -1048,25 +1047,25 @@ struct VisitState<'a, 't, 'b> {
 struct VisitScope {
     enclosing_body: Option<usize>,
     enclosing_sub: Option<usize>,
+    in_inactive_config: bool,
 }
 
 fn visit_index(visit: &mut VisitState<'_, '_, '_>, seg_id: SegmentId, scope: VisitScope) {
     let VisitScope {
         enclosing_body,
         enclosing_sub,
+        in_inactive_config,
     } = scope;
     let tree = visit.tree;
     let Some(segment) = tree.segment(seg_id) else {
         return;
     };
     let is_root = seg_id == tree.root();
-    if !is_root
-        && segment.parent == Some(tree.root())
-        && is_numbered(&segment.name, "config")
-        && visit.active_config != Some(seg_id)
-    {
-        return;
-    }
+    let inactive = in_inactive_config
+        || (!is_root
+            && segment.parent == Some(tree.root())
+            && is_numbered(&segment.name, "config")
+            && visit.active_config != Some(seg_id));
 
     let body = if !is_root && enclosing_body.is_none() {
         if let Some(&b_idx) = visit.body_by_seg.get(&seg_id) {
@@ -1080,6 +1079,37 @@ fn visit_index(visit: &mut VisitState<'_, '_, '_>, seg_id: SegmentId, scope: Vis
     } else {
         enclosing_body
     };
+
+    if inactive && body.is_none() {
+        let mut saved_palette: Option<Option<Rc<[[u8; 3]]>>> = None;
+        for record in &segment.records {
+            if let RecordKind::ColourMap(span) = record.kind {
+                if saved_palette.is_none() {
+                    saved_palette = Some(visit.palette.clone());
+                }
+                visit.palette = match tree.parse_record(span) {
+                    Some(Record::ColourMap {
+                        format,
+                        count,
+                        colours,
+                    }) => decode_colour_map(format, count, colours).map(Rc::from),
+                    _ => None,
+                };
+            }
+        }
+        let next_scope = VisitScope {
+            enclosing_body: None,
+            enclosing_sub: None,
+            in_inactive_config: true,
+        };
+        for &child in &segment.children {
+            visit_index(visit, child, next_scope);
+        }
+        if let Some(prev) = saved_palette {
+            visit.palette = prev;
+        }
+        return;
+    }
 
     let sub = if let (Some(b_idx), true) = (enclosing_body, enclosing_sub.is_none()) {
         if segment.name.ends_with("texturedefs") {
@@ -1222,6 +1252,7 @@ fn visit_index(visit: &mut VisitState<'_, '_, '_>, seg_id: SegmentId, scope: Vis
     let next_scope = VisitScope {
         enclosing_body: body,
         enclosing_sub: sub,
+        in_inactive_config: inactive,
     };
     for &child in &segment.children {
         visit_index(visit, child, next_scope);

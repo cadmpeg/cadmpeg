@@ -29,6 +29,19 @@ pub(super) fn unjoined_open_shells(
             && (body.kind == BodyKind::Sheet
                 || (body.kind == BodyKind::Solid && !version.defines_solids()))
     };
+    // The members of a wire body are free curves and points in every version.
+    let wire_bodies = geometry
+        .bodies
+        .iter()
+        .filter(|body| body.kind == BodyKind::Wire)
+        .map(|body| &body.id)
+        .collect::<BTreeSet<_>>();
+    let wire_regions = geometry
+        .regions
+        .iter()
+        .filter(|region| wire_bodies.contains(&region.body))
+        .map(|region| &region.id)
+        .collect::<BTreeSet<_>>();
     if version.defines_open_shells()
         || !has_brep_topology(ir)
         || geometry
@@ -43,10 +56,10 @@ pub(super) fn unjoined_open_shells(
             .regions
             .iter()
             .any(|region| region.unstated.is_some())
-        || geometry
-            .shells
-            .iter()
-            .any(|shell| shell.unstated.is_some() || !shell.members.is_empty())
+        || geometry.shells.iter().any(|shell| {
+            shell.unstated.is_some()
+                || (!shell.members.is_empty() && !wire_regions.contains(&shell.region))
+        })
     {
         return None;
     }

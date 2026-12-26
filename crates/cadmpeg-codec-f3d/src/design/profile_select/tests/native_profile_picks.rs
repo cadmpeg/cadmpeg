@@ -8,6 +8,7 @@ use super::super::{
 };
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse, SketchGeometry};
+use crate::loss::F3dLossCode;
 use crate::record_ids::neutral_sketch_id;
 use crate::test_support::stream_sketch_curve;
 use cadmpeg_core::container::ContainerRole;
@@ -167,6 +168,25 @@ fn bind_loft(
     Vec<DesignConstructionOperandGroup>,
     Circles,
 ) {
+    bind_loft_with(
+        &super::super::ProfileGeometryWork::new(),
+        count,
+        rings,
+        incidence,
+    )
+}
+
+/// [`bind_loft`] with the caps and the counts of `work`.
+fn bind_loft_with(
+    work: &super::super::ProfileGeometryWork,
+    count: u32,
+    rings: &[(u64, u64, bool)],
+    incidence: [u32; 3],
+) -> (
+    BoundSketchSelections,
+    Vec<DesignConstructionOperandGroup>,
+    Circles,
+) {
     let (archive, headers, entities, sketches) = operands(count, rings, incidence);
     let mut groups = (0..count).map(section).collect::<Vec<_>>();
     let scopes = [DesignParameterScope::try_empty(
@@ -182,7 +202,7 @@ fn bind_loft(
     let bound = crate::test_support::zip_fixture::with_scan(&archive, |scan| {
         bind_loft_and_revolve_sketch_selections(
             &cadmpeg_core::decode::test_support::service_decode_context(),
-            &super::super::ProfileGeometryWork::new(),
+            work,
             scan,
             &mut groups,
             &headers,
@@ -253,6 +273,7 @@ fn bind_face(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &super::super::ProfileGeometryWork::new(),
             std::slice::from_ref(&face),
+            &[],
             &resolution,
         )
         .unwrap()
@@ -322,6 +343,32 @@ fn each_loft_section_resolves_to_a_region_with_a_hole() {
             .unwrap()
         );
     }
+}
+
+/// Each Loft section that meets the arrangement cap is counted, and no
+/// selection after them takes a count.
+#[test]
+fn each_loft_section_that_meets_the_arrangement_cap_is_counted() {
+    let work = super::super::ProfileGeometryWork::with_arrangement_work(0);
+    let (bound, _, _) = bind_loft_with(&work, 2, ANNULUS, ONCE);
+    assert!(bound.profiles.is_empty());
+    let capped = |losses: &[cadmpeg_ir::report::loss::LossNote]| {
+        losses
+            .iter()
+            .filter(|loss| loss.code == F3dLossCode::FeatureProfileArrangementCapped.kind())
+            .map(|loss| loss.message.clone())
+            .collect::<Vec<_>>()
+    };
+    let messages = capped(&work.losses());
+    let [message] = messages.as_slice() else {
+        panic!("one capped loss: {messages:?}");
+    };
+    assert!(
+        message.starts_with("2 extrude profile selection(s)"),
+        "{message}"
+    );
+    work.finish_selection();
+    assert_eq!(capped(&work.losses()), messages);
 }
 
 #[test]
