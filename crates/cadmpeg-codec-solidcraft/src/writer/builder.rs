@@ -18,7 +18,6 @@ use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::ErasedSerialize;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::lowering::{lowering_report, FreezeCut};
 use cadmpeg_ir::codec::write::{
     value_unwritable, ArenaCoverage, ArenaDisposition, ArenaDispositions, Consumption,
     DesignArenaDispositions, EncodeInput, ExportBody, NativeDispositions, ProcessArenaDispositions,
@@ -48,6 +47,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::string_values::string_values;
 use cadmpeg_ir::topology::BodyKind;
+use cadmpeg_lower::lowering::{lowering_report, FreezeCut};
 use serde_json::{Map, Value};
 use zip::{CompressionMethod, ZipWriter};
 

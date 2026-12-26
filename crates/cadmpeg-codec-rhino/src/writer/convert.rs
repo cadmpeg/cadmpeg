@@ -12,8 +12,6 @@ use cadmpeg_ir::eval::nurbs_domain_knots;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
-use cadmpeg_ir::codec::write::point_uses::span_samples;
-use cadmpeg_ir::codec::write::use_intervals::UseIntervals;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::geometry::nurbs::homogeneous::{HomogeneousSpline, RANGE_ROUNDING};
@@ -33,6 +31,8 @@ use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::{Coedge, Edge, PcurveUse, Sense};
+use cadmpeg_lower::point_uses::span_samples;
+use cadmpeg_lower::use_intervals::UseIntervals;
 
 use super::exact::{self, PatchChart};
 use super::trims::{pcurve_knots, refine_closest};

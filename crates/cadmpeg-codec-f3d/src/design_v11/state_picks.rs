@@ -272,6 +272,7 @@ impl ScopePicks {
             losses: walked_losses,
             refreshed,
             offset_parents,
+            proven_roles,
             given_up,
         } = self.walked;
         if !given_up.is_empty() {
@@ -293,18 +294,17 @@ impl ScopePicks {
         }
         marks.extend(walked_marks);
         losses.extend(walked_losses);
+        withdraw(
+            losses,
+            F3dLossCode::WorkPlaneInputRolesUnchecked,
+            &proven_roles,
+        );
         if !offset_parents.is_empty() {
-            let kind = F3dLossCode::WorkPlaneOffsetParentInferred.kind();
-            let prefixes: BTreeSet<String> = offset_parents
-                .iter()
-                .map(|id| format!("feature {id}: "))
-                .collect();
-            losses.retain(|loss| {
-                !(loss.code == kind
-                    && prefixes
-                        .iter()
-                        .any(|prefix| loss.message.starts_with(prefix)))
-            });
+            withdraw(
+                losses,
+                F3dLossCode::WorkPlaneOffsetParentInferred,
+                &offset_parents,
+            );
             marks.retain(|mark| {
                 !(matches!(&mark.owner, MarkOwner::Feature(id) if offset_parents.contains(id))
                     && mark.exactness == Exactness::Inferred
@@ -325,12 +325,32 @@ impl ScopePicks {
     }
 }
 
+/// Remove the losses `code` of `features`.
+fn withdraw(losses: &mut Vec<LossNote>, code: F3dLossCode, features: &BTreeSet<FeatureId>) {
+    if features.is_empty() {
+        return;
+    }
+    let kind = code.kind();
+    let prefixes = features
+        .iter()
+        .map(|id| format!("feature {id}: "))
+        .collect::<Vec<_>>();
+    losses.retain(|loss| {
+        loss.code != kind
+            || !prefixes
+                .iter()
+                .any(|prefix| loss.message.starts_with(prefix))
+    });
+}
+
 #[derive(Default)]
 struct Walked {
     marks: Vec<Mark>,
     losses: Vec<LossNote>,
     refreshed: Vec<(FeatureId, exactness::Selected)>,
     offset_parents: BTreeSet<FeatureId>,
+    /// The work planes whose solved frame agrees with the roles of their inputs.
+    proven_roles: BTreeSet<FeatureId>,
     given_up: Vec<GivenUp>,
 }
 
@@ -340,6 +360,7 @@ impl Walked {
         self.losses.extend(later.losses);
         self.refreshed.extend(later.refreshed);
         self.offset_parents.extend(later.offset_parents);
+        self.proven_roles.extend(later.proven_roles);
         self.given_up.extend(later.given_up);
     }
 }
@@ -528,6 +549,7 @@ fn walk_feature_in_scope(
         changed: false,
         unstored: 0,
         marks: &mut walked.marks,
+        proven_roles: &mut walked.proven_roles,
         given_up: &mut walked.given_up,
         unresolved: Vec::new(),
         loft_losses: Vec::new(),
@@ -3184,6 +3206,7 @@ struct FeatureWalker<'a, 'b> {
     changed: bool,
     unstored: usize,
     marks: &'a mut Vec<Mark>,
+    proven_roles: &'a mut BTreeSet<FeatureId>,
     given_up: &'a mut Vec<GivenUp>,
     unresolved: Vec<(F3dLossCode, String)>,
     loft_losses: Vec<(F3dLossCode, String)>,
@@ -5306,6 +5329,9 @@ impl FeatureWalker<'_, '_> {
                         if !self.try_resolve_offset_plane_parent(plane) {
                             self.settle_plane_faces(plane);
                             self.construction("element.value", plane, ExpectedKind::Any);
+                            if self.is_midway(plane) {
+                                self.proven_roles.insert(self.feature.clone());
+                            }
                         }
                     }
                     DatumElement::Axis(axis) => {

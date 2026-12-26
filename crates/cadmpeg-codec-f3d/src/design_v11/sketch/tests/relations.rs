@@ -503,6 +503,151 @@ fn a_native_dimension_binds_its_parameter_and_a_reference_dimension_binds_a_driv
     ));
 }
 
+fn origin_midpoints(lines: &[(&str, [f64; 4])], held: &[&str]) -> (Sketches, Vec<LossNote>) {
+    let mut model = model();
+    model.entities = vec![recorded(point("origin", 0.0), "point#1")];
+    model.constraints.clear();
+    for (key, [from_u, from_v, to_u, to_v]) in lines {
+        let line = SketchGeometry::line(Point2::new(*from_u, *from_v), Point2::new(*to_u, *to_v));
+        model.entities.push(drawn(key, line));
+    }
+    for key in held {
+        model.entities.push(point(key, 0.0));
+        model.constraints.push(related(
+            &format!("on_{key}"),
+            SketchConstraintDefinition::Coincident {
+                entities: vec![eid(key), eid("origin")],
+            },
+        ));
+    }
+    for (key, _) in lines {
+        model.constraints.push(related(
+            &format!("middle_{key}"),
+            SketchConstraintDefinition::Midpoint {
+                point: at("origin"),
+                entity: eid(key),
+            },
+        ));
+    }
+    let record = format!("{STREAM}:sketch-point#1");
+    let no_curves: &[u32] = &[];
+    let incidence = super::super::Incidence::new(Vec::new(), [(record.as_str(), no_curves, true)]);
+    restated(&model, &incidence)
+}
+
+fn origin_midpoint_of(point: &str, line: &str) -> SketchRelation<Planar> {
+    SketchRelation::Midpoint {
+        point: eid(point),
+        of: Operand::Entity(eid(line)),
+    }
+}
+
+fn entity_ids(out: &Sketches) -> Vec<&str> {
+    out.entities
+        .iter()
+        .map(|candidate| candidate.id.as_str())
+        .collect()
+}
+
+#[test]
+fn lines_with_their_middle_at_the_origin_share_one_minted_point_held_there() {
+    let (out, losses) = origin_midpoints(
+        &[
+            ("first", [-3.0, -4.0, 3.0, 4.0]),
+            ("second", [5.0, 0.0, -5.0, 0.0]),
+        ],
+        &[],
+    );
+    assert_eq!(
+        entity_ids(&out),
+        [entity("first"), entity("second"), entity("origin:point")]
+    );
+    let minted = &out.entities[2];
+    let EntityDefinition::Free(cadmpeg_ir::design::ops::sketch::PlanarCurve::Point(position)) =
+        &minted.definition
+    else {
+        panic!("a free point: {minted:#?}");
+    };
+    assert_eq!(position.get(), Point2::new(0.0, 0.0));
+    assert!(minted.roles.is_empty());
+    assert_eq!(
+        out.constraints
+            .iter()
+            .map(|candidate| candidate.relation.clone())
+            .collect::<Vec<_>>(),
+        [
+            origin_midpoint_of("origin:point", "first"),
+            SketchRelation::Coincident {
+                a: Operand::Entity(eid("origin:point")),
+                b: Operand::Frame(cadmpeg_ir::design::selection::PrincipalEntity::Origin),
+            },
+            origin_midpoint_of("origin:point", "second"),
+        ]
+    );
+    assert_eq!(
+        out.constraints[0].id.as_str(),
+        constraint("middle_first").as_str()
+    );
+    assert!(losses.is_empty(), "{losses:#?}");
+}
+
+#[test]
+fn the_one_point_that_a_coincidence_holds_at_the_origin_states_the_middle_of_a_line() {
+    let line = ("line", [-3.0, -4.0, 3.0, 4.0]);
+    let (out, losses) = origin_midpoints(&[line], &["held"]);
+    assert_eq!(entity_ids(&out), [entity("line"), entity("held")]);
+    assert_eq!(out.constraints.len(), 2);
+    assert_eq!(
+        offset_relation(&out.constraints, "middle_line"),
+        origin_midpoint_of("held", "line")
+    );
+    assert!(losses.is_empty(), "{losses:#?}");
+}
+
+#[test]
+fn two_points_held_at_the_origin_leave_the_middle_of_a_line_to_a_minted_point() {
+    let line = ("line", [-3.0, -4.0, 3.0, 4.0]);
+    let (out, _) = origin_midpoints(&[line], &["held", "other"]);
+    assert_eq!(
+        entity_ids(&out),
+        [
+            entity("line"),
+            entity("held"),
+            entity("other"),
+            entity("origin:point")
+        ]
+    );
+    assert_eq!(
+        offset_relation(&out.constraints, "middle_line"),
+        origin_midpoint_of("origin:point", "line")
+    );
+}
+
+#[test]
+fn a_line_with_its_middle_away_from_the_origin_keeps_its_native_midpoint() {
+    let (out, losses) = origin_midpoints(&[("line", [-3.0, -4.0, 3.0, 4.5])], &[]);
+    assert_eq!(entity_ids(&out), [entity("line")]);
+    let [middle] = out.constraints.as_slice() else {
+        panic!("one relation: {:#?}", out.constraints);
+    };
+    assert_eq!(
+        middle.relation,
+        SketchRelation::Native {
+            kind: cadmpeg_core::nonblank_literal!("f3d:midpoint"),
+            operands: vec![
+                Operand::Frame(cadmpeg_ir::design::selection::PrincipalEntity::Origin),
+                Operand::Entity(eid("line")),
+            ],
+            values: Vec::new(),
+        }
+    );
+    assert!(names(
+        &losses,
+        F3dLossCode::DesignSketchRelationNative,
+        &constraint("middle_line")
+    ));
+}
+
 #[test]
 fn a_reference_dimension_without_a_stored_value_is_charged_once() {
     for spatial in [false, true] {

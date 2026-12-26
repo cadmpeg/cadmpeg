@@ -841,3 +841,91 @@ fn a_datum_feature_that_its_datum_names_the_other_way_stays_unresolved() {
     assert_eq!(targets(&result, 64), [60]);
     assert_eq!(count(&result, StepLossCode::PmiDatumFeatureItemsAssumed), 0);
 }
+
+#[test]
+fn a_measure_qualification_qualifies_the_measure_that_it_names() {
+    let result = decode(
+        "#50=VALUE_FORMAT_TYPE_QUALIFIER('NR2 1.3');
+#51=TYPE_QUALIFIER('average');
+#52=VALUE_FORMAT_TYPE_QUALIFIER('NR2 1.2');
+#53=TYPE_QUALIFIER('designed');
+#54=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(-0.1),#1);
+#55=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.2),#1);
+#56=TOLERANCE_VALUE(#54,#55);
+#57=PLUS_MINUS_TOLERANCE(#56,#60);
+#58=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.05),#1);
+#60=DIMENSIONAL_SIZE(#11,'radius');
+#61=DIMENSIONAL_CHARACTERISTIC_REPRESENTATION(#60,#42);
+#62=FLATNESS_TOLERANCE('','',#58,#12);
+#70=MEASURE_QUALIFICATION('','',#41,(#50,#51));
+#71=MEASURE_QUALIFICATION('','',#54,(#52));
+#72=MEASURE_QUALIFICATION('','',#55,(#52));
+#73=MEASURE_QUALIFICATION('','',#58,(#52,#53));",
+    );
+    for (id, name, expected) in [
+        (60, "step:value_format", "NR2 1.3"),
+        (60, "step:tolerance_value_format", "NR2 1.2"),
+        (62, "step:value_format", "NR2 1.2"),
+        (62, "step:type_qualifier", "designed"),
+    ] {
+        let setting = annotation(&result, id).source_settings.get(name);
+        assert!(
+            matches!(
+                setting,
+                Some(NativeOption::Text(Dimension::Literal(text))) if text.as_str() == expected
+            ),
+            "#{id} {name}: {setting:?}"
+        );
+    }
+    let average = DimensionModifier::Native(crate::pmi_words::native("average").expect("a name"));
+    assert_eq!(dimension(&result, 60).modifiers, [average].into());
+    for id in 70..=73 {
+        assert!(!retains_record_number(result.ir(), id), "#{id}");
+    }
+}
+
+#[test]
+fn deviations_with_formats_that_disagree_state_no_format() {
+    let result = decode(
+        "#50=VALUE_FORMAT_TYPE_QUALIFIER('NR2 1.3');
+#52=VALUE_FORMAT_TYPE_QUALIFIER('NR2 1.2');
+#54=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(-0.1),#1);
+#55=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.2),#1);
+#56=TOLERANCE_VALUE(#54,#55);
+#57=PLUS_MINUS_TOLERANCE(#56,#60);
+#60=DIMENSIONAL_SIZE(#11,'radius');
+#61=DIMENSIONAL_CHARACTERISTIC_REPRESENTATION(#60,#42);
+#71=MEASURE_QUALIFICATION('','',#54,(#50));
+#72=MEASURE_QUALIFICATION('','',#55,(#52));",
+    );
+    assert!(annotation(&result, 60).source_settings.is_empty());
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == StepLossCode::PmiValueFormatDisagreed.kind()));
+    for id in [71, 72] {
+        assert!(retains_record_number(result.ir(), id), "#{id}");
+    }
+}
+
+#[test]
+fn a_magnitude_of_a_measure_without_a_quantity_takes_that_of_its_unit() {
+    let result = decode(
+        "#50=MEASURE_WITH_UNIT(CONTEXT_DEPENDENT_MEASURE(0.05),#51);
+#51=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.CENTI.,.METRE.));
+#62=FLATNESS_TOLERANCE('','',#50,#12);",
+    );
+    let PmiDefinition::GeometricTolerance {
+        magnitude: Some(magnitude),
+        ..
+    } = &annotation(&result, 62).definition
+    else {
+        panic!("a tolerance with a magnitude")
+    };
+    assert_eq!(
+        magnitude.get().quantity,
+        cadmpeg_ir::pmi::PmiQuantity::Length
+    );
+    assert!((magnitude.get().value.get() - 0.5).abs() < 1.0e-12);
+}

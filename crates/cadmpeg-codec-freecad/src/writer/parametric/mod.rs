@@ -9,15 +9,14 @@ mod sketch;
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::{
-    lowering::lowering_report, ArenaCoverage, ArenaDisposition, ExportBody, NativeDispositions,
-};
+use cadmpeg_ir::codec::write::{ArenaCoverage, ArenaDisposition, ExportBody, NativeDispositions};
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_lower::lowering::lowering_report;
 
 use super::synthesis::{
     dropped, group, label, note_shortened_texts, omitted_coverage, placement, value,

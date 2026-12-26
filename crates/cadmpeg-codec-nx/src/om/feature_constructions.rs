@@ -43,6 +43,12 @@ const REVOLVE_AXIS_GAP: [u8; 3] = [0xff, 0xff, 0xff];
 const SPHERE_HEADER_PREFIX: [u8; 11] = [
     0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x01, 0x01, 0x00, 0x00,
 ];
+const MIRROR_MATRIX_MARKER: [u8; 12] = [
+    0xff, 0x06, 0xff, 0xff, 0xff, 0xff, 0x01, 0xff, 0x00, 0x00, 0x01, 0x02,
+];
+const MIRROR_MATRIX_SUFFIX: [u8; 12] = [
+    0x00, 0x00, 0x00, 0x01, 0x01, 0x03, 0x02, 0x01, 0x01, 0x00, 0x00, 0xff,
+];
 const ORTHONORMAL_TOLERANCE: f64 = 1.0e-4;
 
 /// Feature-level Boolean mode decoded from `UGS::ModlUtils::BooleanComponent`.
@@ -60,6 +66,7 @@ pub(crate) enum ResolvedExtrudeLimit {
     Distance(String),
     ThroughAll,
     Next,
+    Selected,
 }
 
 /// Parametric limit form of an `EXTRUDE` operation.
@@ -428,6 +435,27 @@ fn parse_extrude_limit_item(
     {
         let next = skip_compact_u15(payload, at + 6)?;
         return Some((ResolvedExtrudeLimit::Next, next));
+    }
+    if sub_name == Some("UGS::SNAP_TO_selected") {
+        if payload.get(at + 1..at + 6) == Some(&[0x03, 0x03, 0x00, side, 0x00]) {
+            let mut cursor = at + 6;
+            if payload.get(cursor) == Some(&0xff) {
+                cursor += 1;
+            } else {
+                let token = PayloadIndexToken::read(payload.get(cursor..)?)?;
+                resolve_expression_name(token.value(), ext_links, exp_tables)?;
+                cursor += token.raw().len();
+            }
+            let next = skip_compact_u15(payload, cursor)?;
+            return Some((ResolvedExtrudeLimit::Selected, next));
+        }
+        if matches!(
+            payload.get(at + 1..at + 7),
+            Some([0x01, 0x06, 0x00 | 0x01, 0x00, 0x00, 0xff])
+        ) {
+            let next = skip_compact_u15(payload, at + 7)?;
+            return Some((ResolvedExtrudeLimit::Selected, next));
+        }
     }
     None
 }
@@ -862,11 +890,14 @@ pub(crate) fn parse_draft_construction(
     out
 }
 
-/// Decodes the mirror datum plane of a `Mirror Feature` operation.
+/// Decodes the mirror plane of a `Mirror Feature` operation from a unique
+/// linked `DatumPlane` object or from its inline 3x4 Householder reflection
+/// matrix `[M | t]`.
 pub(crate) fn parse_mirror_construction(
     payload: &[u8],
     ext_links: &ExtLinkTable,
     model_tables: &[ModelObjectTable<'_>],
+    length_scale: f64,
     tolerances: &Tolerances,
 ) -> Option<ResolvedMirror> {
     if payload.get(1..5) != Some(&STD_FEATURE_HEADER) {
@@ -885,12 +916,99 @@ pub(crate) fn parse_mirror_construction(
             }
         }
     }
-    if planes.len() != 1 {
+    if planes.len() == 1 {
+        return Some(ResolvedMirror {
+            plane: planes.into_iter().next()?,
+        });
+    }
+    parse_inline_mirror_plane(payload, length_scale, tolerances)
+        .map(|plane| ResolvedMirror { plane })
+}
+
+fn parse_inline_mirror_plane(
+    payload: &[u8],
+    length_scale: f64,
+    tolerances: &Tolerances,
+) -> Option<PlaneValue> {
+    let mp = find(payload, &MIRROR_MATRIX_MARKER)?;
+    // Skip `MIRROR_MATRIX_MARKER` plus the 1-byte matrix class ordinal.
+    let mut at = mp + MIRROR_MATRIX_MARKER.len() + 1;
+    let mut vals = [0.0; 12];
+    for dst in &mut vals {
+        *dst = read_om_scalar(payload, &mut at)?;
+    }
+    if payload.get(at..at + MIRROR_MATRIX_SUFFIX.len()) != Some(&MIRROR_MATRIX_SUFFIX) {
         return None;
     }
-    Some(ResolvedMirror {
-        plane: planes.into_iter().next()?,
-    })
+    let m = [
+        [vals[0], vals[1], vals[2]],
+        [vals[4], vals[5], vals[6]],
+        [vals[8], vals[9], vals[10]],
+    ];
+    let t = Vector3::new(vals[3], vals[7], vals[11]);
+
+    // Extract unit normal from the largest-norm row of `M - I` and verify
+    // `M == I - 2 n n^T` with `det(M) == -1`.
+    let mut best_row = Vector3::new(0.0, 0.0, 0.0);
+    let mut best_len_sq = 0.0;
+    for (r, row) in m.iter().enumerate() {
+        let candidate = Vector3::new(
+            row[0] - if r == 0 { 1.0 } else { 0.0 },
+            row[1] - if r == 1 { 1.0 } else { 0.0 },
+            row[2] - if r == 2 { 1.0 } else { 0.0 },
+        );
+        let len_sq = candidate.dot(candidate);
+        if len_sq > best_len_sq {
+            best_len_sq = len_sq;
+            best_row = candidate;
+        }
+    }
+    if best_len_sq <= ORTHONORMAL_TOLERANCE * ORTHONORMAL_TOLERANCE {
+        return None;
+    }
+    let normal = UnitVector3::normalized(best_row)?;
+    let n = Vector3::from(normal);
+    let n_arr = [n.x, n.y, n.z];
+    for (r, row) in m.iter().enumerate() {
+        for (c, &entry) in row.iter().enumerate() {
+            let expected = (if r == c { 1.0 } else { 0.0 }) - 2.0 * n_arr[r] * n_arr[c];
+            if (entry - expected).abs() > ORTHONORMAL_TOLERANCE {
+                return None;
+            }
+        }
+    }
+    let det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
+        - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+        + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+    if (det + 1.0).abs() > ORTHONORMAL_TOLERANCE {
+        return None;
+    }
+
+    // For a reflection across a plane passing through `p0`, `t = 2 (n · p0) n`.
+    let t_proj = t.dot(n);
+    let t_perp = Vector3::new(t.x - t_proj * n.x, t.y - t_proj * n.y, t.z - t_proj * n.z);
+    let t_norm = t.dot(t).sqrt();
+    if t_perp.dot(t_perp).sqrt() > ORTHONORMAL_TOLERANCE * (1.0 + t_norm) {
+        return None;
+    }
+    let half_dist = 0.5 * t_proj * length_scale;
+    let origin = FinitePoint3::new(Point3::new(
+        half_dist * n.x,
+        half_dist * n.y,
+        half_dist * n.z,
+    ))?;
+    let reference = if n.x.abs() < 0.9 {
+        Vector3::new(1.0, 0.0, 0.0)
+    } else {
+        Vector3::new(0.0, 1.0, 0.0)
+    };
+    let x_axis = normal.perpendicular_direction(reference)?;
+    let plane = PlaneValue {
+        origin,
+        normal,
+        x_axis,
+    };
+    plane.is_orthonormal(tolerances).then_some(plane)
 }
 
 /// Decodes the origin, axis direction, diameter expression, and height
