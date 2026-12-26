@@ -15,6 +15,7 @@ use cadmpeg_test_support::ids::mint;
 use std::collections::BTreeMap;
 
 mod compact_selections;
+mod parameter_scalars;
 
 const CONTROL_CLASS_OFFSET: usize = 60;
 

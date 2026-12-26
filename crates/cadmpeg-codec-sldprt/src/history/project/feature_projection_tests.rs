@@ -821,6 +821,33 @@ fn sketch_block_placement_reads_the_record_of_a_supplemental_lane_with_any_paddi
 }
 
 #[test]
+fn a_block_instance_takes_the_placement_of_the_active_configuration() {
+    const IDENTITY: [f64; 9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+    const QUARTER_TURN: [f64; 9] = [0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+    let lanes = [("0", IDENTITY), ("1", QUARTER_TURN), ("2", IDENTITY)].map(|(slot, rows)| {
+        let mut lane = feature_input_lane(slot, Some(slot));
+        lane.native_payload = block_instance_payload(25, 0, 0, rows).into();
+        lane
+    });
+    for (active, axes) in [
+        (Some(0), "1,0,0,0,1,0,0,0,1"),
+        (Some(1), "0,1,0,-1,0,0,0,0,1"),
+        (None, "1,0,0,0,1,0,0,0,1"),
+    ] {
+        let mut histories = block_instance_history("25");
+        let mut votes = StreamVotes::new(active);
+        crate::resolved_features::reference_geometry::enrich_history_sketch_block_references(
+            &mut histories,
+            &lanes,
+            &[],
+            &mut votes,
+        );
+        assert_eq!(histories[0].features[0].properties["BlockAxes"], axes);
+        assert_eq!(votes.loss().is_some(), active.is_none());
+    }
+}
+
+#[test]
 fn sketch_block_placement_refuses_an_identity_flag_the_rows_contradict() {
     const QUARTER_TURN: [f64; 9] = [0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
     const IDENTITY: [f64; 9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];

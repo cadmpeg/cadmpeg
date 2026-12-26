@@ -2,13 +2,15 @@
 
 use super::super::{CLASS_MARKER, NAME_MARKER};
 use super::{
-    compact_reference_plane_frame, explicit_reference_plane_frame, reference_plane_frame_key,
-    resolved_reference_point, sketch_block_identity_normalization_origin,
+    compact_reference_plane_frame, explicit_reference_plane_frame, orthonormal_frame,
+    reference_axes, reference_plane_frame_key, reference_points, resolved_reference_point,
+    sketch_block_identity_normalization_origin,
 };
 use crate::records::FeatureSource;
 use crate::records::ObjectId;
 use crate::records::{Feature, FeatureHistory, FeatureInputLane, FeatureInputName};
 use crate::resolved_features::scalars::named_lanes;
+use crate::resolved_features::stream_votes::StreamVotes;
 use crate::test_support::history::bare_lane;
 use crate::test_support::history::history;
 use crate::test_support::name_record;
@@ -52,6 +54,65 @@ fn reference_point_history() -> FeatureHistory {
         source_id: FeatureSource::from_value(2080),
         ..history_feature("point", "Point1", "3DPoint", Some("moRefPoint_c"))
     }])
+}
+
+fn reference_axis_lane(x: f64) -> FeatureInputLane {
+    let mut payload = name_record("Axis1");
+    for value in [x, 0.0, 0.0, x, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0_f64] {
+        payload.extend(value.to_le_bytes());
+    }
+    let mut lane = reference_point_lane(243, 4, [0.0; 3]);
+    lane.names[0].value = "Axis1".into();
+    lane.native_payload = payload.into();
+    lane
+}
+
+fn in_slots(lanes: [FeatureInputLane; 2]) -> [FeatureInputLane; 2] {
+    let mut slot = 0;
+    lanes.map(|lane| {
+        let own = FeatureInputLane {
+            id: format!("lane-{slot}"),
+            configuration: Some(slot.to_string()),
+            ..lane
+        };
+        slot += 1;
+        own
+    })
+}
+
+#[test]
+fn a_datum_takes_the_place_of_the_active_configuration() {
+    let points = in_slots([[0.0; 3], [0.0, 0.0, 0.005]].map(|at| reference_point_lane(243, 4, at)));
+    let axes = in_slots([0.001, 0.002].map(reference_axis_lane));
+    let mut axis = reference_point_history();
+    axis.features[0].name = "Axis1".into();
+    axis.features[0].input_class = Some("moRefAxis_c".into());
+    for (active, z, x) in [(Some(0), 0.0, 1.0), (Some(1), 5.0, 2.0), (None, 0.0, 1.0)] {
+        let mut votes = StreamVotes::new(active);
+        let read = reference_points(&[reference_point_history()], &points, &mut votes).unwrap();
+        assert_eq!(read["point"], Point3::new(0.0, 0.0, z));
+        assert_eq!(votes.loss().is_some(), active.is_none());
+
+        let mut votes = StreamVotes::new(active);
+        let read = reference_axes(
+            std::slice::from_ref(&axis),
+            &axes,
+            &std::collections::HashMap::new(),
+            &mut votes,
+        );
+        let line = (Point3::new(x, 0.0, 0.0), Vector3::new(0.0, 0.0, 1.0));
+        assert_eq!(read.unwrap()["point"].line, Some(line));
+        assert_eq!(votes.loss().is_some(), active.is_none());
+    }
+}
+
+#[test]
+fn a_frame_is_orthonormal_where_the_second_axis_almost_repeats_the_first() {
+    let x = Vector3::new(1.0 + 4.0e-10, 0.0, 0.0);
+    let y = Vector3::new(1.0e-3_f64.cos(), 1.0e-3_f64.sin(), 0.0);
+    let (_, x, y, _) = orthonormal_frame(Point3::new(0.0, 0.0, 0.0), x, y).unwrap();
+    assert!(x.dot(y).abs() < 1.0e-12, "{}", x.dot(y));
+    assert!((x.norm() - 1.0).abs() < 1.0e-15);
 }
 
 #[test]

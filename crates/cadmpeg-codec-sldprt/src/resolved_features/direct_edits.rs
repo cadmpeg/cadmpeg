@@ -221,7 +221,7 @@ pub(crate) fn move_face_directions(
     for ((history_index, feature_index), candidates) in candidates {
         let same = |left: &Option<UnitVector3>, right: &Option<UnitVector3>| {
             left.zip(*right).is_some_and(|(left, right)| {
-                let apart = left.as_raw() - right.as_raw();
+                let apart = *left.as_raw() - *right.as_raw();
                 [apart.x, apart.y, apart.z].iter().all(|part| {
                     part.abs() <= EPS_DIRECT_EDITS_ENRICH_HISTORY_MOVE_FACE_TRANSLATIONS_E12
                 })

@@ -11,7 +11,7 @@ use crate::records::{
     FeatureInputScalar, FeatureInputScalarRole,
 };
 use crate::resolved_features::stream_votes::StreamVotes;
-use crate::test_support::records::history_feature;
+use crate::test_support::records::{boss, dimension_lane, history_feature};
 use cadmpeg_test_support::bytes::set_fields;
 use std::collections::BTreeMap;
 
@@ -511,4 +511,31 @@ fn extrude_depths_take_their_stored_metres_over_the_inch_display() {
     let one_sided = enriched("Blind", None);
     assert_eq!(one_sided["D1"], "38.1mm");
     assert_eq!(one_sided["D2"], "6");
+}
+
+#[test]
+fn a_dimension_takes_the_value_of_the_active_configuration() {
+    let lanes = [("0", 0.01), ("1", 0.02)].map(|(slot, metres)| dimension_lane(slot, metres));
+    for (active, shown) in [(Some(0), "10mm"), (Some(1), "20mm"), (None, "10mm")] {
+        let mut histories = [boss()];
+        let mut votes = StreamVotes::new(active);
+        enrich_history_parameters(&mut histories, &lanes, false, &mut votes);
+        assert_eq!(histories[0].features[0].parameters["D1"], shown);
+        assert_eq!(votes.loss().is_some(), active.is_none());
+
+        let mut histories = [boss()];
+        let stated = cadmpeg_core::nonblank_literal!("D1");
+        let parameters = &mut histories[0].features[0].parameters;
+        parameters.insert(stated, "15mm".into());
+        enrich_history_parameters(&mut histories, &lanes, true, &mut votes);
+        let shown = if active.is_some() { shown } else { "15mm" };
+        assert_eq!(histories[0].features[0].parameters["D1"], shown);
+    }
+
+    let mut unread = lanes;
+    unread[0].scalars[0].value = None;
+    let mut histories = [boss()];
+    let mut votes = StreamVotes::new(Some(0));
+    enrich_history_parameters(&mut histories, &unread, false, &mut votes);
+    assert_eq!(histories[0].features[0].parameters["D1"], "");
 }

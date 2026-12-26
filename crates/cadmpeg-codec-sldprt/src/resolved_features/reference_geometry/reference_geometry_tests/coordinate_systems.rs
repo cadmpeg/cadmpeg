@@ -223,27 +223,29 @@ fn solved_coordinate_system_constructs_y_from_one_offset_line_axis() {
 }
 
 #[test]
-fn solved_coordinate_system_rejects_cross_lane_disagreement() {
-    let first = coordinate_system_record(
-        "lane-1",
-        [0.0, 0.0, 0.0],
-        &[[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
-        [0, 0, 0],
-    );
-    let second = coordinate_system_record(
-        "lane-2",
-        [0.001, 0.0, 0.0],
-        &[[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
-        [0, 0, 0],
-    );
-    let frames = coordinate_systems(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &[coordinate_system_history()],
-        &[first.lane, second.lane],
-        &mut StreamVotes::default(),
-    )
-    .unwrap();
-    assert!(frames.is_empty());
+fn streams_that_place_a_coordinate_system_apart_leave_the_active_one() {
+    let mut lanes = [("0", 0.0), ("1", 0.001)].map(|(slot, x)| {
+        let axes = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+        let record = coordinate_system_record(slot, [x, 0.0, 0.0], &axes, [0; 3]);
+        FeatureInputLane {
+            configuration: Some(slot.into()),
+            ..record.lane
+        }
+    });
+    let mut read = |votes: &mut StreamVotes| {
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        lanes.reverse();
+        let frames = coordinate_systems(&ctx, &[coordinate_system_history()], &lanes, votes);
+        frames.unwrap()["coordinate-system"].0.x
+    };
+    for (slot, x) in [(0, 0.0), (1, 1.0)] {
+        let mut votes = StreamVotes::new(Some(slot));
+        assert_eq!([read(&mut votes), read(&mut votes)], [x; 2]);
+        assert!(votes.loss().is_none());
+    }
+    let mut votes = StreamVotes::default();
+    read(&mut votes);
+    assert!(votes.loss().is_some());
 }
 
 fn numerical_coordinate_system_lane(

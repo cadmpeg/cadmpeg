@@ -11,7 +11,7 @@ use cadmpeg_ir::units::FinitePoint2;
 use crate::classification::{classify, FeatureClass};
 use crate::design_read::sketches::Sketch;
 use crate::history::literals::parse_point3_mm;
-use crate::records::{Feature, FeatureHistory, FeatureInputLane, ObjectId};
+use crate::records::{Feature, FeatureHistory, ObjectId};
 use crate::resolved_features::reference_geometry::sketch_block_identity_normalization_origin;
 use crate::resolved_features::scalars::NamedLane;
 

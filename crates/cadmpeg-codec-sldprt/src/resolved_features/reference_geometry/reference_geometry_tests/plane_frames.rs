@@ -75,6 +75,10 @@ fn plane_lane(id: &str, payload: Vec<u8>) -> FeatureInputLane {
 }
 
 fn plane(lanes: &[FeatureInputLane]) -> Plane {
+    plane_of(lanes, None)
+}
+
+fn plane_of(lanes: &[FeatureInputLane], active: Option<usize>) -> Plane {
     let histories = vec![history(vec![Feature {
         source_id: FeatureSource::from_value(2080),
         ..history_feature("plane", "Plane3", "Plane", None)
@@ -84,7 +88,7 @@ fn plane(lanes: &[FeatureInputLane]) -> Plane {
         &histories,
         lanes,
         None,
-        &mut StreamVotes::default(),
+        &mut StreamVotes::new(active),
     )
     .unwrap()
     .remove("plane")
@@ -184,6 +188,35 @@ fn a_frame_another_lane_reads_without_a_token_precedes_a_tagged_frame() {
             Vector3::new(0.0, 1.0, 0.0),
         ))
     );
+}
+
+#[test]
+fn a_plane_takes_the_frame_of_the_active_configuration() {
+    let untagged = |x| {
+        let mut payload = plane_name();
+        payload.extend([0xaa; 16]);
+        payload.extend_from_slice(&matrix_only(x));
+        payload.extend([0xaa; 16]);
+        payload
+    };
+    let lanes = [
+        ("0", untagged(0.25)),
+        ("1", untagged(0.75)),
+        ("2", ambiguous_tagged_plane()),
+    ];
+    let lanes = lanes.map(|(slot, payload)| FeatureInputLane {
+        configuration: Some(slot.into()),
+        ..plane_lane(slot, payload)
+    });
+    for (active, x) in [
+        (Some(0), 250.0),
+        (Some(1), 750.0),
+        (Some(2), 12.5),
+        (None, 250.0),
+    ] {
+        let (origin, ..) = plane_of(&lanes, active).frame.unwrap();
+        assert_eq!(origin, Point3::new(x, 0.0, 0.0));
+    }
 }
 
 fn ambiguous_plane_with(frame: &[u8]) -> Vec<u8> {
