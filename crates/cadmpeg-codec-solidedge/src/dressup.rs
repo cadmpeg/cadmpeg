@@ -85,6 +85,8 @@ const CHAMFER_REFERENCE_AFTER_NAME: usize = chamfer_slots::REFERENCE;
 const CHAMFER_EDGES_AFTER_NAME: usize = chamfer_slots::EDGES;
 const CHAMFER_FIRST_AFTER_NAME: usize = chamfer_slots::FIRST;
 const CHAMFER_SECOND_AFTER_NAME: usize = chamfer_slots::SECOND;
+/// Bytes from the edge slot of one chamfer set to that of the next.
+const CHAMFER_STRIDE: usize = 20;
 
 /// Bytes from the end of a function name to each thin-wall slot (§7.5).
 const THINWALL_TYPE_AFTER_NAME: usize = thin_wall_slots::KIND;
@@ -818,16 +820,31 @@ fn chamfer(
     end: usize,
 ) -> Result<Read, String> {
     let kind = double_slot(cluster, types, object, end, CHAMFER_TYPE_AFTER_NAME, "type")?;
-    if !is_proxy(cluster, types, object, end, CHAMFER_EDGES_AFTER_NAME) {
-        return Err("the edge slot names no topology proxy".to_owned());
+    let mut selections = Vec::new();
+    let mut stated = true;
+    loop {
+        let edges_at = stride(CHAMFER_EDGES_AFTER_NAME, selections.len(), CHAMFER_STRIDE)?;
+        if !is_proxy(cluster, types, object, end, edges_at) {
+            break;
+        }
+        let (edges, read) = edges_of(cluster, types, object, end, edges_at)?;
+        stated &= read;
+        selections.push(edges);
     }
-    let (edges, stated) = edges_of(cluster, types, object, end, CHAMFER_EDGES_AFTER_NAME)?;
+    let Some(further) = selections.len().checked_sub(1) else {
+        return Err("the edge slot names no topology proxy".to_owned());
+    };
+    if further > 0 && !is(kind, CHAMFER_EQUAL) {
+        return Err(format!(
+            "the slots of a chamfer of type {kind} with several edge sets are not known"
+        ));
+    }
     let first = measure_slot(
         cluster,
         types,
         object,
         end,
-        CHAMFER_FIRST_AFTER_NAME,
+        stride(CHAMFER_FIRST_AFTER_NAME, further, CHAMFER_STRIDE)?,
         "first setback",
     )?;
     let second =
@@ -859,13 +876,16 @@ fn chamfer(
     }
     Ok(Read {
         operation: FeatureOperation::Chamfer(Box::new(Chamfer {
-            sets: vec![ChamferSet {
-                edges,
-                size: Some(size),
-                reference,
-                flip: None,
-                measure: None,
-            }],
+            sets: selections
+                .into_iter()
+                .map(|edges| ChamferSet {
+                    edges,
+                    size: Some(size.clone()),
+                    reference: reference.clone(),
+                    flip: None,
+                    measure: None,
+                })
+                .collect(),
             controls: BlendControls::default(),
             native_options: BTreeMap::new(),
             source_settings: BTreeMap::new(),

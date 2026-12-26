@@ -535,6 +535,50 @@ fn a_chamfer_of_four_edges_states_four_picks() {
 }
 
 #[test]
+fn a_chamfer_with_several_edge_sets_states_each_set_with_the_setback() {
+    const SETS: [&[([f64; 3], [f64; 3], f64)]; 3] = [
+        &[([0.0, 0.0, 0.01], [1.0, 0.0, 0.0], 0.02)],
+        &[
+            ([0.02, 0.0, 0.01], [0.0, 1.0, 0.0], 0.03),
+            ([0.02, 0.03, 0.01], [-1.0, 0.0, 0.0], 0.02),
+        ],
+        &[([0.0, 0.03, 0.01], [0.0, -1.0, 0.0], 0.03)],
+    ];
+    for n in 1..=SETS.len() {
+        for (kind, read) in [(41.0, true), (43.0, n == 1)] {
+            let mut slots = vec![
+                (68, Dress::Value(Slot::Double(kind))),
+                (136 + 20 * n, Dress::Value(Slot::Dim(0.003))),
+                (164 + 20 * n, Dress::Value(Slot::Dim(0.004))),
+            ];
+            for (k, set) in SETS.iter().take(n).enumerate() {
+                slots.push((128 + 20 * k, Dress::Edges(set)));
+            }
+            let result = decode(dressup_document(CHAMFER, None, &slots));
+            if !read {
+                assert!(unresolved(&result, OperationFamily::Chamfer));
+                assert!(codes(&result).contains(&"feature.dressup-unread".to_owned()));
+                continue;
+            }
+            let chamfer = chamfer(&result);
+            assert_eq!(chamfer.sets.len(), n);
+            for (set, stored) in chamfer.sets.iter().zip(SETS) {
+                let Picks::Named(named) = &set.edges.picks else {
+                    panic!("expected named edges");
+                };
+                assert_eq!(named.as_slice().len(), stored.len());
+                let first = match set.size.as_ref().unwrap() {
+                    ChamferSize::Distance(distance) => Some(distance),
+                    ChamferSize::Distances { first, .. } => first.as_ref(),
+                    other => panic!("expected a setback, found {other:?}"),
+                };
+                assert!(near(mm(first), 3.0));
+            }
+        }
+    }
+}
+
+#[test]
 fn round_of_a_spline_edge_states_the_edge() {
     let result = decode(dressup_document(
         ROUND,
