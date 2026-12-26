@@ -252,6 +252,12 @@ that gate.
   circular loops on one plane additionally require a common center, distinct
   radii, and antipodal endpoints so radius order proves outer versus inner;
   line-only and ambiguous circular loops remain native.
+- A two-edge loop along one cylinder ruling and back, between the cylinder and
+  one plane row, does not bound a cylinder face that has another loop. Its
+  curves stay native with `topology.ruling-slit-native`. Synthetic coverage
+  refuses ends on two rulings, coincident ends, a non-plane or second opposite
+  row, a contour or stored path that contradicts it, and a face without
+  another loop.
 - A non-planar face whose loops have simple parameter polygons with
   pairwise disjoint parameter bounds splits into one region per loop.
   Overlapping, nested, or non-simple parameter polygons remain native. When a
