@@ -95,10 +95,10 @@ impl<'a> Names<'_, 'a> {
             let member = report.stored.members.get(&top);
             let sources = member.map_or(&[][..], |member| &member.sources);
             if entered.insert(top) {
-                self.ctx.charge_entities(
-                    u64_from_index(sources.len()).saturating_add(1),
-                    "read the stored name of a CATIA report cell",
-                )?;
+                for cells in [1, u64_from_index(sources.len())] {
+                    self.ctx
+                        .charge_entities(cells, "read the stored name of a CATIA report cell")?;
+                }
                 let pending = sources.iter().filter(|it| !members.contains_key(it));
                 let before = open.len();
                 open.extend(pending);
