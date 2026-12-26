@@ -1685,6 +1685,27 @@ fn plane_candidates(
     }
     select_stored_frame_branches(scan, &mut candidates, &held_planes)?;
     select_round_edge_origin_branches(scan, &mut candidates);
+    for frame in scan.planes.local_systems.iter().filter(|frame| {
+        frame.classification == crate::surface::LocalSystemClassification::StoredRow
+    }) {
+        let decoded = frame.frame();
+        if let (Some(origin), Some(normal), Some(u_axis)) =
+            (decoded.origin, decoded.normal(), decoded.u_axis())
+        {
+            candidates.insert(
+                frame.surface_id,
+                vec![PlaneCandidate {
+                    equation: PlaneEquation { origin, normal },
+                    chart: Some(PlaneChart {
+                        origin,
+                        normal,
+                        u_axis,
+                    }),
+                    offset: frame.offset,
+                }],
+            );
+        }
+    }
     let mut surface_row_counts = BTreeMap::<u32, usize>::new();
     for row in &scan.surfaces.rows {
         *surface_row_counts.entry(row.id).or_default() += 1;
