@@ -2310,8 +2310,9 @@ fn scrub_lost_pmi(annotation: &mut crate::pmi::PmiAnnotation, lost: &BTreeSet<&s
                 changed = true;
             }
         }
-        crate::pmi::PmiDefinition::Datum { .. } | crate::pmi::PmiDefinition::DatumSystem { .. } => {
-        }
+        crate::pmi::PmiDefinition::Datum { .. }
+        | crate::pmi::PmiDefinition::DatumSystem { .. }
+        | crate::pmi::PmiDefinition::Note { .. } => {}
     }
     if changed {
         annotation.unstated = Some(crate::topology::Unstated::Members);

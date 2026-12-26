@@ -17,7 +17,7 @@ use cadmpeg_ir::eval::normal_pair::NormalPair;
 use cadmpeg_ir::geometry::Curve;
 use cadmpeg_ir::math::{Point3, Vector3};
 
-use super::procedural::{refine, skipped};
+use super::procedural::{refine, refine_with_cache, skipped, RefineCache};
 use super::{Chart, Partials, SecondPartials};
 use crate::canonical::curve::CurveChart;
 use crate::canonical::placement::Placement;
@@ -469,12 +469,25 @@ impl<'ir> CanalChart<'ir> {
         }
     }
 
+    #[cfg(test)]
     fn foot(
         &self,
         eval: &Eval<'_, '_>,
         index: usize,
         x: Point3,
         seed: Option<[f64; 2]>,
+    ) -> Measure<Foot> {
+        let mut cache = RefineCache::default();
+        self.foot_with_cache(eval, index, x, seed, &mut cache)
+    }
+
+    fn foot_with_cache(
+        &self,
+        eval: &Eval<'_, '_>,
+        index: usize,
+        x: Point3,
+        seed: Option<[f64; 2]>,
+        cache: &mut RefineCache,
     ) -> Measure<Foot> {
         let seed = seed.filter(|_| self.seeded(index));
         match &self.supports[index] {
@@ -502,7 +515,8 @@ impl<'ir> CanalChart<'ir> {
                 };
                 let resolution =
                     start.map(|value| INVERSION_PARAMETER_RESOLUTION * value.abs().max(1.0));
-                let Some((uv, reached)) = refine(chart, eval, x, start, |uv| uv, resolution, None)?
+                let Some((uv, reached)) =
+                    refine_with_cache(chart, eval, x, start, |uv| uv, (resolution, None), cache)?
                 else {
                     return Err(no_value("a blend support has no foot point"));
                 };
@@ -652,10 +666,11 @@ impl<'ir> CanalChart<'ir> {
         let mut converged = None;
         let mut previous = f64::INFINITY;
         let seeded = [self.seeded(0), self.seeded(1)];
+        let mut support_caches = [RefineCache::default(), RefineCache::default()];
         for _ in 0..MAX_CANAL_CENTRE_STEPS {
             let feet = [
-                self.foot(eval, 0, centre, seeds[0])?,
-                self.foot(eval, 1, centre, seeds[1])?,
+                self.foot_with_cache(eval, 0, centre, seeds[0], &mut support_caches[0])?,
+                self.foot_with_cache(eval, 1, centre, seeds[1], &mut support_caches[1])?,
             ];
             let reseeded = [0, 1].map(|index| {
                 seeded[index] && seeds[index].map(bits) != Some(bits(feet[index].seed))

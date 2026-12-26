@@ -6,6 +6,7 @@ use crate::design::sketches::{
     NativeOperandField, SketchCircularPattern, SketchCircularPatternInstance, SketchConstraint,
     SketchGeometry, SketchNativeOperand,
 };
+use crate::loss::named_records::NamedRecords;
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 
@@ -1143,10 +1144,10 @@ pub(crate) fn fixed_point_losses(
         })
         .filter_map(|constraint| constraint.native_ref.as_deref())
         .collect::<std::collections::BTreeSet<_>>();
-    let mut counts = std::collections::BTreeMap::<&str, [usize; 3]>::new();
+    let mut counts = std::collections::BTreeMap::<&str, [NamedRecords; 3]>::new();
     for (point, entity) in fixed_points(points, entities) {
         let projected = entity.is_some() || stated.contains(point.id.as_str());
-        counts.entry(stream(point)).or_default()[usize::from(!projected)] += 1;
+        counts.entry(stream(point)).or_default()[usize::from(!projected)].push(&point.id);
     }
     let fixed_curves = curves
         .iter()
@@ -1164,24 +1165,27 @@ pub(crate) fn fixed_point_losses(
         .iter()
         .filter(|point| point.fixed_lane_outside_form() && !ends_fixed_curves(point))
     {
-        counts.entry(stream(point)).or_default()[2] += 1;
+        counts.entry(stream(point)).or_default()[2].push(&point.id);
     }
     let mut losses = Vec::new();
     for (stream, [projected, unprojected, outside]) in counts {
-        if projected != 0 {
-            losses.push(crate::loss::F3dLossCode::SketchFixedPointAssumed.note(format!(
-                "{projected} sketch point(s) in {stream} have the form that f3d.md §3.1 gives for a fixed point; each projects to a planar sketch entity, or to a point of a spatial sketch that sets no other flag lane, that no relation names, and that no stated relation or dimension uses, is read as a fixed point, and states a Fixed relation."
-            )));
+        if !projected.is_empty() {
+            losses.push(crate::loss::F3dLossCode::SketchFixedPointAssumed.note_records(
+                &projected,
+                &format!("sketch point(s) in {stream} have the form that f3d.md §3.1 gives for a fixed point; each projects to a planar sketch entity, or to a point of a spatial sketch that sets no other flag lane, that no relation names, and that no stated relation or dimension uses, is read as a fixed point, and states a Fixed relation."),
+            ));
         }
-        if unprojected != 0 {
-            losses.push(crate::loss::F3dLossCode::SketchFixedPointUnprojected.note(format!(
-                "{unprojected} sketch point(s) in {stream} have the form that f3d.md §3.1 gives for a fixed point but project to no planar sketch entity and to no point of a spatial sketch that sets no other flag lane, that no relation names, and that no stated relation or dimension uses; the reader emits no Fixed relation for them."
-            )));
+        if !unprojected.is_empty() {
+            losses.push(crate::loss::F3dLossCode::SketchFixedPointUnprojected.note_records(
+                &unprojected,
+                &format!("sketch point(s) in {stream} have the form that f3d.md §3.1 gives for a fixed point but project to no planar sketch entity and to no point of a spatial sketch that sets no other flag lane, that no relation names, and that no stated relation or dimension uses; the reader emits no Fixed relation for them."),
+            ));
         }
-        if outside != 0 {
-            losses.push(crate::loss::F3dLossCode::SketchFixedLaneUnassigned.note(format!(
-                "{outside} sketch point(s) in {stream} store `1` in flag lane 3 and `0` in lane 5 without the form that f3d.md §3.1 gives for a fixed point, and a curve that ends at each is not fixed or the point ends no curve; the reader emits no Fixed relation for them, and their native flags keep lane 3."
-            )));
+        if !outside.is_empty() {
+            losses.push(crate::loss::F3dLossCode::SketchFixedLaneUnassigned.note_records(
+                &outside,
+                &format!("sketch point(s) in {stream} store `1` in flag lane 3 and `0` in lane 5 without the form that f3d.md §3.1 gives for a fixed point, and a curve that ends at each is not fixed or the point ends no curve; the reader emits no Fixed relation for them, and their native flags keep lane 3."),
+            ));
         }
     }
     losses

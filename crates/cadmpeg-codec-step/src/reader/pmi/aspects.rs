@@ -315,8 +315,15 @@ impl<'a> Aspects<'a> {
         )
     }
 
-    /// The decoded occurrence of the assembly usage `usage`.
-    pub(in crate::reader) fn occurrence(&self, usage: u64) -> Option<OccurrenceId> {
+    /// The decoded occurrence of `owner`, an assembly usage or its
+    /// `PRODUCT_DEFINITION_SHAPE`.
+    pub(in crate::reader) fn occurrence(&self, owner: u64) -> Option<OccurrenceId> {
+        let usage = self
+            .exchange
+            .records()
+            .get(owner)
+            .and_then(|record| named_parameter(record, "PRODUCT_DEFINITION_SHAPE", 2)?.reference())
+            .unwrap_or(owner);
         self.occurrences.get(&occurrence_id(usage)).cloned()
     }
 

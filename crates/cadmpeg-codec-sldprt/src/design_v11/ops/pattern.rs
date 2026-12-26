@@ -261,7 +261,11 @@ impl Reader<'_> {
     fn direction_face(&mut self, index: usize) -> Option<Construction<kinds::Direction>> {
         let (_, list) = self.context.read.seeds(self.record)?;
         let face = list.directions.get(index)?.as_ref()?;
-        if !matches!(face, WalkedEntity::Face(_) | WalkedEntity::Datum(_)) {
+        let names = matches!(
+            face,
+            WalkedEntity::Face(_) | WalkedEntity::Datum(_) | WalkedEntity::Axis(_)
+        );
+        if !names {
             return None;
         }
         let picks = picks::named(std::iter::once(self.entity(face)))?;
@@ -322,10 +326,26 @@ impl Reader<'_> {
 
     fn linear(&mut self, operands: &PatternOperands<'_>) -> PatternLayout {
         let parameters = &self.record.parameters;
+        // The dimensions can have names of their own, which their kinds tell apart.
+        let record = self.record;
+        // A value without a unit is a count.
+        let renamed = |count: bool| {
+            let names = record.parameters.keys().map(NonBlankString::as_str);
+            let names = names.filter(|name| !["D1", "D2", "D3", "D4"].contains(name));
+            let kinds = |name: &&str| {
+                let whole = self.holds(name, &ValueKind::Integer);
+                whole == count && (whole || self.holds(name, &LENGTH))
+            };
+            crate::sole::sole(names.filter(kinds))
+        };
+        let renamed = renamed(true).zip(renamed(false));
+        let renamed =
+            renamed.filter(|_| !parameters.contains_key("D1") && !parameters.contains_key("D3"));
         let [count, pitch] = match operands.run {
             _ if parameters.contains_key("Count") || parameters.contains_key("Spacing") => {
                 ["Count", "Spacing"]
             }
+            _ if renamed.is_some() => renamed.map_or(["D1", "D3"], |(count, pitch)| [count, pitch]),
             Some(typed) if !parameters.contains_key("D1") || !parameters.contains_key("D3") => {
                 [typed.count.0, typed.spacing.0]
             }
