@@ -13,19 +13,6 @@ pub(crate) const TAG_ONE: u32 = 0x10;
 pub(crate) const TAG_LIST: u32 = 0x8000_0010;
 pub(crate) const MARK_REF: u32 = 0x8000_0000;
 pub(crate) const MARK_ALT: u32 = 0x4000_0000;
-/// The identifier of the slot `(TAG_ONE, mark, id)` at `at`.
-pub(crate) fn typed_one_slot(bytes: &[u8], at: usize) -> Option<u32> {
-    let mark = View::u32_le_at(bytes, at.checked_add(4)?)?;
-    (View::u32_le_at(bytes, at)? == TAG_ONE && matches!(mark, MARK_REF | MARK_ALT))
-        .then(|| View::u32_le_at(bytes, at.checked_add(8)?))?
-}
-/// The identifier of the one-entry list `(TAG_LIST, 1, MARK_REF, id)` at `at`.
-pub(crate) fn typed_list1_slot(bytes: &[u8], at: usize) -> Option<u32> {
-    (View::u32_le_at(bytes, at)? == TAG_LIST
-        && View::u32_le_at(bytes, at.checked_add(4)?)? == 1
-        && View::u32_le_at(bytes, at.checked_add(8)?)? == MARK_REF)
-        .then(|| View::u32_le_at(bytes, at.checked_add(12)?))?
-}
 pub(crate) const DOUBLE_CLASS: &str = "Double Value Object";
 pub(crate) const DIMENSION_CLASS: &str = "CLSID_JDim";
 /// The side values (§6.2).
@@ -43,6 +30,21 @@ pub(crate) fn has_slot_header(bytes: &[u8], at: usize) -> bool {
             .checked_add(4)
             .and_then(|next| View::u32_le_at(bytes, next))
             == Some(MARK_REF)
+}
+
+/// The identifier of the slot `(TAG_ONE, mark, id)` at `at`.
+pub(crate) fn typed_one_slot(bytes: &[u8], at: usize) -> Option<u32> {
+    let mark = View::u32_le_at(bytes, at.checked_add(4)?)?;
+    (View::u32_le_at(bytes, at)? == TAG_ONE && matches!(mark, MARK_REF | MARK_ALT))
+        .then(|| View::u32_le_at(bytes, at.checked_add(8)?))?
+}
+
+/// The identifier of the one-entry list `(TAG_LIST, 1, MARK_REF, id)` at `at`.
+pub(crate) fn typed_list1_slot(bytes: &[u8], at: usize) -> Option<u32> {
+    (View::u32_le_at(bytes, at)? == TAG_LIST
+        && View::u32_le_at(bytes, at.checked_add(4)?)? == 1
+        && View::u32_le_at(bytes, at.checked_add(8)?)? == MARK_REF)
+        .then(|| View::u32_le_at(bytes, at.checked_add(12)?))?
 }
 
 pub(crate) fn scalar_object(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Option<f64> {
