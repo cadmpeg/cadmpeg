@@ -326,7 +326,7 @@ fn hole_before_serialized_profile(
     else {
         panic!("hole")
     };
-    hole.clone()
+    hole.as_ref().clone()
 }
 
 #[test]
