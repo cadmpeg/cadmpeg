@@ -140,12 +140,14 @@ pub(in crate::decode) fn transfer_topology_bound_planes(
             if !conflict {
                 continue;
             }
-            source_carriers.remove_surface(&id);
             for &index in existing {
-                ir.geometry.surfaces[index].geometry =
+                source_carriers.replace_surface_geometry(
+                    ctx,
+                    &mut ir.geometry.surfaces[index],
                     SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
                         record: geometry_section_record(scan, row.offset)?,
-                    });
+                    }),
+                )?;
             }
             annotate(
                 annotations,
