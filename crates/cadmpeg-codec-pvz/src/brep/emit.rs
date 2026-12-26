@@ -7,7 +7,7 @@
 //! is turned (see [`topology::resolve`]); coedge senses and pcurve ranges
 //! follow that traversal.
 
-use cadmpeg_ir::math::array::cross;
+use cadmpeg_ir::math::array::{cross, distance, dot, norm, scale};
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -35,7 +35,7 @@ use cadmpeg_ir::topology::{
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::Exactness;
 
-use super::eval::{curve_interval, dot, nearest_distance, norm, scale};
+use super::eval::{curve_interval, nearest_distance};
 use super::frames::{self, CarrierRefusal, CurveChart, SurfaceChart, UvMap, MILLIMETRES_PER_METRE};
 use super::model::{CurveGeometry, ExactModel, SurfaceGeometry, Vec2, Vec3};
 use super::residue;
@@ -508,7 +508,7 @@ impl Writer<'_, '_, '_, '_> {
                             == self.topology.slot_vertex.get(2 * edge + 1);
                         let extent = loop_topology.coedges[*position]
                             .uv_ends
-                            .map_or(0.0, |[start, end]| super::eval::distance(start, end));
+                            .map_or(0.0, |[start, end]| distance(start, end));
                         let singular_chart = matches!(carrier.transfer, PcurveTransfer::Mapped(_))
                             && extent > DOMAIN_EXTENT_TOLERANCE;
                         self.topology.singular_edges.contains(&edge)

@@ -14,7 +14,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
-use cadmpeg_ir::math::array::cross;
+use cadmpeg_ir::math::array::{cross, dot};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::products::{
     ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
@@ -28,7 +28,6 @@ use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, ProperRigidTransform};
 use cadmpeg_ir::unknown::part::{Cause, GivenUpRecord};
 use cadmpeg_ir::CadIr;
 
-use crate::brep::eval::dot;
 use crate::brep::frames::MILLIMETRES_PER_METRE;
 use crate::loss::PvzLossCode;
 use crate::ol::{MemberGeometry, Mesh};

@@ -14,7 +14,7 @@
 use cadmpeg_ir::design::regions::nesting::Nesting;
 use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::eval::end_order::{sense_from_inside, EndMisses, EndOrder};
-use cadmpeg_ir::math::array::cross;
+use cadmpeg_ir::math::array::{add, cross, distance, dot, norm, scale, sub};
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::shell_volume::turn_about;
@@ -24,7 +24,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_core::CodecError;
 
-use super::eval::{distance, dot, norm, scale, sub, NEAREST_POINT_WORK};
+use super::eval::NEAREST_POINT_WORK;
 use super::model::{CurveGeometry, ExactModel, Face, Vec2, Vec3};
 use super::resolve::{
     band_winding, closure_gap, coedge_geometry, domain_periods, domain_point, edges_along,
@@ -1060,8 +1060,7 @@ fn join_vertices(model: &ExactModel, topology: &mut Topology, slots: usize) {
             .unwrap_or(1.0)
             .max(1.0);
         let mean = scale(
-            list.iter()
-                .fold([0.0; 3], |sum, point| super::eval::add(sum, *point)),
+            list.iter().fold([0.0; 3], |sum, point| add(sum, *point)),
             count.recip(),
         );
         spread.push(

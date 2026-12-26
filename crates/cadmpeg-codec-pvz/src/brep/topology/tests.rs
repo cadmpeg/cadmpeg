@@ -2,9 +2,9 @@
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
 use cadmpeg_core::decode::WorkBudget;
+use cadmpeg_ir::math::array::{dot, sub};
 
 use super::{coincident_partners, domain_normal, resolve, work_limit, Topology};
-use crate::brep::eval::{dot, sub};
 use crate::brep::model::{Conic, CurveGeometry, EdgeCurve, ExactModel, Precision, SurfaceGeometry};
 use crate::brep::resolve::{domain_point, PcurveSlot};
 use crate::layout::token::EXACT_SINGULAR_USE;

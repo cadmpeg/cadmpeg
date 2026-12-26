@@ -11,13 +11,13 @@ use std::collections::HashMap;
 use cadmpeg_ir::disjoint_set::{root, union_to_least};
 use cadmpeg_ir::index::FastBuildHasher;
 
-use super::geom::{dot, sub, to_u32, to_usize, Slot, NONE, V3};
+use super::geom::{to_u32, to_usize, Slot, NONE, V3};
 use super::mesh::Mesh;
 use super::{
     MeshBrepError, MAX_NESTING_RAY_TESTS, MIN_REVERSAL_VOLUME_MM3, NESTING_BBOX_SLACK_MM,
     PLANE_DISTANCE_TOLERANCE_MM, THIN_COMPONENT_FACTOR,
 };
-use cadmpeg_ir::math::array::cross;
+use cadmpeg_ir::math::array::{cross, dot, sub};
 
 const RAY_DIRECTIONS: [V3; 3] = [
     [0.371_5, 0.516_3, 0.770_1],
