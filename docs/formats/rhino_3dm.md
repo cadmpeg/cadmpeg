@@ -4503,7 +4503,33 @@ The symmetry record stores a type byte. Type 2 is rotate symmetry and type 113
 is its prototype form. The nested transform chunk stores the rotation axis as
 two `ON_3dPoint` values. For nested minor version at least 2, type 2 follows the
 axis with four ignored `f64` values. Writers store four quiet NaNs. Type 113
-omits these values.
+omits these values. Type 1 is reflection, and its nested chunk stores the plane
+equation `a, b, c, d` of `ax + by + cz + d = 0`. The coefficients need not be of
+unit length, and `d` uses document length conversion.
+
+CADIR decision: a reflection is a symmetry of the neutral cage with its plane
+and with no component pairs, because the record states no pairs. A rigid or
+uniformly scaled instance placement moves the plane with the cage. Another
+placement keeps no reflection, so it drops the symmetry and an
+`object.decode-diagnostic` loss names it.
+
+The neutral cage has no member for the content below. Where a SubD of the
+document stores it, one `object.decode-diagnostic` loss for each kind names the
+kind and counts how often it was read:
+
+| Content | Stored where |
+|---|---|
+| a symmetry that is not a reflection, or a reflection whose normal is zero | the symmetry record |
+| refined levels | a level count above 1 |
+| a texture mapping | a mapping tag with a nonzero mapping UUID or type |
+| custom texture points | the face addition |
+| face packing | a nonzero face-packing UUID, a face pack ID, or a packing rectangle |
+| per-face material channels | the face addition |
+| per-face colors | the face addition |
+| component groups | the group ID of a component base |
+
+The bounds, saved limit points, render mesh, content serials, and topology and
+geometry hashes are caches that the control cage determines, and have no loss.
 
 Each level is anonymous version 1.1:
 
@@ -4622,6 +4648,27 @@ member emits more than one typed geometry carrier, the same transform is applied
 to every carrier emitted from that member, including a body carrier and any
 point, curve, surface, mesh, or subdivision carrier. The wire format has no
 per-carrier transform or carrier-selection field.
+
+A placement moves the extrusion that states the construction of a surface: its
+direction as a vector, and its native position as a point.
+
+CADIR decision: a definition that no instance reference names is a product
+definition with embedded storage and no occurrence. It states the name and the
+description of the block, and its `native_ref` names the native definition
+record. Its members are in the coordinates of the block, and the root product
+does not list them. A member curve is a wire body with one edge. The edge has
+two vertices where the curve is open, and none where it is closed. The
+definition is stated whole or not at all. Its members stay retained, and an
+`object.decode-diagnostic` loss names the reason, in these cases:
+
+- The definition UUID is duplicated, or the definition type is unset.
+- The definition lists a member twice, or a member UUID names no object or more
+  than one object.
+- A member is an instance reference, or has no reading as a body or a mesh.
+- Another unplaced definition already holds a member.
+
+An instance reference that does not read can name any definition. A document
+that has one states no unplaced definition.
 
 ### 18.1 Modern dimensions
 
@@ -5283,9 +5330,12 @@ minor >= 7: u8 double-vertices-present, optional double-vertex chunk
 minor >= 8: ON_BoundingBox vertex bounds
 ```
 
-The three minor-5 values are tri-state bytes: zero means unset, one means
-false, and two means true. Other values are invalid. They are not ordinary
-booleans.
+The three minor-5 bytes cache what the writer computed from the face list. The
+manifold and oriented bytes are 0 unset, 1 yes, and 2 no. The solid byte is 0
+unset, 1 solid with outward normals, 2 solid with inward normals, and 3 not
+solid. The openNURBS reader takes any other value as unset and computes the
+state again. A decoder skips the bytes: no value of them is content, and none
+makes the mesh invalid.
 
 The mapping tag is an anonymous major-1 chunk. Minor 1 adds the mapping type:
 
@@ -6066,9 +6116,15 @@ payload has no modern height, secondary-text, font, or display fields, those
 fields use neutral values: height `0`, empty secondary text and font, and
 false display flags. V2 annotation arrows enter
 `native.rhino.annotation_arrows` with their scaled tail and head points and
-source links. CADIR does not create a neutral curve or a presentation for an
-arrow: it is a leader in space with no plane, and a presentation's leader path
-lies in a plane.
+source links.
+
+An arrow is also a leader presentation whose tip is the head. On a page, it is
+placed at the head on the sheet of its page, and its path runs from the head to
+the tail. In model space the record states no plane for a path, so the
+presentation is placed at the head as a point, and it draws one line curve from
+the tail to the head. An arrow whose two points are equal has no direction, and
+an arrow whose page is not known has no placement. Each is a presentation with
+an unstated member and no curve.
 
 The remaining V2 annotation classes use these class UUIDs:
 
@@ -6967,8 +7023,10 @@ layer is a neutral presentation layer that lists the bodies and meshes of the
 objects that name it; it is hidden where its state is 1. A record that does not
 read is given up. The top-level short `TCODE_ENDOFTABLE` is structural and is
 not retained. The settings records `TCODE_ANNOTATION_SETTINGS` (`0x00200001`)
-and `TCODE_RENDERMESHPARAMS` (`0x00400020`) have no typed reading, and each
-typecode has an `object.family-not-transferred` loss.
+and `TCODE_RENDERMESHPARAMS` (`0x00400020`) hold settings of the document and no
+object. They have no typed reading, and each typecode has a
+`settings.record-not-typed` loss. A typecode that this section does not name has
+an `object.family-not-transferred` loss.
 
 A view record is an ordered child-chunk list terminated by `TCODE_ENDOFTABLE`.
 The `TCODE_VIEW_CPLANE` child has this body:
