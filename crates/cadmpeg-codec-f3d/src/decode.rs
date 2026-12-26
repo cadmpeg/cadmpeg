@@ -2053,17 +2053,17 @@ impl<'a> F3dDecodeSession<'a> {
             .extend(prereqs.design_component_occurrence_losses.iter().cloned());
         self.report.losses.extend(
             crate::design::decode::components::superseded_occurrences_loss(
-                prereqs.design_superseded_component_occurrences,
+                &prereqs.design_superseded_component_occurrences,
             ),
         );
         self.report.losses.extend(
             crate::design::decode::components::ambiguous_current_poses_loss(
-                prereqs.design_ambiguous_current_poses,
+                &prereqs.design_ambiguous_current_poses,
             ),
         );
         self.report.losses.extend(
             crate::design::decode::components::unbound_naming_spaces_loss(
-                prereqs.design_unbound_component_naming_spaces,
+                &prereqs.design_unbound_component_naming_spaces,
             ),
         );
         let path = self.decode_products(path, &mut prereqs, material_assets)?;
@@ -2613,16 +2613,14 @@ impl<'a> F3dDecodeSession<'a> {
                     has_assembly,
                 )
             })
-            .count();
-        if unresolved_links != 0 {
-            push_loss_vec(
-                &mut self.report.losses,
-                F3dLossCode::ActComponentLinkUnresolved,
-                format_args!(
-                    "{unresolved_links} ACT component link(s) were retained natively without a resolved product-structure role."
-                ),
-            );
-        }
+            .map(|link| link.id().as_str())
+            .collect::<NamedRecords>();
+        push_named(
+            &mut self.report.losses,
+            F3dLossCode::ActComponentLinkUnresolved,
+            &unresolved_links,
+            "ACT component link(s) were retained natively without a resolved product-structure role.",
+        );
 
         crate::xref_compose::state_file_identity(
             &mut self.ir.model,
@@ -2643,11 +2641,9 @@ impl<'a> F3dDecodeSession<'a> {
             &prereqs.design_hidden_occurrences,
             &local_components,
         );
-        if native_visibility != 0 {
-            self.report.losses.push(F3dLossCode::OccurrenceVisibilityNative.note(format!(
-                "{native_visibility} hidden occurrence path(s) retain unbound carriers in native records; admitted occurrence visibility is projected."
-            )));
-        }
+        self.report.losses.extend(
+            crate::design::decode::hidden_occurrences::native_visibility_loss(&native_visibility),
+        );
         let unstated = materials::occurrences::bind(
             &mut self.ir,
             &parents,
