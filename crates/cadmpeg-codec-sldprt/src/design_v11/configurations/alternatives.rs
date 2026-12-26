@@ -63,7 +63,7 @@ pub(super) fn restate(
                 && is_native_sldprt_pattern(own)
                 && has_table_pattern_options(own) =>
         {
-            restate_table_pattern_options(&mut base.native_options, &own.native_options);
+            restate_table_pattern(base, own);
         }
         _ => {}
     }
@@ -93,6 +93,11 @@ fn is_native_sldprt_pattern(pattern: &Pattern) -> bool {
 
 fn has_table_pattern_options(pattern: &Pattern) -> bool {
     pattern.native_options.keys().any(is_table_pattern_option)
+}
+
+fn restate_table_pattern(base: &mut Pattern, own: &Pattern) {
+    restate_table_pattern_options(&mut base.native_options, &own.native_options);
+    base.instances.clone_from(&own.instances);
 }
 
 fn restate_table_pattern_options(base: &mut NativeOptions, own: &NativeOptions) {
