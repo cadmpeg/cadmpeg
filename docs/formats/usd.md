@@ -268,6 +268,8 @@ Prim metadata keys with defined meaning:
 | `displayName` | string | the name an application displays for the prim |
 | `assetInfo`, `customData` | dictionary | application data |
 
+The name of a record is the `displayName` of its prim, and the prim name where the prim has none. This holds for occurrences, definitions, bodies, materials, joints, and physics scenes. A definition that a reference or another arc places takes its name from the prim that the arc targets. The writer makes each prim name an identifier that no sibling has, and it writes `displayName` where the prim name is not the name of the record.
+
 A prim is a model when its `kind` is `assembly`, `group`, `component`, or a kind derived from one of them, and its parent is the pseudo-root or a prim whose `kind` is `group` or `assembly`. A `component` holds no model below it. A prim with `kind` but with a parent that is not a `group` or `assembly` is not a model.
 
 A reference with an asset path and no prim path targets the `defaultPrim` of the referenced layer. A reference with a prim path and no asset path targets a prim of the same layer stack. A layer offset maps time: `time_in_target = (time - offset) / scale`.
@@ -1030,6 +1032,8 @@ This codec reads the region inside the trim loops by the odd winding rule as the
 A prim binds a material with the relationship `material:binding`, which targets a `Material` prim. A binding on a prim applies to the prim and its descendants, unless a descendant has its own binding. A binding of a GeomSubset of the `materialBind` family applies to the subset's faces. On a `Mesh` prim exported from a tessellation whose triangle group names a B-rep face and has no binding of its own, the triangles of that group join the `materialBind` subset of the material bound to that face; no `GeomSubset` property states the face identity. A binding with the purpose suffix (`material:binding:full`, `material:binding:preview`) applies to that purpose only.
 
 This codec reads the binding for the `preview` purpose: the `material:binding:preview` of a prim or of its ancestors takes priority over each `material:binding`. A preview binding above an instance applies to that instance only, and the prototype keeps its own bindings.
+
+The writer states the binding of a definition on the prim that holds the content of the definition: the prototype of a shared definition, else the prim of its one occurrence. The binding of the occurrence replaces the binding of the definition on that prim. A binding that no prim states, such as the binding of an edge, is reported with its identifier.
 
 The binding relationship's `bindMaterialAs` metadata is `weakerThanDescendants` (the default) or `strongerThanDescendants`.
 

@@ -944,6 +944,7 @@ impl Writer<'_, '_> {
             )]
         };
         metadata.extend(settings_schemas);
+        metadata.extend(super::display_name(feature.name.as_deref(), &name));
         self.prim_head(&format!("def {joint_type}"), &name, &metadata);
         self.out.open();
         self.target_paths.insert(
@@ -1268,7 +1269,9 @@ impl Writer<'_, '_> {
                 .get(&scene.id)
                 .cloned()
                 .unwrap_or_default();
-            self.prim_head("def PhysicsScene", &name, &settings_schemas);
+            let mut metadata = settings_schemas;
+            metadata.extend(super::display_name(scene.name.as_deref(), &name));
+            self.prim_head("def PhysicsScene", &name, &metadata);
             self.out.open();
             if let Some(direction) = scene.gravity_direction {
                 let direction = cadmpeg_ir::math::Vector3::from(direction);
@@ -1307,6 +1310,7 @@ impl Writer<'_, '_> {
                 .unwrap_or_default();
             let mut metadata = vec!["prepend apiSchemas = [\"PhysicsMaterialAPI\"]".to_owned()];
             metadata.extend(settings_schemas);
+            metadata.extend(super::display_name(material.name.as_deref(), &name));
             self.prim_head("def Material", &name, &metadata);
             self.out.open();
             for line in &settings_lines {

@@ -662,7 +662,7 @@ impl Writer<'_, '_> {
             self.prim_head(
                 "def GeomSubset",
                 &name,
-                &["prepend apiSchemas = [\"MaterialBindingAPI\"]".to_owned()],
+                &[super::MATERIAL_BINDING_API.to_owned()],
             );
             self.out.open();
             self.out.line("uniform token elementType = \"face\"");

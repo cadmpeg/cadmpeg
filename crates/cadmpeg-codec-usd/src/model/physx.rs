@@ -79,7 +79,7 @@ impl super::Builder<'_, '_, '_, '_> {
             .and_then(|value| NonNegativeReal::new(value * scale));
         self.ir.model.physics_scenes.push(PhysicsScene {
             id: id.clone(),
-            name: Some(prim.name.clone()),
+            name: Some(prim.display_name().to_owned()),
             gravity_direction,
             gravity_magnitude,
         });

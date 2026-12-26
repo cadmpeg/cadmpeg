@@ -328,7 +328,7 @@ impl super::Builder<'_, '_, '_, '_> {
                 .map(|value| value * self.kilograms_per_unit / self.scale.powi(3));
             self.ir.model.physical_materials.push(PhysicalMaterial {
                 id: id.clone(),
-                name: Some(material.name.clone()),
+                name: Some(material.display_name().to_owned()),
                 density: density.and_then(PositiveReal::new),
                 static_friction: data.static_friction.and_then(NonNegativeReal::new),
                 dynamic_friction: data.dynamic_friction.and_then(NonNegativeReal::new),
@@ -681,7 +681,10 @@ impl super::Builder<'_, '_, '_, '_> {
             }
         }
         let id = crate::ids::joint_feature(path);
-        let name = self.stage.find(path).map(|prim| prim.name.clone());
+        let name = self
+            .stage
+            .find(path)
+            .map(|prim| prim.display_name().to_owned());
         self.ir.design.features.push(Feature {
             unstated: None,
             id: id.clone(),

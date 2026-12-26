@@ -632,7 +632,7 @@ impl Builder<'_, '_, '_, '_> {
             crate::ids::definition(&definition),
             Some(transform),
         );
-        occurrence.name = Some(display_name(prim).to_owned());
+        occurrence.name = Some(prim.display_name().to_owned());
         occurrence.visible = visible;
         self.ir.model.occurrences.push(occurrence);
         self.owned
@@ -1677,17 +1677,16 @@ impl Builder<'_, '_, '_, '_> {
 
 fn definition_name<'p>(prim: &'p Prim<'_>, key: &str) -> &'p str {
     if key == prim.path {
-        return &prim.name;
+        return prim.display_name();
     }
     prim.sites
         .iter()
         .find(|site| site.origin == crate::stage::Origin::Arc && site.specifier.is_some())
-        .and_then(|site| site.spec_path.rsplit('/').next())
+        .and_then(|site| {
+            site.metadata_text("displayName")
+                .or_else(|| site.spec_path.rsplit('/').next())
+        })
         .unwrap_or(&prim.name)
-}
-
-fn display_name<'p>(prim: &'p Prim<'_>) -> &'p str {
-    prim.metadata_text("displayName").unwrap_or(&prim.name)
 }
 
 fn holds_only_shading(stage: &Stage<'_>, prim: &Prim<'_>) -> bool {
