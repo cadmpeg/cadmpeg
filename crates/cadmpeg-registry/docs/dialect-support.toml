@@ -1667,3 +1667,32 @@ reason = """
 `prc:unknown` means neither a standalone PRC stream nor a 3D PDF with embedded
 PRC matched. Detection returns Confidence::No and the forced codec path returns
 WrongFormat."""
+
+# --------------------------------------------------------------------------
+# rvt
+# --------------------------------------------------------------------------
+
+[format.rvt]
+level = 0
+scored = ["rvt:project", "rvt:family"]
+
+[[support]]
+dialect = "rvt:project"
+read = "detected"
+write = "none"
+reason = "Content detection, CFB container inspection, BasicFileInfo, ProjectInformation, TransmissionData, and RevitPreview4.0 metadata and preview extraction, and pending losses for global tables, partitions, and external references."
+
+[[support]]
+dialect = "rvt:family"
+read = "detected"
+write = "none"
+reason = "Content detection, CFB container inspection, BasicFileInfo, PartAtom, TransmissionData, and RevitPreview4.0 metadata and preview extraction, and pending losses for global tables, partitions, and external references."
+
+[[support]]
+dialect = "rvt:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`rvt:unknown` means no Autodesk Revit compound file identity matched. Detection
+returns Confidence::No and the forced codec path returns WrongFormat"""

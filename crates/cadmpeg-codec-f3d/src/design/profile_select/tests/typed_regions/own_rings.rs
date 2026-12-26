@@ -481,6 +481,38 @@ fn a_side_that_touches_a_circle_within_the_tolerance_divides_both_once() {
     }
 }
 
+/// A small circle between two concentric ones touches both. The ring is the area
+/// from the small circle to a line across the band.
+#[test]
+fn a_circle_that_touches_a_circle_within_the_tolerance_divides_both_once() {
+    let beside = [vec![
+        (6, [1, 2, 2]),
+        (8, [0, 2, 3]),
+        (7, [0, 2, 2]),
+        (5, [1, 1, 2]),
+    ]];
+    for (radius, lengths) in [
+        (3.0, Some(vec![4])),
+        (3.0 - 5.0e-8, Some(vec![4])),
+        (3.0 + 5.0e-8, Some(vec![4])),
+        (3.0 - 1.0e-6, None),
+        (3.0 + 1.0e-6, None),
+    ] {
+        let shapes = [
+            Shape::Circle((60.0, 60.0), radius),
+            Shape::Circle((60.0, 40.0), 17.0),
+            Shape::Circle((60.0, 40.0), 23.0),
+            Shape::Line((65.0, 50.0), (65.0, 70.0)),
+        ]
+        .map(|shape| (shape, OLDER));
+        assert_eq!(
+            loop_lengths(SIDES, &shapes, &beside, Coincident::Assumed),
+            (lengths, false),
+            "radius {radius}"
+        );
+    }
+}
+
 /// The bottom side touches both circles. It crosses the larger one twice and
 /// misses the smaller one, so its crossings make as many pieces as its touches.
 #[test]
