@@ -14356,6 +14356,8 @@ pub(crate) mod geometric_relationship_angular_relation {
     pub(crate) const LEN: usize = 171;
     /// Offset of `owner` (`bytes[11]`). Spec §Assembly operands.
     pub(crate) const OWNER: usize = 21;
+    /// Offset of `sense_word` (`u32`, little-endian). Spec §Assembly operands.
+    pub(crate) const SENSE_WORD: usize = 40;
     /// Offset of `first_point` (`bytes[11]`). Spec §Assembly operands.
     pub(crate) const FIRST_POINT: usize = 48;
     /// Offset of `first_locator` (`bytes[11]`). Spec §Assembly operands.

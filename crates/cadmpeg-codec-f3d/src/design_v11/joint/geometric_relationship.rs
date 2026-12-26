@@ -9,7 +9,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
-use cadmpeg_ir::design::ops::shared::{Joint, JointConnector, JointKind};
+use cadmpeg_ir::design::ops::shared::{Alignment, Joint, JointConnector, JointKind};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{
     Anchor, DefinitionRef, Members, PickContext, PickTarget, Picked, Picks, Selection, Witness,
@@ -37,6 +37,12 @@ use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayload,
 };
 use cadmpeg_f3d_native::records::xref::XrefReference;
+
+/// The sense word of an angular relation whose angle is zero where the outward
+/// normals of its two faces are opposed.
+const OPPOSED_AT_ZERO: u32 = 2;
+/// The reference type of a point-data record on a face.
+const FACE_POINT: u32 = 11;
 
 #[derive(Clone)]
 pub(super) struct OwnedScalar {
@@ -215,10 +221,10 @@ pub(super) fn project_feature(
     let [constraint] = relationship.constraints.as_slice() else {
         return Err("its GeometricRelationship stores no constraints".to_owned());
     };
-    let Some(moved) = relationship.moved_operand() else {
-        return Err("its GeometricRelationship has no unique moved operand".to_owned());
-    };
-    let other = 1 - moved;
+    // The moved operand is the second connector. Where the scope moves none,
+    // the connectors keep the pick order.
+    let moved = relationship.moved_operand();
+    let lanes = if moved == Some(0) { [1, 0] } else { [0, 1] };
     let scalar = inputs
         .scalars
         .get(&(stream.to_owned(), constraint.owner, feature.id.clone()))
@@ -232,12 +238,15 @@ pub(super) fn project_feature(
 
     let mut native_options = NativeOptions::new();
     let mut source_settings = NativeOptions::new();
-    insert_integer(
-        &mut source_settings,
-        "moved_operand",
-        i64::try_from(moved).map_err(|_| "moved operand index overflows i64".to_owned())?,
-    );
+    if let Some(moved) = moved {
+        insert_integer(
+            &mut source_settings,
+            "moved_operand",
+            i64::try_from(moved).map_err(|_| "moved operand index overflows i64".to_owned())?,
+        );
+    }
 
+    let mut alignment = None;
     let kind = match &constraint.form {
         DesignGeometricForm::Linear { code: 5, flipped } => {
             if scalar.quantity != Quantity::LENGTH {
@@ -245,6 +254,12 @@ pub(super) fn project_feature(
                     "its planar GeometricRelationship constraint owner {} is not a length parameter",
                     constraint.owner
                 ));
+            }
+            if *flipped && moved.is_none() && !scalar.is_literal_zero {
+                return Err(
+                    "its flipped planar GeometricRelationship moves neither operand, so the direction of its offset is not known"
+                        .to_owned(),
+                );
             }
             let offset = if *flipped {
                 Dimension::Negated(scalar.id.clone())
@@ -313,12 +328,33 @@ pub(super) fn project_feature(
                 "its GeometricRelationship linear relation code {code} is unsupported"
             ));
         }
-        DesignGeometricForm::Angular => {
+        DesignGeometricForm::Angular { word } => {
             if scalar.quantity != Quantity::ANGLE {
                 return Err(format!(
                     "its angular GeometricRelationship constraint owner {} is not an angle parameter",
                     constraint.owner
                 ));
+            }
+            if *word == OPPOSED_AT_ZERO {
+                alignment = Some(Alignment::Opposed);
+                let faces = constraint
+                    .sides
+                    .iter()
+                    .all(|side| side.point_reference_type == FACE_POINT);
+                let open = if faces && scalar.is_literal_zero {
+                    "; this pose is settled where both faces are planar, and the decoder does not tell a planar face from a cylindrical one"
+                } else {
+                    ""
+                };
+                losses.push(F3dLossCode::AssemblyGeometricAngleSenseAssumed.note(format!(
+                    "feature {} (scope {}): the angle is assumed to be measured from the pose in which the directions of the two operands are opposed{open}",
+                    feature.id, scope.id
+                )));
+            } else {
+                losses.push(F3dLossCode::AssemblyGeometricAlignmentNative.note(format!(
+                    "feature {} (scope {}): Angle leaves alignment unset; the sense word {word} of the angular relation is unsettled",
+                    feature.id, scope.id
+                )));
             }
             JointKind::Angle {
                 angle: Some(Dimension::Parameter(scalar.id.clone())),
@@ -342,28 +378,23 @@ pub(super) fn project_feature(
             losses,
         )
     };
-    let other_connector = build_connector(other).ok_or_else(|| {
-        "its stationary GeometricRelationship connector builds no valid pick".to_owned()
-    })?;
-    let moved_connector = build_connector(moved).ok_or_else(|| {
-        "its moved GeometricRelationship connector builds no valid pick".to_owned()
-    })?;
-    let unplaced_owner = [&other_connector, &moved_connector]
-        .into_iter()
-        .any(|connector| {
-            let JointConnector::Entity(selection) = connector else {
-                return false;
-            };
-            let Picks::Named(picks) = &selection.picks else {
-                return false;
-            };
-            picks.as_slice().iter().any(|pick| {
-                matches!(
-                    &pick.context,
-                    Some(PickContext::InContext { own: None, .. })
-                )
-            })
-        });
+    let [first, second] = lanes.map(&mut build_connector);
+    let invalid = || "a GeometricRelationship connector builds no valid pick".to_owned();
+    let connectors = [first.ok_or_else(invalid)?, second.ok_or_else(invalid)?];
+    let unplaced_owner = connectors.iter().any(|connector| {
+        let JointConnector::Entity(selection) = connector else {
+            return false;
+        };
+        let Picks::Named(picks) = &selection.picks else {
+            return false;
+        };
+        picks.as_slice().iter().any(|pick| {
+            matches!(
+                &pick.context,
+                Some(PickContext::InContext { own: None, .. })
+            )
+        })
+    });
     if unplaced_owner {
         losses.push(F3dLossCode::AssemblyOperandDescentUnresolved.note(format!(
             "feature {} (scope {}): definition {} does not place the component of the feature exactly once; the operand contexts do not state that place",
@@ -377,9 +408,9 @@ pub(super) fn project_feature(
     )));
 
     Ok(FeatureOperation::Joint(Box::new(Joint {
-        connectors: [other_connector, moved_connector],
+        connectors,
         kind,
-        alignment: None,
+        alignment,
         native_options,
         source_settings,
     })))
@@ -400,27 +431,20 @@ fn connector(
     site: &ConnectorSite<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Option<JointConnector> {
-    let context = if operand.occurrence_path.is_empty() {
-        None
-    } else {
-        match resolve_context(
-            operand,
-            site.stream,
-            site.owner,
-            site.component,
-            site.places,
-            site.inputs,
-        ) {
-            Some(ctx) => Some(ctx),
-            None => {
-                losses.push(F3dLossCode::AssemblyOperandDescentUnresolved.note(format!(
-                    "feature {}: GeometricRelationship operand table {} path {:?} does not resolve to a unique occurrence in scope {}",
-                    site.feature_id, operand.table, operand.occurrence_path, site.owner
-                )));
-                None
-            }
-        }
-    };
+    let context = resolve_context(
+        operand,
+        site.stream,
+        site.owner,
+        site.component,
+        site.places,
+        site.inputs,
+    );
+    if context.is_none() {
+        losses.push(F3dLossCode::AssemblyOperandDescentUnresolved.note(format!(
+            "feature {}: GeometricRelationship operand table {} path {:?} does not resolve to a unique occurrence in scope {}",
+            site.feature_id, operand.table, operand.occurrence_path, site.owner
+        )));
+    }
     let point = FinitePoint3::new(Point3::new(
         side.position[0] * MM_PER_CM,
         side.position[1] * MM_PER_CM,
@@ -528,7 +552,7 @@ fn insert_constraint_options(
         DesignGeometricForm::Linear { code: 3, .. } => "cylindrical_linear",
         DesignGeometricForm::Linear { code: 6, .. } => "linear_6",
         DesignGeometricForm::Linear { .. } => "linear",
-        DesignGeometricForm::Angular => "angular",
+        DesignGeometricForm::Angular { .. } => "angular",
     };
     insert_text(
         native_options,
@@ -554,7 +578,7 @@ fn insert_constraint_options(
             "offset",
             NativeOption::Length(Dimension::Parameter(scalar.id.clone())),
         ),
-        DesignGeometricForm::Angular if scalar.quantity == Quantity::ANGLE => (
+        DesignGeometricForm::Angular { .. } if scalar.quantity == Quantity::ANGLE => (
             "angle",
             NativeOption::Angle(Dimension::Parameter(scalar.id.clone())),
         ),

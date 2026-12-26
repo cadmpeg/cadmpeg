@@ -3203,6 +3203,10 @@ fn standalone(
         &decoded.records.component_paths,
         &mut decoded.body.losses,
     )?;
+    if ctx.wants(Product::StoredStates) {
+        decoded.records.pose_histories =
+            crate::xref::operation_pose::histories(ctx, token, scan, &decoded.ir)?;
+    }
     decoded.records.component_paths = Vec::new();
     let frame_transforms = decoded.insertion_frames.transforms(&decoded.ir.model);
     let operations = crate::xref_compose::operation_pose::project_protected(
@@ -3356,6 +3360,15 @@ fn project_document(
         &mut decoded.source_fidelity.annotations,
         projected.marks,
     )?;
+    if let Some((scope, gap)) = &projected.pose_gap {
+        crate::design_v11::state_poses::state(
+            ctx,
+            &mut decoded.ir,
+            &decoded.records,
+            (scope, gap),
+            &mut decoded.body.losses,
+        );
+    }
     release_projection_inputs(ctx, token, &mut decoded.ir);
     decoded.ir.finalize();
     Ok(decoded)

@@ -82,7 +82,7 @@ fn constraint_options_require_one_scalar_across_all_candidates() {
             DesignGeometricConstraint {
                 relation: 320,
                 owner: 302,
-                form: DesignGeometricForm::Angular,
+                form: DesignGeometricForm::Angular { word: 2 },
                 sides: [side.clone(), side],
             },
         ],

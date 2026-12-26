@@ -27,8 +27,8 @@ use super::steps::{
     Target,
 };
 use super::{
-    attach_bound, rewrite_unknown_references, sort, PreparedScope, PreparedScopeProjection,
-    ScopeCurrentIndex, Walk,
+    attach_bound, rewrite_unknown_references, sort, PoseGap, PreparedScope,
+    PreparedScopeProjection, ScopeCurrentIndex, Walk,
 };
 use crate::design_v11::stored::consumed as stored_consumed;
 use crate::geometry_admission::Note;
@@ -773,6 +773,7 @@ pub(crate) struct DeferredScopeProjection {
     pub(crate) projected_ends: usize,
     pub(crate) losses: Vec<LossNote>,
     pub(crate) head_consumed: BTreeMap<(String, u64), BodyId>,
+    pub(crate) pose_gap: Option<PoseGap>,
     pub(crate) pairs: stored_consumed::PairBodies,
 }
 
@@ -935,6 +936,7 @@ impl DeferredScopeProjection {
             projected_ends: self.projected_ends,
             losses: self.losses,
             head_consumed: self.head_consumed,
+            pose_gap: self.pose_gap,
             pairs: self.pairs,
         })
     }
@@ -1005,7 +1007,7 @@ impl ReplayReceipt {
 /// State of a pending Pass-1 (or settled Pass-2) scope candidate.
 pub(crate) enum PendingOutcome {
     Resident {
-        projection: DeferredScopeProjection,
+        projection: Box<DeferredScopeProjection>,
         receipt: ReplayReceipt,
     },
     Spilled(ReplayReceipt),
@@ -1033,7 +1035,7 @@ impl PendingScope {
     ) -> Self {
         Self {
             outcome: PendingOutcome::Resident {
-                projection,
+                projection: Box::new(projection),
                 receipt,
             },
             arena,

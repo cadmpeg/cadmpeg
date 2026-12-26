@@ -7,7 +7,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::names::NativeNameValue;
-use cadmpeg_ir::design::ops::shared::{JointConnector, JointKind};
+use cadmpeg_ir::design::ops::shared::{Alignment, JointConnector, JointKind};
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::selection::{PickContext, PickTarget, Picks};
 use cadmpeg_ir::ids::ProductDefinitionId;
@@ -374,7 +374,7 @@ fn cylindrical_zero_nonzero_code6_and_angular_geometric_relationships_project_as
             },
             303,
         ),
-        mk_scope(103, DesignGeometricForm::Angular, 304),
+        mk_scope(103, DesignGeometricForm::Angular { word: 2 }, 304),
     ];
     let losses = run_projection(
         &mut features,
@@ -393,6 +393,7 @@ fn cylindrical_zero_nonzero_code6_and_angular_geometric_relationships_project_as
             F3dLossCode::FeatureDesignOperandNative.kind(),
             F3dLossCode::AssemblyDesignJointUnprojected.kind(),
             F3dLossCode::FeatureDesignOperandNative.kind(),
+            F3dLossCode::AssemblyGeometricAngleSenseAssumed.kind(),
             F3dLossCode::FeatureDesignOperandNative.kind(),
         ]
     );
@@ -430,6 +431,145 @@ fn cylindrical_zero_nonzero_code6_and_angular_geometric_relationships_project_as
             angle: Some(Dimension::Parameter(param_id("a1"))),
             limits: None,
         }
+    );
+    assert_eq!(ang.alignment, Some(Alignment::Opposed));
+}
+
+/// The one constraint `form` of value `value` between the occurrences `a` and
+/// `b`, whose scope moves neither of them.
+fn unmoved(
+    form: DesignGeometricForm,
+    value: f64,
+    unit: &str,
+    paths: [Vec<u32>; 2],
+) -> (FeatureOperation, Vec<LossNote>) {
+    let geom_model = GeometricModel::new();
+    let mut features = [geometric_feature("unmoved", 100)];
+    let (param, (rec, place)) =
+        scalar_parameter(&features[0].id, 301, "u1", value, unit, Vec::new());
+    let [first, second] = paths;
+    let operand = |locator, occurrence_path| DesignGeometricOperand {
+        locator,
+        table: locator + 10,
+        occurrence_path,
+        pose: None,
+    };
+    let scopes = [relationship_scope(
+        100,
+        Some(DesignGeometricRelationship {
+            operands: [operand(201, first), operand(202, second)],
+            constraints: vec![DesignGeometricConstraint {
+                relation: 300,
+                form,
+                owner: 301,
+                sides: [side(400, 410, [0.0; 3]), side(500, 510, [0.0; 3])],
+            }],
+        }),
+    )];
+    let losses = run_projection(
+        &mut features,
+        &definition("root"),
+        &scopes,
+        &[param],
+        &HashMap::from([(rec, place)]),
+        &geom_model,
+    );
+    let [feature] = features;
+    (feature.definition.operation, losses)
+}
+
+fn occurrences(operation: &FeatureOperation) -> [Option<PickContext>; 2] {
+    let FeatureOperation::Joint(joint) = operation else {
+        panic!("expected Joint: {operation:?}");
+    };
+    joint.connectors.each_ref().map(|connector| {
+        let JointConnector::Entity(selection) = connector else {
+            panic!("expected Entity");
+        };
+        let Picks::Named(picks) = &selection.picks else {
+            panic!("expected Named");
+        };
+        picks.as_slice()[0].context.clone()
+    })
+}
+
+/// A scope that moves neither operand keeps the pick order. A zero angle holds
+/// the outward normals of planar faces opposed. The same reference type names
+/// cylindrical faces, so the loss names both, and only there.
+#[test]
+fn a_zero_angle_that_moves_neither_operand_projects_opposed_in_pick_order() {
+    let angular = |word| DesignGeometricForm::Angular { word };
+    let paths = || [vec![50], vec![30]];
+    let (_, turned) = unmoved(angular(2), 30.0, "deg", paths());
+    let (operation, losses) = unmoved(angular(2), 0.0, "deg", paths());
+    for (losses, faces) in [(&losses, true), (&turned, false)] {
+        assert_eq!(
+            crate::test_support::loss_codes(losses),
+            [
+                F3dLossCode::AssemblyGeometricAngleSenseAssumed.kind(),
+                F3dLossCode::FeatureDesignOperandNative.kind()
+            ]
+        );
+        assert_eq!(losses[0].message.contains("cylindrical"), faces);
+    }
+    assert_eq!(
+        occurrences(&operation),
+        [&["b"][..], &["a"]].map(|path| Some(PickContext::Occurrence(super::path(path))))
+    );
+    let FeatureOperation::Joint(joint) = &operation else {
+        panic!("expected Joint");
+    };
+    assert_eq!(joint.alignment, Some(Alignment::Opposed));
+    assert!(joint.source_settings.is_empty());
+
+    let (operation, losses) = unmoved(angular(1), 0.0, "deg", paths());
+    assert_eq!(
+        crate::test_support::loss_codes(&losses),
+        [
+            F3dLossCode::AssemblyGeometricAlignmentNative.kind(),
+            F3dLossCode::FeatureDesignOperandNative.kind()
+        ]
+    );
+    let FeatureOperation::Joint(joint) = &operation else {
+        panic!("expected Joint");
+    };
+    assert_eq!(joint.alignment, None);
+}
+
+/// The offset of a flipped planar constraint has its sign from the moved
+/// operand. Without one the scope stays unresolved, except at a zero offset.
+#[test]
+fn a_flipped_offset_without_a_moved_operand_stays_unresolved() {
+    let planar = |flipped, value| {
+        let form = DesignGeometricForm::Linear { code: 5, flipped };
+        unmoved(form, value, "mm", [vec![30], vec![50]]).0
+    };
+    assert!(matches!(
+        planar(true, 5.0),
+        FeatureOperation::Unresolved { .. }
+    ));
+    assert!(matches!(planar(true, 0.0), FeatureOperation::Joint(_)));
+    assert!(matches!(planar(false, 5.0), FeatureOperation::Joint(_)));
+}
+
+#[test]
+fn an_operand_whose_table_names_no_occurrence_is_charged() {
+    let form = DesignGeometricForm::Linear {
+        code: 5,
+        flipped: false,
+    };
+    let (operation, losses) = unmoved(form, 5.0, "mm", [vec![30], Vec::new()]);
+    assert_eq!(
+        occurrences(&operation),
+        [Some(PickContext::Occurrence(super::path(&["a"]))), None]
+    );
+    assert_eq!(
+        crate::test_support::loss_codes(&losses),
+        [
+            F3dLossCode::AssemblyGeometricAlignmentNative.kind(),
+            F3dLossCode::AssemblyOperandDescentUnresolved.kind(),
+            F3dLossCode::FeatureDesignOperandNative.kind(),
+        ]
     );
 }
 
@@ -559,7 +699,7 @@ fn unresolved_occurrence_path_leaves_context_none_with_descent_loss() {
         ],
         constraints: vec![DesignGeometricConstraint {
             relation: 300,
-            form: DesignGeometricForm::Angular,
+            form: DesignGeometricForm::Angular { word: 2 },
             owner: 301,
             sides: [side(400, 410, [0.0; 3]), side(500, 510, [0.0; 3])],
         }],
@@ -617,7 +757,7 @@ fn an_unplaced_geometric_relationship_component_is_charged_once() {
             }),
             constraints: vec![DesignGeometricConstraint {
                 relation: 300,
-                form: DesignGeometricForm::Angular,
+                form: DesignGeometricForm::Angular { word: 2 },
                 owner: 301,
                 sides: [side(400, 410, [0.0; 3]), side(500, 510, [0.0; 3])],
             }],
@@ -633,11 +773,14 @@ fn an_unplaced_geometric_relationship_component_is_charged_once() {
         );
         assert_eq!(
             crate::test_support::loss_codes(&losses),
-            (owner_count != 1)
-                .then_some(F3dLossCode::AssemblyOperandDescentUnresolved.kind())
-                .into_iter()
-                .chain([F3dLossCode::FeatureDesignOperandNative.kind()])
-                .collect::<Vec<_>>(),
+            [
+                Some(F3dLossCode::AssemblyGeometricAngleSenseAssumed.kind()),
+                (owner_count != 1).then_some(F3dLossCode::AssemblyOperandDescentUnresolved.kind()),
+                Some(F3dLossCode::FeatureDesignOperandNative.kind()),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>(),
             "{owner_count}"
         );
         assert_eq!(features[0].component, Some(definition("unplaced")));
@@ -730,7 +873,7 @@ fn projected_geometric_relationships_pass_cadir_neutral_validation() {
                 operands: operands.clone(),
                 constraints: vec![DesignGeometricConstraint {
                     relation: 320,
-                    form: DesignGeometricForm::Angular,
+                    form: DesignGeometricForm::Angular { word: 2 },
                     owner: 302,
                     sides: [side(401, 411, [0.0; 3]), side(501, 511, [0.0; 3])],
                 }],
@@ -767,7 +910,7 @@ fn projected_geometric_relationships_pass_cadir_neutral_validation() {
                     },
                     DesignGeometricConstraint {
                         relation: 380,
-                        form: DesignGeometricForm::Angular,
+                        form: DesignGeometricForm::Angular { word: 2 },
                         owner: 305,
                         sides: [side(404, 414, [0.0; 3]), side(504, 514, [0.0; 3])],
                     },
@@ -783,7 +926,7 @@ fn projected_geometric_relationships_pass_cadir_neutral_validation() {
         &HashMap::from([pl_ang, pl_conc, pl_len, pl_m0]),
         &geom_model,
     );
-    assert_eq!(losses.len(), 6, "{losses:?}");
+    assert_eq!(losses.len(), 7, "{losses:?}");
 
     let mut ir = CadIr::empty();
     ir.model.product_definitions = geom_model.model.definitions;

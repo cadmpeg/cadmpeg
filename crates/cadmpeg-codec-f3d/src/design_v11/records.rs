@@ -343,6 +343,10 @@ macro_rules! declare_records {
             pub(crate) body_slots: BodySlotIndex,
             pub(super) stored_histories: bool,
             pub(crate) body_states: BTreeSet<String>,
+            /// The operation tables of the document by Design stream. A
+            /// merged archive states none.
+            pub(crate) pose_histories:
+                std::collections::BTreeMap<String, crate::xref::operation_pose::StreamPoseHistories>,
             pub(crate) component_paths: Vec<cadmpeg_f3d_native::records::component_path::DesignComponentPath>,
         }
 
@@ -385,6 +389,7 @@ macro_rules! declare_records {
                         .iter()
                         .any(|(name, records)| name.as_str() == HISTORIES && !records.is_empty()),
                     body_states,
+                    pose_histories: std::collections::BTreeMap::new(),
                     component_paths: Vec::new(),
                     histories,
                     body_slots: BodySlotIndex::default(),
@@ -414,6 +419,7 @@ macro_rules! declare_records {
                         .flat_map(AsmHistory::body_states)
                         .map(str::to_owned)
                         .collect(),
+                    pose_histories: std::collections::BTreeMap::new(),
                     component_paths: native.design_component_paths,
                     histories: native.asm_histories,
                     body_slots: BodySlotIndex::default(),

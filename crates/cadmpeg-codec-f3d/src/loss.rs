@@ -93,9 +93,10 @@ pub(crate) enum F3dLossCode {
     SceneOverrideUnbound,
     SceneOverrideDocumentUnread,
     OperationPoseApplied,
-    OperationPosePathOrdinalAssumed,
     OperationPoseVersionAssumed,
     OperationPoseFrameAssumed,
+    /// An operation-table entry with the flag pair `00 00`, whose meaning is not settled, gives a state between timeline items its pose.
+    OperationPoseFlagsAssumed,
     ScopeOwnerUnresolved,
     ScopeOwnerPositionAssumed,
     ScopeOutputOwnerMismatch,
@@ -213,6 +214,7 @@ pub(crate) enum F3dLossCode {
     /// record has version 3.
     AssemblyRigidJointAssumed,
     AssemblyRigidGroupAssumed,
+    /// Joint, constraint, and rigid-group scopes whose owner collection names no single
     AssemblyJointOwnerUnread,
     AssemblyRigidGroupComponentOmitted,
     AssemblyRigidGroupOriginUnplaced,
@@ -247,6 +249,15 @@ pub(crate) enum F3dLossCode {
     AssemblyMotionBindingAssumed,
     AssemblyGeometricLinearAssumed,
     AssemblyGeometricAlignmentNative,
+    /// An angular GeometricRelationship joint whose angle is assumed to be
+    /// measured from the pose with opposed directions. That pose is settled for
+    /// a zero angle between planar faces, which the decoder does not tell from
+    /// cylindrical ones.
+    AssemblyGeometricAngleSenseAssumed,
+    /// A GeometricRelationship operand whose locators store another pose than
+    /// its operation table gives before the scope. The table selects the
+    /// occurrence.
+    AssemblyGeometricOperandPoseAssumed,
     AssemblyAdditionalOwnerMotionAssumed,
     AssemblyTailSlotUnverified,
     AssemblyScopeGrammarUnread,
@@ -512,6 +523,10 @@ pub(crate) enum F3dLossCode {
     HistoryStateBodyInherited,
     HistoryStateMemberBodyInherited,
     HistoryStateNameInherited,
+    /// re-owns occurrences takes the current poses and occurrence membership,
+    /// or an evaluation takes the current pose of an occurrence whose operation
+    /// table is read but not shown to agree with that pose at the saved timeline
+    /// position.
     HistoryStatePosesAssumed,
     HistoryStateHeld,
     HistoryStateInferred,
@@ -1041,11 +1056,9 @@ impl F3dLossCode {
             Self::ScopeOutputOwnerUnresolved => "scope.output-owner-unresolved",
             Self::ScopeSketchOwnerMismatch => "scope.sketch-owner-mismatch",
             Self::OperationPoseApplied => "assembly.operation-table-pose",
-            Self::OperationPosePathOrdinalAssumed => {
-                "assembly.operation-table-path-ordinal-assumed"
-            }
             Self::OperationPoseVersionAssumed => "assembly.operation-table-version-assumed",
             Self::OperationPoseFrameAssumed => "assembly.operation-table-frame-assumed",
+            Self::OperationPoseFlagsAssumed => "assembly.operation-table-flags-assumed",
             Self::OperationPoseDisagrees => "assembly.operation-table-pose-disagrees",
             Self::OperationPoseNative => "assembly.operation-table-pose-native",
             Self::OperationPoseSuperseded => "assembly.operation-table-pose-superseded",
@@ -1200,6 +1213,8 @@ impl F3dLossCode {
             Self::AssemblyConnectorOperandsAssumed => "assembly.connector-operands-assumed",
             Self::AssemblyGeometricLinearAssumed => "assembly.geometric-linear-assumed",
             Self::AssemblyGeometricAlignmentNative => "assembly.geometric-alignment-native",
+            Self::AssemblyGeometricAngleSenseAssumed => "assembly.geometric-angle-sense-assumed",
+            Self::AssemblyGeometricOperandPoseAssumed => "assembly.geometric-operand-pose-assumed",
             Self::AssemblyMotionBindingAssumed => "assembly.motion-binding-assumed",
             Self::AssemblyAdditionalOwnerMotionAssumed => {
                 "assembly.additional-owner-motion-assumed"
@@ -2262,9 +2277,9 @@ impl F3dLossCode {
             | Self::ScopeOwnerPositionAssumed
             | Self::ScopeOutputOwnerUnresolved
             | Self::OperationPoseApplied
-            | Self::OperationPosePathOrdinalAssumed
             | Self::OperationPoseVersionAssumed
             | Self::OperationPoseFrameAssumed
+            | Self::OperationPoseFlagsAssumed
             | Self::OperationPoseNative
             | Self::OperationPoseSuperseded
             | Self::BodylessDesignCarrier
@@ -2439,6 +2454,8 @@ impl F3dLossCode {
             | Self::AssemblyConnectorOperandsAssumed
             | Self::AssemblyGeometricLinearAssumed
             | Self::AssemblyGeometricAlignmentNative
+            | Self::AssemblyGeometricAngleSenseAssumed
+            | Self::AssemblyGeometricOperandPoseAssumed
             | Self::AssemblyMotionBindingAssumed
             | Self::AssemblyAdditionalOwnerMotionAssumed
             | Self::AssemblyTailSlotUnverified
@@ -3130,9 +3147,9 @@ impl F3dLossCode {
             | Self::CoilSupportSelectionAssumed
             | Self::CoilInferredAxisAssumed
             | Self::OperationPoseApplied
-            | Self::OperationPosePathOrdinalAssumed
             | Self::OperationPoseVersionAssumed
             | Self::OperationPoseFrameAssumed
+            | Self::OperationPoseFlagsAssumed
             | Self::OperationPoseDisagrees
             | Self::OperationPoseNative
             | Self::OperationPoseSuperseded
@@ -3703,6 +3720,8 @@ impl F3dLossCode {
             | Self::AssemblyConnectorOperandsAssumed
             | Self::AssemblyGeometricLinearAssumed
             | Self::AssemblyGeometricAlignmentNative
+            | Self::AssemblyGeometricAngleSenseAssumed
+            | Self::AssemblyGeometricOperandPoseAssumed
             | Self::AssemblyMotionBindingAssumed
             | Self::AssemblyAdditionalOwnerMotionAssumed
             | Self::AssemblyTailSlotUnverified
@@ -3993,9 +4012,9 @@ mod tests {
                 "scene.override-unbound",
                 "scene.override-document-unread",
                 "assembly.operation-table-pose",
-                "assembly.operation-table-path-ordinal-assumed",
                 "assembly.operation-table-version-assumed",
                 "assembly.operation-table-frame-assumed",
+                "assembly.operation-table-flags-assumed",
                 "scope.owner-unresolved",
                 "scope.owner-position-assumed",
                 "scope.output-owner-mismatch",
@@ -4138,6 +4157,8 @@ mod tests {
                 "assembly.motion-binding-assumed",
                 "assembly.geometric-linear-assumed",
                 "assembly.geometric-alignment-native",
+                "assembly.geometric-angle-sense-assumed",
+                "assembly.geometric-operand-pose-assumed",
                 "assembly.additional-owner-motion-assumed",
                 "assembly.tail-slot-unverified",
                 "assembly.scope-grammar-unread",

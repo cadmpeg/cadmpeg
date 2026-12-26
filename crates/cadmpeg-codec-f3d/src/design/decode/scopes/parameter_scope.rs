@@ -505,6 +505,13 @@ fn read_streams(
             identity_joint_origins,
             &mut losses,
         );
+        super::geometric_relationship::bind_numbered_paths(
+            stream_view,
+            &records,
+            &stream_types,
+            scan,
+            &mut out[stream_scope_start..],
+        )?;
         bind_reciprocal_hole_thread_suppression(bytes, &mut out[stream_scope_start..], &mut losses);
         if mode == PrereqMode::FullDesign {
             losses.extend(super::position::records_without_scope(
@@ -1556,6 +1563,13 @@ fn decode_header_chunk(
                 super::geometric_relationship::read(stream_view, records, &scope, stream_types);
             if let Some(relationship) = &relationship {
                 losses.extend(super::geometric_relationship::assumption_losses(
+                    relationship,
+                ));
+                losses.extend(super::geometric_relationship::pose_losses(
+                    stream_view,
+                    records,
+                    &scope,
+                    stream_types,
                     relationship,
                 ));
             }

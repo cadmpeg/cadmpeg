@@ -529,6 +529,7 @@ fn read(
         let scope = &native.design_parameter_scopes[feature.scope];
         let stored = sources.components.get(&scope.id);
         feature.stated = feature.owner.is_some() && names_component(stored);
+        // is a joint, a constraint, or a rigid group.
         if let (true, Some(owner), Some(holder)) = (
             feature.outputs.is_empty() && !feature.stated && !component_context::is_joint(scope),
             &feature.owner,
@@ -547,6 +548,7 @@ fn read(
                 moved.push((index, definition.clone()));
             }
         }
+        // joint, a constraint, or a rigid group keeps every output body.
         let linked = scope
             .reverse_normal_operation()
             .is_some_and(|operation| operation.link.is_some());
@@ -712,6 +714,16 @@ fn read(
     Ok(features)
 }
 
+/// Moves the inputs a feature consumes to the definition that its outputs moved
+/// it to or that a record states, so that definition's history replays on its own.
+///
+/// An input moves only when it produces and changes no body and every feature that
+/// consumes it already belongs to the new definition. The captured bodies of a
+/// base feature keep their component, and so do a joint, a constraint, a rigid
+/// group, a scope that names its owner collection, and a sketch that a
+/// collection of another definition lists: the explicit collection reference
+/// outranks consumption. An input of a body history does not follow a stated
+/// owner. A `CutPaste` without a readable owner keeps none.
 fn follow_consumed_inputs(
     features: &mut [Owned],
     native: &F3dNative,
@@ -942,6 +954,9 @@ fn unbound_owner(
     owner.or_else(|| group.cloned())
 }
 
+/// collection names a component of `stored`, a joint, a constraint and a rigid
+/// group keep their owner. The result holds the positions of the scopes that take
+/// another.
 fn follow_body_histories(
     native: &F3dNative,
     stored: &HashMap<String, StoredOwner>,
@@ -993,6 +1008,11 @@ fn follow_body_histories(
     moved
 }
 
+/// The definition that owns the record `record_index` named `id`: for a scope,
+/// that of the component whose owner collection lists it. For another record,
+/// and for a scope that names none and is no joint, constraint or rigid group, it
+/// is that of the last component stored before the record. `group` is the owner
+/// that a scope takes where the component that it names has no definition.
 fn resolve(
     native: &F3dNative,
     sources: &Sources<'_>,

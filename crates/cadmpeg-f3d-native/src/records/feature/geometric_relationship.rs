@@ -26,8 +26,9 @@ pub enum DesignGeometricForm {
     /// centimetres for planar and cylindrical faces. Code 6 assumes the same
     /// distance reading. `flipped` is the flip word of the record.
     Linear { code: u8, flipped: bool },
-    /// An angular relation, whose owner stores an `Angle` parameter.
-    Angular,
+    /// An angular relation, whose owner stores an `Angle` parameter. `word` is
+    /// the u32 at the place of the flip word of a linear relation.
+    Angular { word: u32 },
 }
 
 /// One operand side of a constraint: its construction group, point-data
@@ -67,11 +68,14 @@ pub struct DesignGeometricOperand {
     /// The operation table of the occurrence that the locator selects.
     pub table: u32,
     /// The occurrence-placement path record indices stored in `table`'s
-    /// version-four operation table, from outer component to inner component.
+    /// version-four operation table, from outer component to inner component. A
+    /// table that stores occurrence numbers alone names them by number. Empty
+    /// where the table names no known occurrence.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub occurrence_path: Vec<u32>,
-    /// The pose that the table stores for this scope: row-major, with the
-    /// translation in centimetres. Only the moved operand stores one.
+    /// The pose that the scope moves the operand to: row-major, with the
+    /// translation in centimetres. Only the moved operand has one; neither
+    /// operand does where the scope moves none.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -110,7 +114,7 @@ impl DesignGeometricRelationship {
             && first.table != second.table
             && first.locator != 0
             && second.locator != 0
-            && self.moved_operand().is_some()
+            && !self.operands.iter().all(|operand| operand.pose.is_some())
             && self
                 .operands
                 .iter()
