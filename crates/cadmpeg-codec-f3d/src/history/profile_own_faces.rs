@@ -10,7 +10,7 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use super::extrude_target::share_plane;
 use super::face_operand_history::OwnNameFace;
-use super::face_recipe::own_name::{faces_with_full_name, is_sole_own_face};
+use super::face_recipe::own_name::faces_with_full_name;
 use super::face_recipe::{FaceRecipeIndex, MAX_FACE_RECIPE_MATCH_WORK};
 use super::fallback_face::{LaneFit, OperandLanes};
 use super::topology_cache::TopologyQueryCache;
@@ -156,15 +156,7 @@ fn name_faces(
         let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
         let own = recipes
             .get_or_insert_with(|| FaceRecipeIndex::new(topology))
-            .resolve_deleted_own_name(operand, topology, deleted, &work)
-            .and_then(|face| {
-                face.map(|face| {
-                    let sole = deleted.contains(&face)
-                        && is_sole_own_face(operand, topology, face, &work)?;
-                    Ok((face, sole))
-                })
-                .transpose()
-            });
+            .resolve_deleted_own_name(operand, topology, deleted, &work);
         let (face, sole) = match own {
             Ok(Some(own)) => own,
             Ok(None) => continue,
