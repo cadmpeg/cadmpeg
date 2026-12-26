@@ -1341,10 +1341,6 @@ fn a_root_group_keeps_the_scope_definition_as_its_component() {
     assert!(cleared.is_empty());
 }
 
-/// A `Root` operand names an object in the feature's component: where the other
-/// connector lies outside that component, the joint picks both through the
-/// scope's definition (§5.8, `InContext`), and it picks the object in the
-/// component itself where the scope's definition places that more than once.
 #[test]
 fn a_root_operand_of_a_component_feature_picks_in_that_component() {
     let mut root_frame = STORED;
@@ -1358,7 +1354,7 @@ fn a_root_operand_of_a_component_feature_picks_in_that_component() {
             connector(on("b"), STORED),
         ],
     );
-    for repeated_owner in [false, true] {
+    for owner_count in [0, 1, 2] {
         let mut feature = unresolved("root-pair", &pair);
         feature.component = Some(definition("part-a"));
         let mut features = [feature];
@@ -1366,7 +1362,12 @@ fn a_root_operand_of_a_component_feature_picks_in_that_component() {
         let mut placed_at = Transform::identity().affine_rows();
         placed_at[0][3] = 10.0;
         model.occurrences[0].transform = Some(frame(placed_at));
-        if repeated_owner {
+        if owner_count == 0 {
+            model.definitions[0]
+                .occurrences
+                .retain(|id| *id != occurrence("a"));
+        }
+        if owner_count == 2 {
             let repeated = occurrence("a-second");
             model.definitions[0].occurrences.push(repeated.clone());
             model
@@ -1385,7 +1386,14 @@ fn a_root_operand_of_a_component_feature_picks_in_that_component() {
         );
         let mut losses = Vec::new();
         project(&mut features, &definition("root"), &inputs, &mut losses);
-        assert!(losses.is_empty(), "{losses:?}");
+        assert_eq!(
+            crate::test_support::loss_codes(&losses),
+            Vec::from_iter(
+                (owner_count != 1)
+                    .then_some(F3dLossCode::AssemblyOperandDescentUnresolved.kind())
+            ),
+            "{owner_count}"
+        );
         assert_eq!(features[0].component, Some(definition("part-a")));
         let through = |target: Option<OccurrencePath>| {
             Some(PickContext::InContext {
@@ -1393,7 +1401,7 @@ fn a_root_operand_of_a_component_feature_picks_in_that_component() {
                     definition: definition("root"),
                     configuration: None,
                 },
-                own: (!repeated_owner).then(|| path(&["a"])),
+                own: (owner_count == 1).then(|| path(&["a"])),
                 target,
             })
         };
@@ -1404,7 +1412,7 @@ fn a_root_operand_of_a_component_feature_picks_in_that_component() {
         assert_eq!(cached_x - placed_at[0][3], 2.0);
         let root = only_pick(root);
         assert_eq!(root.target, PickTarget::Native { within: None });
-        let own = if repeated_owner {
+        let own = if owner_count != 1 {
             Some(PickContext::Definition(DefinitionRef {
                 definition: definition("part-a"),
                 configuration: None,

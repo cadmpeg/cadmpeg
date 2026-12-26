@@ -498,6 +498,7 @@ pub(super) fn project(
     let mut native_ranges = Vec::new();
     let mut unread_ranges = Vec::new();
     let mut omitted = Vec::new();
+    let mut unplaced_owners = Vec::new();
     let mut unplaced_origins = Vec::new();
     let mut unresolved_members = Vec::new();
     let mut assumed_ranges = Vec::new();
@@ -573,6 +574,12 @@ pub(super) fn project(
                 continue;
             }
         };
+        if site
+            .context_owner
+            .is_some_and(|component| inputs.places.placement(component, owner).is_err())
+        {
+            unplaced_owners.push(format!("{} (assembly joint {})", feature.id, joint.id));
+        }
         if source.group && site.assumes_an_origin(joint) {
             unplaced_origins.push(feature.id.to_string());
         }
@@ -659,6 +666,13 @@ pub(super) fn project(
             "{} Fusion joint feature(s) keep an unresolved operation: {}",
             unprojected.len(),
             unprojected.join(", ")
+        )));
+    }
+    if !unplaced_owners.is_empty() {
+        losses.push(F3dLossCode::AssemblyOperandDescentUnresolved.note(format!(
+            "{} Fusion joint feature(s) pick through an assembly that does not place their own component exactly once; the picks do not state that place: {}",
+            unplaced_owners.len(),
+            unplaced_owners.join(", ")
         )));
     }
     if !unframed.is_empty() {

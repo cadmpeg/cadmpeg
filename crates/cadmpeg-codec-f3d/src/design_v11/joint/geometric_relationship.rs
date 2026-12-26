@@ -336,6 +336,25 @@ pub(super) fn project_feature(
     let moved_connector = build_connector(moved).ok_or_else(|| {
         "its moved GeometricRelationship connector builds no valid pick".to_owned()
     })?;
+    let unplaced_owner = [&other_connector, &moved_connector]
+        .into_iter()
+        .any(|connector| {
+            let JointConnector::Entity(selection) = connector else {
+                return false;
+            };
+            let Picks::Named(picks) = &selection.picks else {
+                return false;
+            };
+            picks.as_slice().iter().any(|pick| {
+                matches!(&pick.context, Some(PickContext::InContext { own: None, .. }))
+            })
+        });
+    if unplaced_owner {
+        losses.push(F3dLossCode::AssemblyOperandDescentUnresolved.note(format!(
+            "feature {} (scope {}): definition {} does not place the component of the feature exactly once; the operand contexts do not state that place",
+            feature.id, scope.id, owner
+        )));
+    }
 
     Ok(FeatureOperation::Joint(Box::new(Joint {
         connectors: [other_connector, moved_connector],
