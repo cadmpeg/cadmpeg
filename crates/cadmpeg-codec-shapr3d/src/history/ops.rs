@@ -88,7 +88,7 @@ pub(crate) fn read_extrude(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Ste
     ctx.extra_params.extend(extra_params);
 
     let (profile, has_inner_loops, unresolved_profile) =
-        build_profile_selection(&profile_ids, ctx.names);
+        build_profile_selection(&profile_ids, Some(ctx.names));
     if unresolved_profile {
         extra_losses.push(Shapr3dLossCode::HistoryReferenceUnresolved.note(format!(
             "Extrude step `{}` profile keeps native HistoryNames references",
@@ -378,7 +378,7 @@ pub(crate) fn read_delete(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Step
     let mut face_picks = Vec::new();
     let mut other_count = 0usize;
     for &raw_id in &target_ids {
-        match classify_name_target(ctx.names, raw_id) {
+        match classify_name_target(Some(ctx.names), raw_id) {
             TargetKind::Body => body_picks.push(native_name_pick(raw_id)),
             TargetKind::Face => face_picks.push(native_name_pick(raw_id)),
             TargetKind::Other => other_count += 1,

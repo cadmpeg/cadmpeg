@@ -1313,4 +1313,65 @@ fn linear_pcurve_carrier_accepts_near_constant_torus_and_sphere_endpoints() {
     }
 }
 
+#[test]
+fn settle_admitted_sampled_pcurve_losses_withdraws_only_when_all_charts_agree() {
+    let mut scan = crate::test_support::empty_container_scan();
+    let samples = |perturb: f64| {
+        [0.0_f64, 0.5, 1.0, 1.5]
+            .into_iter()
+            .map(|u| [[u, 0.0], [2.0 * u.cos(), 2.0 * u.sin() + perturb]])
+            .collect()
+    };
+    scan.curves
+        .two_chart_pcurves
+        .push(crate::curve::TwoChartPcurveSamples {
+            curve_id: 42,
+            faces: [10, 11],
+            samples: samples(0.0),
+            offset: 0,
+        });
+    let mut ir = CadIr::empty();
+    ir.geometry.surfaces.push(model_surface(
+        10,
+        cylinder_geometry([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 2.0),
+    ));
+    ir.geometry.surfaces.push(model_surface(
+        11,
+        plane_geometry([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+    ));
+    ir.geometry.curves.push(cadmpeg_ir::geometry::Curve {
+        parameter_range: None,
+        id: crate::identity::compose_checked::<cadmpeg_ir::ids::CurveId>(
+            &crate::identity::VISIBGEOM_CURVE,
+            42,
+        )
+        .expect("curve id"),
+        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+            cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                2.0,
+            )
+            .expect("circle"),
+        )),
+        source_object: None,
+    });
+    let carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    let mut losses = vec![super::sampled_path_loss(42, 10)];
+    crate::decode::with_service_context(|ctx| {
+        super::settle_admitted_sampled_pcurve_losses(ctx, &scan, &ir, &mut losses, &carriers)
+    })
+    .expect("settle agreeing sampled pcurve");
+    assert!(losses.is_empty());
+
+    scan.curves.two_chart_pcurves[0].samples = samples(0.1);
+    let mut losses = vec![super::sampled_path_loss(42, 10)];
+    crate::decode::with_service_context(|ctx| {
+        super::settle_admitted_sampled_pcurve_losses(ctx, &scan, &ir, &mut losses, &carriers)
+    })
+    .expect("retain disagreeing sampled pcurve");
+    assert_eq!(losses.len(), 1);
+}
+
 mod overflowing_and_envelope;

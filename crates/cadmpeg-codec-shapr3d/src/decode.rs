@@ -19,6 +19,7 @@ use crate::dialect;
 use crate::history;
 use crate::items;
 use crate::loss::Shapr3dLossCode;
+use crate::names::{self, CallTable, HistoryNameTable};
 use crate::sketch;
 use crate::sqlite::{SqliteDb, WorkspaceSummary};
 
@@ -113,12 +114,12 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                             ir.display_unresolved_meshes(&root);
                         }
                     }
+                    let mut shared_names: Option<HistoryNameTable> = None;
+                    let mut shared_calls: Option<CallTable> = None;
+                    let mut calls_loaded = false;
                     if ctx.depth().scope().holds(ArenaClass::Model) {
-                        match items::read_workspace_items(&db, &summary.settings) {
-                            Ok(ws_items) => {
-                                scan_capped |= ws_items.scan_capped;
-                                items::apply_to_ir(&ws_items, &body_sources, &mut ir, &mut losses)?;
-                            }
+                        let loaded_names = match HistoryNameTable::load(&db) {
+                            Ok(table) => Some(table),
                             Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => {
                                 return Err(error);
                             }
@@ -126,13 +127,60 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                                 losses.push(Shapr3dLossCode::WorkspaceUnreadable.note(format!(
                                     "`workspace` item metadata could not be read: {error}"
                                 )));
+                                None
+                            }
+                        };
+                        let loaded_calls = if loaded_names.is_some() {
+                            calls_loaded = true;
+                            match names::read_calls(&db) {
+                                Ok(table) => Some(table),
+                                Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => {
+                                    return Err(error);
+                                }
+                                Err(error) => {
+                                    losses.push(Shapr3dLossCode::WorkspaceUnreadable.note(
+                                        format!(
+                                            "`workspace` item metadata could not be read: {error}"
+                                        ),
+                                    ));
+                                    None
+                                }
+                            }
+                        } else {
+                            None
+                        };
+                        if let (Some(names), Some(calls)) =
+                            (loaded_names.as_ref(), loaded_calls.as_ref())
+                        {
+                            match items::read_workspace_items_with_history(
+                                &db,
+                                &summary.settings,
+                                names,
+                                calls,
+                            ) {
+                                Ok(ws_items) => {
+                                    scan_capped |= ws_items.scan_capped;
+                                    items::apply_to_ir(
+                                        &ws_items,
+                                        &body_sources,
+                                        &mut ir,
+                                        &mut losses,
+                                    )?;
+                                }
+                                Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => {
+                                    return Err(error);
+                                }
+                                Err(error) => {
+                                    losses.push(Shapr3dLossCode::WorkspaceUnreadable.note(
+                                        format!(
+                                            "`workspace` item metadata could not be read: {error}"
+                                        ),
+                                    ));
+                                }
                             }
                         }
-                    }
-                    if scan_capped {
-                        losses.push(Shapr3dLossCode::WorkspaceScanCapped.note(
-                            "SQLite catalog or table scan reached its work bound; output may be incomplete",
-                        ));
+                        shared_names = loaded_names;
+                        shared_calls = loaded_calls;
                     }
                     let has_construction_tables = db.has_table("ConstructionGeometryPlanes")
                         || db.has_table("ConstructionGeometryLines");
@@ -145,28 +193,56 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                     }
                     if summary.has_history_tables {
                         if ctx.depth().scope().holds(ArenaClass::Design) {
-                            let mut partition_counts: BTreeMap<i64, usize> = BTreeMap::new();
-                            for src in &body_sources {
-                                if let Some(pid) = src.partition_id {
-                                    *partition_counts.entry(pid).or_insert(0) += 1;
+                            let loaded = if db.has_table("HistoryTreeNodes") {
+                                if shared_names.is_none() {
+                                    shared_names = Some(HistoryNameTable::load(&db)?);
                                 }
-                            }
-                            let bodies_by_partition: BTreeMap<i64, cadmpeg_ir::ids::BodyId> =
-                                body_sources
-                                    .iter()
-                                    .filter_map(|src| {
-                                        let pid = src.partition_id?;
-                                        (partition_counts.get(&pid) == Some(&1))
-                                            .then(|| (pid, src.body_id.clone()))
-                                    })
-                                    .collect();
-                            let loaded = history::decode_into_with_bodies(
-                                &db,
-                                &summary.settings,
-                                &bodies_by_partition,
-                                &mut ir,
-                                &mut losses,
-                            )?;
+                                if !calls_loaded {
+                                    shared_calls = match names::read_calls(&db) {
+                                        Ok(table) => Some(table),
+                                        Err(
+                                            error @ (CodecError::ResourceLimit(_)
+                                            | CodecError::Io(_)),
+                                        ) => return Err(error),
+                                        Err(_) => None,
+                                    };
+                                }
+                                if let Some(names) = shared_names.as_ref() {
+                                    let mut partition_counts: BTreeMap<i64, usize> =
+                                        BTreeMap::new();
+                                    for src in &body_sources {
+                                        if let Some(pid) = src.partition_id {
+                                            *partition_counts.entry(pid).or_insert(0) += 1;
+                                        }
+                                    }
+                                    let bodies_by_partition: BTreeMap<
+                                        i64,
+                                        cadmpeg_ir::ids::BodyId,
+                                    > = body_sources
+                                        .iter()
+                                        .filter_map(|src| {
+                                            let pid = src.partition_id?;
+                                            (partition_counts.get(&pid) == Some(&1))
+                                                .then(|| (pid, src.body_id.clone()))
+                                        })
+                                        .collect();
+                                    history::decode_into(
+                                        &db,
+                                        &summary.settings,
+                                        &history::HistoryInputs {
+                                            names,
+                                            calls: shared_calls.as_ref(),
+                                            bodies_by_partition: &bodies_by_partition,
+                                        },
+                                        &mut ir,
+                                        &mut losses,
+                                    )?
+                                } else {
+                                    false
+                                }
+                            } else {
+                                false
+                            };
                             if !loaded {
                                 losses.push(Shapr3dLossCode::HistoryTreeIncomplete.note(
                                     "workspace carries history tables without a HistoryTreeNodes table",
@@ -175,6 +251,11 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                         } else {
                             holds_design = true;
                         }
+                    }
+                    if scan_capped {
+                        losses.push(Shapr3dLossCode::WorkspaceScanCapped.note(
+                            "SQLite catalog or table scan reached its work bound; output may be incomplete",
+                        ));
                     }
                 }
                 Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => {

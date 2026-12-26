@@ -1556,3 +1556,95 @@ fn decodes_import_delete_and_transform_move_copy_and_relative_delta() {
         .iter()
         .any(|loss| Shapr3dLossCode::HistoryReferenceUnresolved.matches(loss)));
 }
+
+#[test]
+fn reuses_history_names_across_items_and_history_without_capping_sketches() {
+    let history_rows: Vec<_> = (1_u64..=550)
+        .map(|id| {
+            (
+                id,
+                vec![
+                    Field::Int(i64::try_from(id).unwrap()),
+                    Field::Int(0),
+                    Field::Int(0),
+                    Field::Text(""),
+                ],
+            )
+        })
+        .collect();
+    let line_json =
+        r#"{"type":0,"start":{"id":1,"x":0.0,"y":0.0},"end":{"id":2,"x":0.01,"y":0.0}}"#;
+    let db = sqlite_db_with_tables(&[
+        TableData {
+            name: "HistoryNames",
+            sql: "CREATE TABLE HistoryNames(NameID INTEGER, Type INTEGER, Version INTEGER, Data TEXT)",
+            without_rowid: false,
+            rows: history_rows,
+        },
+        TableData {
+            name: "HistoryTreeNodes",
+            sql: "CREATE TABLE HistoryTreeNodes(HistoryTreeNodeID INTEGER, HistoryTreeNodeType INTEGER, Properties BLOB)",
+            without_rowid: false,
+            rows: vec![(
+                1,
+                vec![
+                    Field::Int(1),
+                    Field::Int(0),
+                    Field::Text("[]"),
+                ],
+            )],
+        },
+        TableData {
+            name: "SketchControllers",
+            sql: "CREATE TABLE SketchControllers(SketchID INT PRIMARY KEY, Name TEXT, IsHidden INT, OrderInList INT, PlaneCenterX DOUBLE, PlaneCenterY DOUBLE, PlaneCenterZ DOUBLE, PlaneNormX DOUBLE, PlaneNormY DOUBLE, PlaneNormZ DOUBLE, PlaneUDirX DOUBLE, PlaneUDirY DOUBLE, PlaneUDirZ DOUBLE)",
+            without_rowid: false,
+            rows: vec![(
+                1,
+                vec![
+                    Field::Int(10),
+                    Field::Text("Profile"),
+                    Field::Int(0),
+                    Field::Int(0),
+                    Field::Float(0.0),
+                    Field::Float(0.0),
+                    Field::Float(0.0),
+                    Field::Float(0.0),
+                    Field::Float(0.0),
+                    Field::Float(1.0),
+                    Field::Float(1.0),
+                    Field::Float(0.0),
+                    Field::Float(0.0),
+                ],
+            )],
+        },
+        TableData {
+            name: "SketchCurves",
+            sql: "CREATE TABLE SketchCurves(CurveID INT PRIMARY KEY, SketchID INT, Data BLOB, IsMissingReference INT)",
+            without_rowid: false,
+            rows: vec![(
+                1,
+                vec![
+                    Field::Int(1),
+                    Field::Int(10),
+                    Field::Blob(line_json.as_bytes()),
+                    Field::Int(0),
+                ],
+            )],
+        },
+    ]);
+    let archive = zip_archive(&[("workspace", &db)], true);
+    let options = DecodeOptions {
+        demand: cadmpeg_core::decode::DecodeDepth::Design.into(),
+        ..DecodeOptions::default()
+    };
+    let decoded = Shapr3dCodec
+        .decode(&mut Cursor::new(&archive), &options)
+        .unwrap();
+    assert_eq!(decoded.ir().design.sketches.len(), 1);
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .all(|loss| !Shapr3dLossCode::WorkspaceScanCapped.matches(loss)
+            && !Shapr3dLossCode::SketchScanCapped.matches(loss)));
+}

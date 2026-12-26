@@ -632,3 +632,209 @@ fn csys_direction_axis_spline_and_section_sketch_refs_decode_and_refuse_invalid(
     assert_eq!(parse_section_sketch_refs(&table, 5), vec![30, 40, 30]);
     assert_eq!(parse_section_sketch_refs(&table, 6), vec![20]);
 }
+
+#[test]
+fn ellipse_periodic_spline_included_arc_direction_v2_and_empty_sketch_decode() {
+    use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+
+    let tolerances = Tolerances::default();
+
+    // Direction vector with 0x02 at byte +10 (alternate header flag).
+    let mut dir_v2 = vec![0x00];
+    dir_v2.extend_from_slice(&DIRECTION_VECTOR_MARKER);
+    dir_v2.extend_from_slice(&[0x40, 0x00, 0x00, 0x02, 0x01, 0x00, 0x03]);
+    for s in [0.0, 1.0, 0.0] {
+        dir_v2.extend_from_slice(&encode_om_f64(s));
+    }
+    let dir = parse_direction_vector(&dir_v2).expect("v2 unit direction");
+    assert!((Vector3::from(dir).y - 1.0).abs() < 1e-12);
+
+    // Included-curve arc with compact u15 attr >= 0x80 (`06 01 80 82 01 c0 ...`).
+    let mat = encode_matrix(&[0x02], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+    let mut inc_arc = vec![0x06, 0x01, 0x80, 0x82, 0x01, 0xc0, 0x00, 0x00, 0x01, 0x01];
+    inc_arc.extend_from_slice(&[0x00, 0x01, 0x00]);
+    for s in [1.0, 2.0, 0.0, 5.0, 0.0, std::f64::consts::TAU] {
+        inc_arc.extend_from_slice(&encode_om_f64(s));
+    }
+    inc_arc.push(0x3f); // mat at idx 0 relative to idx 1
+
+    // Full ellipse (idx 2 -> mat idx 0 via 0x3e): a=6, b=3, center=(1,2,0), angles 0..2pi.
+    // Field order after ELLIPSE_DATA_MARKER:
+    // `(start_angle, end_angle, cz, sx, sy, ex, ey, cx, cy, semi_major, semi_minor, sin_rot, cos_rot)`.
+    let build_ellipse =
+        |mat_rel: u8, a: f64, b: f64, t0: f64, t1: f64, end_override: Option<[f64; 2]>| {
+            let mut el = vec![0x06, 0x00];
+            el.extend_from_slice(&SKETCH_MATRIX_MARKER);
+            el.push(mat_rel);
+            el.extend_from_slice(&ELLIPSE_DATA_MARKER);
+            let p0 = [1.0 + a * t0.cos(), 2.0 + b * t0.sin()];
+            let p1 = end_override.unwrap_or([1.0 + a * t1.cos(), 2.0 + b * t1.sin()]);
+            let scalars = [
+                t0, t1, 0.0, p0[0], p0[1], p1[0], p1[1], 1.0, 2.0, a, b, 0.0, 1.0,
+            ];
+            for s in scalars {
+                el.extend_from_slice(&encode_om_f64(s));
+            }
+            el
+        };
+    let full_ellipse = build_ellipse(0x3e, 6.0, 3.0, 0.0, std::f64::consts::TAU, None);
+    // Partial ellipse with a < b (semi_major < semi_minor -> reordered + rotated).
+    let partial_swapped = build_ellipse(0x3d, 2.0, 5.0, 0.0, std::f64::consts::FRAC_PI_2, None);
+    // Invalid ellipse whose stored endpoint does not lie on the curve must be refused.
+    let bad_ellipse = build_ellipse(
+        0x3c,
+        6.0,
+        3.0,
+        0.0,
+        std::f64::consts::FRAC_PI_2,
+        Some([99.0, 0.0]),
+    );
+
+    // Periodic polynomial spline (form = 0x08).
+    let mut per_spline = vec![0x00];
+    per_spline.extend_from_slice(&SPLINE_HEADER_MARKER);
+    per_spline.extend_from_slice(&[0x04, 5, 4, 8]); // 4 poles, order 3, form 8
+    per_spline.extend_from_slice(&SPLINE_KNOTS_MARKER);
+    per_spline.push(8); // 7 knots
+    for k in [0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0] {
+        per_spline.extend_from_slice(&encode_om_f64(k));
+    }
+    per_spline.extend_from_slice(&SPLINE_POLES_MARKER);
+    per_spline.push(17); // 4*4 + 1
+    for p in [
+        0.0, 0.0, 0.0, 1.0, 5.0, 0.0, 0.0, 1.0, 5.0, 5.0, 0.0, 1.0, 0.0, 5.0, 0.0, 1.0,
+    ] {
+        per_spline.extend_from_slice(&encode_om_f64(p));
+    }
+
+    // Section chain (idx 6) with non-0x45 header byte (0x40) and Format 2 row carrying two OM parameter bounds after `03 00`.
+    let mut chain = vec![0x00];
+    chain.extend_from_slice(&SECTION_HEADER_PREFIX);
+    chain.push(0x40);
+    chain.extend_from_slice(&SECTION_HEADER_SUFFIX);
+    chain.extend_from_slice(&[0x01, 0x02]);
+    chain.extend_from_slice(&[
+        0x80, 0x00, 0x80, 0x01, 0xff, 0xff, 0x80, 0x00, 0x03, 0x00, 0x00, 0x01,
+    ]);
+    // Section object (idx 7) with header byte 0x40 referencing chain idx 6.
+    let mut sec_obj = vec![0x5d];
+    sec_obj.extend_from_slice(&SECTION_HEADER_PREFIX);
+    sec_obj.push(0x40);
+    sec_obj.extend_from_slice(&SECTION_HEADER_SUFFIX);
+    sec_obj.extend_from_slice(&[0x01, 0x01, 0x03, 0x02, 0x01, 0x01, 0x02, 0x80, 0x06]);
+
+    let bytes = build_model_section(
+        &[
+            (10, mat),
+            (20, inc_arc),
+            (30, full_ellipse),
+            (40, partial_swapped),
+            (50, bad_ellipse),
+            (60, per_spline),
+            (70, chain),
+            (80, sec_obj),
+        ],
+        false,
+    );
+    let spans = scan_om_sections(&bytes, 0);
+    let table = ModelObjectTable::parse(spans[0]).expect("model table");
+
+    // Included-curve arc decodes cleanly.
+    let arc = parse_model_arc(&table, 1, table.object(1).unwrap().0).expect("included arc");
+    assert!((arc.radius - 5.0).abs() < 1e-12);
+
+    let origin = Point3::new(0.0, 0.0, 0.0);
+    let basis = [
+        Vector3::new(1.0, 0.0, 0.0),
+        Vector3::new(0.0, 1.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+    ];
+    let el_full = parse_model_ellipse(&table, 2, table.object(2).unwrap().0).expect("full ellipse");
+    let proj_full = project_ellipse(el_full, origin, basis, tolerances.linear.get())
+        .expect("projected full ellipse");
+    assert!(matches!(
+        proj_full,
+        PlanarCurve::Ellipse { range: None, .. }
+    ));
+
+    let el_swap =
+        parse_model_ellipse(&table, 3, table.object(3).unwrap().0).expect("swapped ellipse");
+    let proj_swap = project_ellipse(el_swap, origin, basis, tolerances.linear.get())
+        .expect("projected swapped ellipse");
+    match proj_swap {
+        PlanarCurve::Ellipse {
+            radii,
+            range: Some(_),
+            ..
+        } => {
+            assert!(radii[0].get() >= radii[1].get());
+            assert!((radii[0].get() - 5.0).abs() < 1e-9);
+            assert!((radii[1].get() - 2.0).abs() < 1e-9);
+        }
+        other => panic!("expected partial ellipse, got {other:?}"),
+    }
+
+    assert!(parse_model_ellipse(&table, 4, table.object(4).unwrap().0).is_none());
+
+    let parsed_per = parse_model_spline(table.object(5).unwrap().0).expect("periodic spline");
+    assert_eq!(parsed_per.degree, 2);
+    assert_eq!(parsed_per.poles.len(), 4);
+
+    assert_eq!(parse_section_sketch_refs(&table, 7), vec![20]);
+}
+
+#[test]
+fn expression_table_reads_direct_literal_and_evaluated_tail_scalars() {
+    // Build a minimal expression section with two named expressions:
+    // oid 100: direct numeric formula `04 04 "12" 00 ...` (after name)
+    // oid 101: named expression with evaluated OM scalar tail `ff 00 0a 00*10 11 05 01 01 01 00 <om_f64(6.0)>`
+    let mut e100 = vec![0x04, 0x04, b'p', b'1', 0x00, 0x04, 0x04, b'1', b'2', 0x00];
+    e100.push(0xff);
+    let mut e101 = vec![0x04, 0x04, b'p', b'2', 0x00, 0x06, 0x01, 0xff, 0x00, 0x0a];
+    e101.extend_from_slice(&[0x00; 10]);
+    e101.extend_from_slice(&[0x11, 0x05, 0x01, 0x01, 0x01, 0x00]);
+    e101.extend_from_slice(&encode_om_f64(6.0));
+    e101.push(0xff);
+
+    let mut sec = Vec::new();
+    sec.extend_from_slice(&OM_SECTION_PREFIX);
+    sec.extend_from_slice(&[0, 0, 0, 0]);
+    sec.extend_from_slice(b"OM\x01\x01");
+    sec.extend_from_slice(b"UGS::EXP_expression\x00");
+    let objs = [(100u32, e100), (101u32, e101)];
+    let mut offs = Vec::new();
+    for (_, o) in &objs {
+        offs.push(u32::try_from(sec.len() - 14).unwrap());
+        sec.extend_from_slice(o);
+    }
+    sec.extend_from_slice(&0u32.to_le_bytes());
+    for off in offs {
+        sec.extend_from_slice(&off.to_le_bytes());
+    }
+    sec.extend_from_slice(&u32::try_from(objs.len()).unwrap().to_le_bytes());
+    for (oid, _) in &objs {
+        sec.extend_from_slice(&oid.to_le_bytes());
+    }
+    let plen = u32::try_from(sec.len() - 16).unwrap();
+    sec[8..12].copy_from_slice(&plen.to_be_bytes());
+
+    let table = ExpressionObjectTable::parse(OmSectionSpan {
+        file_offset: 0,
+        bytes: &sec,
+    })
+    .expect("expression table");
+    assert_eq!(
+        table.named_expression_scalar(table.index_by_oid(100).unwrap()),
+        Some(12.0)
+    );
+    assert!(
+        (table
+            .named_expression_scalar(table.index_by_oid(101).unwrap())
+            .unwrap()
+            - 6.0)
+            .abs()
+            < 1e-12
+    );
+    assert_eq!(table.index_by_oid(999), None);
+    assert_eq!(table.named_expression_scalar(99), None);
+}

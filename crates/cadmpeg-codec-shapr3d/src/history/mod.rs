@@ -7,7 +7,12 @@ pub(crate) mod ids;
 pub(crate) mod json_nodes;
 pub(crate) mod mp_nodes;
 pub(crate) mod ops;
+pub(crate) mod ops_bodies;
+pub(crate) mod ops_faces;
+#[cfg(test)]
+mod ops_tests;
 pub(crate) mod outputs;
+pub(crate) mod refs;
 pub(crate) mod tree;
 pub(crate) mod value;
 
@@ -23,21 +28,31 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
 use crate::loss::Shapr3dLossCode;
-use crate::names::{self, HistoryNameTable};
+use crate::names::{CallTable, HistoryNameTable};
 use crate::sqlite::SqliteDb;
 
-use self::dispatch::{decode_step, HistoryContext};
+use self::dispatch::{decode_step, HistoryContext, OutputCtx};
 use self::expr::build_variable_scope;
 use self::ids::timeline_container_id;
 use self::outputs::StepOutputs;
+use self::refs::{load_active_partitions, TopologyResolver};
 use self::tree::HistoryTree;
 
-/// Decode `HistoryTreeNodes` with an optional `PartitionID -> BodyId` map so
-/// exact body outputs attach to features and imports.
-pub(crate) fn decode_into_with_bodies(
+/// Parameters bundling preloaded workspace tables passed into [`decode_into`].
+pub(crate) struct HistoryInputs<'a> {
+    pub(crate) names: &'a HistoryNameTable,
+    pub(crate) calls: Option<&'a CallTable>,
+    pub(crate) bodies_by_partition: &'a BTreeMap<i64, BodyId>,
+}
+
+/// Decode `HistoryTreeNodes` into CADIR design containers, parameters, and
+/// features using already-loaded `HistoryNames` and call tables so the shared
+/// `SQLite` work budget is not consumed twice.
+/// Returns `Ok(true)` when a `HistoryTreeNodes` table was present.
+pub(crate) fn decode_into(
     db: &SqliteDb<'_>,
     settings: &BTreeMap<String, String>,
-    bodies_by_partition: &BTreeMap<i64, BodyId>,
+    inputs: &HistoryInputs<'_>,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<bool, cadmpeg_core::CodecError> {
@@ -67,39 +82,44 @@ pub(crate) fn decode_into_with_bodies(
         );
     }
 
-    let name_table = if db.has_table("HistoryNames") {
-        let table = HistoryNameTable::load(db)?;
-        if table.scan_capped() {
-            losses.push(Shapr3dLossCode::HistoryTreeIncomplete.note(
+    let names = inputs.names;
+    let calls = inputs.calls;
+    let bodies_by_partition = inputs.bodies_by_partition;
+
+    if names.scan_capped() {
+        losses
+            .push(Shapr3dLossCode::HistoryTreeIncomplete.note(
                 "HistoryNames scan reached the local work cap; references may be incomplete",
             ));
-        }
-        Some(table)
-    } else {
-        None
-    };
+    }
+    if calls.is_some_and(|table| table.scan_capped) {
+        losses.push(Shapr3dLossCode::HistoryTreeIncomplete.note(
+            "cached modeling call scan reached the local work cap; outputs may be incomplete",
+        ));
+    }
+    let step_outputs = calls.map(|table| StepOutputs::from_calls(table, Some(names)));
 
-    let step_outputs = if db.has_table("PersistedCalls") || db.has_table("ModelerEffects") {
-        let calls = names::read_calls(db)?;
-        if calls.scan_capped {
-            losses.push(Shapr3dLossCode::HistoryTreeIncomplete.note(
-                "cached modeling call scan reached the local work cap; outputs may be incomplete",
-            ));
-        }
-        Some(StepOutputs::from_calls(&calls, name_table.as_ref()))
-    } else {
-        None
-    };
+    let active = load_active_partitions(db, calls)?;
+    if names.scan_capped() || calls.is_some_and(|table| table.scan_capped) || active.scan_capped {
+        losses.push(Shapr3dLossCode::WorkspaceScanCapped.note(
+            "history reference or partition scan reached its work bound; references may be incomplete",
+        ));
+    }
+    let refs =
+        TopologyResolver::from_history(names, calls, active.partitions, active.imported_bodies);
 
     let scope_id = ensure_root_scope(ir);
     let vars = build_variable_scope(&tree, &scope_id, losses);
     let mut ctx = HistoryContext::new(
         &tree,
+        names,
+        &refs,
         scope_id.clone(),
         &vars,
-        name_table.as_ref(),
-        step_outputs.as_ref(),
-        bodies_by_partition,
+        &OutputCtx {
+            outputs: step_outputs.as_ref(),
+            bodies_by_partition,
+        },
         losses,
     );
     let sketch_owners: BTreeMap<SketchId, FeatureId> = ir
@@ -110,7 +130,6 @@ pub(crate) fn decode_into_with_bodies(
         .collect();
     let mut claimed_sketches: BTreeSet<SketchId> = BTreeSet::new();
     let mut promoted_feature_ids: BTreeSet<FeatureId> = BTreeSet::new();
-
     let mut features: Vec<Feature> = Vec::with_capacity(tree.steps.len());
     let mut members: Vec<Member> = Vec::with_capacity(tree.steps.len());
     let mut import_step_ids: BTreeSet<i64> = BTreeSet::new();
@@ -212,7 +231,11 @@ pub(crate) fn ensure_root_scope(ir: &mut CadIr) -> cadmpeg_ir::ids::ProductDefin
     if let Some(existing) = ir.design.scopes.first() {
         return existing.definition.clone();
     }
-    let id = crate::decode::root_definition_id();
+    let id = ir
+        .model
+        .product_definitions
+        .first()
+        .map_or_else(crate::decode::root_definition_id, |def| def.id.clone());
     if !ir.model.product_definitions.iter().any(|def| def.id == id) {
         ir.model.product_definitions.push(ProductDefinition::root(
             id.clone(),

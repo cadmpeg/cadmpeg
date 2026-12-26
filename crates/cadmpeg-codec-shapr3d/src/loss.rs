@@ -22,6 +22,7 @@ pub(crate) enum Shapr3dLossCode {
     HistoryExpressionPartial,
     HistoryExtrudeOptionPartial,
     HistoryNodeDamaged,
+    HistoryOptionPartial,
     HistoryReferenceUnresolved,
     HistoryStepNative,
     HistoryTransformPartial,
@@ -43,7 +44,9 @@ pub(crate) enum Shapr3dLossCode {
     SketchConstraintNative,
     SketchVisibilityNotTransferred,
     SketchAuxTablesPending,
-    SketchLegacyConstraintsPending,
+    SketchHistoryConstraintsPending,
+    SketchHistoryRefsPending,
+    SketchSymbolsGroupingPending,
     SketchScanCapped,
 }
 }
@@ -81,6 +84,10 @@ impl Shapr3dLossCode {
             ),
             Self::HistoryExpressionPartial => (
                 "history.expression-partial",
+                LossTaxonomy::FeatureHistoryRetained,
+            ),
+            Self::HistoryOptionPartial => (
+                "history.option-partial",
                 LossTaxonomy::FeatureHistoryRetained,
             ),
             Self::HistoryExtrudeOptionPartial => (
@@ -164,8 +171,16 @@ impl Shapr3dLossCode {
                 "sketch.aux-tables-pending",
                 LossTaxonomy::FeatureHistoryRetained,
             ),
-            Self::SketchLegacyConstraintsPending => (
-                "sketch.legacy-constraints-pending",
+            Self::SketchHistoryConstraintsPending => (
+                "sketch.history-constraints-pending",
+                LossTaxonomy::FeatureHistoryRetained,
+            ),
+            Self::SketchHistoryRefsPending => (
+                "sketch.history-refs-pending",
+                LossTaxonomy::FeatureHistoryRetained,
+            ),
+            Self::SketchSymbolsGroupingPending => (
+                "sketch.symbols-grouping-pending",
                 LossTaxonomy::FeatureHistoryRetained,
             ),
             Self::SketchScanCapped => ("sketch.scan-capped", LossTaxonomy::DecodeDiagnostic),
@@ -234,6 +249,10 @@ mod tests {
                 "history.extrude-option-partial",
             ),
             (Shapr3dLossCode::HistoryNodeDamaged, "history.node-damaged"),
+            (
+                Shapr3dLossCode::HistoryOptionPartial,
+                "history.option-partial",
+            ),
             (
                 Shapr3dLossCode::HistoryReferenceUnresolved,
                 "history.reference-unresolved",
@@ -310,8 +329,16 @@ mod tests {
                 "sketch.aux-tables-pending",
             ),
             (
-                Shapr3dLossCode::SketchLegacyConstraintsPending,
-                "sketch.legacy-constraints-pending",
+                Shapr3dLossCode::SketchHistoryConstraintsPending,
+                "sketch.history-constraints-pending",
+            ),
+            (
+                Shapr3dLossCode::SketchHistoryRefsPending,
+                "sketch.history-refs-pending",
+            ),
+            (
+                Shapr3dLossCode::SketchSymbolsGroupingPending,
+                "sketch.symbols-grouping-pending",
             ),
             (Shapr3dLossCode::SketchScanCapped, "sketch.scan-capped"),
         ];

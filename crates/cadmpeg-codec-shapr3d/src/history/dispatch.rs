@@ -21,7 +21,10 @@ use crate::names::HistoryNameTable;
 use super::expr::VariableScope;
 use super::ids::step_feature_id;
 use super::ops;
+use super::ops_bodies;
+use super::ops_faces;
 use super::outputs::StepOutputs;
+use super::refs::TopologyResolver;
 use super::tree::{HistoryNode, HistoryTree, StepNode};
 use super::value::insert_native_option;
 
@@ -62,14 +65,21 @@ impl StepOutcome {
     }
 }
 
+/// Output attribution inputs passed into [`HistoryContext::new`].
+pub(crate) struct OutputCtx<'a> {
+    pub(crate) outputs: Option<&'a StepOutputs>,
+    pub(crate) bodies_by_partition: &'a BTreeMap<i64, BodyId>,
+}
+
 /// Shared context passed to every step reader.
 pub(crate) struct HistoryContext<'a> {
     pub(crate) tree: &'a HistoryTree,
+    pub(crate) names: &'a HistoryNameTable,
+    pub(crate) refs: &'a TopologyResolver,
     pub(crate) scope_id: ProductDefinitionId,
     pub(crate) params_by_name: BTreeMap<String, ParameterId>,
     pub(crate) step_outputs: BTreeMap<i64, Vec<BodyId>>,
     pub(crate) losses: &'a mut Vec<LossNote>,
-    pub(crate) names: Option<&'a HistoryNameTable>,
     pub(crate) vars: &'a VariableScope,
     pub(crate) extra_params: Vec<DesignParameter>,
     pub(crate) outputs: Option<&'a StepOutputs>,
@@ -79,17 +89,17 @@ pub(crate) struct HistoryContext<'a> {
 impl<'a> HistoryContext<'a> {
     pub(crate) fn new(
         tree: &'a HistoryTree,
+        names: &'a HistoryNameTable,
+        refs: &'a TopologyResolver,
         scope_id: ProductDefinitionId,
         vars: &'a VariableScope,
-        names: Option<&'a HistoryNameTable>,
-        outputs: Option<&'a StepOutputs>,
-        bodies_by_partition: &'a BTreeMap<i64, BodyId>,
+        output_ctx: &OutputCtx<'a>,
         losses: &'a mut Vec<LossNote>,
     ) -> Self {
         let mut step_outputs = BTreeMap::new();
-        if let Some(step_out) = outputs {
+        if let Some(step_out) = output_ctx.outputs {
             for step in &tree.steps {
-                let bodies = step_out.bodies_for_step(step.id, bodies_by_partition);
+                let bodies = step_out.bodies_for_step(step.id, output_ctx.bodies_by_partition);
                 if !bodies.is_empty() {
                     step_outputs.insert(step.id, bodies);
                 }
@@ -97,15 +107,16 @@ impl<'a> HistoryContext<'a> {
         }
         Self {
             tree,
+            names,
+            refs,
             scope_id,
             params_by_name: vars.params_by_name.clone(),
             step_outputs,
             losses,
-            names,
             vars,
             extra_params: Vec::new(),
-            outputs,
-            bodies_by_partition,
+            outputs: output_ctx.outputs,
+            bodies_by_partition: output_ctx.bodies_by_partition,
         }
     }
 
@@ -132,8 +143,8 @@ impl<'a> HistoryContext<'a> {
     }
 }
 
-/// Built-in operation table for the history frame. Later commits and sibling
-/// slices extend this slice additively.
+/// Built-in operation table combining core modeling steps and topology-ref
+/// face, edge, body, boolean, pattern, and datum readers.
 pub(crate) const OP_TABLE: &[OpEntry] = &[
     OpEntry {
         op_name: "MaterializeSketchPlane",
@@ -154,6 +165,82 @@ pub(crate) const OP_TABLE: &[OpEntry] = &[
     OpEntry {
         op_name: "Transform",
         reader: ops::read_transform,
+    },
+    OpEntry {
+        op_name: "OffsetFace",
+        reader: ops_faces::read_offset_face,
+    },
+    OpEntry {
+        op_name: "Fillet",
+        reader: ops_faces::read_fillet,
+    },
+    OpEntry {
+        op_name: "Chamfer",
+        reader: ops_faces::read_chamfer,
+    },
+    OpEntry {
+        op_name: "Shell",
+        reader: ops_faces::read_shell,
+    },
+    OpEntry {
+        op_name: "CreateCGPlaneWithFaceOffset",
+        reader: ops_faces::read_cg_plane_face_offset,
+    },
+    OpEntry {
+        op_name: "CreateCGPlaneWithMidPlane",
+        reader: ops_faces::read_cg_plane_mid_plane,
+    },
+    OpEntry {
+        op_name: "Align",
+        reader: ops_bodies::read_align,
+    },
+    OpEntry {
+        op_name: "Rotate",
+        reader: ops_bodies::read_rotate,
+    },
+    OpEntry {
+        op_name: "Loft",
+        reader: ops_bodies::read_loft,
+    },
+    OpEntry {
+        op_name: "Boolean",
+        reader: ops_bodies::read_boolean,
+    },
+    OpEntry {
+        op_name: "Union",
+        reader: ops_bodies::read_union,
+    },
+    OpEntry {
+        op_name: "Subtract",
+        reader: ops_bodies::read_subtract,
+    },
+    OpEntry {
+        op_name: "Split",
+        reader: ops_bodies::read_split,
+    },
+    OpEntry {
+        op_name: "Revolve",
+        reader: ops_bodies::read_revolve,
+    },
+    OpEntry {
+        op_name: "Scale",
+        reader: ops_bodies::read_scale,
+    },
+    OpEntry {
+        op_name: "LinearPattern",
+        reader: ops_bodies::read_linear_pattern,
+    },
+    OpEntry {
+        op_name: "Sweep",
+        reader: ops_bodies::read_sweep,
+    },
+    OpEntry {
+        op_name: "Mirror",
+        reader: ops_bodies::read_mirror,
+    },
+    OpEntry {
+        op_name: "ProjectEdge",
+        reader: ops_bodies::read_project_edge,
     },
 ];
 

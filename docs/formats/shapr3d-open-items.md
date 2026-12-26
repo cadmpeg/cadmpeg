@@ -52,13 +52,37 @@ Need: Compare the partition's `HistoryNames` and `Metadata` records against the 
 
 **Need.** Save a part that translates and rotates a body using the default pivot centroid and an explicit edge pivot, then compare `p[3]`, `p[4]`, and the body placement before and after the step.
 
-### SH-03. Unsettled sketch constraint types, auxiliary sketch tables, and legacy constraint tables
+### SH-refs-1. `Boolean` modes `1` and `2`
 
-**Question.** What exact operand rules, sign conventions, and semantics govern JSON constraint types `0`, `1`, `4`, `9`, `10`, `11`, `13`, `18`, `19`, `22`, `30`, and any other type numbers, non-aligned `distanceType` values (`0`, `1`) on type `3`, periodic type-`3` NURBS unrolling, driven-dimension or expression fields, `HistorySketch*` / `HistoryManagedSketch*` / `ConstraintVisualMementos` / `SketchCurveSuccessors` / `SketchCurveProperties` payloads, and legacy schema typed `Constraint*` tables?
+**Question.** What exact boolean operations correspond to `Boolean` `p[2] == 1` and `p[2] == 2` and the trailing flag tuple `p[3..6]`?
 
-**Known.** `SketchControllers` plane frames, JSON curve types `0`–`5`, legacy typed curve tables, `ConstraintPointProperties` coincidence groups and `locked` point IDs, `StandaloneConstraintPoints` origin entries, `Symbols.Data.center` points, and JSON constraint types `2`, `3` (`distanceType = 2`), `5`, `6`, `7`, `8`, `12`, `16`, `17`, and `21` are recorded in `shapr3d.md` §3. Type `10` holds `(arc1, arc2, circle1, circle2)` matching equal radius rather than concentricity. Type `13` holds `(line1, line2, axis)` matching line-line symmetry. Type `18` and `19` hold `(ellipse, radius)` matching ellipse `majorRadius` and `minorRadius`. Type `22` holds `(elements, xAmount, xMeasureType, yAmount, yMeasureType)`. Type `30` holds `(offsetPairing, offsetDistance, signFlipFlags, helpPoints)`.
+**Known.** `Boolean` `p[2] == 0` with `p[3..6] = [false, false, false, true]` merges target and tool bodies with summed volume (`BooleanOp::Join`, `ToolDisposition::Consumed`). Mode `1` with `[false, true, true, true]` was observed producing three disjoint output regions approximating `A \ B`, `A ∩ B`, and `B \ A`. Mode `2` lacks full input-volume verification.
 
-**Need.** Build sketches exercising each remaining constraint type (angle with reversed endpoints, point-to-line distance, equal lines/radii, tangent with shared points, symmetric points/lines, ellipse radii, rectangular/circular patterns, offsets, horizontal/vertical point-to-point distances, periodic splines, and driven or expression-bound dimensions), save after each edit, and compare `Constraints`, `ConstraintPointProperties`, and `HistorySketch*` tables.
+**Need.** Save a part containing explicit subtract, intersect, keep-tools, and partition-style boolean steps, then compare `p[2..6]` against input and output body volumes.
+
+### SH-refs-2. `OffsetFace` modes and `Shell` wall-side sign
+
+**Question.** What exact behaviors do non-zero `(p[2], p[3])` combinations in five-parameter `OffsetFace` steps select, and which sign of `Shell` thickness adds material outside versus inside the selected body?
+
+**Known.** Five-parameter `OffsetFace` steps carry integer mode and flag values in `p[2]` and `p[3]` and an optional reference face list in `p[4]`; non-zero combinations occur beyond direct offset (`0, 0`) and reference-face distance (`1, 3`). `Shell` stores a signed thickness in metres in `p[1]`; positive values currently map to `Outside` and negative values to `Inside` with `shapr3d:history.option-partial`.
+
+**Need.** Save one cube with outward and inward face offsets, reference-distance offsets, and inward and outward shells, then compare `HistoryTreeNodes` parameters and resulting face positions and wall volumes.
+
+### SH-refs-3. Low-sample history operations and principal axis codes
+
+**Question.** Do `Union`, `Subtract`, `Split`, `Revolve`, `Scale`, `LinearPattern`, `Sweep`, `Mirror`, `CreateCGPlaneWithMidPlane`, `ProjectEdge`, and `HistoryNames` type-`16` axis codes `0`, `1`, and `2` keep stable layouts across schema versions?
+
+**Known.** Each operation has a consistent decoded layout in observed workspaces and maps to a typed CADIR feature carrying `shapr3d:history.option-partial` until observed across at least three design groups.
+
+**Need.** Save parts using each operation across multiple schema revisions and verify every parameter slot, option flag, and principal axis orientation against resulting geometry.
+
+### SH-03. Unsettled sketch constraint types and auxiliary sketch tables
+
+**Question.** What exact operand rules, sign conventions, and semantics govern JSON constraint types `10`, `13`, `15`, `18`, `19`, `22`, `30`, and any other type numbers, non-aligned `distanceType` values (`0`, `1`) on type `3`, legacy `ConstraintConcentricCirclesOrArcs` / `ConstraintEqualRadiusCirclesOrArcs` / `ConstraintSymmetry*` tables, periodic type-`3` NURBS unrolling, parametric `expressionNodeID` bindings inside `HistorySketchConstraints`, and `HistorySketch*` / `HistoryManagedSketch*` / `SketchCurveSuccessors` / `SketchCurveProperties` payloads?
+
+**Known.** `SketchControllers` plane frames, JSON curve types `0`–`5`, legacy typed curve tables, `ConstraintPointProperties` coincidence groups and `locked` point IDs, `StandaloneConstraintPoints` origin entries, `Symbols.Data.center` points, JSON constraint types `0`, `1`, `2`, `3` (`distanceType = 2`), `4`, `5`, `6`, `7`, `8`, `9`, `11`, `12`, `16`, `17`, and `21`, and the corresponding legacy typed constraint tables are recorded in `shapr3d.md` §3. Type `10` holds `(arc1, arc2, circle1, circle2)` matching equal radius rather than concentricity. Type `13` holds `(line1, line2, axis)` matching line-line symmetry. Type `15` holds `(point1, point2, axis)` matching point-point symmetry across `axis`. Type `18` and `19` hold `(ellipse, radius)` matching ellipse `majorRadius` and `minorRadius`. Type `22` uses two schemas: `(seedCurves, seedCurvelessPoints, seedToCopyPairs, xAmount, xMeasureType, xNeighborDistance, xAxisDirection, yAmount, yMeasureType, yNeighborDistance, yAxisDirection)` and `(elements, xAmount, xMeasureType, yAmount, yMeasureType)` where `elements[]` optionally carries `transform.translation`. Type `30` holds `(offsetPairing, offsetDistance, signFlipFlags, helpPoints)`. `ConstraintVisualMementos` and legacy `ConstraintVisuals` hold dimension label offsets; `ConstraintParameters` holds cached solver parameters. `HistorySketchConstraints` carries `expressionNodeID` references linking parametric constraints to history expression nodes.
+
+**Need.** Build sketches exercising each remaining constraint type (horizontal/vertical point-to-point distances, concentricity, equal radii, point/line/circle symmetry, ellipse radii, rectangular/circular patterns covering both `MeasureType` modes, offsets with sign flips, periodic splines, and expression-bound dimensions), save after each edit, and compare `Constraints`, `ConstraintPointProperties`, and `HistorySketch*` tables.
 
 ### SH-04. Units, materials, colour space, and drawings
 
@@ -77,6 +101,14 @@ Need: Compare the partition's `HistoryNames` and `Metadata` records against the 
 **Known.** `CreateCGPlaneWithFaceOffset` stores three parameters: a face name identifier, an offset real literal in meters (`[12, [[1, 1], offset_m]]`), and a display size real literal in meters. `CreateCGPlaneWithMidPlane` stores two face name identifiers and a display size real literal in meters.
 
 **Need.** Build offset, mid-plane, angled, and three-point construction planes and axes, save after each addition, and compare `HistoryTreeNodes`, `HistoryNames`, `HistoryNameAnchoringPoints`, and `Metadata` records.
+
+### SH-old-1. Legacy `PlaceholderSketchCurves` and `ConstraintPoints.Type`
+
+**Question.** What semantics do `PlaceholderSketchCurves(CurveID, SketchID)` and non-zero `ConstraintPoints.Type` values (`1`, `2`) encode in legacy typed-table workspaces?
+
+**Known.** Rows in `PlaceholderSketchCurves` reference valid curve rows already stored in `SketchCurves`. `ConstraintPoints.Type` takes values `0`, `1`, and `2`, where `Type = 2` occurs on arc points, circle centers, and spline points and `Type = 1` occurs on a subset of line and circle endpoints.
+
+**Need.** Build a sketch in a legacy typed-table workspace with fixed points, projected references, arcs, and splines, and inspect `PlaceholderSketchCurves` and `ConstraintPoints.Type` across edits.
 
 ### SH-items-1. Split-body disambiguation and copy instantiation
 

@@ -18,7 +18,7 @@ use serde_json::Value as JsonValue;
 
 use crate::loss::Shapr3dLossCode;
 use crate::material::{MaterialColor, MaterialTable};
-use crate::names::{self, is_identity_mat4, CallKind, HistoryNameTable, IDENTITY_MAT4};
+use crate::names::{self, is_identity_mat4, CallKind, CallTable, HistoryNameTable, IDENTITY_MAT4};
 use crate::sqlite::{ScanOutcome, SqliteDb};
 
 const MM_PER_METER: f64 = 1000.0;
@@ -107,23 +107,35 @@ struct MetadataRows {
 }
 
 /// Read item metadata, materials, folders, call-derived placements, and units.
+#[cfg(test)]
 pub(crate) fn read_workspace_items(
     db: &SqliteDb<'_>,
     settings: &BTreeMap<String, String>,
+) -> Result<WorkspaceItems, CodecError> {
+    let names = HistoryNameTable::load(db)?;
+    let calls = names::read_calls(db)?;
+    read_workspace_items_with_history(db, settings, &names, &calls)
+}
+
+/// Read item metadata using already-loaded `HistoryNames` and call tables so
+/// callers avoid rescanning those tables against the shared `SQLite` work budget.
+pub(crate) fn read_workspace_items_with_history(
+    db: &SqliteDb<'_>,
+    settings: &BTreeMap<String, String>,
+    names: &HistoryNameTable,
+    calls: &CallTable,
 ) -> Result<WorkspaceItems, CodecError> {
     let mut items = WorkspaceItems {
         units: parse_document_units(settings),
         ..WorkspaceItems::default()
     };
 
-    let names = HistoryNameTable::load(db)?;
-    let calls = names::read_calls(db)?;
     let materials = MaterialTable::load(db)?;
     items.scan_capped |= names.scan_capped() || calls.scan_capped || materials.scan_capped();
     items.unparsed_material_instances = materials.unparsed_instances();
     items.call_kind = calls.kind;
 
-    let replay = names::replay_instances(&calls, &names);
+    let replay = names::replay_instances(calls, names);
     items.call_chain_complete = replay.complete;
     items
         .deleted_partitions
@@ -137,7 +149,7 @@ pub(crate) fn read_workspace_items(
 
     // History-based metadata (ModelerEffects and PersistedCalls workspaces).
     if db.has_table("Metadata") && db.has_table("MetadataAssignments") && !names.is_empty() {
-        read_history_metadata(db, &names, &materials, &replay, &folder_by_meta, &mut items)?;
+        read_history_metadata(db, names, &materials, &replay, &folder_by_meta, &mut items)?;
     }
 
     // Legacy Shapes table (and hybrid Shapes + Folders/ShapeGroups workspaces).

@@ -100,6 +100,15 @@ impl TypedValue {
         }
     }
 
+    /// Returns a dimensionless real from a tagged real or untyped float.
+    pub(crate) fn as_real(&self) -> Option<f64> {
+        match self {
+            Self::Real(v) | Self::RawFloat(v) => Some(*v),
+            Self::Int(v) => int_to_f64(*v),
+            _ => None,
+        }
+    }
+
     /// Returns a 3D vector/position in metres.
     pub(crate) const fn as_vec3(&self) -> Option<[f64; 3]> {
         match self {
