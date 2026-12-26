@@ -171,7 +171,7 @@ impl fmt::Display for UnmappedSubdContent {
         f.write_str(match self {
             Self::Symmetry => "a symmetry other than a reflection in a plane",
             Self::RefinedLevels => "subdivision levels above the control cage",
-            Self::TextureMapping => "a texture mapping",
+            Self::TextureMapping => "a texture-coordinate type or mapping",
             Self::TexturePoints => "custom texture points",
             Self::FacePacking => "face packing",
             Self::FaceMaterialChannels => "face material channels",

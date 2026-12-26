@@ -4521,7 +4521,7 @@ kind and counts how often it was read:
 |---|---|
 | a symmetry that is not a reflection, or a reflection whose normal is zero | the symmetry record |
 | refined levels | a level count above 1 |
-| a texture mapping | a mapping tag with a nonzero mapping UUID or type |
+| a texture-coordinate type or mapping | a nonzero texture-domain type, or a mapping tag with a nonzero UUID |
 | custom texture points | the face addition |
 | face packing | a nonzero face-packing UUID, a face pack ID, or a packing rectangle |
 | per-face material channels | the face addition |
