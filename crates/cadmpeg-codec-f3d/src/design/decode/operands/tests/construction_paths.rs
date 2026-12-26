@@ -375,3 +375,17 @@ fn tracking_path_headers_are_named_by_the_path_after_unrelated_wrappers() {
         ]
     );
 }
+
+#[test]
+fn an_untyped_tracking_path_loss_names_its_operand_group() {
+    use crate::design::decode::operands::construction_groups::untyped_tracking_path_loss;
+    use crate::loss::named_records::NamedRecords;
+    let group = "f3d:Design/BulkStream.dat:design-construction-operand-group#7";
+    let loss = untyped_tracking_path_loss(&NamedRecords::from_iter([group])).unwrap();
+    assert_eq!(
+        loss.code,
+        crate::loss::F3dLossCode::ConstructionTrackingPathUntyped.kind()
+    );
+    assert!(loss.message.contains(group), "{}", loss.message);
+    assert!(untyped_tracking_path_loss(&NamedRecords::default()).is_none());
+}

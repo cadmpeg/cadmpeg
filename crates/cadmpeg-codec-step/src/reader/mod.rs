@@ -387,8 +387,6 @@ fn decode_exchange_mode(
             geometry::decode(exchange, &mut session.ir, session.ctx)?;
         let mut unit_contradictions = plant_dimensions::check(exchange, session.ctx)?;
         geometry.losses.append(&mut unit_contradictions);
-        session.charge_pending_ir_entities("step_dependency_decode")?;
-        let mut dependencies = dependencies::decode(exchange)?;
         session.charge_pending_ir_entities("step_carrier_index")?;
         session.charge_pending_ir_entities("step_topology_decode")?;
 
@@ -527,6 +525,14 @@ fn decode_exchange_mode(
             exchange,
             &product.value,
             &withheld,
+            &mut session.ir,
+            session.ctx,
+            &mut session.admitted_ir_entities,
+        )?;
+        session.charge_pending_ir_entities("step_dependency_decode")?;
+        let mut dependencies = dependencies::decode(
+            exchange,
+            &product.value,
             &mut session.ir,
             session.ctx,
             &mut session.admitted_ir_entities,

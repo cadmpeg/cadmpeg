@@ -2930,6 +2930,73 @@ that belongs to a composite layup does not count: the record is read for its
 other items, and stays opaque when it has no other item. The records that only
 it references stay opaque with it.
 
+The [CAx-IF Recommended Practices for External References
+3.1](https://www.mbx-if.org/home/wp-content/uploads/2024/05/rec_prac_ext_ref_v31.pdf)
+state a document with these records:
+
+| Record | Fact |
+| --- | --- |
+| `DOCUMENT_FILE` | identifier, name, and description of a file |
+| `DOCUMENT` | identifier, name, and description of a document that is no file |
+| `DOCUMENT_TYPE` | type, such as `geometry` |
+| `DOCUMENT_REPRESENTATION_TYPE` | `digital` or `physical` |
+| `APPLIED_EXTERNAL_IDENTIFICATION_ASSIGNMENT` with the role `external document id and location` | file name, and an `EXTERNAL_SOURCE` with the folder |
+| `APPLIED_IDENTIFICATION_ASSIGNMENT` with the role `version` | version |
+
+Three routes link a document to a product definition:
+
+1. A `PROPERTY_DEFINITION` with the name `external definition` has the file as
+   its definition, and a `PROPERTY_DEFINITION_REPRESENTATION` relates it to the
+   shape representation of the part.
+2. An `APPLIED_DOCUMENT_REFERENCE` has the document first and the product
+   definition in its items. A `ROLE_ASSOCIATION` gives it the `OBJECT_ROLE`
+   `mandatory` or `informative`.
+3. An `APPLIED_DOCUMENT_REFERENCE` has a `DOCUMENT` that a
+   `DOCUMENT_PRODUCT_EQUIVALENCE` relates to a document product. A
+   `PRODUCT_DEFINITION_WITH_ASSOCIATED_DOCUMENTS` of that product lists the
+   files, and its `PRODUCT_DEFINITION_FORMATION` identifies the version.
+
+CADIR decision: a part whose shape is in another file has the storage
+`External`. The first route in the list above that applies gives the file, and
+the lowest record number decides between links of one route. Routes 2 and 3 apply
+only where the reference lists the `PRODUCT_DEFINITION` itself, the role is not
+`informative`, the document is a `DOCUMENT_FILE` that is not `physical`, and its
+type names no drawing and no specification. The path is the folder and the file
+name. A blank file name leaves the source as the path, and a file with neither
+has its identifier as the path. A folder that already ends in the file name is
+the whole path, and an absolute file name does not take the folder. `/NULL`
+states no value. The identifier is the document identifier only where it is not
+the path or the file name. The decoder does not open the file.
+
+A definition with a body, a mesh, or a design keeps the storage `Embedded`. A
+definition with components keeps them, and `product.external-link-beside-components`
+names the file. A part that is the only definition of the exchange becomes a
+component of a root definition for the document, with one occurrence at the
+identity.
+
+Each link that the storage does not state in full is a source attribute
+`document_reference` of the product definition. This applies to a second file, a
+drawing, an informative document, and a link with a name, a description, a
+source, or a role, type, or representation other than `mandatory`, `geometry`,
+and `digital`. The values are, in order: identifier, name, description, type,
+representation, location, version, source of the reference, and role.
+
+A reference to an item that is no decoded product definition, and an
+`EXTERNALLY_DEFINED_ITEM`, is reported with `document.link-not-represented`. A
+document record whose facts no storage and no attribute states stays an opaque
+record.
+
+The writer writes an `External` definition as a product with a shape
+representation that has only the placement, its occurrences with their
+transforms, and the link by routes 1 and 2. It writes the folder with its last
+separator as the `EXTERNAL_SOURCE`. A document that has only an identifier has it
+as its file name. `product.external-document-reduced` names that change, and a
+stamp or an object name, which these records do not state. AP203 edition 1 has no
+record for an external file: the writer keeps the product and its occurrences and
+reports the link with `occurrence.external-product`, as it does for a link that
+names no file. The occurrences of an `External` definition that identifies no
+document are not written and report `occurrence.no-writable-product`.
+
 A `MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION` collects styled
 items. It is read when its name is blank and its context and each of its items
 are read, because it then states nothing more. Otherwise it stays an opaque

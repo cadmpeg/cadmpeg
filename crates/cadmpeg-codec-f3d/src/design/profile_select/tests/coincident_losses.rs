@@ -29,14 +29,14 @@ use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, Length};
 
-const STREAM: &str = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
-const OWNER: u32 = 172;
+pub(super) const STREAM: &str = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
+pub(super) const OWNER: u32 = 172;
 
-fn line(start: (f64, f64), end: (f64, f64)) -> SketchGeometry {
+pub(super) fn line(start: (f64, f64), end: (f64, f64)) -> SketchGeometry {
     SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1)).unwrap()
 }
 
-fn sketch_of(
+pub(super) fn sketch_of(
     shapes: Vec<SketchGeometry>,
 ) -> (
     [DesignSketchPlacement; 1],
@@ -66,7 +66,11 @@ fn sketch_of(
     ([placement], [sketch], entities, curves)
 }
 
-fn profile_group(scope: u32, record: u32, member: u32) -> DesignConstructionOperandGroup {
+pub(super) fn profile_group(
+    scope: u32,
+    record: u32,
+    member: u32,
+) -> DesignConstructionOperandGroup {
     let mut group = group();
     group.id = format!("{STREAM}:construction-group#{record}");
     group.scope_record_index = scope;
@@ -221,6 +225,14 @@ fn a_revolve_that_reads_a_coincident_edge_has_a_loss_with_its_id() {
     assert_eq!(
         bridge.code,
         F3dLossCode::FeatureProfileArcBridgeAssumed.kind()
+    );
+    assert!(
+        bridge.message.contains(&format!(
+            "{STREAM} record {}:",
+            groups.first().unwrap().members().first().unwrap().value
+        )),
+        "{}",
+        bridge.message
     );
     assert_eq!(
         direction.code,

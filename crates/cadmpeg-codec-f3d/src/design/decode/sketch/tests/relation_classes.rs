@@ -44,7 +44,10 @@ fn skipped_relations_of_a_known_class_give_up_their_frames_and_keep_their_siblin
             &header,
             &payload,
             (RELATION_TYPE_GUID, 1),
-            (&mut 0, &mut given_up),
+            (
+                &mut crate::loss::named_records::NamedRecords::default(),
+                &mut given_up,
+            ),
         )
         .unwrap();
     }
@@ -127,11 +130,9 @@ fn a_stream_with_final_byte_one_relations_names_the_assumption_once() {
             loss.code,
             crate::loss::F3dLossCode::SketchRelationFinalByteAssumed.kind()
         );
-        assert!(
-            loss.message.starts_with("2 sketch relation(s)"),
-            "{}",
-            loss.message
-        );
+        for relation in &relations {
+            assert!(loss.message.contains(&relation.id));
+        }
     });
 }
 

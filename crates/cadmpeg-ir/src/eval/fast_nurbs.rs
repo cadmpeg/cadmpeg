@@ -28,7 +28,7 @@
 //! [`TERM_WORK`] for each term of each sum. A curve sum of at most two terms
 //! reports no terms.
 
-use super::basis::{bspline_span_counting, bspline_span_hinted, differentiate_window_const};
+use super::basis::{bspline_span_counting, bspline_span_hinted};
 use super::decode::INLINE_SUPPORT;
 use crate::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, WeightedPole3};
 use crate::scalar::FiniteReal;
@@ -451,7 +451,7 @@ impl<const N: usize> AxisBasis<N> {
                 values[0] = right_term;
                 values[1] = left_term;
                 if ORDER >= 1 {
-                    differentiate_window_const::<1>(w, slopes)?;
+                    differentiate_window_parallel::<1>(w, slopes)?;
                 }
                 if !levels_in_range::<ORDER, 2, N>(&self.levels) {
                     return None;
@@ -479,11 +479,11 @@ impl<const N: usize> AxisBasis<N> {
                 }
                 cox_de_boor_step_const::<2, N, 2>(values, &right_d, &left_d)?;
                 if ORDER >= 1 {
-                    differentiate_window_const::<2>(w, slopes)?;
+                    differentiate_window_parallel::<2>(w, slopes)?;
                 }
                 if ORDER >= 2 {
-                    differentiate_window_const::<1>(&w[1..], curvatures)?;
-                    differentiate_window_const::<2>(w, curvatures)?;
+                    differentiate_window_parallel::<1>(&w[1..], curvatures)?;
+                    differentiate_window_parallel::<2>(w, curvatures)?;
                 }
                 if !levels_in_range::<ORDER, 3, N>(&self.levels) {
                     return None;
@@ -516,11 +516,11 @@ impl<const N: usize> AxisBasis<N> {
                 }
                 cox_de_boor_step_const::<3, N, 3>(values, &right_d, &left_d)?;
                 if ORDER >= 1 {
-                    differentiate_window_const::<3>(w, slopes)?;
+                    differentiate_window_parallel::<3>(w, slopes)?;
                 }
                 if ORDER >= 2 {
-                    differentiate_window_const::<2>(&w[1..], curvatures)?;
-                    differentiate_window_const::<3>(w, curvatures)?;
+                    differentiate_window_parallel::<2>(&w[1..], curvatures)?;
+                    differentiate_window_parallel::<3>(w, curvatures)?;
                 }
                 if !levels_in_range::<ORDER, 4, N>(&self.levels) {
                     return None;
@@ -553,11 +553,11 @@ impl<const N: usize> AxisBasis<N> {
                 }
                 cox_de_boor_step_const::<4, N, 4>(values, &right_d, &left_d)?;
                 if ORDER >= 1 {
-                    differentiate_window_const::<4>(w, slopes)?;
+                    differentiate_window_parallel::<4>(w, slopes)?;
                 }
                 if ORDER >= 2 {
-                    differentiate_window_const::<3>(&w[1..], curvatures)?;
-                    differentiate_window_const::<4>(w, curvatures)?;
+                    differentiate_window_parallel::<3>(&w[1..], curvatures)?;
+                    differentiate_window_parallel::<4>(w, curvatures)?;
                 }
                 if !levels_in_range::<ORDER, 5, N>(&self.levels) {
                     return None;
@@ -593,11 +593,11 @@ impl<const N: usize> AxisBasis<N> {
                 }
                 cox_de_boor_step_const::<5, N, 5>(values, &right_d, &left_d)?;
                 if ORDER >= 1 {
-                    differentiate_window_const::<5>(w, slopes)?;
+                    differentiate_window_parallel::<5>(w, slopes)?;
                 }
                 if ORDER >= 2 {
-                    differentiate_window_const::<4>(&w[1..], curvatures)?;
-                    differentiate_window_const::<5>(w, curvatures)?;
+                    differentiate_window_parallel::<4>(&w[1..], curvatures)?;
+                    differentiate_window_parallel::<5>(w, curvatures)?;
                 }
                 if !levels_in_range::<ORDER, 6, N>(&self.levels) {
                     return None;
@@ -689,6 +689,50 @@ impl<const N: usize> AxisBasis<N> {
 }
 
 #[inline]
+fn differentiate_window_parallel<const DEGREE: usize>(
+    window: &[f64],
+    level: &mut [f64],
+) -> Option<()> {
+    const DEGREE_F64: [f64; 6] = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0];
+    const INF_BITS: u64 = f64::INFINITY.to_bits();
+    let degree_real = if DEGREE < DEGREE_F64.len() {
+        DEGREE_F64[DEGREE]
+    } else {
+        f64_from_index(DEGREE)?
+    };
+    let w = &window[..2 * DEGREE + 2];
+    let lv = &mut level[..=DEGREE];
+    let mut ok = ((w[DEGREE] - w[0]).to_bits() & 0x7fff_ffff_ffff_ffff) < INF_BITS
+        && ((w[2 * DEGREE + 1] - w[DEGREE + 1]).to_bits() & 0x7fff_ffff_ffff_ffff) < INF_BITS;
+    let mut denoms = [0.0_f64; DEGREE];
+    for local in 0..DEGREE {
+        let d = w[DEGREE + 1 + local] - w[local + 1];
+        denoms[local] = d;
+        ok &= (d.to_bits() & 0x7fff_ffff_ffff_ffff) < INF_BITS;
+    }
+    if !ok {
+        return None;
+    }
+    let mut rights = [0.0_f64; DEGREE];
+    for local in 0..DEGREE {
+        let d = denoms[local];
+        rights[local] = if d == 0.0 {
+            0.0
+        } else {
+            degree_real * lv[local] / d
+        };
+    }
+    let mut left = 0.0;
+    for local in 0..DEGREE {
+        let right = rights[local];
+        lv[local] = left - right;
+        left = right;
+    }
+    lv[DEGREE] = left;
+    Some(())
+}
+
+#[inline]
 fn cox_de_boor_step_const<const J: usize, const N: usize, const M: usize>(
     values: &mut [f64; N],
     right_d: &[f64; M],
@@ -699,35 +743,51 @@ fn cox_de_boor_step_const<const J: usize, const N: usize, const M: usize>(
     if J >= N || J > M {
         return None;
     }
+    let mut denoms = [0.0_f64; J];
+    let mut ok = true;
+    for r in 0..J {
+        let d = right_d[r] + left_d[J - 1 - r];
+        denoms[r] = d;
+        ok &= (d.to_bits() & 0x7fff_ffff_ffff_ffff) < INF_BITS;
+    }
+    if !ok {
+        return None;
+    }
     let mut ratios = [0.0_f64; J];
     for r in 0..J {
         let value = values[r];
-        let denominator = right_d[r] + left_d[J - 1 - r];
-        if !denominator.is_finite() {
-            return None;
-        }
-        if value != 0.0 && denominator != 0.0 {
-            let ratio = value / denominator;
+        let d = denoms[r];
+        if value != 0.0 && d != 0.0 {
+            let ratio = value / d;
             let rb = ratio.to_bits() & 0x7fff_ffff_ffff_ffff;
-            if rb <= MIN_POS_BITS || rb >= INF_BITS {
-                return None;
-            }
+            ok &= rb > MIN_POS_BITS && rb < INF_BITS;
             ratios[r] = ratio;
         }
+    }
+    if !ok {
+        return None;
     }
     let mut saved = 0.0;
     for r in 0..J {
         let ratio = ratios[r];
-        let [right_term, left_term] = if ratio == 0.0 {
-            [0.0; 2]
-        } else {
-            [
-                normal_product(ratio, right_d[r])?,
-                normal_product(ratio, left_d[J - 1 - r])?,
-            ]
-        };
+        let right = right_d[r];
+        let left = left_d[J - 1 - r];
+        let right_prod = ratio * right;
+        let left_prod = ratio * left;
+        let nonzero = ratio != 0.0;
+        let right_zero = !nonzero || right == 0.0;
+        let left_zero = !nonzero || left == 0.0;
+        let rp_bits = right_prod.to_bits() & 0x7fff_ffff_ffff_ffff;
+        let lp_bits = left_prod.to_bits() & 0x7fff_ffff_ffff_ffff;
+        ok &= right_zero || (MIN_POS_BITS..INF_BITS).contains(&rp_bits);
+        ok &= left_zero || (MIN_POS_BITS..INF_BITS).contains(&lp_bits);
+        let right_term = if right_zero { 0.0 } else { right_prod };
+        let left_term = if left_zero { 0.0 } else { left_prod };
         values[r] = saved + right_term;
         saved = left_term;
+    }
+    if !ok {
+        return None;
     }
     values[J] = saved;
     Some(())
@@ -2353,9 +2413,9 @@ fn differentiate_cached_axis(window: &[f64], degree: usize, level: &mut [f64]) -
         }
         _ => {
             return match degree {
-                1 => differentiate_window_const::<1>(window, level),
-                2 => differentiate_window_const::<2>(window, level),
-                3 => differentiate_window_const::<3>(window, level),
+                1 => differentiate_window_parallel::<1>(window, level),
+                2 => differentiate_window_parallel::<2>(window, level),
+                3 => differentiate_window_parallel::<3>(window, level),
                 _ => None,
             };
         }
@@ -2389,8 +2449,8 @@ fn differentiate_cached_axis(window: &[f64], degree: usize, level: &mut [f64]) -
         }
     }
     match degree {
-        2 => differentiate_window_const::<2>(window, level),
-        3 => differentiate_window_const::<3>(window, level),
+        2 => differentiate_window_parallel::<2>(window, level),
+        3 => differentiate_window_parallel::<3>(window, level),
         _ => None,
     }
 }
@@ -3903,6 +3963,105 @@ mod h15c_tests {
                         "curve_point_fast mismatch deg={degree} rational={rational} t={t}"
                     );
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn axis_basis_fill_fast_and_parallel_diff_are_bit_exact_against_reference() {
+        use super::super::basis::differentiate_window_const;
+        let knot_vectors: &[(&str, usize, &[f64], usize)] = &[
+            ("deg1_nonuniform", 1, &[0.0, 0.0, 0.3, 0.9, 1.0, 1.0], 4),
+            (
+                "deg2_nonuniform",
+                2,
+                &[0.0, 0.0, 0.0, 0.25, 0.7, 1.0, 1.0, 1.0],
+                5,
+            ),
+            (
+                "deg3_nonuniform",
+                3,
+                &[0.0, 0.0, 0.0, 0.0, 0.17, 0.53, 0.89, 1.0, 1.0, 1.0, 1.0],
+                7,
+            ),
+            (
+                "deg3_non_pow2_bezier",
+                3,
+                &[0.1, 0.1, 0.1, 0.1, 0.85, 0.85, 0.85, 0.85],
+                4,
+            ),
+            (
+                "deg3_pow2_bezier",
+                3,
+                &[0.0, 0.0, 0.0, 0.0, 0.5, 0.5, 0.5, 0.5],
+                4,
+            ),
+            (
+                "deg3_repeated_interior",
+                3,
+                &[0.0, 0.0, 0.0, 0.0, 0.5, 0.5, 0.5, 1.0, 1.0, 1.0, 1.0],
+                7,
+            ),
+        ];
+        for &(name, degree, knots, count) in knot_vectors {
+            let low = knots[degree];
+            let high = knots[count];
+            for step in 0..=32 {
+                let t = low + (high - low) * (f64::from(step) / 32.0);
+                let mut fast0 = AxisBasis::<CUBIC_SUPPORT>::EMPTY;
+                let mut ref0 = AxisBasis::<INLINE_SUPPORT>::EMPTY;
+                let g0 = fast0.fill_fast::<0, false>(knots, degree, count, t, None, true);
+                let w0 = ref0.fill::<0>(knots, degree, count, t, None, true);
+                assert_eq!(g0.is_some(), w0.is_some(), "{name} order=0 t={t}");
+                if g0.is_some() {
+                    assert_eq!(
+                        fast0
+                            .values()
+                            .iter()
+                            .map(|v| v.to_bits())
+                            .collect::<Vec<_>>(),
+                        ref0.values()
+                            .iter()
+                            .map(|v| v.to_bits())
+                            .collect::<Vec<_>>(),
+                        "{name} order=0 values t={t}"
+                    );
+                }
+
+                let mut fast2 = AxisBasis::<CUBIC_SUPPORT>::EMPTY;
+                let mut ref2 = AxisBasis::<INLINE_SUPPORT>::EMPTY;
+                let g2 = fast2.fill_fast::<2, false>(knots, degree, count, t, None, true);
+                let w2 = ref2.fill::<2>(knots, degree, count, t, None, true);
+                assert_eq!(g2.is_some(), w2.is_some(), "{name} order=2 t={t}");
+                if g2.is_some() {
+                    let canon = |v: &f64| if *v == 0.0 { 0_u64 } else { v.to_bits() };
+                    for level in 0..=2 {
+                        assert_eq!(
+                            fast2.level(level).iter().map(canon).collect::<Vec<_>>(),
+                            ref2.level(level).iter().map(canon).collect::<Vec<_>>(),
+                            "{name} order=2 level={level} t={t}"
+                        );
+                    }
+                }
+            }
+        }
+
+        // Verify differentiate_window_parallel matches differentiate_window_const bit-for-bit,
+        // including zero denominators and non-finite knot differences.
+        let windows: &[&[f64]] = &[
+            &[0.0, 0.1, 0.3, 0.4, 0.9, 1.2, 1.7, 2.0],
+            &[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            &[0.0, 0.5, 0.5, 0.5, 0.5, 1.0, 1.0, 1.0],
+            &[-f64::MAX, 0.0, 0.5, 1.0, 1.5, 2.0, 2.5, f64::MAX],
+        ];
+        for window in windows {
+            let mut a = [0.25, 0.5, 0.25, 0.0];
+            let mut b = a;
+            let ra = differentiate_window_parallel::<3>(window, &mut a);
+            let rb = differentiate_window_const::<3>(window, &mut b);
+            assert_eq!(ra, rb);
+            if ra.is_some() {
+                assert_eq!(a.map(f64::to_bits), b.map(f64::to_bits));
             }
         }
     }

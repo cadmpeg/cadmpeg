@@ -703,6 +703,18 @@ fn move_transform_at(
     })
 }
 
+pub(super) fn shell_auxiliary_references_loss(
+    scope: &DesignParameterScope,
+    operation: &direct_face::DesignShellOperation,
+) -> Option<LossNote> {
+    (!operation.auxiliary_references.is_empty()).then(|| {
+        crate::loss::F3dLossCode::FeatureShellAuxiliaryReferencesNative.note(format!(
+            "Shell scope {} projects from its wall slot and face group; its auxiliary references {:?} have no neutral form.",
+            scope.id, operation.auxiliary_references
+        ))
+    })
+}
+
 pub(super) fn move_transform_references_loss(
     scope: &DesignParameterScope,
     operation: &DesignMoveOperation,
@@ -1593,4 +1605,46 @@ pub(super) fn exact_scale_operation(
             }
             Some(operation)
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shell_auxiliary_loss_names_the_scope_and_references() {
+        let scope = DesignParameterScope::try_empty(
+            "f3d:Design/BulkStream.dat:design-parameter-scope#10",
+            scope::DesignFeatureKind::Shell,
+            10,
+        )
+        .unwrap();
+        let mut operation = direct_face::DesignShellOperation {
+            thickness: PositiveReal::new(0.2).unwrap(),
+            thickness_record_index: 20,
+            thickness_offset: 0,
+            outward: false,
+            outward_offset: 0,
+            tangent_chain: false,
+            rounded_corners: None,
+            outside: None,
+            group_record_index: Some(30),
+            auxiliary_references: vec![95, 96],
+        };
+        let loss = shell_auxiliary_references_loss(&scope, &operation).unwrap();
+        assert_eq!(
+            loss.code,
+            crate::loss::F3dLossCode::FeatureShellAuxiliaryReferencesNative.kind()
+        );
+        assert!(loss.message.contains(&scope.id), "{}", loss.message);
+        for reference in &operation.auxiliary_references {
+            assert!(
+                loss.message.contains(&reference.to_string()),
+                "{}",
+                loss.message
+            );
+        }
+        operation.auxiliary_references.clear();
+        assert!(shell_auxiliary_references_loss(&scope, &operation).is_none());
+    }
 }

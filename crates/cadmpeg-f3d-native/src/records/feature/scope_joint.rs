@@ -63,10 +63,6 @@ impl ScopeMotion {
         offset: [FiniteReal::ZERO; 3],
         limits: None,
     };
-
-    pub fn is_displaced(&self) -> bool {
-        self.angle.get() != 0.0 || self.offset.iter().any(|value| value.get() != 0.0)
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

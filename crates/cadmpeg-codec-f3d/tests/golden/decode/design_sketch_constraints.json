@@ -2310,7 +2310,7 @@
           }
         },
         "severity": "warning",
-        "message": "2 sketch curve(s) in FusionAssetName[Active]/Design1/BulkStream.dat do not store the base members that f3d.md §3.1 gives for the version of the sketch-curve base type; each keeps its construction state unread and is read as profile geometry."
+        "message": "2 sketch curve(s) in FusionAssetName[Active]/Design1/BulkStream.dat do not store the base members that f3d.md §3.1 gives for the version of the sketch-curve base type; each keeps its construction state unread and is read as profile geometry. Records: f3d:FusionAssetName[Active]/Design1/BulkStream.dat:sketch-curve-identity#1830, f3d:FusionAssetName[Active]/Design1/BulkStream.dat:sketch-curve-identity#2328."
       },
       {
         "code": {
@@ -2346,7 +2346,7 @@
           }
         },
         "severity": "warning",
-        "message": "1 sketch name(s) use the projected Feature name composed from the stored scope kind spelling and feature ordinal; this assumes the default timeline name."
+        "message": "1 sketch name(s) use the projected Feature name composed from the stored scope kind spelling and feature ordinal; this assumes the default timeline name. Records: f3d:model:sketch#f3d%3AFusionAssetName[Active]/Design1/BulkStream.dat@277."
       },
       {
         "code": {
@@ -2358,7 +2358,7 @@
           }
         },
         "severity": "warning",
-        "message": "1 source parametric edge reference(s) were marked EDGE_REFERENCE_LOST and have no independent complete selection proof."
+        "message": "1 source parametric edge reference(s) were marked EDGE_REFERENCE_LOST and have no independent complete selection proof. Records: f3d:FusionAssetName[Active]/Design1/BulkStream.dat:lost-edge-reference#2951."
       },
       {
         "code": {
@@ -2370,7 +2370,7 @@
           }
         },
         "severity": "warning",
-        "message": "2 sketch relation(s) retain native operands because no unique neutral relation was resolved."
+        "message": "2 sketch relation(s) retain native operands because no unique neutral relation was resolved. Records: f3d:FusionAssetName[Active]/Design1/BulkStream.dat:sketch-relation#33, f3d:FusionAssetName[Active]/Design1/BulkStream.dat:sketch-relation#44."
       },
       {
         "code": {
@@ -2382,7 +2382,7 @@
           }
         },
         "severity": "warning",
-        "message": "1 sketch dimension(s) retain native operands because no unique neutral dimension was resolved."
+        "message": "1 sketch dimension(s) retain native operands because no unique neutral dimension was resolved. Records: f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-parameter-companion#4070."
       },
       {
         "code": {

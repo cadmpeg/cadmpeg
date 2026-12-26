@@ -82,6 +82,23 @@ impl FixedLayout for FixtureLayout {
 }
 
 #[test]
+fn a_spun_profile_range_is_stated_only_by_distinct_finite_bounds() {
+    assert_eq!(super::spun_profile_range([0.5, 1.5]), Some([0.5, 1.5]));
+    assert_eq!(super::spun_profile_range([1.5, 0.5]), Some([1.5, 0.5]));
+    let missing = crate::xt::driver::MISSING_TOLERANCE;
+    for unusable in [
+        [0.5, 0.5],
+        [0.0, -0.0],
+        [0.5, missing],
+        [missing, missing],
+        [0.5, f64::MAX],
+        [f64::NAN, 0.5],
+    ] {
+        assert_eq!(super::spun_profile_range(unusable), None, "{unusable:?}");
+    }
+}
+
+#[test]
 fn unique_candidate_identity_includes_the_record_kind() {
     let point = NodeCandidate {
         kind: NodeKind::Point,

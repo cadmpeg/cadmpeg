@@ -228,6 +228,10 @@ pub(crate) enum F3dLossCode {
     AssemblyJointMotionAssumedRigid,
     AssemblyJointAngularLimitsNative,
     AssemblyJointLimitsUnread,
+    /// than the joint record, and which state the range of the joint record.
+    /// Also joint features with a range or a rest whose coordinate depends on
+    /// the angle offset or on another freedom, stated as stored, or whose
+    /// frames have no known sense, stated for aligned frames.
     AssemblyJointLimitsAssumed,
     AssemblyJointOffsetAssumed,
     AssemblyJointDriveNative,
@@ -354,6 +358,7 @@ pub(crate) enum F3dLossCode {
     FeatureCircularPatternAxisLinksNative,
     FeatureRectangularPatternConstructionNative,
     FeatureDesignOperandOmitted,
+    FeatureParameterValueUnbound,
     FeatureDesignOperandNative,
     FeatureDeriveSourceVersionAssumed,
     FeatureBodyTailUnbound,
@@ -1351,6 +1356,7 @@ impl F3dLossCode {
                 "feature.rectangular-pattern-construction-native"
             }
             Self::FeatureDesignOperandOmitted => "feature.design-operand-omitted",
+            Self::FeatureParameterValueUnbound => "feature.parameter-value-unbound",
             Self::FeatureDesignOperandNative => "feature.design-operand-native",
             Self::FeatureDeriveSourceVersionAssumed => "feature.derive-source-version-assumed",
             Self::FeatureBodyTailUnbound => "feature.body-tail-unbound",
@@ -2495,6 +2501,7 @@ impl F3dLossCode {
             | Self::FeatureRectangularPatternDirectionLinksNative
             | Self::FeatureRectangularPatternConstructionNative
             | Self::FeatureDesignOperandOmitted
+            | Self::FeatureParameterValueUnbound
             | Self::FeatureDesignOperandNative
             | Self::FeatureDeriveSourceVersionAssumed
             | Self::FeatureBodyTailUnbound
@@ -3253,6 +3260,7 @@ impl F3dLossCode {
             | Self::FeatureRectangularPatternDirectionLinksNative
             | Self::FeatureRectangularPatternConstructionNative
             | Self::FeatureDesignOperandOmitted
+            | Self::FeatureParameterValueUnbound
             | Self::FeatureDesignOperandNative
             | Self::FeatureDeriveSourceVersionAssumed
             | Self::FeatureBodyTailUnbound
@@ -4229,6 +4237,7 @@ mod tests {
                 "feature.circular-pattern-axis-links-native",
                 "feature.rectangular-pattern-construction-native",
                 "feature.design-operand-omitted",
+                "feature.parameter-value-unbound",
                 "feature.design-operand-native",
                 "feature.derive-source-version-assumed",
                 "feature.body-tail-unbound",

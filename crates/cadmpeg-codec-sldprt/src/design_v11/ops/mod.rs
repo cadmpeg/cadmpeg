@@ -53,6 +53,8 @@ pub(super) struct Out {
     revolves: revolve::Losses,
     lofts: swept::LoftLosses,
     sweep_merges: Vec<FeatureId>,
+    /// The wraps whose kind byte is `0`.
+    raised_wraps: Vec<FeatureId>,
     sweep_options: Vec<FeatureId>,
     split_pieces: Vec<FeatureId>,
     /// The body moves whose stored rotation is not that of their angles.
@@ -65,6 +67,8 @@ pub(super) struct Out {
     sweep_laws: Vec<FeatureId>,
     sweep_walls: Vec<FeatureId>,
     draft_roles: Vec<FeatureId>,
+    /// The drafts whose pull runs along the normal of its reference.
+    draft_pulls: Vec<FeatureId>,
     chamfer_orders: Vec<FeatureId>,
     chamfer_references: Vec<FeatureId>,
     chamfer_flags: Vec<FeatureId>,
@@ -85,6 +89,8 @@ pub(super) struct Out {
     hole_body_ids: Vec<FeatureId>,
     hole_chains: Vec<FeatureId>,
     hole_positions: Vec<FeatureId>,
+    /// The holes whose references name as many points as their position sketch has.
+    referenced_positions: Vec<FeatureId>,
     free_positions: Vec<FeatureId>,
     face_named_seeds: Vec<FeatureId>,
     copied_seeds: Vec<FeatureId>,
@@ -188,6 +194,13 @@ impl Out {
                  position sketch; every point stays a position (EV-252)"
             )));
         }
+        for feature in &self.referenced_positions {
+            notes.push(SldprtLossCode::DesignHolePositionsWitnessed.note(format!(
+                "{feature}: no face that the hole made passes through some points of its \
+                 position sketch, but the references of the file name its faces at as many \
+                 points as the sketch has. Assumed: every point is a position (EV-252)"
+            )));
+        }
         for feature in &self.free_positions {
             notes.push(SldprtLossCode::DesignHolePositionsWitnessed.note(format!(
                 "{feature}: the faces that the hole made pass through each point of its position \
@@ -217,6 +230,12 @@ impl Out {
             notes.push(SldprtLossCode::DesignPatternSeedsFromCopies.note(format!(
                 "{feature}: no copy face names a seed, so the copy identities name the seeds; \
                  the roster can lack seeds and can name features that are not seeds (DI-41)"
+            )));
+        }
+        for feature in &self.raised_wraps {
+            notes.push(SldprtLossCode::DesignWrapKindAssumed.note(format!(
+                "{feature}: the kind byte of the wrap is 0. Assumed: the wrap raises its sketch, \
+                 the one kind that the bytes 1 and 2 do not state"
             )));
         }
         for feature in &self.named_bodies {
@@ -391,6 +410,14 @@ impl Out {
                  they merge: {}",
                 self.sweep_merges.len(),
                 NamedCount::of(features)
+            )));
+        }
+        if !self.draft_pulls.is_empty() {
+            notes.push(SldprtLossCode::DesignDraftPullSenseAssumed.note(format!(
+                "{} drafts state the plane that gives their pull and no sense that the decoder \
+                 reads: {}. Assumed: the pull runs along the normal of the plane.",
+                self.draft_pulls.len(),
+                NamedCount::of(&self.draft_pulls),
             )));
         }
         if !self.draft_roles.is_empty() {

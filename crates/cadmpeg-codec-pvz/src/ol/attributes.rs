@@ -5,11 +5,11 @@
 use std::collections::btree_map::Entry;
 use std::collections::BTreeMap;
 
-use cadmpeg_core::decode::{index_from_u32, View};
+use cadmpeg_core::decode::{index_from_u32, u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 
 use super::tlv::{self, Record};
-use super::MemberResidue;
+use super::{MemberResidue, UnreadReference};
 use crate::layout::{appearance_values, token};
 use crate::read::{at, f32x3};
 
@@ -39,7 +39,7 @@ pub(crate) struct Appearance {
 /// The appearance table of one member (§5.3).
 #[derive(Debug, Default)]
 pub(crate) struct AppearanceTable {
-    entries: Vec<u32>,
+    entries: Vec<Option<u32>>,
     pub(crate) defined: BTreeMap<u32, Appearance>,
 }
 
@@ -48,11 +48,13 @@ impl AppearanceTable {
         self.entries
             .get(index_from_u32(index))
             .copied()
+            .flatten()
             .filter(|base| self.defined.contains_key(base))
     }
 }
 
 pub(crate) fn read(
+    ctx: &DecodeContext<'_>,
     mut stream: View<'_>,
     stream_id: u32,
     residue: &mut MemberResidue,
@@ -72,7 +74,7 @@ pub(crate) fn read(
                 pending = Some(read_values(record.payload)?);
             }
             tag if tag == u32::from(token::ATTR_APPEARANCE_REFERENCE) => {
-                table_reference(&mut table, record, values, residue)?;
+                table_reference(ctx, &mut table, record, values, residue)?;
             }
             TEXTURE_REFERENCE => {
                 pending = values;
@@ -98,11 +100,45 @@ pub(crate) fn read(
 }
 
 fn table_reference(
+    ctx: &DecodeContext<'_>,
     table: &mut AppearanceTable,
     record: Record<'_>,
     values: Option<AppearanceValues>,
     residue: &mut MemberResidue,
 ) -> Result<(), CodecError> {
+    let (name, base_index) = match read_reference(record) {
+        Ok(reference) => reference,
+        Err(error) => {
+            let reason = error.to_string();
+            ctx.charge_entities(1, "pvz unread appearance reference")?;
+            ctx.retain_bytes(u64_from_index(reason.len()), "pvz_unread_reference")?;
+            residue.unread_references.push(UnreadReference {
+                entry: table.entries.len(),
+                offset: record.payload.start(),
+                reason,
+            });
+            table.entries.push(None);
+            if values.is_some() {
+                residue.appearance_orphan_values += 1;
+            }
+            return Ok(());
+        }
+    };
+    residue.appearance_tails += 1;
+    table.entries.push(Some(base_index));
+    let Some(values) = values else {
+        return Ok(());
+    };
+    match table.defined.entry(base_index) {
+        Entry::Occupied(_) => residue.appearance_redefinitions += 1,
+        Entry::Vacant(slot) => {
+            slot.insert(Appearance { name, values });
+        }
+    }
+    Ok(())
+}
+
+fn read_reference(record: Record<'_>) -> Result<(String, u32), CodecError> {
     let mut payload = record.payload;
     let name_len = index_from_u32(payload.req_u32_le()?);
     let name_bytes = payload.req_take(name_len)?;
@@ -114,23 +150,12 @@ fn table_reference(
             payload.remaining()
         )));
     }
-    residue.appearance_tails += 1;
-    table.entries.push(base_index);
-    let Some(values) = values else {
-        return Ok(());
-    };
     let name_end = name_bytes
         .iter()
         .position(|byte| *byte == 0)
         .unwrap_or(name_bytes.len());
     let name = String::from_utf8_lossy(&name_bytes[..name_end]).into_owned();
-    match table.defined.entry(base_index) {
-        Entry::Occupied(_) => residue.appearance_redefinitions += 1,
-        Entry::Vacant(slot) => {
-            slot.insert(Appearance { name, values });
-        }
-    }
-    Ok(())
+    Ok((name, base_index))
 }
 
 fn read_values(payload: View<'_>) -> Result<AppearanceValues, CodecError> {

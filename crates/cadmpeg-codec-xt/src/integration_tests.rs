@@ -602,6 +602,89 @@ fn the_edges_of_a_revolution_stay_on_its_written_spline() {
 }
 
 #[test]
+fn a_spun_profile_is_copied_only_where_an_edge_uses_the_curve() {
+    use cadmpeg_ir::geometry::analytic::CircleCurve;
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+    use cadmpeg_ir::geometry::surface_payloads::AxisRevolutionSurfaceConstruction;
+    use cadmpeg_ir::geometry::{
+        Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SurfaceGeometry,
+    };
+    use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId};
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::topology::IncreasingParameterInterval;
+    use std::f64::consts::FRAC_PI_2;
+
+    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+    let own = CurveId::mint("test:model:curve#own-profile").unwrap();
+    let circle = CircleCurve::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 1.0, 0.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        5.0,
+    )
+    .unwrap();
+    ir.geometry.curves.push(Curve {
+        id: own.clone(),
+        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)),
+        parameter_range: IncreasingParameterInterval::new([-FRAC_PI_2, FRAC_PI_2]),
+        source_object: None,
+    });
+    ir.geometry.curves[0].parameter_range = IncreasingParameterInterval::new([0.25, 0.75]);
+    let edge_curve = ir.geometry.curves[0].id.clone();
+    for (index, profile) in [own, edge_curve].into_iter().enumerate() {
+        let construction = ProceduralSurfaceId::mint(format!("test:model:spin#{index}")).unwrap();
+        ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
+            construction.clone(),
+            ProceduralSurfaceDefinition::AxisRevolution(
+                AxisRevolutionSurfaceConstruction::try_new(
+                    profile,
+                    Point3::new(0.0, 0.0, 0.0),
+                    Vector3::new(0.0, 0.0, 1.0),
+                )
+                .unwrap(),
+            ),
+            None,
+        ));
+        ir.geometry.surfaces[index].geometry = SurfaceGeometry::Procedural {
+            construction,
+            cache: None,
+        };
+    }
+    let stream = cadmpeg_parasolid::xt::encode::write_transmit_stream(
+        &ir,
+        &cadmpeg_parasolid::test_support::mesh::profile(),
+    )
+    .unwrap();
+
+    let decoded = decode(&transmit_file("binary", "\n", &stream)).unwrap();
+    let model = &decoded.ir().geometry;
+    let profiles = model
+        .procedural_surfaces
+        .iter()
+        .filter_map(|surface| match surface.definition() {
+            ProceduralSurfaceDefinition::AxisRevolution(spin) => Some(spin.directrix().clone()),
+            _ => None,
+        })
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(profiles.len(), 2);
+    for profile in &profiles {
+        let curve = model
+            .curves
+            .iter()
+            .find(|curve| &curve.id == profile)
+            .unwrap();
+        assert!(curve.parameter_range.is_some());
+    }
+    let unused = model
+        .curves
+        .iter()
+        .map(|curve| curve.id.clone())
+        .filter(|id| !model.edges.iter().any(|edge| edge.curve() == Some(id)))
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(unused, profiles);
+}
+
+#[test]
 fn acorn_shell_vertex_keeps_only_shell_owned_vertices() {
     let file = transmit_file(
         "binary",

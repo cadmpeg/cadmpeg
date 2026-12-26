@@ -100,7 +100,7 @@ fn a_contour_owner_of_an_assumed_role_states_the_distance_with_a_loss() {
             noted_with(
                 &stated,
                 F3dLossCode::ContourVectorOwnerDistanceRoleAssumed,
-                "AlongDistance owner"
+                "owner record 20 "
             ),
             assumed
         );

@@ -212,6 +212,12 @@ impl StepSchema {
         !matches!(self, Self::Ap203Edition1)
     }
 
+    /// Whether the schema holds `document_file` and the assignments that link
+    /// an external file to product data.
+    pub(crate) const fn supports_external_files(self) -> bool {
+        !matches!(self, Self::Ap203Edition1)
+    }
+
     pub(crate) const fn application_protocol(self) -> (&'static str, &'static str, i32) {
         match self {
             Self::Ap203Edition1 => (

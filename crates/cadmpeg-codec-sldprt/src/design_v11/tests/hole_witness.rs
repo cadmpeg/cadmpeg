@@ -10,6 +10,7 @@ use cadmpeg_test_support::ids::mint;
 
 use super::{objects, part_with_history, timeline_feature, typed_timeline_with_ids};
 use crate::brep::attrib::NativeIdentity;
+use crate::carchive::reader::WalkedEntity;
 use crate::records::{FeatureInputSurfaceSelection, FeatureInputSurfaceSelectionKind};
 use crate::test_support::hops::Class::Declared;
 use crate::test_support::hops::EdgeLane;
@@ -32,6 +33,12 @@ struct Case<'a> {
     selected: Option<Selected>,
     helper: Option<crate::design_read::sketches::Helper>,
     line: bool,
+    /// The identifiers of the points whose hole faces references name.
+    named: &'a [u32],
+    /// Whether these references stand in the lane of another configuration.
+    named_elsewhere: bool,
+    /// The slot of the active configuration.
+    active: Option<usize>,
 }
 
 struct Seen {
@@ -233,7 +240,24 @@ fn seen(case: &Case<'_>) -> Seen {
         }
         read.sketch_entities.push(entity);
     }
+    let own = native.feature_input_lanes[0].id.clone();
+    let mut other = native.feature_input_lanes[0].clone();
+    other.id = "other-lane".into();
+    other.configuration = Some("7".into());
+    native.feature_input_lanes[0].configuration = Some("0".into());
+    native.feature_input_lanes.insert(0, other);
+    let named_in = if case.named_elsewhere {
+        "other-lane"
+    } else {
+        &own
+    };
     let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+    let mut exact = crate::resolved_features::profiles::ExactProfiles::default();
+    let hole_face = |point: &u32| vec![49, 9, 100, 0, 2, *point];
+    let named = case.named.iter().map(hole_face);
+    let named = named.map(|list| WalkedEntity::Edge(vec![list, vec![74, 5, 100, 0, 1]]));
+    exact.insert_entities(named_in, named.map(|entity| (1, Some(entity))).collect());
+    objects.witnessed.exact_profiles = &exact;
     objects
         .hole_positions
         .insert(record("Hole1").id.clone(), record("Position"));
@@ -243,8 +267,15 @@ fn seen(case: &Case<'_>) -> Seen {
         bodies: &[],
     };
     let built = case.built.unwrap_or(classes.len());
-    let (timeline, _, typed) =
-        typed_timeline_with_ids(&ir, &native, None, objects, &read, Some(built), persistent);
+    let (timeline, _, typed) = typed_timeline_with_ids(
+        &ir,
+        &native,
+        case.active,
+        objects,
+        &read,
+        Some(built),
+        persistent,
+    );
     let feature = timeline_feature(&timeline, "Hole1");
     let FeatureOperation::Hole(hole) = &feature.definition.operation else {
         panic!("hole")
@@ -328,6 +359,35 @@ fn a_later_body_feature_leaves_a_partly_drilled_sketch_unsure() {
         false,
         true,
     );
+}
+
+#[test]
+fn references_to_the_hole_at_every_point_make_each_point_a_hole() {
+    for (named, named_elsewhere, active, unsure) in [
+        (&[0, 3, 6][..], false, Some(0), false),
+        (&[0, 3, 6][..], true, Some(0), true),
+        (&[0, 3, 3][..], false, Some(0), true),
+        (&[0, 3, 6, 9][..], false, Some(0), true),
+        // No lane is that of the active configuration, or none is known to be active.
+        (&[0, 3, 6][..], true, Some(3), true),
+        (&[0, 3, 6][..], false, None, true),
+    ] {
+        let slot = active.unwrap_or_default().to_string();
+        assert_whole_sketch(
+            &Case {
+                drilled: TWO_OF_THREE,
+                own: true,
+                later: Some("moICE_c"),
+                named,
+                named_elsewhere,
+                active,
+                configuration: active.map(|_| slot.as_str()),
+                ..Case::default()
+            },
+            !unsure,
+            unsure,
+        );
+    }
 }
 
 #[test]

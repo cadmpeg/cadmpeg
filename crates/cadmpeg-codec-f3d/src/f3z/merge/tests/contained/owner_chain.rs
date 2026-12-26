@@ -176,3 +176,49 @@ fn the_mark_follows_the_owners_of_a_path_as_far_as_the_path_lists_them() {
         }
     }
 }
+
+#[test]
+fn superseded_carrier_names_preserve_the_count_at_root_and_with_equal_poses() {
+    use super::super::super::{superseded_carriers, without_superseded};
+
+    let old = chained(12, &[9300], 20.0);
+    let kept = chained(11, &[9222], 20.0);
+    let reference = with_owned(
+        Vec::new(),
+        vec![
+            old.clone(),
+            kept.clone(),
+            old,
+            kept,
+            chained(13, &[9400], 20.0),
+        ],
+    );
+    for (owners, expected) in [
+        (vec![vec![9222]], vec![12, 12, 13]),
+        (Vec::new(), vec![12, 11, 12, 11, 13]),
+        (vec![vec![9222], vec![9300]], vec![13]),
+        (vec![vec![9222], vec![9300], vec![9400]], Vec::new()),
+    ] {
+        let current = without_superseded(&reference, || owners.clone());
+        let removed = reference.owned_poses.len() - current.owned_poses.len();
+        for at_root in [false, true] {
+            let carriers =
+                superseded_carriers(&reference.owned_poses, &current.owned_poses, at_root)
+                    .collect::<Vec<_>>();
+            let old_count = match removed {
+                0 => 0,
+                removed if at_root => removed - 1,
+                removed => removed,
+            };
+            assert_eq!(carriers.len(), old_count);
+            assert_eq!(
+                carriers,
+                expected
+                    .iter()
+                    .copied()
+                    .skip(usize::from(at_root))
+                    .collect::<Vec<_>>()
+            );
+        }
+    }
+}

@@ -3250,28 +3250,45 @@ fn lifted_curve_start(
 
 pub(crate) fn canonical_trim_range(geometry: &CurveGeometry, raw: [f64; 2]) -> Option<[f64; 2]> {
     match geometry {
-        CurveGeometry::Solved(SolvedCurveGeometry::Line(_)) => {
+        CurveGeometry::Solved(solved) => canonical_trim_range_solved(solved, raw),
+        CurveGeometry::Procedural { .. } => Some(raw),
+    }
+}
+
+fn canonical_trim_range_solved(solved: &SolvedCurveGeometry, raw: [f64; 2]) -> Option<[f64; 2]> {
+    match solved {
+        SolvedCurveGeometry::Line(_) => {
             let range = [raw[0] * 1000.0, raw[1] * 1000.0];
             range.into_iter().all(f64::is_finite).then_some(range)
         }
-        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) => {
+        SolvedCurveGeometry::Nurbs(nurbs) => {
             clamped_to_domain([*nurbs.knots().first()?, *nurbs.knots().last()?], raw)
         }
         _ => Some(raw),
     }
 }
 
-pub(crate) fn bound_trim_range(geometry: &CurveGeometry, raw: [f64; 2]) -> Option<[f64; 2]> {
-    let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) = geometry else {
-        return canonical_trim_range(geometry, raw);
+pub(crate) fn bound_trim_range_solved(
+    solved: &SolvedCurveGeometry,
+    raw: [f64; 2],
+) -> Option<[f64; 2]> {
+    let SolvedCurveGeometry::Nurbs(nurbs) = solved else {
+        return canonical_trim_range_solved(solved, raw);
     };
     if nurbs.periodic() {
-        return canonical_trim_range(geometry, raw);
+        return canonical_trim_range_solved(solved, raw);
     }
     let domain = cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)?.endpoints();
     let range = raw.map(|value| value.clamp(domain[0], domain[1]));
     (raw.into_iter().all(f64::is_finite) && (range[0] != range[1] || raw[0] == raw[1]))
         .then_some(range)
+}
+
+pub(crate) fn bound_trim_range(geometry: &CurveGeometry, raw: [f64; 2]) -> Option<[f64; 2]> {
+    let CurveGeometry::Solved(solved) = geometry else {
+        return canonical_trim_range(geometry, raw);
+    };
+    bound_trim_range_solved(solved, raw)
 }
 
 pub(crate) fn canonical_pcurve_trim_range(geometry: &PcurveGeometry, raw: [f64; 2]) -> [f64; 2] {

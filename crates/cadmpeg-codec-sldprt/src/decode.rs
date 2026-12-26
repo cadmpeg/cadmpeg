@@ -2879,7 +2879,7 @@ fn build_ir(
         mut histories,
         (
             mut lanes,
-            exact_profiles,
+            mut exact_profiles,
             mark_owners,
             mark_spans,
             configuration_maps,
@@ -2991,6 +2991,10 @@ fn build_ir(
             native_annotations,
         )?
     };
+    if modeling {
+        exact_profiles.loose_parameters =
+            crate::resolved_features::assembly::configuration_parameters(ctx, scan)?;
+    }
     crate::resolved_features::classes::bind_history_classes(&mut histories, &lanes);
     crate::resolved_features::split::enrich(&mut histories, &lanes, &mut pmi_losses);
     let mut design_classes = if modeling || ctx.wants_native("sldprt") {

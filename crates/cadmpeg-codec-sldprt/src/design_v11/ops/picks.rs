@@ -16,7 +16,7 @@ use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
 use cadmpeg_ir::design::refs::ConfigurationRef;
 use cadmpeg_ir::design::selection::{
     Anchor, DefinitionRef, MemberOrder, Members, NativeOwner, OccurrencePath, OrderedSelection,
-    PathStep, PickContext, PickTarget, Picked, Picks, Selection, StepRef,
+    PathStep, PickContext, PickTarget, Picked, Picks, PrincipalEntity, Selection, StepRef,
 };
 use cadmpeg_ir::ids::Identity;
 
@@ -107,6 +107,17 @@ impl<'a> Reader<'a> {
                     })
                 });
             }
+            WalkedEntity::Axis(source) => {
+                let (_, feature) = self.preceding(*source)?;
+                let class = CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), TEMPORARY_AXIS_CLASS);
+                return Some(Picked::new(PickTarget::Entity(TopoName::Generated {
+                    kind: NameKind::Curve,
+                    feature: feature.clone(),
+                    role: class.map(GenerationRole::Other),
+                    generator: None,
+                    index: None,
+                })));
+            }
             WalkedEntity::Face(list) => return self.named_face(list),
             WalkedEntity::SketchPoint { .. } => return None,
             WalkedEntity::Sketch(source) => {
@@ -125,13 +136,45 @@ impl<'a> Reader<'a> {
                 });
                 return Some(picked);
             }
+            WalkedEntity::Corner(hops) => {
+                let names = hops.iter().map(|hop| self.identity_name(hop));
+                let names = names.collect::<Option<Vec<_>>>()?;
+                let edges = hops.iter().zip(names).filter(|(hop, _)| hop.names_edge());
+                let edges = edges.map(|(hop, edge)| Some((self.preceding(hop.fid)?.1, edge)));
+                let edges = edges.collect::<Option<Vec<_>>>()?;
+                let order = &self.context.order;
+                let latest = edges.into_iter().rev();
+                let (feature, edge) = latest.max_by_key(|(feature, _)| order.get(*feature))?;
+                return Some(vertex_of(
+                    feature,
+                    VERTEX_CLASS,
+                    edge,
+                    identity_texts(hops)?,
+                ));
+            }
+            WalkedEntity::End(edge) => {
+                let producers = match &**edge {
+                    WalkedEntity::Edge(lists) => {
+                        let sides = lists.iter().take(EDGE_SIDES);
+                        let producers = sides.map(|list| list.get(1).copied());
+                        producers.collect::<Option<Vec<_>>>()?
+                    }
+                    WalkedEntity::Identity(hop) => vec![hop.fid],
+                    WalkedEntity::Beside(hops) => {
+                        hops.iter().take(EDGE_SIDES).map(|hop| hop.fid).collect()
+                    }
+                    _ => return None,
+                };
+                let feature = self.latest(&producers)?;
+                let edge = self.entity(edge)?;
+                let PickTarget::Entity(name) = edge.target else {
+                    return None;
+                };
+                return Some(vertex_of(feature, END_CLASS, name, edge.native?));
+            }
             WalkedEntity::Beside(hops) => {
                 let mut picked = Picked::new(PickTarget::Entity(self.between_faces(hops)?));
-                let texts = hops.iter().map(identity_text).collect::<Vec<_>>();
-                picked.native = Some(NativeName {
-                    codec: cadmpeg_ir::codec_id!("sldprt"),
-                    value: NativeNameValue::Text(NonBlankString::new(texts.join(";"))?),
-                });
+                picked.native = Some(identity_texts(hops)?);
                 return Some(picked);
             }
             WalkedEntity::Vertex(lists) => {
@@ -146,6 +189,19 @@ impl<'a> Reader<'a> {
         let mut picked = Picked::new(PickTarget::Entity(name));
         picked.native = Some(native(&native_lists.concat()));
         Some(picked)
+    }
+
+    /// The last of the features `sources`, each of which stands before this feature. The edge
+    /// between two faces exists from the later of the two on.
+    fn latest(&self, sources: &[u32]) -> Option<&'a FeatureId> {
+        let features = sources
+            .iter()
+            .map(|source| Some(self.preceding(*source)?.1));
+        let features = features.collect::<Option<Vec<_>>>()?;
+        let order = &self.context.order;
+        features
+            .into_iter()
+            .max_by_key(|feature| order.get(*feature))
     }
 
     fn between_faces(&self, hops: &[WalkedFaceHop]) -> Option<TopoName> {
@@ -247,7 +303,9 @@ impl<'a> Reader<'a> {
     ) -> Option<Picked> {
         match entity {
             WalkedEntity::SketchPoint { sketch, slot, held } => {
-                self.sketch_point(*sketch, *slot, point_m.or(*held)?)
+                let point = point_m.or(*held);
+                let point = point.and_then(|point| self.sketch_point(*sketch, *slot, point));
+                point.or_else(|| self.origin_point(*sketch))
             }
             _ => self.entity(entity),
         }
@@ -290,6 +348,27 @@ impl<'a> Reader<'a> {
         });
         let line = lines.next().filter(|_| lines.next().is_none())?;
         Some(Picked::new(PickTarget::SketchEntity(line.id.clone())))
+    }
+
+    /// The pick of the point of the origin feature, where `source` is its number.
+    /// The feature is a datum of the design where the design holds it.
+    fn origin_point(&self, source: u32) -> Option<Picked> {
+        let record = self.context.read.record_of_source(source)?;
+        if record.input_class.as_deref() != Some("moOriginProfileFeature_c") {
+            return None;
+        }
+        let datum = |feature: &FeatureId| PickTarget::Datum {
+            feature: feature.clone(),
+            part: None,
+        };
+        let feature = self.context.features.get(&record.id);
+        Some(Picked::new(feature.map_or(
+            PickTarget::Principal {
+                entity: PrincipalEntity::Origin,
+                container: None,
+            },
+            datum,
+        )))
     }
 
     /// Where several points lie there, the one that `slot`, the position of its
@@ -547,6 +626,20 @@ impl<'a> Reader<'a> {
     }
 }
 
+/// The vertex at an end of the edge `edge` of the feature `feature`, whose reference is of the
+/// class `class` and stores `native`.
+fn vertex_of(feature: &FeatureId, class: &str, edge: TopoName, native: NativeName) -> Picked {
+    let mut picked = Picked::new(PickTarget::Entity(TopoName::Generated {
+        kind: NameKind::Vertex,
+        feature: feature.clone(),
+        role: CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), class).map(GenerationRole::Other),
+        generator: Some(Generator::Entity(Box::new(edge))),
+        index: None,
+    }));
+    picked.native = Some(native);
+    picked
+}
+
 pub(super) fn text(name: &str, within: Option<NativeOwner>) -> Option<Picked> {
     let mut picked = Picked::new(PickTarget::Native { within });
     picked.native = Some(NativeName {
@@ -563,6 +656,20 @@ fn identity_words(hop: &WalkedFaceHop) -> Vec<u32> {
             .filter_map(|index| View::u32_le_at(&hop.own, 4 * index))
             .collect(),
     }
+}
+
+/// The class of the reference of a vertex.
+const VERTEX_CLASS: &str = "moCompVertex_c";
+/// The class of the reference of an end of an edge.
+const END_CLASS: &str = "moEndPointRef_w";
+
+/// The native name of the identities `hops`, in stream order.
+fn identity_texts(hops: &[WalkedFaceHop]) -> Option<NativeName> {
+    let texts = hops.iter().map(identity_text).collect::<Vec<_>>();
+    Some(NativeName {
+        codec: cadmpeg_ir::codec_id!("sldprt"),
+        value: NativeNameValue::Text(NonBlankString::new(texts.join(";"))?),
+    })
 }
 
 fn identity_text(hop: &WalkedFaceHop) -> String {
@@ -591,10 +698,16 @@ fn through<K: ConstructionKind>(
     Construction::new(vec![input], None)
 }
 
+/// The class of a reference to the axis that a feature turns about.
+const TEMPORARY_AXIS_CLASS: &str = "moTempAxisRef_w";
+
 const NATIVE_TO_IR: f64 = 1000.0;
 const EPS_SKETCH_POINT: f64 = 1.0e-5;
 
 const VERTEX_FACES: usize = 3;
+
+/// The faces that an edge lies between. The other faces of its list stand at its ends.
+const EDGE_SIDES: usize = 2;
 
 pub(super) fn axis_through(
     reference: OrderedSelection,
@@ -613,6 +726,17 @@ pub(super) fn axis_through(
 
 pub(super) fn coincident<K: ConstructionKind>(reference: OrderedSelection) -> Construction<K> {
     Construction::new(vec![ConstructionInput::coincident(reference)], None)
+}
+
+/// The direction perpendicular to the plane of `reference`.
+pub(super) fn normal_to(
+    reference: OrderedSelection,
+) -> Construction<cadmpeg_ir::design::construction::kinds::Direction> {
+    let role = InputRole {
+        subject: Subject::Whole,
+        relation: Relation::Perpendicular,
+    };
+    through(Some(role), reference)
 }
 
 pub(super) fn along(

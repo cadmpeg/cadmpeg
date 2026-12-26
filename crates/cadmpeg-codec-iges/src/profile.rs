@@ -113,7 +113,7 @@ fn property_form_admitted(form: i64) -> bool {
     matches!(form, 1..=36) || implementor_defined_form(form)
 }
 
-fn implementor_defined_form(form: i64) -> bool {
+pub(crate) fn implementor_defined_form(form: i64) -> bool {
     matches!(form, 5001..=9999)
 }
 

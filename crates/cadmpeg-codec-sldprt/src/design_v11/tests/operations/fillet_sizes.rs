@@ -31,11 +31,15 @@ fn section(
     others: &str,
 ) -> (FilletSection, bool) {
     let keywords = format!(
-        r#"<Keywords Name="Part"><Feature Name="Boss" id="42"/><Feature Name="Fillet1" id="44"><Dimension Name="D1">10mm</Dimension><Dimension Name="D2">15mm</Dimension>{others}</Feature></Keywords>"#
+        r#"<Keywords Name="Part"><Feature Name="Boss" id="42"/><Feature Name="Rib" id="43"/><Feature Name="Fillet1" id="44"><Dimension Name="D1">10mm</Dimension><Dimension Name="D2">15mm</Dimension>{others}</Feature></Keywords>"#
     );
     let ir = part_with_history(
         keywords.as_bytes(),
-        &[("moICE_c", "Boss", 42), (class, "Fillet1", 44)],
+        &[
+            ("moICE_c", "Boss", 42),
+            ("moICE_c", "Rib", 43),
+            (class, "Fillet1", 44),
+        ],
     );
     let native = crate::test_support::native::sldprt_native(&ir);
     let lane = &native.feature_input_lanes[0];
@@ -137,4 +141,68 @@ fn a_fillet_with_a_radius_at_one_vertex_states_no_stations() {
     let vertex = Some(WalkedEntity::Vertex((1..4).map(side).collect()));
     let (size, _) = size("VarFillet_c", &[(RadiusForm::Vertex, "D1", vertex)]);
     assert!(!matches!(size, Some(FilletSize::Variable(_))));
+}
+
+/// The edge between the faces of two features exists from the later feature on, in any order of
+/// the faces, and so do its ends.
+#[test]
+fn an_end_of_an_edge_is_a_vertex_of_the_later_feature() {
+    use crate::carchive::reader::WalkedFaceHop;
+    use cadmpeg_ir::design::construction::InputReference;
+    use cadmpeg_ir::design::names::TopoName;
+    use cadmpeg_ir::design::selection::{PickTarget, Picks};
+
+    let list = |fid| vec![74, fid, 7, 0, 1];
+    let hop = |class: &str, fid| WalkedFaceHop {
+        class: class.to_owned(),
+        fid,
+        ts: 7,
+        own: vec![1, 0, 0, 0],
+        wraps: None,
+    };
+    let edge = |fids: [u32; 2]| WalkedEntity::Edge(fids.map(list).to_vec());
+    let beside = |fids: [u32; 2]| {
+        WalkedEntity::Beside(fids.map(|fid| hop("moExtensionSurfIdRep_c", fid)).to_vec())
+    };
+    let end = |edge| Some(WalkedEntity::End(Box::new(edge)));
+    let corner = |fids: [u32; 2]| {
+        Some(WalkedEntity::Corner(
+            fids.map(|fid| hop("moTopEdgeIdRep_c", fid)).to_vec(),
+        ))
+    };
+    let makers = |sizes: [Option<WalkedEntity>; 2]| {
+        let [first, second] = sizes;
+        let sizes = [
+            (RadiusForm::Vertex, "D1", first),
+            (RadiusForm::Vertex, "D2", second),
+        ];
+        let Some(FilletSize::Variable(stations)) = size("VarFillet_c", &sizes).0 else {
+            panic!("stations")
+        };
+        let makers = stations.points.iter().map(|station| {
+            let StationAt::Point(point) = &station.at else {
+                panic!("a point")
+            };
+            let Some(InputReference::Picks(selection)) = &point.inputs[0].reference else {
+                panic!("picks")
+            };
+            let Picks::Named(picks) = &selection.picks else {
+                panic!("a named vertex")
+            };
+            match &picks.as_slice()[0].target {
+                PickTarget::Entity(TopoName::Generated { feature, .. }) => feature.clone(),
+                other => panic!("a vertex of a feature, not {other:?}"),
+            }
+        });
+        makers.collect::<Vec<_>>()
+    };
+    let later = makers([end(edge([43, 43])), end(edge([43, 43]))]);
+    assert_ne!(later, makers([end(edge([42, 42])), end(edge([42, 42]))]));
+    for sizes in [
+        [end(edge([42, 43])), end(edge([43, 42]))],
+        [end(beside([42, 43])), end(beside([43, 42]))],
+        [corner([42, 43]), corner([43, 42])],
+    ] {
+        assert_eq!(makers(sizes), later);
+    }
 }

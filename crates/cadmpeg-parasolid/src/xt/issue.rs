@@ -1087,11 +1087,11 @@ impl std::fmt::Display for XtLoss {
             } => write!(
                 f,
                 "SPUN_SURF at stream byte {offset} transfers as the full revolution {}; the \
-                 serialized x_axis and angular limits are not applied",
+                 serialized x_axis and profile limits are not applied",
                 if *full_revolution {
                     "about its profile"
                 } else {
-                    "that contains the serialized angular interval"
+                    "that contains the serialized profile interval"
                 }
             ),
             Self::CarrierMeshReceiveAssumed { offset, .. } => write!(

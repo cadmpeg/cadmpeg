@@ -3,18 +3,318 @@
     "design": {
       "arrangements": [],
       "configurations": [],
-      "containers": [],
+      "containers": [
+        {
+          "kind": "ordered",
+          "value": {
+            "folders": [],
+            "id": "ironcad:design:container#0",
+            "kind": "body",
+            "members": [
+              {
+                "kind": "feature",
+                "value": "ironcad:design:feature#0-1-sketch"
+              },
+              {
+                "kind": "feature",
+                "value": "ironcad:design:feature#0-1"
+              }
+            ]
+          }
+        }
+      ],
       "evaluations": [],
-      "features": [],
+      "features": [
+        {
+          "definition": {
+            "operation": {
+              "kind": "extrude",
+              "value": {
+                "direction": {
+                  "kind": "profile_normal",
+                  "reversed": {
+                    "kind": "literal",
+                    "value": false
+                  }
+                },
+                "loops": "alternate",
+                "native_options": {},
+                "origin": {
+                  "kind": "profile_plane"
+                },
+                "output": {
+                  "body": {
+                    "kind": "solid"
+                  },
+                  "boolean": {
+                    "kind": "new_body"
+                  }
+                },
+                "profile": {
+                  "at": {
+                    "kind": "input"
+                  },
+                  "picks": {
+                    "kind": "named",
+                    "value": [
+                      {
+                        "target": {
+                          "kind": "sketch",
+                          "value": "ironcad:design:sketch#0-1"
+                        }
+                      }
+                    ]
+                  }
+                },
+                "source_settings": {},
+                "span": {
+                  "end": {
+                    "kind": "amount",
+                    "value": {
+                      "kind": "literal",
+                      "value": 20.0
+                    }
+                  },
+                  "kind": "between",
+                  "start": {
+                    "kind": "at_origin"
+                  }
+                }
+              }
+            }
+          },
+          "id": "ironcad:design:feature#0-1",
+          "name": "Block"
+        },
+        {
+          "definition": {
+            "operation": {
+              "kind": "sketch",
+              "value": "ironcad:design:sketch#0-1"
+            }
+          },
+          "id": "ironcad:design:feature#0-1-sketch"
+        }
+      ],
       "names": [],
       "parameters": [],
       "programs": [],
       "publications": [],
-      "scopes": [],
+      "scopes": [
+        {
+          "active_arrangements": [],
+          "current": [
+            {
+              "at": {
+                "kind": "after",
+                "value": {
+                  "kind": "container",
+                  "value": "ironcad:design:container#0"
+                }
+              },
+              "bodies": [
+                "ironcad:brep:body#2"
+              ],
+              "poses": [],
+              "status": "current"
+            }
+          ],
+          "definition": "ironcad:model:product-definition#0",
+          "occurrences": {},
+          "roots": [
+            "ironcad:design:container#0"
+          ],
+          "unproduced": []
+        }
+      ],
       "sheet_metal_rules": [],
       "sketch_constraints": [],
-      "sketch_entities": [],
-      "sketches": [],
+      "sketch_entities": [
+        {
+          "construction": false,
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "line",
+              "value": {
+                "end": {
+                  "u": 50.0,
+                  "v": -25.0
+                },
+                "start": {
+                  "u": -50.0,
+                  "v": -25.0
+                }
+              }
+            }
+          },
+          "id": "ironcad:design:sketch-entity#0-1-0",
+          "native_options": {},
+          "roles": [],
+          "sketch": "ironcad:design:sketch#0-1",
+          "source_settings": {}
+        },
+        {
+          "construction": false,
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "line",
+              "value": {
+                "end": {
+                  "u": 50.0,
+                  "v": 25.0
+                },
+                "start": {
+                  "u": 50.0,
+                  "v": -25.0
+                }
+              }
+            }
+          },
+          "id": "ironcad:design:sketch-entity#0-1-1",
+          "native_options": {},
+          "roles": [],
+          "sketch": "ironcad:design:sketch#0-1",
+          "source_settings": {}
+        },
+        {
+          "construction": false,
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "line",
+              "value": {
+                "end": {
+                  "u": -50.0,
+                  "v": 25.0
+                },
+                "start": {
+                  "u": 50.0,
+                  "v": 25.0
+                }
+              }
+            }
+          },
+          "id": "ironcad:design:sketch-entity#0-1-2",
+          "native_options": {},
+          "roles": [],
+          "sketch": "ironcad:design:sketch#0-1",
+          "source_settings": {}
+        },
+        {
+          "construction": false,
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "line",
+              "value": {
+                "end": {
+                  "u": -50.0,
+                  "v": -25.0
+                },
+                "start": {
+                  "u": -50.0,
+                  "v": 25.0
+                }
+              }
+            }
+          },
+          "id": "ironcad:design:sketch-entity#0-1-3",
+          "native_options": {},
+          "roles": [],
+          "sketch": "ironcad:design:sketch#0-1",
+          "source_settings": {}
+        },
+        {
+          "construction": true,
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "infinite_line",
+              "value": {
+                "direction": [
+                  1.0,
+                  0.0
+                ],
+                "through": {
+                  "u": 0.0,
+                  "v": 0.0
+                }
+              }
+            }
+          },
+          "id": "ironcad:design:sketch-entity#0-1-4",
+          "native_options": {},
+          "roles": [],
+          "sketch": "ironcad:design:sketch#0-1",
+          "source_settings": {}
+        },
+        {
+          "construction": true,
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "infinite_line",
+              "value": {
+                "direction": [
+                  0.0,
+                  1.0
+                ],
+                "through": {
+                  "u": 0.0,
+                  "v": 0.0
+                }
+              }
+            }
+          },
+          "id": "ironcad:design:sketch-entity#0-1-5",
+          "native_options": {},
+          "roles": [],
+          "sketch": "ironcad:design:sketch#0-1",
+          "source_settings": {}
+        }
+      ],
+      "sketches": [
+        {
+          "id": "ironcad:design:sketch#0-1",
+          "loops": [],
+          "native_options": {},
+          "owner": "ironcad:design:feature#0-1-sketch",
+          "plane": {
+            "after": [],
+            "inputs": [],
+            "kind": "placed",
+            "resolved": {
+              "origin": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.2424559257230936e-26
+              },
+              "x_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "y_axis": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              },
+              "z_axis": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              }
+            },
+            "resolved_in": {}
+          },
+          "solve": {
+            "status": "current"
+          },
+          "source_settings": {}
+        }
+      ],
       "spatial_sketch_constraints": [],
       "spatial_sketch_entities": [],
       "spatial_sketches": [],
@@ -2952,18 +3252,6 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "body.feature-shape-retained",
-            "kind": "feature_history_retained",
-            "namespace": "ironcad"
-          }
-        },
-        "message": "Brep Data/record 0: the record lies in the node before a part result record and is read as a feature shape of that part; the kernel record is retained",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
             "code": "scene.decode-pending",
             "kind": "object_records_untransferred",
             "namespace": "ironcad"
@@ -3017,7 +3305,7 @@
             "namespace": "ironcad"
           }
         },
-        "message": "stream `Shape Data` of 6757 bytes is not decoded",
+        "message": "stream `Shape Data` of 6757 bytes is decoded in part",
         "severity": "warning"
       },
       {
@@ -3060,7 +3348,7 @@
       "provenance": {}
     },
     "codec_digests": {},
-    "content_digest": "53792acccf62462fc33785bbf886ca0be3e201b9ffa6f487114e8a03905f7261",
+    "content_digest": "0de10fad19ca024d879a80d483f48363ff9c56d8fd04bcd7e6a441de5bddb984",
     "decode_digest": "11916661d1cc9e07fb6574249ad89d01ccb4015c094dc03f3fc8b0b80c5779e8",
     "file_digests": {},
     "retained_records": {
@@ -3083,13 +3371,12 @@
         "offset": 60,
         "stream": "",
         "untyped": [
-          "design"
+          "model"
         ]
       }
     },
     "unrepresented": [
-      "model",
-      "design"
+      "model"
     ]
   }
 }

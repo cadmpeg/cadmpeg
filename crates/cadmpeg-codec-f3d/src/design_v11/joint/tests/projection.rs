@@ -283,7 +283,10 @@ fn a_group_keeps_the_decoded_locator_when_legacy_descent_refuses_its_residual_ke
     );
     let mut losses = Vec::new();
     project(&mut features, &definition("root"), &inputs, &mut losses);
-    assert!(losses.is_empty(), "{losses:?}");
+    assert_eq!(
+        crate::test_support::loss_codes(&losses),
+        [F3dLossCode::AssemblyOperandDescentUnresolved.kind()]
+    );
     let FeatureOperation::RigidGroup(group) = &features[0].definition.operation else {
         panic!("a rigid group")
     };

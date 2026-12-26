@@ -8,10 +8,11 @@ use super::{
     circle_bytes, closed_square_inventory, half_disc_inventory, parse_entity, SketchEntityTag,
 };
 use crate::pmdc::{PmDcReference, PmDcReferenceList};
-use crate::record_identity::Located;
+use crate::record_identity::{Located, RecordTypeId};
 use crate::sketch::{project, SketchProjection as Projected};
 use crate::test_support::test_fixtures::parse;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_ir::scalar::FiniteReal;
 
 fn project_with_flags(
     mut inventory: SketchInventory,
@@ -44,6 +45,10 @@ fn is_line(kind: &PmDcSketchEntityKind) -> bool {
 
 fn is_circle(kind: &PmDcSketchEntityKind) -> bool {
     matches!(kind, PmDcSketchEntityKind::Circle { .. })
+}
+
+fn is_ellipse(kind: &PmDcSketchEntityKind) -> bool {
+    matches!(kind, PmDcSketchEntityKind::Ellipse { .. })
 }
 
 fn construction_count(projected: &Projected) -> usize {
@@ -170,4 +175,68 @@ fn full_circle_inventory() -> SketchInventory {
 fn a_full_circle_with_the_construction_and_profile_wire_bits_is_construction() {
     let projected = project_with_flags(full_circle_inventory(), is_circle, 0x8_0000 | 0x40);
     assert_eq!(flag_state(&projected), CONSTRUCTION);
+}
+
+#[test]
+fn a_construction_bit_settles_a_curve_that_also_has_an_unresolved_bit() {
+    let line = project_with_flags(
+        closed_square_inventory().0,
+        is_line,
+        0x8_0000 | 0x4_0000 | 0x20,
+    );
+    assert_eq!(flag_state(&line), CONSTRUCTION);
+    let arc = project_with_flags(half_disc_inventory(), is_circle, 0x800 | 0x20);
+    assert_eq!(flag_state(&arc), CONSTRUCTION);
+}
+
+fn half_ellipse_inventory() -> SketchInventory {
+    let mut inventory = half_disc_inventory();
+    let index = inventory
+        .entities
+        .iter()
+        .position(|entity| is_circle(&entity.kind))
+        .expect("arc entity");
+    let mut payload = PmDcSketchEntityPayload::clone(&inventory.entities[index]);
+    let PmDcSketchEntityKind::Circle {
+        points,
+        auxiliary,
+        center,
+        radius,
+        state,
+    } = payload.kind
+    else {
+        panic!("arc entity");
+    };
+    payload.kind = PmDcSketchEntityKind::Ellipse {
+        points,
+        auxiliary,
+        center,
+        major_direction: [FiniteReal::ONE, FiniteReal::ZERO],
+        major_radius: radius,
+        minor_radius: radius,
+        state,
+    };
+    let record_type = RecordTypeId::from_bytes(payload.kind.record_type_id());
+    let identity = inventory.entities[index].identity.clone();
+    inventory.entities[index] = Located::new(
+        payload,
+        record_type,
+        identity.segment_token.clone(),
+        identity.record_ordinal,
+    );
+    inventory
+}
+
+#[test]
+fn an_ellipse_with_the_region_bit_bounds_a_profile() {
+    for (flags, expected) in [
+        (0x40, IN_PROFILE),
+        (0x40 | 0x100, IN_PROFILE),
+        (0x100 | 0x8_0000, CONSTRUCTION),
+    ] {
+        let projected = project_with_flags(half_ellipse_inventory(), is_ellipse, flags);
+        assert_eq!(flag_state(&projected), expected, "flags {flags:#x}");
+    }
+    let unresolved = project_with_flags(half_ellipse_inventory(), is_ellipse, 0x200);
+    assert_eq!(unresolved.unresolved_construction, 1);
 }

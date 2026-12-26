@@ -635,6 +635,7 @@ pub struct DesignWorkPointPlaneSelection {
     context_id_offset: u64,
     serialization_form: SelectionSerializationForm,
     identity_record_offset: u64,
+    /// Serialized primary identity that names the `WorkPlane` scope.
     pub primary_identity: u64,
     pub work_plane_scope_record_index: u32,
 }

@@ -400,3 +400,32 @@ pub(crate) fn scene_cfb(streams: &[(&str, &[u8])]) -> Vec<u8> {
     bytes.extend_from_slice(&sectors);
     bytes
 }
+
+/// The public scene `name` with the streams that hold its bodies, its
+/// placements, and its shapes, after `edit` of the `Shape Data` payload.
+pub(crate) fn scene_with_shape_data(name: &str, edit: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
+    use crate::container::{BREP_DATA, DOCUMENT_DATA, PUBLIC_ACCESS, SHAPE_CONTENTS, SHAPE_DATA};
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+
+    let bytes = corpus(name);
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+    let snapshot = crate::container::open(&ctx, root).unwrap();
+    let open = |path: &str| {
+        let entry = snapshot.stream(path).unwrap();
+        snapshot.open_part(&ctx, entry).unwrap()
+    };
+    let mut shape_data = crate::frame::payload(&ctx, open(SHAPE_DATA))
+        .unwrap()
+        .payload
+        .window()
+        .to_vec();
+    edit(&mut shape_data);
+    let shape_data = framed(&shape_data);
+    let mut streams: Vec<(&str, &[u8])> = [BREP_DATA, DOCUMENT_DATA, PUBLIC_ACCESS, SHAPE_CONTENTS]
+        .map(|path| (path, open(path).window()))
+        .to_vec();
+    streams.push((SHAPE_DATA, &shape_data));
+    scene_cfb(&streams)
+}

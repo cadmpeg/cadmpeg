@@ -53,7 +53,7 @@ fn a_face_in_a_plane_along_the_travel_ends_no_side() {
         (0.0, false, true),
     ] {
         let (target, slots, losses) =
-            run_steps(false, (30.0, None), false, |extrusion, operand, before| {
+            run_steps(false, (30.0, None), None, |extrusion, operand, before| {
                 extrusion.travel.reversed = Some(reversed);
                 extrusion.travel.sides = to_face(offset);
                 select(operand, before, X);
@@ -78,7 +78,7 @@ fn a_face_in_a_plane_along_the_travel_ends_no_side() {
 fn a_face_in_a_plane_along_the_travel_ends_neither_of_two_sides() {
     for first in [true, false] {
         let (target, slots, losses) =
-            run_steps(false, (30.0, None), false, |extrusion, operand, before| {
+            run_steps(false, (30.0, None), None, |extrusion, operand, before| {
                 let face = TravelEnd::Faces {
                     group: GROUP.into(),
                     offset: Some(0.0),
@@ -104,7 +104,7 @@ fn a_face_that_the_travel_can_meet_stays() {
         None,
     ] {
         let (target, slots, losses) =
-            run_steps(false, (30.0, None), false, |extrusion, operand, before| {
+            run_steps(false, (30.0, None), None, |extrusion, operand, before| {
                 extrusion.travel.sides = to_face(0.0);
                 select(operand, before, normal.unwrap_or(X));
                 if normal.is_none() {
@@ -138,7 +138,7 @@ fn the_faces_that_adjoin_a_face_along_the_travel_can_end_it() {
             slot.get_or_insert_with(Default::default).extrude_prologue = Some(stored);
         }
         let scope: &'static DesignParameterScope = Box::leak(Box::new(scope));
-        let (_, slots, _) = run_steps(false, (30.0, None), false, |extrusion, operand, before| {
+        let (_, slots, _) = run_steps(false, (30.0, None), None, |extrusion, operand, before| {
             extrusion.scope = scope;
             extrusion.travel.sides = to_face(0.0);
             select(operand, before, X);

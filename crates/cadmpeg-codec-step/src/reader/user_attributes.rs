@@ -109,7 +109,7 @@ fn holders(
     })
 }
 
-fn record_name(exchange: &Exchange, id: u64) -> String {
+pub(super) fn record_name(exchange: &Exchange, id: u64) -> String {
     match exchange.records().get(id) {
         Some(record) => format!("{} #{id}", record.partials.first().name),
         None => format!("#{id}"),
