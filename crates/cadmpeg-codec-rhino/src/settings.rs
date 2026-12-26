@@ -2027,9 +2027,7 @@ pub(crate) fn parse_direct_linetype<'a>(
     let (chunk, mut payload, version) =
         begin_direct_object(data, reader, archive, "embedded linetype")?;
     let mut children = Vec::new();
-    if (archive.value() < 60 && version != (1, 1))
-        || (archive.value() >= 60 && (version.0 != 2 || version.1 < 1))
-    {
+    if !matches!(version.0, 1 | 2) || version.1 < 0 {
         return Err(FramingError::unsupported(
             payload.position(),
             "unsupported embedded linetype version",
