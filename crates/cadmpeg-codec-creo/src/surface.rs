@@ -6046,9 +6046,9 @@ pub(crate) fn parameter_records_for_rows_cached(
             body_end = body_start + length;
             boundary = SurfaceBodyBoundary::NamedRecord;
         } else {
-            if let Some(relative) = surface_body_compound_close(
+            if let Some(relative) = surface_row_compound_close(
                 ctx,
-                row.kind,
+                row,
                 &payload[*body_start..body_end],
                 cache,
                 losses,
@@ -6256,14 +6256,10 @@ pub(crate) fn contour_records_for_rows_cached(
             };
             Some(contour_start)
         } else {
-            let Some(envelope_close) = surface_body_compound_close(
-                ctx,
-                row.kind,
-                &payload[body_start..row_end],
-                cache,
-                losses,
-            )?
-            .map(|relative| body_start + relative) else {
+            let Some(envelope_close) =
+                surface_row_compound_close(ctx, row, &payload[body_start..row_end], cache, losses)?
+                    .map(|relative| body_start + relative)
+            else {
                 continue;
             };
             let Some(local_system_start) = envelope_close.checked_add(1) else {
@@ -7188,6 +7184,25 @@ pub(crate) fn tabulated_cylinder_curve_replays(
     replays
 }
 
+/// The close of one positional row body. A complete plane row states where its
+/// envelope ends; every other body is searched for its close.
+fn surface_row_compound_close(
+    ctx: &DecodeContext<'_>,
+    row: &SurfaceRow,
+    body: &[u8],
+    cache: &scalar::ScalarCache,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> Result<Option<usize>, CodecError> {
+    let complete = (row.kind == SurfaceKind::Plane)
+        .then(|| plane_rows::read_row(body, row, 0, body.len()))
+        .flatten()
+        .filter(|plane| plane.compound_closed);
+    if let Some(plane) = complete {
+        return Ok(Some(plane.envelope_body.len()));
+    }
+    surface_body_compound_close(ctx, row.kind, body, cache, losses)
+}
+
 fn surface_body_compound_close(
     ctx: &DecodeContext<'_>,
     kind: SurfaceKind,
@@ -7970,9 +7985,6 @@ fn plane_envelope_compound_close(
     cache: &scalar::ScalarCache,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Option<usize>, CodecError> {
-    if let Some(plane) = plane_rows::read_body(body).filter(|plane| plane.compound_closed) {
-        return Ok(Some(plane.envelope_body.len()));
-    }
     for (offset, byte) in body.iter().enumerate() {
         if *byte != psb::token::COMPOUND_CLOSE {
             continue;

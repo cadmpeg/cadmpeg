@@ -297,8 +297,9 @@ fn scalar_payload_control_bytes_do_not_end_the_envelope() {
         &bytes,
         &cadmpeg_core::decode::DecodePolicy::service(),
         |ctx| {
-            super::super::plane_envelope_compound_close(
+            super::super::surface_row_compound_close(
                 ctx,
+                &crate::test_support::surface_row(7, super::super::SurfaceKind::Plane, 4, 0),
                 &bytes,
                 &scalar::ScalarCache::default(),
                 &mut Vec::new(),
@@ -351,4 +352,53 @@ fn stated_signs_place_a_tilted_plane_with_a_symmetric_rectangle() {
     for (value, expected) in normal.into_iter().zip([half, 0.0, -0.5]) {
         assert!((value - expected).abs() < 1.0e-9);
     }
+}
+
+#[test]
+fn withheld_and_refused_rows_keep_the_older_envelope_reading() {
+    let envelopes = |bytes: &[u8], row: &super::super::SurfaceRow, complete_rows| {
+        let mut losses = Vec::new();
+        let records = cadmpeg_core::decode::test_support::with_decode_context(
+            bytes,
+            &cadmpeg_core::decode::DecodePolicy::service(),
+            |ctx| {
+                super::super::plane_envelopes_for_rows_cached(
+                    ctx,
+                    &scalar::ScalarCache::default(),
+                    bytes,
+                    std::slice::from_ref(row),
+                    &mut losses,
+                    |_| true,
+                    complete_rows,
+                )
+            },
+        )
+        .expect("bounded envelopes");
+        (records.len(), losses.len())
+    };
+    // `f7 1d` is a canonical reference that only the complete row grammar reads.
+    let linked = [literals(&RECTANGLE).as_slice(), &[0xf7, 0x1d]].concat();
+    let bytes = [
+        vec![7, 0x22, 4, 0x01, 0, 0],
+        body(&linked, &literals(&IDENTITY)),
+    ]
+    .concat();
+    let row = crate::test_support::surface_row(7, super::super::SurfaceKind::Plane, 4, 0);
+    assert_eq!(envelopes(&bytes, &row, true), (1, 0));
+    assert_eq!(envelopes(&bytes, &row, false), (0, 1));
+    let row_body = body(&linked, &literals(&IDENTITY));
+    let close = cadmpeg_core::decode::test_support::with_decode_context(
+        &row_body,
+        &cadmpeg_core::decode::DecodePolicy::service(),
+        |ctx| {
+            super::super::plane_envelope_compound_close(
+                ctx,
+                &row_body,
+                &scalar::ScalarCache::default(),
+                &mut Vec::new(),
+            )
+        },
+    )
+    .expect("bounded search");
+    assert_eq!(close, None);
 }

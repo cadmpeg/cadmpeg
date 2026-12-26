@@ -3044,6 +3044,25 @@ fn ordered_native_parameter_face_loops<'a>(
     }
 }
 
+/// Whether an edge of a cylinder intersection keeps the path selected before its
+/// polar projection. A projection that crosses the negative chart branch yields
+/// only to a stored chart path that was admitted.
+fn stored_path_replaces_polar(stored: Option<&str>, polar: Option<&PcurveGeometry>) -> bool {
+    let Some(polar) = polar else {
+        return true;
+    };
+    stored == Some("sampled_chart_pcurve")
+        && matches!(
+            polar,
+            PcurveGeometry::PolarNurbs { nurbs }
+                if nurbs.poles().into_iter().any(|pole| {
+                    let radial = pole.radial.get();
+                    let scale = radial.u.abs().max(radial.v.abs()).max(1.0);
+                    radial.v < -POLAR_NEGATIVE_RADIAL_LIMIT * scale
+                })
+        )
+}
+
 #[cfg(test)]
 mod tests;
 
@@ -5309,7 +5328,6 @@ pub(in super::super) fn transfer_native_brep(
                             ))
                         })()
                     };
-                    let mut chart_path_misses_corner = false;
                     let sampled_chart_pcurve = if native_authoritative || derived_pcurve.is_some() {
                         None
                     } else {
@@ -5346,7 +5364,6 @@ pub(in super::super) fn transfer_native_brep(
                             let missed =
                                 gap.filter(|gap| *gap > cadmpeg_ir::units::COINCIDENCE_TOLERANCE);
                             if let Some(gap) = missed {
-                                chart_path_misses_corner = true;
                                 refusal_cell.note(
                                     format_args!(
                                         "Stored path of curve {} on face {face_id}",
@@ -5357,7 +5374,7 @@ pub(in super::super) fn transfer_native_brep(
                                     ),
                                 );
                             }
-                            let built = if chart_path_misses_corner {
+                            let built = if missed.is_some() {
                                 None
                             } else {
                                 sampled_curve::chart_pcurve(ctx, record, index)?
@@ -5391,11 +5408,6 @@ pub(in super::super) fn transfer_native_brep(
                     });
                     let intersection_pcurve =
                         proved_cylinder_intersections.contains(&half_edge.curve_id);
-                    let sampled_chart_is_available = chart_path_misses_corner
-                        || matches!(
-                            pcurve_geometry.as_ref().map(|(_, _, _, tag)| *tag),
-                            Some("sampled_chart_pcurve")
-                        );
                     let pcurve_geometry = if let Some(geometry) =
                         sampled_pcurves.remove(&(half_edge.curve_id, *face_id))
                     {
@@ -5421,22 +5433,11 @@ pub(in super::super) fn transfer_native_brep(
                                 "paired_cylinder_intersection_pcurve",
                             ))
                         })();
-                        if polar.is_none()
-                            || (sampled_chart_is_available
-                                && polar.as_ref().is_some_and(|(geometry, _, _, _)| {
-                                    matches!(
-                                        geometry,
-                                        PcurveGeometry::PolarNurbs { nurbs }
-                                            if nurbs.poles().into_iter().any(|pole| {
-                                                let radial = pole.radial.get();
-                                                let scale =
-                                                    radial.u.abs().max(radial.v.abs()).max(1.0);
-                                                radial.v
-                                                    < -POLAR_NEGATIVE_RADIAL_LIMIT * scale
-                                            })
-                                    )
-                                }))
-                        {
+                        let stored = pcurve_geometry.as_ref().map(|(_, _, _, tag)| *tag);
+                        if stored_path_replaces_polar(
+                            stored,
+                            polar.as_ref().map(|(geometry, _, _, _)| geometry),
+                        ) {
                             pcurve_geometry
                         } else {
                             polar
