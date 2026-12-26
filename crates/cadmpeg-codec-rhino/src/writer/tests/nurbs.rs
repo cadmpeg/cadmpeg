@@ -207,35 +207,68 @@ fn assert_explicit_nurbs_pcurves_round_trip(ir: &CadIr) {
     }
 }
 
-/// The vertices of the explicit edge lie beside its ends, within the tolerance
-/// that they state.
+/// Two faces whose stated pcurves are those of their shared edge, or differ
+/// from them in the last digits.
+fn sheet_with_stated_pcurves(last_digits: f64) -> CadIr {
+    let mut ir = explicit_nurbs_pcurve_sheet(false);
+    let cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)) =
+        &mut ir.geometry.curves[1].geometry
+    else {
+        panic!("a NURBS edge curve");
+    };
+    curve
+        .try_map_control_points(|index, point| {
+            let mut point = point.get();
+            if index == 1 {
+                point.x += last_digits;
+            }
+            cadmpeg_ir::units::FinitePoint3::new(point).ok_or_else(|| {
+                cadmpeg_ir::geometry::nurbs::NurbsError::Structure("a finite pole".into())
+            })
+        })
+        .expect("the moved pole");
+    ir
+}
+
+fn invalid_records(ir: &CadIr) -> usize {
+    let (decoded, losses) = super::written(ir);
+    assert_eq!(decoded.geometry.faces.len(), 2, "{losses:?}");
+    losses
+        .iter()
+        .filter(|loss| loss.starts_with("export/record.invalid: pcurve"))
+        .count()
+}
+
 #[test]
 fn a_planar_pcurve_ends_within_the_tolerance_of_its_vertex() {
-    let mut ir = explicit_nurbs_pcurve_sheet(false);
-    let ends = ir.geometry.edges[1].ends.clone().expect("a bounded edge");
-    for vertex in &mut ir.geometry.vertices {
-        if vertex.id != ends.start && vertex.id != ends.end {
-            continue;
+    for last_digits in [0.0, 1.0e-12] {
+        for (tolerance, misses) in [(Some(0.01), 0), (None, 2)] {
+            let mut ir = sheet_with_stated_pcurves(last_digits);
+            let ends = ir.geometry.edges[1].ends.clone().expect("a bounded edge");
+            for vertex in &mut ir.geometry.vertices {
+                if vertex.id != ends.start && vertex.id != ends.end {
+                    continue;
+                }
+                vertex.tolerance = tolerance.and_then(cadmpeg_ir::scalar::PositiveLength::new);
+                let point = ir
+                    .geometry
+                    .points
+                    .iter_mut()
+                    .find(|point| point.id == vertex.point)
+                    .expect("the point of the vertex");
+                let at = point.position().get();
+                let beside = Point3::new(at.x + 0.005, at.y, at.z);
+                point.set_position(
+                    cadmpeg_ir::units::FinitePoint3::new(beside).expect("a finite point"),
+                );
+            }
+            assert_eq!(
+                invalid_records(&ir),
+                misses,
+                "last digits {last_digits}, vertex tolerance {tolerance:?}"
+            );
         }
-        vertex.tolerance = cadmpeg_ir::scalar::PositiveLength::new(0.01);
-        let point = ir
-            .geometry
-            .points
-            .iter_mut()
-            .find(|point| point.id == vertex.point)
-            .expect("the point of the vertex");
-        let at = point.position().get();
-        let beside = Point3::new(at.x + 0.005, at.y, at.z);
-        point.set_position(cadmpeg_ir::units::FinitePoint3::new(beside).expect("a finite point"));
     }
-    let (decoded, losses) = super::written(&ir);
-    assert_eq!(decoded.geometry.faces.len(), 2, "{losses:?}");
-    assert!(
-        !losses
-            .iter()
-            .any(|loss| loss.starts_with("export/record.invalid")),
-        "{losses:?}"
-    );
 }
 
 /// The second of two pcurves of one edge use leaves the edge by less than the

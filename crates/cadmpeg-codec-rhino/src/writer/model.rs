@@ -942,59 +942,48 @@ impl<'a> WritableModel<'a> {
                     }
                     TrimEdge::Edge(position) => position,
                 };
-                let projected = match surfaces[face.surface] {
-                    WritableFaceSurface::Plane {
-                        origin,
-                        normal,
-                        u_axis,
-                    } => Some(generated_projected_brep_c2_curve(
+                let (c2, domain) = if let Some(pcurve) = pcurve {
+                    let (from, to) = if reversed {
+                        (edges[edge].end, edges[edge].start)
+                    } else {
+                        (edges[edge].start, edges[edge].end)
+                    };
+                    let finding = trims.check(coedge, || {
+                        validate_trim(
+                            ctx,
+                            surfaces[face.surface],
+                            face_tolerance,
+                            &edges[edge],
+                            &edge_samples[edge],
+                            [from, to].map(|vertex| vertices[vertex].trim_end(face_tolerance)),
+                            &pcurve,
+                        )
+                    })?;
+                    if let Some(finding) = finding {
+                        trim_misses.extend(trims.miss(face.source, coedge, &finding));
+                        findings.push(record_invalid(EntityKind::Pcurve, finding));
+                    }
+                    (pcurve.payload, pcurve.domain)
+                } else if let WritableFaceSurface::Plane {
+                    origin,
+                    normal,
+                    u_axis,
+                } = surfaces[face.surface]
+                {
+                    let projected = generated_projected_brep_c2_curve(
                         &vertices,
                         &edges[edge],
                         reversed,
                         origin,
                         normal,
                         u_axis,
-                    )?),
-                    WritableFaceSurface::Nurbs { .. } => None,
-                };
-                let (c2, domain) = match (pcurve, projected) {
-                    (None, Some(projected)) => {
-                        (projected, FiniteReal::raw_array(edges[edge].domain))
-                    }
-                    (None, None) => {
-                        return Err(CodecError::NotImplemented(format!(
-                            "coedge {} has no explicit pcurve",
-                            coedge.id.as_str(),
-                        )))
-                    }
-                    (Some(pcurve), projected) => {
-                        let (from, to) = if reversed {
-                            (edges[edge].end, edges[edge].start)
-                        } else {
-                            (edges[edge].start, edges[edge].end)
-                        };
-                        let finding = if projected.as_ref() == Some(&pcurve.payload) {
-                            None
-                        } else {
-                            trims.check(coedge, || {
-                                validate_trim(
-                                    ctx,
-                                    surfaces[face.surface],
-                                    face_tolerance,
-                                    &edges[edge],
-                                    &edge_samples[edge],
-                                    [from, to]
-                                        .map(|vertex| vertices[vertex].trim_end(face_tolerance)),
-                                    &pcurve,
-                                )
-                            })?
-                        };
-                        if let Some(finding) = finding {
-                            trim_misses.extend(trims.miss(face.source, coedge, &finding));
-                            findings.push(record_invalid(EntityKind::Pcurve, finding));
-                        }
-                        (pcurve.payload, pcurve.domain)
-                    }
+                    )?;
+                    (projected, FiniteReal::raw_array(edges[edge].domain))
+                } else {
+                    return Err(CodecError::NotImplemented(format!(
+                        "coedge {} has no explicit pcurve",
+                        coedge.id.as_str(),
+                    )));
                 };
                 Ok(WritableCoedge {
                     source: coedge,
