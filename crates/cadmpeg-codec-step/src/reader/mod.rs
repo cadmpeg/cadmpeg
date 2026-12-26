@@ -61,30 +61,37 @@ mod user_attributes;
 mod validation;
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) enum Packaging {
+pub(crate) enum Packaging<'a> {
     /// A bare ISO 10303-21 exchange.
     Bare,
-    Zip,
+    /// A GZIP stream of an exchange.
+    Gzip,
+    /// The member `root` of a ZIP archive.
+    Zip { root: &'a str },
 }
 
 #[derive(Clone, Copy)]
-enum DecodeMode {
-    Decode(Packaging),
+enum DecodeMode<'a> {
+    Decode(Packaging<'a>),
     Inspect,
 }
 
-impl Packaging {
+impl Packaging<'_> {
     fn add_source_attributes(self, attributes: &mut BTreeMap<NonBlankString, String>) {
-        let Self::Zip = self else {
-            return;
+        let kind = match self {
+            Self::Bare => return,
+            Self::Gzip => cadmpeg_ir::ContainerKind::Iso10303Gzip,
+            Self::Zip { root } => {
+                attributes.insert(
+                    cadmpeg_core::nonblank_literal!("archive_root"),
+                    root.to_owned(),
+                );
+                cadmpeg_ir::ContainerKind::Iso10303Zip
+            }
         };
         attributes.insert(
             cadmpeg_core::nonblank_literal!("container_kind"),
-            "iso-10303-21-zip".into(),
-        );
-        attributes.insert(
-            cadmpeg_core::nonblank_literal!("archive_root"),
-            crate::archive::ROOT_NAME.into(),
+            kind.as_str().to_owned(),
         );
     }
 }
@@ -125,7 +132,7 @@ impl<'ctx, 'arena> StepDecodeSession<'ctx, 'arena> {
         exchange: &Exchange,
         diagnostics: &[ParseDiagnostic],
         ctx: &'ctx DecodeContext<'arena>,
-        mode: DecodeMode,
+        mode: DecodeMode<'_>,
     ) -> StepDecodeSession<'ctx, 'arena> {
         let mut attributes = BTreeMap::new();
         attributes.insert(
@@ -283,32 +290,13 @@ struct OpaqueSourceRecord {
     links: BTreeSet<u64>,
 }
 
-pub(crate) fn decode(
-    input: &[u8],
-    ctx: &DecodeContext<'_>,
-    token: NativeToken,
-    packaging: Packaging,
-) -> Result<Decoded, CodecError> {
-    let (exchange, diagnostics) = parse::parse(input, ctx)?;
-    let decode_digest = Sha256Digest::digest(input);
-    decode_exchange(
-        input,
-        exchange,
-        &diagnostics,
-        ctx,
-        token,
-        packaging,
-        decode_digest,
-    )
-}
-
 pub(crate) fn decode_exchange(
     input: &[u8],
     mut exchange: Exchange,
     diagnostics: &[ParseDiagnostic],
     ctx: &DecodeContext<'_>,
     token: NativeToken,
-    packaging: Packaging,
+    packaging: Packaging<'_>,
     decode_digest: Sha256Digest,
 ) -> Result<Decoded, CodecError> {
     decode_exchange_mode(
@@ -346,7 +334,7 @@ fn decode_exchange_mode(
     input: &[u8],
     exchange: &mut Exchange,
     diagnostics: &[ParseDiagnostic],
-    mode: DecodeMode,
+    mode: DecodeMode<'_>,
     ctx: &DecodeContext<'_>,
     token: NativeToken,
     decode_digest: Sha256Digest,
