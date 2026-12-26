@@ -1696,3 +1696,123 @@ refusal = "no-framing-grammar"
 reason = """
 `rvt:unknown` means no Autodesk Revit compound file identity matched. Detection
 returns Confidence::No and the forced codec path returns WrongFormat"""
+
+# --------------------------------------------------------------------------
+# jt
+# --------------------------------------------------------------------------
+
+[format.jt]
+level = 1
+scored = ["jt:v9"]
+
+[[support]]
+dialect = "jt:v8"
+read = "detected"
+write = "none"
+reason = """
+detects, inspects, and decodes JT 8 file headers, TOC segments, ZLIB LSG
+payloads, scene-graph structure, external partition references, transforms, and
+materials; JT 8 tri-strip shape LODs remain undecoded with explicit losses"""
+
+[[support]]
+dialect = "jt:v9"
+read = "detected"
+write = "none"
+reason = """
+detects, inspects, and decodes JT 9 file headers, TOC segments, ZLIB LSG
+payloads, scene-graph structure, external partition references, Range-LOD
+selection, transforms, materials, and topologically compressed Int32CDP2
+tri-strip meshes through the shared cadmpeg-jt crate. Code-built synthetic
+goldens cover inspect and decode without committed binary fixtures"""
+
+[[support]]
+dialect = "jt:v10"
+read = "detected"
+write = "none"
+reason = """
+detects, inspects, and frames JT 10 64-bit headers, 32-byte TOC entries, and
+ZLIB/LZMA compressed segments; JT 10 compressed mesh headers remain undecoded
+with explicit losses"""
+
+[[support]]
+dialect = "jt:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`jt:unknown` means a JT file header declares a major version outside {8, 9, 10};
+decode returns UnsupportedDialect"""
+
+# --------------------------------------------------------------------------
+# dwg
+# --------------------------------------------------------------------------
+
+[format.dwg]
+level = 0
+scored = [
+  "dwg:ac1012",
+  "dwg:ac1014",
+  "dwg:ac1015",
+  "dwg:ac1018",
+  "dwg:ac1021",
+  "dwg:ac1024",
+  "dwg:ac1027",
+  "dwg:ac1032",
+]
+
+[[support]]
+dialect = "dwg:ac1012"
+read = "detected"
+write = "none"
+reason = "Content detection, R13 flat section-locator header parsing, CRC-16 validation, AcDb:Preview inventory, and explicit pending object-database losses. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "dwg:ac1014"
+read = "detected"
+write = "none"
+reason = "Content detection, R14 flat section-locator header parsing, CRC-16 validation, AcDb:Preview inventory, and explicit pending object-database losses. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "dwg:ac1015"
+read = "detected"
+write = "none"
+reason = "Content detection, R2000 flat section-locator header parsing, CRC-16 validation, AcDb:Preview inventory, and explicit pending object-database losses. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "dwg:ac1018"
+read = "detected"
+write = "none"
+reason = "Content detection, AcFssFcAJMB masked header decryption and CRC-32 validation, R2004 LZ77 system page-map and section-map decoding, masked data page reading, AcDb:Preview, AcDb:SummaryInfo, and AcDb:AppInfo extraction, and explicit pending losses. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "dwg:ac1021"
+read = "detected"
+write = "none"
+reason = "Content detection, Reed-Solomon(255,239) deinterleaving and R2007 LZ77 decompression of the file header, page map, and UTF-16LE section map, AcDb:Preview, AcDb:SummaryInfo, and AcDb:AppInfo extraction, and explicit pending losses. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "dwg:ac1024"
+read = "detected"
+write = "none"
+reason = "Content detection, AcFssFcAJMB masked header decryption and CRC-32 validation, R2004 LZ77 system page-map and section-map decoding, masked data page reading, UTF-16LE AcDb:SummaryInfo and AcDb:AppInfo extraction, AcDb:Preview inventory, and explicit pending losses. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "dwg:ac1027"
+read = "detected"
+write = "none"
+reason = "Content detection, AcFssFcAJMB masked header decryption and CRC-32 validation, R2004 LZ77 system page-map and section-map decoding, AcDb:AcDsPrototype_1b inventory, UTF-16LE metadata and preview extraction, and explicit pending losses. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "dwg:ac1032"
+read = "detected"
+write = "none"
+reason = "Content detection, AcFssFcAJMB masked header decryption and CRC-32 validation, R2004 LZ77 system page-map and section-map decoding, AcDb:AcDsPrototype_1b inventory, UTF-16LE metadata and preview extraction, and explicit pending losses. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "dwg:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`dwg:unknown` means no AutoCAD R13-R2018+ DWG header identity matched.
+Detection returns Confidence::No and the forced codec path returns WrongFormat"""

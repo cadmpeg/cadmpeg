@@ -39,6 +39,7 @@ mod sketched_bend;
 pub(crate) mod split_line;
 pub(crate) mod surface_extension;
 mod sweep_options;
+pub(crate) mod table_pattern;
 mod thread;
 
 /// Version preference for the named-object header (DR-1245).
@@ -3606,7 +3607,7 @@ fn selector_after_zeros(r: &mut Reader<'_>) -> Res<()> {
 /// and a little-endian u16 count.
 const SCOPE_BODIES_LEAD: usize = 14;
 
-const BODY_SELECTOR_IDS: u32 = 4096;
+pub(super) const BODY_SELECTOR_IDS: u32 = 4096;
 
 const THREAD_EDGE_REACH: usize = 200;
 
