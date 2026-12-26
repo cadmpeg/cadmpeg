@@ -129,8 +129,8 @@ fn is_named(payload: &[u8], at: usize) -> bool {
 }
 
 /// The entries of `root`, no more than it states. They end before the units of
-/// the root, so that a later named object is not taken for one. The scan goes on behind each
-/// entry that it has read.
+/// the root, so that a later named object is not taken for one. The scan goes
+/// on behind each entry that it has read.
 pub(super) fn entries(
     ctx: &DecodeContext<'_>,
     payload: &[u8],

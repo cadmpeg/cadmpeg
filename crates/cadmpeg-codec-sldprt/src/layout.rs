@@ -6341,14 +6341,14 @@ pub(crate) mod listed_root_tail_short {
 
 /// Byte offsets for the `listed_entry_name_tail` record.
 ///
-/// Spec §11.9. Record length 37 B.
+/// Spec §11.9. Record length 41 B.
 ///
 /// ```text
 /// Offsets are from the end of the name.
 /// ```
 pub(crate) mod listed_entry_name_tail {
     /// Record length in bytes. Spec §11.9.
-    pub(crate) const LEN: usize = 37;
+    pub(crate) const LEN: usize = 41;
     /// Offset of `zeros` (`bytes[3]`). Spec §11.9.
     pub(crate) const ZEROS: usize = 4;
     /// Stated value of `zeros` (`bytes[3]`). Spec §11.9.
@@ -6358,19 +6358,19 @@ pub(crate) mod listed_entry_name_tail {
     /// Offset of `source_id` (`u32`, little-endian). Spec §11.9.
     pub(crate) const SOURCE_ID: usize = 8;
     /// Offset of `message` (`u8`). Spec §11.9.
-    pub(crate) const MESSAGE: usize = 36;
+    pub(crate) const MESSAGE: usize = 40;
 }
 
 /// Byte offsets for the `listed_entry_name_tail_short` record.
 ///
-/// Spec §11.9. Record length 33 B.
+/// Spec §11.9. Record length 37 B.
 ///
 /// ```text
 /// Offsets are from the end of the name.
 /// ```
 pub(crate) mod listed_entry_name_tail_short {
     /// Record length in bytes. Spec §11.9.
-    pub(crate) const LEN: usize = 33;
+    pub(crate) const LEN: usize = 37;
     /// Offset of `zeros` (`bytes[3]`). Spec §11.9.
     pub(crate) const ZEROS: usize = 4;
     /// Offset of `form` (`u8`). Spec §11.9.
@@ -6378,7 +6378,7 @@ pub(crate) mod listed_entry_name_tail_short {
     /// Offset of `source_id` (`u32`, little-endian). Spec §11.9.
     pub(crate) const SOURCE_ID: usize = 8;
     /// Offset of `message` (`u8`). Spec §11.9.
-    pub(crate) const MESSAGE: usize = 32;
+    pub(crate) const MESSAGE: usize = 36;
 }
 
 /// Byte offsets for the `listed_entry_message_tail` record.

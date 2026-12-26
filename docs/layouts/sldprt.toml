@@ -22936,6 +22936,55 @@ parsed_by = "crates/cadmpeg-codec-sldprt/src/assembly/listed/components.rs"
 kind = "byte"
 section = "11.9"
 anchor = "The name tail"
+size = 41
+endianness = "little"
+note = "Offsets are from the end of the name."
+
+[[record.gap]]
+offset = 0
+size = 4
+note = "The spec gives no field here."
+
+[[record.field]]
+name = "zeros"
+offset = 4
+type = "bytes[3]"
+source = "spec"
+anchor = "three zero bytes"
+value = [0, 0, 0]
+
+[[record.field]]
+name = "form"
+offset = 7
+type = "u8"
+source = "spec"
+anchor = "the form byte `40` or `c0`"
+
+[[record.field]]
+name = "source_id"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "the u32 identifier"
+
+[[record.gap]]
+offset = 12
+size = 28
+note = "The spec gives no field here."
+
+[[record.field]]
+name = "message"
+offset = 40
+type = "u8"
+source = "spec"
+anchor = "the message flag"
+
+[[record]]
+name = "listed_entry_name_tail_short"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/assembly/listed/components.rs"
+kind = "byte"
+section = "11.9"
+anchor = "The name tail"
 size = 37
 endianness = "little"
 note = "Offsets are from the end of the name."
@@ -22975,55 +23024,6 @@ note = "The spec gives no field here."
 [[record.field]]
 name = "message"
 offset = 36
-type = "u8"
-source = "spec"
-anchor = "the message flag"
-
-[[record]]
-name = "listed_entry_name_tail_short"
-parsed_by = "crates/cadmpeg-codec-sldprt/src/assembly/listed/components.rs"
-kind = "byte"
-section = "11.9"
-anchor = "The name tail"
-size = 33
-endianness = "little"
-note = "Offsets are from the end of the name."
-
-[[record.gap]]
-offset = 0
-size = 4
-note = "The spec gives no field here."
-
-[[record.field]]
-name = "zeros"
-offset = 4
-type = "bytes[3]"
-source = "spec"
-anchor = "three zero bytes"
-value = [0, 0, 0]
-
-[[record.field]]
-name = "form"
-offset = 7
-type = "u8"
-source = "spec"
-anchor = "the form byte `40` or `c0`"
-
-[[record.field]]
-name = "source_id"
-offset = 8
-type = "u32"
-source = "spec"
-anchor = "the u32 identifier"
-
-[[record.gap]]
-offset = 12
-size = 20
-note = "The spec gives no field here."
-
-[[record.field]]
-name = "message"
-offset = 32
 type = "u8"
 source = "spec"
 anchor = "the message flag"

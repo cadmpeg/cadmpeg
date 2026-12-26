@@ -224,6 +224,7 @@ impl Assembly {
         put_words(out, &[u32::from(instance.message.is_some()) * 4]);
         put_words(out, &[0x4000_0000, id]);
         out.extend(vec![0; if self.wide() { 24 } else { 20 }]);
+        put_words(out, &[0x65]);
         out.push(u8::from(instance.message.is_some()));
         if let Some(message) = instance.message {
             put_cstring(out, message);
@@ -1013,6 +1014,7 @@ fn strings_that_do_not_decode_are_charged_until_the_session_refuses() {
         put_cstring(&mut entries[1].1, "Pin-2");
         put_words(&mut entries[1].1, &[4, 0x4000_0000, 30]);
         entries[1].1.extend([0; 24]);
+        put_words(&mut entries[1].1, &[0x65]);
         entries[1].1.push(1);
         entries[1].1.extend(undecodable());
     }

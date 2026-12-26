@@ -7057,6 +7057,27 @@ Unstated regions:
 
 ## `listed_entry_name_tail`
 
+Spec §11.9 · layout: byte offsets · size: 41 B
+
+Offsets are from the end of the name.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/assembly/listed/components.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 4 | 3 | `zeros` | `bytes[3]` | little | spec | three zero bytes · value `[0, 0, 0]` |
+| 7 | 1 | `form` | `u8` | little | spec | the form byte `40` or `c0` |
+| 8 | 4 | `source_id` | `u32` | little | spec | the u32 identifier |
+| 40 | 1 | `message` | `u8` | little | spec | the message flag |
+
+Unstated regions:
+
+- `0..4` (4 B): The spec gives no field here.
+- `12..40` (28 B): The spec gives no field here.
+
+## `listed_entry_name_tail_short`
+
 Spec §11.9 · layout: byte offsets · size: 37 B
 
 Offsets are from the end of the name.
@@ -7075,27 +7096,6 @@ Unstated regions:
 
 - `0..4` (4 B): The spec gives no field here.
 - `12..36` (24 B): The spec gives no field here.
-
-## `listed_entry_name_tail_short`
-
-Spec §11.9 · layout: byte offsets · size: 33 B
-
-Offsets are from the end of the name.
-
-Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/assembly/listed/components.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 4 | 3 | `zeros` | `bytes[3]` | little | spec | three zero bytes · value `[0, 0, 0]` |
-| 7 | 1 | `form` | `u8` | little | spec | the form byte `40` or `c0` |
-| 8 | 4 | `source_id` | `u32` | little | spec | the u32 identifier |
-| 32 | 1 | `message` | `u8` | little | spec | the message flag |
-
-Unstated regions:
-
-- `0..4` (4 B): The spec gives no field here.
-- `12..32` (20 B): The spec gives no field here.
 
 ## `listed_entry_message_tail`
 
