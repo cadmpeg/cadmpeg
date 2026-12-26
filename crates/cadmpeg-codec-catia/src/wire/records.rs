@@ -745,7 +745,6 @@ impl ConsolidatedRecord {
                     extents.iter().map(SourceExtent::range),
                     payload_start..payload_end,
                 )
-                .map(std::borrow::Cow::Owned)
             }
         }
     }
@@ -837,6 +836,11 @@ pub(crate) struct LogicalExtents {
 }
 
 impl LogicalExtents {
+    pub(crate) fn of_source(source: &[SourceExtent]) -> Result<Self, CodecError> {
+        Self::from_ranges(source.iter().map(SourceExtent::range).collect())
+            .ok_or_else(|| CodecError::malformed("CATIA logical source length overflow"))
+    }
+
     pub(crate) fn from_ranges(ranges: Vec<Range<usize>>) -> Option<Self> {
         let mut starts = Vec::with_capacity(ranges.len());
         let mut length = 0usize;
@@ -894,10 +898,12 @@ impl LogicalExtents {
             return Some(Cow::Borrowed(slice));
         }
         let mut bytes = Vec::new();
-        for range in &self.ranges {
-            bytes.extend_from_slice(data.get(range.clone())?);
-        }
+        self.append_to(&mut bytes, data)?;
         Some(Cow::Owned(bytes))
+    }
+
+    pub(crate) fn append_to(&self, bytes: &mut Vec<u8>, data: &[u8]) -> Option<()> {
+        append_ranges(bytes, data, self.ranges.iter().cloned())
     }
 
     /// The bytes of the stream, borrowed where they are one range of `data`.
@@ -911,9 +917,9 @@ impl LogicalExtents {
             return Ok(Cow::Borrowed(slice));
         }
         let mut bytes = ctx.alloc_filled(self.length, 0, operation)?;
-        for (at, range) in self.starts.iter().zip(&self.ranges) {
-            bytes[*at..at + range.len()].copy_from_slice(&data[range.clone()]);
-        }
+        bytes.clear();
+        self.append_to(&mut bytes, data)
+            .ok_or_else(|| CodecError::malformed("CATIA stream extent is outside the image"))?;
         Ok(Cow::Owned(bytes))
     }
 
@@ -941,13 +947,6 @@ impl LogicalExtents {
     }
 }
 
-pub(crate) fn physical_offset(source: &[SourceExtent], logical: usize) -> Option<usize> {
-    let extents = source.iter().map(SourceExtent::range);
-    image_ranges(extents, logical..logical.checked_add(1)?)
-        .next()
-        .map(|range| range.start)
-}
-
 pub(crate) fn image_ranges(
     extents: impl IntoIterator<Item = Range<usize>>,
     range: Range<usize>,
@@ -970,20 +969,37 @@ pub(crate) fn image_ranges(
         .filter(|piece| !piece.is_empty())
 }
 
+fn append_ranges(
+    bytes: &mut Vec<u8>,
+    data: &[u8],
+    ranges: impl IntoIterator<Item = Range<usize>>,
+) -> Option<()> {
+    for range in ranges {
+        bytes.extend_from_slice(data.get(range)?);
+    }
+    Some(())
+}
+
+/// The bytes of `range` of the stream that `extents` hold, borrowed where one
+/// extent holds them.
 pub(crate) fn stream_bytes(
     data: &[u8],
     extents: impl IntoIterator<Item = Range<usize>>,
     range: Range<usize>,
-) -> Option<Vec<u8>> {
+) -> Option<Cow<'_, [u8]>> {
     let length = range.end.checked_sub(range.start)?;
+    let mut pieces = image_ranges(extents, range);
+    let first = data.get(pieces.next().unwrap_or_default())?;
+    if first.len() == length {
+        return Some(Cow::Borrowed(first));
+    }
     if length > data.len() {
         return None;
     }
     let mut bytes = Vec::with_capacity(length);
-    for piece in image_ranges(extents, range) {
-        bytes.extend_from_slice(data.get(piece)?);
-    }
-    (bytes.len() == length).then_some(bytes)
+    bytes.extend_from_slice(first);
+    append_ranges(&mut bytes, data, pieces)?;
+    (bytes.len() == length).then_some(Cow::Owned(bytes))
 }
 
 #[must_use]
@@ -1169,28 +1185,13 @@ impl<'a> LogicalSource<'a> {
     }
 
     fn window(&self, position: usize, extent: usize, length: usize) -> Option<Cow<'a, [u8]>> {
-        let range = self.extents.ranges.get(extent)?;
-        let physical = range
-            .start
-            .checked_add(position.checked_sub(self.extents.starts[extent])?)?;
-        let first = self
-            .data
-            .get(physical..physical.checked_add(length)?.min(range.end))?;
-        if first.len() == length || extent + 1 == self.extents.ranges.len() {
-            return Some(Cow::Borrowed(first));
-        }
-        let mut bytes = first.to_vec();
-        for range in &self.extents.ranges[extent + 1..] {
-            let missing = length - bytes.len();
-            if missing == 0 {
-                break;
-            }
-            bytes.extend_from_slice(
-                self.data
-                    .get(range.start..range.end.min(range.start + missing))?,
-            );
-        }
-        Some(Cow::Owned(bytes))
+        let extent_start = *self.extents.starts.get(extent)?;
+        let start = position.checked_sub(extent_start)?;
+        let end = start
+            .checked_add(length)?
+            .min(self.extents.len() - extent_start);
+        let extents = self.extents.ranges.get(extent..)?.iter().cloned();
+        stream_bytes(self.data, extents, start..end)
     }
 
     fn frame(

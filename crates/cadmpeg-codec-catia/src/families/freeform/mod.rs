@@ -1850,6 +1850,10 @@ fn freeform_surface_carriers_scoped(
     let resolved =
         crate::families::a5a8::records::a8_surfaces_in_sources(data, sources, &mut a8_refusal)?;
     scoped.unscoped.extend(a8_refusal.take_notes());
+    let extents = sources
+        .iter()
+        .map(|source| crate::wire::records::LogicalExtents::of_source(source))
+        .collect::<Result<Vec<_>, _>>()?;
     let mut a5 = Vec::new();
     for record in records.iter().filter(|record| {
         record.family() == crate::wire::records::ConsolidatedFamily::A && record.class() == 0x34
@@ -1862,11 +1866,9 @@ fn freeform_surface_carriers_scoped(
         )?;
         let notes = local.take_notes();
         if !notes.is_empty() {
-            let pos = sources
+            let pos = extents
                 .get(record.source_index())
-                .and_then(|extents| {
-                    crate::wire::records::physical_offset(extents, record.source_range().start)
-                })
+                .and_then(|extents| extents.physical(record.source_range().start))
                 .unwrap_or_else(|| record.byte_offset());
             scoped.by_a5_offset.entry(pos).or_default().extend(notes);
         }

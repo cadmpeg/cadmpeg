@@ -92,14 +92,10 @@ pub(crate) fn bind(
     };
     let mut extents = Vec::new();
     for extent in &geometry.extents {
-        let start = usize::try_from(extent.phys_off)
-            .map_err(|_| CodecError::malformed("CATIA geometry extent exceeds usize"))?;
-        let length = usize::try_from(extent.phys_len)
-            .map_err(|_| CodecError::malformed("CATIA geometry length exceeds usize"))?;
-        let Some(end) = start.checked_add(length) else {
-            return Ok(None);
-        };
-        let Some(extent) = SourceExtent::within(&scan.data, start, end) else {
+        let held = extent
+            .range(0)
+            .and_then(|range| SourceExtent::within(&scan.data, range.start, range.end));
+        let Some(extent) = held else {
             return Ok(None);
         };
         extents.push(extent);

@@ -6,8 +6,7 @@ use std::collections::BTreeSet;
 use crate::families::b5::graph::{one_face_on_each_plane, AXIS_SYSTEM_CARRIERS};
 use crate::wire::bytes::allocation_reference;
 use crate::wire::records::{
-    physical_offset as file_offset, ConsolidatedFamily as Family, ConsolidatedFrameFlag as Flag,
-    ConsolidatedRecord, SourceExtent,
+    ConsolidatedFamily as Family, ConsolidatedFrameFlag as Flag, ConsolidatedRecord, LogicalExtents,
 };
 
 use super::{payload, Allocations, SelectedGroups};
@@ -19,13 +18,13 @@ pub(in crate::families::freeform) struct ShownWires {
 }
 
 impl ShownWires {
-    pub(super) fn read(selected: &SelectedGroups, bytes: &[u8], extents: &[SourceExtent]) -> Self {
+    pub(super) fn read(selected: &SelectedGroups, bytes: &[u8], extents: &LogicalExtents) -> Self {
         let mut shown = Self::default();
         for &start in &selected.groups {
             let curves = group_curves(&selected.allocation, bytes, start).and_then(|curves| {
                 curves
                     .into_iter()
-                    .map(|start| file_offset(extents, start))
+                    .map(|start| extents.physical(start))
                     .collect::<Option<Vec<_>>>()
             });
             match curves {

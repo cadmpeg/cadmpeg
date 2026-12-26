@@ -37,8 +37,7 @@ use crate::layout::fbb_face_row as fbb_row;
 use crate::layout::outer_header as outer_hdr;
 use crate::layout::stream_descriptor_header as stream_desc;
 use crate::variant::Variant;
-use crate::wire::records::LogicalExtents;
-use crate::wire::records::SourceExtent;
+use crate::wire::records::{stream_bytes, LogicalExtents, SourceExtent};
 
 mod declared_contents;
 pub(crate) mod nested_store;
@@ -944,18 +943,10 @@ fn early_geometry_streams<'a>(
                 .filter_map(|descriptor| descriptor.logical_extents(outer.inner, data.len()))
         })
         .filter(move |extents| {
-            let mut head = Vec::with_capacity(early_form::HEAD);
-            for extent in &extents.ranges {
-                let Some(bytes) = data.get(extent.clone()) else {
-                    return false;
-                };
-                let missing = early_form::HEAD - head.len();
-                head.extend_from_slice(bytes.get(..missing).unwrap_or(bytes));
-                if head.len() == early_form::HEAD {
-                    break;
-                }
-            }
-            early_form::has_header(&head, extents.len()) && seen.insert(extents.clone())
+            let head = 0..early_form::HEAD.min(extents.len());
+            stream_bytes(data, extents.ranges.iter().cloned(), head)
+                .is_some_and(|head| early_form::has_header(&head, extents.len()))
+                && seen.insert(extents.clone())
         })
 }
 
@@ -1767,13 +1758,12 @@ fn tile_extents(
     for (extent, log_len, log_off) in extents {
         let phys_len = index_from_u32(extent.phys_len);
         let log_off = index_from_u32(log_off);
-        let phys_end = physical_base
-            .checked_add(index_from_u32(extent.phys_off))
-            .and_then(|start| start.checked_add(phys_len));
         length = length.checked_add(phys_len)?;
         if phys_len == 0
             || log_len != extent.phys_len
-            || phys_end.is_none_or(|end| end > file_len)
+            || extent
+                .range(physical_base)
+                .is_none_or(|held| held.end > file_len)
             || length > logical_length
             || log_off.checked_add(phys_len)? > logical_length
         {
@@ -1919,7 +1909,6 @@ pub(crate) fn outer_container_for_extent<'a>(
     byte_len: u64,
 ) -> Option<&'a OuterContainerDeclaration> {
     let byte_end = byte_offset.checked_add(byte_len)?;
-    let physical_base = u64_from_index(outer.inner);
     let mut containing = declarations.iter().filter(|declaration| {
         outer
             .descriptors
@@ -1927,12 +1916,9 @@ pub(crate) fn outer_container_for_extent<'a>(
             .filter(|descriptor| descriptor.name == declaration.stream_name)
             .flat_map(|descriptor| &descriptor.extents)
             .any(|extent| {
-                let extent_start = u64::from(extent.phys_off).checked_add(physical_base);
-                extent_start.is_some_and(|extent_start| {
-                    extent_start <= byte_offset
-                        && extent_start
-                            .checked_add(u64::from(extent.phys_len))
-                            .is_some_and(|extent_end| byte_end <= extent_end)
+                extent.range(outer.inner).is_some_and(|held| {
+                    u64_from_index(held.start) <= byte_offset
+                        && byte_end <= u64_from_index(held.end)
                 })
             })
     });
@@ -2127,9 +2113,9 @@ fn brep_stream(
     };
     if let Some(extents) = surf.logical_extents(dir.inner, data.len()) {
         ctx.retain_bytes(u64_from_index(extents.len()), "catia_brep_surface_bytes")?;
-        for range in extents.ranges {
-            out.extend_from_slice(&data[range]);
-        }
+        extents
+            .append_to(&mut out, data)
+            .ok_or_else(|| CodecError::malformed("CATIA stream extent is outside the image"))?;
     }
     Ok((Some(out), Some(MainDataStream::BrepPrefix(main_length))))
 }

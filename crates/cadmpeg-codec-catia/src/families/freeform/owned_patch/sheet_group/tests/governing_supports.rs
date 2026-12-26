@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::super::*;
 use crate::test_support::test_b2::append_b2_frame;
-use crate::wire::records::consolidated_records_in_sources;
+use crate::wire::records::{consolidated_records_in_sources, SourceExtent};
 
 fn backward(distance: usize) -> u8 {
     u8::try_from(4 * distance + 1).expect("compact distance")

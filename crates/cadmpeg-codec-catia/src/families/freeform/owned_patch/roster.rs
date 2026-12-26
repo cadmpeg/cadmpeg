@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Source-local membership of a wide packed face roster.
 
-use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -13,6 +12,8 @@ use crate::wire::records::{
     parse_consolidated_record, records_are_contiguous, ConsolidatedFamily as Family,
     ConsolidatedFrameFlag as Flag, ConsolidatedRecord, LogicalExtents, SourceExtent,
 };
+
+pub(super) const ROSTER_SOURCE: &str = "CATIA face roster source";
 
 pub(super) type RecordKey = (usize, usize);
 
@@ -176,16 +177,6 @@ fn walk(
     Some(faces)
 }
 
-pub(super) fn logical_bytes<'a>(
-    ctx: &DecodeContext<'_>,
-    data: &'a [u8],
-    extents: &[SourceExtent],
-) -> Result<Cow<'a, [u8]>, CodecError> {
-    let logical = LogicalExtents::from_ranges(extents.iter().map(SourceExtent::range).collect())
-        .ok_or_else(|| CodecError::malformed("CATIA roster source length overflow"))?;
-    logical.read(ctx, data, "CATIA face roster source")
-}
-
 pub(super) fn legacy_body(group: &[ConsolidatedRecord], data: &[u8]) -> bool {
     let [body, shell, roster] = group else {
         return false;
@@ -221,7 +212,7 @@ pub(super) fn members(
     }
     let mut result = BTreeMap::new();
     for (source, roots) in roots {
-        let bytes = logical_bytes(ctx, data, &sources[source])?;
+        let bytes = LogicalExtents::of_source(&sources[source])?.read(ctx, data, ROSTER_SOURCE)?;
         for (index, &(body, roster)) in roots.iter().enumerate() {
             let Some((refs, bits)) = payload(data, roster).and_then(|bytes| wide_roster(bytes, 1))
             else {
@@ -291,9 +282,10 @@ mod tests {
             SourceExtent::within(data, 1, 4).expect("first"),
             SourceExtent::within(data, 4, 7).expect("second"),
         ];
-        let borrowed =
-            crate::test_support::with_service_context(|ctx| logical_bytes(ctx, data, &extents))
-                .expect("adjacent extents borrow");
-        assert!(matches!(borrowed, Cow::Borrowed(b"123456")));
+        let borrowed = crate::test_support::with_service_context(|ctx| {
+            LogicalExtents::of_source(&extents)?.read(ctx, data, ROSTER_SOURCE)
+        })
+        .expect("adjacent extents borrow");
+        assert!(matches!(borrowed, std::borrow::Cow::Borrowed(b"123456")));
     }
 }

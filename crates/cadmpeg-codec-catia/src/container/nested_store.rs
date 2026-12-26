@@ -84,9 +84,7 @@ fn store_in_stream(data: &[u8], extents: &LogicalExtents, budget: &WorkBudget) -
     for stream in &mut store.descriptors {
         let mut placed = Vec::new();
         for extent in &stream.extents {
-            let start = index_from_u32(extent.phys_off);
-            let end = start.checked_add(index_from_u32(extent.phys_len))?;
-            for piece in image_ranges(ranges(), start..end) {
+            for piece in image_ranges(ranges(), extent.range(0)?) {
                 placed.push(Extent {
                     phys_off: u32::try_from(piece.start).ok()?,
                     phys_len: u32::try_from(piece.len()).ok()?,

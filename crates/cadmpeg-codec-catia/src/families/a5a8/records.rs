@@ -1836,8 +1836,7 @@ pub(in crate::families) fn a8_surfaces_in_sources(
 ) -> Result<Vec<FreeformSurface>, CodecError> {
     let mut surfaces = Vec::new();
     for source in sources {
-        let extents = LogicalExtents::from_ranges(source.iter().map(SourceExtent::range).collect())
-            .ok_or_else(|| CodecError::malformed("A8 logical source length overflow"))?;
+        let extents = LogicalExtents::of_source(source)?;
         let bytes = extents
             .read_all(data)
             .ok_or_else(|| CodecError::malformed("A8 source extent is outside the image"))?;
