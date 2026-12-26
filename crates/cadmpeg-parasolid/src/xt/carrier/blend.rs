@@ -3357,30 +3357,33 @@ fn bernstein_product(first: &[f64], second: &[f64]) -> Option<Vec<f64>> {
     let first_degree = first.len().checked_sub(1)?;
     let second_degree = second.len().checked_sub(1)?;
     let degree = first_degree.checked_add(second_degree)?;
-    let mut product = Vec::new();
-    product.try_reserve_exact(degree + 1).ok()?;
-    for index in 0..=degree {
-        let value = (|| {
-            let denominator = binomial_coefficient(degree, index)?;
+    let first_row = binomial_row(first_degree)?;
+    let second_row = binomial_row(second_degree)?;
+    let row = binomial_row(degree)?;
+    row.iter()
+        .enumerate()
+        .map(|(index, denominator)| {
             let lower = index - index.min(second_degree);
             let upper = index.min(first_degree);
-            (lower..=upper)
+            let value = (lower..=upper)
                 .map(|first_index| {
                     let second_index = index - first_index;
-                    Some(
-                        first[first_index]
-                            * second[second_index]
-                            * binomial_coefficient(first_degree, first_index)?
-                            * binomial_coefficient(second_degree, second_index)?
-                            / denominator,
-                    )
+                    first[first_index]
+                        * second[second_index]
+                        * first_row[first_index]
+                        * second_row[second_index]
+                        / denominator
                 })
-                .sum::<Option<f64>>()
-                .filter(|value| value.is_finite())
-        })();
-        product.push(value?);
-    }
-    Some(product)
+                .sum::<f64>();
+            value.is_finite().then_some(value)
+        })
+        .collect()
+}
+
+fn binomial_row(degree: usize) -> Option<Vec<f64>> {
+    (0..=degree)
+        .map(|index| binomial_coefficient(degree, index))
+        .collect()
 }
 
 fn binomial_coefficient(n: usize, k: usize) -> Option<f64> {
