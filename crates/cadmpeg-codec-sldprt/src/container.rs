@@ -1510,6 +1510,16 @@ impl<'a> ActiveParasolidSite<'a> {
     }
 }
 
+/// Whether `name` names the partition of the bodies of one component after the
+/// features of the assembly cut them (spec §11.9).
+pub(crate) fn is_cut_component_section(name: &str) -> bool {
+    name.replace('\\', "/")
+        .rsplit('/')
+        .next()
+        .and_then(|leaf| leaf.split_once("_caBodyPartition_"))
+        .is_some_and(|(configuration, _)| configuration.starts_with("Config-"))
+}
+
 pub(crate) fn is_stock_bodies_section(name: &str) -> bool {
     is_configuration_stream(name, "-stockbodies")
 }
