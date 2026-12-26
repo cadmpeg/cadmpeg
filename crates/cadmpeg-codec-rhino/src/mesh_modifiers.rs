@@ -804,7 +804,7 @@ mod tests {
     };
     use crate::chunks::ArchiveVersion;
     use crate::loss::Diagnostics;
-    use crate::objects::{first_userdata, AttributeUserdata, AttributeUserdataDescriptor};
+    use crate::objects::{AttributeUserdata, AttributeUserdataDescriptor};
     use crate::wire::Uuid;
 
     fn parse_attribute_userdata(

@@ -106,11 +106,7 @@ fn assert_apex_trimmed(label: &str, ir: &CadIr) {
 }
 
 fn assert_apex_kept_out(label: &str, ir: &CadIr) {
-    assert_kept_out(
-        label,
-        ir,
-        &format!("{KEPT_OUT}surface test:band:surface#band: {UNCOVERED}"),
-    );
+    assert_kept_out(label, ir, OPEN_LOOP);
     assert_no_loss_of(label, ir, RhinoLossCode::WriterApexTrimAdded);
 }
 

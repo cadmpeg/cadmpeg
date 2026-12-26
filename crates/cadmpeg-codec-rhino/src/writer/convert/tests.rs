@@ -17,6 +17,7 @@ fn segment(from: [f64; 2], to: [f64; 2]) -> super::CoedgePcurve {
         id: format!("test:model:pcurve#{from:?}-{to:?}"),
         form: super::PcurveForm::Stated(spline),
         directed: true,
+        fit_tolerance: None,
     }
 }
 

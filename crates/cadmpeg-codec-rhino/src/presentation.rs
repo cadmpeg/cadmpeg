@@ -2397,6 +2397,7 @@ fn parse_v2_v3_material(
         shine,
         transparency,
         textures,
+        channels: Vec::new(),
         shareable: false,
         disable_lighting: false,
         fresnel: MaterialFresnelSlot(None),

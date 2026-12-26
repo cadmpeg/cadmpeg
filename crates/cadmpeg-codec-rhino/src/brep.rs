@@ -17,7 +17,7 @@ use cadmpeg_ir::units::FiniteVector;
 
 use crate::chunks::{
     chunk_at, finish_anonymous_chunk, verify_checksum_ranges, ArchiveVersion, BoundedReader,
-    ChecksumStatus, Chunk, FramingError,
+    ChecksumStatus, Chunk,
 };
 use crate::curves::{error, DecodedGeometry, GeometryError};
 use crate::objects::{
