@@ -2299,7 +2299,11 @@ shortening rule remains open in GS-4066.
 A named first instance stores the same frame in `local_sys f9 04 03` and its
 suffix in `half_angle`, or `radius1` and `radius2`. A suffix field ends after
 its scalar or after `f1 f7 <class_ci>`. Its unique positional envelope, when
-present at the same row offset, obeys the same extent conditions. A wholly
+present at the same row offset, obeys the same extent conditions. That
+envelope ends after its tenth slot and its optional reference, where the
+`e0 00 srf_prim_ptr(<family>)` header of the row's own family starts. The slot
+count bounds it: an `e0` byte in a scalar payload is data, and a scalar form
+that only the frame-slot lane defines does not move the end. A wholly
 named row supplies the carrier through its frame and suffix fields. A complete
 local-system value followed by `f1 f7 <class_ci> e3` ends before that trailer;
 the next positional row starts outside the named value. This production takes
