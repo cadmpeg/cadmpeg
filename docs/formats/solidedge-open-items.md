@@ -168,13 +168,13 @@ reads its value as the radius with `feature.round-radius-assumed` (§7.3).
 
 **Note.** The construction API rejected the boss extrusion with a type mismatch. Later retries failed at the shared part save. Cylinder and edge relations were not saved.
 
-### DR-1099. Axial normal sense and driven dimensions
+### DR-1099. Axial normal sense
 
-**Question.** Which field states axial normal sense, and which dimension field states driving or driven status?
+**Question.** Which field states axial normal sense?
 
 **Known.** The axial flags include `0x80003000`. Bit `0x8` locks rotation. Placement relation state `0x80000200` states suppression. Planar flag bit `0x4` states a free offset. Angular operand direction bytes are `2` and `3` for original and reversed directions. The placed directions of the two axis picks of a solved axial relation (§9.7) are aligned or opposed. In the 52-byte axial form, the `u32` at offset 36 holds `0x3000`, `0x80003000` or `0x80003008`. With bit `0x80000000` clear, the two axes can be parallel and not coincident. In the 56-byte axial form, the `u32` at offset 52 takes the values `0`, `1` and `3`. No flag bit of the relation gives the solved sense. No bit at one position in the axis picks with byte `3` or `23` at offset 22 gives it.
 
-**Need.** Save a dimension with each constraint state, reopen it, and read its constraint state. Save one axial relation with aligned axes and again with opposed axes, with no other change, in the 52-byte and 64-byte forms. Compare the relation objects, the pick objects and the other objects that change.
+**Need.** Save one axial relation with aligned axes and again with opposed axes, with no other change, in the 52-byte and 64-byte forms. Compare the relation objects, the pick objects and the other objects that change.
 
 ### DR-1065. Further relation layouts and controls
 
@@ -776,7 +776,7 @@ unread. Concentric radial-difference dimensions (offset 12 equal to `1` or bit
 `0x80` of offset 11 set) measure `|r1 - r2|`, which has no unambiguous neutral
 IR representation and stays unread. Kind `9` stores half the trailing value
 (consistent with a doubled distance across a revolution axis) but lacks
-sufficient designs to settle. Driving and driven state stay open in DR-1099. A
+sufficient designs to settle. A
 named `Name Manager object` entry links to a profile `CLSID_JDim` by its object
 identifier, and the decoder binds matching sketch dimension constraints to
 those parameters.
@@ -906,3 +906,19 @@ bytes, operand entries and trailing value block.
 **Known.** A chamfer of type `41` stores its edge sets 20 bytes apart and one setback after them (§7.4).
 
 **Need.** Save a chamfer of each of the two types with one edge set, with two and with three, with a different reference face for each set.
+
+### DR-TODO. State and selectors of shorter sketch dimensions
+
+**Question.** Which fields state driving status and point selectors for the
+30-byte and 22-byte sketch dimension operands?
+
+**Known.** The operand count is a `u32` at offset 92 for 30-byte operands and
+at offset 88 for 22-byte operands. Each operand starts with a `u32` curve
+identifier. The measured `f64` is 16 bytes after the last operand. Single-curve
+lengths and radii read from these fields. The state bit at header offset 15
+is settled for 38-byte operands. The shorter forms use an assumed driving
+state.
+
+**Need.** Save a sketch with a linear dimension and a circular dimension in
+each shorter form. Change only driving status, then only the selected point.
+Compare the header state and operand fields with an unchanged second save.

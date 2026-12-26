@@ -52,6 +52,9 @@ const CLASSES: &[&str] = &[
     "KeyPoint Constraint",
     "Horizontal Constraint",
     "Vertical Constraint",
+    "Name Manager object",
+    "Double Value Object",
+    "Assoc subsystem Standard Relation implementation",
 ];
 
 fn form(name: &str) -> u16 {
@@ -468,6 +471,7 @@ fn dim_body(
 ) -> Vec<u8> {
     let mut b = vec![0_u8; total_len - 8];
     b[0] = kind;
+    b[15 - 8] = 1;
     put_u32(&mut b, base, u32::try_from(operands.len()).unwrap());
     for (i, &(entity, selector)) in operands.iter().enumerate() {
         let entry = base + 4 + i * 38;
@@ -826,3 +830,5 @@ fn ref_plane_proxy_projects_collinear_point_on_tangent_and_linear_dim() {
         vec!["1 profile member(s) of class CLSID_JColinear2d are not read: proxy operand"]
     );
 }
+
+mod sketch_dimensions;

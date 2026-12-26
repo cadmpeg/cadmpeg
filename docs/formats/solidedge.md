@@ -1313,6 +1313,8 @@ linear orientation flags at offset 11, and its radial-difference flag at offset
 | 8 | `u8` dimension kind |
 | 11 | `u8` linear orientation flags (bits `0x05`: `0x00` horizontal, `0x04` vertical, `0x01` aligned; bit `0x80`: radial difference) |
 | 12 | `u8` radial-difference flag (`1` for concentric radial difference) |
+| 15 | `u8` state flags; bit `0x01` is set for a driving dimension |
+| 17 | `u8` legacy measure flags; bit `0x01` selects an axis distance |
 
 | Value | Dimension kind |
 | ---: | --- |
@@ -1335,7 +1337,29 @@ Sixteen bytes separate the last operand entry from the stored `f64` value at
 radians for angular dimensions. For diameter kinds `4` and `5`, that field can
 hold either the radius or the diameter; the trailing `f64` immediately before
 the `0x01 0x00 <kind> <flags>` marker holds the diameter in metres when
-present. Driving and driven status remain open (DR-1099).
+present. With 38-byte operands, bit `0x01` of the state flags is clear for a
+driven dimension. The value after the operands is the measured value. A driven
+dimension of kind `5` can store the full diameter there. The trailing set value can be zero for a driven dimension. The decoder keeps
+a positive trailing diameter when it reads; for a zero driven set value it
+uses the measured field that agrees with the circle. Other invalid trailing
+values keep the dimension unread.
+
+The additional operand-count offsets are `112`, `92` and `88`.
+The shorter operand widths are 30 bytes at count offset 92 and 22 bytes at count offset 88.
+A 38-byte legacy operand stores the point index at entry offset 18.
+Index `0` selects a line start, circle centre, arc centre or point; index `1`
+selects a line end or arc start; index `2` selects a line midpoint or arc end.
+Arc indices refer to the stored direction. The value starts 16 bytes after the
+last operand. The `u32` eight bytes after that operand names a reference line,
+or is zero. With a reference line, the value is the distance from that line to
+the selected point of the other operand. A nonzero reference must name one of
+the two operands. With no reference line, bit `0x01` at offset 17 selects an
+axis distance; bit `0x04` at offset 11 selects the y axis, otherwise the x axis.
+With bit `0x01` clear, the distance is aligned. The decoder first tests the
+38-byte layouts at the six offsets above, then these additional layouts.
+A two-operand dimension with shorter operands stays unread because its point
+selectors are unresolved. The driving state of a shorter operand form is read
+as driving with `sketch.dimension-driving-assumed` (DR-TODO).
 
 For linear dimensions of kind `1` between two keypoints, when byte 12 is `0`
 and bit `0x80` of byte 11 is clear, bits `0x05` of byte 11 select horizontal
@@ -1359,7 +1383,33 @@ proxy operands and relations across separate sketches), or whose selector,
 axis mode or reference direction is outside the settled values, stays unread.
 A member whose layout and operands parse but whose stored value or geometry
 disagrees with the saved sketch state is reported by class and reason in
-`sketch.relation-disagrees`.
+`sketch.relation-disagrees`. Geometry checks cover coincidence, point-on-curve,
+intersection, horizontal and vertical alignment, equality, parallelism,
+perpendicularity, concentricity, collinearity and tangency where the decoded
+curves permit a check. A readable geometric relation stays stated when this
+check reports a disagreement. A dimension whose value disagrees stays unread.
+
+A fixed-curve selector is `u32` `0xFFFFFFFF` followed by the bytes
+`00 00 00 00 00 00 FF FF FF FF 00 40 00 00`. With the same suffix, selector
+`0` fixes the start of a line and selector `1` fixes its end. Other point-fix
+selectors stay unread. Each generated keypoint has the construction role of
+its curve.
+
+A dimension has a design parameter when it has a name, is driven, has a
+readable formula or external formula link, or is an input of a stated formula.
+The parameter belongs to the feature that owns the sketch. A stored named value
+that disagrees with the measured dimension keeps both values, leaves the
+dimension literal and charges `parameters.link-mismatch`. A driving dimension
+refers to this parameter and both measured operands. A parameter edit changes
+the dimension value. A driven dimension refers to a parameter with a driven
+definition and the measured value. Angle parameters use radians. An unnamed
+driving dimension with no formula link keeps a literal value.
+
+The formula and variable records have the forms in §17. The decoder resolves
+formula inputs through named variables and stated sketch dimensions. A formula
+that cannot be transferred keeps the stored value and charges
+`sketch.dimension-formula-unread`. A readable native formula keeps its text
+and references when it has no neutral expression.
 
 ## 6. Feature extents
 

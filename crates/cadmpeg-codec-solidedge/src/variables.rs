@@ -145,7 +145,21 @@ struct KeptEntry {
     read: Option<ReadValue>,
 }
 
+mod sketch_dimensions;
+
 pub(crate) fn project(
+    ctx: &DecodeContext<'_>,
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    definition: &ProductDefinitionId,
+    ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
+) -> Result<(), CodecError> {
+    project_named(ctx, cluster, types, definition, ir, losses)?;
+    sketch_dimensions::project(ctx, cluster, types, definition, ir, losses)
+}
+
+fn project_named(
     ctx: &DecodeContext<'_>,
     cluster: &Cluster<'_>,
     types: &TypeTable,

@@ -17,6 +17,7 @@ use cadmpeg_ir::design::ops::sketch::{
     SketchEntity, SketchRelation,
 };
 use cadmpeg_ir::design::options::NativeOptions;
+use cadmpeg_ir::design::sketch_measure::Shape;
 use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::ids::IdentityKey;
 use cadmpeg_ir::math::Point2;
@@ -60,6 +61,7 @@ pub(super) struct RelationCtx<'a, 'c> {
     pub(super) listed_index: &'a ListedIndex<'a>,
     pub(super) sketch: &'a SketchContext,
     pub(super) source_profile: u32,
+    class: &'a str,
     pub(super) keypoints: &'a mut Keypoints,
     pub(super) out: &'a mut ProjectedRelations,
 }
@@ -72,6 +74,35 @@ impl RelationCtx<'_, '_> {
         relation: SketchRelation<Planar>,
     ) -> Result<(), CodecError> {
         self.ctx.charge_entities(1, operation)?;
+        let residual = relation.residual(
+            |operand| match operand {
+                Operand::Entity(id) => self
+                    .sketch
+                    .curves
+                    .values()
+                    .find(|(curve_id, _)| curve_id == id)
+                    .and_then(|(_, curve)| Shape::of_planar(curve))
+                    .or_else(|| {
+                        self.out
+                            .entities
+                            .iter()
+                            .find(|entity| &entity.id == id)
+                            .and_then(|entity| entity.definition.solved_curve())
+                            .and_then(Shape::of_planar)
+                    }),
+                Operand::Frame(entity) => Shape::of_frame(*entity),
+                _ => None,
+            },
+            None,
+            &dimensions::SavedGeometry,
+        );
+        if residual.is_some_and(|residual| !residual.holds()) {
+            add_count(
+                &mut self.out.disagrees,
+                self.class,
+                "operands do not meet the relation",
+            )?;
+        }
         let sketch = self.sketch.sketch.clone();
         self.out
             .constraints
@@ -101,6 +132,7 @@ pub(super) struct SketchContext {
     pub(super) sketch: SketchId,
     pub(super) frame: FrameValue,
     pub(super) curves: BTreeMap<u32, (SketchEntityId, PlanarCurve)>,
+    pub(super) construction: BTreeSet<u32>,
     pub(super) cw_arcs: BTreeSet<u32>,
     pub(super) members: Vec<(u32, u32)>,
     pub(super) extra_unread: Vec<u32>,
@@ -150,15 +182,17 @@ pub(super) enum PointPlan {
 pub(super) struct Keypoints {
     profile: u32,
     sketch: SketchId,
+    construction: BTreeSet<u32>,
     minted: BTreeMap<(u32, PointKind), SketchEntityId>,
     coords: BTreeMap<SketchEntityId, (f64, f64)>,
 }
 
 impl Keypoints {
-    fn new(profile: u32, sketch: SketchId) -> Self {
+    fn new(profile: u32, sketch: SketchId, construction: BTreeSet<u32>) -> Self {
         Self {
             profile,
             sketch,
+            construction,
             minted: BTreeMap::new(),
             coords: BTreeMap::new(),
         }
@@ -262,7 +296,7 @@ impl Keypoints {
                     sketch: self.sketch.clone(),
                     definition: EntityDefinition::Free(PlanarCurve::Point(position)),
                     roles,
-                    construction: None,
+                    construction: self.construction.contains(&member).then_some(true),
                     centerline: None,
                     native: None,
                     native_options: NativeOptions::new(),
@@ -362,6 +396,7 @@ pub(super) fn project(
         constraints: Vec::new(),
         unread: BTreeMap::new(),
         disagrees: BTreeMap::new(),
+        assumed_dimensions: 0,
     };
     for sketch in sketches {
         for &member_id in &sketch.extra_unread {
@@ -371,7 +406,11 @@ pub(super) fn project(
                 .unwrap_or("unknown");
             add_count(&mut out.unread, class, "unmatched trailing-list entry")?;
         }
-        let mut keypoints = Keypoints::new(sketch.profile, sketch.sketch.clone());
+        let mut keypoints = Keypoints::new(
+            sketch.profile,
+            sketch.sketch.clone(),
+            sketch.construction.clone(),
+        );
         for &(source_profile, member_id) in &sketch.members {
             let Some(object) = cluster.object(member_id) else {
                 add_count(&mut out.unread, "unknown", "member object absent")?;
@@ -388,6 +427,7 @@ pub(super) fn project(
                 listed_index,
                 sketch,
                 source_profile,
+                class,
                 keypoints: &mut keypoints,
                 out: &mut out,
             };
@@ -404,6 +444,7 @@ pub(super) fn project(
 }
 
 pub(super) struct ProjectedRelations {
+    pub(super) assumed_dimensions: usize,
     pub(super) entities: Vec<SketchEntity<Planar>>,
     pub(super) constraints: Vec<SketchConstraint<Planar>>,
     pub(super) unread: BTreeMap<(String, &'static str), usize>,
