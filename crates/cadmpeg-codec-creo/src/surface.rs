@@ -4029,6 +4029,9 @@ fn prototype_block_close(body: &[u8]) -> Option<usize> {
 }
 
 fn bounded_local_system_body_len(body: &[u8], cache: &scalar::ScalarCache) -> Option<usize> {
+    if let Some(end) = revolution::complete_rows::closed_local_system_len(body) {
+        return Some(end);
+    }
     (body.first() == Some(&psb::token::SCALAR_BODY)).then_some(())?;
     let (dimensions, dimensions_end) = compact_int(body, 1);
     let (count, values_start) = compact_int(body, dimensions_end);
@@ -4662,6 +4665,9 @@ fn inline_surface_body(
     body: &[u8],
     cache: &scalar::ScalarCache,
 ) -> Result<Option<InlineSurfaceBody>, CodecError> {
+    if let Some(layout) = revolution::complete_rows::inline_body(kind, body) {
+        return Ok(Some(layout));
+    }
     if kind == SurfaceKind::Extrusion(ExtrusionVariant::Linear) {
         if let Some(ruled) = ruled_arc_z::decode_ruled_arc_z_body(body, cache) {
             return Ok(Some(InlineSurfaceBody {
@@ -4673,11 +4679,6 @@ fn inline_surface_body(
                 type26_minor_radius: InlineType26MinorRadius::Absent,
                 withheld_cone_origin_start: None,
             }));
-        }
-    }
-    if kind == SurfaceKind::Cone {
-        if let Some(layout) = revolution::inline_cone_body(body, cache) {
-            return Ok(Some(layout));
         }
     }
     if kind == SurfaceKind::Cylinder {

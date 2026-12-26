@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 
 use crate::container::ContainerScan;
 use crate::feature::definitions::SolverSubtable;
+use crate::surface::revolution::complete_rows;
 
 use super::super::coverage::{
     curve_transfer_coverage, design_constraint_transfer_coverage, surface_transfer_coverage,
@@ -200,6 +201,17 @@ pub(super) fn transfer_and_record_scanned_geometry(
         transfer_positional_cylinders(ctx, scan, ir, annotations, source_carriers)?;
     let positional_cone_count =
         transfer_positional_cones(ctx, scan, ir, annotations, source_carriers)?;
+    let parameters = &scan.surfaces.parameters;
+    transfer_losses.extend(
+        parameters
+            .iter()
+            .filter(|record| {
+                complete_rows::extent_assumed(record)
+                    && crate::surface::unique_surface_parameter(parameters, record.surface_id)
+                        .is_some()
+            })
+            .map(|record| complete_rows::extent_assumed_note(record.surface_id, record.offset)),
+    );
     let _periodic_twin_surface_count = transfer_periodic_twin_surfaces(
         ctx,
         scan,
