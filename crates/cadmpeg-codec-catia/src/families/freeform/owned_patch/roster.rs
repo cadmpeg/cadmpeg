@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 
+use crate::families::b2::records::B2_SINGLE_CHILD_ALLOCATION_PAYLOAD;
 use crate::layout::consolidated_wide_face_roster_prefix as prefix;
 use crate::nurbs::LaneRefusals;
 use crate::wire::bytes::allocation_reference;
@@ -202,7 +203,7 @@ pub(super) fn legacy_body(group: &[ConsolidatedRecord], data: &[u8]) -> bool {
         && [body, shell, roster]
             .iter()
             .all(|frame| u8::from(frame.width()) == 1 && frame.header_token() == 5)
-        && payload(data, body) == Some(&[0x81, 0x03, 0x05, 0x0d])
+        && payload(data, body) == Some(B2_SINGLE_CHILD_ALLOCATION_PAYLOAD.as_slice())
         && payload(data, shell) == Some(&[0x81, 0x03])
         && records_are_contiguous(group)
 }

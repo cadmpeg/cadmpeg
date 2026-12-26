@@ -12,6 +12,7 @@ use std::rc::Rc;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::math::Point3;
 
+use crate::families::b2::records::B2_SINGLE_CHILD_ALLOCATION_PAYLOAD;
 use crate::wire::bytes::{allocation_reference, AllocationReference, AllocationReferenceEncoding};
 use crate::wire::records::{
     parse_consolidated_allocation_record, physical_offset, ConsolidatedFamily as Family,
@@ -117,7 +118,7 @@ fn unwrap_lump_shell(
             && frame.class() == class
             && payload(bytes, frame) == Some(body)
     };
-    let (shell, control) = if stores(frame, 0x65, &[0x81, 0x03, 0x05, 0x0d]) {
+    let (shell, control) = if stores(frame, 0x65, B2_SINGLE_CHILD_ALLOCATION_PAYLOAD) {
         let run = records.get(target..=target + 2)?;
         if !crate::wire::records::records_are_contiguous(run)
             || !stores(&run[1], 0x60, &[0x81, 0x03])
@@ -723,7 +724,8 @@ impl Allocations {
                     && frame.flag() == Flag::Flag13
                     && frame.class() == 0x5b)
                     || (frame.class() == 0x65
-                        && payload(bytes, frame) == Some(&[0x81, 0x03, 0x05, 0x0d]))
+                        && payload(bytes, frame)
+                            == Some(B2_SINGLE_CHILD_ALLOCATION_PAYLOAD.as_slice()))
             })
             .map_or(self.limit, |(index, _)| self.starts[index]);
         self.faces_and_containers_in_range(bytes, &shells, base, group_limit, governing)
