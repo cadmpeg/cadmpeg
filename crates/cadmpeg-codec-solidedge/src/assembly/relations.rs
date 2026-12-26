@@ -359,48 +359,24 @@ fn typed_joint(typed: &TypedRelation) -> Result<Joint, CodecError> {
                 source_settings: BTreeMap::new(),
             })
         }
-        TypedRelation::Axial { occurrences, axes } => {
-            let mut connectors = Vec::with_capacity(2);
-            for (occurrence, &(origin, direction)) in occurrences.iter().zip(axes) {
-                connectors.push(JointConnector::Axis(Construction::on_pick(
-                    Some(ConstructionRelation::Coincident),
-                    pick_selection(Some(occurrence.clone()), origin, direction),
-                    Some(AxisValue { origin, direction }),
-                )));
-            }
-            let [first, second] = connectors
-                .try_into()
-                .map_err(|_| CodecError::malformed("expected two axial connectors"))?;
-            Ok(Joint {
-                connectors: [first, second],
-                kind: JointKind::Concentric,
-                alignment: None,
-                native_options: BTreeMap::new(),
-                source_settings: BTreeMap::new(),
-            })
-        }
+        TypedRelation::Axial { occurrences, axes } => Ok(Joint {
+            connectors: axial_connectors(occurrences, axes)?,
+            kind: JointKind::Concentric,
+            alignment: None,
+            native_options: BTreeMap::new(),
+            source_settings: BTreeMap::new(),
+        }),
         TypedRelation::AxialDistance {
             occurrences,
             axes,
             distance_mm,
         } => {
-            let mut connectors = Vec::with_capacity(2);
-            for (occurrence, &(origin, direction)) in occurrences.iter().zip(axes) {
-                connectors.push(JointConnector::Axis(Construction::on_pick(
-                    Some(ConstructionRelation::Coincident),
-                    pick_selection(Some(occurrence.clone()), origin, direction),
-                    Some(AxisValue { origin, direction }),
-                )));
-            }
-            let [first, second] = connectors
-                .try_into()
-                .map_err(|_| CodecError::malformed("expected two axial connectors"))?;
             let distance = Dimension::Literal(
                 Length::new(*distance_mm)
                     .ok_or_else(|| CodecError::malformed("non-finite axial distance"))?,
             );
             Ok(Joint {
-                connectors: [first, second],
+                connectors: axial_connectors(occurrences, axes)?,
                 kind: JointKind::Distance {
                     distance: Some(distance),
                     limits: None,
@@ -411,6 +387,23 @@ fn typed_joint(typed: &TypedRelation) -> Result<Joint, CodecError> {
             })
         }
     }
+}
+
+fn axial_connectors(
+    occurrences: &[OccurrenceId],
+    axes: &[LocalPick],
+) -> Result<[JointConnector; 2], CodecError> {
+    let mut connectors = Vec::with_capacity(2);
+    for (occurrence, &(origin, direction)) in occurrences.iter().zip(axes) {
+        connectors.push(JointConnector::Axis(Construction::on_pick(
+            Some(ConstructionRelation::Coincident),
+            pick_selection(Some(occurrence.clone()), origin, direction),
+            Some(AxisValue { origin, direction }),
+        )));
+    }
+    connectors
+        .try_into()
+        .map_err(|_| CodecError::malformed("expected two axial connectors"))
 }
 
 fn placed_pick(

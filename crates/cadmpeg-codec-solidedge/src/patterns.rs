@@ -190,13 +190,6 @@ fn reference_triple_id(bytes: &[u8], at: usize) -> Option<u32> {
     .then(|| View::u32_le_at(bytes, id))?
 }
 
-fn after_counted_name(bytes: &[u8], at: usize) -> Option<usize> {
-    let length = usize::try_from(View::u32_le_at(bytes, at)?).ok()?;
-    let start = at.checked_add(WORD)?;
-    let end = start.checked_add(length)?;
-    (bytes.get(start..end)?.last() == Some(&0)).then_some(end)
-}
-
 fn header_words_match(bytes: &[u8], at: usize, expected: [u32; 3]) -> bool {
     expected.iter().enumerate().all(|(index, &value)| {
         index
@@ -223,9 +216,12 @@ fn read_separator_names(
         bytes.len().checked_sub(start)?,
     )?);
     for index in 0..count {
-        let name_start = at.checked_add(WORD)?;
-        at = after_counted_name(bytes, at)?;
-        names.push(bytes.get(name_start..at)?);
+        let (name, end) = crate::counted_span(bytes, at, 1)?;
+        if name.last() != Some(&0) {
+            return None;
+        }
+        names.push(name);
+        at = end;
         if index + 1 < count {
             if View::u32_le_at(bytes, at)? != LIST_FLAG_SEPARATOR
                 || View::u32_le_at(bytes, at.checked_add(WORD)?)? != LIST_FLAG_SEPARATOR
@@ -1534,11 +1530,17 @@ pub(crate) fn project(
                     stored_idx = Some(idx);
                 }
             }
-            Err(reason) => losses.push(SolidEdgeLossCode::FeaturePatternUnread.note(format!(
-                "the {what} feature object {:#x} does not read: {reason}; the feature stays \
-                 unresolved",
-                entry.object
-            ))),
+            Err(reason) => {
+                if let Some(&idx) = feature_indices.get(&feature_id(entry.object)) {
+                    ir.design.features[idx].unstated =
+                        Some(cadmpeg_ir::topology::Unstated::Members);
+                }
+                losses.push(SolidEdgeLossCode::FeaturePatternUnread.note(format!(
+                    "the {what} feature object {:#x} does not read: {reason}; the feature stays \
+                     unresolved",
+                    entry.object
+                )));
+            }
         }
         let group_op = stored_idx.map(|idx| &ir.design.features[idx].definition.operation);
         let is_mirror_op = matches!(

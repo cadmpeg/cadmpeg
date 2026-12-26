@@ -38,9 +38,11 @@ pub(super) fn listing(bytes: &[u8]) -> Listing<'_> {
         .unwrap_or(0);
     let form = bytes.get(header::FORM).copied();
     let entries = if form == Some(FORM_COUNTED) {
-        counted(bytes, declared)
+        collect_entries(declared, header::LEN, |_, at| counted_entry(bytes, at))
+    } else if let Some(start) = header::LEN.checked_add(declared.div_ceil(8)) {
+        collect_entries(declared, start, |index, at| flagged_entry(bytes, index, at))
     } else {
-        flagged(bytes, declared)
+        Vec::new()
     };
     Listing {
         declared,
@@ -58,11 +60,14 @@ pub(crate) fn flagged_objects(bytes: &[u8], form_at: usize) -> Option<Vec<u32>> 
     complete.then(|| found.entries.iter().map(|entry| entry.object).collect())
 }
 
-fn counted(bytes: &[u8], declared: usize) -> Vec<Entry<'_>> {
+fn collect_entries<'a>(
+    declared: usize,
+    mut at: usize,
+    mut read: impl FnMut(usize, usize) -> Option<(Entry<'a>, usize)>,
+) -> Vec<Entry<'a>> {
     let mut entries = Vec::new();
-    let mut at = header::LEN;
     while entries.len() < declared {
-        let Some((entry, next)) = counted_entry(bytes, at) else {
+        let Some((entry, next)) = read(entries.len(), at) else {
             break;
         };
         entries.push(entry);
@@ -72,28 +77,10 @@ fn counted(bytes: &[u8], declared: usize) -> Vec<Entry<'_>> {
 }
 
 fn counted_entry(bytes: &[u8], at: usize) -> Option<(Entry<'_>, usize)> {
-    let length = usize::try_from(View::u32_le_at(bytes, at)?).ok()?;
-    let start = at.checked_add(4)?;
-    let end = start.checked_add(length)?;
-    let text = bytes.get(start..end)?;
+    let (text, end) = crate::counted_span(bytes, at, 1)?;
     let object = View::u32_le_at(bytes, end)?;
     let text = text.strip_suffix(&[0]).unwrap_or(text);
     Some((Entry { object, text }, end.checked_add(4)?))
-}
-
-fn flagged(bytes: &[u8], declared: usize) -> Vec<Entry<'_>> {
-    let mut entries = Vec::new();
-    let Some(mut at) = header::LEN.checked_add(declared.div_ceil(8)) else {
-        return entries;
-    };
-    while entries.len() < declared {
-        let Some((entry, next)) = flagged_entry(bytes, entries.len(), at) else {
-            break;
-        };
-        entries.push(entry);
-        at = next;
-    }
-    entries
 }
 
 fn flagged_entry(bytes: &[u8], index: usize, at: usize) -> Option<(Entry<'_>, usize)> {

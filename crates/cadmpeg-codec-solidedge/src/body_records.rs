@@ -271,7 +271,9 @@ fn record_at(bytes: &[u8], at: usize) -> Option<(Record, usize)> {
             start.checked_add(tail::FEATURE_COUNT)?,
         ),
         BODY_ORIGIN => (None, start.checked_add(tail::FEATURE_COUNT)?),
-        NAMED_ORIGIN if kind == KIND_CONSTRUCTION => (None, after_text(bytes, origin_at, 1)?),
+        NAMED_ORIGIN if kind == KIND_CONSTRUCTION => {
+            (None, crate::counted_span(bytes, origin_at, 1)?.1)
+        }
         _ => return None,
     };
     let mut absorbed = None;
@@ -283,12 +285,12 @@ fn record_at(bytes: &[u8], at: usize) -> Option<(Record, usize)> {
     let (features, end) = id_list(bytes, next)?;
     next = end;
     if marker & HAS_IDENTIFIER_FUNCTION != 0 {
-        next = after_text(bytes, next, 1)?;
+        next = crate::counted_span(bytes, next, 1)?.1;
     }
     let mut name = None;
     if form & NAMED != 0 {
-        let end = after_text(bytes, next, 2)?;
-        name = Some(utf16le(bytes.get(next.checked_add(4)?..end)?)?);
+        let (raw, end) = crate::counted_span(bytes, next, 2)?;
+        name = Some(utf16le(raw)?);
         next = end;
     }
     let ordinal = View::u32_le_at(bytes, next)?;
@@ -310,14 +312,6 @@ fn record_at(bytes: &[u8], at: usize) -> Option<(Record, usize)> {
         ordinal,
     };
     Some((record, next))
-}
-
-/// The offset after the counted text at `at`, whose code units have `width`
-/// bytes.
-fn after_text(bytes: &[u8], at: usize, width: usize) -> Option<usize> {
-    let count = usize::try_from(View::u32_le_at(bytes, at)?).ok()?;
-    let end = at.checked_add(4)?.checked_add(count.checked_mul(width)?)?;
-    (end <= bytes.len()).then_some(end)
 }
 
 fn utf16le(bytes: &[u8]) -> Option<String> {

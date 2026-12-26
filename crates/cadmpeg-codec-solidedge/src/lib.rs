@@ -98,6 +98,15 @@ impl CodecBackend for SolidEdgeCodec {
 
 mod scale;
 
+/// The payload slice and end offset of a `u32`-counted span of `stride`-byte
+/// elements starting at `at`.
+pub(crate) fn counted_span(bytes: &[u8], at: usize, stride: usize) -> Option<(&[u8], usize)> {
+    let count = usize::try_from(View::u32_le_at(bytes, at)?).ok()?;
+    let start = at.checked_add(4)?;
+    let end = start.checked_add(count.checked_mul(stride)?)?;
+    Some((bytes.get(start..end)?, end))
+}
+
 #[cfg(test)]
 mod integration_tests;
 #[cfg(test)]

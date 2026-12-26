@@ -39,9 +39,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::container::{Container, OrderedKind};
+use cadmpeg_ir::design::feature::Feature;
+use cadmpeg_ir::design::ids::ContainerId;
+use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::scope::OccurrenceDesign;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::ids::{Identity, IdentityKey, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
@@ -444,11 +448,30 @@ fn link_path(bytes: &[u8]) -> Option<LinkPath> {
 
 type StructureItem = (u32, Option<u32>);
 
-fn property_list_end(bytes: &[u8], at: usize) -> Option<usize> {
-    let count = usize::try_from(View::u32_le_at(bytes, at)?).ok()?;
-    let body = count.checked_mul(occurrence_structure_property::LEN)?;
-    let end = at.checked_add(4)?.checked_add(body)?;
-    (end <= bytes.len()).then_some(end)
+pub(super) fn push_timeline_container(
+    ir: &mut CadIr,
+    root: &ProductDefinitionId,
+    key: IdentityKey,
+    features: Vec<Feature>,
+) {
+    let id = ContainerId::from(Identity::compose(
+        &cadmpeg_ir::identity_namespace!("solidedge", "model", "container"),
+        key,
+    ));
+    ir.design.containers.push(Container::Ordered {
+        id: id.clone(),
+        name: None,
+        kind: OrderedKind::Timeline,
+        members: features
+            .iter()
+            .map(|feature| Member::Feature(feature.id.clone()))
+            .collect(),
+        folders: Vec::new(),
+        rollback: None,
+        placement: None,
+    });
+    ir.scope_entry(root).roots.push(id);
+    ir.design.features.extend(features);
 }
 
 /// The item at `at` in `bytes` and the offset after it (§9.4), or `None` where
@@ -491,7 +514,8 @@ fn structure_item(
         next = end;
     }
     if detail & PROPERTY_LIST_FLAG != 0 {
-        let Some(end) = property_list_end(bytes, next) else {
+        let Some((_, end)) = crate::counted_span(bytes, next, occurrence_structure_property::LEN)
+        else {
             return Ok(None);
         };
         next = end;
@@ -568,10 +592,7 @@ fn hidden_occurrences<'a>(
     snapshot: &DocStreams<'_, 'a>,
     losses: &mut Vec<LossNote>,
 ) -> Result<Option<BTreeSet<u32>>, CodecError> {
-    let Some(view) = snapshot
-        .stream(VISIBILITY_STREAM)
-        .and_then(|entry| snapshot.open(ctx, entry).ok())
-    else {
+    let Some(view) = snapshot.read(ctx, VISIBILITY_STREAM)? else {
         return Ok(None);
     };
     let Some(visibility) = visibility::read(ctx, view.window())? else {
@@ -780,14 +801,12 @@ pub(crate) fn project(
     if occurrences.is_empty() {
         return Ok(());
     }
-    let structure = match snapshot
-        .stream(STRUCTURE_STREAM)
-        .and_then(|entry| snapshot.open(ctx, entry).ok())
-    {
+    let has_structure = snapshot.stream(STRUCTURE_STREAM).is_some();
+    let structure = match snapshot.read(ctx, STRUCTURE_STREAM)? {
         Some(view) => structure_flags(ctx, view.window())?,
         None => None,
     };
-    let hidden = if snapshot.stream(STRUCTURE_STREAM).is_none() {
+    let hidden = if structure.is_none() {
         hidden_occurrences(ctx, snapshot, losses)?
     } else {
         None
@@ -801,6 +820,12 @@ pub(crate) fn project(
             }
         }
         (None, Some(hidden)) => {
+            if has_structure {
+                losses.push(SolidEdgeLossCode::AssemblyVisibilityUnread.note(
+                    "the occurrence structure list does not read; occurrence visibility comes \
+                     from IOT/Default and suppression is not stated",
+                ));
+            }
             for (id, occurrence) in &mut occurrences {
                 occurrence.visible = Some(!hidden.contains(id));
             }
