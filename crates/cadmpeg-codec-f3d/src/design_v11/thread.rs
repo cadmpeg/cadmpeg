@@ -81,6 +81,9 @@ pub(super) fn of_hole(hole: &mut Hole, source: &mut Source<'_>) {
     if length.is_none() {
         source.unstated("the length of the thread");
     }
+    if matches!(length, Some(ThreadLength::Blind(_))) {
+        hole.native_options.extend(measured_end(stored, source));
+    }
     let thread = spec_with_geometric_hand(stored, length, source.read);
     if let HoleShape::Bore(Bore { diameter, .. }) = &mut hole.shape {
         if diameter.is_none() && thread.minor_diameter.is_some() {
