@@ -501,7 +501,11 @@ pub enum TolerantCoedgeExtension {
         #[serde(deserialize_with = "cadmpeg_core::absent_key::nullable")]
         target: Option<i64>,
         /// Nonzero final LONG of save format 225 and later.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_trailing_field"
+        )]
         trailing_field: Option<i64>,
     },
     /// A one selector inlines one balanced tolerant-curve payload.
@@ -517,7 +521,11 @@ pub enum TolerantCoedgeExtension {
         #[serde(deserialize_with = "cadmpeg_core::absent_key::nullable")]
         parameter_range: Option<cadmpeg_ir::units::FiniteVector<2>>,
         /// Nonzero final LONG of save format 225 and later.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_trailing_field"
+        )]
         trailing_field: Option<i64>,
     },
 }
@@ -937,6 +945,7 @@ mod tests {
 
 cadmpeg_core::named_optional_field!(deserialize_containment, FaceContainment, "containment");
 cadmpeg_core::named_optional_field!(deserialize_trailing, i64, "trailing");
+cadmpeg_core::named_optional_field!(deserialize_trailing_field, i64, "trailing_field");
 cadmpeg_core::named_optional_field!(deserialize_free_vertex, VertexId, "free_vertex");
 
 mod identity_rewrite;
