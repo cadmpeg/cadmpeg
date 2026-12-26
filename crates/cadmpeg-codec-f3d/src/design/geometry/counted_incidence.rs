@@ -14,7 +14,8 @@ use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::nurbs::crossings::PlanarSpans;
 use cadmpeg_ir::math::planar::segment::{spans_cover, PlanarSegment};
-use cadmpeg_ir::math::planar::{line_circle_touch, line_projection_parameter};
+use cadmpeg_ir::math::planar::{circle_touch, line_circle_touch, line_projection_parameter};
+use cadmpeg_ir::units::FinitePoint2;
 use std::collections::HashSet;
 use std::f64::consts::TAU;
 
@@ -489,8 +490,8 @@ fn collect_touching_ends(
 }
 
 /// Collect the points where `right` divides `left` when distances up to
-/// `tolerance` count as none: the one point where a line touches a circle, else
-/// the crossings and the ends of `right` on `left`.
+/// `tolerance` count as none: the one point where a circle touches a line or
+/// another circle, else the crossings and the ends of `right` on `left`.
 fn collect_near_cuts(
     left: &PlanarSegment,
     right: &PlanarSegment,
@@ -505,32 +506,43 @@ fn collect_near_cuts(
     collect_touching_ends(left, right, tolerance, cuts);
 }
 
-/// Where a line touches a whole circle within `tolerance`. By the rounding of
-/// the circle the line can miss it or cross it at two points near each other.
+/// Where a whole circle touches a line or another whole circle within
+/// `tolerance`. By the rounding of the circle the two can miss each other or
+/// cross at two points near each other.
 fn whole_circle_touch(
     left: &PlanarSegment,
     right: &PlanarSegment,
     tolerance: f64,
 ) -> Option<Point2> {
-    let ((PlanarSegment::Line { start, end }, circle)
-    | (circle, PlanarSegment::Line { start, end })) = (left, right)
-    else {
-        return None;
-    };
-    let PlanarSegment::Arc {
-        center,
-        radius,
-        start_angle,
-        end_angle,
-    } = circle
-    else {
-        return None;
-    };
-    if (end_angle - start_angle).abs() < TAU - FULL_CIRCLE_SPAN_TOLERANCE {
-        return None;
+    match (left, right) {
+        (PlanarSegment::Line { start, end }, circle)
+        | (circle, PlanarSegment::Line { start, end }) => {
+            let (center, radius) = whole_circle(circle)?;
+            let (along, point) = line_circle_touch(*start, *end, center, radius, tolerance)?;
+            (0.0..=1.0).contains(&along.get()).then(|| point.get())
+        }
+        (left, right) => {
+            let (center, radius) = whole_circle(left)?;
+            let (other_center, other_radius) = whole_circle(right)?;
+            circle_touch(center, radius, other_center, other_radius, tolerance)
+                .map(FinitePoint2::get)
+        }
     }
-    let (along, point) = line_circle_touch(*start, *end, *center, radius.get(), tolerance)?;
-    (0.0..=1.0).contains(&along.get()).then(|| point.get())
+}
+
+/// The center and the radius of an arc that is a whole circle.
+fn whole_circle(segment: &PlanarSegment) -> Option<(Point2, f64)> {
+    match *segment {
+        PlanarSegment::Arc {
+            center,
+            radius,
+            start_angle,
+            end_angle,
+        } if (end_angle - start_angle).abs() >= TAU - FULL_CIRCLE_SPAN_TOLERANCE => {
+            Some((center, radius.get()))
+        }
+        _ => None,
+    }
 }
 
 fn full_segment(entity: &SketchEntity) -> Option<PlanarSegment> {

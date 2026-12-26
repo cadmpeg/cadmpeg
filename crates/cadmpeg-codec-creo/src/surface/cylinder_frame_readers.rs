@@ -12,9 +12,12 @@ use crate::psb;
 use crate::scalar;
 use crate::vecmath::local_system_lanes;
 
+pub(crate) mod complete_rows;
+
 #[derive(Clone, Copy)]
 pub(crate) enum CylinderRotationFrame {
     Admitted(PositionalCylinderFrame),
+    CompleteRow(PositionalCylinderFrame),
     Unresolved,
 }
 
@@ -23,9 +26,13 @@ impl CylinderRotationFrame {
         frame.map_or(Self::Unresolved, Self::Admitted)
     }
 
+    pub(super) fn is_complete_row(self) -> bool {
+        matches!(self, Self::CompleteRow(_))
+    }
+
     pub(crate) fn frame(self) -> Option<PositionalCylinderFrame> {
         match self {
-            Self::Admitted(frame) => Some(frame),
+            Self::Admitted(frame) | Self::CompleteRow(frame) => Some(frame),
             Self::Unresolved => None,
         }
     }
@@ -267,6 +274,9 @@ pub(crate) fn named_rotation_cylinder_parameter_frame(
     prototype: &super::SurfacePrototypeRecord,
     cache: &scalar::ScalarCache,
 ) -> Option<CylinderRotationFrame> {
+    if let Some(frame) = complete_rows::prototype_frame(parameter, prototype) {
+        return Some(CylinderRotationFrame::CompleteRow(frame));
+    }
     let (slots, complete, floating) = named_rotation_cylinder_slots(prototype, cache)?;
     if complete {
         if let Some(frame) =
