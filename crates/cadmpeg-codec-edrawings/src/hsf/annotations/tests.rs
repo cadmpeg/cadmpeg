@@ -17,7 +17,7 @@ use crate::dialect::Grammar;
 use crate::hsf::structure::Structure;
 use crate::hsf::tree::{ClaimedSide, SegmentTree};
 use crate::loss::EdrawingsLossCode;
-use crate::test_support::hsf::{Stream, IDENTITY};
+use crate::test_support::hsf::{translation, Stream, IDENTITY};
 
 fn push_pstr(out: &mut Stream, text: &str) {
     let bytes = text.as_bytes();
@@ -1451,4 +1451,64 @@ fn aggregates_structure_and_annotation_encoding_assumed_into_one_loss() {
         "expected combined count 2, got: {}",
         enc_losses[0].message
     );
+}
+
+#[test]
+fn annotations_take_the_length_unit_of_the_stream() {
+    let mut s = Stream::new();
+    s.header(2)
+        .user_option("model_units=25.4")
+        .open("dim_annot")
+        .open("annot1")
+        .open("textseg0")
+        .modelling_matrix(&translation([1.0, 0.0, 0.0]))
+        .v_text()
+        .close()
+        .slot()
+        .close()
+        .close()
+        .open("hole markers")
+        .open("axis3")
+        .open("star")
+        .close()
+        .slot()
+        .user_option("diameter=0.5")
+        .close()
+        .close()
+        .separator();
+    side_text_at(&mut s, 0, [1.0, 0.0, 0.0], "NOTE");
+    side_marker(&mut s, 1, [0.0, 3.0, 0.0]);
+    s.separator().trailer_and_end();
+
+    let (ir, _) = run_annotations(s, true);
+    let origins: Vec<[f64; 3]> = ir
+        .model
+        .pmi
+        .iter()
+        .filter_map(|ann| match &ann.definition {
+            PmiDefinition::Presentation(presentation) => presentation.placement.as_ref(),
+            _ => None,
+        })
+        .map(|placement| match placement {
+            Placement::Point(point) => {
+                let p = point.get();
+                [p.x, p.y, p.z]
+            }
+            Placement::Plane { plane, .. } => plane.affine_rows().map(|row| row[3]),
+        })
+        .collect();
+    assert_eq!(origins.len(), 2);
+    for want in [[50.8, 0.0, 0.0], [0.0, 76.2, 0.0]] {
+        assert!(
+            origins
+                .iter()
+                .any(|got| got.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-4)),
+            "{want:?} in {origins:?}"
+        );
+    }
+    let diameter = ir.model.pmi.iter().find_map(|ann| match &ann.definition {
+        PmiDefinition::Dimension(d) => d.literal_nominal().map(|v| v.value.get()),
+        _ => None,
+    });
+    assert!((diameter.unwrap() - 12.7).abs() < 1e-6, "{diameter:?}");
 }

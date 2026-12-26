@@ -133,7 +133,7 @@ mod tests {
                 Some(&other),
                 Grammar::new(21, 0),
                 borrowed,
-                "with the rules of version 19.10",
+                "with the record rules of that version",
             ),
             (
                 None,
