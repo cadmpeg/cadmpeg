@@ -275,12 +275,19 @@ fn rows_equal(before: Carrier<'_>, after: Carrier<'_>) -> bool {
     ) == Some(Sense::Forward)
 }
 
+struct DeletedFaces {
+    recreated: Vec<i64>,
+    recreated_cones: Vec<i64>,
+    resting: Vec<i64>,
+    vanished: Vec<i64>,
+}
+
 fn deleted_faces(
     motion: &FaceMotion,
     changes: &FaceChanges,
     input: &AsmHistoricalTopology,
     output: &AsmHistoricalTopology,
-) -> Option<(Vec<i64>, Vec<i64>)> {
+) -> Option<DeletedFaces> {
     let input_rows = StateRows::new(input);
     let output_rows = StateRows::new(output);
     let inserted = changes
@@ -289,8 +296,12 @@ fn deleted_faces(
         .filter(|face| output.faces.contains(face))
         .filter_map(|&face| output_rows.moving_carrier(face))
         .collect::<Vec<_>>();
-    let mut recreated = Vec::new();
-    let mut vanished = Vec::new();
+    let mut deleted = DeletedFaces {
+        recreated: Vec::new(),
+        recreated_cones: Vec::new(),
+        resting: Vec::new(),
+        vanished: Vec::new(),
+    };
     for &face in changes
         .deleted
         .iter()
@@ -301,14 +312,127 @@ fn deleted_faces(
             .iter()
             .any(|&after| row_follows(before, after, motion))
         {
-            recreated.push(face);
+            if matches!(before, Carrier::Cone(_)) {
+                deleted.recreated_cones.push(face);
+            } else {
+                deleted.recreated.push(face);
+            }
         } else if !inserted.iter().any(|&after| rows_equal(before, after)) {
-            vanished.push(face);
+            deleted.vanished.push(face);
+        } else if inserted
+            .iter()
+            .any(|&after| row_slides(before, after, motion))
+        {
+            deleted.resting.push(face);
         }
     }
-    Some((recreated, vanished))
+    Some(deleted)
 }
 
+/// The faces that the transitions of a group change, by the part that each can
+/// have in the selection of its distinct members.
+struct GroupFit {
+    /// Faces that follow the motion, without the cones.
+    carried: BTreeSet<i64>,
+    /// Cones that follow the motion, as members or beside one.
+    cones: BTreeSet<i64>,
+    /// Cylinders that a translation along their axis leaves unchanged.
+    slid: BTreeSet<i64>,
+    /// Such cylinders that a transition deletes and stores again.
+    resting: BTreeSet<i64>,
+    /// Deleted faces that no inserted face replaces.
+    vanished: BTreeSet<i64>,
+    members: usize,
+}
+
+impl GroupFit {
+    fn read(
+        members: &[u32],
+        motion: &FaceMotion,
+        changes: &FaceChanges,
+        input: &AsmHistoricalTopology,
+        output: &AsmHistoricalTopology,
+    ) -> Option<Self> {
+        let motion = &complete_motion(motion)?;
+        let updated = moved_faces_and_blends(motion, &changes.updated, input, output)?;
+        let deleted = deleted_faces(motion, changes, input, output)?;
+        let cones = updated
+            .blends
+            .into_iter()
+            .chain(deleted.recreated_cones)
+            .collect::<BTreeSet<_>>();
+        Some(Self {
+            carried: updated
+                .moved
+                .into_iter()
+                .chain(deleted.recreated)
+                .filter(|face| !cones.contains(face))
+                .collect(),
+            cones,
+            slid: updated.slid.into_iter().collect(),
+            resting: deleted.resting.into_iter().collect(),
+            vanished: deleted.vanished.into_iter().collect(),
+            members: members.iter().collect::<HashSet<_>>().len(),
+        })
+    }
+
+    /// Members beyond the faces that follow the motion on another carrier than
+    /// a cone.
+    fn missing(&self) -> Option<usize> {
+        self.members.checked_sub(self.carried.len())
+    }
+
+    /// Whether a cone and another face can take the same member.
+    fn is_open(&self) -> bool {
+        let unchanged = !(self.slid.is_empty() && self.resting.is_empty());
+        self.missing().is_some_and(|missing| {
+            missing > 0
+                && !self.carried.is_empty()
+                && !self.cones.is_empty()
+                && (unchanged || self.cones.len() == missing && self.vanished.len() == missing)
+        })
+    }
+
+    fn stated(&self) -> Option<Vec<i64>> {
+        let missing = self.missing()?;
+        if self.is_open() || self.members == 0 {
+            return None;
+        }
+        let with = |extra: &[&BTreeSet<i64>]| {
+            let extra = extra.iter().copied().flatten().collect::<BTreeSet<_>>();
+            (extra.len() == missing).then(|| {
+                let faces = self.carried.iter().chain(extra).copied();
+                faces.collect::<BTreeSet<_>>().into_iter().collect()
+            })
+        };
+        if missing == 0 {
+            return with(&[]);
+        }
+        if self.carried.is_empty() {
+            return with(&[&self.cones]);
+        }
+        with(&[&self.slid])
+            .or_else(|| with(&[&self.vanished]))
+            .or_else(|| with(&[&self.slid, &self.vanished]))
+            .or_else(|| with(&[&self.cones]))
+    }
+
+    /// Whether `faces` can be the selection that the transitions show.
+    fn admits(&self, faces: &[i64]) -> bool {
+        let extra = if self.carried.is_empty() {
+            vec![&self.cones]
+        } else {
+            vec![&self.cones, &self.slid, &self.resting, &self.vanished]
+        };
+        faces.len() == self.members
+            && self.carried.iter().all(|face| faces.contains(face))
+            && faces.iter().all(|face| {
+                self.carried.contains(face) || extra.iter().any(|part| part.contains(face))
+            })
+    }
+}
+
+#[cfg(test)]
 fn selection_among(
     members: &[u32],
     motion: &FaceMotion,
@@ -316,47 +440,7 @@ fn selection_among(
     input: &AsmHistoricalTopology,
     output: &AsmHistoricalTopology,
 ) -> Option<Vec<i64>> {
-    let motion = &complete_motion(motion)?;
-    let MovedFaces {
-        mut moved,
-        blends,
-        slid,
-    } = moved_faces_and_blends(motion, &changes.updated, input, output)?;
-    let (recreated, vanished) = deleted_faces(motion, changes, input, output)?;
-    moved.extend(recreated);
-    moved.sort_unstable();
-    let distinct_members = members.iter().collect::<HashSet<_>>().len();
-    if blends.is_empty() && !moved.is_empty() && moved.len() == distinct_members {
-        return Some(moved);
-    }
-    let carried = moved
-        .iter()
-        .copied()
-        .filter(|face| !blends.contains(face))
-        .collect::<Vec<_>>();
-    if !carried.is_empty() && carried.len() == distinct_members {
-        return Some(carried);
-    }
-    let with_cones = (!moved.is_empty() && moved.len() == distinct_members).then_some(moved);
-    for extra in [
-        slid.clone(),
-        vanished.clone(),
-        slid.iter().chain(&vanished).copied().collect(),
-    ] {
-        if !carried.is_empty()
-            && !extra.is_empty()
-            && carried.len() + extra.len() == distinct_members
-        {
-            if with_cones.is_some() {
-                return None;
-            }
-            let mut selected = carried.clone();
-            selected.extend(extra);
-            selected.sort_unstable();
-            return Some(selected);
-        }
-    }
-    with_cones
+    GroupFit::read(members, motion, changes, input, output)?.stated()
 }
 
 fn shared_surface_selection(
@@ -465,21 +549,16 @@ fn recipe_face_selection(
 }
 
 fn group_selection(
-    direct: Option<Vec<i64>>,
+    fit: Option<&GroupFit>,
     recipes: Option<Vec<i64>>,
     shared: impl FnOnce() -> Option<Vec<i64>>,
 ) -> Option<Vec<i64>> {
-    let moved = match &recipes {
-        Some(_) => direct,
-        None => shared().or(direct),
-    };
-    agreed_selection(moved, recipes)
-}
-
-fn agreed_selection(moved: Option<Vec<i64>>, recipes: Option<Vec<i64>>) -> Option<Vec<i64>> {
-    match (moved, recipes) {
-        (Some(moved), Some(recipes)) => (moved == recipes).then_some(moved),
-        (moved, recipes) => moved.or(recipes),
+    let stated = fit.and_then(GroupFit::stated);
+    match (fit, recipes) {
+        (_, None) => shared().or(stated),
+        (Some(fit), Some(recipes)) if fit.admits(&recipes) => Some(recipes),
+        (Some(fit), Some(_)) if fit.is_open() => None,
+        (_, Some(recipes)) => stated.is_none().then_some(recipes),
     }
 }
 
@@ -515,9 +594,9 @@ pub(crate) fn selected_in_topologies(
     changes
         .updated
         .retain(|face| input.faces.contains(face) && output.faces.contains(face));
-    let direct = selection_among(members, motion, &changes, input, output);
+    let fit = GroupFit::read(members, motion, &changes, input, output);
     let recipes = recipe_face_selection(members, operands, input);
-    group_selection(direct, recipes, || {
+    group_selection(fit.as_ref(), recipes, || {
         let moved = moved_faces(motion, &changes, input, output)?;
         shared_surface_selection(members, &moved, operands, input)
     })

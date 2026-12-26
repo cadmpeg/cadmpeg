@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{
     group_selection, moved_face_selection, recipe_face_selection, selected_in_topologies,
-    selection_among, FaceChanges,
+    selection_among, FaceChanges, GroupFit,
 };
 use crate::history::face_motion::FaceMotion;
 use cadmpeg_core::serde_erase::json;
@@ -271,31 +271,103 @@ fn cone_output(apex_z: f64, half_angle: f64) -> AsmHistoricalTopology {
         ..cone_input()
     }
 }
+/// Faces 10, 30, 50 and 60 of a plane, a cylinder and two cones, before and
+/// after the plane and the cones rise by 2 along the axis of the cylinder.
+fn stepped_shaft() -> (AsmHistoricalTopology, AsmHistoricalTopology) {
+    let mut before = cone_input();
+    before.faces = vec![10, 30, 50, 60].into();
+    before.face_surfaces = vec![
+        binding(10, 100),
+        binding(30, 300),
+        binding(50, 500),
+        binding(60, 600),
+    ]
+    .into();
+    before.surface_cylinders = vec![cylinder_at(300, CYLINDER_ORIGIN, NORMAL_Z, 2.0)].into();
+    before.surface_cones = vec![cone_rows(500, -1.0, 0.5), cone_rows(600, -3.0, 0.5)].into();
+    let mut after = cone_output(1.0, 0.5);
+    after.faces = vec![10, 30, 50, 60].into();
+    after.face_surfaces = vec![
+        binding(10, 110),
+        binding(30, 310),
+        binding(50, 510),
+        binding(60, 610),
+    ]
+    .into();
+    after.surface_cylinders = vec![cylinder_at(310, CYLINDER_ORIGIN, NORMAL_Z, 2.0)].into();
+    after.surface_cones = vec![cone_rows(510, 1.0, 0.5), cone_rows(610, -1.0, 0.5)].into();
+    (before, after)
+}
+fn grouped(
+    slots: &[i64],
+    changes: &FaceChanges,
+    before: &AsmHistoricalTopology,
+    after: &AsmHistoricalTopology,
+) -> [Option<Vec<i64>>; 2] {
+    let members = (1..).take(slots.len()).collect::<Vec<u32>>();
+    let operands = members
+        .iter()
+        .zip(slots)
+        .map(|(&record, &slot)| member(record, "bounded_face", &[slot]))
+        .collect::<Vec<_>>();
+    let operands = operands.iter().collect::<Vec<_>>();
+    let motion = translate(0.0, 0.0, 2.0);
+    let fit = GroupFit::read(&members, &motion, changes, before, after);
+    let recipes = recipe_face_selection(&members, &operands, before);
+    [None, recipes].map(|recipes| group_selection(fit.as_ref(), recipes, || None))
+}
 #[test]
 fn the_members_decide_between_a_moved_cone_and_an_unchanged_cylinder() {
-    let mut before = cone_input();
-    before.faces.push(30);
-    before.face_surfaces.push(binding(30, 300));
-    before.surface_cylinders = vec![cylinder_at(300, CYLINDER_ORIGIN, NORMAL_Z, 2.0)].into();
-    let mut after = cone_output(1.0, 0.5);
-    after.faces.push(30);
-    after.face_surfaces.push(binding(30, 310));
-    after.surface_cylinders = vec![cylinder_at(310, CYLINDER_ORIGIN, NORMAL_Z, 2.0)].into();
-    let updated: BTreeSet<i64> = [10, 30, 50].into_iter().collect();
-    let motion = translate(0.0, 0.0, 2.0);
-    let counted =
-        |members: &[u32]| moved_face_selection(members, &motion, &updated, &before, &after);
-    assert_eq!(counted(&[1]), Some(vec![10]));
-    assert_eq!(counted(&[1, 2]), None);
-    assert_eq!(counted(&[1, 2, 3]), None);
-    for second in [30, 50] {
-        let plane = member(1, "bounded_face", &[10]);
-        let other = member(2, "bounded_face", &[second]);
-        let recipes = recipe_face_selection(&[1, 2], &[&plane, &other], &before);
-        assert_eq!(
-            group_selection(counted(&[1, 2]), recipes, || None),
-            Some(vec![10, second])
-        );
+    let (before, after) = stepped_shaft();
+    let one_cone = changes(&[10, 30, 50], &[], &[]);
+    let two_cones = changes(&[10, 30, 50, 60], &[], &[]);
+    for (slots, changes) in [
+        ([10, 30], &one_cone),
+        ([10, 50], &one_cone),
+        ([10, 30], &two_cones),
+        ([10, 60], &two_cones),
+    ] {
+        let read = grouped(&slots, changes, &before, &after);
+        assert_eq!(read, [None, Some(slots.to_vec())]);
+    }
+    assert_eq!(grouped(&[10, 60], &one_cone, &before, &after), [None, None]);
+    let plane = grouped(&[10], &two_cones, &before, &after);
+    assert_eq!(plane, [Some(vec![10]), Some(vec![10])]);
+}
+#[test]
+fn a_moved_cone_or_a_resting_cylinder_that_is_stored_again_is_a_candidate_too() {
+    let (before, mut after) = stepped_shaft();
+    after.faces = vec![10, 30, 51].into();
+    after.face_surfaces = vec![binding(10, 110), binding(30, 310), binding(51, 510)].into();
+    let cone = changes(&[10, 30], &[50], &[51]);
+    for slots in [[10, 30], [10, 50]] {
+        let read = grouped(&slots, &cone, &before, &after);
+        assert_eq!(read, [None, Some(slots.to_vec())]);
+    }
+    let plane = grouped(&[10], &cone, &before, &after);
+    assert_eq!(plane, [Some(vec![10]), Some(vec![10])]);
+
+    after.faces = vec![10, 31, 50].into();
+    after.face_surfaces = vec![binding(10, 110), binding(31, 310), binding(50, 510)].into();
+    let cylinder = changes(&[10, 50], &[30], &[31]);
+    for slots in [[10, 30], [10, 50]] {
+        let read = grouped(&slots, &cylinder, &before, &after);
+        assert_eq!(read, [None, Some(slots.to_vec())]);
+    }
+}
+#[test]
+fn a_deleted_face_that_nothing_replaces_is_a_candidate_too() {
+    let (before, mut after) = stepped_shaft();
+    after.faces = vec![10, 30, 50].into();
+    let beside_cylinder = changes(&[10, 30], &[60], &[]);
+    assert_eq!(
+        grouped(&[10, 60], &beside_cylinder, &before, &after),
+        [Some(vec![10, 30]), Some(vec![10, 60])]
+    );
+    let beside_cone = changes(&[10, 50], &[60], &[]);
+    for slots in [[10, 50], [10, 60]] {
+        let read = grouped(&slots, &beside_cone, &before, &after);
+        assert_eq!(read, [None, Some(slots.to_vec())]);
     }
 }
 fn changes(updated: &[i64], deleted: &[i64], inserted: &[i64]) -> FaceChanges {
