@@ -16,7 +16,8 @@ use crate::xt::emitted::replay_solves::ReplaySolves;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::canal::{canal_parameters, section_turn};
 use cadmpeg_ir::eval::foot::{
-    bounded_pcurve_foot, curve_foot, surface_foot, FootAxis, FootJet, FootSearch, SecondOrderJet,
+    bounded_pcurve_foot, curve_foot, surface_foot, Foot, FootAxis, FootJet, FootSearch,
+    SecondOrderJet,
 };
 use cadmpeg_ir::eval::model_surface_partials_by_id;
 use cadmpeg_ir::eval::model_surface_point_by_id;
@@ -669,32 +670,19 @@ fn admitted_blend_parameters(
     depth: usize,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<[f64; 2]>, cadmpeg_core::decode::ResourceLimit> {
-    let start = Point2::new(u, v);
-    let foot = refine_blend_surface_parameters_with_section_domain_and_budget(
+    let foot = blend_surface_foot(
         index,
         surface,
         point,
-        start,
+        Point2::new(u, v),
         depth,
         section_domain,
         geometry_budget,
-    )?
-    .unwrap_or(start);
-    if !section_domain.contains(foot.v) {
-        return Ok(None);
-    }
-    let place = blend_surface_point_inner_with_index_and_budget(
-        index,
-        surface,
-        foot.u,
-        foot.v,
-        depth,
-        geometry_budget,
     )?;
-    let fits = place.is_some_and(|place| {
-        fit_tolerance.is_none_or(|tolerance| place.distance(point) <= tolerance)
-    });
-    Ok(fits.then_some([foot.u, foot.v]))
+    Ok(foot
+        .filter(|foot| fit_tolerance.is_none_or(|tolerance| foot.distance <= tolerance))
+        .map(|foot| foot.parameters.map(cadmpeg_ir::scalar::FiniteReal::get))
+        .filter(|&[_, v]| section_domain.contains(v)))
 }
 
 /// The spine parameters of a blend: the domain of a NURBS spine, any value on
@@ -750,7 +738,7 @@ pub(crate) fn refine_blend_surface_parameters(
 ) -> Result<Option<Point2>, cadmpeg_core::decode::ResourceLimit> {
     let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
     let geometry_budget = GeometryWorkBudget::from_context(ctx, MAX_ADAPTIVE_GEOMETRY_WORK);
-    refine_blend_surface_parameters_with_section_domain_and_budget(
+    let foot = blend_surface_foot(
         &index,
         surface,
         point,
@@ -758,10 +746,11 @@ pub(crate) fn refine_blend_surface_parameters(
         depth,
         BlendSectionDomain::Canonical,
         &geometry_budget,
-    )
+    )?;
+    Ok(foot.map(|foot| Point2::new(foot.parameters[0].get(), foot.parameters[1].get())))
 }
 
-fn refine_blend_surface_parameters_with_section_domain_and_budget(
+fn blend_surface_foot(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     surface: &SurfaceId,
     point: Point3,
@@ -769,7 +758,7 @@ fn refine_blend_surface_parameters_with_section_domain_and_budget(
     depth: usize,
     section_domain: BlendSectionDomain,
     geometry_budget: &GeometryWorkBudget<'_>,
-) -> Result<Option<Point2>, cadmpeg_core::decode::ResourceLimit> {
+) -> Result<Option<Foot<2>>, cadmpeg_core::decode::ResourceLimit> {
     if depth >= 32 {
         return Ok(None);
     }
@@ -803,7 +792,7 @@ fn refine_blend_surface_parameters_with_section_domain_and_budget(
             geometry_budget,
         )
     };
-    let foot = surface_foot(&search, point, [seed_u, seed_v], |[u, v], limit| {
+    surface_foot(&search, point, [seed_u, seed_v], |[u, v], limit| {
         let (u, v) = (u.get(), v.get());
         let Some(position) = point_at(u, v)?
             .filter(|position| position.distance(point) <= limit)
@@ -864,8 +853,7 @@ fn refine_blend_surface_parameters_with_section_domain_and_budget(
                 .zip(dv.and_then(FiniteVector3::new))
                 .map(|(du, dv)| [du, dv]),
         }))
-    })?;
-    Ok(foot.map(|foot| Point2::new(foot.parameters[0].get(), foot.parameters[1].get())))
+    })
 }
 
 /// Evaluate a decoded carrier through the shared procedural evaluator.

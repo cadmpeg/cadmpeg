@@ -3036,7 +3036,7 @@ fn attempt_support_uv_lane(
                                     geometry_budget,
                                 )?;
                             }
-                            if parameters.is_none() {
+                            if parameters.is_none() && seed.is_none() {
                                 let mut uncached_grid = None;
                                 if !grids.contains(surface_id) {
                                     let grid = blend_surface_parameter_grid_with_index_and_budget(
@@ -3045,9 +3045,8 @@ fn attempt_support_uv_lane(
                                         0,
                                         geometry_budget,
                                     )?;
-                                    if origin == SeedOrigin::Decoded
-                                        && (!geometry_budget.exhausted()
-                                            || lane_geometry_budget.exhausted())
+                                    if !geometry_budget.exhausted()
+                                        || lane_geometry_budget.exhausted()
                                     {
                                         grids.insert(surface_id.clone(), grid);
                                     } else {
