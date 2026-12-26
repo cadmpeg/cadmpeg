@@ -6,6 +6,7 @@
     clippy::uninlined_format_args
 )]
 
+mod combine_list_prologue;
 mod derived_instance;
 mod draft_flags;
 mod flange;
