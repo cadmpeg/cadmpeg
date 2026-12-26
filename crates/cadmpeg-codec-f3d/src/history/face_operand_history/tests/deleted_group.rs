@@ -11,7 +11,8 @@ use crate::test_support::history::{
     tetrahedron_topology, two_tetrahedra_topology,
 };
 use cadmpeg_f3d_native::history_records::{
-    AsmEntityVersion, AsmHistoricalCarrierBinding, AsmHistoricalTopology,
+    AsmEntityVersion, AsmHistoricalCarrierBinding, AsmHistoricalPersistentSubentityTag,
+    AsmHistoricalTopology,
 };
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_f3d_native::records::identity::Located;
@@ -30,6 +31,7 @@ fn bind_between(
         &[],
     )
 }
+
 pub(super) fn bind_operation(
     kind: DesignFeatureKind,
     operand: DesignFaceOperand,
@@ -103,6 +105,22 @@ pub(super) fn bind_member(
         operand.resolved_face_slots,
         losses.into_iter().map(|loss| loss.code).collect(),
     )
+}
+
+pub(super) fn named_in_part(
+    faces: &[i64],
+) -> (DesignFaceOperand, Vec<AsmHistoricalPersistentSubentityTag>) {
+    let mut operand = face_operand_21(1, &[0, -1, 3]);
+    change_boundary(&mut operand, 103);
+    for reference in &mut operand.recipe_references {
+        reference.token = "gone".into();
+    }
+    operand.recipe_references[0].token = "own".into();
+    let tags = faces
+        .iter()
+        .map(|face| face_name_tag(*face, "own", &[0, 7]))
+        .collect();
+    (operand, tags)
 }
 pub(super) fn copied_body() -> (DesignFaceOperand, AsmHistoricalTopology) {
     let mut topology = two_tetrahedra_topology();
