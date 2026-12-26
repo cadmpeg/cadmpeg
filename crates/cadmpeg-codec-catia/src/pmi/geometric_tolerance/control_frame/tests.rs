@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Statements of synthetic control frames (`catia.md` §7.3.1).
 
+use cadmpeg_ir::pmi::{PmiQuantity, PmiValue};
+use cadmpeg_ir::scalar::PositiveLength;
+
 use super::*;
 use crate::native::CatiaNative;
 use crate::test_support::test_feature_tree::{named_stream, NamedEntity, Property};
 use crate::test_support::with_service_context;
 
 const FRAME: u8 = 40;
-const MILLIMETRES: f64 = 1.0e-9;
 
 /// The link of an annotation to the control frame `entity`.
 pub(in crate::pmi::geometric_tolerance) fn link(entity: u32) -> Vec<u8> {
@@ -68,20 +70,25 @@ fn row<'r>(value: f64, datums: &[&[&'r str]]) -> Row<'r> {
         magnitude: magnitude(value),
         datums: datums.iter().map(|labels| labels.to_vec()).collect(),
         conditions: None,
+        lengths: Lengths::default(),
     }
 }
 
 /// The statement of a tolerance of `value` millimetres that `cell` displays.
 fn tolerance(value: f64, cell: &[&str]) -> Option<Statement> {
-    read(&[frame(&[&[cell]])], |frame| {
-        frame?.statement(0, &row(value, &[]))
-    })
+    tolerance_with(value, Lengths::default(), cell)
 }
 
-#[track_caller]
-fn assert_length(found: Option<f64>, expected: f64) {
-    let found = found.expect("a length");
-    assert!((found - expected).abs() < MILLIMETRES, "{found} {expected}");
+/// The statement of a tolerance of `value` millimetres that also states
+/// `lengths`.
+fn tolerance_with(value: f64, lengths: Lengths, cell: &[&str]) -> Option<Statement> {
+    read(&[frame(&[&[cell]])], |frame| {
+        let stated = Row {
+            lengths,
+            ..row(value, &[])
+        };
+        frame?.statement(0, &stated)
+    })
 }
 
 #[test]
@@ -155,51 +162,107 @@ fn an_unknown_part_of_a_tolerance_box_has_no_statement() {
 }
 
 #[test]
-fn the_magnitude_selects_the_unit_of_the_displayed_lengths() {
-    let projection = |value, cell: &[&str]| match tolerance(value, cell)?.modifiers[..] {
-        [ToleranceModifier::ProjectedZone { length }] => length.map(PositiveLength::get),
-        _ => None,
+fn a_projection_has_the_stored_length_that_the_display_shows() {
+    let projected = |value, stored: Option<f64>, cell: &[&str]| {
+        let lengths = Lengths {
+            projection: stored.and_then(PositiveLength::new),
+            ..Lengths::default()
+        };
+        match tolerance_with(value, lengths, cell)?.modifiers[..] {
+            [ToleranceModifier::ProjectedZone { length }] => length.map(PositiveLength::get),
+            _ => None,
+        }
     };
-    assert_length(projection(1.27, &[".050", "<PROJTOLZONE>", ".260"]), 6.604);
-    assert_length(projection(0.05, &[".050", "<PROJTOLZONE>", ".260"]), 0.26);
-    // The display rounds the magnitude.
-    assert_length(projection(0.08, &[".003", "<PROJTOLZONE>", "1"]), 25.4);
-    // Another unit, and a magnitude that does not tell the unit.
-    assert_eq!(projection(5.0, &[".050", "<PROJTOLZONE>", ".260"]), None);
-    assert_eq!(projection(0.0, &["0", "<PROJTOLZONE>", ".260"]), None);
+    let cell = &[".050", "<PROJTOLZONE>", ".260"];
+    assert_eq!(projected(1.27, Some(6.604), cell), Some(6.604));
+    assert_eq!(projected(0.05, Some(0.26), cell), Some(0.26));
+    // The display rounds both lengths.
+    let rounded = &[".003", "<PROJTOLZONE>", ".26"];
+    assert_eq!(projected(0.08, Some(6.604), rounded), Some(6.604));
+    // The numbers have two units, no known unit, or no stored length.
+    assert_eq!(projected(1.27, Some(0.26), cell), None);
+    assert_eq!(projected(0.5, Some(2.6), cell), None);
+    assert_eq!(projected(1.27, None, cell), None);
+    // A stored length that the display does not show is not in use.
+    assert!(tolerance_with(
+        1.27,
+        Lengths {
+            projection: PositiveLength::new(6.604),
+            ..Lengths::default()
+        },
+        &[".050"]
+    )
+    .is_some_and(|statement| statement.modifiers.is_empty()));
+}
+
+#[test]
+fn the_display_must_show_the_magnitude_in_a_known_unit() {
+    for (value, shown) in [(0.5, true), (12.7, true), (5.0, false), (0.0, false)] {
+        assert_eq!(tolerance(value, &["0.50"]).is_some(), shown, "{value}");
+    }
     assert!(tolerance(0.0, &["0", "<MAXMATERIAL>"]).is_some());
 }
 
 #[test]
-fn a_unit_basis_is_a_length_a_circle_or_a_rectangle() {
-    let unit = |cell: &[&str]| {
-        let unit = tolerance(0.127, cell)?.unit?;
-        let second = unit.second.map(|second| second.value.get());
-        Some((unit.size.value.get(), unit.area, second))
+fn a_unit_basis_has_the_stored_sizes_and_the_displayed_shape() {
+    let length = |value| PmiValue::new(value, PmiQuantity::Length).unwrap();
+    let basis = |area, second: Option<f64>| UnitBasis {
+        size: length(6.35),
+        area,
+        second: second.map(length),
     };
-    let (size, area, second) = unit(&[".005/", "<DIAMETER>", "1.00"]).expect("a circle");
-    assert_length(Some(size), 25.4);
-    assert_eq!((area, second), (Some(DefinedAreaUnit::Circular), None));
-    let (size, area, second) = unit(&[".005/.250X.500"]).expect("a rectangle");
-    assert_length(Some(size), 6.35);
-    assert_length(second, 12.7);
-    assert_eq!(area, Some(DefinedAreaUnit::Rectangular));
-    let (size, area, second) = unit(&[".005/2"]).expect("a length");
-    assert_length(Some(size), 50.8);
-    assert_eq!((area, second), (None, None));
-    assert_eq!(tolerance(0.127, &[".005/0"]), None);
+    let line = basis(None, None);
+    let circle = basis(Some(DefinedAreaUnit::Circular), None);
+    let rectangle = basis(Some(DefinedAreaUnit::Rectangular), Some(12.7));
+    let cells = [
+        (line, &[".005/.250"][..]),
+        (circle, &[".005/", "<DIAMETER>", ".250"]),
+        (rectangle.clone(), &[".005/.250X.500"]),
+    ];
+    let unit = |unit, cell: &[&str]| {
+        let lengths = Lengths {
+            unit,
+            ..Lengths::default()
+        };
+        tolerance_with(0.127, lengths, cell)?.unit
+    };
+    for (stored, _) in &cells {
+        for (displayed, cell) in &cells {
+            let expected = (stored == displayed).then(|| stored.clone());
+            assert_eq!(
+                unit(Some(stored.clone()), cell),
+                expected,
+                "{stored:?} {cell:?}"
+            );
+        }
+        assert_eq!(unit(Some(stored.clone()), &[".005"]), None);
+    }
+    assert_eq!(unit(None, &[".005/.250"]), None);
+    assert_eq!(unit(Some(rectangle), &[".005/.500X.250"]), None);
 }
 
 #[test]
-fn an_unequally_disposed_zone_states_its_displacement() {
-    let displacement = |cell: &[&str]| {
-        let statement = tolerance(2.5, cell)?;
+fn an_unequally_disposed_zone_has_the_stored_displacement() {
+    let displaced = |stored: Option<f64>, cell: &[&str]| {
+        let lengths = Lengths {
+            displacement: stored.and_then(Length::new),
+            ..Lengths::default()
+        };
+        let statement = tolerance_with(2.5, lengths, cell)?;
         assert!(statement.modifiers.is_empty());
         statement.displacement.map(Length::get)
     };
-    assert_length(displacement(&["2.5", "<Unequally>", "0"]), 0.0);
-    assert_length(displacement(&["2.5", "<Unequally>", "0.8"]), 0.8);
-    assert_eq!(displacement(&["2.5"]), None);
+    assert_eq!(
+        displaced(Some(0.0), &["2.5", "<Unequally>", "0"]),
+        Some(0.0)
+    );
+    assert_eq!(
+        displaced(Some(0.8), &["2.5", "<Unequally>", "0.8"]),
+        Some(0.8)
+    );
+    assert_eq!(displaced(Some(0.8), &["2.5", "<Unequally>", "0.5"]), None);
+    assert_eq!(displaced(None, &["2.5", "<Unequally>", "0.8"]), None);
+    assert_eq!(displaced(Some(0.8), &["2.5"]), None);
 }
 
 #[test]

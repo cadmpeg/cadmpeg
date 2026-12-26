@@ -9,7 +9,7 @@ use crate::test_support::test_feature_tree::{named_stream, NamedEntity, Property
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::pmi::modifiers::{DatumModifier, ToleranceModifier};
+use cadmpeg_ir::pmi::modifiers::{DatumModifier, DefinedAreaUnit, ToleranceModifier};
 use cadmpeg_ir::pmi::zones::ToleranceZoneForm;
 use cadmpeg_ir::pmi::{GeometricToleranceKind, PmiDefinition, PmiTarget, PresentationForm};
 use cadmpeg_ir::topology::Unstated;
@@ -60,6 +60,15 @@ const CATALOG: &[&str] = &[
     "RGESpecObject",
     "AgregatedGeom",
     "RGEComponent",
+    "UnitBasisBloc",
+    "CATTPSTolUnitBasisData",
+    "ResNumValue",
+    "ResTabValue",
+    "UnitBasisLength1",
+    "UnitBasisLength2",
+    "ShiftedProfBloc",
+    "CATTPSShiftedProfData",
+    "ProfNumValue",
 ];
 
 fn selector(name: &str, compact: bool) -> Vec<u8> {
@@ -154,6 +163,9 @@ struct Options {
     material: u32,
     /// The control frame that the tolerance links.
     link: Option<u32>,
+    /// The shape of the unit basis.
+    unit_basis: Option<u32>,
+    displacement: Option<f64>,
 }
 
 impl Default for Options {
@@ -173,6 +185,8 @@ impl Default for Options {
             main_value: 0.762,
             material: 0,
             link: None,
+            unit_basis: None,
+            displacement: None,
         }
     }
 }
@@ -357,6 +371,14 @@ fn source_records(options: Options) -> Vec<(Vec<u8>, Vec<u8>)> {
     if !matches!(options.case, FixtureCase::MissingSecondaryField) {
         declarations.extend(secondary_declaration);
     }
+    if let Some(shape) = options.unit_basis {
+        let names = ["UnitBasisBloc", "CATTPSTolUnitBasisData"];
+        declarations.extend(scalar_declaration(names, &[0, shape], None, options));
+    }
+    if options.displacement.is_some() {
+        let names = ["ShiftedProfBloc", "CATTPSShiftedProfData"];
+        declarations.extend(scalar_declaration(names, &[0], None, options));
+    }
     let tol = instance_field(
         ["TolBloc", "CATTPSToleranceData"],
         &[
@@ -421,6 +443,22 @@ fn source_records(options: Options) -> Vec<(Vec<u8>, Vec<u8>)> {
     for _ in 0..with_drf_fields {
         fields.extend(&with_drf);
     }
+    if options.unit_basis.is_some() {
+        fields.extend(instance_field(
+            ["UnitBasisBloc", "CATTPSTolUnitBasisData"],
+            &[],
+            &[14, 15, 16, 17].map(|parameter| Some(id(parameter))),
+            options,
+        ));
+    }
+    if options.displacement.is_some() {
+        fields.extend(instance_field(
+            ["ShiftedProfBloc", "CATTPSShiftedProfData"],
+            &[],
+            &[Some(id(18)), None],
+            options,
+        ));
+    }
     let mut records = vec![(
         inline_entity(
             id(1),
@@ -432,6 +470,8 @@ fn source_records(options: Options) -> Vec<(Vec<u8>, Vec<u8>)> {
             fields,
             2 + with_drf_fields
                 + u8::from(options.link.is_some())
+                + u8::from(options.unit_basis.is_some())
+                + u8::from(options.displacement.is_some())
                 + u8::from(matches!(options.case, FixtureCase::InstanceBlobDecoy))
                 + u8::from(matches!(options.case, FixtureCase::DuplicateField)),
         ),
@@ -559,6 +599,22 @@ fn source_records(options: Options) -> Vec<(Vec<u8>, Vec<u8>)> {
             inline_entity(id(14), ["aspect", "CATMmrTTRS"], Vec::new(), options),
             instance(Vec::new(), 0),
         ));
+    }
+    if options.unit_basis.is_some() || options.displacement.is_some() {
+        for (parameter, role, value) in [
+            (14, "ResNumValue", Some(0.05)),
+            (15, "ResTabValue", None),
+            (16, "UnitBasisLength1", Some(6.35)),
+            (17, "UnitBasisLength2", Some(12.7)),
+            (
+                18,
+                "ProfNumValue",
+                Some(options.displacement.unwrap_or(0.0)),
+            ),
+        ] {
+            let parameter = id(parameter);
+            records.push(primitive(parameter, id(1), role, value, None, options));
+        }
     }
     records
 }
@@ -1771,6 +1827,74 @@ fn a_displayed_frame_states_the_modifiers_of_its_tolerance_and_its_datums() {
         assert_eq!(note.text.as_deref(), Some("2 SURFACES"));
         assert_eq!(note.semantics, std::slice::from_ref(&tolerance.id));
     }
+}
+
+#[test]
+fn a_displayed_unit_and_displacement_have_the_stored_lengths() {
+    let displaying = |cell: &'static str| {
+        named_stream(&[displayed(
+            &[4],
+            &[cell, r"{{\ql\f1 A}}", r"{{\ql\f1 B}}", r"{{\ql\f1 C}}"],
+        )])
+    };
+    let definition = |options: Options, cell| {
+        let options = Options {
+            subtype: 22,
+            link: Some(FRAME.into()),
+            ..options
+        };
+        let drawing = displaying(cell);
+        let (ir, stats) = decode_with(&fixture(options), &SelectedTargets::default(), &drawing);
+        assert_eq!(stats.main_tolerances, 1);
+        let [PmiDefinition::GeometricTolerance {
+            defined_unit,
+            defined_area_unit,
+            defined_area_second_unit,
+            displacement,
+            ..
+        }] = tolerances(&ir)[..]
+        else {
+            panic!("one tolerance");
+        };
+        let size = defined_unit.map(|size| size.value.get());
+        let second = defined_area_second_unit.map(|size| size.value.get());
+        let displacement = displacement.map(cadmpeg_ir::scalar::Length::get);
+        (
+            (size, defined_area_unit.clone(), second, displacement),
+            stats.unresolved_semantics,
+        )
+    };
+    let unit = |shape, cell| {
+        let options = Options {
+            unit_basis: Some(shape),
+            ..Options::default()
+        };
+        definition(options, cell)
+    };
+    let line = r"{{\ql\f1 .030/.250}}";
+    let circle = r"{{\ql\f1 .030/}{\ql\f1 \symb <DIAMETER>}{\ql\f1 .250}}";
+    let rectangle = r"{{\ql\f1 .030/.250X.500}}";
+    let unread = ((None, None, None, None), 1);
+    assert_eq!(unit(2, line), ((Some(6.35), None, None, None), 0));
+    let area = Some(DefinedAreaUnit::Circular);
+    assert_eq!(unit(1, circle), ((Some(6.35), area, None, None), 0));
+    let area = Some(DefinedAreaUnit::Rectangular);
+    assert_eq!(
+        unit(3, rectangle),
+        ((Some(6.35), area, Some(12.7), None), 0)
+    );
+    assert_eq!(unit(1, line), unread);
+    assert_eq!(unit(4, line), unread);
+    let displaced = Options {
+        displacement: Some(0.254),
+        ..Options::default()
+    };
+    let cell = r"{{\ql\f1 .030}{\ql\f1 \symb <Unequally>}{\ql\f1 .010}}";
+    assert_eq!(
+        definition(displaced, cell),
+        ((None, None, None, Some(0.254)), 0)
+    );
+    assert_eq!(definition(Options::default(), cell), unread);
 }
 
 #[test]

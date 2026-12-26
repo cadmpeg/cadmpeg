@@ -8,16 +8,17 @@ use cadmpeg_core::decode::{u64_from_index, unique_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::pmi::modifiers::{DatumModifier, DefinedAreaUnit, ToleranceModifier};
 use cadmpeg_ir::pmi::zones::{ToleranceZone, ToleranceZoneForm};
-use cadmpeg_ir::pmi::{PmiMagnitude, PmiQuantity, PmiValue};
-use cadmpeg_ir::scalar::{Length, PositiveLength};
+use cadmpeg_ir::pmi::PmiMagnitude;
+use cadmpeg_ir::scalar::Length;
 
+use super::lengths::{Lengths, UnitBasis};
 use crate::native::named_records::{NamedRecord, NamedRecords};
 
 const CONTROL_FRAME: &str = "DftGDT";
 const LEADER: &str = "DrwLeader";
 /// The tail symbol of a leader that applies the tolerance all around.
 const ALL_AROUND_TAIL: i32 = 1;
-/// The millimetres in the unit of the displayed numbers.
+/// The millimetres in each unit that a drawing displays.
 const SCALES: [f64; 2] = [1.0, 25.4];
 const SEPARATE_REQUIREMENT: &str = "SEP REQT";
 
@@ -136,14 +137,6 @@ fn tokens<'t>(runs: &[Run<'t>]) -> Option<Vec<Token<'t>>> {
     Some(tokens)
 }
 
-/// The size of the length or the area that a tolerance applies to.
-#[derive(Debug, PartialEq)]
-pub(super) struct UnitBasis {
-    pub(super) size: PmiValue,
-    pub(super) area: Option<DefinedAreaUnit>,
-    pub(super) second: Option<PmiValue>,
-}
-
 /// What one row of a control frame states beside its value and its datums.
 #[derive(Debug, Default, PartialEq)]
 pub(super) struct Statement {
@@ -212,6 +205,7 @@ pub(super) struct Row<'r> {
     /// The labels of the datums of each precedence.
     pub(super) datums: Vec<Vec<&'r str>>,
     pub(super) conditions: Option<Conditions>,
+    pub(super) lengths: Lengths,
 }
 
 pub(super) struct ControlFrame<'n> {
@@ -232,7 +226,7 @@ impl ControlFrame<'_> {
     /// The statement of the row at `at`, where the row displays `stated`.
     pub(super) fn statement(&self, at: usize, stated: &Row<'_>) -> Option<Statement> {
         let (tolerance, datums) = self.rows.get(at)?.split_first()?;
-        let mut statement = tolerance_cell(tolerance, stated.magnitude)?;
+        let mut statement = tolerance_cell(tolerance, stated)?;
         if datums.len() != stated.datums.len() {
             return None;
         }
@@ -258,7 +252,9 @@ impl ControlFrame<'_> {
     }
 }
 
-fn tolerance_cell(cell: &[Run<'_>], magnitude: PmiMagnitude) -> Option<Statement> {
+/// The display gives the form of the statement. Each of its lengths is a stored
+/// length, and all displayed numbers must show these lengths in one unit.
+fn tolerance_cell(cell: &[Run<'_>], stated: &Row<'_>) -> Option<Statement> {
     let tokens = tokens(cell)?;
     let (form, rest) = match tokens.as_slice() {
         [Token::Spherical, Token::Symbol("DIAMETER"), rest @ ..] => {
@@ -272,49 +268,27 @@ fn tolerance_cell(cell: &[Run<'_>], magnitude: PmiMagnitude) -> Option<Statement
     let [Token::Number(value), rest @ ..] = rest else {
         return None;
     };
-    let magnitude = magnitude.get().value.get();
-    let mut scales = SCALES
-        .into_iter()
-        .filter(|scale| value.shows(magnitude / scale));
-    let first = scales.next()?;
-    let scale = scales.next().is_none().then_some(first);
-    let length = |number: Number| {
-        if number.value == 0.0 {
-            Some(0.0)
-        } else {
-            Some(number.value * scale?)
+    let mut shown = vec![(*value, stated.magnitude.get().value.get())];
+    let (area, sizes, mut rest) = match rest {
+        [Token::Per, Token::Symbol("DIAMETER"), Token::Number(diameter), rest @ ..] => {
+            (Some(DefinedAreaUnit::Circular), vec![*diameter], rest)
         }
-    };
-    let size = |number: Number| {
-        let length = length(number).filter(|length| *length > 0.0)?;
-        PmiValue::new(length, PmiQuantity::Length)
-    };
-    let (unit, mut rest) = match rest {
-        [Token::Per, Token::Symbol("DIAMETER"), Token::Number(diameter), rest @ ..] => (
-            Some(UnitBasis {
-                size: size(*diameter)?,
-                area: Some(DefinedAreaUnit::Circular),
-                second: None,
-            }),
-            rest,
-        ),
         [Token::Per, Token::Number(first), Token::By, Token::Number(second), rest @ ..] => (
-            Some(UnitBasis {
-                size: size(*first)?,
-                area: Some(DefinedAreaUnit::Rectangular),
-                second: Some(size(*second)?),
-            }),
+            Some(DefinedAreaUnit::Rectangular),
+            vec![*first, *second],
             rest,
         ),
-        [Token::Per, Token::Number(first), rest @ ..] => (
-            Some(UnitBasis {
-                size: size(*first)?,
-                area: None,
-                second: None,
-            }),
-            rest,
-        ),
-        rest => (None, rest),
+        [Token::Per, Token::Number(length), rest @ ..] => (None, vec![*length], rest),
+        rest => (None, Vec::new(), rest),
+    };
+    let unit = if sizes.is_empty() {
+        None
+    } else {
+        let unit = stated.lengths.unit.as_ref();
+        let unit = unit.filter(|unit| unit.area == area)?;
+        let stored = [Some(unit.size), unit.second].into_iter().flatten();
+        shown.extend(sizes.into_iter().zip(stored.map(|size| size.value.get())));
+        Some(unit.clone())
     };
     let mut statement = Statement {
         zones: form
@@ -337,15 +311,19 @@ fn tolerance_cell(cell: &[Run<'_>], magnitude: PmiMagnitude) -> Option<Statement
             ("ST", _) => ToleranceModifier::StatisticalTolerance,
             ("PROJTOLZONE", [Token::Number(number), after @ ..]) => {
                 rest = after;
+                let length = stated.lengths.projection?;
+                shown.push((*number, length.get()));
                 ToleranceModifier::ProjectedZone {
-                    length: Some(PositiveLength::new(length(*number)?)?),
+                    length: Some(length),
                 }
             }
             ("Unequally", [Token::Number(number), after @ ..])
                 if statement.displacement.is_none() =>
             {
                 rest = after;
-                statement.displacement = Some(Length::new(length(*number)?)?);
+                let displacement = stated.lengths.displacement?;
+                shown.push((*number, displacement.get()));
+                statement.displacement = Some(displacement);
                 continue;
             }
             _ => return None,
@@ -355,7 +333,11 @@ fn tolerance_cell(cell: &[Run<'_>], magnitude: PmiMagnitude) -> Option<Statement
         }
         statement.modifiers.push(modifier);
     }
-    rest.is_empty().then_some(statement)
+    let agrees = SCALES.iter().any(|scale| {
+        let mut shown = shown.iter();
+        shown.all(|(number, length)| number.shows(length / scale))
+    });
+    (rest.is_empty() && agrees).then_some(statement)
 }
 
 /// The labels of the datums of one box and the modifiers of each.

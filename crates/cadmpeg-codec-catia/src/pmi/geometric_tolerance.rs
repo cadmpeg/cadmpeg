@@ -30,6 +30,7 @@ use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 pub(crate) mod aspect;
 mod control_frame;
+mod lengths;
 
 use aspect::{SelectedTargets, Targets};
 use control_frame::{Conditions, ControlFrame, ControlFrames, Row, Statement};
@@ -1345,6 +1346,8 @@ pub(crate) fn transfer(
                     _ => None,
                 };
                 let drawn = drawn.filter(|drawn| Some(drawn.rows()) == segments);
+                let lengths = graph.lengths(named, entity);
+                let lower_lengths = lengths.lower();
                 let mut upper_segment = None;
                 let mut displayed = Vec::new();
                 if let Some(magnitude) = main {
@@ -1358,6 +1361,7 @@ pub(crate) fn transfer(
                             magnitude: magnitude.0?,
                             datums: labels(main_frame),
                             conditions: Some(conditions),
+                            lengths,
                         };
                         drawn.as_ref()?.statement(0, &stated)
                     });
@@ -1422,6 +1426,7 @@ pub(crate) fn transfer(
                             magnitude,
                             datums: labels(secondary_frame),
                             conditions: None,
+                            lengths: lower_lengths,
                         };
                         drawn.as_ref()?.statement(1, &stated)
                     });
