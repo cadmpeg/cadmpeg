@@ -72,7 +72,7 @@ These targets exercise format detection, container inspection, and full decoding
 | ACIS / ASM | `sat_container` |
 | Creo View | `pvz_container` |
 | OpenUSD | `usd_container`, `usd_crate`, `usd_package` |
-| Other codecs | `solidedge_codec`, `ironcad_codec`, `xt_codec` |
+| Other codecs | `solidedge_codec`, `ironcad_codec`, `xt_codec`, `jt_codec` |
 
 ### Native writing and round-trip
 

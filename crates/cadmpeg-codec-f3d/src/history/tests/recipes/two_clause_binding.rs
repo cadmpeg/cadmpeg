@@ -149,7 +149,7 @@ fn bound_with_notes(
         std::slice::from_mut(&mut records.operand),
         std::slice::from_ref(&records.scope),
         &[],
-        crate::history::binding_histories::BindingHistories::Shared(std::slice::from_ref(&history)),
+        std::slice::from_ref(&history),
         &scope_histories,
     )
     .unwrap();
@@ -542,7 +542,7 @@ fn an_edge_of_one_of_several_histories_charges_the_history_assumption() {
             &mut operands,
             std::slice::from_ref(&records.scope),
             &[],
-            crate::history::binding_histories::BindingHistories::Shared(&histories),
+            &histories,
             &HashMap::new(),
         )
         .unwrap();

@@ -484,6 +484,7 @@ fn a_full_turn_about_a_centreline_picks_it_and_binds_its_angle() {
     let (parameters, _, _) = entries.parameters(
         &definition,
         &super::super::parameters::Readings {
+            turns: std::collections::HashSet::new(),
             decoded: super::super::parameters::Decoded::new(
                 &part.read.parameters,
                 &[],

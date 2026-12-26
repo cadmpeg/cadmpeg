@@ -471,37 +471,39 @@ fn a_direct_unestablished_schema_frames_with_the_assumed_field_lists() {
 }
 
 #[test]
-fn a_schema_16100_list_frames_with_the_schema_30100_list_layout() {
+fn schemas_14000_to_16100_frame_a_list_with_the_schema_30100_list_layout() {
     use crate::records::{AssumedFieldLists, AssumedSchema};
     with_decode_context(|_ctx| {
-        let mut bytes = header(16100, false);
-        bytes.extend_from_slice(&70u16.to_be_bytes());
-        bytes.extend_from_slice(&3u16.to_be_bytes());
-        bytes.extend_from_slice(&0u32.to_be_bytes());
-        bytes.extend_from_slice(&[4, 1]);
-        for pointer in [2u16, 1, 1] {
-            bytes.extend_from_slice(&pointer.to_be_bytes());
+        for schema in [14000_u32, 16004, 16100] {
+            let mut bytes = header(schema, false);
+            bytes.extend_from_slice(&70u16.to_be_bytes());
+            bytes.extend_from_slice(&3u16.to_be_bytes());
+            bytes.extend_from_slice(&0u32.to_be_bytes());
+            bytes.extend_from_slice(&[4, 1]);
+            for pointer in [2u16, 1, 1] {
+                bytes.extend_from_slice(&pointer.to_be_bytes());
+            }
+            for value in [1u32, 20, 1] {
+                bytes.extend_from_slice(&value.to_be_bytes());
+            }
+            for pointer in [9u16, 9] {
+                bytes.extend_from_slice(&pointer.to_be_bytes());
+            }
+            bytes.extend_from_slice(&END);
+            let PrimaryRead::Framed(parsed) = PrimaryRecords::read_source(&bytes).unwrap() else {
+                panic!("schema {schema} frames with the assumed lists");
+            };
+            assert!(parsed.is_complete());
+            assert_eq!(parsed.records.len(), 1);
+            assert_eq!(parsed.records[0].definition.kind, 70);
+            assert_eq!(
+                parsed.assumed_schema(),
+                Some(AssumedSchema {
+                    schema,
+                    lists: AssumedFieldLists::V16100,
+                })
+            );
         }
-        for value in [1u32, 20, 1] {
-            bytes.extend_from_slice(&value.to_be_bytes());
-        }
-        for pointer in [9u16, 9] {
-            bytes.extend_from_slice(&pointer.to_be_bytes());
-        }
-        bytes.extend_from_slice(&END);
-        let PrimaryRead::Framed(parsed) = PrimaryRecords::read_source(&bytes).unwrap() else {
-            panic!("schema 16100 frames with the assumed lists");
-        };
-        assert!(parsed.is_complete());
-        assert_eq!(parsed.records.len(), 1);
-        assert_eq!(parsed.records[0].definition.kind, 70);
-        assert_eq!(
-            parsed.assumed_schema(),
-            Some(AssumedSchema {
-                schema: 16100,
-                lists: AssumedFieldLists::V16100,
-            })
-        );
     });
 }
 

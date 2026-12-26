@@ -3,7 +3,6 @@
 
 use super::binding_histories::{
     history_state_indexes, scope_index as build_scope_index, visit_histories_with_topology,
-    BindingHistories,
 };
 use super::body_closures::{bodies_touching_faces, stable_ref};
 use super::body_index::CompleteBodyIndex;
@@ -31,13 +30,13 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
     operands: &mut [cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand],
     recipes: &[cadmpeg_f3d_native::records::recipes::ConstructionRecipe],
     scopes: &[cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
-    mut histories: BindingHistories<'_>,
+    histories: &[AsmHistory],
 ) -> Vec<(usize, LossNote)> {
     let mut losses = Vec::new();
-    if projection_was_finalized(histories.get()) {
+    if projection_was_finalized(histories) {
         return losses;
     }
-    let finalized = finalized_documents(histories.get());
+    let finalized = finalized_documents(histories);
     let is_finalized = |id: &str| finalized.contains(cadmpeg_f3d_native::ids::document_prefix(id));
     let scopes_by_key = build_scope_index(scopes);
     let recipes_by_id = recipes_by_id(recipes);
@@ -57,7 +56,7 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
     }
     let workers = cadmpeg_core::parallelism();
     let jobs: Vec<_> = if workers > 1 && operands.len() >= 32 {
-        let hist_slice = histories.get();
+        let hist_slice = histories;
         let chunk_size = (operands.len() / workers).clamp(8, 64);
         let chunks = operands.chunks(chunk_size).collect::<Vec<_>>();
         Schedule::at_once(workers)
@@ -84,7 +83,7 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
             .filter(|(_, operand)| !is_finalized(&operand.id))
             .filter_map(|(position, operand)| {
                 let (history, state, previous) =
-                    body_recipe_operand_state_indexes(operand, &scopes_by_key, histories.get())?;
+                    body_recipe_operand_state_indexes(operand, &scopes_by_key, histories)?;
                 Some((history, previous, (position, state)))
             })
             .collect()
@@ -98,7 +97,7 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
     {
         let snapshot: &[cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand] = operands;
         let batches = visit_histories_with_topology(
-            histories.reborrow(),
+            histories,
             jobs,
             true,
             |histories,
@@ -291,7 +290,7 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
         if let Some((history, previous)) = state {
             jobs.push((history, previous, (position, body_slot)));
         } else if let Some(linked) = links
-            .get_or_init(|| LastBodyLinks::new(histories.get()))
+            .get_or_init(|| LastBodyLinks::new(histories))
             .select(operand, &recipes_by_id)
             .filter(|linked| {
                 linked.body == body_slot && by_history.keys().eq(std::iter::once(&linked.history))
@@ -303,7 +302,7 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
         } else {
             let sources = by_history
                 .keys()
-                .filter_map(|history| histories.get().get(*history))
+                .filter_map(|history| histories.get(*history))
                 .map(|history| history.id.as_str())
                 .collect::<Vec<_>>()
                 .join(", ");
@@ -315,7 +314,7 @@ pub(crate) fn bind_body_recipe_operand_history_candidates(
         }
     }
     let face_batches = visit_histories_with_topology(
-        histories.reborrow(),
+        histories,
         jobs,
         true,
         |histories,

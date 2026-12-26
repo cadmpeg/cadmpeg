@@ -97,10 +97,43 @@ pub(super) struct BodyLinks {
     pub(super) shell: Option<u32>,
 }
 
-pub(super) type RegionLinks = [Option<u32>; 3];
+#[derive(Default, Clone)]
+pub(super) struct RegionLinks {
+    pub(super) owner: Option<u32>,
+    pub(super) body: Option<u32>,
+    pub(super) next: Option<u32>,
+    pub(super) shell: Option<u32>,
+}
 
 fn is_null(xmt: u32) -> bool {
     NonNullXmt::try_from(xmt).is_err()
+}
+
+fn owns_its_regions(
+    (child, member): (u32, &BodyLinks),
+    parent: u32,
+    regions: &BTreeMap<u32, RegionLinks>,
+    selected: &BTreeSet<u32>,
+) -> Option<()> {
+    let mut at = member.region?;
+    let mut holds_shell = false;
+    for _ in 0..regions.len() {
+        let region = regions.get(&at)?;
+        let shell = region.shell.filter(|shell| !is_null(*shell))?;
+        let owned =
+            selected.contains(&at) && region.owner == Some(child) && region.body == Some(parent);
+        owned.then_some(())?;
+        holds_shell |= member.shell == Some(shell);
+        let next = region.next?;
+        if regions
+            .get(&next)
+            .is_none_or(|region| region.owner != Some(child))
+        {
+            return holds_shell.then_some(());
+        }
+        at = next;
+    }
+    None
 }
 
 pub(super) fn child_parts(
@@ -125,18 +158,13 @@ pub(super) fn child_parts(
                     return None;
                 }
                 let member = bodies.get(&at)?;
-                let region = member.region.filter(|region| selected.contains(region))?;
-                let [owner, body, shell] = *regions.get(&region)?;
                 let previous = match members.last() {
                     Some(before) => member.previous == Some(*before),
                     None => member.previous.is_some_and(is_null),
                 };
                 let part = member.owner == Some(*parent)
                     && previous
-                    && owner == Some(at)
-                    && body == Some(*parent)
-                    && shell.is_some_and(|xmt| !is_null(xmt))
-                    && member.shell == shell;
+                    && owns_its_regions((at, member), *parent, regions, selected).is_some();
                 if !part {
                     return None;
                 }
@@ -519,11 +547,12 @@ fn node_selection(
             crate::records::node_type::REGION => {
                 regions.insert(
                     node.index(),
-                    [
-                        node.pointer("owner"),
-                        node.pointer("body"),
-                        node.pointer("shell"),
-                    ],
+                    RegionLinks {
+                        owner: node.pointer("owner"),
+                        body: node.pointer("body"),
+                        next: node.pointer("next"),
+                        shell: node.pointer("shell"),
+                    },
                 );
             }
             _ => {}

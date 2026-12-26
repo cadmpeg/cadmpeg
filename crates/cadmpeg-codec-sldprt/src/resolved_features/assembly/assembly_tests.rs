@@ -273,3 +273,35 @@ fn a_configuration_stream_gives_its_loose_length_parameters() {
     let read = super::configuration_parameters(&ctx, &scan).unwrap();
     assert_eq!(read, [("D1".to_owned(), 0.01)]);
 }
+
+/// The search for a class map walks the stream, and a second walk would charge its objects again.
+#[test]
+fn a_configuration_stream_with_a_kept_walk_is_not_walked_again() {
+    let config = crate::test_support::carchive::inline_declaration("moPart_c");
+    let policy = recursion_depth_policy(0);
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, _) =
+        cadmpeg_core::decode::DecodeContext::from_root_bytes(&config, &arena, &policy).unwrap();
+    let source = outer_header();
+    let scan = scan(&source);
+    let lane = crate::records::FeatureInputLane {
+        native_payload: config.clone().into(),
+        ..crate::test_support::history::bare_lane("lane")
+    };
+    let read = |kept: bool| {
+        let mut exact = crate::resolved_features::profiles::ExactProfiles::default();
+        if kept {
+            exact.config_walks.insert(lane.id.clone(), None);
+        }
+        let lanes = std::slice::from_ref(&lane);
+        super::walk_config_lanes(
+            &ctx,
+            &scan,
+            lanes,
+            &mut exact,
+            &mut super::WalkedPatterns::default(),
+        )
+    };
+    assert!(read(true).is_ok());
+    assert!(read(false).is_err());
+}

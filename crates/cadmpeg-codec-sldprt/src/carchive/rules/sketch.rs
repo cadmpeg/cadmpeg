@@ -5248,7 +5248,12 @@ pub(crate) fn cseh_tail(r: &mut Reader<'_>, nok: bool) -> Res<V> {
             Some(12)
         } else if r.zeros(point_end, 4) && objat(r, point_end + 4) {
             Some(4)
-        } else if !(r.st.end_target && r.zeros(q + 16, 8)) && framed_values_after_point(r, q + 16) {
+        } else if (r.open.iter().any(|(c, _)| &**c == "moTablePattern_c")
+            && r.eq(point_end, &[1, 0, 0, 0])
+            && isclass(r, point_end + 6, &["suObArray"]).unwrap_or(false)
+            && (0..3).all(|i| r.pf64(q + 16 + 8 * i).is_ok_and(f64::is_finite)))
+            || (!(r.st.end_target && r.zeros(q + 16, 8)) && framed_values_after_point(r, q + 16))
+        {
             Some(0)
         } else {
             r.len()

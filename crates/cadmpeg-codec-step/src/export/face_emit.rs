@@ -1030,6 +1030,7 @@ pub(super) trait EmitStore<'a> {
 
     fn get_curve(&mut self, id: &'a str) -> Option<Ref>;
     fn insert_curve(&mut self, id: &'a str, r: Ref);
+    fn note_consumed_surface(&mut self, id: &'a str, reference: Ref);
     fn note_consumed_curve(&mut self, id: &'a str);
 
     fn get_edge(&mut self, id: &'a str) -> Option<Vec<Ref>>;
@@ -1254,6 +1255,19 @@ pub(super) fn emit_face_with<'a, S: EmitStore<'a>>(
     let same_sense = matches!(face.sense, Sense::Forward) != reversed;
     let bound_flag = if reversed { ".F." } else { ".T." };
 
+    let sphere = super::sphere_frame::revolved_sphere(s.tables(), face);
+    let sphere = match sphere {
+        Some(Ok(sphere)) => Some(sphere),
+        Some(Err(reason)) => {
+            s.topology_relation_loss(
+                format!("face:{face_id}:revolved-sphere"),
+                StepLossCode::RevolvedSphereUnresolved,
+                format!("face {face_id} keeps its surface of revolution: {reason}"),
+            );
+            None
+        }
+        None => None,
+    };
     let outer_bound = s.tables().implicit_outer_bounds.get(face_id).cloned();
     if let Some(OuterBound::Unwritable(reason)) = &outer_bound {
         let reason = *reason;
@@ -1278,7 +1292,16 @@ pub(super) fn emit_face_with<'a, S: EmitStore<'a>>(
         },
         _ => None,
     };
-    let surface = if let Some(spindle) = &spindle_bound {
+    let surface = if let Some(sphere) = &sphere {
+        let reference =
+            geometry::surface(s.emitter(), &SolvedSurfaceGeometry::Sphere(sphere.sphere));
+        if let Some(reference) = reference {
+            s.note_consumed_surface(surface_id, reference);
+        }
+        s.note_consumed_curve(sphere.profile);
+        s.record_written_procedural_surface(sphere.construction);
+        reference
+    } else if let Some(spindle) = &spindle_bound {
         emit_spindle_surface_with(s, surface_id, spindle)
     } else {
         emit_surface_with(s, surface_id)
@@ -1392,7 +1415,11 @@ pub(super) fn emit_face_with<'a, S: EmitStore<'a>>(
         );
         return None;
     }
-    let flag = if same_sense == s.surface_normal_reversed(surface_id) {
+    let normal_reversed = sphere.as_ref().map_or_else(
+        || s.surface_normal_reversed(surface_id),
+        |sphere| sphere.reversed,
+    );
+    let flag = if same_sense == normal_reversed {
         ".F."
     } else {
         ".T."
@@ -2246,7 +2273,20 @@ pub(super) fn emit_procedural_surface_with<'a, S: EmitStore<'a>>(
                 .copied()?
                 .id
                 .as_str();
-            let directrix = emit_curve_with(s, directrix_id)?;
+            let mut directrix = emit_curve_with(s, directrix_id)?;
+            let range = s.tables().curves.get(directrix_id)?.parameter_range;
+            if let Some(range) = range {
+                let [start, end] = range.endpoints();
+                directrix = s.emitter().emit_entity("TRIMMED_CURVE", |out| {
+                    out.push_str("'',");
+                    push_ref(out, directrix);
+                    out.push_str(",(PARAMETER_VALUE(");
+                    Emitter::push_real(out, start);
+                    out.push_str(")),(PARAMETER_VALUE(");
+                    Emitter::push_real(out, end);
+                    out.push_str(")),.T.,.PARAMETER.");
+                });
+            }
             let origin = geometry::point(s.emitter(), definition_payload.axis_origin().get());
             let direction =
                 geometry::direction(s.emitter(), definition_payload.axis_direction().into());

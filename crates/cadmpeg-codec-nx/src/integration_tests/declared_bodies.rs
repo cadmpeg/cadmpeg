@@ -88,7 +88,7 @@ fn ctc_03_reads_its_child_bodies_as_the_parts_of_their_regions() {
         assumed,
         vec![
             "parasolid#2 BODY 2 lists child BODY 12, 447, 446; each reads as the part of BODY 2 \
-             in the REGION that names it as owner, and no child body is projected"
+             in each REGION that names it as owner, and no child body is projected"
         ]
     );
     let body_2: Vec<&str> = unprojected(&result)

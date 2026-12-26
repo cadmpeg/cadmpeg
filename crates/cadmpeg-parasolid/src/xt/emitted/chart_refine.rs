@@ -25,6 +25,10 @@
 //! Where the supports touch, a chart point that lies on both supports within
 //! the tolerance stays where it is stored and takes the tangent of the
 //! circular arc through its neighbour.
+//!
+//! A contact track support is the track, not the pipe of its ball. The pipe
+//! continues past the contact on both sides, and a point beside the track
+//! leaves the pipe by only the square of its offset.
 
 use crate::xt::emitted::blend_fit::BlendGeometry;
 use crate::xt::emitted::evaluate;
@@ -473,7 +477,7 @@ fn first_point_within_supports(
     for (slot, support) in refiner.supports.into_iter().enumerate() {
         let (foot, normal) = match support {
             Support::Analytic(_) | Support::Pipe(_) => support_foot(refiner, slot, support, point)?,
-            Support::Track(blend, _) => blend.pipe_foot(point)?,
+            Support::Track(blend, side) => track_foot(blend, side, point)?,
         };
         if matches!(
             support,
@@ -538,13 +542,25 @@ fn point_within_supports(refiner: &Refiner<'_, '_>, point: Point3, tolerance: f6
     for (slot, support) in refiner.supports.into_iter().enumerate() {
         let (foot, _) = match support {
             Support::Analytic(_) | Support::Pipe(_) => support_foot(refiner, slot, support, point)?,
-            Support::Track(blend, _) => blend.pipe_foot(point)?,
+            Support::Track(blend, side) => track_foot(blend, side, point)?,
         };
         if foot.distance(point) > tolerance {
             return Some(false);
         }
     }
     Some(true)
+}
+
+/// The point of the contact track of side `side` nearest `point`, or the foot
+/// on the ball's pipe where the track has no solution.
+fn track_foot(
+    blend: &BlendGeometry<'_, '_>,
+    side: usize,
+    point: Point3,
+) -> Option<(Point3, Vector3)> {
+    blend
+        .track_point(side, point)
+        .or_else(|| blend.pipe_foot(point))
 }
 
 fn on_supports(refiner: &Refiner<'_, '_>, point: Point3) -> Option<f64> {
@@ -782,6 +798,7 @@ fn support_foot(
                 point,
                 seed,
                 &mut span_hint,
+                evaluate::CollapsedNormal::AlongFoot,
             );
             refiner.span_hints.borrow_mut()[slot] = span_hint;
             match outcome {

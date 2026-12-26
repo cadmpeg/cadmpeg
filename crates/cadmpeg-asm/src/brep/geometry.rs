@@ -1075,7 +1075,7 @@ pub(super) fn attach_point_edge_carriers_dense(
     id_cache: &mut super::dense::IdCache,
     format: IdFormat,
 ) {
-    let mut point_edges: FastMap<EdgeId, (i64, usize)> = FastMap::default();
+    let mut point_edges: FastMap<EdgeId, i64> = FastMap::default();
     for &pos in &view.edges {
         if view.kinds[pos] != super::dense::RecordKind::Edge {
             continue;
@@ -1086,7 +1086,7 @@ pub(super) fn attach_point_edge_carriers_dense(
                 if Some(start) == view.ref_at(pos, record, 5) {
                     let index = view.indices[pos];
                     let edge_id = EdgeId::from(id_cache.for_pos(view.canon_pos(pos), index));
-                    point_edges.insert(edge_id, (index, record.index));
+                    point_edges.insert(edge_id, index);
                 }
             }
         }
@@ -1106,7 +1106,7 @@ pub(super) fn attach_point_edge_carriers_dense(
         .collect::<FastMap<_, _>>();
     let mut curves = Vec::new();
     for edge in &mut out.edges {
-        let Some(&(index, record)) = point_edges.get(&edge.id) else {
+        let Some(&index) = point_edges.get(&edge.id) else {
             continue;
         };
         let Some(ends) = edge.ends.as_ref().filter(|ends| ends.start == ends.end) else {
@@ -1120,22 +1120,16 @@ pub(super) fn attach_point_edge_carriers_dense(
         };
         let curve = brep_id!(format, CurveId, "point-edge-curve", index);
         edge.carrier = EdgeCarrier::Curve(curve.clone());
-        curves.push((
-            record,
-            Curve {
-                id: curve,
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(
-                    DegenerateCurve::new(*position),
-                )),
-                parameter_range: None,
-                source_object: None,
-            },
-        ));
+        curves.push(Curve {
+            id: curve,
+            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(DegenerateCurve::new(
+                *position,
+            ))),
+            parameter_range: None,
+            source_object: None,
+        });
     }
-    for (record, curve) in curves {
-        out.mark(super::units::Pass::PointEdges, record);
-        out.curves.push(curve);
-    }
+    out.curves.extend(curves);
 }
 
 pub(super) fn classify_body_kinds(out: &mut AsmBrep, collapsed: &FastSet<EdgeId>) {

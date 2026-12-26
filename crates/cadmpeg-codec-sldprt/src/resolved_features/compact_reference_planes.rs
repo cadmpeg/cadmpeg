@@ -283,8 +283,8 @@ impl CompactReferencePlaneIndex {
         end: usize,
     ) -> Option<PlaneFrame> {
         self.principal_records_in(start, end)
-            .next()
-            .map(|_| front_lane_fallback_frame())
+            .any(|record| record.plane != PrincipalPlane::Front)
+            .then(front_lane_fallback_frame)
     }
 
     /// The declared records that lie wholly in `[start, end)` and follow the
@@ -647,15 +647,16 @@ fn turn_about_normal(rotation: [f64; 9]) -> bool {
 }
 
 /// The principal-plane component record that starts at `start` (`sldprt.md`
-/// §2): a nonzero u32 at +0, the selector `2` (Top) or `1` (Right), the
-/// matrix-present byte `1`, a row-major orthonormal right-handed matrix whose
-/// normal column is the normal of the plane the selector names, a zero
-/// translation and the scale `1`, then the trailer or a second frame. The
-/// matrix's u-axis and v-axis columns are the sketch's axes: the principal
-/// frame's axes, or these axes turned about the normal.
+/// §2): a nonzero u32 at +0, the selector `3` (Front), `2` (Top) or `1`
+/// (Right), the matrix-present byte `1`, a row-major orthonormal
+/// right-handed matrix whose normal column is the normal of the plane the
+/// selector names, a zero translation and the scale `1`, then the trailer or
+/// a second frame. The matrix's u-axis and v-axis columns are the sketch's
+/// axes: the principal frame's axes, or these axes turned about the normal.
 fn principal_record(payload: &[u8], start: usize) -> Option<PrincipalRecord> {
     let bytes = payload.get(start..)?;
     let plane = match View::u32_le_at(bytes, principal_component::SELECTOR)? {
+        3 => PrincipalPlane::Front,
         2 => PrincipalPlane::Top,
         1 => PrincipalPlane::Right,
         _ => return None,

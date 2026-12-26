@@ -144,7 +144,8 @@ fn an_equal_ancestor_index_in_another_stream_keeps_the_path_native() {
             &[],
             &[hidden(30, &[40])],
             &std::collections::BTreeMap::new(),
-        ),
+        )
+        .count(),
         1
     );
     assert_eq!(occurrences[1].visible, None);
@@ -259,7 +260,8 @@ fn an_unbound_root_carrier_retains_its_hidden_path_as_native_data() {
             &[],
             &restored,
             &std::collections::BTreeMap::new(),
-        ),
+        )
+        .count(),
         1
     );
     assert_eq!(occurrences[0].visible, None);
@@ -298,9 +300,40 @@ fn a_root_instance_hides_its_existing_neutral_root_occurrence() {
             &[],
             &[hidden(60, &[])],
             &components,
-        ),
+        )
+        .count(),
         0
     );
     assert_eq!(occurrences[0].visible, Some(false));
     assert_eq!(occurrences[1].visible, None);
+}
+
+#[test]
+fn a_hidden_record_without_an_occurrence_reports_its_id() {
+    let carriers = [carrier(30)];
+    let mut occurrences = vec![occurrence("local", &carriers[0])];
+    let bound = hidden(30, &[]);
+    let mut unbound = hidden(99, &[]);
+    unbound.id = format!("{STREAM}:design-hidden-occurrence#2");
+    let native = apply_hidden_occurrences(
+        &mut occurrences,
+        &parents(&[]),
+        &carriers,
+        &[],
+        &[bound, unbound.clone()],
+        &std::collections::BTreeMap::new(),
+    );
+    assert_eq!(occurrences[0].visible, Some(false));
+    assert_eq!(
+        native,
+        crate::loss::named_records::NamedRecords::from_iter([unbound.id.as_str()])
+    );
+    assert_eq!(
+        super::native_visibility_loss(&native).unwrap().code,
+        crate::loss::F3dLossCode::OccurrenceVisibilityNative.kind()
+    );
+    assert!(
+        super::native_visibility_loss(&crate::loss::named_records::NamedRecords::default())
+            .is_none()
+    );
 }

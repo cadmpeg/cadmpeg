@@ -10,6 +10,7 @@ use cadmpeg_ir::scalar::FiniteReal;
 use crate::container::ContainerScan;
 use crate::design::assembly::OPERAND_PATH_LOCATOR_TYPE_GUID;
 use crate::layout::{indexed_design_record_header as header, new_component_group_prefix as prefix};
+use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
 use crate::metastream::RecordIndex;
 use cadmpeg_f3d_native::records::entity_header::{SegmentTypeData, DESIGN_MODULE_FUSION};
@@ -140,47 +141,47 @@ impl Segment<'_> {
 /// The numbers of groups and steps that are read with an assumption (DR-4065C).
 #[derive(Default)]
 struct Assumed {
-    rows: usize,
-    inline_types: usize,
-    member_bytes: usize,
-    step_flags: usize,
-    refused: usize,
+    rows: NamedRecords,
+    inline_types: NamedRecords,
+    member_bytes: NamedRecords,
+    step_flags: NamedRecords,
+    refused: NamedRecords,
 }
 
 impl Assumed {
-    fn losses(&self) -> impl Iterator<Item = LossNote> {
+    fn losses(&self) -> impl Iterator<Item = LossNote> + '_ {
         let step = F3dLossCode::HistoryNewComponentStepFlagAssumed;
         let form = F3dLossCode::HistoryNewComponentFormAssumed;
         [
             (
                 form,
-                self.rows,
+                &self.rows,
                 "new-component group(s) store rows of a path locator and an optional matrix before the step reference; the rows are kept and do not change the occurrence",
             ),
             (
                 form,
-                self.inline_types,
+                &self.inline_types,
                 "new-component group(s) have an inline type GUID in a reference of the group or the step; it is read as a plain reference with that GUID added, and the suppression and rollback flags of the group are read only when the references of its item tail are plain",
             ),
             (
                 step,
-                self.member_bytes,
+                &self.member_bytes,
                 "new-component creation step(s) store or omit the byte of value 1 after the carrier reference although the one version of the scope-member type in the type table of the segment does not state that form; the byte is read as the scope-member byte, and the length of the step selects the form",
             ),
             (
                 step,
-                self.step_flags,
+                &self.step_flags,
                 "new-component creation step(s) set a byte that is read as the no-result flag or the rolled-back flag; the carrier reference still names the occurrence of the component",
             ),
             (
                 F3dLossCode::HistoryNewComponentUnread,
-                self.refused,
+                &self.refused,
                 "new-component group(s) have rows or references that the resource budget refuses; the group and its step are not read, and the timeline item keeps no occurrence",
             ),
         ]
         .into_iter()
-        .filter(|(_, count, _)| *count != 0)
-        .map(|(code, count, text)| code.note(format!("{count} {text} (DR-4065C).")))
+        .filter(|(_, records, _)| !records.is_empty())
+        .map(|(code, records, text)| code.note_records(records, &format!("{text} (DR-4065C).")))
     }
 }
 
@@ -265,7 +266,9 @@ pub(crate) fn decode(
             } = match read {
                 Ok(read) => read,
                 Err(Rollback::Unfit) => {
-                    assumed.refused += 1;
+                    assumed
+                        .refused
+                        .push(&format!("record {entity} of {}", bulk_entry.name));
                     continue;
                 }
                 Err(Rollback::Failed(None)) => continue,
@@ -303,10 +306,19 @@ pub(crate) fn decode(
                 continue;
             };
             ctx.charge_entities(1, "F3D new-component group")?;
-            assumed.rows += usize::from(has_rows);
-            assumed.inline_types += usize::from(inline_type);
-            assumed.member_bytes += usize::from(states_member_byte != Some(step.member_byte));
-            assumed.step_flags += usize::from(no_result || rolled_back);
+            for (records, assumption) in [
+                (&mut assumed.rows, has_rows),
+                (&mut assumed.inline_types, inline_type),
+                (
+                    &mut assumed.member_bytes,
+                    states_member_byte != Some(step.member_byte),
+                ),
+                (&mut assumed.step_flags, no_result || rolled_back),
+            ] {
+                if assumption {
+                    records.push(&record.id);
+                }
+            }
             out.push(record);
         }
     }

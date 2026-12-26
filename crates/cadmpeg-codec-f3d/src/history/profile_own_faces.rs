@@ -155,16 +155,16 @@ fn name_faces(
         }
         let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
         let index = recipes.get_or_insert_with(|| FaceRecipeIndex::new(topology));
-        let (face, names) = match index.resolve_deleted_own_name(operand, topology, deleted, &work)
-        {
-            Ok(Some(face)) => (face, FaceNames::FirstOperand),
+        let own = index.resolve_deleted_own_name(operand, topology, deleted, &work);
+        let (face, sole, names) = match own {
+            Ok(Some((face, sole))) => (face, sole, FaceNames::FirstOperand),
             Ok(None) => {
                 let named = earlier_feature_face(operand, index, losses)
                     .filter(|face| deleted.is_empty() || deleted.contains(face));
                 let Some(face) = named else {
                     continue;
                 };
-                (face, FaceNames::EarlierFeatures)
+                (face, false, FaceNames::EarlierFeatures)
             }
             Err(BudgetExhausted) => {
                 losses.push(F3dLossCode::FaceRecipeMatchWorkExceeded.note(format!(
@@ -175,8 +175,10 @@ fn name_faces(
             }
         };
         if super::topology_rows::plane_of_face(topology, face).is_some()
-            && OperandLanes::of(operand, topology, &mut queries)
-                .is_some_and(|lanes| lanes.fit(&[face], topology, &mut queries) == LaneFit::Touches)
+            && (sole
+                || OperandLanes::of(operand, topology, &mut queries).is_some_and(|lanes| {
+                    lanes.fit(&[face], topology, &mut queries) == LaneFit::Touches
+                }))
         {
             *held.entry(face).or_default() += 1;
             named.push((*member, face, names));
