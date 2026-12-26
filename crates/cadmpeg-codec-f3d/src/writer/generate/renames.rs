@@ -35,11 +35,11 @@ impl<'a> Renames<'a> {
         if !names.is_empty() {
             for record in records {
                 if let Some(stream) = native_stream(&record.id) {
-                    names
-                        .original
-                        .entry((stream, record.name()))
-                        .and_modify(|id| *id = None)
-                        .or_insert(Some(&record.id));
+                    cadmpeg_core::decode::insert_unique(
+                        &mut names.original,
+                        (stream, record.name()),
+                        &record.id,
+                    );
                 }
             }
         }

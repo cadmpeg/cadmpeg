@@ -765,6 +765,46 @@ up, and its body owns the rows.
 Following `next_geom_ptr` over the unique `srf_array` rows from that root to
 zero resolves the quilt's surface-row identifiers when the chain is complete;
 every row in the chain is a quilt-owned face.
+A `qlt_array` frame stores its count after an optional `f2` or `f3` marker
+and `f8`. Its named first record stores `quilt_id`, `data_type = 39`, the
+feature `feat_id`, `first_geom_ptr`, nullable `used_by_feat_id`, and
+`next_quilt_ptr`. Later records store
+`e3 <quilt_id> 39 <attr0> <attr1> <feat_id> <first_geom_ptr>
+<used_by_feat_id> <next_quilt_ptr> <topol_ref_data>`.
+Each attribute is a compact integer or a four-byte flag word beginning `ea`.
+The topology member starts with null `e1` or compound `e3`.
+An acyclic walk from `Geomlists.first_quilt_ptr` through unique quilt
+identities to zero must contain the declared number of records.
+
+The ND single-root layout stores `Geomlists.frst_geom_ptr` in place of
+`n_bodies` and omits the surface-row owner fields. A positive root names its
+one solid. With a nonzero `first_quilt_ptr`, a complete quilt-record walk, and
+no stated row owner, the following owner assumptions apply. Every `srf_array`
+label must open a counted frame whose count equals its rows, and each surface
+identity must be unique:
+
+- An unused quilt owns the visible rows reached through its `first_geom_ptr`
+  and `next_geom_ptr` links. A link can pass through a unique `ActDatums` row
+  with a further link; that row joins the list parts and is not a member.
+  A datum row without a further link leaves the list incomplete. A used quilt with the solid's root leaves those
+  rows with the solid. A repeated claim, a repeated datum link, or a quilt
+  list that reaches the solid root prevents these assumptions.
+- A boundary-`00` row outside the unused quilt lists belongs to the solid.
+  This assumption also covers rows past an unread target of the solid chain.
+- A boundary-`01` row belongs to its listed quilt. When a quilt surface list
+  reaches an unread target, a remaining boundary-`01` row with that quilt's
+  feature belongs to the quilt only if one such quilt names the feature.
+- Boundary-`06`, `08`, and `f6` rows outside quilt lists have no material owner.
+  A quilt claim on such a row prevents these assumptions.
+
+An unresolved row keeps its owner unread. These assumptions apply only when
+the solid root has one visible boundary-`00` row, every used quilt names that
+root, and every unused quilt has a positive surface root. The stored
+`n_bodies` and row owner fields, named or positional, take precedence. Each transferred face that
+uses an assumed owner receives `topology.row-owners-inferred`; the note names
+the source row and its byte offset. Each excluded quilt or unowned face
+receives that note at topology transfer. Parsing alone charges no assumption.
+
 A `geom_type = 22`, `boundary_type = 01`, `next_geom_ptr = 0` row is an
 unbounded feature plane. When it is the unique plane row carrying its
 `feat_id`, its placed carrier is the datum-plane definition for that feature.
@@ -849,7 +889,7 @@ each of `i_points`, `u_params`, `v_params`, `u_tangts`, `v_tangts`, and `uv_deri
 three derivative fields also contain `U * V` triples in that order. The carrier
 construction selects the lower-u and upper-u rows of `u_tangts`, the lower-v and
 upper-v columns of `v_tangts`, and the four `uv_deriv` corner entries in
-`[lower-u/lower-v, upper-u/lower-v, lower-u/upper-v, upper-u/upper-v]` order.
+`[lower-u/lower-v, lower-u/upper-v, upper-u/lower-v, upper-u/upper-v]` order.
 The two parameter arrays are strictly increasing and finite, with at least two
 values each. These fields define a non-rational, non-periodic clamped bicubic
 NURBS surface with the source parameter ranges. A missing, duplicate,
@@ -954,11 +994,60 @@ following same-family row is the first instance. The first instance retains
 its named chart origin and signed basis through carrier reconstruction.
 Positional row bodies carry the per-instance values for subsequent instances.
 
+#### Complete spline interpolation rows
+
+A complete `geom_type = 0x28` interpolation row stores ten envelope scalars:
+`u0, v0, u1, v1, x0, y0, z0, x1, y1, z1`, then an optional `f7 <reference_ci>`.
+The named first instance continues with `srf_prim_ptr(splsrf) e3`, named
+`tan_cond f8 02 00 e4`, and six named arrays. A positional instance continues
+with `e3 00 e4` and the same arrays without field names.
+
+| Array | Element | Extent |
+| --- | --- | --- |
+| `i_points` | XYZ triple, u-major grid | `U * V` |
+| `end_u_tangts` | XYZ derivative, lower-u boundary then upper-u boundary | `2 * V` |
+| `end_v_tangts` | XYZ derivative, lower-v boundary then upper-v boundary | `2 * U` |
+| `end_uv_deriv` | XYZ mixed derivative at four corners | `4` |
+| `u_params` | Increasing parameter | `U >= 2` |
+| `v_params` | Increasing parameter | `V >= 2` |
+
+A named vector array starts with `f9 <extent_ci> 03`; a named parameter
+array starts with `f8 <extent_ci>`. A positional vector array can state
+`fc <extent_ci>`, and a positional parameter array can state `f8 <extent_ci>`.
+Assumption: an omitted extent equals the corresponding extent of the preceding
+complete spline row in the same counted `srf_array`. A refused spline row
+ends this chain. A row that states all six extents can start a new chain.
+Rows of other kinds between two spline rows do not affect the chain, whether or
+not the decoder reads them.
+
+The envelope and each array use separate scalar runs. They use the
+`fillet_srf` spline scalar lane, with the quarter-turn literals `11..17` of
+§2.3 and decimal literals `0b = 0.06`, `0c = 0.1`. These literals can also
+supply the base of a low-byte replacement `00..02`. `e4`, `e5`, and `e6`
+repeat the preceding scalar one, two, and three times. `e7 <n>` repeats it
+`n` times for a one-byte count in `1..127`. A repeat has a preceding value
+in its own run and fits that run's declared extent. Every scalar is finite.
+A scalar run expands to at most 64 scalars per encoded byte.
+
+The named row closes with `f1 f7 <reference_ci> e3`; the positional row closes
+with `e3`. All arrays end before that close and before the next row or frame
+boundary. The stored XYZ corners contain every interpolation point, with
+relative tolerance `1e-9` and a unit scale floor of `1`.
+
+The mixed-derivative array has the same u-major corner order as the point
+grid: `(u0,v0), (u0,v1), (u1,v0), (u1,v1)`. The decoder charges
+`creo/geometry.spline-row-extents-assumed` once per transferred surface that
+uses omitted extents. Parsing a row does not charge the note.
+This complete grammar owns its admitted and refused rows. The prototype
+replay grammar below applies to other forms. Carrier reconstruction uses the
+non-rational, non-periodic clamped bicubic interpolation constructor; it does
+not establish trims, pcurves, or face admission.
+
 A later positional `geom_type = 0x28` row replays its `splsrf` prototype
 positionally. The row and prototype must be in one complete counted `srf_array`
 frame, the frame must contain exactly one spline prototype, and the later row
-must have the first instance's `feat_id`. The prototype supplies the field
-order and all array extents; the row carries no field names, array headers, or
+must have the first instance's `feat_id`. In this replay form, the prototype
+supplies the field order and all array extents; the row carries no field names, array headers, or
 counts. Its body contains the leading envelope and outline, closed by `e3`,
 then the two bare `tan_cond` compact integers, followed by `U * V` u-major
 interpolation-point triples, `2 * V` u-boundary derivative triples, `2 * U`
@@ -2558,8 +2647,8 @@ If `u_params` has `U` values and `v_params` has `V` values, `i_points` contains
 at the lower-u boundary followed by the `V` derivatives at the upper-u
 boundary. `end_v_tangts` contains the `U` derivatives at the lower-v boundary
 followed by the `U` derivatives at the upper-v boundary. `end_uv_deriv`
-contains the lower-u and upper-u mixed derivatives at the lower-v boundary,
-then the corresponding pair at the upper-v boundary.
+contains the lower-v and upper-v mixed derivatives at the lower-u boundary,
+then the corresponding pair at the upper-u boundary.
 
 Both parameter arrays are strictly increasing. Each direction is a clamped
 cubic interpolation basis. Its control count is the sample count plus two; its
@@ -3889,6 +3978,14 @@ body identity, same-model scope, and material roster before joining shells.
 A missing target, repeated identity, incomplete chain, or unresolved owner
 leaves that membership unresolved; a count or the first component does not
 supply it.
+
+For the ND single-root assumptions above, owner grouping must succeed before
+body topology transfers. The root supplies one expected solid; face-component
+size supplies no ownership. In a component with no admitted face, the
+body-owned surface rows can own its retained wires. Missing rows and known
+quilt or null owners do not constrain those wires. Conflicting body owners
+or a visible row with an unread owner keep that grouping unresolved. Admitted
+faces continue to require their own resolved owners.
 
 Within an independently owned material group, neutral shells follow admitted
 face connectivity through shared edges or vertices. A connected admitted-face

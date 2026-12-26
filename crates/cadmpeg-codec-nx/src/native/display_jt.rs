@@ -3208,10 +3208,11 @@ pub(super) fn display_jt_shape_lod_bindings(
 ) -> Result<Vec<DisplayJtShapeLodBinding>, CodecError> {
     let mut targets = BTreeMap::new();
     for segment in segments.iter().filter(|s| s.segment_type == 7) {
-        targets
-            .entry((segment.document.as_str(), segment.segment_id.into_inner()))
-            .and_modify(|target| *target = None)
-            .or_insert(Some(segment));
+        cadmpeg_core::decode::insert_unique(
+            &mut targets,
+            (segment.document.as_str(), segment.segment_id.into_inner()),
+            segment,
+        );
     }
     let mut bindings = Vec::new();
     for scene_segment in segments.iter().filter(|segment| segment.segment_type == 1) {
@@ -4067,7 +4068,7 @@ fn element_coordinates<'a>(
         .collect()
 }
 
-fn unique_by_key<T: Copy, K: Eq + Hash>(
+pub(super) fn unique_by_key<T: Copy, K: Eq + Hash>(
     records: impl IntoIterator<Item = T>,
     key: impl Fn(T) -> K,
 ) -> HashMap<K, Option<T>> {
