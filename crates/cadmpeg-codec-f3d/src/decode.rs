@@ -2303,7 +2303,7 @@ impl<'a> F3dDecodeSession<'a> {
             Some(PendingBeside::Direct(fork)) if self.ctx.commit_fork(&fork) => fork.value,
             Some(PendingBeside::Trace(beside, trace)) if self.ctx.accept_trace(&trace) => beside,
             Some(PendingBeside::Single(fork)) if self.ctx.commit_fork(&fork) => match fork.value {
-                SingleBrepSlot::Beside(beside) => beside,
+                SingleBrepSlot::Beside(beside) => *beside,
                 SingleBrepSlot::Stream(_) => decode_beside(self.ctx, self.scan, mode)?,
             },
             _ => decode_beside(self.ctx, self.scan, mode)?,
@@ -5646,7 +5646,7 @@ struct BesidePrereqs {
 
 enum SingleBrepSlot {
     Stream(ModelStream),
-    Beside(BesidePrereqs),
+    Beside(Box<BesidePrereqs>),
 }
 
 enum PendingBeside {
@@ -6058,6 +6058,7 @@ impl SelectedBreps {
                     } else {
                         decode_beside(local, scan, self.prereq_mode)
                             .ok()
+                            .map(Box::new)
                             .map(SingleBrepSlot::Beside)
                     }
                 },
