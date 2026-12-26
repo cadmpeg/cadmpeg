@@ -4,106 +4,13 @@ use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 use cadmpeg_ir::design::evaluation::{
     Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
-use cadmpeg_ir::design::feature::{Feature, FeatureDefinition};
 use cadmpeg_ir::design::ids::EvaluationId;
-use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::topology::{Body, BodyKind};
 
 use super::*;
-
-const STREAM: &str = "f3d:Design/BulkStream.dat";
-
-fn body(key: &str) -> BodyId {
-    BodyId::mint(format!("f3d:brep:entity#{key}")).unwrap()
-}
-
-fn id(key: &str) -> FeatureId {
-    FeatureId::mint(format!("f3d:design:feature#{key}")).unwrap()
-}
-
-fn base(suffixes: &[i64]) -> FeatureOperation {
-    FeatureOperation::Native {
-        kind: CodecName::new(&cadmpeg_ir::codec_id!("f3d"), "Base Feature").unwrap(),
-        marker: None,
-        native_options: [(
-            suffix_option(),
-            NativeOption::List(
-                suffixes
-                    .iter()
-                    .map(|suffix| NativeOption::Integer(Dimension::Literal(*suffix)))
-                    .collect(),
-            ),
-        )]
-        .into(),
-        source_settings: NativeOptions::new(),
-    }
-}
-
-fn document(operation: FeatureOperation, states: &[(&str, &[&str])]) -> (CadIr, Scope) {
-    let definition = ProductDefinitionId::mint("f3d:model:product-definition#root").unwrap();
-    let mut ir = CadIr::empty();
-    let other = FeatureOperation::unresolved(cadmpeg_ir::design::feature::OperationFamily::Extrude);
-    ir.design.features = [("before", other), ("base", operation)]
-        .into_iter()
-        .map(|(key, operation)| Feature {
-            id: id(key),
-            name: None,
-            suppressed: None,
-            definition: FeatureDefinition {
-                operation,
-                assembly: None,
-                refine: None,
-                fuzzy_tolerance: None,
-            },
-            placement: None,
-            component: None,
-            driven_by: None,
-            unstated: None,
-            native_ref: None,
-        })
-        .collect();
-    ir.design.evaluations = states
-        .iter()
-        .map(|(after, bodies)| Evaluation {
-            id: EvaluationId::mint(format!("f3d:eval:evaluation#{after}")).unwrap(),
-            scope: definition.clone(),
-            configuration: None,
-            of: Evaluated::State(Position::After(Member::Feature(id(after)))),
-            status: EvaluationStatus::Current,
-            content: Some(StateContent {
-                base: StateBase::Empty,
-                delta: StateDelta {
-                    records: Topology {
-                        bodies: bodies
-                            .iter()
-                            .map(|key| Body {
-                                id: body(key),
-                                kind: BodyKind::Solid,
-                                transform: None,
-                                name: None,
-                                color: None,
-                                visible: None,
-                                unstated: None,
-                            })
-                            .collect(),
-                        ..Topology::default()
-                    },
-                    ..StateDelta::default()
-                },
-            }),
-            native_ref: None,
-        })
-        .collect();
-    let members = ["before", "base"].map(|key| Member::Feature(id(key)));
-    let scope = Scope::of_items(
-        definition,
-        members.to_vec(),
-        [(id("base"), (STREAM.to_owned(), 1))].into(),
-    );
-    (ir, scope)
-}
+use crate::test_support::stored_states::{base, body, document, id, STREAM};
 
 fn losses() -> Vec<LossNote> {
     let feature = id("base");

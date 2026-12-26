@@ -37,6 +37,7 @@ use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
+use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
@@ -146,6 +147,13 @@ pub(crate) struct ProfileGeometryWork {
 }
 
 pub(crate) type AssumedFlags = [bool; 14];
+
+/// The assumptions of a reading that no selection holds yet.
+#[derive(Clone, Copy)]
+pub(crate) struct ReadingAssumptions {
+    flags: AssumedFlags,
+    inferred: (usize, usize),
+}
 
 type PaidBuilds = FastMap<(ArrangementMode, ArrangementKey), usize>;
 
@@ -1135,6 +1143,35 @@ impl ProfileGeometryWork {
         self.shortest_loop_assumed.set(flags[13]);
     }
 
+    /// The result of `read` and its assumptions, which the open selection does
+    /// not hold until [`Self::assume`] adds them.
+    pub(crate) fn reading<T>(&self, read: impl FnOnce() -> T) -> (T, ReadingAssumptions) {
+        let outer = (self.assumed_flags(), self.inferred_counts());
+        self.set_assumed_flags(AssumedFlags::default());
+        self.set_inferred_counts((0, 0));
+        let result = read();
+        let assumptions = ReadingAssumptions {
+            flags: self.assumed_flags(),
+            inferred: self.inferred_counts(),
+        };
+        self.set_assumed_flags(outer.0);
+        self.set_inferred_counts(outer.1);
+        (result, assumptions)
+    }
+
+    /// Add the assumptions of a reading to the open selection.
+    pub(crate) fn assume(&self, assumptions: ReadingAssumptions) {
+        let flags = self.assumed_flags();
+        self.set_assumed_flags(std::array::from_fn(|flag| {
+            flags[flag] || assumptions.flags[flag]
+        }));
+        let (hole, region) = self.inferred_counts();
+        self.set_inferred_counts((
+            hole + assumptions.inferred.0,
+            region + assumptions.inferred.1,
+        ));
+    }
+
     pub(crate) fn coincident_selections(&self) -> [usize; 2] {
         [
             self.coincident_direction_assumed_selections.get(),
@@ -2008,6 +2045,114 @@ fn box_holds(outer: [Point2; 2], inner: [Point2; 2], tolerance: f64) -> bool {
         && outer[1].v + tolerance >= inner[1].v
 }
 
+/// The profile loops of a sketch and its curves in no loop. An arrangement
+/// takes each of them whole or not at all.
+struct ArrangementUnits<'a> {
+    sketch: &'a crate::design::sketches::Sketch,
+    entities: &'a [crate::design::sketches::SketchEntity],
+    /// The curves of each unit, their box, and whether the unit is a loop.
+    units: Vec<(
+        Vec<&'a cadmpeg_ir::design::ids::SketchEntityId>,
+        [Point2; 2],
+        bool,
+    )>,
+}
+
+impl<'a> ArrangementUnits<'a> {
+    /// `None` when a curve has no box.
+    fn of(
+        sketch: &'a crate::design::sketches::Sketch,
+        entities: &'a [crate::design::sketches::SketchEntity],
+    ) -> Option<Self> {
+        let members = entities
+            .iter()
+            .filter(|entity| entity.sketch == sketch.id && !entity.construction)
+            .filter(|entity| !matches!(&entity.geometry, SketchGeometry::Text(_)))
+            .collect::<Vec<_>>();
+        let mut curve_box = HashMap::new();
+        for entity in &members {
+            curve_box.insert(entity.id(), arrangement_focus_bounds(entity)?);
+        }
+        let mut units = Vec::new();
+        let mut in_loop = HashSet::new();
+        for profile in &sketch.profiles {
+            let mut ids = Vec::new();
+            let mut hull = None;
+            for use_ in profile {
+                let (id, bounds) = curve_box.get_key_value(&use_.entity)?;
+                in_loop.insert(*id);
+                ids.push(*id);
+                hull = Some(hull.map_or(*bounds, |hull| merged_box(hull, *bounds)));
+            }
+            units.push((ids, hull?, true));
+        }
+        for entity in &members {
+            if !in_loop.contains(entity.id()) {
+                units.push((vec![entity.id()], curve_box[entity.id()], false));
+            }
+        }
+        Some(Self {
+            sketch,
+            entities,
+            units,
+        })
+    }
+
+    /// Whether each unit holds a curve of `focus`. `None` when none does.
+    fn holding(
+        &self,
+        focus: &HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
+    ) -> Option<Vec<bool>> {
+        let kept = self
+            .units
+            .iter()
+            .map(|(ids, _, _)| ids.iter().any(|id| focus.contains(*id)))
+            .collect::<Vec<_>>();
+        kept.contains(&true).then_some(kept)
+    }
+
+    /// The sketch and its entities without the units that `kept` leaves out.
+    /// Text stays.
+    fn restricted(
+        &self,
+        kept: &[bool],
+    ) -> (
+        crate::design::sketches::Sketch,
+        Vec<crate::design::sketches::SketchEntity>,
+    ) {
+        let keep_ids = self
+            .units
+            .iter()
+            .zip(kept)
+            .filter(|(_, keep)| **keep)
+            .flat_map(|(unit, _)| unit.0.iter().copied())
+            .collect::<HashSet<_>>();
+        let entities = self
+            .entities
+            .iter()
+            .filter(|entity| {
+                entity.sketch != self.sketch.id
+                    || entity.construction
+                    || keep_ids.contains(entity.id())
+                    || matches!(&entity.geometry, SketchGeometry::Text(_))
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        let mut sketch = self.sketch.clone();
+        sketch
+            .profiles
+            .retain(|profile| profile.iter().all(|use_| keep_ids.contains(&use_.entity)));
+        (sketch, entities)
+    }
+}
+
+fn merged_box(left: [Point2; 2], right: [Point2; 2]) -> [Point2; 2] {
+    [
+        Point2::new(left[0].u.min(right[0].u), left[0].v.min(right[0].v)),
+        Point2::new(left[1].u.max(right[1].u), left[1].v.max(right[1].v)),
+    ]
+}
+
 fn arrangement_focus(
     sketch: &crate::design::sketches::Sketch,
     entities: &[crate::design::sketches::SketchEntity],
@@ -2017,55 +2162,16 @@ fn arrangement_focus(
     crate::design::sketches::Sketch,
     Vec<crate::design::sketches::SketchEntity>,
 )> {
-    use cadmpeg_ir::design::ids::SketchEntityId;
-
-    let members = entities
-        .iter()
-        .filter(|entity| entity.sketch == sketch.id && !entity.construction)
-        .filter(|entity| !matches!(&entity.geometry, SketchGeometry::Text(_)))
-        .collect::<Vec<_>>();
-    let mut curve_box = HashMap::<&SketchEntityId, [Point2; 2]>::new();
-    for entity in &members {
-        curve_box.insert(entity.id(), arrangement_focus_bounds(entity)?);
-    }
-    let merge = |left: [Point2; 2], right: [Point2; 2]| {
-        [
-            Point2::new(left[0].u.min(right[0].u), left[0].v.min(right[0].v)),
-            Point2::new(left[1].u.max(right[1].u), left[1].v.max(right[1].v)),
-        ]
-    };
-    let mut units = Vec::<(Vec<&SketchEntityId>, [Point2; 2], bool)>::new();
-    let mut in_loop = HashSet::new();
-    for profile in &sketch.profiles {
-        let mut ids = Vec::new();
-        let mut hull = None;
-        for use_ in profile {
-            let (id, bounds) = curve_box.get_key_value(&use_.entity)?;
-            in_loop.insert(*id);
-            ids.push(*id);
-            hull = Some(hull.map_or(*bounds, |hull| merge(hull, *bounds)));
-        }
-        units.push((ids, hull?, true));
-    }
-    for entity in &members {
-        if !in_loop.contains(entity.id()) {
-            units.push((vec![entity.id()], curve_box[entity.id()], false));
-        }
-    }
-    let mut kept = units
-        .iter()
-        .map(|(ids, _, _)| ids.iter().any(|id| focus.contains(*id)))
-        .collect::<Vec<_>>();
-    if !kept.iter().any(|keep| *keep) {
-        return None;
-    }
+    let arranged = ArrangementUnits::of(sketch, entities)?;
+    let units = &arranged.units;
+    let mut kept = arranged.holding(focus)?;
     let hull_of = |kept: &[bool]| {
         units
             .iter()
             .zip(kept)
             .filter(|(_, keep)| **keep)
             .map(|(unit, _)| unit.1)
-            .reduce(merge)
+            .reduce(merged_box)
     };
     loop {
         let hull = hull_of(&kept)?;
@@ -2087,34 +2193,111 @@ fn arrangement_focus(
             kept[index] = true;
         }
     }
-    if kept.iter().all(|keep| *keep) {
-        return None;
+    (!kept.iter().all(|keep| *keep)).then(|| arranged.restricted(&kept))
+}
+
+/// The faces of the arrangement near some curves, with the sketch and the
+/// entities that they were built from.
+struct FocusedFaces<'a> {
+    sketch: Cow<'a, crate::design::sketches::Sketch>,
+    entities: Cow<'a, [crate::design::sketches::SketchEntity]>,
+    faces: Vec<SketchArrangementFace>,
+    /// Whether only the units near the curves were searched, so that another
+    /// walk of the arrangement can have the same curves.
+    local: bool,
+}
+
+/// The arrangement faces of the units that can change the faces of the
+/// `focus` curves. Where these units have no defined arrangement, the faces
+/// that only the `focus` curves bound are searched among the units near them.
+fn focused_arrangement_faces<'a>(
+    sketch: &'a crate::design::sketches::Sketch,
+    entities: &'a [crate::design::sketches::SketchEntity],
+    focus: &HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
+    tolerance: f64,
+    work: &ProfileGeometryWork,
+    ctx: &DecodeContext<'_>,
+    mode: ArrangementMode,
+) -> Result<Option<FocusedFaces<'a>>, CodecError> {
+    let (sketch, entities) = match arrangement_focus(sketch, entities, focus, tolerance) {
+        Some((sketch, entities)) => (Cow::Owned(sketch), Cow::Owned(entities)),
+        None => (Cow::Borrowed(sketch), Cow::Borrowed(entities)),
+    };
+    let skipped = work.arrangement_skipped.get();
+    if let Some(faces) =
+        curve_arrangement_faces_with_mode(&sketch, &entities, tolerance, work, ctx, mode)?
+    {
+        return Ok(Some(FocusedFaces {
+            sketch,
+            entities,
+            faces,
+            local: false,
+        }));
     }
-    let keep_ids = units
-        .iter()
-        .zip(&kept)
-        .filter(|(_, keep)| **keep)
-        .flat_map(|(unit, _)| unit.0.iter().map(|id| (*id).clone()))
-        .collect::<HashSet<_>>();
-    let filtered = entities
-        .iter()
-        .filter(|entity| {
-            entity.sketch != sketch.id
-                || entity.construction
-                || keep_ids.contains(entity.id())
-                || matches!(&entity.geometry, SketchGeometry::Text(_))
+    if work.arrangement.exhausted() || work.arrangement_skipped.get() != skipped {
+        return Ok(None);
+    }
+    local_arrangement_faces(&sketch, &entities, focus, tolerance, work, ctx, mode)
+}
+
+/// The arrangement of the units that hold a `focus` curve and of each unit
+/// whose box meets, within `tolerance`, the box of a face that only `focus`
+/// curves bound. No other unit changes such a face, and a face of the whole
+/// arrangement that only these curves bound is one here. No other face is
+/// returned. `None` when a curve has no box, no focus curve is in the
+/// sketch, every unit joins, these units have no defined arrangement either,
+/// or the work runs out.
+fn local_arrangement_faces<'a>(
+    sketch: &crate::design::sketches::Sketch,
+    entities: &[crate::design::sketches::SketchEntity],
+    focus: &HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
+    tolerance: f64,
+    work: &ProfileGeometryWork,
+    ctx: &DecodeContext<'_>,
+    mode: ArrangementMode,
+) -> Result<Option<FocusedFaces<'a>>, CodecError> {
+    let arranged = geometric!(ArrangementUnits::of(sketch, entities));
+    let mut kept = geometric!(arranged.holding(focus));
+    let bounded_by_focus = |face: &SketchArrangementFace| {
+        face.ring.fragments.iter().all(|fragment| {
+            std::iter::once(&fragment.curve)
+                .chain(&fragment.coincident)
+                .any(|use_| focus.contains(&use_.entity))
         })
-        .cloned()
-        .collect::<Vec<_>>();
-    let loops = sketch
-        .profiles
-        .iter()
-        .filter(|profile| profile.iter().all(|use_| keep_ids.contains(&use_.entity)))
-        .cloned()
-        .collect::<Vec<_>>();
-    let mut restricted = sketch.clone();
-    restricted.profiles = loops;
-    Some((restricted, filtered))
+    };
+    while kept.contains(&false) {
+        let (sketch, entities) = arranged.restricted(&kept);
+        let mut faces = geometric!(curve_arrangement_faces_with_mode(
+            &sketch, &entities, tolerance, work, ctx, mode
+        )?);
+        faces.retain(bounded_by_focus);
+        let charged = arranged
+            .units
+            .len()
+            .checked_mul(faces.len())
+            .is_some_and(|count| work.arrangement.charge_by(count));
+        if !charged {
+            work.arrangement_skipped.set(true);
+            return Ok(None);
+        }
+        let mut grew = false;
+        for (keep, unit) in kept.iter_mut().zip(&arranged.units) {
+            let near = |face: &SketchArrangementFace| bounds_meet(unit.1, face.bounds, tolerance);
+            if !*keep && faces.iter().any(near) {
+                *keep = true;
+                grew = true;
+            }
+        }
+        if !grew {
+            return Ok(Some(FocusedFaces {
+                sketch: Cow::Owned(sketch),
+                entities: Cow::Owned(entities),
+                faces,
+                local: true,
+            }));
+        }
+    }
+    Ok(None)
 }
 
 pub(super) fn arrangement_region_matching_curve_program(
@@ -2129,13 +2312,14 @@ pub(super) fn arrangement_region_matching_curve_program(
         return Ok(None);
     }
     let focus = program.iter().cloned().collect::<HashSet<_>>();
-    let focused = arrangement_focus(sketch, entities, &focus, tolerance);
-    let (sketch, entities) = match &focused {
-        Some((sketch, entities)) => (sketch, entities.as_slice()),
-        None => (sketch, entities),
-    };
-    let faces = geometric!(curve_arrangement_faces(
-        sketch, entities, tolerance, work, ctx, false
+    let FocusedFaces { faces, .. } = geometric!(focused_arrangement_faces(
+        sketch,
+        entities,
+        &focus,
+        tolerance,
+        work,
+        ctx,
+        ArrangementMode::ProfileLoops,
     )?);
     let mut selected = None;
     for face in &faces {
@@ -2667,22 +2851,21 @@ fn member_ring_regions(
         .chain(unnamed.iter().cloned())
         .chain(later.iter().cloned())
         .collect::<HashSet<_>>();
-    let focused = arrangement_focus(sketch, entities, &focus, tolerance);
-    let (sketch, entities) = match &focused {
-        Some((sketch, entities)) => (sketch, entities.as_slice()),
-        None => (sketch, entities),
-    };
-    let Some(faces) = curve_arrangement_faces_with_mode(
+    let FocusedFaces {
         sketch,
         entities,
+        faces,
+        local,
+    } = geometric!(focused_arrangement_faces(
+        sketch,
+        entities,
+        &focus,
         tolerance,
         work,
         ctx,
         ArrangementMode::CrossingRuns,
-    )?
-    else {
-        return Ok(None);
-    };
+    )?);
+    let (sketch, entities) = (sketch.as_ref(), entities.as_ref());
     let faces = Arc::new(faces);
     *work.member_faces.borrow_mut() = Some((
         (sketch.clone(), entities.to_vec(), tolerance.to_bits()),
@@ -2694,6 +2877,10 @@ fn member_ring_regions(
         every_ring_counted,
         later,
     };
+    let settled = |mut selected: MemberRingRegions| {
+        selected.identity_unique &= !local;
+        selected
+    };
     if let Some(selected) = match_member_rings(
         &faces,
         rings,
@@ -2703,7 +2890,7 @@ fn member_ring_regions(
         work,
         ctx,
     )? {
-        return Ok(Some(selected));
+        return Ok(Some(settled(selected)));
     }
     if work.arrangement.exhausted()
         || !faces.iter().any(|face| {
@@ -2714,7 +2901,7 @@ fn member_ring_regions(
     {
         return Ok(None);
     }
-    match_member_rings(
+    Ok(match_member_rings(
         &faces,
         rings,
         unnamed,
@@ -2722,7 +2909,8 @@ fn member_ring_regions(
         (tolerance, true),
         work,
         ctx,
-    )
+    )?
+    .map(settled))
 }
 
 struct MemberRingCandidate<'a> {

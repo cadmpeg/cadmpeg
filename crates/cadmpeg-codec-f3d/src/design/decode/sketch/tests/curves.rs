@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use super::placement::push_typed_member_reference;
 use crate::design::decode::sketch::{
     decode_circular_arc, decode_elliptical_arc, decode_line, SketchCurveClass,
     CURRENT_SKETCH_NURBS_TYPE, SKETCH_ELLIPSE_TYPE,
@@ -439,6 +440,93 @@ fn stable_type_guid_selects_line_when_the_scalar_payload_also_accepts_as_an_arc(
 }
 
 #[test]
+fn an_analytic_curve_reads_its_values_after_an_inline_typed_reference() {
+    const POINT: &str = "C2CEDAE7-1716-47C1-B7B1-07B70081D0FB";
+    let line = vec![0.5, 0.875, 0.0, 0.0, -1.75, 0.0, 0.0, -1.0, 0.0];
+    let full_line = [&line[..], &[0.0, 0.0, 1.0]].concat();
+    let arc = vec![0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 2.0, 0.0, 1.0];
+    for (class, values) in [
+        (SketchCurveClass::Line, line),
+        (SketchCurveClass::Line, full_line),
+        (SketchCurveClass::Circular, arc),
+        (SketchCurveClass::Ellipse, CLOCKWISE_FULL_ELLIPSE.to_vec()),
+    ] {
+        let mut payload = vec![0; 133];
+        push_typed_member_reference(&mut payload, 42, POINT);
+        for value in &values {
+            payload.extend_from_slice(&f64::to_le_bytes(*value));
+        }
+        push_typed_member_reference(&mut payload, 37, POINT);
+        let parsed = tested_decode_sketch_curve_geometry(&payload, 0, 41, class, 0)
+            .expect("curve admission")
+            .expect("curve after a typed reference");
+        assert_eq!(parsed.geometry_offset, 133 + 51);
+        assert_eq!(
+            parsed.slots.expect("point slots").at,
+            133 + 51 + values.len() * 8
+        );
+        assert_eq!(
+            crate::design::decode::sketch::unread_geometry_offset(&payload, 0, Some(class)),
+            133
+        );
+
+        // The target of the reference does not select the form.
+        let mut zero_target = payload.clone();
+        zero_target[134..142].fill(0);
+        assert!(
+            tested_decode_sketch_curve_geometry(&zero_target, 0, 41, class, 0)
+                .expect("curve admission")
+                .is_some()
+        );
+
+        // A null reference is no wrapper, also where the values follow its one
+        // byte.
+        let mut null_reference = vec![0; 134];
+        for value in &values {
+            null_reference.extend_from_slice(&f64::to_le_bytes(*value));
+        }
+        push_typed_member_reference(&mut null_reference, 37, POINT);
+        assert!(
+            tested_decode_sketch_curve_geometry(&null_reference, 0, 41, class, 0)
+                .expect("curve admission")
+                .is_none()
+        );
+        payload[133] = 0;
+        assert!(
+            tested_decode_sketch_curve_geometry(&payload, 0, 41, class, 0)
+                .expect("curve admission")
+                .is_none()
+        );
+    }
+}
+
+#[test]
+fn a_compact_line_edit_keeps_its_inline_typed_reference_tail() {
+    let values: [f64; 9] = [0.5, 0.875, 0.0, 0.0, -1.75, 0.0, 0.0, -1.0, 0.0];
+    let mut bytes = values.map(f64::to_le_bytes).concat();
+    push_typed_member_reference(&mut bytes, 37, "C2CEDAE7-1716-47C1-B7B1-07B70081D0FB");
+    let tail = bytes[72..].to_vec();
+    crate::writer::patch::records::patch_sketch_curves(
+        &mut bytes,
+        &[crate::writer::patch::edits::SketchCurveEdit {
+            offset: 0,
+            geometry_offset: 0,
+            geometry: SketchCurveGeometry::line(
+                Point3::new(10.0, 20.0, 0.0),
+                Point3::new(10.0, 50.0, 0.0),
+                Vector3::new(0.0, 1.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+            )
+            .unwrap(),
+        }],
+    )
+    .expect("compact line edit");
+    assert_eq!(&bytes[72..], tail);
+    assert_eq!(bytes[..8], 1.0f64.to_le_bytes());
+    assert_eq!(bytes[32..40], 3.0f64.to_le_bytes());
+}
+
+#[test]
 fn sketch_curve_members_reject_unknown_versions_and_invalid_fields() {
     use crate::design::test_support::{design_type, primary_record};
     use crate::loss::F3dLossCode;
@@ -608,7 +696,7 @@ fn ellipse_payload(values: [f64; 13]) -> Vec<u8> {
     payload
 }
 
-const CLOCKWISE_FULL_ELLIPSE: [f64; 13] = [
+pub(super) const CLOCKWISE_FULL_ELLIPSE: [f64; 13] = [
     0.0,
     0.0,
     0.0,

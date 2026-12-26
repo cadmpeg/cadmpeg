@@ -4,6 +4,7 @@
 pub(super) mod absent_limit;
 mod at_target;
 pub(super) mod chain;
+mod face_extend;
 mod opposed_normal;
 mod other_component;
 pub(super) mod profile_place;
@@ -190,12 +191,11 @@ pub(super) fn extrude(
     }
     unused(prologue, &measures, &faces, source);
     at_target::state(stored, last, at_body, &mut span, &faces, source, losses);
-    if let Some(Span::Between { start, end }) = &span {
-        if [start, end]
-            .iter()
-            .any(|limit| matches!(***limit, Limit::ToGeometry { .. }))
-        {
+    if let Some(span) = &mut span {
+        if ends_at_geometry(span) {
             match extent_word(prologue) {
+                Some(word)
+                    if face_extend::state(prologue, word, faces.end(), span, source, losses) => {}
                 Some(word) => {
                     native_options.insert(
                         cadmpeg_ir::codec_name!("f3d:extent_word"),
@@ -738,6 +738,15 @@ pub(super) fn plane(
         )],
         Some(plane),
     ))
+}
+
+fn ends_at_geometry(span: &Span<Length>) -> bool {
+    let Span::Between { start, end } = span else {
+        return false;
+    };
+    [start, end]
+        .iter()
+        .any(|limit| matches!(***limit, Limit::ToGeometry { .. }))
 }
 
 fn extent_word(prologue: DesignExtrudePrologue) -> Option<u32> {

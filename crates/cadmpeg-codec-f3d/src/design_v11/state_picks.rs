@@ -3284,8 +3284,14 @@ impl FeatureWalker<'_, '_> {
         selection: &mut Selection<O>,
     ) {
         let stored = self.states.of_feature(self.feature).anchored(&selection.at);
-        let Picks::Named(members) = &mut selection.picks else {
-            return;
+        let selected = match &mut selection.picks {
+            Picks::Named(members) => vec![members],
+            Picks::Rule {
+                terms,
+                resolved: None,
+                ..
+            } => terms.iter_mut().map(|term| &mut term.seeds).collect(),
+            _ => return,
         };
         if stored.is_empty() {
             return;
@@ -3297,26 +3303,30 @@ impl FeatureWalker<'_, '_> {
                 && pick.target == (PickTarget::Native { within: None })
                 && self.names_absent_faces(&stored, pick)
         };
-        if !members.as_slice().iter().any(withdrawn) {
-            return;
-        }
-        let mut picks = members.as_slice().to_vec();
-        let mut records = Vec::new();
-        for pick in &mut picks {
-            if withdrawn(pick) {
-                pick.witness = None;
-                records.extend(integer_native_record(pick));
+        let mut charged = Vec::new();
+        for members in selected {
+            let mut picks = members.as_slice().to_vec();
+            let mut records = Vec::new();
+            for pick in &mut picks {
+                if withdrawn(pick) {
+                    pick.witness = None;
+                    records.extend(integer_native_record(pick));
+                }
+            }
+            if records.is_empty() {
+                continue;
+            }
+            if let Ok(rebuilt) = Members::new(picks) {
+                *members = rebuilt;
+                charged.append(&mut records);
             }
         }
-        if let Ok(rebuilt) = Members::new(picks) {
-            *members = rebuilt;
-            self.unresolved.extend(records.into_iter().map(|record| {
-                (
-                    F3dLossCode::FeatureExtrudeLimitFaceUnresolved,
-                    format!("its {role} pick {record} states no witness geometry: its face is outside the input state and lacks a name of its recipe"),
-                )
-            }));
-        }
+        self.unresolved.extend(charged.into_iter().map(|record| {
+            (
+                F3dLossCode::FeatureExtrudeLimitFaceUnresolved,
+                format!("its {role} pick {record} states no witness geometry: its face is outside the input state and lacks a name of its recipe"),
+            )
+        }));
     }
 
     fn names_absent_faces(&self, stored: &[&LiveState], pick: &Picked) -> bool {

@@ -1,0 +1,871 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use super::{base_form, parse, Parsed, BODY_TYPE, COMPONENT_GUID, CONTEXT_TYPE, KIND, SKETCH_TYPE};
+use crate::design::decode::external_derive::EXTERNAL_DERIVE_TYPE;
+use crate::design::test_support::design_type;
+use crate::layout::indexed_design_record_header;
+use crate::test_support::body_map_fixture::f3d_with_breps_design_and_assets;
+use crate::test_support::streams_fixture::design_metastream_with_records;
+use crate::test_support::{indexed_header, lp_ascii, lp_utf16, push_reference_u64};
+use cadmpeg_f3d_native::records::feature::derived_context::{
+    DerivedContextForm, DesignDerivedContext, DesignDerivedContextScope, DesignDerivedIdentity,
+    DesignDerivedSource, DesignDerivedSourceKind, ZERO_GUID,
+};
+
+const RECORD: u32 = 470;
+/// The entity that the type table lists for `RECORD`.
+const ENTITY: u64 = 470;
+const ASSET: &str = "1111abcd-2222-4333-8444-555555555555";
+const OTHER_ASSET: &str = "9999abcd-2222-4333-8444-555555555555";
+/// The value of each GUID that the reader does not keep.
+const UNKEPT: &str = "ffffabcd-2222-4333-8444-555555555555";
+const URN: &str = "urn:adsk.wipprod:fs.file:vf.abc?version=3";
+const OTHER_URN: &str = "urn:adsk.wipprod:fs.file:vf.xyz?version=3";
+const TAG: [u8; 3] = *b"256";
+const KEY: u64 = 7;
+
+/// A source element of a scope: its record, and whether it has the source
+/// identity of the root component element. A record of `SKETCH` or more is a sketch.
+type Body = (u64, bool);
+const SKETCH: u64 = 1000;
+
+/// A frame, and the offsets of its bytes that have one value.
+#[derive(Clone)]
+struct Frame {
+    bytes: Vec<u8>,
+    fixed: Vec<usize>,
+}
+
+impl Frame {
+    fn fixed(&mut self, bytes: &[u8]) {
+        self.fixed
+            .extend(self.bytes.len()..self.bytes.len() + bytes.len());
+        self.bytes.extend_from_slice(bytes);
+    }
+
+    /// A GUID that the reader does not keep. Its first hyphen has one value.
+    fn guid(&mut self) {
+        self.fixed.push(self.bytes.len() + 4 + 2 * 8);
+        self.text(UNKEPT);
+    }
+
+    fn text(&mut self, text: &str) {
+        lp_utf16(&mut self.bytes, text);
+    }
+
+    fn reference(&mut self, target: u32) {
+        let at = self.bytes.len();
+        push_reference_u64(&mut self.bytes, u64::from(target));
+        self.fixed.extend([at, at + 9, at + 10]);
+    }
+
+    fn element(&mut self, form: DerivedContextForm, (record, in_source): Body, type_guid: &str) {
+        self.fixed(&[1]);
+        self.bytes.extend_from_slice(&record.to_le_bytes());
+        self.fixed(&[1]);
+        if form == DerivedContextForm::Urn {
+            self.bytes.extend_from_slice(&[0; 4]);
+            self.text(if in_source { ASSET } else { OTHER_ASSET });
+        } else {
+            let key = if in_source { KEY } else { KEY + 1 };
+            self.bytes.extend_from_slice(&key.to_le_bytes());
+        }
+        self.fixed(&[0]);
+        lp_ascii(&mut self.bytes, type_guid);
+        if form == DerivedContextForm::Urn {
+            self.text(UNKEPT);
+            self.fixed(&[1]);
+            self.text(UNKEPT);
+            self.text(if in_source { URN } else { OTHER_URN });
+        } else {
+            self.fixed(&[0]);
+        }
+    }
+}
+
+fn frame(
+    form: DerivedContextForm,
+    asset: &str,
+    plain: &[u32],
+    entries: &[(u32, &[Option<Body>])],
+) -> Frame {
+    let mut frame = Frame {
+        bytes: Vec::new(),
+        fixed: Vec::new(),
+    };
+    indexed_header(&mut frame.bytes, TAG, RECORD);
+    assert_eq!(frame.bytes.len(), indexed_design_record_header::LEN);
+    frame.fixed(&[0; 10]);
+    frame.guid();
+    frame.reference(482);
+    frame.reference(472);
+    frame.guid();
+    frame
+        .bytes
+        .extend_from_slice(&0x5d55_2347_4504_4334u64.to_le_bytes());
+    match form {
+        DerivedContextForm::Name => {}
+        DerivedContextForm::Key => frame.fixed(&[0; 8]),
+        DerivedContextForm::Urn => frame.fixed(&[0; 4]),
+    }
+    frame.text(asset);
+    if form == DerivedContextForm::Name {
+        frame.fixed(&[0]);
+    } else {
+        frame.element(form, (3, true), COMPONENT_GUID);
+    }
+    frame.text("Source v17");
+    if form == DerivedContextForm::Name {
+        frame.fixed(&[0]);
+    }
+    frame.fixed(&[0, 1, 0, 0, 0, 0]);
+    let count = |count: usize| u32::try_from(count).unwrap().to_le_bytes();
+    frame.bytes.extend_from_slice(&count(plain.len()));
+    for scope in plain {
+        frame.reference(*scope);
+    }
+    frame.reference(479);
+    frame.fixed(&[0; 8]);
+    frame.bytes.extend_from_slice(&count(entries.len()));
+    for (scope, sources) in entries {
+        frame.reference(*scope);
+        frame.fixed(&count(sources.len()));
+        for source in *sources {
+            match source {
+                Some(body) if body.0 < SKETCH => frame.element(form, *body, BODY_TYPE),
+                Some(sketch) => frame.element(form, *sketch, SKETCH_TYPE),
+                None => frame.fixed(&[0]),
+            }
+        }
+        frame.reference(485);
+    }
+    frame.fixed(&[0; 20]);
+    frame.fixed(&[3, 0, 0, 0]);
+    frame.text(ZERO_GUID);
+    frame.fixed(&[0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF]);
+    frame.text(KIND);
+    frame.bytes.extend_from_slice(&2u32.to_le_bytes());
+    frame.fixed(&[0; 8]);
+    let scopes = plain
+        .iter()
+        .copied()
+        .chain(entries.iter().map(|(scope, _)| *scope))
+        .collect::<Vec<_>>();
+    if scopes.is_empty() {
+        frame.bytes.extend_from_slice(&count(0));
+    } else {
+        frame.bytes.extend_from_slice(&count(scopes.len() + 1));
+        frame.reference(RECORD);
+        for scope in &scopes {
+            frame.reference(*scope);
+        }
+    }
+    frame.fixed(&[0; 3]);
+    frame.reference(478);
+    frame.fixed(&[0, 0xFF, 0xFF, 0xFF, 0xFF]);
+    frame.bytes.extend_from_slice(&177u32.to_le_bytes());
+    frame.bytes.extend_from_slice(&0.0254f64.to_le_bytes());
+    frame.bytes.extend_from_slice(&177u32.to_le_bytes());
+    frame.reference(477);
+    frame.fixed(&[0; 2]);
+    frame.reference(476);
+    if scopes.is_empty() {
+        frame.fixed(&[0]);
+    } else {
+        frame.reference(RECORD);
+    }
+    frame.fixed(&[0]);
+    frame
+}
+
+fn scope(
+    form: DerivedContextForm,
+    scope_record_index: u32,
+    sources: &[Option<Body>],
+) -> DesignDerivedContextScope {
+    let other = if form == DerivedContextForm::Urn {
+        DesignDerivedIdentity::File {
+            segment: 0,
+            asset: OTHER_ASSET.to_owned(),
+            version_urn: Some(OTHER_URN.to_owned()),
+        }
+    } else {
+        DesignDerivedIdentity::Occurrence(KEY + 1)
+    };
+    let source = |(record_index, matches_source_identity)| DesignDerivedSource {
+        kind: if record_index < SKETCH {
+            DesignDerivedSourceKind::Body
+        } else {
+            DesignDerivedSourceKind::Sketch
+        },
+        record_index,
+        matches_source_identity: Some(matches_source_identity),
+        other_identity: (!matches_source_identity).then(|| other.clone()),
+    };
+    DesignDerivedContextScope {
+        scope_record_index,
+        sources: sources.iter().map(|named| named.map(source)).collect(),
+    }
+}
+
+#[test]
+fn a_record_states_the_document_that_it_names_and_the_scopes_of_both_runs() {
+    for (form, urn) in [
+        (DerivedContextForm::Key, None),
+        (DerivedContextForm::Urn, Some(URN.to_owned())),
+    ] {
+        let entries: [(u32, &[Option<Body>]); 4] = [
+            (490, &[Some((855, true))]),
+            (492, &[Some((856, false))]),
+            (494, &[None]),
+            (496, &[Some((857, true)), None, Some((SKETCH, true))]),
+        ];
+        let frame = frame(form, ASSET, &[486, 488], &entries);
+        assert_eq!(
+            parse(&frame.bytes, RECORD, form),
+            Some(Parsed {
+                ordinal: 2,
+                source_name: "Source v17".to_owned(),
+                source_asset: Some(ASSET.to_owned()),
+                source_version_urn: urn,
+                scopes: vec![
+                    scope(form, 486, &[]),
+                    scope(form, 488, &[]),
+                    scope(form, 490, entries[0].1),
+                    scope(form, 492, entries[1].1),
+                    scope(form, 494, entries[2].1),
+                    scope(form, 496, entries[3].1),
+                ],
+            })
+        );
+    }
+}
+
+/// A record without a root component element has no identity to compare.
+#[test]
+fn a_body_of_a_record_without_a_root_element_compares_with_no_identity() {
+    let frame = frame(
+        DerivedContextForm::Name,
+        ASSET,
+        &[],
+        &[(490, &[Some((855, true))])],
+    );
+    assert_eq!(
+        matches_source_identity(&frame.bytes, DerivedContextForm::Name),
+        None
+    );
+    let parsed = parse(&frame.bytes, RECORD, DerivedContextForm::Name).unwrap();
+    assert_eq!(
+        parsed.scopes[0].sources[0].as_ref().unwrap().other_identity,
+        Some(DesignDerivedIdentity::Occurrence(KEY))
+    );
+}
+
+/// Whether the one body of the record `bytes` has the source identity of the
+/// root component element.
+fn matches_source_identity(bytes: &[u8], form: DerivedContextForm) -> Option<bool> {
+    let parsed = parse(bytes, RECORD, form).expect("a record");
+    let [scope] = parsed.scopes.as_slice() else {
+        panic!("one scope: {parsed:?}");
+    };
+    let [Some(body)] = scope.sources.as_slice() else {
+        panic!("one body: {scope:?}");
+    };
+    assert_eq!(body.record_index, 855);
+    body.matches_source_identity
+}
+
+/// `bytes` with the runs `from` of the increasing ordinals `which` replaced by
+/// `to`.
+fn replaced(bytes: &[u8], from: &[u8], to: &[u8], which: &[usize]) -> Vec<u8> {
+    let runs = bytes
+        .windows(from.len())
+        .enumerate()
+        .filter(|(_, window)| *window == from)
+        .map(|(at, _)| at)
+        .collect::<Vec<_>>();
+    let mut out = bytes.to_vec();
+    for run in which.iter().rev() {
+        let at = runs[*run];
+        out.splice(at..at + from.len(), to.iter().copied());
+    }
+    out
+}
+
+fn text(value: &str) -> Vec<u8> {
+    let mut out = Vec::new();
+    lp_utf16(&mut out, value);
+    out
+}
+
+#[test]
+fn a_zero_identity_is_not_compared() {
+    let entries: [(u32, &[Option<Body>]); 1] = [(490, &[Some((855, true))])];
+    let key = frame(DerivedContextForm::Key, ASSET, &[], &entries).bytes;
+    assert_eq!(
+        matches_source_identity(&key, DerivedContextForm::Key),
+        Some(true)
+    );
+    let element = |record: u64, key: u64| {
+        [&[1], &record.to_le_bytes()[..], &[1], &key.to_le_bytes()].concat()
+    };
+    for records in [&[3, 855][..], &[3], &[855]] {
+        let changed = records.iter().fold(key.clone(), |bytes, record| {
+            replaced(&bytes, &element(*record, KEY), &element(*record, 0), &[0])
+        });
+        assert_eq!(
+            matches_source_identity(&changed, DerivedContextForm::Key),
+            None,
+            "{records:?}"
+        );
+    }
+
+    let file = frame(DerivedContextForm::Urn, ASSET, &[], &entries).bytes;
+    assert_eq!(
+        matches_source_identity(&file, DerivedContextForm::Urn),
+        Some(true)
+    );
+    for assets in [&[0, 1, 2][..], &[0, 1], &[2]] {
+        let changed = replaced(&file, &text(ASSET), &text(ZERO_GUID), assets);
+        assert_eq!(
+            matches_source_identity(&changed, DerivedContextForm::Urn),
+            None,
+            "{assets:?}"
+        );
+        let changed = replaced(&changed, &text(URN), &text(OTHER_URN), &[1]);
+        assert_eq!(
+            matches_source_identity(&changed, DerivedContextForm::Urn),
+            None,
+            "{assets:?}"
+        );
+    }
+}
+
+#[test]
+fn a_cloud_file_element_is_compared_where_both_its_identities_agree() {
+    let body = |asset: &str, urn: &str| {
+        let bytes = frame(
+            DerivedContextForm::Urn,
+            ASSET,
+            &[],
+            &[(490, &[Some((855, true))])],
+        )
+        .bytes;
+        let bytes = replaced(&bytes, &text(ASSET), &text(asset), &[2]);
+        let bytes = replaced(&bytes, &text(URN), &text(urn), &[1]);
+        matches_source_identity(&bytes, DerivedContextForm::Urn)
+    };
+    assert_eq!(body(ASSET, URN), Some(true));
+    assert_eq!(body(&ASSET.to_ascii_uppercase(), URN), Some(true));
+    assert_eq!(body(OTHER_ASSET, OTHER_URN), Some(false));
+    assert_eq!(body(ASSET, OTHER_URN), None);
+    assert_eq!(body(OTHER_ASSET, URN), None);
+}
+
+#[test]
+fn a_cloud_file_element_is_read_in_each_form_of_a_cross_document_reference() {
+    let entries: [(u32, &[Option<Body>]); 1] = [(490, &[Some((855, true))])];
+    let bytes = frame(DerivedContextForm::Urn, ASSET, &[], &entries).bytes;
+    let asset = [&[1, 0, 0, 0, 0], &text(ASSET)[..]].concat();
+    let segment = [&[1, 5, 0, 0, 0], &text(ASSET)[..]].concat();
+    let link = |name: &str| [&text(name)[..], &[1], &text(UNKEPT)].concat();
+    let tail = [&[1], &text(UNKEPT)[..], &text(URN)].concat();
+    let read = |bytes: &[u8]| {
+        let parsed = parse(bytes, RECORD, DerivedContextForm::Urn).expect("a record");
+        let body = parsed.scopes[0].sources[0].clone().expect("a body");
+        assert_eq!(
+            body.other_identity.is_none(),
+            body.matches_source_identity == Some(true)
+        );
+        (parsed.source_version_urn, body.matches_source_identity)
+    };
+    let changed = |from: &[u8], to: &[u8], which: &[usize]| replaced(&bytes, from, to, which);
+    let urn = || Some(URN.to_owned());
+    assert_eq!(
+        read(&changed(&asset, &segment, &[0, 1])),
+        (urn(), Some(true))
+    );
+    // The record index of a body in another segment names no record beside the
+    // root component.
+    for which in [0, 1] {
+        let moved = changed(&asset, &segment, &[which]);
+        assert_eq!(read(&moved), (urn(), Some(false)));
+    }
+    let named = link(&format!("{UNKEPT}_{URN}"));
+    let named = changed(&link(UNKEPT), &named, &[0, 1]);
+    assert_eq!(read(&named), (urn(), Some(true)));
+    // The asset GUID decides where an element stores no version URN.
+    for (which, stated) in [(&[0, 1][..], None), (&[0], None), (&[1], urn())] {
+        let short = changed(&tail, &[0], which);
+        assert_eq!(read(&short), (stated.clone(), Some(true)), "{which:?}");
+        let other = replaced(&short, &text(ASSET), &text(OTHER_ASSET), &[2]);
+        assert_eq!(read(&other), (stated, Some(false)), "{which:?}");
+    }
+}
+
+#[test]
+fn a_reference_of_a_record_can_store_the_type_of_its_target() {
+    let bytes = frame(DerivedContextForm::Key, ASSET, &[486], &[]).bytes;
+    let mut typed = [&[1], &482u64.to_le_bytes()[..]].concat();
+    let plain = [&typed[..], &[0; 2]].concat();
+    lp_ascii(&mut typed, BODY_TYPE);
+    typed.extend_from_slice(&[0; 2]);
+    let changed = replaced(&bytes, &plain, &typed, &[0]);
+    assert!(parse(&changed, RECORD, DerivedContextForm::Key).is_some());
+    let another_segment = [&plain[..10], &[1, 5, 0, 0, 0]].concat();
+    let changed = replaced(&bytes, &plain, &another_segment, &[0]);
+    assert_eq!(parse(&changed, RECORD, DerivedContextForm::Key), None);
+}
+
+/// `bytes` with the last text `from` replaced by `to`, of any length.
+fn with_text(bytes: &[u8], from: &str, to: &str) -> Vec<u8> {
+    let from = text(from);
+    let at = bytes
+        .windows(from.len())
+        .rposition(|window| window == from)
+        .unwrap();
+    let mut out = bytes.to_vec();
+    out.splice(at..at + from.len(), text(to));
+    out
+}
+
+#[test]
+fn a_cloud_file_element_with_a_text_off_its_form_leaves_the_record_unread() {
+    let bytes = frame(
+        DerivedContextForm::Urn,
+        ASSET,
+        &[],
+        &[(490, &[Some((855, false))])],
+    )
+    .bytes;
+    let reads = |from: &str, to: &str| {
+        let changed = with_text(&bytes, from, to);
+        parse(&changed, RECORD, DerivedContextForm::Urn).is_some()
+    };
+    assert!(reads(OTHER_ASSET, UNKEPT) && reads(OTHER_URN, "a"));
+    assert!(!reads(OTHER_ASSET, "9999abcd-2222-4333-8444-55555555555g"));
+    assert!(!reads(OTHER_URN, ""));
+    let element = |record: u64| [&[1], &record.to_le_bytes()[..], &[1]].concat();
+    for record in [3, 855] {
+        let changed = replaced(&bytes, &element(record), &element(0), &[0]);
+        assert_eq!(parse(&changed, RECORD, DerivedContextForm::Urn), None);
+    }
+}
+
+#[test]
+fn a_document_name_has_at_most_1024_code_units() {
+    let bytes = frame(DerivedContextForm::Key, ASSET, &[486], &[]).bytes;
+    let reads = |units: usize| {
+        let changed = with_text(&bytes, "Source v17", &"v".repeat(units));
+        parse(&changed, RECORD, DerivedContextForm::Key).is_some()
+    };
+    assert!(reads(1) && reads(1024));
+    assert!(!reads(0) && !reads(1025));
+}
+
+#[test]
+fn a_root_element_with_another_asset_than_its_record_leaves_it_unread() {
+    let bytes = frame(DerivedContextForm::Urn, ASSET, &[486], &[]).bytes;
+    let root = |asset: &str| {
+        let bytes = replaced(&bytes, &text(ASSET), &text(asset), &[1]);
+        parse(&bytes, RECORD, DerivedContextForm::Urn).is_some()
+    };
+    assert!(root(ASSET) && root(&ASSET.to_ascii_uppercase()));
+    assert!(!root(OTHER_ASSET));
+}
+
+#[test]
+fn a_record_with_a_guid_after_its_scopes_stays_unread() {
+    let bytes = frame(DerivedContextForm::Key, ASSET, &[486], &[]).bytes;
+    assert!(parse(&bytes, RECORD, DerivedContextForm::Key).is_some());
+    let changed = replaced(&bytes, &text(ZERO_GUID), &text(OTHER_ASSET), &[0]);
+    assert_eq!(parse(&changed, RECORD, DerivedContextForm::Key), None);
+}
+
+#[test]
+fn a_record_whose_two_words_differ_stays_unread() {
+    let bytes = frame(DerivedContextForm::Key, ASSET, &[486], &[]).bytes;
+    let words = |second: u32| {
+        [
+            &177u32.to_le_bytes()[..],
+            &0.0254f64.to_le_bytes(),
+            &second.to_le_bytes(),
+        ]
+        .concat()
+    };
+    let with = |second| replaced(&bytes, &words(177), &words(second), &[0]);
+    assert!(parse(&with(177), RECORD, DerivedContextForm::Key).is_some());
+    assert_eq!(parse(&with(178), RECORD, DerivedContextForm::Key), None);
+}
+
+#[test]
+fn the_zero_asset_states_no_asset() {
+    let frame = frame(DerivedContextForm::Name, ZERO_GUID, &[490], &[]);
+    let parsed = parse(&frame.bytes, RECORD, DerivedContextForm::Name).expect("a record");
+    assert_eq!(parsed.source_asset, None);
+    assert_eq!(parsed.source_name, "Source v17");
+}
+
+#[test]
+fn a_record_without_a_scope_lists_none() {
+    for form in [
+        DerivedContextForm::Name,
+        DerivedContextForm::Key,
+        DerivedContextForm::Urn,
+    ] {
+        let frame = frame(form, ASSET, &[], &[]);
+        assert!(parse(&frame.bytes, RECORD, form).is_some_and(|parsed| parsed.scopes.is_empty()));
+    }
+}
+
+#[test]
+fn the_name_form_can_store_a_reference_after_the_name() {
+    let mut frame = frame(DerivedContextForm::Name, ASSET, &[490], &[]);
+    let mut name = Vec::new();
+    lp_utf16(&mut name, "Source v17");
+    let at = frame
+        .bytes
+        .windows(name.len())
+        .position(|window| window == name)
+        .unwrap()
+        + name.len();
+    let mut reference = Vec::new();
+    push_reference_u64(&mut reference, 20_362);
+    frame.bytes.splice(at..=at, reference);
+    assert!(parse(&frame.bytes, RECORD, DerivedContextForm::Name).is_some());
+}
+
+#[test]
+fn a_changed_fixed_byte_leaves_the_record_unread() {
+    let entries: &[(u32, &[Option<Body>])] = &[(490, &[Some((855, true))]), (494, &[None])];
+    for (form, plain, entries) in [
+        DerivedContextForm::Name,
+        DerivedContextForm::Key,
+        DerivedContextForm::Urn,
+    ]
+    .into_iter()
+    .flat_map(|form| [(form, &[486][..], entries), (form, &[], &[])])
+    {
+        let frame = frame(form, ASSET, plain, entries);
+        assert!(parse(&frame.bytes, RECORD, form).is_some());
+        for at in &frame.fixed {
+            let mut changed = frame.bytes.clone();
+            changed[*at] ^= 2;
+            assert_eq!(parse(&changed, RECORD, form), None, "byte {at}");
+        }
+    }
+}
+
+#[test]
+fn a_record_that_ends_early_or_late_stays_unread() {
+    let frame = frame(
+        DerivedContextForm::Key,
+        ASSET,
+        &[486],
+        &[(490, &[Some((855, true))])],
+    );
+    for end in indexed_design_record_header::LEN..frame.bytes.len() {
+        assert_eq!(
+            parse(&frame.bytes[..end], RECORD, DerivedContextForm::Key),
+            None,
+            "end {end}"
+        );
+    }
+    let mut longer = frame.bytes;
+    longer.push(0);
+    assert_eq!(parse(&longer, RECORD, DerivedContextForm::Key), None);
+}
+
+#[test]
+fn a_record_whose_reference_run_names_other_scopes_stays_unread() {
+    let frame = frame(DerivedContextForm::Key, ASSET, &[486], &[]);
+    assert_eq!(
+        parse(&frame.bytes, RECORD + 1, DerivedContextForm::Key),
+        None
+    );
+    let mut kind = Vec::new();
+    lp_utf16(&mut kind, KIND);
+    let run = frame
+        .bytes
+        .windows(kind.len())
+        .position(|window| window == kind)
+        .unwrap()
+        + kind.len()
+        + 16;
+    let mut changed = frame.bytes;
+    changed[run + 11 + 1] ^= 1;
+    assert_eq!(parse(&changed, RECORD, DerivedContextForm::Key), None);
+}
+
+#[test]
+fn a_source_element_of_another_type_leaves_the_record_unread() {
+    for (guid, sources) in [(COMPONENT_GUID, false), (BODY_TYPE, true)] {
+        let mut frame = frame(
+            DerivedContextForm::Key,
+            ASSET,
+            &[],
+            &[(490, &[Some((855, true))])],
+        );
+        let at = frame
+            .bytes
+            .windows(guid.len())
+            .position(|window| window == guid.as_bytes())
+            .unwrap();
+        frame.bytes[at] = if frame.bytes[at] == b'0' { b'1' } else { b'0' };
+        assert_eq!(
+            parse(&frame.bytes, RECORD, DerivedContextForm::Key),
+            None,
+            "source {sources}"
+        );
+    }
+}
+
+#[test]
+fn an_entry_without_a_source_count_leaves_the_record_unread() {
+    let frame = frame(DerivedContextForm::Key, ASSET, &[], &[(490, &[])]);
+    assert_eq!(parse(&frame.bytes, RECORD, DerivedContextForm::Key), None);
+}
+
+#[test]
+fn a_record_that_ends_with_a_reference_to_another_record_stays_unread() {
+    let mut frame = frame(DerivedContextForm::Key, ASSET, &[486], &[]);
+    let at = frame.bytes.len() - 11;
+    assert_eq!(frame.bytes[at..at + 4], RECORD.to_le_bytes());
+    frame.bytes[at] ^= 1;
+    assert_eq!(parse(&frame.bytes, RECORD, DerivedContextForm::Key), None);
+}
+
+#[test]
+fn a_record_reads_only_in_the_form_of_its_base_type_version() {
+    let forms = [
+        DerivedContextForm::Urn,
+        DerivedContextForm::Key,
+        DerivedContextForm::Name,
+    ];
+    for form in forms {
+        let frame = frame(form, ASSET, &[486], &[(490, &[None])]);
+        for other in forms {
+            assert_eq!(
+                parse(&frame.bytes, RECORD, other).is_some(),
+                other == form,
+                "{form:?} as {other:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_version_of_the_base_type_selects_the_form() {
+    let row = |version, module: &str| {
+        design_type(EXTERNAL_DERIVE_TYPE, None, version, module, Vec::new())
+    };
+    for (version, form) in [
+        (0, None),
+        (1, Some(DerivedContextForm::Urn)),
+        (2, Some(DerivedContextForm::Key)),
+        (3, Some(DerivedContextForm::Name)),
+        (4, None),
+    ] {
+        assert_eq!(base_form(&[row(version, "Fusion")]), form, "{version}");
+    }
+    assert_eq!(base_form(&[]), None);
+    assert_eq!(base_form(&[row(1, "Geometry")]), None);
+    assert_eq!(
+        base_form(&[row(2, "Fusion"), row(2, "Fusion")]),
+        Some(DerivedContextForm::Key)
+    );
+    assert_eq!(base_form(&[row(2, "Fusion"), row(3, "Fusion")]), None);
+}
+
+const DESIGN: &str = "FusionAssetName[Active]/Design1";
+const SECOND_DESIGN: &str = "FusionAssetName[Active]/FusionDesignSegmentType2";
+
+/// A type table row: type, base type, version, add-in, and records.
+type Row = (
+    &'static str,
+    &'static str,
+    u32,
+    &'static str,
+    &'static [u64],
+);
+const CONTEXT_ROW: Row = (CONTEXT_TYPE, EXTERNAL_DERIVE_TYPE, 2, "Fusion", &[ENTITY]);
+
+fn base_row(version: u32) -> Row {
+    (EXTERNAL_DERIVE_TYPE, "", version, "Fusion", &[])
+}
+
+/// The records of a design whose segments `Design1` and, when stated, a
+/// second one hold the type rows and the record `RECORD` given for each.
+fn decoded(first: (&[Row], &[u8]), second: Option<(&[Row], &[u8])>) -> Vec<DesignDerivedContext> {
+    let meta = |rows: &[Row]| design_metastream_with_records(rows, &[(u64::from(RECORD), 0)]);
+    let second = second.map(|(rows, bulk)| (meta(rows), bulk));
+    let names = [
+        format!("{SECOND_DESIGN}/BulkStream.dat"),
+        format!("{SECOND_DESIGN}/MetaStream.dat"),
+    ];
+    let assets = second
+        .iter()
+        .flat_map(|(meta, bulk)| [(names[0].as_str(), *bulk), (names[1].as_str(), meta)])
+        .collect::<Vec<_>>();
+    contexts(first.1, &meta(first.0), &assets)
+}
+
+/// The records of a design with the streams `bulk` and `meta` of its segment
+/// `Design1`, and the entries `assets`.
+fn contexts(bulk: &[u8], meta: &[u8], assets: &[(&str, &[u8])]) -> Vec<DesignDerivedContext> {
+    let archive = f3d_with_breps_design_and_assets(&[], bulk, meta, assets);
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let policy = cadmpeg_core::decode::DecodePolicy::service();
+    let (ctx, root) =
+        cadmpeg_core::decode::DecodeContext::from_root_bytes(&archive, &arena, &policy).unwrap();
+    let scan = crate::container::scan(&ctx, root).unwrap();
+    super::decode(&ctx, &scan).unwrap()
+}
+
+#[test]
+fn a_record_reads_from_the_streams_of_its_own_segment() {
+    let key = frame(DerivedContextForm::Key, ASSET, &[486], &[]).bytes;
+    let file = frame(DerivedContextForm::Urn, OTHER_ASSET, &[488], &[]).bytes;
+    let file = replaced(&file, &text(ASSET), &text(OTHER_ASSET), &[0]);
+    let read = decoded(
+        (&[CONTEXT_ROW, base_row(2)], &key),
+        Some((&[CONTEXT_ROW, base_row(1)], &file)),
+    );
+    let stated = |segment: &str| {
+        let id = format!("f3d:{segment}/BulkStream.dat:design-derived-context#0");
+        let context = read.iter().find(|context| context.id == id);
+        context.map(|context| (context.source_asset.clone(), context.scopes.clone()))
+    };
+    assert_eq!(read.len(), 2);
+    assert_eq!(
+        stated(DESIGN),
+        Some((
+            Some(ASSET.to_owned()),
+            vec![scope(DerivedContextForm::Key, 486, &[])]
+        ))
+    );
+    assert_eq!(
+        stated(SECOND_DESIGN),
+        Some((
+            Some(OTHER_ASSET.to_owned()),
+            vec![scope(DerivedContextForm::Key, 488, &[])]
+        ))
+    );
+}
+
+#[test]
+fn a_record_of_another_registration_stays_unread() {
+    let bytes = frame(DerivedContextForm::Key, ASSET, &[486], &[]).bytes;
+    let read = |row: Row| decoded((&[row, base_row(2)], &bytes), None).len();
+    let (type_guid, base, version, add_in, records) = CONTEXT_ROW;
+    assert_eq!(read(CONTEXT_ROW), 1);
+    assert_eq!(read((BODY_TYPE, base, version, add_in, records)), 0);
+    assert_eq!(read((type_guid, BODY_TYPE, version, add_in, records)), 0);
+    assert_eq!(read((type_guid, "", version, add_in, records)), 0);
+    assert_eq!(read((type_guid, base, 1, add_in, records)), 0);
+    assert_eq!(read((type_guid, base, 3, add_in, records)), 0);
+    assert_eq!(read((type_guid, base, version, "Geometry", records)), 0);
+}
+
+#[test]
+fn a_record_whose_header_names_another_type_or_record_stays_unread() {
+    let bytes = frame(DerivedContextForm::Key, ASSET, &[], &[]).bytes;
+    let read = |bytes: &[u8]| decoded((&[CONTEXT_ROW, base_row(2)], bytes), None).len();
+    assert_eq!(read(&bytes), 1);
+    let header = |tag, record| {
+        let mut header = Vec::new();
+        indexed_header(&mut header, tag, record);
+        header
+    };
+    for other in [header(*b"257", RECORD), header(TAG, RECORD + 1)] {
+        assert_eq!(
+            read(&replaced(&bytes, &header(TAG, RECORD), &other, &[0])),
+            0
+        );
+    }
+}
+
+#[test]
+fn a_record_that_its_type_row_names_twice_is_one_record() {
+    let bytes = frame(DerivedContextForm::Key, ASSET, &[486], &[]).bytes;
+    let (type_guid, base, version, add_in, _) = CONTEXT_ROW;
+    let twice = (type_guid, base, version, add_in, &[ENTITY; 2][..]);
+    assert_eq!(decoded((&[twice, base_row(2)], &bytes), None).len(), 1);
+}
+
+#[test]
+fn a_segment_without_its_records_or_of_another_kind_states_no_derive() {
+    let bytes = frame(DerivedContextForm::Key, ASSET, &[486], &[]).bytes;
+    let record = (u64::from(RECORD), 0);
+    let meta = |records: &[(u64, u64)]| {
+        design_metastream_with_records(&[CONTEXT_ROW, base_row(2)], records)
+    };
+    assert_eq!(contexts(&bytes, &meta(&[record]), &[]).len(), 1);
+    // The primary index names the record twice.
+    assert!(contexts(&bytes, &meta(&[record, record]), &[]).is_empty());
+    let other = |segment: &str, with_records: bool| {
+        let names = ["MetaStream.dat", "BulkStream.dat"].map(|name| format!("{segment}/{name}"));
+        let meta = meta(&[record]);
+        let streams = [(names[0].as_str(), &meta[..]), (&names[1], &bytes)];
+        let streams = if with_records {
+            &streams[..]
+        } else {
+            &streams[..1]
+        };
+        contexts(&bytes, &design_metastream_with_records(&[], &[]), streams).len()
+    };
+    assert_eq!(other(SECOND_DESIGN, true), 1);
+    assert_eq!(other(SECOND_DESIGN, false), 0);
+    assert_eq!(other("FusionAssetName[Active]/FusionOther1", true), 0);
+}
+
+/// `meta`, whose secondary record index is empty, with one secondary record.
+fn with_secondary(mut meta: Vec<u8>, entity: u64, offset: u64) -> Vec<u8> {
+    let at = meta.len() - 20;
+    assert_eq!(meta[at..], [0; 20]);
+    meta.truncate(at);
+    meta.extend_from_slice(&1u32.to_le_bytes());
+    meta.extend_from_slice(&entity.to_le_bytes());
+    meta.extend_from_slice(&offset.to_le_bytes());
+    meta.extend_from_slice(&[0; 16]);
+    meta
+}
+
+#[test]
+fn a_record_ends_at_its_secondary_part_or_at_the_next_record() {
+    let bytes = frame(DerivedContextForm::Key, ASSET, &[486], &[]).bytes;
+    let end = u64::try_from(bytes.len()).unwrap();
+    let longer = [&bytes[..], &[7; 40]].concat();
+    let record = u64::from(RECORD);
+    let meta = |records: &[(u64, u64)]| {
+        design_metastream_with_records(&[CONTEXT_ROW, base_row(2)], records)
+    };
+    let read = |meta: &[u8]| contexts(&longer, meta, &[]).len();
+    assert_eq!(read(&meta(&[(record, 0)])), 0);
+    assert_eq!(read(&meta(&[(record, 0), (record + 1, end)])), 1);
+    let secondary = with_secondary(meta(&[(record, 0)]), record, end);
+    assert_eq!(read(&secondary), 1);
+}
+
+#[test]
+fn a_text_or_a_reference_off_its_form_leaves_the_record_unread() {
+    let bytes = frame(DerivedContextForm::Key, ASSET, &[486], &[]).bytes;
+    assert!(parse(&bytes, RECORD, DerivedContextForm::Key).is_some());
+    let reference = |target: u64| [&[1], &target.to_le_bytes()[..], &[0; 2]].concat();
+    let element = |record: u64| [&[1], &record.to_le_bytes()[..], &[1]].concat();
+    for (from, to) in [
+        (text(KIND), text("ExternalDerive")),
+        (text(ASSET), text("1111abcd-2222-4333-8444-55555555555g")),
+        (text(UNKEPT), text("ffffabcd02222-4333-8444-555555555555")),
+        (reference(482), reference(0)),
+        (reference(482), reference(482 + (1 << 32))),
+        (element(3), element(0)),
+    ] {
+        let changed = replaced(&bytes, &from, &to, &[0]);
+        assert_eq!(
+            parse(&changed, RECORD, DerivedContextForm::Key),
+            None,
+            "{to:?}"
+        );
+    }
+}

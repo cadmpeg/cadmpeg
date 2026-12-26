@@ -44,7 +44,9 @@ use crate::families::chart_curve::ChartCurve;
 use crate::families::consolidated::allocation::AllocationJournal;
 use crate::families::consolidated::owner_closure::{counted_face_references, surface_carrier};
 use crate::families::consolidated::plane_record::plane_record;
-use crate::families::knot_lane::{limit_ordinals, HeaderWidth, KnotLane, SplineAxis};
+use crate::families::knot_lane::{
+    limit_ordinals, surface_limits_resolve, HeaderWidth, KnotLane, SplineAxis,
+};
 use crate::families::offset_record::{OffsetRecord, OffsetScalars};
 use crate::families::spline_record::{space_spline_from_record, ChartSpline};
 use crate::families::standard::records::{
@@ -66,7 +68,6 @@ const PLANE_BOUNDS_TOLERANCE_MM: f64 = 0.05;
 const ZERO_EXTENT_TOLERANCE_MM: f64 = 1.0e-5;
 const NONZERO_EXTENT_MIN_MM: f64 = 1.0e-3;
 const DIRECTRIX_FIT_TOLERANCE_MM: f64 = 0.0005;
-const IDENTITY_AFFINE_SCALE_TOLERANCE: f64 = 1.0e-12;
 const MIN_REVOLUTION_SPAN_RAD: f64 = 1.0e-9;
 const REVOLUTION_FULL_TURN_TOLERANCE_RAD: f64 = 1.0e-6;
 const DOMAIN_TOLERANCE: f64 = 1.0e-9;
@@ -2584,16 +2585,11 @@ pub(super) fn u32_nurbs_surface(
         }
         *slot = value;
     }
-    let identity_affine = (parameters[4] - 1.0).abs() <= IDENTITY_AFFINE_SCALE_TOLERANCE
-        && parameters[5] == 0.0
-        && (parameters[6] - 1.0).abs() <= IDENTITY_AFFINE_SCALE_TOLERANCE
-        && parameters[7] == 0.0;
-    let spans_all_knots = |lane: &KnotLane, ordinals: [u16; 2], offsets: [f64; 2]| {
-        lane.limits(ordinals.map(u32::from), offsets)
-            .is_some_and(|limits| lane.spans(limits))
-    };
-    let full_limits = spans_all_knots(&u_axis.lane, [u_lo, u_hi], [parameters[0], parameters[1]])
-        && spans_all_knots(&v_axis.lane, [v_lo, v_hi], [parameters[2], parameters[3]]);
+    let limits_resolve = surface_limits_resolve(
+        [&u_axis.lane, &v_axis.lane],
+        [u_lo, u_hi, v_lo, v_hi].map(u32::from),
+        &parameters,
+    );
     let grid = if let Some(weights) = raw_weights {
         let mut rows = Vec::with_capacity(u_count);
         for u in 0..u_count {
@@ -2632,7 +2628,7 @@ pub(super) fn u32_nurbs_surface(
     if surface.is_some() {
         refusal.push_nurbs_interiors_inferred(source_offset, inferred_degrees);
     }
-    if surface.is_some() && !(full_limits && identity_affine) {
+    if surface.is_some() && !limits_resolve {
         refusal.push_surface_parameters_not_transferred(source_offset, parameters);
     }
     Ok(surface)

@@ -32,8 +32,9 @@ fn a_member_history_binding_matches_an_encoded_blob_name() {
 
 #[test]
 fn a_current_base_feature_has_an_explicit_after_state_without_copying_geometry() {
+    use crate::design_v11::derived_context::{derived_origin, LinkSource};
     use cadmpeg_ir::design::feature::StoredOrigin;
-    for count in [1, 9] {
+    for (count, linked) in [(1, false), (9, false), (1, true)] {
         let bodies = (1..=count)
             .map(|n| {
                 let mut body = body(&n.to_string(), None);
@@ -44,6 +45,15 @@ fn a_current_base_feature_has_an_explicit_after_state_without_copying_geometry()
             })
             .collect();
         let mut design = design(&["base"], "base", bodies);
+        let origin = if linked {
+            derived_origin(
+                LinkSource::Document(design.scope.definition.clone()),
+                None,
+                None,
+            )
+        } else {
+            StoredOrigin::Base {}
+        };
         design.ir.design.features[0].definition.operation = FeatureOperation::Stored {
             bodies: Some(
                 design
@@ -55,7 +65,7 @@ fn a_current_base_feature_has_an_explicit_after_state_without_copying_geometry()
                     .collect(),
             ),
             tessellations: Vec::new(),
-            origin: StoredOrigin::Base {},
+            origin,
             native_options: BTreeMap::new(),
             source_settings: BTreeMap::new(),
         };

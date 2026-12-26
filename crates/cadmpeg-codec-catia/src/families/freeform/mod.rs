@@ -54,8 +54,8 @@ pub(crate) mod rolling_ball_patch;
 mod standard_carriers_tests;
 
 use crate::assemble::{
-    annotate, give_up_faces, inadmissible_faces, insert_unresolved_carrier_loss,
-    link_payload_carriers, neutral_model_is_admissible, preserve_raw_payload, quintic_jet_pcurve,
+    annotate, give_up_faces, inadmissible_faces, link_payload_carriers,
+    neutral_model_is_admissible, preserve_raw_payload, quintic_jet_pcurve,
 };
 use crate::assemble::{cgm_source, cgm_source_key};
 use crate::container::{self, ContainerScan};
@@ -1359,7 +1359,6 @@ pub(super) fn try_decode_freeform_surfaces(
                     .with_count(u64_from_index(excluded_groups)),
             );
         }
-        insert_unresolved_carrier_loss(&ir, &mut losses);
         if let Err(error) =
             link_payload_carriers(&ir, &mut unknowns[payload_index], &mut annotations)
         {

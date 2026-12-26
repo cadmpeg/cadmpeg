@@ -501,6 +501,18 @@ impl Read<'_> {
         children.unwrap_or_default().to_vec()
     }
 
+    /// What the components of the object of `record` name, in stream order. `None` where the walk
+    /// did not read one of them.
+    pub(in crate::design_v11) fn walked_components(
+        &self,
+        record: &records::Feature,
+    ) -> Option<Vec<&crate::carchive::reader::WalkedEntity>> {
+        let (lane, spans) = self.object_spans(record)?;
+        let exact = self.objects.witnessed.exact_profiles;
+        let read = spans.iter().map(|span| exact.entities_in(&lane.id, span));
+        Some(read.collect::<Option<Vec<_>>>()?.concat())
+    }
+
     pub(in crate::design_v11) fn walked_faces(
         &self,
         record: &records::Feature,

@@ -114,6 +114,12 @@ pub(super) fn decode(
         .filter(|(_, mesh)| matches!(mesh.of, Meshed::Definition { .. }))
         .map(|(i, mesh)| (mesh.id.clone(), i))
         .collect::<HashMap<_, _>>();
+    let body_meshes = ir
+        .model
+        .tessellations
+        .iter()
+        .filter_map(|mesh| Some((mesh.id.clone(), mesh.of.body()?.clone())))
+        .collect::<HashMap<_, _>>();
     let occurrence_indices_by_id = ir
         .model
         .occurrences
@@ -140,6 +146,7 @@ pub(super) fn decode(
     let mut hidden_layer_ids = BTreeSet::new();
     let mut hidden_occurrence_indices = BTreeSet::new();
     let mut deferred_invisibility = BTreeMap::<u64, (bool, BTreeSet<u64>, BTreeSet<u64>)>::new();
+    let mut hidden_body_meshes = Vec::new();
     for (&id, record) in exchange.records() {
         if record.partial("INVISIBILITY").is_none() {
             continue;
@@ -211,6 +218,10 @@ pub(super) fn decode(
                 }
                 continue;
             }
+            if let Some(body) = body_meshes.get(&mesh_id) {
+                hidden_body_meshes.push((id, target, body));
+                continue;
+            }
             let (body_ids, target_supported) =
                 invisible_body_ids(target, exchange, topology, &body_indices, ctx)?;
             let mut hidden = false;
@@ -231,6 +242,20 @@ pub(super) fn decode(
             typed.insert(id);
         } else if !style_targets.is_empty() || !layer_targets.is_empty() {
             deferred_invisibility.insert(id, (supported, style_targets, layer_targets));
+        }
+    }
+    // The mesh of a body has no visibility of its own.
+    for (id, target, body) in hidden_body_meshes {
+        let body = body_indices.get(body.as_str());
+        if body.is_some_and(|index| ir.geometry.bodies[*index].visible == Some(false)) {
+            continue;
+        }
+        losses.push(StepLossCode::DecodeWarning.note(format!(
+            "INVISIBILITY #{id} hides mesh #{target} of a body that it does not hide"
+        )));
+        typed.remove(&id);
+        if let Some((supported, _, _)) = deferred_invisibility.get_mut(&id) {
+            *supported = false;
         }
     }
     for (&layer_id, layer) in exchange.records() {

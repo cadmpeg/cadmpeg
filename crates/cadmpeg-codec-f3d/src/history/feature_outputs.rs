@@ -22,6 +22,14 @@ use std::collections::{BTreeSet, HashMap};
 
 mod output_steps;
 
+/// What `feature.output-body-unbound` reports of a Base Feature.
+pub(crate) const UNBOUND_BINDING: &str =
+    "a Base Feature body binding without a unique active body in its BREP namespace.";
+/// What `feature.output-body-unbound` reports of any other feature, after the
+/// number of its slots.
+pub(crate) const UNBOUND_SLOTS: &str =
+    " affected body slot(s) without a unique active body in its BREP namespace.";
+
 pub(crate) fn combine_deletes_solid(
     scope: &DesignParameterScope,
     histories: &[AsmHistory],
@@ -112,6 +120,8 @@ pub(crate) struct SourceOutputs {
     pub(crate) placements: Vec<Option<PlacedState>>,
     pub(crate) intervals: Vec<Vec<PlacedState>>,
     pub(crate) bodies: HashMap<String, Vec<cadmpeg_ir::ids::BodyId>>,
+    /// The ids of the changed bodies of each scope that no active body has.
+    pub(crate) unbound: HashMap<String, Vec<cadmpeg_ir::ids::BodyId>>,
     pub(crate) inactive: BTreeSet<String>,
 }
 
@@ -249,6 +259,7 @@ pub(crate) fn bind_source_outputs(
     let stored_active = super::stored_bodies::ActiveBodies::new(active_bodies, primary_brep);
     let mut losses = Vec::new();
     let mut bodies = HashMap::new();
+    let mut unbound = HashMap::new();
     let mut inactive = BTreeSet::new();
     for (index, producer) in producers.iter().enumerate() {
         let chain = output_chains[index]
@@ -289,12 +300,14 @@ pub(crate) fn bind_source_outputs(
             if let Some(bodies) = resolved {
                 Some(ProducerOutputs {
                     bodies,
+                    unbound: Vec::new(),
                     inactive: false,
                 })
             } else {
-                losses.push(crate::loss::F3dLossCode::FeatureOutputBodyUnbound.note(format!(
-                    "{} has a Base Feature body binding without a unique active body in its BREP namespace.", producer.id
-                )));
+                losses.push(
+                    crate::loss::F3dLossCode::FeatureOutputBodyUnbound
+                        .note(format!("{} has {UNBOUND_BINDING}", producer.id)),
+                );
                 None
             }
         } else {
@@ -315,6 +328,9 @@ pub(crate) fn bind_source_outputs(
                 inactive.insert(producer.scope.id.clone());
             }
             bodies.insert(producer.scope.id.clone(), bound.bodies.as_slice().to_vec());
+            if !bound.unbound.is_empty() {
+                unbound.insert(producer.scope.id.clone(), bound.unbound);
+            }
         }
     }
     let intervals = output_chains
@@ -356,6 +372,7 @@ pub(crate) fn bind_source_outputs(
         placements,
         intervals,
         bodies,
+        unbound,
         inactive,
     })
 }
@@ -367,6 +384,8 @@ fn holds_snapshot(producer: &Producer<'_>) -> bool {
 
 struct ProducerOutputs {
     bodies: cadmpeg_ir::members::DistinctMembers<cadmpeg_ir::ids::BodyId>,
+    /// The ids of the changed bodies that no active body has.
+    unbound: Vec<cadmpeg_ir::ids::BodyId>,
     inactive: bool,
 }
 
@@ -413,25 +432,29 @@ fn producer_outputs(
     }
     let source = historical_brep_source(&histories[history].id);
     let mut resolved = Vec::new();
+    let mut unbound = Vec::new();
     let mut saved_edges = 0;
     for slot in &slots {
         if let Some(body) = active.resolve(&[*slot], source) {
             resolved.extend(body.iter().cloned());
         } else if active.is_saved_edge(*slot, source) {
             saved_edges += 1;
+        } else {
+            unbound.extend(active.stored(*slot, source));
         }
     }
     let bound = resolved.len() + saved_edges;
     if bound != slots.len() {
         losses.push(
             crate::loss::F3dLossCode::FeatureOutputBodyUnbound.note(format!(
-            "{} has {} affected body slot(s) without a unique active body in its BREP namespace.",
-            producer.id,
-            slots.len() - bound
-        )),
+                "{} has {}{UNBOUND_SLOTS}",
+                producer.id,
+                slots.len() - bound
+            )),
         );
     }
     Ok(Some(ProducerOutputs {
+        unbound,
         inactive: bound == 0 && !slots.is_empty(),
         bodies: cadmpeg_ir::members::DistinctMembers::try_from(resolved)
             .map_err(cadmpeg_core::CodecError::from)?,

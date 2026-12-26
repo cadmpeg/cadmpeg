@@ -138,13 +138,17 @@ impl WalkedClasses {
     }
 }
 
-pub(crate) fn walked_object_classes(
-    lanes: &[FeatureInputLane],
+pub(crate) fn walked_object_classes<'a>(
+    lanes: impl IntoIterator<Item = &'a FeatureInputLane>,
     exact: &ExactProfiles,
 ) -> WalkedClasses {
     let mut classes = HashMap::<u32, Option<&str>>::new();
     let mut named = HashMap::<(u32, &str), Option<&str>>::new();
     for lane in lanes {
+        for (object, class, name) in declared_objects(&lane.classes, &lane.names) {
+            insert_consistent(&mut classes, object, class);
+            insert_consistent(&mut named, (object, name), class);
+        }
         let stop = exact.walk_stop(&lane.id).map(|stop| stop.at);
         for name in &lane.names {
             let class = usize::try_from(name.offset)
@@ -871,5 +875,25 @@ mod idless_history_binding_tests {
         let histories = [history(records.to_vec())];
         let classes = super::history_classes(&histories, &lanes);
         assert_eq!(classes, [Some(class), None, Some(class)]);
+    }
+
+    /// The lane of the configuration objects can declare the class of an object that the lanes of
+    /// the resolved features do not hold.
+    #[test]
+    fn a_declared_class_of_a_configuration_object_is_a_walked_one() {
+        use crate::test_support::records::{input_class, input_name};
+
+        let mut lane = bare_lane("lane");
+        let class = "moRevolution_c";
+        let name = 6 + u64_from_index(class.len());
+        lane.classes = vec![input_class("class", "lane", 0, class)];
+        lane.names = vec![FeatureInputName {
+            object_id: ObjectId::from_value(33),
+            ..input_name("name", "lane", name, "Base")
+        }];
+        let exact = super::ExactProfiles::default();
+        let classes = super::walked_object_classes([&lane], &exact);
+        assert_eq!(classes.by_object, HashMap::from([(33, class.to_owned())]));
+        assert_eq!(classes.shared, HashMap::new());
     }
 }

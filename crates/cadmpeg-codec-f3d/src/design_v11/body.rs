@@ -1089,7 +1089,7 @@ pub(super) fn ruled<O: MemberOrder>(selection: Selection<O>, rule: &SelectionRul
 }
 
 pub(super) fn chained<O: MemberOrder>(selection: Selection<O>, chain: bool) -> Selection<O> {
-    let propagation = Some(if chain {
+    let propagation = if chain {
         Propagation::Connected {
             continuity: Some(Continuity::G1),
             angle: None,
@@ -1097,7 +1097,16 @@ pub(super) fn chained<O: MemberOrder>(selection: Selection<O>, chain: bool) -> S
         }
     } else {
         Propagation::Off
-    });
+    };
+    propagated(selection, propagation)
+}
+
+/// `selection` with `propagation` on each of its terms.
+pub(super) fn propagated<O: MemberOrder>(
+    selection: Selection<O>,
+    propagation: Propagation,
+) -> Selection<O> {
+    let propagation = Some(propagation);
     let picks = match selection.picks {
         Picks::Named(seeds) if !seeds.as_slice().is_empty() => Picks::Rule {
             terms: vec![RuleTerm {
