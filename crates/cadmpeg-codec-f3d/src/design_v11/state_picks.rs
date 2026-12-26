@@ -2842,7 +2842,8 @@ impl<'a> ScopeStates<'a> {
 
 fn unread_edge_recipe(operand: &DesignEdgeOperand) -> String {
     if operand.recipe_structure.is_none() {
-        return "the program of its edge recipe has no decoded endpoint clauses".to_owned();
+        return "the decoder reads no endpoint clauses from the program of its edge recipe"
+            .to_owned();
     }
     let names_edge = operand.recipe_program.first() == Some(&0);
     let absent = operand

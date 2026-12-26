@@ -134,7 +134,7 @@ fn an_unread_path_or_guide_names_the_reason_of_its_edge_recipe() {
         ),
         (
             Some(edge_operand(&[7], &[FACE, FACE])),
-            "the program of its edge recipe has no decoded endpoint clauses",
+            "the decoder reads no endpoint clauses from the program of its edge recipe",
         ),
         (
             None,
