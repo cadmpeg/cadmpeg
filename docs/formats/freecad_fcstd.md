@@ -928,23 +928,23 @@ steps of the construction. For the modes below the decoder states a role only wh
 frame agrees with the stored geometry of the references, within the document tolerances. Edge, face,
 and vertex are placed by the `Placement` of the object that stores the shape.
 
-| Mode | References | Roles of the whole attached entity |
+| Mode | References | Roles, of the whole plane unless another subject is named |
 |---|---|---|
-| `TwoPointLine` (index 29) | one whole origin axis, one whole datum line, or one straight edge; alternatively two vertices in stored order | `Coincident` with the line, or one `Coincident` input for each vertex |
+| `TwoPointLine` (index 29) | one whole origin axis, one whole datum line, or one straight edge; alternatively two vertices in stored order | of a whole datum line, or of the Z axis of another attached frame: `Coincident` with the line, or one `Coincident` input for each vertex |
 | `NormalToEdge` | one edge on a line, a circle, an ellipse, a parabola, a hyperbola, or a B-spline | `AtParameter` the edge, with ratio `MapPathParameter`; `Perpendicular` to the edge |
 | `TangentPlane` | a cylindrical face, then a vertex on the face | `Tangent` to the face; `Coincident` with the vertex |
 
 FreeCAD's public user documentation for Part EditAttachment defines `TwoPointLine` as a line
-through two vertices or along one straight edge. Stored datum-line records in this mode also have
-one `AttachmentSupport` link to a whole origin axis, with an empty subelement, and an
-`AttachmentOffset` of (0, 25, 0) without rotation. These records establish the reference and the
-offset. They do not establish the attached frame by themselves.
+through two vertices or along one straight edge. A stored link to a whole origin axis has an empty
+subelement.
 
 For `TwoPointLine`, the attached frame's Z axis must lie on the reference line within the document's
 linear and angular tolerances. For two vertices, the vertices must define a line within the linear
 tolerance, and the inputs keep their stored order. A whole datum line supplies the Z axis of its
 stored `Placement`. A whole origin axis supplies its principal axis in its owner's frame. The
 comparison places each reference and the attached frame through its owning Body's `Placement`.
+The line is normal to the XY plane of an attached sketch or primitive, so the role names its Z axis
+and not the whole. A datum plane has no such subject and states no role in this mode.
 An unreadable owner placement, a curved edge, another reference count or kind, a missing reference,
 or a frame that does not agree gives one input with no role and the loss described below. Other
 attachment modes of datum lines and points keep their existing role limits.
@@ -952,8 +952,8 @@ attachment modes of datum lines and points keep their existing role limits.
 A datum whose sole input would be `Whole` `Coincident` on a principal axis or plane, with no
 post-step, keeps that input without a role. The loss names the zero-offset principal restatement.
 This rule applies to `TwoPointLine` axes and `FlatFace` planes. It prevents the datum from restating
-the principal entity while a sketch still picks that principal entity. A sketch can state the role;
-a datum with attachment post-steps can also state it.
+the principal entity while a sketch still picks that principal entity. A sketch or a primitive can
+state the role; a datum with attachment post-steps can also state it.
 
 `F16h`, saved by FreeCAD 0.21.2, 1.0.2, and 1.1.4, shows `NormalToEdge`. `Edge5` of its `Pad` is the
 line from (10, 15, 0) to (10, 15, 10), `MapPathParameter` is 0.5, and the plane has origin

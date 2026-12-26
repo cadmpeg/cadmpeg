@@ -3,12 +3,16 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_ir::design::construction::{ConstructionKind, PlaneValue};
+use cadmpeg_ir::design::construction::{
+    ConstructionKind, InputRole, PlaneValue, Relation, Subject,
+};
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
 use cadmpeg_ir::design::options::NativeOptions;
+use cadmpeg_ir::design::selection::{Picked, PrincipalEntity};
 use cadmpeg_ir::units::FinitePoint3;
 
 use crate::design::datum::{ReadDatum, ReadElement};
+use crate::loss::FreecadLossCode;
 
 use super::super::sketches::{attachment, leading_offset, Attached};
 use super::{
@@ -36,6 +40,16 @@ pub(super) fn state(
         &mut source_settings,
         losses,
     );
+    if restates_principal(&frame) {
+        for input in &mut frame.inputs {
+            input.role = None;
+        }
+        losses.push(FreecadLossCode::FeatureOperandNotTransferred.note(format!(
+            "feature {} is a datum with no offset on a principal entity, which it would restate; \
+             its support input has no role",
+            stating.feature
+        )));
+    }
     let origin = FinitePoint3::new(read.origin);
     let axis = UnitVector3::normalized;
     let element = match read.element {
@@ -138,6 +152,43 @@ pub(super) fn of_kind<K: ConstructionKind>(
         resolved,
         resolved_in: BTreeMap::new(),
     }
+}
+
+/// Whether a datum is one principal axis or plane with no later step. Every other
+/// pick of that entity would have to name the datum.
+fn restates_principal(frame: &Construction<kinds::Frame>) -> bool {
+    let [input] = frame.inputs.as_slice() else {
+        return false;
+    };
+    let whole = InputRole {
+        subject: Subject::Whole,
+        relation: Relation::Coincident,
+    };
+    if !frame.after.is_empty() || input.role != Some(whole) {
+        return false;
+    }
+    let Some(InputReference::Picks(selection)) = &input.reference else {
+        return false;
+    };
+    let Picks::Named(picks) = &selection.picks else {
+        return false;
+    };
+    let [Picked {
+        target: PickTarget::Principal { entity, .. },
+        ..
+    }] = picks.as_slice()
+    else {
+        return false;
+    };
+    matches!(
+        entity,
+        PrincipalEntity::XAxis
+            | PrincipalEntity::YAxis
+            | PrincipalEntity::ZAxis
+            | PrincipalEntity::XyPlane
+            | PrincipalEntity::XzPlane
+            | PrincipalEntity::YzPlane
+    )
 }
 
 fn no_roles(

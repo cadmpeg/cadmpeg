@@ -95,15 +95,15 @@ pub(crate) fn constructions(
     (axis, frame)
 }
 
-/// The one named pick of each coincident input.
-pub(crate) fn coincident_picks(inputs: &[ConstructionInput]) -> Vec<&Picked> {
+/// The one named pick of each input that states `subject` as coincident.
+pub(crate) fn coincident_picks(inputs: &[ConstructionInput], subject: Subject) -> Vec<&Picked> {
     inputs
         .iter()
         .map(|input| {
             assert_eq!(
                 input.role,
                 Some(InputRole {
-                    subject: Subject::Whole,
+                    subject,
                     relation: Relation::Coincident,
                 })
             );

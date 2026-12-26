@@ -29,8 +29,11 @@ fn two_point_line_on_an_origin_axis_needs_no_shape() {
     let ir = decoded.ir();
     assert_valid_document(ir);
     let (axis, frame) = constructions(ir);
-    for inputs in [&axis.inputs, &frame.inputs] {
-        let picks = coincident_picks(inputs);
+    for (inputs, subject) in [
+        (&axis.inputs, Subject::Whole),
+        (&frame.inputs, Subject::ZAxis),
+    ] {
+        let picks = coincident_picks(inputs, subject);
         assert_eq!(picks.len(), 1);
         assert_eq!(
             picks[0].target,
@@ -66,8 +69,11 @@ fn two_point_line_on_a_straight_edge_is_coincident_with_the_edge() {
     let ir = decoded.ir();
     assert_valid_document(ir);
     let (axis, frame) = constructions(ir);
-    for inputs in [&axis.inputs, &frame.inputs] {
-        let picks = coincident_picks(inputs);
+    for (inputs, subject) in [
+        (&axis.inputs, Subject::Whole),
+        (&frame.inputs, Subject::ZAxis),
+    ] {
+        let picks = coincident_picks(inputs, subject);
         assert_eq!(picks.len(), 1);
         assert!(matches!(
             &picks[0].target,
@@ -100,8 +106,11 @@ fn two_point_line_through_two_vertices_has_one_input_per_point() {
     let ir = decoded.ir();
     assert_valid_document(ir);
     let (axis, frame) = constructions(ir);
-    for inputs in [&axis.inputs, &frame.inputs] {
-        let picks = coincident_picks(inputs);
+    for (inputs, subject) in [
+        (&axis.inputs, Subject::Whole),
+        (&frame.inputs, Subject::ZAxis),
+    ] {
+        let picks = coincident_picks(inputs, subject);
         assert_eq!(picks.len(), 2);
         for (pick, name) in picks.iter().zip(["Vertex1", "Vertex2"]) {
             let NativeNameValue::Text(actual) = &pick.native.as_ref().unwrap().value else {
@@ -180,7 +189,7 @@ fn a_zero_offset_axis_datum_keeps_its_pick_without_restating_the_principal() {
     assert!(axis.after.is_empty());
     assert!(frame.after.is_empty());
     assert_eq!(
-        coincident_picks(&frame.inputs)[0].target,
+        coincident_picks(&frame.inputs, Subject::ZAxis)[0].target,
         PickTarget::Principal {
             entity: PrincipalEntity::YAxis,
             container: None
@@ -238,8 +247,8 @@ fn a_frame_must_lie_on_the_support_and_point_along_it() {
     let decoded = decode_document(&within, LINE_SHAPE);
     assert_valid_document(decoded.ir());
     let (axis, frame) = constructions(decoded.ir());
-    coincident_picks(&axis.inputs);
-    coincident_picks(&frame.inputs);
+    coincident_picks(&axis.inputs, Subject::Whole);
+    coincident_picks(&frame.inputs, Subject::ZAxis);
     assert_supported(&decoded);
 }
 
@@ -252,9 +261,12 @@ fn a_whole_datum_line_supplies_its_placed_z_axis() {
     let decoded = decode_document(&xml, LINE_SHAPE);
     assert_valid_document(decoded.ir());
     let (axis, frame) = constructions(decoded.ir());
-    for inputs in [&axis.inputs, &frame.inputs] {
+    for (inputs, subject) in [
+        (&axis.inputs, Subject::Whole),
+        (&frame.inputs, Subject::ZAxis),
+    ] {
         assert_eq!(
-            coincident_picks(inputs)[0].target,
+            coincident_picks(inputs, subject)[0].target,
             PickTarget::Datum {
                 feature: feature_of(decoded.ir(), "Reference").id.clone(),
                 part: None
@@ -272,8 +284,11 @@ fn map_reversed_is_a_step_after_the_line_attachment() {
     let decoded = decode_document(&xml, LINE_SHAPE);
     assert_valid_document(decoded.ir());
     let (axis, frame) = constructions(decoded.ir());
-    for (inputs, after) in [(&axis.inputs, &axis.after), (&frame.inputs, &frame.after)] {
-        coincident_picks(inputs);
+    for (inputs, after, subject) in [
+        (&axis.inputs, &axis.after, Subject::Whole),
+        (&frame.inputs, &frame.after, Subject::ZAxis),
+    ] {
+        coincident_picks(inputs, subject);
         assert!(matches!(after.as_slice(), [PostStep::Flip(_)]));
     }
     assert_supported(&decoded);
@@ -305,7 +320,7 @@ fn a_flatface_plane_beside_a_sketch_does_not_restate_the_principal_plane() {
     assert!(plane.inputs[0].role.is_none());
     assert!(plane.after.is_empty());
     assert_eq!(
-        coincident_picks(&frame.inputs)[0].target,
+        coincident_picks(&frame.inputs, Subject::Whole)[0].target,
         PickTarget::Principal {
             entity: PrincipalEntity::XyPlane,
             container: None
@@ -348,7 +363,7 @@ fn each_body_axis_uses_its_own_principal_frame() {
         let SketchPlane::Placed(frame) = &sketch.plane else {
             panic!("sketch frame");
         };
-        let picks = coincident_picks(&frame.inputs);
+        let picks = coincident_picks(&frame.inputs, Subject::ZAxis);
         let PickTarget::Principal {
             entity,
             container: Some(container),
@@ -421,4 +436,26 @@ fn an_unreadable_owner_placement_states_no_role() {
         .losses
         .iter()
         .any(|loss| loss.code == FreecadLossCode::DesignSketchSupportUnread.note("").code));
+}
+
+#[test]
+fn a_datum_plane_states_no_role_for_the_line_of_its_z_axis() {
+    let xml = document_xml(r#"<Link obj="Base" sub="Edge1"/>"#)
+        .replace("PartDesign::Line", "PartDesign::Plane");
+    let decoded = decode_document(&xml, LINE_SHAPE);
+    assert_valid_document(decoded.ir());
+    let FeatureOperation::Datum(datum) = &feature_of(decoded.ir(), "Datum").definition.operation
+    else {
+        panic!("datum");
+    };
+    let DatumElement::Plane(plane) = &datum.element else {
+        panic!("plane");
+    };
+    assert_eq!(plane.inputs.len(), 1);
+    assert!(plane.inputs[0].role.is_none());
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == FreecadLossCode::FeatureOperandNotTransferred.note("").code));
 }

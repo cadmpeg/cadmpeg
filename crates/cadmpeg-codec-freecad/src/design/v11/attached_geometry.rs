@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
-use cadmpeg_ir::design::construction::{Relation, ScalarDimension};
+use cadmpeg_ir::design::construction::{Relation, ScalarDimension, Subject};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::selection::{PickTarget, PrincipalEntity};
@@ -51,6 +51,7 @@ pub(super) struct AttachedGeometry<'a> {
 
 pub(super) struct ProvenRole {
     pub(super) reference: usize,
+    pub(super) subject: Subject,
     pub(super) relation: Relation,
     pub(super) value: Option<ScalarDimension>,
     pub(super) reversed: Option<bool>,
@@ -335,6 +336,7 @@ impl<'a> AttachedGeometry<'a> {
         targets: &Targets,
         links: &[(String, Vec<String>)],
         frame: &AttachedFrame,
+        subject: Subject,
     ) -> Result<Vec<ProvenRole>, &'static str> {
         let shape = |owner: &str| -> Result<StoredShape<'_>, &'static str> {
             let mut shape = stored_shape(scope, owner)?;
@@ -382,6 +384,7 @@ impl<'a> AttachedGeometry<'a> {
         Ok((0..links.len())
             .map(|reference| ProvenRole {
                 reference,
+                subject,
                 relation: Relation::Coincident,
                 value: None,
                 reversed: None,
@@ -521,6 +524,18 @@ pub(super) fn roles(
         })
         .ok_or("its stored frame is not readable")?;
     if mode == TWO_POINT_LINE {
+        // The line is the Z axis of the attached frame, so it is normal to the frame's XY plane.
+        let subject = match scope
+            .by_object
+            .get(object)
+            .map(|record| record.type_name.as_str())
+        {
+            Some("PartDesign::Line") => Subject::Whole,
+            Some("PartDesign::Plane") => {
+                return Err("a datum plane states no role for the line of its Z axis")
+            }
+            _ => Subject::ZAxis,
+        };
         let owner = owner_transform(scope, targets.container(object))?;
         let frame = AttachedFrame {
             origin: owner
@@ -532,7 +547,7 @@ pub(super) fn roles(
                 .map(FiniteVector3::get)
                 .ok_or("its frame has no finite direction in its owner's frame")?,
         };
-        return geometry.two_point_line(scope, targets, links, &frame);
+        return geometry.two_point_line(scope, targets, links, &frame, subject);
     }
     let named = links
         .iter()
@@ -574,12 +589,14 @@ pub(super) fn roles(
             Ok(vec![
                 ProvenRole {
                     reference: 0,
+                    subject: Subject::Whole,
                     relation: Relation::AtParameter,
                     value: Some(value),
                     reversed: Some(false),
                 },
                 ProvenRole {
                     reference: 0,
+                    subject: Subject::Whole,
                     relation: Relation::Perpendicular,
                     value: None,
                     reversed: Some(against),
@@ -596,12 +613,14 @@ pub(super) fn roles(
             Ok(vec![
                 ProvenRole {
                     reference: 0,
+                    subject: Subject::Whole,
                     relation: Relation::Tangent,
                     value: None,
                     reversed: Some(against),
                 },
                 ProvenRole {
                     reference: 1,
+                    subject: Subject::Whole,
                     relation: Relation::Coincident,
                     value: None,
                     reversed: None,

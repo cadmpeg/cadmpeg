@@ -1998,19 +1998,6 @@ pub(super) fn attachment(
         ))),
         None => {}
     }
-    if restates_principal(
-        attached,
-        !construction.after.is_empty(),
-        &construction.inputs,
-    ) {
-        for input in &mut construction.inputs {
-            input.role = None;
-        }
-        losses.push(attached.code(FreecadLossCode::DesignSketchSupportUnread).note(format!(
-            "{} is attached in mode {mode}; its support input has no role because a zero-offset datum would restate a principal entity",
-            attached.label
-        )));
-    }
     construction.mode = NonBlankString::new(mode.to_owned()).map(|method| SourceMode {
         codec: cadmpeg_core::codec_id!("fcstd"),
         method: NativeNameValue::Text(method),
@@ -2255,38 +2242,6 @@ fn support(
     vec![input(None, selection)]
 }
 
-fn restates_principal(
-    attached: &Attached<'_>,
-    has_after: bool,
-    inputs: &[ConstructionInput],
-) -> bool {
-    if attached.sketch || has_after {
-        return false;
-    }
-    let [input] = inputs else {
-        return false;
-    };
-    if input.role
-        != Some(InputRole {
-            subject: Subject::Whole,
-            relation: Relation::Coincident,
-        })
-    {
-        return false;
-    }
-    let Some(InputReference::Picks(selection)) = &input.reference else {
-        return false;
-    };
-    let Picks::Named(picks) = &selection.picks else {
-        return false;
-    };
-    matches!(picks.as_slice(), [Picked {
-        target: PickTarget::Principal { entity, .. }, ..
-    }] if matches!(entity,
-        PrincipalEntity::XAxis | PrincipalEntity::YAxis | PrincipalEntity::ZAxis
-        | PrincipalEntity::XyPlane | PrincipalEntity::XzPlane | PrincipalEntity::YzPlane))
-}
-
 fn proven_inputs(
     scope: &Scope<'_>,
     targets: &Targets,
@@ -2321,7 +2276,7 @@ fn proven_inputs(
                 .ok_or("a role has no reference")?;
             Ok(ConstructionInput {
                 role: Some(InputRole {
-                    subject: Subject::Whole,
+                    subject: role.subject,
                     relation: role.relation,
                 }),
                 reference: Some(InputReference::Picks(selection.clone())),
