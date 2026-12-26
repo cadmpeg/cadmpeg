@@ -245,8 +245,13 @@ const fn string_start(entity_type: i64, index: usize) -> usize {
 
 /// The number of text strings of a decoded note.
 fn string_count(entry: &DirectoryEntry, record: &ParameterRecord) -> usize {
+    string_count_of(entry.entity_type, record)
+}
+
+/// The number of text strings of the note `record` of type `entity_type`.
+fn string_count_of(entity_type: i64, record: &ParameterRecord) -> usize {
     record
-        .count(if entry.entity_type == 213 { 12 } else { 1 })
+        .count(if entity_type == 213 { 12 } else { 1 })
         .unwrap_or_default()
 }
 
@@ -260,19 +265,16 @@ fn string_bytes(entity_type: i64, record: &ParameterRecord, index: usize) -> Opt
     (!bytes.is_empty() && (code != 2001 || bytes != b" ")).then_some(bytes)
 }
 
-/// The strings of the Type 212 note `record` whose font code selects letters
-/// and numerals.
-pub(super) fn ascii_strings(record: &ParameterRecord) -> Vec<String> {
-    (0..record.count(1).unwrap_or_default())
-        .filter(|index| {
-            !matches!(
-                record.integer_or(string_start(212, *index) + 3, 1),
-                None | Some(0 | 1001..=1003 | 2001 | 3001)
-            )
-        })
-        .filter_map(|index| string_bytes(212, record, index))
-        .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
-        .collect()
+/// What the strings of a dimension's note state for its value.
+#[derive(Debug, Default)]
+pub(super) struct DimensionText {
+    /// The strings whose font selects letters and numerals.
+    pub(super) lines: Vec<String>,
+    /// Whether a string of ISO 8859-1 pairs does not decode.
+    pub(super) malformed: bool,
+    /// Whether a string of a symbol font, the drafting font, or Kanji has
+    /// bytes that are digits in ASCII.
+    pub(super) other_digits: bool,
 }
 
 /// Whether the file states the parameter at `index`.
@@ -291,6 +293,75 @@ pub(super) struct Source<'a> {
     pub(super) trailing_pointer_analysis: &'a BTreeMap<u32, TrailingPointerAnalysis>,
     line_colors: &'a LineColors,
     pub(super) global: &'a ProjectedGlobal,
+}
+
+impl Source<'_> {
+    /// The decoded Type 310 font that the negative font code `code` names.
+    fn text_font(&self, code: i64) -> Option<u32> {
+        code.checked_neg()
+            .and_then(|sequence| u32::try_from(sequence).ok())
+            .filter(|sequence| self.earlier.contains(sequence))
+    }
+
+    /// The positive font code in which the chain of decoded Type 310 fonts
+    /// from `sequence` ends, and the Type 310 font that the first of them
+    /// modifies.
+    fn modified_font(&self, sequence: u32) -> (Option<i64>, Option<u32>) {
+        let mut first_hop = None;
+        let mut current = sequence;
+        for _ in 0..=self.earlier.len() {
+            match self.records.get(&current).and_then(|font| font.integer(3)) {
+                Some(code) if code > 0 => return (Some(code), first_hop),
+                Some(pointer) if pointer < 0 => {
+                    let Some(next) = pointer
+                        .checked_neg()
+                        .and_then(|sequence| u32::try_from(sequence).ok())
+                    else {
+                        break;
+                    };
+                    first_hop.get_or_insert(next);
+                    if !self.earlier.contains(&next) {
+                        break;
+                    }
+                    current = next;
+                }
+                _ => break,
+            }
+        }
+        (None, first_hop)
+    }
+
+    /// The strings of the Type 212 note `record`, by the font code whose
+    /// characters their text bytes are.
+    pub(super) fn dimension_text(&self, record: &ParameterRecord) -> DimensionText {
+        let mut text = DimensionText::default();
+        for index in 0..string_count_of(212, record) {
+            let Some(code) = record.integer_or(string_start(212, index) + 3, 1) else {
+                continue;
+            };
+            let Some(bytes) = string_bytes(212, record, index) else {
+                continue;
+            };
+            let characters = if code < 0 {
+                self.text_font(code)
+                    .and_then(|font| self.modified_font(font).0)
+                    .unwrap_or(1)
+            } else {
+                code
+            };
+            match characters {
+                0 | 1001..=1003 | 2001 => {
+                    text.other_digits |= bytes.iter().any(u8::is_ascii_digit);
+                }
+                3001 => match latin1_text(bytes) {
+                    Some(line) => text.lines.push(line),
+                    None => text.malformed = true,
+                },
+                _ => text.lines.push(String::from_utf8_lossy(bytes).into_owned()),
+            }
+        }
+        text
+    }
 }
 
 /// The pass over the annotations of one file.
@@ -1071,12 +1142,7 @@ impl Note<'_> {
                 modified: None,
             };
         }
-        let fonts = self.source.earlier;
-        let Some(sequence) = code
-            .checked_neg()
-            .and_then(|sequence| u32::try_from(sequence).ok())
-            .filter(|sequence| fonts.contains(sequence))
-        else {
+        let Some(sequence) = self.source.text_font(code) else {
             self.loss(
                 losses,
                 IgesLossCode::NoteTextAssumed,
@@ -1100,41 +1166,12 @@ impl Note<'_> {
                 .filter(|name| !name.is_empty())
                 .map(|name| String::from_utf8_lossy(name).into_owned())
         };
-        let mut base = None;
-        let mut first_hop = None;
-        let mut current = sequence;
-        for _ in 0..=fonts.len() {
-            match self
-                .source
-                .records
-                .get(&current)
-                .and_then(|font| font.integer(3))
-            {
-                Some(code) if code > 0 => {
-                    base = Some(code);
-                    break;
-                }
-                Some(pointer) if pointer < 0 => {
-                    let Some(next) = pointer
-                        .checked_neg()
-                        .and_then(|sequence| u32::try_from(sequence).ok())
-                    else {
-                        break;
-                    };
-                    first_hop.get_or_insert(next);
-                    if !fonts.contains(&next) {
-                        break;
-                    }
-                    current = next;
-                }
-                _ => break,
-            }
-        }
+        let (base, first_hop) = self.source.modified_font(sequence);
         let modified = match (base, first_hop) {
             (Some(code), _) => Some(Modified::Code(code)),
             (None, Some(font)) => {
                 let named = Some(font)
-                    .filter(|font| fonts.contains(font))
+                    .filter(|font| self.source.earlier.contains(font))
                     .and_then(name)
                     .filter(|name| !name.trim().is_empty())
                     .map(Modified::Named);

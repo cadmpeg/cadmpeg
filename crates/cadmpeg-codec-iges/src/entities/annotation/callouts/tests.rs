@@ -457,3 +457,160 @@ fn a_dimensions_witness_lines_have_colored_segments_on_their_levels() {
     let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
+
+/// A one-string note with the text bytes `text` in the font `code`.
+fn note_in(code: i64, text: &str) -> OwnedTestEntity {
+    let length = text.len();
+    entity(
+        212,
+        0,
+        PART,
+        format!("212,1,{length},4,2.5,{code},,0,0,0,10,6,0,{length}H{text};"),
+    )
+}
+
+/// The value is read from the characters that the font of the note selects,
+/// also through a Type 310 font that modifies another font.
+#[test]
+fn a_value_is_read_in_the_characters_of_its_font() {
+    let font = |modified: &str| {
+        entity(
+            310,
+            0,
+            "00000200",
+            format!("310,101,4HMINE,{modified},10,2,65,8,0,3,,0,0,0,4,10,0,8,0,66,8,0,0;"),
+        )
+    };
+    for (code, modified, text, expected, unread) in [
+        (3001, "", " 2 5 . 4", Some(25.4), 0),
+        (3001, "", "25.4", None, 1),
+        (1001, "", "2422", None, 1),
+        (1001, "", "n", None, 0),
+        (-13, "", "25.4", Some(25.4), 0),
+        (-13, "3001", " 2 5 . 4", Some(25.4), 0),
+        (-13, "2001", "2422", None, 1),
+        (-13, "1001", "2422", None, 1),
+        (-13, "1003", "2422", None, 1),
+        (-15, "1001", "2422", None, 1),
+    ] {
+        let mut entities = linear(0, "0", 25.4, "");
+        entities[0] = note_in(code, text);
+        entities.push(font(modified));
+        entities.push(font("-13"));
+        let result = decoded(&entities);
+        let case = format!("{code} {modified} {text}");
+        let value = dimension(&result, 11).literal_nominal();
+        assert_eq!(value.is_some(), expected.is_some(), "{case}");
+        if let (Some(value), Some(expected)) = (value, expected) {
+            assert!((value.value.get() - expected).abs() < 1.0e-9, "{case}");
+        }
+        assert_eq!(
+            count(&result, IgesLossCode::DimensionValueNotStated),
+            unread,
+            "{case}"
+        );
+        assert_eq!(
+            count(&result, IgesLossCode::DimensionValueAssumed),
+            0,
+            "{case}"
+        );
+    }
+}
+
+/// Two properties of one form that state the same are one statement. Two that
+/// differ state nothing: neither is taken.
+#[test]
+fn properties_that_differ_state_no_name_unit_or_tolerance() {
+    let with = |form: i64, first: &str, second: &str| {
+        let mut entities = linear(0, "20", 20.0, ",0,2,13,15");
+        entities.push(entity(406, form, PROPERTY, first));
+        entities.push(entity(406, form, PROPERTY, second));
+        decoded(&entities)
+    };
+    let name = |result: &DecodeResult| annotation(result, &Stem::directory(11_u32)).name;
+    let charged = |result: &DecodeResult| count(result, IgesLossCode::DimensionPropertyNotStated);
+
+    let same = with(15, "406,1,5HWIDTH;", "406,1,5HWIDTH;");
+    assert_eq!(name(&same).as_deref(), Some("WIDTH"));
+    assert_eq!(charged(&same), 0);
+    let differ = with(15, "406,1,5HWIDTH;", "406,1,6HLENGTH;");
+    assert_eq!(name(&differ), None);
+    assert_eq!(charged(&differ), 1);
+    let malformed = with(15, "406,2,5HWIDTH;", "406,1,6HLENGTH;");
+    assert_eq!(name(&malformed).as_deref(), Some("LENGTH"));
+    assert_eq!(charged(&malformed), 1);
+
+    let inches = "406,6,0,1,1,4HINCH,0,3;";
+    let same = with(28, inches, inches);
+    assert!((nominal(&dimension(&same, 11)).0 - 508.0).abs() < 1.0e-9);
+    assert_eq!(charged(&same), 0);
+    let differ = with(28, inches, "406,6,0,2,1,2HMM,0,3;");
+    assert_eq!(dimension(&differ, 11).nominal, None);
+    assert_eq!(charged(&differ), 1);
+    assert_eq!(count(&differ, IgesLossCode::DimensionValueNotStated), 1);
+
+    let deviations = "406,8,0,2,2,0.1,-0.05,0,0,2;";
+    let same = with(29, deviations, deviations);
+    assert!(dimension(&same, 11).tolerance.is_some());
+    assert_eq!(charged(&same), 0);
+    let differ = with(29, deviations, "406,8,0,2,2,0.2,-0.05,0,0,2;");
+    assert_eq!(dimension(&differ, 11).tolerance, None);
+    assert_eq!(charged(&differ), 1);
+}
+
+/// The file is in metres, so a stated coordinate of `1.0D307` is not finite in
+/// millimetres.
+#[test]
+fn geometry_that_is_not_finite_in_millimetres_is_charged() {
+    const METRES: &[u8] = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,6,1HM,1,1.0,15H20260714.000000,0.001,1000.0,6Hauthor,3Horg,11,0,0H,0H;";
+    let decoded = |entities: &[OwnedTestEntity]| {
+        crate::test_support::decode(
+            crate::test_support::test_owned::owned_test_file_with_global(entities, METRES),
+        )
+    };
+    let lost = |result: &DecodeResult| count(result, IgesLossCode::AnnotationGeometryNotStated);
+    assert_eq!(lost(&decoded(&linear(0, "20", 20.0, ""))), 0);
+
+    // The model holds no line of this witness line either.
+    let mut foot = linear(0, "20", 20.0, "");
+    foot[4] = entity(106, 40, PART, "106,1,3,0,1.0D307,0,20,1,20,6;");
+    let foot = decoded(&foot);
+    assert_eq!(display(&foot, 11).anchors.len(), 1);
+    assert_eq!(lost(&foot), 2);
+
+    // Each of these leaders is itself not stated either.
+    let mut tip = linear(0, "20", 20.0, "");
+    tip[1] = entity(214, 2, PART, "214,1,2,1,0,1.0D307,5,10,5;");
+    let tip = decoded(&tip);
+    assert_eq!(display(&tip, 11).line_at, None);
+    assert_eq!(display(&tip, 11).anchors.len(), 2);
+    assert_eq!(lost(&tip), 2);
+
+    let mut deep = linear(0, "20", 20.0, "");
+    deep[2] = entity(214, 2, PART, "214,1,2,1,1.0D307,20,5,15,5;");
+    assert_eq!(lost(&decoded(&deep)), 2);
+
+    let centre = decoded(&[
+        note("R5"),
+        arrow([4.0, 6.0], [7.0, 10.0]),
+        entity(222, 0, ANNOTATION, "222,1,3,1.0D307,2;"),
+    ]);
+    assert_eq!(lost(&centre), 1);
+
+    let mut measured = linear(0, "20", 20.0, ",1,15,0");
+    measured.push(entity(110, 0, "00000000", "110,0,0,0,20,0,0;"));
+    measured.push(entity(
+        402,
+        21,
+        "00010200",
+        "402,1,2,11,4,0,13,0,1.0D307,0,0,13,1,20,0,0;",
+    ));
+    let measured = decoded(&measured);
+    assert_eq!(
+        annotation(&measured, &Stem::directory(11_u32))
+            .targets
+            .len(),
+        1
+    );
+    assert_eq!(lost(&measured), 1);
+}

@@ -5,6 +5,7 @@
 use super::frame::Space;
 use super::notes::{angle_option, integer_option, length_option, text_option, PendingNote, Source};
 use crate::directory::DirectoryEntry;
+use crate::entities::properties::{property_value, PropertyValue};
 use crate::ids::Stem;
 use crate::loss::IgesLossCode;
 use crate::parameter::{ParameterRecord, TrailingPointerAnalysis};
@@ -317,11 +318,22 @@ pub(super) fn leader(
         (codec_name!("iges:arrowhead_height"), 2),
         (codec_name!("iges:arrowhead_width"), 3),
     ] {
-        if let Some(size) = record
-            .number(index)
-            .and_then(|value| length_option(value * factor))
-        {
-            annotation.native_options.insert(name, size);
+        let Some(size) = record.number(index) else {
+            continue;
+        };
+        match length_option(size * factor) {
+            Some(size) => {
+                annotation.native_options.insert(name, size);
+            }
+            None => crate::entities::push_attributed_loss(
+                losses,
+                entry,
+                IgesLossCode::AnnotationGeometryNotStated,
+                format_args!(
+                    "a size of the arrowhead of the leader is not stated: it is not finite in \
+                     millimetres"
+                ),
+            ),
         }
     }
     pending.push(PendingNote::new(entry, annotation, "the leader".to_owned()));
@@ -333,6 +345,8 @@ pub(super) fn leader(
 pub(super) struct Measured {
     entities: Vec<u32>,
     options: NativeOptions,
+    /// Whether a relation states points that are not finite in millimetres.
+    points_lost: bool,
 }
 
 /// The geometry that the decoded Type 402 Form 13 and Form 21 relations
@@ -395,6 +409,7 @@ pub(super) fn measured_geometry(source: &Source<'_>) -> BTreeMap<u32, Measured> 
                     .map(integer_option)
             })
             .collect::<Option<Vec<_>>>();
+        of.points_lost |= points.is_none();
         for (name, list) in [
             (codec_name!("iges:measured_points"), points),
             (codec_name!("iges:measured_locations"), locations),
@@ -423,6 +438,9 @@ struct Properties {
     name: Option<String>,
     /// The Type 406 Form 28 unit flag of the primary dimension.
     unit: Option<i64>,
+    /// Whether the Form 28 properties of the primary dimension differ, so that
+    /// its unit is not known.
+    units_differ: bool,
     /// The decimal places that the display shows.
     decimals: Option<u8>,
     /// The Type 406 Form 29 type and the upper and lower tolerances of the
@@ -430,6 +448,23 @@ struct Properties {
     tolerance: Option<(i64, f64, f64)>,
     basic: bool,
     options: NativeOptions,
+}
+
+/// What a Type 406 Form 28 property of the primary dimension states.
+#[derive(Debug, PartialEq)]
+struct UnitProperty<'a> {
+    unit: Option<i64>,
+    decimals: Option<u8>,
+    text: Option<&'a [u8]>,
+}
+
+/// What a Type 406 Form 29 property of the primary dimension states.
+#[derive(Debug, PartialEq)]
+struct ToleranceProperty {
+    format: Option<i64>,
+    position: Option<i64>,
+    upper: Option<f64>,
+    lower: Option<f64>,
 }
 
 /// The one number that a note states.
@@ -494,6 +529,14 @@ fn read_number(text: &str) -> NoteText {
     }
 }
 
+/// `value`, after noting `what` in `lost` where there is none.
+fn kept<T>(value: Option<T>, what: &'static str, lost: &mut BTreeSet<&'static str>) -> Option<T> {
+    if value.is_none() {
+        lost.insert(what);
+    }
+    value
+}
+
 fn distance(left: [f64; 2], right: [f64; 2]) -> f64 {
     (left[0] - right[0]).hypot(left[1] - right[1])
 }
@@ -556,6 +599,8 @@ impl Callout<'_> {
                 return read;
             }
         };
+        let (mut names, mut units, mut tolerances) = (Vec::new(), Vec::new(), Vec::new());
+        let mut displays: Vec<NativeOptions> = Vec::new();
         for sequence in groups.properties() {
             let (Some(property), Some(record)) = (
                 self.source.entries.get(sequence),
@@ -567,9 +612,13 @@ impl Callout<'_> {
                 continue;
             }
             if property.form == 15 {
-                if let Some(name) = record.string(2).filter(|name| !name.is_empty()) {
-                    read.name
-                        .get_or_insert_with(|| String::from_utf8_lossy(name).into_owned());
+                match property_value(15, record) {
+                    Some(name) => names.push(name),
+                    None => self.loss(
+                        losses,
+                        IgesLossCode::DimensionPropertyNotStated,
+                        format_args!("the dimension's name property D{sequence} does not read"),
+                    ),
                 }
                 continue;
             }
@@ -586,38 +635,25 @@ impl Callout<'_> {
                 continue;
             }
             match property.form {
-                28 if record.integer(2) == Some(0) => {
-                    read.unit = record.integer(3);
-                    if record.integer(6) == Some(0) {
-                        read.decimals = record
-                            .integer(7)
-                            .and_then(|places| u8::try_from(places).ok());
-                    }
-                    if let Some(text) = record.string(5).and_then(text_option) {
-                        read.options.insert(codec_name!("iges:unit_text"), text);
-                    }
-                }
-                29 if record.integer(2) == Some(0) => {
-                    read.tolerance = record
-                        .integer(3)
-                        .zip(record.number(5))
-                        .zip(record.number(6))
-                        .map(|((format, upper), lower)| (format, upper, lower));
-                    if let Some(format) = record.integer(3) {
-                        read.options
-                            .insert(codec_name!("iges:tolerance_format"), integer_option(format));
-                    }
-                    if let Some(position) = record.integer(4) {
-                        read.options.insert(
-                            codec_name!("iges:tolerance_position"),
-                            integer_option(position),
-                        );
-                    }
-                }
+                28 if record.integer(2) == Some(0) => units.push(UnitProperty {
+                    unit: record.integer(3),
+                    decimals: record
+                        .integer(7)
+                        .filter(|_| record.integer(6) == Some(0))
+                        .and_then(|places| u8::try_from(places).ok()),
+                    text: record.string(5),
+                }),
+                29 if record.integer(2) == Some(0) => tolerances.push(ToleranceProperty {
+                    format: record.integer(3),
+                    position: record.integer(4),
+                    upper: record.number(5),
+                    lower: record.number(6),
+                }),
                 30 => {
+                    let mut options = NativeOptions::new();
                     let mut put = |name: CodecName, option: Option<NativeOption>| {
                         if let Some(option) = option {
-                            read.options.insert(name, option);
+                            options.insert(name, option);
                         }
                     };
                     let flag = |index: usize| record.integer(index).map(integer_option);
@@ -642,6 +678,7 @@ impl Callout<'_> {
                             .and_then(FiniteReal::new)
                             .map(|value| NativeOption::Real(Dimension::Literal(value))),
                     );
+                    displays.push(options);
                 }
                 31 => read.basic = true,
                 _ => self.loss(
@@ -655,7 +692,61 @@ impl Callout<'_> {
                 ),
             }
         }
+        if let Some(PropertyValue::Name(name)) = self.one(names, 15, losses) {
+            read.name = Some(String::from_utf8_lossy(name).into_owned());
+        }
+        if let Some(options) = self.one(displays, 30, losses) {
+            read.options = options;
+        }
+        read.units_differ = !units.is_empty();
+        if let Some(stated) = self.one(units, 28, losses) {
+            read.units_differ = false;
+            read.unit = stated.unit;
+            read.decimals = stated.decimals;
+            if let Some(text) = stated.text.and_then(text_option) {
+                read.options.insert(codec_name!("iges:unit_text"), text);
+            }
+        }
+        if let Some(stated) = self.one(tolerances, 29, losses) {
+            read.tolerance = stated
+                .format
+                .zip(stated.upper)
+                .zip(stated.lower)
+                .map(|((format, upper), lower)| (format, upper, lower));
+            for (name, value) in [
+                (codec_name!("iges:tolerance_format"), stated.format),
+                (codec_name!("iges:tolerance_position"), stated.position),
+            ] {
+                if let Some(value) = value {
+                    read.options.insert(name, integer_option(value));
+                }
+            }
+        }
         read
+    }
+
+    /// What the Type 406 properties of form `form` state where they agree, or
+    /// `None` where there are none or, after charging them, where they differ.
+    fn one<T: PartialEq>(
+        &self,
+        stated: Vec<T>,
+        form: i64,
+        losses: &mut Vec<LossNote>,
+    ) -> Option<T> {
+        let mut stated = stated.into_iter();
+        let first = stated.next()?;
+        if stated.all(|other| other == first) {
+            return Some(first);
+        }
+        self.loss(
+            losses,
+            IgesLossCode::DimensionPropertyNotStated,
+            format_args!(
+                "the Type 406 Form {form} properties of the annotation differ, so what they state \
+                 is left out"
+            ),
+        );
+        None
     }
 
     /// The canonical value of one written unit of the dimension, or `None`
@@ -748,14 +839,21 @@ impl Callout<'_> {
         losses: &mut Vec<LossNote>,
     ) -> PendingNote {
         let quantity = kind.quantity().unwrap_or(PmiQuantity::Length);
-        let unit = self.unit(quantity, properties.unit);
+        let unit = (!properties.units_differ)
+            .then(|| self.unit(quantity, properties.unit))
+            .flatten();
         let text = self
             .parts
             .note
             .and_then(|note| self.source.records.get(&note))
-            .map(|note| super::notes::ascii_strings(note).join("\n"))
+            .map(|note| self.source.dimension_text(note))
             .unwrap_or_default();
-        let nominal = match (read_number(&text), unit) {
+        let read = match read_number(&text.lines.join("\n")) {
+            _ if text.malformed => NoteText::Unread,
+            NoteText::NoNumber if text.other_digits => NoteText::Unread,
+            read => read,
+        };
+        let nominal = match (read, unit) {
             (NoteText::NoNumber, _) => None,
             (NoteText::Number(written), Some(unit)) => {
                 self.nominal(written, unit, quantity, &kind, losses)
@@ -784,6 +882,16 @@ impl Callout<'_> {
         annotation.visible = Some(self.entry.status.is_visible());
         if let Some(measured) = self.measured {
             annotation.native_options.clone_from(&measured.options);
+            if measured.points_lost {
+                self.loss(
+                    losses,
+                    IgesLossCode::AnnotationGeometryNotStated,
+                    format_args!(
+                        "the points that a Type 402 relation states for the dimension are not \
+                         stated: they are not finite in millimetres"
+                    ),
+                );
+            }
         }
         let mut stated = PendingNote::new(self.entry, annotation, "the dimension".to_owned());
         if let Some(measured) = self.measured {
@@ -898,12 +1006,13 @@ impl Callout<'_> {
         let leaders = self.leader_paths();
         let witnesses = self.witness_paths();
         let scale = |point: [f64; 2]| point.map(|value| value * factor);
-        let depth = leaders
-            .iter()
-            .chain(&witnesses)
-            .map(|path| path.depth * factor)
-            .next()
-            .unwrap_or(0.0);
+        let mut lost = BTreeSet::new();
+        let depths = leaders.iter().chain(&witnesses);
+        let depths = depths.map(|path| path.depth * factor).collect::<Vec<_>>();
+        let depth = depths.first().copied().unwrap_or(0.0);
+        if depths.iter().any(|depth| !depth.is_finite()) {
+            lost.insert("the depth of a leader or witness line");
+        }
         let first = |path: &Path| {
             path.points
                 .first()
@@ -911,7 +1020,9 @@ impl Callout<'_> {
         };
         let form = match self.entry.entity_type {
             220 => PresentationForm::Balloon {
-                tip: leaders.first().and_then(first),
+                tip: leaders
+                    .first()
+                    .and_then(|path| kept(first(path), "its arrowhead", &mut lost)),
             },
             228 => PresentationForm::Symbol,
             _ => PresentationForm::Dimension(DimensionDisplay {
@@ -925,8 +1036,13 @@ impl Callout<'_> {
                 }),
                 negated: None,
                 line_directions: None,
-                anchors: witnesses.iter().filter_map(first).collect(),
-                line_at: leaders.first().and_then(first),
+                anchors: witnesses
+                    .iter()
+                    .filter_map(|path| kept(first(path), "the foot of a witness line", &mut lost))
+                    .collect(),
+                line_at: leaders
+                    .first()
+                    .and_then(|path| kept(first(path), "its arrowhead", &mut lost)),
             }),
         };
         let placement = frame.placement(depth).filter(|_| depth.is_finite());
@@ -962,6 +1078,7 @@ impl Callout<'_> {
                     .map(NativeOption::List)
             })
             .collect::<Option<Vec<_>>>();
+        let lines = kept(lines, "the points of a witness line", &mut lost);
         if let Some(lines) = lines.filter(|lines| !lines.is_empty()) {
             annotation
                 .native_options
@@ -971,18 +1088,20 @@ impl Callout<'_> {
             .parts
             .centre
             .and_then(|index| pair(self.record, index))
-            .and_then(point)
+            .and_then(|centre| kept(point(centre), "its arc centre", &mut lost))
         {
             annotation
                 .native_options
                 .insert(codec_name!("iges:arc_center"), centre);
         }
         if self.entry.entity_type == 202 {
-            if let Some(radius) = self
-                .record
-                .number(6)
-                .and_then(|radius| length_option(radius * factor))
-            {
+            if let Some(radius) = self.record.number(6).and_then(|radius| {
+                kept(
+                    length_option(radius * factor),
+                    "the radius of its leader arc",
+                    &mut lost,
+                )
+            }) {
                 annotation
                     .native_options
                     .insert(codec_name!("iges:leader_arc_radius"), radius);
@@ -992,6 +1111,17 @@ impl Callout<'_> {
             annotation.native_options.insert(
                 codec_name!("iges:symbol_form"),
                 integer_option(self.entry.form),
+            );
+        }
+        if !lost.is_empty() {
+            self.loss(
+                losses,
+                IgesLossCode::AnnotationGeometryNotStated,
+                format_args!(
+                    "the display of the annotation leaves out what is not finite in millimetres: \
+                     {}",
+                    lost.into_iter().collect::<Vec<_>>().join(", ")
+                ),
             );
         }
         let mut drawn = PendingNote::new(
