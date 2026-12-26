@@ -1598,7 +1598,7 @@ fn a_registered_record_that_the_index_does_not_have_is_unread_without_a_position
     );
 }
 
-/// The record extents of the MetaStream pass the end of a cut BulkStream.
+/// The record extents of the `MetaStream` pass the end of a cut `BulkStream`.
 #[test]
 fn a_damaged_record_index_leaves_each_remove_unread() {
     const SECOND: u32 = REMOVE + 2;
