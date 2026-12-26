@@ -265,6 +265,7 @@ type HeldStateCells = Vec<std::cell::OnceCell<Option<Arc<AsmHistoricalTopology>>
 pub struct HeldTopologies<'a> {
     histories: &'a [AsmHistory],
     held: Vec<std::cell::OnceCell<HeldStateCells>>,
+    face_envelopes: std::cell::RefCell<FastMap<(usize, usize), Option<AsmHistoricalEnvelopeCache>>>,
 }
 
 impl<'a> HeldTopologies<'a> {
@@ -275,14 +276,11 @@ impl<'a> HeldTopologies<'a> {
                 .iter()
                 .map(|_| std::cell::OnceCell::new())
                 .collect(),
+            face_envelopes: std::cell::RefCell::default(),
         }
     }
 
-    pub fn topology(
-        &self,
-        history: &AsmHistory,
-        state: &AsmDeltaState,
-    ) -> Option<&AsmHistoricalTopology> {
+    fn position(&self, history: &AsmHistory, state: &AsmDeltaState) -> Option<(usize, usize)> {
         let position = self
             .histories
             .iter()
@@ -291,6 +289,31 @@ impl<'a> HeldTopologies<'a> {
             .states
             .iter()
             .position(|member| std::ptr::eq(member, state))?;
+        Some((position, index))
+    }
+
+    /// The face bounds of `state`, replayed once for a state of these histories.
+    pub fn face_envelopes(
+        &self,
+        history: &AsmHistory,
+        state: &AsmDeltaState,
+    ) -> Option<AsmHistoricalEnvelopeCache> {
+        let Some(key) = self.position(history, state) else {
+            return history.face_envelopes(state);
+        };
+        self.face_envelopes
+            .borrow_mut()
+            .entry(key)
+            .or_insert_with(|| history.face_envelopes(state))
+            .clone()
+    }
+
+    pub fn topology(
+        &self,
+        history: &AsmHistory,
+        state: &AsmDeltaState,
+    ) -> Option<&AsmHistoricalTopology> {
+        let (position, index) = self.position(history, state)?;
         let slots = self.held.get(position)?.get_or_init(|| {
             history
                 .states
@@ -2868,6 +2891,111 @@ impl AsmHistory {
         Some(bodies.to_vec())
     }
 
+    /// The face bounds of `state`, which [`Self::topology`] leaves out.
+    pub fn face_envelopes(&self, state: &AsmDeltaState) -> Option<AsmHistoricalEnvelopeCache> {
+        let index = self
+            .states
+            .iter()
+            .position(|member| std::ptr::eq(member, state))?;
+        let order = self
+            .materialized
+            .order
+            .get_or_init(|| self.bound_chain())
+            .as_ref()
+            .ok()?
+            .as_ref()?;
+        if !self.transition_validity(order).get(index).copied()? {
+            return None;
+        }
+        let position = order.iter().position(|&ordinal| ordinal == index)?;
+        self.envelopes_at(order, index, position)
+            .map(|(faces, _)| faces)
+    }
+
+    /// The face and the edge bounds of the state `index`, which has the place
+    /// `position` in `order`.
+    fn envelopes_at(
+        &self,
+        order: &[usize],
+        index: usize,
+        position: usize,
+    ) -> Option<(AsmHistoricalEnvelopeCache, AsmHistoricalEnvelopeCache)> {
+        let state_rank = order.len() - 1 - position;
+        let spacing = checkpoint_spacing(self.states.len());
+        let lookup_envelope = |cache: &StateCache| {
+            cache
+                .envelope_checkpoints
+                .values()
+                .filter(|(rank, _, _)| *rank <= state_rank)
+                .max_by_key(|(rank, _, _)| *rank)
+                .map_or(
+                    (
+                        0,
+                        AsmHistoricalEnvelopeCache::default(),
+                        AsmHistoricalEnvelopeCache::default(),
+                    ),
+                    |(rank, face, edge)| (*rank + 1, face.clone(), edge.clone()),
+                )
+        };
+        let mut env_gate = None;
+        let (mut start_rank, mut face_env, mut edge_env) = {
+            let cache = self
+                .materialized
+                .states
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            lookup_envelope(&cache)
+        };
+        if state_rank
+            .checked_sub(start_rank)
+            .is_some_and(|gap| gap > spacing)
+        {
+            let guard = self
+                .materialized
+                .envelope_replay_gate
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let cache = self
+                .materialized
+                .states
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            (start_rank, face_env, edge_env) = lookup_envelope(&cache);
+            if state_rank
+                .checked_sub(start_rank)
+                .is_some_and(|gap| gap > spacing)
+            {
+                env_gate = Some(guard);
+            }
+        }
+        let start_pos = order.len() - 1 - start_rank;
+        let replayed = if state_rank >= start_rank {
+            state_rank - start_rank + 1
+        } else {
+            1
+        };
+        if start_rank <= state_rank {
+            for &ordinal in order.get(position..=start_pos)?.iter().rev() {
+                let transition = self.states.get(ordinal)?.transition.as_ref()?;
+                transition
+                    .apply_envelopes_sorted(&mut face_env, &mut edge_env)
+                    .ok()?;
+            }
+        }
+        if replayed >= 16 {
+            let mut cache = self
+                .materialized
+                .states
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            cache
+                .sized(self.states.len())
+                .checkpoint_envelopes(index, state_rank, &face_env, &edge_env);
+        }
+        drop(env_gate);
+        Some((face_env, edge_env))
+    }
+
     pub fn topology_pair_with_envelopes(
         &self,
         before: &AsmDeltaState,
@@ -2895,82 +3023,7 @@ impl AsmHistory {
         }
         let base_before = self.topology(before)?;
         let base_after = self.topology(after)?;
-        let before_rank = order.len() - 1 - before_pos;
-        let spacing = checkpoint_spacing(self.states.len());
-        let lookup_envelope = |cache: &StateCache| {
-            cache
-                .envelope_checkpoints
-                .values()
-                .filter(|(rank, _, _)| *rank <= before_rank)
-                .max_by_key(|(rank, _, _)| *rank)
-                .map_or(
-                    (
-                        0,
-                        AsmHistoricalEnvelopeCache::default(),
-                        AsmHistoricalEnvelopeCache::default(),
-                    ),
-                    |(rank, face, edge)| (*rank + 1, face.clone(), edge.clone()),
-                )
-        };
-        let mut env_gate = None;
-        let (mut start_rank, mut face_env, mut edge_env) = {
-            let cache = self
-                .materialized
-                .states
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            lookup_envelope(&cache)
-        };
-        if before_rank
-            .checked_sub(start_rank)
-            .is_some_and(|gap| gap > spacing)
-        {
-            let guard = self
-                .materialized
-                .envelope_replay_gate
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            let cache = self
-                .materialized
-                .states
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            (start_rank, face_env, edge_env) = lookup_envelope(&cache);
-            if before_rank
-                .checked_sub(start_rank)
-                .is_some_and(|gap| gap > spacing)
-            {
-                env_gate = Some(guard);
-            }
-        }
-        let start_pos = order.len() - 1 - start_rank;
-        let replayed = if before_rank >= start_rank {
-            before_rank - start_rank + 1
-        } else {
-            1
-        };
-        if start_rank <= before_rank {
-            for &ordinal in order.get(before_pos..=start_pos)?.iter().rev() {
-                let transition = self.states.get(ordinal)?.transition.as_ref()?;
-                transition
-                    .apply_envelopes_sorted(&mut face_env, &mut edge_env)
-                    .ok()?;
-            }
-        }
-        if replayed >= 16 {
-            let mut cache = self
-                .materialized
-                .states
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            cache.sized(self.states.len()).checkpoint_envelopes(
-                before_index,
-                before_rank,
-                &face_env,
-                &edge_env,
-            );
-        }
-        drop(env_gate);
+        let (face_env, edge_env) = self.envelopes_at(order, before_index, before_pos)?;
         let mut after_face_env = face_env.clone();
         let mut after_edge_env = edge_env.clone();
         let after_transition = self.states.get(after_index)?.transition.as_ref()?;
