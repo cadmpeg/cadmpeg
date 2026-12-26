@@ -306,7 +306,7 @@ pub(crate) enum HeadProjectionStatus {
     NotRequested,
     SuppressedUseInitialHead,
     RequestedPending,
-    RequestedUnread(String),
+    RequestedUnread,
 }
 
 /// Single-owner snapshot table preserving ALL THREE baseline `Stepper` invariants:
@@ -384,6 +384,8 @@ impl StepperSnapshots {
 enum HeldSnapshot {
     Empty,
     Head,
+    InitialHead(Box<InitialHeadSnapshot>),
+    ReleasedInitialHead(Box<InitialHeadSnapshot>),
     State(Box<RequestedSnapshot>),
     Released(Box<RequestedSnapshot>),
 }
@@ -543,8 +545,16 @@ impl Sink for Stepper<'_, '_> {
         self.head_sparse = sparse;
         self.first = self.target_from_snapshot(&snapshot.rows, None);
         self.previous_named = Some(self.first.named.clone());
-        self.snapshots.initial_head = Some(snapshot);
-        self.previous.1 = HeldSnapshot::Head;
+        let head_want = self.targets.first().and_then(Option::as_ref);
+        let head_reused_later =
+            head_want.is_some_and(|hw| self.targets.iter().skip(1).flatten().any(|w| w == hw));
+        if head_reused_later {
+            self.snapshots.initial_head = Some(snapshot);
+            self.previous.1 = HeldSnapshot::Head;
+        } else {
+            self.snapshots.initial_head = None;
+            self.previous.1 = HeldSnapshot::InitialHead(Box::new(snapshot));
+        }
     }
 
     fn done(&self) -> bool {
@@ -580,7 +590,7 @@ impl Sink for Stepper<'_, '_> {
         if self.unnamed && head == Some(want) {
             self.snapshots.projection_status = match &snapshot {
                 Ok(_) => HeadProjectionStatus::RequestedPending,
-                Err(reason) => HeadProjectionStatus::RequestedUnread(reason.clone()),
+                Err(_) => HeadProjectionStatus::RequestedUnread,
             };
         }
         if self.snapshots.uses.contains_key(want) {
@@ -600,9 +610,7 @@ impl Sink for Stepper<'_, '_> {
         {
             return None;
         }
-        let (Some(previous), HeldSnapshot::State(state)) = &self.previous else {
-            return None;
-        };
+        let previous = self.previous.0.as_ref()?;
         if self
             .snapshots
             .uses
@@ -611,16 +619,35 @@ impl Sink for Stepper<'_, '_> {
         {
             return None;
         }
-        // O(1) CoW clone kept in `HeldSnapshot::Released` so `advance_one` can
-        // still diff against `before` while `StateDecoder` sees `follows == true`.
-        let released = (**state).clone();
-        let HeldSnapshot::State(held) =
-            std::mem::replace(&mut self.previous.1, HeldSnapshot::Empty)
-        else {
-            return None;
-        };
-        self.previous.1 = HeldSnapshot::Released(held);
-        Some(released)
+        match &self.previous.1 {
+            HeldSnapshot::State(state) => {
+                // O(1) CoW clone kept in `HeldSnapshot::Released` so `advance_one`
+                // can still diff against `before` while `StateDecoder` sees `follows == true`.
+                let released = (**state).clone();
+                let HeldSnapshot::State(held) =
+                    std::mem::replace(&mut self.previous.1, HeldSnapshot::Empty)
+                else {
+                    return None;
+                };
+                self.previous.1 = HeldSnapshot::Released(held);
+                Some(released)
+            }
+            HeldSnapshot::InitialHead(head) => {
+                let released = RequestedSnapshot {
+                    rows: head.rows.clone(),
+                    source: SourceMeta::default(),
+                    sequence: head.sequence,
+                };
+                let HeldSnapshot::InitialHead(held) =
+                    std::mem::replace(&mut self.previous.1, HeldSnapshot::Empty)
+                else {
+                    return None;
+                };
+                self.previous.1 = HeldSnapshot::ReleasedInitialHead(held);
+                Some(released)
+            }
+            _ => None,
+        }
     }
 
     fn kept(&self) -> usize {
@@ -628,9 +655,19 @@ impl Sink for Stepper<'_, '_> {
     }
 
     fn restore_snapshot(&mut self, snapshot: RequestedSnapshot) {
-        if matches!(&self.previous.1, HeldSnapshot::Released(held) if held.sequence == snapshot.sequence)
-        {
-            self.previous.1 = HeldSnapshot::State(Box::new(snapshot));
+        match &self.previous.1 {
+            HeldSnapshot::Released(held) if held.sequence == snapshot.sequence => {
+                self.previous.1 = HeldSnapshot::State(Box::new(snapshot));
+            }
+            HeldSnapshot::ReleasedInitialHead(held) if held.sequence == snapshot.sequence => {
+                let HeldSnapshot::ReleasedInitialHead(restored) =
+                    std::mem::replace(&mut self.previous.1, HeldSnapshot::Empty)
+                else {
+                    return;
+                };
+                self.previous.1 = HeldSnapshot::InitialHead(restored);
+            }
+            _ => {}
         }
     }
 
@@ -726,7 +763,7 @@ impl Sink for Stepper<'_, '_> {
     fn commit_compact_step(&mut self, want: &Want, step: CompactStep) {
         let head = self.targets.first().and_then(Option::as_ref);
         if head.map(|head| head.state) != Some(want.state) {
-            self.snapshots.projection_status = HeadProjectionStatus::NotRequested;
+            self.settled = true;
         }
         if !self.snapshots.uses.contains_key(want) || self.stopped() {
             return;
@@ -958,15 +995,27 @@ impl<'c, 'r> Stepper<'c, 'r> {
                 None => HeldSnapshot::Empty,
                 Some(want) if self.targets.first().and_then(Option::as_ref) == Some(want) => {
                     if self.unnamed {
-                        match self.snapshots.take(want) {
-                            Some(Ok(snap)) => HeldSnapshot::State(Box::new(snap)),
-                            Some(Err(_)) => HeldSnapshot::Head,
-                            None if self.settled => {
-                                self.snapshots.projection_status =
-                                    HeadProjectionStatus::SuppressedUseInitialHead;
+                        match &self.snapshots.projection_status {
+                            HeadProjectionStatus::RequestedPending => {
+                                match self.snapshots.take(want) {
+                                    Some(Ok(snap)) => HeldSnapshot::State(Box::new(snap)),
+                                    Some(Err(_)) | None => HeldSnapshot::Head,
+                                }
+                            }
+                            HeadProjectionStatus::RequestedUnread => {
+                                drop(self.snapshots.take(want));
                                 HeldSnapshot::Head
                             }
-                            None => return,
+                            HeadProjectionStatus::SuppressedUseInitialHead => HeldSnapshot::Head,
+                            HeadProjectionStatus::NotRequested => {
+                                if self.settled {
+                                    self.snapshots.projection_status =
+                                        HeadProjectionStatus::SuppressedUseInitialHead;
+                                    HeldSnapshot::Head
+                                } else {
+                                    return;
+                                }
+                            }
                         }
                     } else {
                         HeldSnapshot::Head
@@ -1136,6 +1185,7 @@ impl<'c, 'r> Stepper<'c, 'r> {
                 .initial_head
                 .as_ref()
                 .map_or(&self.empty_snapshot, |head| &head.rows),
+            HeldSnapshot::InitialHead(head) | HeldSnapshot::ReleasedInitialHead(head) => &head.rows,
             HeldSnapshot::State(snap) | HeldSnapshot::Released(snap) => &snap.rows,
         }
     }
@@ -1797,22 +1847,41 @@ fn diff_paged_arena<R: ArenaRecord + PartialEq + Clone>(
             .iter()
             .all(|(_, old, new)| old.record_identity() == new.record_identity());
     if pure_in_place {
-        let mut emitted_keys: FastSet<RowOrderKey> = FastSet::default();
-        for &(k, _, new) in &updated_entries {
-            emitted_keys.insert(k);
-            out_edits.push(version_edit(
-                new,
-                positions,
-                head,
-                current_local,
-                current,
-                arena,
-                revisions,
-            ));
-        }
-        for k in revised_keys {
-            if emitted_keys.insert(k) {
-                if let Some(row) = after.get(k) {
+        // Linearly merge sorted `updated_entries` and sorted `revised_keys` in
+        // strict ascending `RowOrderKey` order so `carry_owners_compact` and
+        // raw deltas observe identical emission order to baseline.
+        let mut u_idx = 0_usize;
+        let mut r_idx = 0_usize;
+        while u_idx < updated_entries.len() || r_idx < revised_keys.len() {
+            let take_updated = match (updated_entries.get(u_idx), revised_keys.get(r_idx)) {
+                (Some(&(uk, _, _)), Some(&rk)) => {
+                    if uk == rk {
+                        r_idx += 1;
+                        true
+                    } else {
+                        uk < rk
+                    }
+                }
+                (Some(_), None) => true,
+                (None, Some(_)) => false,
+                (None, None) => break,
+            };
+            if take_updated {
+                let (_, _, new) = updated_entries[u_idx];
+                u_idx += 1;
+                out_edits.push(version_edit(
+                    new,
+                    positions,
+                    head,
+                    current_local,
+                    current,
+                    arena,
+                    revisions,
+                ));
+            } else {
+                let rk = revised_keys[r_idx];
+                r_idx += 1;
+                if let Some(row) = after.get(rk) {
                     if revisions.contains_changed(row.record_identity()) {
                         out_edits.push(version_edit(
                             row,

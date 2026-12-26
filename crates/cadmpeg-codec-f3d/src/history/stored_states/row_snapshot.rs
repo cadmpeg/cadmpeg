@@ -427,6 +427,7 @@ impl<K: Copy + Ord, V: Clone> CowNode<K, V> {
 pub(crate) struct CowTree<K: Copy + Ord, V: Clone> {
     root: Option<Arc<CowNode<K, V>>>,
     len: usize,
+    height: u8,
 }
 
 impl<K: Copy + Ord, V: Clone> Default for CowTree<K, V> {
@@ -438,7 +439,11 @@ impl<K: Copy + Ord, V: Clone> Default for CowTree<K, V> {
 impl<K: Copy + Ord, V: Clone> CowTree<K, V> {
     #[inline]
     pub(crate) const fn new() -> Self {
-        Self { root: None, len: 0 }
+        Self {
+            root: None,
+            len: 0,
+            height: 0,
+        }
     }
 
     #[inline]
@@ -467,14 +472,19 @@ impl<K: Copy + Ord, V: Clone> CowTree<K, V> {
                         children: vec![old_root, Arc::new(right)],
                     };
                     self.root = Some(Arc::new(new_root));
+                    if let Some(next_h) = self.height.checked_add(1) {
+                        self.height = next_h;
+                    }
                 } else {
                     self.root = Some(old_root);
                 }
             }
         }
-        let root_arc = self
-            .root
-            .get_or_insert_with(|| Arc::new(CowNode::new_leaf()));
+        if self.root.is_none() {
+            self.root = Some(Arc::new(CowNode::new_leaf()));
+            self.height = 1;
+        }
+        let root_arc = self.root.as_mut()?;
         let replaced = Arc::make_mut(root_arc).insert_non_full(key, val);
         if replaced.is_none() {
             self.len += 1;
@@ -483,22 +493,30 @@ impl<K: Copy + Ord, V: Clone> CowTree<K, V> {
     }
 
     pub(crate) fn remove(&mut self, key: K) -> Option<V> {
+        // Avoid CoW cloning or tree mutation when `key` is absent.
+        self.get(key)?;
         let root_arc = self.root.as_mut()?;
-        let removed = Arc::make_mut(root_arc).remove(key)?;
-        self.len -= 1;
+        let removed = Arc::make_mut(root_arc).remove(key);
+        if removed.is_some() {
+            self.len -= 1;
+        }
         if let Some(root) = self.root.as_ref() {
             match root.as_ref() {
                 CowNode::Leaf { keys, .. } if keys.is_empty() => {
                     self.root = None;
+                    self.height = 0;
                 }
                 CowNode::Internal { keys, children, .. } if keys.is_empty() => {
                     let only_child = children.first().cloned();
                     self.root = only_child;
+                    if let Some(next_h) = self.height.checked_sub(1) {
+                        self.height = next_h;
+                    }
                 }
                 _ => {}
             }
         }
-        Some(removed)
+        removed
     }
 
     pub(crate) fn iter(&self) -> CowTreeIter<'_, K, V> {
@@ -510,7 +528,7 @@ impl<K: Copy + Ord, V: Clone> CowTree<K, V> {
     }
 
     /// Visits every key where `self` (before) and `other` (after) differ,
-    /// skipping identical `Arc::ptr_eq` subtrees in `O(1)`.
+    /// skipping identical `Arc::ptr_eq` subtrees at any depth in `O(1)`.
     pub(crate) fn diff_each<'a>(
         &'a self,
         other: &'a Self,
@@ -523,43 +541,57 @@ impl<K: Copy + Ord, V: Clone> CowTree<K, V> {
             (Some(a), None) => a.visit_all(&mut |k, v| on_diff(DiffEntry::Removed(k, v))),
             (None, Some(b)) => b.visit_all(&mut |k, v| on_diff(DiffEntry::Added(k, v))),
             (Some(a), Some(b)) => {
-                let mut left = DiffCursor::new(a);
-                let mut right = DiffCursor::new(b);
+                let mut left = DiffCursor::new(a, self.height);
+                let mut right = DiffCursor::new(b, other.height);
                 loop {
-                    if left.at_node_start() && right.at_node_start() {
-                        if let (Some(la), Some(rb)) = (left.top_arc(), right.top_arc()) {
-                            if Arc::ptr_eq(la, rb) {
-                                left.skip_top();
-                                right.skip_top();
-                                continue;
-                            }
+                    // Align heights and skip any shared `Arc<CowNode>` subtree at
+                    // any depth in `O(1)` before descending to leaves.
+                    while let (Some((la, lh)), Some((ra, rh))) = (left.pending, right.pending) {
+                        if Arc::ptr_eq(la, ra) {
+                            left.skip_pending();
+                            right.skip_pending();
+                            continue;
                         }
+                        if lh > rh {
+                            left.enter_pending();
+                            continue;
+                        }
+                        if rh > lh {
+                            right.enter_pending();
+                            continue;
+                        }
+                        if lh > 1 {
+                            left.enter_pending();
+                            right.enter_pending();
+                            continue;
+                        }
+                        break;
                     }
-                    match (left.peek(), right.peek()) {
+                    match (left.peek_item(), right.peek_item()) {
                         (None, None) => break,
                         (Some((lk, lv)), None) => {
                             on_diff(DiffEntry::Removed(lk, lv));
-                            left.advance();
+                            left.advance_item();
                         }
                         (None, Some((rk, rv))) => {
                             on_diff(DiffEntry::Added(rk, rv));
-                            right.advance();
+                            right.advance_item();
                         }
                         (Some((lk, lv)), Some((rk, rv))) => match lk.cmp(&rk) {
                             std::cmp::Ordering::Less => {
                                 on_diff(DiffEntry::Removed(lk, lv));
-                                left.advance();
+                                left.advance_item();
                             }
                             std::cmp::Ordering::Greater => {
                                 on_diff(DiffEntry::Added(rk, rv));
-                                right.advance();
+                                right.advance_item();
                             }
                             std::cmp::Ordering::Equal => {
                                 if !same_val(lv, rv) {
                                     on_diff(DiffEntry::Updated(lk, lv, rv));
                                 }
-                                left.advance();
-                                right.advance();
+                                left.advance_item();
+                                right.advance_item();
                             }
                         },
                     }
@@ -655,61 +687,34 @@ impl<'a, K: Copy + Ord, V: Clone> Iterator for CowTreeIter<'a, K, V> {
     }
 }
 
-/// Cursor supporting `O(1)` subtree skipping when two `CowTree`s share `Arc`
-/// nodes along their lockstep in-order traversal.
+/// Cursor supporting `O(1)` subtree skipping whenever two `CowTree`s share
+/// `Arc` nodes at any depth along their lockstep in-order traversal.
 struct DiffFrame<'a, K: Copy + Ord, V: Clone> {
     arc: &'a Arc<CowNode<K, V>>,
     /// For `Leaf`: next entry index `0..=keys.len()`.
-    /// For `Internal`: `0` means before child 0; `2*i + 1` means at key `i`;
-    /// `2*i + 2` means entering child `i + 1`.
+    /// For `Internal`: even `2*i` means before child `i`; odd `2*i + 1` means
+    /// at separator key `i`; `> 2*keys.len()` means exhausted.
     pos: usize,
+    height: u8,
 }
 
 struct DiffCursor<'a, K: Copy + Ord, V: Clone> {
+    /// Unentered subtree sitting immediately ahead of the cursor (root or
+    /// `Internal::children[i]`), eligible for `O(1)` `Arc::ptr_eq` skip.
+    pending: Option<(&'a Arc<CowNode<K, V>>, u8)>,
     stack: Vec<DiffFrame<'a, K, V>>,
 }
 
 impl<'a, K: Copy + Ord, V: Clone> DiffCursor<'a, K, V> {
-    fn new(root: &'a Arc<CowNode<K, V>>) -> Self {
+    fn new(root: &'a Arc<CowNode<K, V>>, height: u8) -> Self {
         Self {
-            stack: vec![DiffFrame { arc: root, pos: 0 }],
+            pending: Some((root, height)),
+            stack: Vec::new(),
         }
     }
 
-    #[inline]
-    fn at_node_start(&self) -> bool {
-        self.stack.last().is_some_and(|frame| frame.pos == 0)
-    }
-
-    #[inline]
-    fn top_arc(&self) -> Option<&'a Arc<CowNode<K, V>>> {
-        self.stack.last().map(|frame| frame.arc)
-    }
-
-    fn skip_top(&mut self) {
-        self.stack.pop();
-        self.advance_parent_after_child();
-    }
-
-    fn advance_parent_after_child(&mut self) {
-        while let Some(top) = self.stack.last_mut() {
-            match top.arc.as_ref() {
-                CowNode::Leaf { .. } => return,
-                CowNode::Internal { keys, .. } => {
-                    // We just returned from child `c`; advance `pos` to key `c` (or finish).
-                    top.pos += 1;
-                    if top.pos > keys.len() * 2 {
-                        self.stack.pop();
-                    } else {
-                        return;
-                    }
-                }
-            }
-        }
-    }
-
-    fn descend_to_next_item(&mut self) {
-        loop {
+    fn normalize(&mut self) {
+        while self.pending.is_none() {
             let Some(top) = self.stack.last_mut() else {
                 return;
             };
@@ -719,16 +724,17 @@ impl<'a, K: Copy + Ord, V: Clone> DiffCursor<'a, K, V> {
                         return;
                     }
                     self.stack.pop();
-                    self.advance_parent_after_child();
                 }
                 CowNode::Internal { keys, children, .. } => {
                     if top.pos > keys.len() * 2 {
                         self.stack.pop();
-                        self.advance_parent_after_child();
                     } else if top.pos % 2 == 0 {
                         let child_idx = top.pos / 2;
                         let child = &children[child_idx];
-                        self.stack.push(DiffFrame { arc: child, pos: 0 });
+                        let child_height = top.height.checked_sub(1).unwrap_or(1);
+                        top.pos += 1;
+                        self.pending = Some((child, child_height));
+                        return;
                     } else {
                         return;
                     }
@@ -737,8 +743,28 @@ impl<'a, K: Copy + Ord, V: Clone> DiffCursor<'a, K, V> {
         }
     }
 
-    fn peek(&mut self) -> Option<(K, &'a V)> {
-        self.descend_to_next_item();
+    fn enter_pending(&mut self) {
+        let Some((arc, height)) = self.pending.take() else {
+            return;
+        };
+        self.stack.push(DiffFrame {
+            arc,
+            pos: 0,
+            height,
+        });
+        self.normalize();
+    }
+
+    fn skip_pending(&mut self) {
+        self.pending = None;
+        self.normalize();
+    }
+
+    fn peek_item(&mut self) -> Option<(K, &'a V)> {
+        while self.pending.is_some() {
+            self.enter_pending();
+        }
+        self.normalize();
         let top = self.stack.last()?;
         match top.arc.as_ref() {
             CowNode::Leaf { keys, vals } => Some((keys[top.pos], &vals[top.pos])),
@@ -749,10 +775,11 @@ impl<'a, K: Copy + Ord, V: Clone> DiffCursor<'a, K, V> {
         }
     }
 
-    fn advance(&mut self) {
+    fn advance_item(&mut self) {
         if let Some(top) = self.stack.last_mut() {
             top.pos += 1;
         }
+        self.normalize();
     }
 }
 
@@ -892,8 +919,26 @@ impl<T: Clone> PagedRowArena<T> {
 
 impl<T: ArenaRecord + Clone> PagedRowArena<T> {
     pub(crate) fn insert_record(&mut self, key: RowOrderKey, val: Arc<T>) {
-        let slot = crate::history::body_closures::stable_ref(val.record_identity());
-        self.insert_with_slot(key, val, slot);
+        let new_slot = crate::history::body_closures::stable_ref(val.record_identity());
+        let old = self.rows.insert(key, val);
+        match old {
+            Some(prev) => {
+                let old_slot = crate::history::body_closures::stable_ref(prev.record_identity());
+                if old_slot != new_slot {
+                    if let Some(slot) = old_slot {
+                        self.remove_slot_key(slot, key);
+                    }
+                    if let Some(slot) = new_slot {
+                        self.add_slot_key(slot, key);
+                    }
+                }
+            }
+            None => {
+                if let Some(slot) = new_slot {
+                    self.add_slot_key(slot, key);
+                }
+            }
+        }
     }
 
     pub(crate) fn remove_record(&mut self, key: RowOrderKey) -> Option<Arc<T>> {
@@ -1007,13 +1052,45 @@ impl PagedArcIrArenas {
 /// Estimated per-entry memory footprint for [`SlotRevisionTree`] reservations.
 const SLOT_REV_ENTRY_BYTES: u64 = 24;
 
+/// `O(1)`-clonable linked chain of incremental delta-page [`MemoryReservation`]s
+/// kept alive alongside the shared base reservation until all descendant
+/// [`SlotRevisionTree`]s drop.
+struct DeltaReservationChain {
+    reservation: MemoryReservation,
+    prev: Option<Arc<Self>>,
+    total_bytes: u64,
+}
+
+impl DeltaReservationChain {
+    fn push(prev: Option<Arc<Self>>, reservation: MemoryReservation) -> Arc<Self> {
+        let prev_bytes = prev.as_ref().map_or(0, |node| node.total_bytes);
+        let total_bytes = prev_bytes
+            .checked_add(reservation.bytes())
+            .unwrap_or(prev_bytes);
+        Arc::new(Self {
+            reservation,
+            prev,
+            total_bytes,
+        })
+    }
+
+    #[inline]
+    fn bytes(&self) -> u64 {
+        let prev_bytes = self.prev.as_ref().map_or(0, |node| node.total_bytes);
+        prev_bytes
+            .checked_add(self.reservation.bytes())
+            .unwrap_or(self.total_bytes)
+    }
+}
+
 /// Persistent `CoW` `Arc`-paged `SlotId -> RevisionId` tree bound to an optional
 /// [`ArchiveKey`] and tracked in [`MemoryLedger`].
 #[derive(Clone)]
 pub(crate) struct SlotRevisionTree {
     archive: Option<ArchiveKey>,
     slots: CowTree<i64, i64>,
-    pub(crate) reservation: Option<Arc<MemoryReservation>>,
+    base_reservation: Option<Arc<MemoryReservation>>,
+    delta_reservations: Option<Arc<DeltaReservationChain>>,
 }
 
 impl Default for SlotRevisionTree {
@@ -1027,7 +1104,8 @@ impl SlotRevisionTree {
         Self {
             archive,
             slots: CowTree::new(),
-            reservation: None,
+            base_reservation: None,
+            delta_reservations: None,
         }
     }
 
@@ -1041,6 +1119,15 @@ impl SlotRevisionTree {
         self.slots.get(slot).copied()
     }
 
+    /// Total bytes reserved by this tree's base and incremental `CoW` delta pages
+    /// in [`MemoryLedger`].
+    #[inline]
+    pub(crate) fn reserved_bytes(&self) -> u64 {
+        let base = self.base_reservation.as_ref().map_or(0, |r| r.bytes());
+        let delta = self.delta_reservations.as_ref().map_or(0, |d| d.bytes());
+        base.checked_add(delta).unwrap_or(base)
+    }
+
     pub(crate) fn from_slot_versions(
         versions: &SlotVersions,
         archive: Option<ArchiveKey>,
@@ -1051,18 +1138,21 @@ impl SlotRevisionTree {
             slots.insert(slot, rev);
         }
         let bytes = u64_from_index(slots.len()).checked_mul(SLOT_REV_ENTRY_BYTES);
-        let reservation = ledger
+        let base_reservation = ledger
             .and_then(|l| bytes.and_then(|b| l.try_reserve(b)))
             .map(Arc::new);
         Self {
             archive,
             slots,
-            reservation,
+            base_reservation,
+            delta_reservations: None,
         }
     }
 
     /// Incrementally applies the undone changes of `state` in `O(Δ log N)`,
-    /// copying only touched B-tree pages and sharing the rest via `Arc`.
+    /// copying only touched B-tree pages and sharing the rest via `Arc`,
+    /// preserving the shared base reservation and chaining incremental delta
+    /// reservations without dropping prior reservations on pressure.
     pub(crate) fn apply_undo(
         &mut self,
         state: &DeltaStateView<'_>,
@@ -1086,9 +1176,10 @@ impl SlotRevisionTree {
         if touched > 0 {
             if let Some(ledger) = ledger {
                 let delta_bytes = u64_from_index(touched).checked_mul(SLOT_REV_ENTRY_BYTES * 2);
-                self.reservation = delta_bytes
-                    .and_then(|b| ledger.try_reserve(b))
-                    .map(Arc::new);
+                if let Some(res) = delta_bytes.and_then(|b| ledger.try_reserve(b)) {
+                    let prev = self.delta_reservations.take();
+                    self.delta_reservations = Some(DeltaReservationChain::push(prev, res));
+                }
             }
         }
     }
@@ -1105,12 +1196,16 @@ impl SlotRevisionTree {
                 }
             }
             Some(before) => {
-                debug_assert!(
-                    before.archive.is_none()
-                        || self.archive.is_none()
-                        || before.archive == self.archive,
-                    "SlotRevisionTree diff across mismatched archives"
-                );
+                let same_archive = match (before.archive, self.archive) {
+                    (Some(a), Some(b)) => a == b,
+                    _ => true,
+                };
+                if !same_archive {
+                    for (slot, _) in self.slots.iter() {
+                        changed.insert(slot);
+                    }
+                    return changed;
+                }
                 before.slots.diff_each(
                     &self.slots,
                     |a, b| a == b,
@@ -1131,13 +1226,24 @@ impl SlotRevisionTree {
     #[inline]
     pub(crate) fn is_historical(&self, slot: i64, head: Option<&Self>) -> bool {
         if let Some(head) = head {
-            debug_assert!(
-                head.archive.is_none() || self.archive.is_none() || head.archive == self.archive,
-                "SlotRevisionTree historical check across mismatched archives"
-            );
+            if let (Some(a), Some(b)) = (head.archive, self.archive) {
+                if a != b {
+                    return self.get(slot).is_some();
+                }
+            }
         }
         self.get(slot)
             .is_some_and(|rev| head.and_then(|h| h.get(slot)) != Some(rev))
+    }
+
+    /// Materializes a [`SlotVersions`] map on demand (used only on rare
+    /// `Purpose::State` fallbacks or shadow oracle verification).
+    pub(crate) fn to_slot_versions(&self) -> SlotVersions {
+        let mut versions = SlotVersions::new(0);
+        for (slot, &rev) in self.slots.iter() {
+            versions.insert(slot, rev);
+        }
+        versions
     }
 
     /// Materializes a legacy [`Revisions`] slice for non-snapshot sinks.
@@ -1153,7 +1259,8 @@ impl SlotRevisionTree {
         Self {
             archive: None,
             slots,
-            reservation: None,
+            base_reservation: None,
+            delta_reservations: None,
         }
     }
 }
@@ -1455,5 +1562,114 @@ mod tests {
                 "historical mismatch for slot {s}"
             );
         }
+    }
+
+    #[test]
+    fn cow_tree_diff_skips_shared_subtrees_and_handles_absent_remove_and_collapse() {
+        let mut base = CowTree::<u64, u64>::new();
+        for k in 1..=20_000_u64 {
+            base.insert(k, k * 10);
+        }
+        assert!(base.height >= 3, "20k-entry B-tree must have height >= 3");
+
+        let mut next = base.clone();
+        assert_eq!(next.remove(500), Some(5_000));
+        assert_eq!(next.insert(10_000, 999_999), Some(100_000));
+        assert_eq!(next.insert(20_001, 200_010), None);
+
+        let same_val_calls = std::cell::Cell::new(0_usize);
+        let mut removed = Vec::new();
+        let mut added = Vec::new();
+        let mut updated = Vec::new();
+        base.diff_against(
+            &next,
+            |a, b| {
+                same_val_calls.set(same_val_calls.get() + 1);
+                a == b
+            },
+            |k, &v| removed.push((k, v)),
+            |k, &v| added.push((k, v)),
+            |k, &old, &new| updated.push((k, old, new)),
+        );
+        assert_eq!(removed, vec![(500, 5_000)]);
+        assert_eq!(added, vec![(20_001, 200_010)]);
+        assert_eq!(updated, vec![(10_000, 100_000, 999_999)]);
+        assert!(
+            same_val_calls.get() < 256,
+            "O(Δ log N) diff must skip shared Arc subtrees, saw {} same_val calls",
+            same_val_calls.get()
+        );
+
+        // Minimal 2-child root (1 key, two TREE_MIN_KEYS children): absent
+        // remove must NOT mutate or clone the root, and actual remove must
+        // collapse the empty Internal root cleanly.
+        let mut small = CowTree::<u64, u64>::new();
+        for k in 0..=31_u64 {
+            small.insert(k, k);
+        }
+        small.remove(31);
+        assert_eq!(small.height, 2);
+        let snap = small.clone();
+        assert_eq!(small.remove(999), None);
+        assert!(
+            Arc::ptr_eq(small.root.as_ref().unwrap(), snap.root.as_ref().unwrap()),
+            "absent remove must not clone CoW root"
+        );
+        assert_eq!(small.height, 2);
+        assert_eq!(small.remove(0), Some(0));
+        assert_eq!(small.height, 1);
+        let mut diff_removed = Vec::new();
+        snap.diff_against(
+            &small,
+            |a, b| a == b,
+            |k, &v| diff_removed.push((k, v)),
+            |_, _| panic!("unexpected add"),
+            |_, _, _| panic!("unexpected update"),
+        );
+        assert_eq!(diff_removed, vec![(0, 0)]);
+    }
+
+    #[test]
+    fn slot_revision_tree_retains_base_reservation_across_apply_undo_and_pressure() {
+        use cadmpeg_asm::history::EntityChange;
+
+        let ledger = MemoryLedger::with_budget(1 << 20);
+        assert_eq!(ledger.live_bytes(), 0);
+        {
+            let mut versions = SlotVersions::new(200);
+            let head = SlotRevisionTree::from_slot_versions(&versions, None, Some(&ledger));
+            let base_bytes = ledger.live_bytes();
+            assert!(base_bytes > 0);
+            assert_eq!(head.reserved_bytes(), base_bytes);
+
+            let mut child = head.clone();
+            drop(head);
+            assert_eq!(ledger.live_bytes(), base_bytes);
+
+            versions.insert(5, 500);
+            let state = DeltaStateView {
+                state_id: 2,
+                node_index: 1,
+                previous_ref: None,
+                next_ref: None,
+                records: Vec::new(),
+                changes: vec![EntityChange::Update { old: 500, new: 5 }],
+            };
+            child.apply_undo(&state, &versions, Some(&ledger));
+            assert!(
+                ledger.live_bytes() > base_bytes,
+                "base reservation must remain live alongside delta reservation"
+            );
+            assert_eq!(child.reserved_bytes(), ledger.live_bytes());
+
+            // Under exhausted ledger (`try_reserve` == None), existing reservations
+            // must NOT be overwritten or dropped.
+            let tight = MemoryLedger::with_budget(1);
+            let before_tight = ledger.live_bytes();
+            child.apply_undo(&state, &versions, Some(&tight));
+            assert_eq!(ledger.live_bytes(), before_tight);
+            assert_eq!(child.reserved_bytes(), before_tight);
+        }
+        assert_eq!(ledger.live_bytes(), 0);
     }
 }

@@ -757,7 +757,8 @@ pub(crate) struct RetentionAdmissionState {
     curve_to_edges: FastMap<CurveId, FastSet<EdgeId>>,
     curve_to_coedges: FastMap<CurveId, FastSet<CoedgeId>>,
     construction_to_curves: FastMap<ProceduralCurveId, FastSet<CurveId>>,
-    surface_to_proc_surface: FastMap<SurfaceId, ProceduralSurfaceId>,
+    owner_to_proc_surfaces: FastMap<SurfaceId, FastSet<ProceduralSurfaceId>>,
+    owner_to_proc_curves: FastMap<CurveId, FastSet<ProceduralCurveId>>,
 
     // Dirty queues populated incrementally on row mutations.
     dirty_subset_owners: FastSet<CurveId>,
@@ -815,7 +816,8 @@ impl RetentionAdmissionState {
             curve_to_edges: FastMap::default(),
             curve_to_coedges: FastMap::default(),
             construction_to_curves: FastMap::default(),
-            surface_to_proc_surface: FastMap::default(),
+            owner_to_proc_surfaces: FastMap::default(),
+            owner_to_proc_curves: FastMap::default(),
             dirty_subset_owners: FastSet::default(),
             dirty_edges: FastSet::default(),
             dirty_support_curves: FastSet::default(),
@@ -951,8 +953,8 @@ impl RetentionAdmissionState {
         if self.subset_shifts.contains_key(&id) {
             self.dirty_subset_owners.insert(id.clone());
         }
-        for (pc_id, entry) in &self.proc_curves {
-            if entry.owner.as_ref() == Some(&id) {
+        if let Some(pcs) = self.owner_to_proc_curves.get(&id) {
+            for pc_id in pcs {
                 self.dirty_attach_proc_curves.insert(pc_id.clone());
             }
         }
@@ -1114,19 +1116,18 @@ impl RetentionAdmissionState {
         {
             return;
         }
-        if let Some(old) = self.raw_surfaces.get(&id) {
-            self.admits_tracker.remove_surface_carrier(old);
-            if old.geometry.procedural_construction().is_some() {
-                self.surface_to_proc_surface.remove(&id);
-            }
+        if let Some(old_carrier) = self
+            .attached_surfaces
+            .remove(&id)
+            .or_else(|| self.raw_surfaces.get(&id).cloned())
+        {
+            self.admits_tracker.remove_surface_carrier(&old_carrier);
         }
         self.admits_tracker.add_surface_carrier(&surface);
-        if let Some(ps_id) = surface.geometry.procedural_construction() {
-            self.surface_to_proc_surface
-                .insert(id.clone(), ps_id.clone());
-        }
-        if let Some(ps_id) = self.surface_to_proc_surface.get(&id).cloned() {
-            self.dirty_attach_proc_surfaces.insert(ps_id);
+        if let Some(ps_ids) = self.owner_to_proc_surfaces.get(&id) {
+            for ps_id in ps_ids {
+                self.dirty_attach_proc_surfaces.insert(ps_id.clone());
+            }
         }
         self.attached_surfaces
             .insert(id.clone(), Arc::clone(&surface));
@@ -1134,10 +1135,10 @@ impl RetentionAdmissionState {
     }
 
     pub(crate) fn remove_surface(&mut self, id: &SurfaceId) {
-        self.attached_surfaces.remove(id);
-        if let Some(old) = self.raw_surfaces.remove(id) {
-            self.admits_tracker.remove_surface_carrier(&old);
-            self.surface_to_proc_surface.remove(id);
+        let attached = self.attached_surfaces.remove(id);
+        let raw = self.raw_surfaces.remove(id);
+        if let Some(old_carrier) = attached.or(raw) {
+            self.admits_tracker.remove_surface_carrier(&old_carrier);
         }
     }
 
@@ -1179,16 +1180,21 @@ impl RetentionAdmissionState {
             if let Some(old_owner) = old_owner {
                 self.admits_tracker
                     .remove_procedural_surface(&old_owner, &old);
-                if self.surface_to_proc_surface.get(&old_owner) == Some(&id) {
-                    self.surface_to_proc_surface.remove(&old_owner);
+                if let Some(set) = self.owner_to_proc_surfaces.get_mut(&old_owner) {
+                    set.remove(&id);
+                    if set.is_empty() {
+                        self.owner_to_proc_surfaces.remove(&old_owner);
+                    }
                 }
             }
         }
         if let Some(owner_ref) = owner.as_ref() {
             self.admits_tracker
                 .add_procedural_surface(owner_ref, &procedural);
-            self.surface_to_proc_surface
-                .insert(owner_ref.clone(), id.clone());
+            self.owner_to_proc_surfaces
+                .entry(owner_ref.clone())
+                .or_default()
+                .insert(id.clone());
             self.dirty_attach_proc_surfaces.insert(id.clone());
         }
         self.raw_proc_surfaces.insert(id, (owner, procedural));
@@ -1199,8 +1205,11 @@ impl RetentionAdmissionState {
         if let Some((Some(owner_ref), old)) = self.raw_proc_surfaces.remove(id) {
             self.admits_tracker
                 .remove_procedural_surface(&owner_ref, &old);
-            if self.surface_to_proc_surface.get(&owner_ref) == Some(id) {
-                self.surface_to_proc_surface.remove(&owner_ref);
+            if let Some(set) = self.owner_to_proc_surfaces.get_mut(&owner_ref) {
+                set.remove(id);
+                if set.is_empty() {
+                    self.owner_to_proc_surfaces.remove(&owner_ref);
+                }
             }
             if let Some(raw_surface) = self.raw_surfaces.get(&owner_ref).cloned() {
                 if let Some(prev) = self
@@ -1266,6 +1275,12 @@ impl RetentionAdmissionState {
             if let Some(old_owner) = existing.owner.as_ref() {
                 self.admits_tracker
                     .remove_procedural_curve(old_owner, &existing.raw);
+                if let Some(set) = self.owner_to_proc_curves.get_mut(old_owner) {
+                    set.remove(&id);
+                    if set.is_empty() {
+                        self.owner_to_proc_curves.remove(old_owner);
+                    }
+                }
                 if subset_shift(&existing.raw).is_some() {
                     self.unregister_owner_subset(old_owner, &id);
                 }
@@ -1277,6 +1292,10 @@ impl RetentionAdmissionState {
         if let Some(owner_ref) = owner.as_ref() {
             self.admits_tracker
                 .add_procedural_curve(owner_ref, &raw_procedural);
+            self.owner_to_proc_curves
+                .entry(owner_ref.clone())
+                .or_default()
+                .insert(id.clone());
             if let Some(shift) = subset_shift(&raw_procedural) {
                 self.register_owner_subset(owner_ref, &id, shift.to_bits());
             }
@@ -1305,6 +1324,12 @@ impl RetentionAdmissionState {
             if let Some(old_owner) = old.owner.as_ref() {
                 self.admits_tracker
                     .remove_procedural_curve(old_owner, &old.raw);
+                if let Some(set) = self.owner_to_proc_curves.get_mut(old_owner) {
+                    set.remove(id);
+                    if set.is_empty() {
+                        self.owner_to_proc_curves.remove(old_owner);
+                    }
+                }
                 if subset_shift(&old.raw).is_some() {
                     self.unregister_owner_subset(old_owner, id);
                 } else if let Some(raw_curve) = self.raw_curves.get(old_owner).cloned() {
@@ -1414,8 +1439,8 @@ impl RetentionAdmissionState {
                 }
                 self.link_curve_construction(&owner, &localized);
                 self.writebacks.curves.push(owner.clone());
-                for (pc_id, entry) in &self.proc_curves {
-                    if entry.owner.as_ref() == Some(&owner) {
+                if let Some(pcs) = self.owner_to_proc_curves.get(&owner) {
+                    for pc_id in pcs {
                         self.dirty_attach_proc_curves.insert(pc_id.clone());
                     }
                 }
@@ -1858,7 +1883,6 @@ impl RetentionAdmissionState {
                     self.writebacks.surfaces.push(owner_id.clone());
                 }
             }
-            self.surface_to_proc_surface.insert(owner_id, ps_id.clone());
             self.dirty_attach_proc_surfaces.remove(&ps_id);
         }
 
@@ -1944,7 +1968,10 @@ impl RetentionAdmissionState {
                         .insert(owner_id.clone(), Arc::new(attached));
                 }
             }
-            self.surface_to_proc_surface.insert(owner_id, ps_id);
+            self.owner_to_proc_surfaces
+                .entry(owner_id)
+                .or_default()
+                .insert(ps_id);
         }
 
         let proc_curves: Vec<(ProceduralCurveId, CurveId, Arc<ProceduralCurve>)> = self
@@ -2128,8 +2155,10 @@ impl RetentionAdmissionState {
                     .or_else(|| self.raw_surfaces.get(&sid))
                 {
                     support_surfaces.push((sid.clone(), Arc::clone(surface)));
-                    if let Some(ps_id) = self.surface_to_proc_surface.get(&sid) {
-                        enqueue(ps_id.as_str(), &mut seen, &mut worklist);
+                    if let Some(ps_ids) = self.owner_to_proc_surfaces.get(&sid) {
+                        for ps_id in ps_ids {
+                            enqueue(ps_id.as_str(), &mut seen, &mut worklist);
+                        }
                     }
                     if let Some(ps_id) = surface.geometry.procedural_construction() {
                         enqueue(ps_id.as_str(), &mut seen, &mut worklist);
@@ -3233,22 +3262,106 @@ mod tests {
         state.upsert_surface(make_plane(&s1_id));
         state.upsert_surface(make_plane(&s2_id));
         state.upsert_procedural_surface(Some(s1_id.clone()), ps1.clone());
-        assert_eq!(state.surface_to_proc_surface.get(&s1_id), Some(&ps1_id));
+        assert!(state
+            .owner_to_proc_surfaces
+            .get(&s1_id)
+            .is_some_and(|set| set.contains(&ps1_id)));
 
-        // Reassign ps1 from s1 to s2 -> s1 must be evicted from surface_to_proc_surface!
+        // Reassign ps1 from s1 to s2 -> s1 must be evicted from owner_to_proc_surfaces!
         state.upsert_procedural_surface(Some(s2_id.clone()), ps1.clone());
         assert!(
-            !state.surface_to_proc_surface.contains_key(&s1_id),
+            !state.owner_to_proc_surfaces.contains_key(&s1_id),
             "stale s1 -> ps1 mapping leaked after owner reassignment"
         );
-        assert_eq!(state.surface_to_proc_surface.get(&s2_id), Some(&ps1_id));
+        assert!(state
+            .owner_to_proc_surfaces
+            .get(&s2_id)
+            .is_some_and(|set| set.contains(&ps1_id)));
 
         // Detach ps1 via None -> s2 must also be evicted!
         state.upsert_procedural_surface(None, ps1);
         assert!(
-            !state.surface_to_proc_surface.contains_key(&s2_id),
+            !state.owner_to_proc_surfaces.contains_key(&s2_id),
             "stale s2 -> ps1 mapping leaked after owner detachment"
         );
+    }
+
+    #[test]
+    fn t14_updating_and_removing_attached_surface_reattaches_without_admits_leak() {
+        let s1_id = SurfaceId::mint("f3d:brep:surf#reattach1").unwrap();
+        let s2_id = SurfaceId::mint("f3d:brep:surf#reattach2").unwrap();
+        let ps1_id = ProceduralSurfaceId::mint("f3d:brep:ps#reattach1").unwrap();
+
+        let make_plane = |id: &SurfaceId, z: f64| -> Surface {
+            json::from_value(cadmpeg_core::json!({
+                "id": id.as_str(),
+                "geometry": {
+                    "kind": "solved",
+                    "value": {
+                        "kind": "plane",
+                        "origin": {"x": 0.0, "y": 0.0, "z": z},
+                        "normal": {"x": 0.0, "y": 0.0, "z": 1.0},
+                        "u_axis": {"x": 1.0, "y": 0.0, "z": 0.0}
+                    }
+                }
+            }))
+            .unwrap()
+        };
+        let ps1: ProceduralSurface = json::from_value(cadmpeg_core::json!({
+            "id": ps1_id.as_str(),
+            "definition": {
+                "kind": "offset",
+                "support": s2_id.as_str(),
+                "distance": 1.0
+            }
+        }))
+        .unwrap();
+
+        let mut state = RetentionAdmissionState::new(Tolerances::default());
+        state.upsert_surface(make_plane(&s1_id, 0.0));
+        state.upsert_surface(make_plane(&s2_id, 0.0));
+        state.upsert_procedural_surface(Some(s1_id.clone()), ps1);
+        state.validate_and_attach_dirty().unwrap();
+        assert_eq!(
+            state
+                .attached_surface_arc(&s1_id)
+                .unwrap()
+                .geometry
+                .procedural_construction(),
+            Some(&ps1_id)
+        );
+
+        // Simulate `retention.rs` `dirty.upserted` flow on an updated surface:
+        // `remove_surface` followed by `upsert_surface` with a fresh raw Solved surface
+        // while `ps1` itself was unchanged. Must NOT leak in `admits_tracker` and MUST
+        // re-attach `ps1` cleanly!
+        state.remove_surface(&s1_id);
+        state.upsert_surface(make_plane(&s1_id, 5.0));
+        state.validate_and_attach_dirty().unwrap();
+        assert_eq!(
+            state
+                .attached_surface_arc(&s1_id)
+                .unwrap()
+                .geometry
+                .procedural_construction(),
+            Some(&ps1_id),
+            "updated surface must re-attach its unchanged retained ProceduralSurface"
+        );
+        assert_eq!(state.admits_tracker().validate(), Ok(()));
+
+        // Direct in-place update of an already-attached surface must also re-attach
+        // cleanly without ConflictingSurfaceCarrier.
+        state.upsert_surface(make_plane(&s1_id, 9.0));
+        state.validate_and_attach_dirty().unwrap();
+        assert_eq!(
+            state
+                .attached_surface_arc(&s1_id)
+                .unwrap()
+                .geometry
+                .procedural_construction(),
+            Some(&ps1_id)
+        );
+        assert_eq!(state.admits_tracker().validate(), Ok(()));
     }
 
     #[test]

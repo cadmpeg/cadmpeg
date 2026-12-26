@@ -13,8 +13,14 @@ use cadmpeg_ir::ids::BodyId;
 use super::row_snapshot::RequestedSnapshot;
 use super::{
     state_task_snapshot, stored_id, task, wants_at, Ambiguous, Head, HeadBodies, Read, Sink,
-    SlotVersions, StateDecoder, Want,
+    SlotVersions, StateDecoder, StepVersions, Want,
 };
+
+pub(super) struct PredecodedWaveStep<'a> {
+    pub(super) output: &'a cadmpeg_asm::brep::incremental::AsmStepOutput,
+    pub(super) checkpoint: &'a cadmpeg_asm::brep::incremental::AsmRewindCheckpoint,
+    pub(super) accepted: &'a mut bool,
+}
 
 pub(super) struct HeadState<'h> {
     pub(super) held: &'h HeadBodies<'h>,
@@ -240,34 +246,38 @@ impl StateDecoder<'_> {
         &self,
         ctx: &DecodeContext<'_>,
         sink: &mut dyn Sink,
-        (head, versions, read): (&HeadState<'_>, &SlotVersions, WantRead<'_>),
+        (head, versions, read): (&HeadState<'_>, StepVersions<'_>, WantRead<'_>),
         prior: Option<RequestedSnapshot>,
-        predecoded: Option<(
-            &cadmpeg_asm::brep::incremental::AsmStepOutput,
-            &cadmpeg_asm::brep::incremental::AsmRewindCheckpoint,
-            bool,
-        )>,
+        mut predecoded: Option<PredecodedWaveStep<'_>>,
     ) -> Result<Result<RequestedSnapshot, String>, CodecError> {
         let follows = prior.is_some();
         let WantRead { want, role } = read;
-        let state = |ctx: &DecodeContext<'_>| {
+        #[cfg(test)]
+        let has_predecoded = predecoded.is_some();
+        let snapshot = state_task_snapshot(ctx, sink.kept(), |ctx| {
+            #[cfg(test)]
+            if !has_predecoded {
+                self.check_state(ctx, |ctx| {
+                    Ok(self
+                        .state_snapshot(
+                            ctx,
+                            versions,
+                            (head.held, &head.found, &want.consumed),
+                            !role.is_projection(),
+                            follows,
+                            None,
+                        )?
+                        .map(|snap| snap.to_state_records().stated()))
+                });
+            }
             self.state_snapshot(
                 ctx,
                 versions,
                 (head.held, &head.found, &want.consumed),
                 !role.is_projection(),
                 follows,
-                predecoded,
+                predecoded.take(),
             )
-        };
-        let snapshot = state_task_snapshot(ctx, sink.kept(), |ctx| {
-            #[cfg(test)]
-            if predecoded.is_none() {
-                self.check_state(ctx, |ctx| {
-                    Ok(state(ctx)?.map(|snap| snap.to_state_records().stated()))
-                });
-            }
-            state(ctx)
         });
         if let Some(prior) = prior {
             sink.restore_snapshot(prior);
@@ -281,15 +291,11 @@ impl StateDecoder<'_> {
         sink: &mut dyn Sink,
         (head, (versions, ambiguous), read): (
             &HeadState<'_>,
-            (&SlotVersions, &Ambiguous),
+            (StepVersions<'_>, &Ambiguous),
             WantRead<'_>,
         ),
         refusals: &mut Refusals,
-        predecoded: Option<(
-            &cadmpeg_asm::brep::incremental::AsmStepOutput,
-            &cadmpeg_asm::brep::incremental::AsmRewindCheckpoint,
-            bool,
-        )>,
+        predecoded: Option<PredecodedWaveStep<'_>>,
     ) -> Result<Result<RequestedSnapshot, String>, CodecError> {
         if let Some(reason) = refusals.next(ambiguous) {
             return Ok(Err(reason));

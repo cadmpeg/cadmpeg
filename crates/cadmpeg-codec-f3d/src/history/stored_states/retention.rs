@@ -116,6 +116,7 @@ impl WitnessReachState {
         ctx: &DecodeContext<'_>,
         out: &AsmStepOutput,
         selected_bodies: &[BodyId],
+        skip_manifest: bool,
     ) -> Result<ReachSyncResult, CodecError> {
         let mut removed_while_reached = Vec::new();
         let mut upserted_rows = Vec::new();
@@ -127,7 +128,7 @@ impl WitnessReachState {
                 self.seed_arena(ctx, out, kind, &mut upserted_rows)?;
             }
             self.initialized = true;
-        } else {
+        } else if !skip_manifest {
             for (kind, dirty) in out.dirty_manifest().touched_arenas() {
                 if !RETENTION_ARENAS.contains(&kind) {
                     continue;
@@ -667,6 +668,7 @@ impl F3dRetentionState {
         selected_bodies: &[BodyId],
         prefix: &str,
         tolerances: Tolerances,
+        skip_manifest: bool,
     ) -> Result<Option<(RowSnapshot, bool)>, CodecError> {
         if !self.synced {
             self.reset(tolerances);
@@ -674,7 +676,9 @@ impl F3dRetentionState {
         // Mark unsynced while mutating; restored to `true` only on clean Ok.
         self.synced = false;
 
-        let sync = self.reach.sync_and_reach(ctx, out, selected_bodies)?;
+        let sync = self
+            .reach
+            .sync_and_reach(ctx, out, selected_bodies, skip_manifest)?;
         if !self.reach.all_entities_unique() {
             return Ok(None);
         }

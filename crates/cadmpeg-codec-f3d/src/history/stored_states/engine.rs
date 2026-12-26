@@ -268,6 +268,12 @@ impl F3dIncrementalDecoder {
         self.snapshot.is_some()
     }
 
+    /// Whether this decoder has no pending unapplied slot changes from an earlier
+    /// fallback or link failure (required before launching a batched wave).
+    pub(super) fn has_no_unapplied(&self) -> bool {
+        self.unapplied.is_empty()
+    }
+
     /// Whether this decoder holds a validated [`BrepIdScope`].
     pub(super) fn is_scoped(&self) -> bool {
         self.scope.is_some()
@@ -308,13 +314,106 @@ impl F3dIncrementalDecoder {
         out: &AsmStepOutput,
         selected_bodies: &[BodyId],
         prefix: &str,
+        skip_manifest: bool,
     ) -> Result<Option<(RowSnapshot, bool)>, CodecError> {
         let Some(snapshot) = self.snapshot.as_mut() else {
             return Ok(None);
         };
-        snapshot
-            .retention
-            .retain_and_admit(ctx, out, selected_bodies, prefix, self.tolerances)
+        snapshot.retention.retain_and_admit(
+            ctx,
+            out,
+            selected_bodies,
+            prefix,
+            self.tolerances,
+            skip_manifest,
+        )
+    }
+
+    /// Decodes a pre-planned physical state incrementally using its pre-built
+    /// `O(Δ)` `delta_changes` without cloning a dense `SlotVersions`, falling
+    /// back to `rev_tree.to_slot_versions()` ONLY when a refill or unapplied
+    /// merge is required.
+    pub(super) fn decode_unit_from_planned(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        (delta_slots, delta_changes, rev_tree): (
+            &[i64],
+            &[AsmSlotChange],
+            &super::row_snapshot::SlotRevisionTree,
+        ),
+        archive: StateArchive<'_>,
+        source: &UnitSource<'_, '_>,
+        workers: usize,
+    ) -> HotUnitOutcome {
+        if self.snapshot.is_some() && self.unapplied.is_empty() {
+            #[cfg(test)]
+            let forced_fail = forced_unit_failure();
+            #[cfg(not(test))]
+            let forced_fail = false;
+
+            let Some(mut snapshot) = self.snapshot.take() else {
+                return HotUnitOutcome::IncompleteTable;
+            };
+            let slots = delta_slots.to_vec();
+            let input = AsmStepInput {
+                changes: delta_changes.to_vec(),
+                bulletin_duplicates: Vec::new(),
+                bytes: source.bytes,
+                header: Some(source.header),
+                token_table: source.carriers.table(),
+                shared: None,
+                stream: source.stream,
+                subtype_defs_mutated: false,
+                force_whole_decode: None,
+            };
+            let before = snapshot.asm.checkpoint();
+            let applied = if forced_fail {
+                Err(AsmStepError::Codec(CodecError::malformed(
+                    "a test fails this unit decode",
+                )))
+            } else {
+                snapshot.asm.apply_step(ctx, &input, workers.max(1))
+            };
+            return match applied {
+                Ok(out) => match check_added_links(&out) {
+                    Ok(()) => {
+                        if snapshot.sketch_regions.apply_step(&out).is_err() {
+                            return HotUnitOutcome::Result(UnitDecodeResult::DecodeFailed(
+                                "the sketch regions of the engine's rows lost count".to_owned(),
+                            ));
+                        }
+                        self.snapshot = Some(snapshot);
+                        HotUnitOutcome::Result(UnitDecodeResult::Incremental(Box::new(out)))
+                    }
+                    Err(error) => {
+                        snapshot.asm.rewind(&before);
+                        self.snapshot = Some(snapshot);
+                        self.unapplied = slots;
+                        HotUnitOutcome::Result(UnitDecodeResult::DecodeFailed(error.to_string()))
+                    }
+                },
+                Err(AsmStepError::Admission(_)) => {
+                    self.snapshot = Some(snapshot);
+                    self.unapplied = slots;
+                    HotUnitOutcome::IncompleteTable
+                }
+                Err(AsmStepError::Codec(error)) => {
+                    self.snapshot = Some(snapshot);
+                    self.unapplied.clone_from(&slots);
+                    HotUnitOutcome::Result(UnitDecodeResult::RetryAsStatePurpose(
+                        RewindCheckpoint {
+                            to: Rewind::Engine {
+                                engine: Box::new(before),
+                                unapplied: slots,
+                            },
+                            reason: error.to_string(),
+                        },
+                    ))
+                }
+            };
+        }
+        let versions = rev_tree.to_slot_versions();
+        self.decode_unit_from_versions(ctx, &versions, Some(delta_slots), archive, source, workers)
     }
 
     /// Decodes `versions` incrementally by materializing ONLY `delta_slots`
@@ -457,7 +556,12 @@ impl F3dIncrementalDecoder {
             .collect();
         let wave_arena = DecodeArena::new();
         let wave_ctx = ctx.checkpoint().resume(&wave_arena);
-        snapshot.asm.apply_wave(&wave_ctx, &inputs, workers.max(1))
+        let result = snapshot.asm.apply_wave(&wave_ctx, &inputs, workers.max(1));
+        #[cfg(test)]
+        if result.is_ok() {
+            note(|obs| obs.waves += 1);
+        }
+        result
     }
 
     /// Commits one pre-decoded wave step output onto `F3dEngineSnapshot`:
@@ -469,19 +573,20 @@ impl F3dIncrementalDecoder {
         out: &AsmStepOutput,
         step_checkpoint: &AsmRewindCheckpoint,
     ) -> Result<(), WaveStepAcceptError> {
+        let Some(snapshot) = self.snapshot.as_mut() else {
+            return Err(WaveStepAcceptError::NotInitialized);
+        };
         if !out.trace_totals().apply_to(ctx) {
             return Err(WaveStepAcceptError::ResourceLimit);
         }
         if let Err(error) = check_added_links(out) {
             return Err(WaveStepAcceptError::Links(error.to_string()));
         }
-        if let Some(snapshot) = self.snapshot.as_mut() {
-            snapshot.asm.rewind(step_checkpoint);
-            if snapshot.sketch_regions.apply_step(out).is_err() {
-                return Err(WaveStepAcceptError::Links(
-                    "the sketch regions of the engine's rows lost count".to_owned(),
-                ));
-            }
+        snapshot.asm.rewind(step_checkpoint);
+        if snapshot.sketch_regions.apply_step(out).is_err() {
+            return Err(WaveStepAcceptError::Links(
+                "the sketch regions of the engine's rows lost count".to_owned(),
+            ));
         }
         Ok(())
     }
@@ -714,6 +819,7 @@ impl F3dIncrementalDecoder {
 
 /// Failure reason when accepting a pre-decoded wave step onto `ctx`.
 pub(super) enum WaveStepAcceptError {
+    NotInitialized,
     ResourceLimit,
     Links(String),
 }
@@ -909,6 +1015,16 @@ pub(super) enum Strictness {
     /// in the resource limits left: the oracle counts it and follows the
     /// decode of the table for its state, as the decode by units does.
     Graphs,
+}
+
+/// Whether the shadow oracle was explicitly enabled via [`SHADOW_ORACLE_ENV`].
+pub(super) fn env_shadow_oracle_enabled() -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        std::env::var_os(SHADOW_ORACLE_ENV)
+            .and_then(|v| v.to_str().map(|s| !matches!(s.trim(), "" | "0")))
+            .unwrap_or(false)
+    })
 }
 
 /// The strictness of the shadow oracle, if it runs: always in tests (where
@@ -1146,6 +1262,7 @@ impl ShadowOracle {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Observed {
     pub(super) units: usize,
+    pub(super) waves: usize,
     pub(super) link_failures: usize,
     pub(super) state_purposes: usize,
     pub(super) resource_divergences: usize,

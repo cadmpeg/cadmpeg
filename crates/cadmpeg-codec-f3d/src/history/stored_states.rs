@@ -1024,7 +1024,7 @@ impl StateReader {
                 continue;
             };
             for read in head.wants(wanted, state_id) {
-                let at = (versions, &ambiguous);
+                let at = (StepVersions::Live(versions), &ambiguous);
                 let records = decoder.step(ctx, sink, (head, at, read), &mut refusals, None)?;
                 if let Some(changed) = delta_changed.take() {
                     let tree = ensure_tree(&mut rev_tree);
@@ -1081,8 +1081,9 @@ impl StateReader {
     ) -> Result<Result<Read, String>, CodecError> {
         struct PlannedPhysicalState {
             state_id: i64,
-            versions: SlotVersions,
+            active_slot_count: usize,
             delta_slots: Vec<i64>,
+            delta_changes: Vec<cadmpeg_asm::brep::incremental::AsmSlotChange>,
             rev_tree: row_snapshot::SlotRevisionTree,
             ambiguous: Ambiguous,
             save_revs: bool,
@@ -1133,7 +1134,7 @@ impl StateReader {
             decoder.carriers.clear();
             if let Ok(head_state) = &read {
                 for want_read in head_state.wants(wanted, state_id) {
-                    let at = (versions, &ambiguous);
+                    let at = (StepVersions::Live(versions), &ambiguous);
                     let records = decoder.step(
                         ctx,
                         sink,
@@ -1171,9 +1172,11 @@ impl StateReader {
             let mut wave_reservations = Vec::new();
             let mut wave_inflight_bytes = 0_u64;
             let mut wave_batch_len = 0_usize;
-            let wave_eligible = decoder.engine.borrow().is_initialized()
-                && !wave_refusals_stopped
-                && engine::shadow_oracle().is_none();
+            let wave_eligible = {
+                let eng = decoder.engine.borrow();
+                eng.is_initialized() && eng.has_no_unapplied()
+            } && !wave_refusals_stopped
+                && !engine::env_shadow_oracle_enabled();
 
             while planned.len() < max_wave_len {
                 let Some(index) = walker.next_step() else {
@@ -1201,8 +1204,19 @@ impl StateReader {
                 let mut delta_slots = std::mem::take(&mut accumulated_delta_slots);
                 delta_slots.sort_unstable();
                 delta_slots.dedup();
+                let tree = rev_tree
+                    .get_or_insert_with(|| {
+                        row_snapshot::SlotRevisionTree::from_slot_versions(
+                            versions,
+                            archive_key,
+                            Some(ledger),
+                        )
+                    })
+                    .clone();
+                let tree_overhead = tree.reserved_bytes() / 64;
                 let est_step_bytes = u64_from_index(delta_slots.len())
                     .checked_mul(512)
+                    .and_then(|b| b.checked_add(tree_overhead))
                     .map(|b| b.max(64 << 10));
                 let step_oversized = max_dirty_slots_for_wave
                     .is_some_and(|limit| delta_slots.len() > limit)
@@ -1221,19 +1235,13 @@ impl StateReader {
                 let save_revs = !wave_refusals_stopped
                     && wanted_states.contains(&state_id)
                     && revisions.insert(state_id);
-                let tree = rev_tree
-                    .get_or_insert_with(|| {
-                        row_snapshot::SlotRevisionTree::from_slot_versions(
-                            versions,
-                            archive_key,
-                            Some(ledger),
-                        )
-                    })
-                    .clone();
+                let delta_changes =
+                    engine::build_delta_slot_changes(&delta_slots, versions, factory.archive);
                 let item = PlannedPhysicalState {
                     state_id,
-                    versions: versions.clone(),
+                    active_slot_count: versions.len(),
                     delta_slots,
+                    delta_changes,
                     rev_tree: tree,
                     ambiguous: ambiguous.clone(),
                     save_revs,
@@ -1267,13 +1275,7 @@ impl StateReader {
                 let wave_changes: Vec<Vec<cadmpeg_asm::brep::incremental::AsmSlotChange>> = planned
                     [..wave_batch_len]
                     .iter()
-                    .map(|p| {
-                        engine::build_delta_slot_changes(
-                            &p.delta_slots,
-                            &p.versions,
-                            factory.archive,
-                        )
-                    })
+                    .map(|p| p.delta_changes.clone())
                     .collect();
                 let source = decoder.unit_source();
                 decoder
@@ -1301,28 +1303,47 @@ impl StateReader {
                     decoder.table.borrow_mut().mark_changed(&item.delta_slots);
                 }
                 if item.save_revs && refusals.stopped.is_none() {
-                    sink.revisions_tree(item.state_id, item.rev_tree);
+                    sink.revisions_tree(item.state_id, item.rev_tree.clone());
                 }
                 if !fall_back_serial {
                     if let Some(wave_step) =
                         wave_output.as_ref().and_then(|w| w.steps.get(step_idx))
                     {
-                        for (want_idx, (want, role)) in
-                            item.wants.iter().zip(&item.roles).enumerate()
-                        {
+                        let mut step_accepted = false;
+                        for (want, role) in item.wants.iter().zip(&item.roles) {
                             let read = WantRead { want, role: *role };
-                            let first_want = want_idx == 0;
-                            let at = (&item.versions, &item.ambiguous);
+                            let step_versions = StepVersions::Planned {
+                                active_slot_count: item.active_slot_count,
+                                delta_slots: &item.delta_slots,
+                                delta_changes: &item.delta_changes,
+                                rev_tree: &item.rev_tree,
+                            };
+                            let at = (step_versions, &item.ambiguous);
                             let records = decoder.step(
                                 ctx,
                                 sink,
                                 (&head, at, read),
                                 &mut refusals,
-                                Some((&wave_step.output, &wave_step.checkpoint, first_want)),
+                                Some(step::PredecodedWaveStep {
+                                    output: &wave_step.output,
+                                    checkpoint: &wave_step.checkpoint,
+                                    accepted: &mut step_accepted,
+                                }),
                             )?;
                             sink.state_snapshot(want, records);
                         }
-                        last_committed_cp = Some(wave_step.checkpoint.clone());
+                        let still_healthy = {
+                            let eng = decoder.engine.borrow();
+                            eng.is_initialized() && eng.has_no_unapplied()
+                        };
+                        if still_healthy && step_accepted {
+                            last_committed_cp = Some(wave_step.checkpoint.clone());
+                        } else {
+                            fall_back_serial = true;
+                            if !still_healthy {
+                                last_committed_cp = None;
+                            }
+                        }
                         wave_refusals_stopped = refusals.stopped.is_some();
                         continue;
                     }
@@ -1332,9 +1353,24 @@ impl StateReader {
                     decoder.engine.borrow_mut().rewind_asm(&cp, Vec::new());
                 }
                 decoder.push_delta_slots(&item.delta_slots);
-                for (want, role) in item.wants.iter().zip(&item.roles) {
+                for (want_idx, (want, role)) in item.wants.iter().zip(&item.roles).enumerate() {
                     let read = WantRead { want, role: *role };
-                    let at = (&item.versions, &item.ambiguous);
+                    let step_versions = if want_idx == 0 {
+                        StepVersions::Planned {
+                            active_slot_count: item.active_slot_count,
+                            delta_slots: &item.delta_slots,
+                            delta_changes: &item.delta_changes,
+                            rev_tree: &item.rev_tree,
+                        }
+                    } else {
+                        StepVersions::Planned {
+                            active_slot_count: item.active_slot_count,
+                            delta_slots: &[],
+                            delta_changes: &[],
+                            rev_tree: &item.rev_tree,
+                        }
+                    };
+                    let at = (step_versions, &item.ambiguous);
                     let records =
                         decoder.step(ctx, sink, (&head, at, read), &mut refusals, None)?;
                     sink.state_snapshot(want, records);
@@ -1429,7 +1465,7 @@ impl StateReader {
             let read = head_decoder.read_head(ctx, sink, states, (state_id, versions), held)?;
             if let Ok(head) = &read {
                 for read in head.wants(wanted, state_id) {
-                    let at = (versions, &ambiguous);
+                    let at = (StepVersions::Live(versions), &ambiguous);
                     let records =
                         head_decoder.step(ctx, sink, (head, at, read), &mut refusals, None)?;
                     sink.state_snapshot(read.want, records);
@@ -1548,7 +1584,7 @@ impl StateReader {
                 let records = serial_decoder.read_state(
                     ctx,
                     sink,
-                    (&head, &versions, read),
+                    (&head, StepVersions::Live(&versions), read),
                     released_snap,
                     None,
                 )?;
@@ -2294,7 +2330,7 @@ impl StateReader {
                     sink.revisions(state_id, Revisions::from_slot_versions(versions));
                 }
                 for read in head.wants(wanted, state_id) {
-                    let at = (versions, &ambiguous);
+                    let at = (StepVersions::Live(versions), &ambiguous);
                     let records =
                         tail_decoder.step(ctx, sink, (&head, at, read), &mut refusals, None)?;
                     sink.state_snapshot(read.want, records);
@@ -2897,6 +2933,36 @@ enum Decode {
     State,
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum StepVersions<'a> {
+    Live(&'a SlotVersions),
+    Planned {
+        active_slot_count: usize,
+        delta_slots: &'a [i64],
+        delta_changes: &'a [cadmpeg_asm::brep::incremental::AsmSlotChange],
+        rev_tree: &'a row_snapshot::SlotRevisionTree,
+    },
+}
+
+impl<'a> StepVersions<'a> {
+    #[inline]
+    fn len(self) -> usize {
+        match self {
+            Self::Live(versions) => versions.len(),
+            Self::Planned {
+                active_slot_count, ..
+            } => active_slot_count,
+        }
+    }
+
+    fn to_cow_versions(self) -> std::borrow::Cow<'a, SlotVersions> {
+        match self {
+            Self::Live(versions) => std::borrow::Cow::Borrowed(versions),
+            Self::Planned { rev_tree, .. } => std::borrow::Cow::Owned(rev_tree.to_slot_versions()),
+        }
+    }
+}
+
 enum HotDecoded {
     Incremental(Box<cadmpeg_asm::brep::incremental::AsmStepOutput>),
     WholeLocal(Box<cadmpeg_asm::brep::LocalAsmBrep>),
@@ -2946,7 +3012,7 @@ impl StateDecoder<'_> {
 
         let oracle_before = self.should_run_shadow().then(|| ctx.checkpoint());
         let current = held.current;
-        let decoded = match self.brep_hot(ctx, versions, true, None)? {
+        let decoded = match self.brep_hot(ctx, StepVersions::Live(versions), true)? {
             Ok(decoded) => decoded,
             Err(reason) => {
                 if let Some(before) = oracle_before {
@@ -3013,7 +3079,9 @@ impl StateDecoder<'_> {
                                     .collect();
                                 let sequence = self.next_sequence();
                                 Ok(self
-                                    .retain_or_fresh_incremental(ctx, &out, &kept, false, sequence)?
+                                    .retain_or_fresh_incremental(
+                                        ctx, &out, &kept, false, false, sequence,
+                                    )?
                                     .map(|rows| {
                                         (
                                             Head {
@@ -3108,27 +3176,24 @@ impl StateDecoder<'_> {
     fn state_snapshot(
         &self,
         ctx: &DecodeContext<'_>,
-        versions: &SlotVersions,
+        versions: StepVersions<'_>,
         (held, head, consumed): (&HeadBodies<'_>, &Head, &BTreeSet<u64>),
         charge: bool,
         follows: bool,
-        predecoded: Option<(
-            &cadmpeg_asm::brep::incremental::AsmStepOutput,
-            &cadmpeg_asm::brep::incremental::AsmRewindCheckpoint,
-            bool,
-        )>,
+        predecoded: Option<step::PredecodedWaveStep<'_>>,
     ) -> Result<Result<row_snapshot::RequestedSnapshot, String>, CodecError> {
         #[cfg(test)]
         if let Some(Decode::Model) = self.shadow.get() {
+            let cow = versions.to_cow_versions();
             return Ok(self
-                .state(ctx, versions, held, head, consumed, charge)?
+                .state(ctx, &cow, held, head, consumed, charge)?
                 .map(|records| row_snapshot::RequestedSnapshot::from_state_records(&records)));
         }
 
         let oracle_before =
             (predecoded.is_none() && self.should_run_shadow()).then(|| ctx.checkpoint());
 
-        let result = if let Some((out, step_checkpoint, first_want)) = predecoded {
+        let result = if let Some(wave) = predecoded {
             #[cfg(test)]
             let charged = charge && self.shadow.get().is_none();
             #[cfg(not(test))]
@@ -3136,11 +3201,20 @@ impl StateDecoder<'_> {
             if charged && !self.budget.charge_by(versions.len()) {
                 return Ok(Err(WORK_BOUND.to_owned()));
             }
-            let accepted = if first_want {
-                self.engine
-                    .borrow_mut()
-                    .accept_wave_step_output(ctx, out, step_checkpoint)
-            } else if out.trace_totals().apply_to(ctx) {
+            let already_accepted = *wave.accepted;
+            let accepted = if !already_accepted {
+                match self.engine.borrow_mut().accept_wave_step_output(
+                    ctx,
+                    wave.output,
+                    wave.checkpoint,
+                ) {
+                    Ok(()) => {
+                        *wave.accepted = true;
+                        Ok(())
+                    }
+                    Err(err) => Err(err),
+                }
+            } else if wave.output.trace_totals().apply_to(ctx) {
                 Ok(())
             } else {
                 Err(engine::WaveStepAcceptError::ResourceLimit)
@@ -3149,27 +3223,37 @@ impl StateDecoder<'_> {
                 Ok(()) => {
                     #[cfg(test)]
                     engine::note(|obs| obs.units += 1);
-                    self.select_and_retain_incremental(ctx, out, held, head, consumed, follows)?
+                    self.select_and_retain_incremental(
+                        ctx,
+                        wave.output,
+                        (held, head, consumed),
+                        follows,
+                        already_accepted,
+                    )?
                 }
                 Err(engine::WaveStepAcceptError::Links(reason)) => {
                     #[cfg(test)]
                     engine::note(|obs| obs.link_failures += 1);
                     Err(format!("its record table does not decode: {reason}"))
                 }
-                Err(engine::WaveStepAcceptError::ResourceLimit) => {
-                    // Wave step exceeded tight resource limits on `ctx`: fall back
-                    // cleanly to transactional `Purpose::State` fallback.
+                Err(
+                    engine::WaveStepAcceptError::ResourceLimit
+                    | engine::WaveStepAcceptError::NotInitialized,
+                ) => {
+                    // Wave step exceeded tight resource limits on `ctx` or snapshot
+                    // was abandoned: fall back cleanly to transactional `Purpose::State`.
                     let checkpoint = self
                         .engine
                         .borrow_mut()
                         .abandon("wave step exceeded decode resource limits");
+                    let cow = versions.to_cow_versions();
                     match self
                         .engine
                         .borrow_mut()
                         .retry_as_state_purpose_from_versions(
                             ctx,
                             checkpoint,
-                            versions,
+                            &cow,
                             self.archive,
                             &self.unit_source(),
                         ) {
@@ -3192,13 +3276,14 @@ impl StateDecoder<'_> {
                 }
             }
         } else {
-            let decoded = match self.brep_hot(ctx, versions, charge, None)? {
+            let decoded = match self.brep_hot(ctx, versions, charge)? {
                 Ok(decoded) => decoded,
                 Err(reason) => {
                     if let Some(before) = oracle_before {
+                        let cow = versions.to_cow_versions();
                         self.verify_state_shadow(
                             &before,
-                            versions,
+                            &cow,
                             held,
                             head,
                             consumed,
@@ -3209,9 +3294,13 @@ impl StateDecoder<'_> {
                 }
             };
             match decoded {
-                HotDecoded::Incremental(out) => {
-                    self.select_and_retain_incremental(ctx, &out, held, head, consumed, follows)?
-                }
+                HotDecoded::Incremental(out) => self.select_and_retain_incremental(
+                    ctx,
+                    &out,
+                    (held, head, consumed),
+                    follows,
+                    false,
+                )?,
                 HotDecoded::WholeLocal(local) => self.select_and_transfer_whole_local(
                     ctx,
                     local.into_inner(),
@@ -3224,7 +3313,8 @@ impl StateDecoder<'_> {
         };
 
         if let Some(before) = oracle_before {
-            self.verify_state_shadow(&before, versions, held, head, consumed, &result);
+            let cow = versions.to_cow_versions();
+            self.verify_state_shadow(&before, &cow, held, head, consumed, &result);
         }
         Ok(result)
     }
@@ -3233,10 +3323,9 @@ impl StateDecoder<'_> {
         &self,
         ctx: &DecodeContext<'_>,
         out: &cadmpeg_asm::brep::incremental::AsmStepOutput,
-        held: &HeadBodies<'_>,
-        head: &Head,
-        consumed: &BTreeSet<u64>,
+        (held, head, consumed): (&HeadBodies<'_>, &Head, &BTreeSet<u64>),
         follows: bool,
+        skip_manifest: bool,
     ) -> Result<Result<row_snapshot::RequestedSnapshot, String>, CodecError> {
         let selector = self
             .engine
@@ -3263,7 +3352,7 @@ impl StateDecoder<'_> {
         }
         let sequence = self.next_sequence();
         Ok(self
-            .retain_or_fresh_incremental(ctx, out, &kept, follows, sequence)?
+            .retain_or_fresh_incremental(ctx, out, &kept, follows, skip_manifest, sequence)?
             .map(|rows| row_snapshot::RequestedSnapshot::from_rows(rows, sequence)))
     }
 
@@ -3320,9 +3409,8 @@ impl StateDecoder<'_> {
     fn brep_hot(
         &self,
         ctx: &DecodeContext<'_>,
-        versions: &SlotVersions,
+        versions: StepVersions<'_>,
         charge: bool,
-        _unused: Option<()>,
     ) -> Result<Result<HotDecoded, String>, CodecError> {
         #[cfg(test)]
         let charged = charge && self.shadow.get().is_none();
@@ -3334,14 +3422,28 @@ impl StateDecoder<'_> {
 
         let delta_slots = self.pending_delta_slots.borrow_mut().replace(Vec::new());
         let source = self.unit_source();
-        let outcome = self.engine.borrow_mut().decode_unit_from_versions(
-            ctx,
-            versions,
-            delta_slots.as_deref(),
-            self.archive,
-            &source,
-            self.unit_workers,
-        );
+        let outcome = match versions {
+            StepVersions::Live(live) => self.engine.borrow_mut().decode_unit_from_versions(
+                ctx,
+                live,
+                delta_slots.as_deref(),
+                self.archive,
+                &source,
+                self.unit_workers,
+            ),
+            StepVersions::Planned {
+                delta_slots: planned_slots,
+                delta_changes,
+                rev_tree,
+                ..
+            } => self.engine.borrow_mut().decode_unit_from_planned(
+                ctx,
+                (planned_slots, delta_changes, rev_tree),
+                self.archive,
+                &source,
+                self.unit_workers,
+            ),
+        };
         self.carriers.end_table();
         match outcome {
             engine::HotUnitOutcome::IncompleteTable => {
@@ -3362,13 +3464,14 @@ impl StateDecoder<'_> {
             )) => {
                 #[cfg(test)]
                 engine::note(|obs| obs.state_purposes += 1);
+                let cow = versions.to_cow_versions();
                 let retried = self
                     .engine
                     .borrow_mut()
                     .retry_as_state_purpose_from_versions(
                         ctx,
                         checkpoint,
-                        versions,
+                        &cow,
                         self.archive,
                         &source,
                     );
@@ -3394,15 +3497,19 @@ impl StateDecoder<'_> {
         out: &cadmpeg_asm::brep::incremental::AsmStepOutput,
         kept: &[BodyId],
         follows: bool,
+        skip_manifest: bool,
         sequence: u64,
     ) -> Result<Result<row_snapshot::RowSnapshot, String>, CodecError> {
         let arena = DecodeArena::new();
         let mut stage1: Option<(row_snapshot::RowSnapshot, bool)> = None;
         let tx = ctx.try_transaction(&arena, |attempt| {
-            stage1 = self
-                .engine
-                .borrow_mut()
-                .retain_and_admit(attempt, out, kept, self.prefix)?;
+            stage1 = self.engine.borrow_mut().retain_and_admit(
+                attempt,
+                out,
+                kept,
+                self.prefix,
+                skip_manifest,
+            )?;
             if stage1.is_none() {
                 return Err(CodecError::malformed("duplicate live entity keys"));
             }

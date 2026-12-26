@@ -411,12 +411,13 @@ fn t21_t24_subphase_wave_parity_across_workers_and_cow_o_delta_scaling() {
     use crate::design_v11::states::steps::{Current, Stepper};
 
     // 1. Subphase-barriered wave execution parity across 1T, 2T, 4T, 16T on a
-    //    32-state history exercising `read_wave_incremental` + `apply_wave`.
+    //    68-state history (>= 16 * 4 min_parallel_wants) exercising real
+    //    `read_wave_incremental` + `AsmIncrementalEngine::apply_wave` batches.
     let scale = crate::test_support::history_stream::DesignScale {
-        states: 32,
-        bodies: 32,
-        faces_per_body: 2,
-        updates_per_state: 2,
+        states: 68,
+        bodies: 68,
+        faces_per_body: 1,
+        updates_per_state: 1,
     };
     let bytes = scale.history_smbh();
     let (current_bodies, wanted) = head_bodies_and_states(&bytes);
@@ -427,6 +428,7 @@ fn t21_t24_subphase_wave_parity_across_workers_and_cow_o_delta_scaling() {
 
     let run = |workers: usize| {
         crate::test_support::with_decode_policy(&DecodePolicy::desktop(), |ctx| {
+            drop(engine::take_observed());
             let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
             let mut stepper = Stepper::new(targets.clone(), false, &current, &names, "");
             let read = reader
@@ -448,14 +450,19 @@ fn t21_t24_subphase_wave_parity_across_workers_and_cow_o_delta_scaling() {
                 )
                 .expect("no ceiling");
             assert!(read.is_ok(), "workers={workers}: {:?}", read.err());
-            stepper.finish()
+            (stepper.finish(), engine::take_observed())
         })
     };
 
-    let serial = run(1);
+    let (serial, serial_obs) = run(1);
     assert_eq!(serial.changes.len(), targets.len() - 1);
+    assert_eq!(serial_obs.waves, 0, "1T must not launch multi-worker waves");
     for workers in [2_usize, 4, 16] {
-        let parallel = run(workers);
+        let (parallel, obs) = run(workers);
+        assert!(
+            obs.waves > 0,
+            "workers={workers} must execute real AsmIncrementalEngine::apply_wave batches (saw 0 waves)"
+        );
         assert_eq!(
             parallel, serial,
             "subphase-barriered wave execution must match serial 0-diff at {workers}T"
@@ -508,8 +515,8 @@ fn t21_t24_subphase_wave_parity_across_workers_and_cow_o_delta_scaling() {
     {
         let versions = cadmpeg_asm::history::SlotVersions::new(100);
         let tree = SlotRevisionTree::from_slot_versions(&versions, None, Some(&ledger));
-        assert!(tree.reservation.is_some());
-        assert!(ledger.live_bytes() > 0);
+        assert!(tree.reserved_bytes() > 0);
+        assert_eq!(ledger.live_bytes(), tree.reserved_bytes());
     }
     assert_eq!(ledger.live_bytes(), 0);
 }
