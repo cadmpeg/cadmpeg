@@ -40,7 +40,7 @@ fn own_references(family: &str, prefixes: &[Vec<u8>]) -> Vec<i32> {
 fn the_own_reference_is_the_last_one_before_the_closing_table() {
     let operands: &[&[Name<'_>]] = &[
         &[("4", &[501, -502]), ("11", &[503])],
-        &[("-1", &[504]), ("215", &[505, 506])],
+        &[("-1", &[504]), ("77", &[505, 506])],
     ];
     let tables: [&[&[Name<'_>]]; 6] = [
         &[],
