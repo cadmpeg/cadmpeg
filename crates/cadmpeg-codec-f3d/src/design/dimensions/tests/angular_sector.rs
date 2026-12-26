@@ -9,8 +9,8 @@ use super::frame_fixtures::{
 };
 use super::{project_dimension_constraints, sketch_entity};
 use crate::design::dimensions::{
-    angles_without_sector, angular_frame_sweep, annotation_angle_definition,
-    DimensionConstraintInputs, ANGLE_KIND,
+    angles_of_assumed_quadrant, angles_without_sector, angular_frame_sweep,
+    annotation_angle_definition, DimensionConstraintInputs, ANGLE_KIND,
 };
 use crate::design::sketches::{
     AngleSweep, SketchConstraintDefinition, SketchEntity, SketchGeometry,
@@ -231,8 +231,9 @@ fn angle_parameter(value: f64) -> DesignParameter {
 
 /// The sweep of the one angle between the lines at `0` and `angle` whose
 /// frame stores `value`, `quadrant`, and the end of each line first, and
-/// whether the angle counts as one without a sector.
-fn projected_sweep(angle: f64, value: f64, quadrant: u32) -> (Option<AngleSweep>, bool) {
+/// whether the angle counts as one without a sector and as one of an assumed
+/// quadrant.
+fn projected_sweep(angle: f64, value: f64, quadrant: u32) -> (Option<AngleSweep>, [bool; 2]) {
     const LINES: [u32; 2] = [40, 41];
 
     let placement = placement();
@@ -284,11 +285,17 @@ fn projected_sweep(angle: f64, value: f64, quadrant: u32) -> (Option<AngleSweep>
     let SketchConstraintDefinition::Angle { sweep, .. } = &constraint.definition else {
         panic!("an angle: {constraint:#?}");
     };
-    let unread = angles_without_sector(&inputs, &constraints);
-    if !unread.is_empty() {
-        assert!(unread.iter().eq([&neutral_parameter_id(&parameters[0])]));
-    }
-    (*sweep, !unread.is_empty())
+    let counted = [
+        angles_without_sector(&inputs, &constraints),
+        angles_of_assumed_quadrant(&inputs, &constraints),
+    ]
+    .map(|counted| {
+        if !counted.is_empty() {
+            assert!(counted.iter().eq([&neutral_parameter_id(&parameters[0])]));
+        }
+        !counted.is_empty()
+    });
+    (*sweep, counted)
 }
 
 #[test]
@@ -299,15 +306,35 @@ fn an_angle_whose_frame_gives_no_sector_is_counted() {
     });
     assert_eq!(
         projected_sweep(SIXTY_DEGREES, SIXTY_DEGREES, 0),
-        (stated, false)
+        (stated, [false, false])
     );
     assert_eq!(
         projected_sweep(SIXTY_DEGREES, SIXTY_DEGREES, 1),
-        (None, true)
+        (None, [true, false])
     );
 }
 
 #[test]
 fn an_angle_of_parallel_lines_has_no_sector_to_count() {
-    assert_eq!(projected_sweep(0.0, 0.0, 0), (None, false));
+    assert_eq!(projected_sweep(0.0, 0.0, 0), (None, [false, false]));
+}
+
+#[test]
+fn a_sector_of_the_unobserved_quadrant_is_counted_as_assumed() {
+    let supplement = Some(AngleSweep {
+        second_reversed: true,
+        clockwise: true,
+    });
+    assert_eq!(
+        projected_sweep(SIXTY_DEGREES, SUPPLEMENT, 3),
+        (supplement, [false, true])
+    );
+    assert_eq!(
+        projected_sweep(SIXTY_DEGREES, SUPPLEMENT, 1),
+        (supplement, [false, false])
+    );
+    assert_eq!(
+        projected_sweep(SIXTY_DEGREES, SIXTY_DEGREES, 3),
+        (None, [true, false])
+    );
 }

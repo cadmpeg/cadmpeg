@@ -597,6 +597,24 @@ mod merge {
     }
 
     #[test]
+    fn typed_frames_with_different_sectors_add_one_angle_without_a_sector() {
+        let opposed = [
+            angle("first", "second", Some(sweep(false, false))),
+            angle("second", "first", Some(sweep(true, true))),
+        ];
+        let read = [
+            constraint("typed", TYPED, opposed[0].clone()),
+            constraint("typed", OTHER_TYPED, opposed[1].clone()),
+        ];
+        let added = constraint("typed", TYPED, angle("first", "second", None));
+        for companion in [None, Some(constraint("native", COMPANION, native("d2")))] {
+            let (constraints, conflicts) = merge(companion.into_iter().collect(), read.to_vec());
+            assert_eq!(constraints, std::slice::from_ref(&added));
+            assert_eq!(conflicts, TypedFrameConflicts::default());
+        }
+    }
+
+    #[test]
     fn a_kept_constraint_takes_the_driving_state_of_its_parameter() {
         let companion = constraint("companion", COMPANION, diameter("first", "d2"));
         let other = constraint("other", COMPANION, diameter("third", "d3"));

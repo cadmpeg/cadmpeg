@@ -367,6 +367,14 @@ fn constraints(
             first.as_str()
         )));
     }
+    let assumed = crate::design::dimensions::angles_of_assumed_quadrant(&inputs, &dimensions);
+    if let Some(first) = assumed.first() {
+        losses.push(crate::loss::F3dLossCode::DimensionAngleQuadrantAssumed.note(format!(
+            "{} sketch angle dimension(s), the first of parameter {}, have a frame that stores the quadrant 3; the two rays between which they measure are assumed from the order of the other quadrants.",
+            assumed.len(),
+            first.as_str()
+        )));
+    }
     constraints.extend(dimensions);
     spatial.extend(spatial_dimensions);
     crate::design::dimensions::bind_offset_dimension_parameters(

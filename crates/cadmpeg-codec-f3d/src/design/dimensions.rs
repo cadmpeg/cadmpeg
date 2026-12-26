@@ -406,17 +406,42 @@ fn settle_angle_sectors(
     }
 }
 
-/// The parameters that a frame of `inputs` measures as the angle of two lines
-/// and whose angle in `constraints` has no sector. Two parallel lines have no
-/// sector.
-pub(crate) fn angles_without_sector(
+/// Remove the sector of each angle of `constraints` for which another angle of
+/// the same parameter and the same lines names a different sector.
+fn withhold_opposed_sectors(constraints: &mut [crate::design::sketches::SketchConstraint]) {
+    let mut sectors = HashMap::<_, Vec<AngleSweep>>::new();
+    for constraint in constraints.iter() {
+        if let Some((parameter, lines, Some(sweep))) = angle_statement(&constraint.definition) {
+            sectors
+                .entry((parameter.clone(), lines.map(Clone::clone)))
+                .or_default()
+                .push(sweep);
+        }
+    }
+    sectors.retain(|_, sweeps| sweeps.iter().any(|sweep| Some(sweep) != sweeps.first()));
+    for constraint in constraints {
+        let opposed =
+            angle_statement(&constraint.definition).is_some_and(|(parameter, lines, _)| {
+                sectors.contains_key(&(parameter.clone(), lines.map(Clone::clone)))
+            });
+        if let (true, SketchConstraintDefinition::Angle { sweep, .. }) =
+            (opposed, &mut constraint.definition)
+        {
+            *sweep = None;
+        }
+    }
+}
+
+/// The parameters whose value an angular frame of `inputs` that `selects`
+/// accepts measures.
+fn angle_frame_parameters(
     inputs: &DimensionConstraintInputs<'_>,
-    constraints: &[crate::design::sketches::SketchConstraint],
-) -> BTreeSet<ParameterId> {
+    selects: impl Fn(&DesignDimensionAnnotationFrame) -> bool,
+) -> HashSet<ParameterId> {
     let framed = inputs
         .annotation_frames
         .iter()
-        .filter(|frame| frame.kind_mask() == Some(ANGLE_KIND))
+        .filter(|frame| frame.kind_mask() == Some(ANGLE_KIND) && selects(frame))
         .filter_map(|frame| {
             Some((
                 native_stream(&frame.id)?,
@@ -425,7 +450,7 @@ pub(crate) fn angles_without_sector(
         })
         .collect::<HashSet<_>>();
     if framed.is_empty() {
-        return BTreeSet::new();
+        return HashSet::new();
     }
     let owned = inputs
         .owners
@@ -437,7 +462,7 @@ pub(crate) fn angles_without_sector(
                 .then(|| (scope, owner.parameter_record_index()))
         })
         .collect::<HashSet<_>>();
-    let measured = inputs
+    inputs
         .parameters
         .iter()
         .filter(|parameter| {
@@ -445,7 +470,38 @@ pub(crate) fn angles_without_sector(
                 .is_some_and(|scope| owned.contains(&(scope, parameter.record_index)))
         })
         .map(crate::record_ids::neutral_parameter_id)
-        .collect::<HashSet<_>>();
+        .collect()
+}
+
+/// The parameters whose angle in `constraints` has a sector and is measured by
+/// a frame of `inputs` that stores the quadrant `3`, whose meaning is assumed.
+pub(crate) fn angles_of_assumed_quadrant(
+    inputs: &DimensionConstraintInputs<'_>,
+    constraints: &[crate::design::sketches::SketchConstraint],
+) -> BTreeSet<ParameterId> {
+    let measured = angle_frame_parameters(inputs, |frame| {
+        View::u32_le_at(frame.annotation_bytes(), angular_measurement::QUADRANT)
+            == Some(ASSUMED_QUADRANT)
+    });
+    constraints
+        .iter()
+        .filter_map(|constraint| angle_statement(&constraint.definition))
+        .filter(|(parameter, _, sweep)| sweep.is_some() && measured.contains(*parameter))
+        .map(|(parameter, ..)| parameter.clone())
+        .collect()
+}
+
+/// The parameters that a frame of `inputs` measures as the angle of two lines
+/// and whose angle in `constraints` has no sector. Two parallel lines have no
+/// sector.
+pub(crate) fn angles_without_sector(
+    inputs: &DimensionConstraintInputs<'_>,
+    constraints: &[crate::design::sketches::SketchConstraint],
+) -> BTreeSet<ParameterId> {
+    let measured = angle_frame_parameters(inputs, |_| true);
+    if measured.is_empty() {
+        return BTreeSet::new();
+    }
     let geometry = inputs
         .entities
         .iter()
@@ -587,6 +643,7 @@ fn merge_typed_frame_constraints(
             kept.insert(frame.to_owned());
         }
     }
+    withhold_opposed_sectors(&mut added);
     let measures = |constraint: &SketchConstraint| {
         constraint_parameters(&constraint.definition)
             .find_map(|parameter| repeated.get(parameter))
@@ -4962,6 +5019,10 @@ fn annotation_angle_definition(
 /// an angular frame give, and smallest sine of an angle that has a sense.
 const EPS_ANGULAR_FRAME_DIRECTION: f64 = 1.0e-3;
 
+/// The quadrant of an angular frame whose rays follow from the order of the
+/// other three (DR-917).
+const ASSUMED_QUADRANT: u32 = 3;
+
 /// The sweep of the angle that the measurement `bytes` of an angular frame
 /// names between `lines`. The quadrant gives the ray of each line relative to
 /// the direction from its second stored position to its first. The sweep has
@@ -4998,7 +5059,7 @@ fn angular_frame_sweep(
         0 => (true, true),
         1 => (false, true),
         2 => (false, false),
-        3 => (true, false),
+        ASSUMED_QUADRANT => (true, false),
         _ => return None,
     };
     let second_reversed = (first_along == first_ray) != (second_along == second_ray);
