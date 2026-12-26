@@ -292,11 +292,11 @@ fn picked_ellipse<'a>(
 }
 
 /// The one sketch that `picks` lie on, its written entities, and its feature.
-pub(super) fn picked_sketch<'a>(
+pub(super) fn picked_sketch<'a, 'l>(
     ir: &'a CadIr,
-    lineage: &'a Lineage,
+    lineage: &'l Lineage,
     picks: &OrderedSelection,
-) -> Result<(&'a Sketch, &'a super::sketch::SketchEntityMap, u64), &'static str> {
+) -> Result<(&'a Sketch, &'l super::sketch::SketchEntityMap, u64), &'static str> {
     let id = picks
         .sketch(&ir.design.sketch_entities)
         .ok_or("has picks outside one sketch")?;
