@@ -137,6 +137,8 @@ pub(crate) struct ExactProfiles {
     /// read.
     body_moves: HashMap<String, Vec<crate::carchive::reader::WalkedBodyMove>>,
     turn_ends: HashMap<String, Vec<(usize, u32)>>,
+    /// The faces at which the revolutions of each lane end.
+    turn_faces: HashMap<String, Vec<(usize, Option<crate::carchive::reader::WalkedEntity>)>>,
     surface_turns: HashMap<String, Vec<(usize, u32)>>,
     reference_lists: HashMap<String, Vec<crate::carchive::references::ReferenceList>>,
     mesh_sources: HashMap<String, Vec<(u32, crate::carchive::reader::MeshSource)>>,
@@ -253,6 +255,25 @@ impl ExactProfiles {
 
     pub(crate) fn insert_thin_walls(&mut self, lane: &str, walls: Vec<(usize, u32)>) {
         self.thin_walls.insert(lane.to_owned(), walls);
+    }
+
+    pub(crate) fn insert_turn_faces(
+        &mut self,
+        lane: &str,
+        faces: Vec<(usize, Option<crate::carchive::reader::WalkedEntity>)>,
+    ) {
+        self.turn_faces.insert(lane.to_owned(), faces);
+    }
+
+    /// The face at which the one revolution in `span` of the lane `lane` ends.
+    pub(crate) fn turn_face(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> Option<&crate::carchive::reader::WalkedEntity> {
+        let faces = self.turn_faces.get(lane)?.iter();
+        let (_, face) = sole::sole(faces.filter(|(at, _)| span.contains(at)))?;
+        face.as_ref()
     }
 
     pub(crate) fn insert_turn_ends(&mut self, lane: &str, ends: Vec<(usize, u32)>) {

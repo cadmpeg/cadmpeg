@@ -3753,6 +3753,8 @@ pub(crate) fn revendspec(r: &mut Reader<'_>) -> Res<V> {
         // An end at a face: zero bytes and the face reference after the end condition.
         r.p = face_at;
         let face = r.ptr(None)?;
+        let named = r.entity_in(face_at..r.p);
+        r.turn_faces.push((start, named));
         // The face's handle block and box, the end's values and zero bytes up to the next object.
         let Some(next) = r
             .find(&M12345, r.p, r.p + REVOLVE_FACE_REACH)

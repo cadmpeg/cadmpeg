@@ -81,6 +81,9 @@ pub(crate) struct Walk {
     /// The motions of the moves and copies of bodies.
     pub(crate) body_moves: Vec<reader::WalkedBodyMove>,
     pub(crate) turn_ends: Vec<(usize, u32)>,
+    /// What the face reference in the end of each revolution that ends at a face names, by where
+    /// that end starts.
+    pub(crate) turn_faces: Vec<(usize, Option<reader::WalkedEntity>)>,
     pub(crate) surface_turns: Vec<(usize, u32)>,
     pub(crate) reference_lists: Vec<references::ReferenceList>,
     pub(crate) chamfers: Vec<reader::WalkedChamfer>,
@@ -419,6 +422,7 @@ fn read<'b>(
         thin_walls: r.thin_walls,
         body_moves: r.body_moves,
         turn_ends: r.turn_ends,
+        turn_faces: r.turn_faces,
         surface_turns: r.surface_turns,
         chamfers: r.chamfers,
         combine_words: r.combine_words,
