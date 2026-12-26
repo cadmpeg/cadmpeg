@@ -1023,7 +1023,7 @@ The `RiTrimCurve` reference that the schema links to defines the inside of the t
 
 In loops that obey both rules, a loop at an even nesting depth runs counterclockwise in `(u, v)` and a loop at an odd depth runs clockwise.
 
-This codec reads the region inside the trim loops by the odd winding rule as the surface, and writes each outer loop counterclockwise and each inner loop clockwise. The region that a `NurbsPatch` keeps, and the region of loops that disobey the curve orientation rule, are open item USD-01.
+This codec reads the region inside the trim loops by the odd winding rule as the surface, and writes each outer loop counterclockwise and each inner loop clockwise. The region that a `NurbsPatch` keeps, and the region of loops that disobey the curve orientation rule, are open item USD-01. It writes trim curves only when they stay in the knot domain of the patch and each loop closes. A face with other trims is written as a `Mesh`.
 
 ## 15. Shading
 

@@ -170,11 +170,15 @@ impl<'ir> Prepared<'ir> {
         } else if !job.faces.is_empty() {
             let mut meshed = Vec::new();
             for &(face, nurbs, whole) in &job.faces {
-                match nurbs {
-                    Some(surface) if whole || !exact => {
-                        result.prims.push(Geometry::Patch(face, surface));
-                    }
-                    _ => meshed.push(&face.id),
+                let patch = match nurbs {
+                    Some(surface) if whole => Some(Geometry::Patch(face, surface, None)),
+                    Some(surface) if !exact => super::trims::trim_loops(index, face, surface)
+                        .map(|loops| Geometry::Patch(face, surface, Some(loops))),
+                    _ => None,
+                };
+                match patch {
+                    Some(patch) => result.prims.push(patch),
+                    None => meshed.push(&face.id),
                 }
             }
             if !meshed.is_empty() {
@@ -311,9 +315,7 @@ impl<'ir> BodyJobPrep<'_, 'ir> {
                         .is_some_and(cadmpeg_ir::topology::FaceBoundary::is_empty)
                         || super::whole_domain_of(self.index, face, nurbs)
                 });
-                let patch = nurbs
-                    .filter(|_| whole || super::trims::trim_loops_of(self.index, face).is_some());
-                (face, patch, whole)
+                (face, nurbs, whole)
             })
             .collect();
         let display = self

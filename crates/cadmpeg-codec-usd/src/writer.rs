@@ -66,6 +66,7 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::up_axis::UpAxis;
 use cadmpeg_ir::CadIr;
 
+use crate::brep::nurbs::Nurbs;
 use crate::loss::UsdLossCode;
 use crate::text::syntax::Value;
 use text::{
@@ -369,7 +370,13 @@ enum Geometry<'ir> {
         Vec<brep::FaceTriangles>,
         Option<Box<text::Finished>>,
     ),
-    Patch(&'ir cadmpeg_ir::topology::Face, &'ir NurbsSurface),
+    /// The face, its surface, and the loops that trim it. `None` where the
+    /// face is the whole surface.
+    Patch(
+        &'ir cadmpeg_ir::topology::Face,
+        &'ir NurbsSurface,
+        Option<Vec<Vec<Nurbs<2>>>>,
+    ),
     Wires(Vec<WireCurve>),
 }
 
@@ -1885,10 +1892,6 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         prims
     }
 
-    fn whole_domain(&self, face: &cadmpeg_ir::topology::Face, nurbs: &NurbsSurface) -> bool {
-        whole_domain_of(&self.index, face, nurbs)
-    }
-
     fn bodies(
         &mut self,
         bodies: &[&'ir Body],
@@ -2011,11 +2014,11 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                     None,
                 );
             }
-            Geometry::Patch(face, nurbs) => {
+            Geometry::Patch(face, nurbs, trims) => {
                 let mut placement = placement.clone();
                 placement.metadata.extend(collider.0.iter().cloned());
                 placement.properties.extend(collider.1.iter().cloned());
-                self.patch(face, nurbs, body, name, &placement);
+                self.patch((face, nurbs, trims.as_deref()), body, name, &placement);
             }
             Geometry::Wires(curves) => self.wire_prim(&curves, Some(body), name, placement),
         }
@@ -2029,6 +2032,26 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
     ) -> Vec<&'ir T> {
         ordered_records(&self.positions, records, id)
     }
+}
+
+/// The parameter range that the knots of `nurbs` give, in U and in V.
+fn knot_domain(nurbs: &NurbsSurface) -> Option<[[f64; 2]; 2]> {
+    let bounds = |knots: &[f64], degree: u32, count: usize| {
+        let degree = usize::try_from(degree).ok()?;
+        Some([*knots.get(degree)?, *knots.get(count)?])
+    };
+    Some([
+        bounds(
+            nurbs.u_knots().as_slice(),
+            nurbs.u_degree(),
+            nurbs.u_count(),
+        )?,
+        bounds(
+            nurbs.v_knots().as_slice(),
+            nurbs.v_degree(),
+            nurbs.v_count(),
+        )?,
+    ])
 }
 
 pub(super) fn whole_domain_of(
@@ -2049,22 +2072,7 @@ pub(super) fn whole_domain_of(
     let Some(loop_) = index.loops(loop_id.as_str(), cadmpeg_ir::index::StandardIndex) else {
         return false;
     };
-    let bounds = |knots: &[f64], degree: u32, count: usize| {
-        let degree = usize::try_from(degree).ok()?;
-        Some([*knots.get(degree)?, *knots.get(count)?])
-    };
-    let (Some(u), Some(v)) = (
-        bounds(
-            nurbs.u_knots().as_slice(),
-            nurbs.u_degree(),
-            nurbs.u_count(),
-        ),
-        bounds(
-            nurbs.v_knots().as_slice(),
-            nurbs.v_degree(),
-            nurbs.v_count(),
-        ),
-    ) else {
+    let Some([u, v]) = knot_domain(nurbs) else {
         return false;
     };
     !loop_.coedges().is_empty()
@@ -2537,8 +2545,11 @@ impl<'ir> Writer<'ir, '_> {
 
     fn patch(
         &mut self,
-        face: &cadmpeg_ir::topology::Face,
-        nurbs: &NurbsSurface,
+        (face, nurbs, trims): (
+            &cadmpeg_ir::topology::Face,
+            &NurbsSurface,
+            Option<&[Vec<Nurbs<2>>]>,
+        ),
         body: &Body,
         name: &str,
         placement: &Placement<'_>,
@@ -2588,12 +2599,8 @@ impl<'ir> Writer<'ir, '_> {
         if reversed {
             self.out.line("uniform token orientation = \"leftHanded\"");
         }
-        if face.loops.boundary().is_none_or(|loops| !loops.is_empty())
-            && !self.whole_domain(face, nurbs)
-        {
-            if let Some(loops) = self.trim_loops(face) {
-                self.trim_attributes(&loops);
-            }
+        if let Some(loops) = trims {
+            self.trim_attributes(loops);
         }
         let of_body = self.display.color(&body.id);
         let color = self
