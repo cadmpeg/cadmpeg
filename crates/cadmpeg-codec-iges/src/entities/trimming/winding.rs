@@ -631,51 +631,66 @@ impl AffineNurbsPlane {
         }
         let du = p10.vector_from(p00).scale(1.0 / u_span);
         let dv = p01.vector_from(p00).scale(1.0 / v_span);
-        let origin = Point3::new(
-            p00.x - du.x * u0 - dv.x * v0,
-            p00.y - du.y * u0 - dv.y * v0,
-            p00.z - du.z * u0 - dv.z * v0,
-        );
+        let origin = p00;
         let aa = du.dot(du);
         let ab = du.dot(dv);
         let bb = dv.dot(dv);
         let det = aa * bb - ab * ab;
+        let inv_det = 1.0 / det;
         let area_element = du.cross(dv).norm();
-        if !(aa.is_finite()
+        let extent = p10.distance(p00).max(p01.distance(p00));
+        if !(du.x.is_finite()
+            && du.y.is_finite()
+            && du.z.is_finite()
+            && dv.x.is_finite()
+            && dv.y.is_finite()
+            && dv.z.is_finite()
+            && aa.is_finite()
             && ab.is_finite()
             && bb.is_finite()
             && det.is_finite()
+            && inv_det.is_finite()
+            && inv_det > 0.0
             && aa > 0.0
             && bb > 0.0
             && det > AFFINE_GRAM_CONDITION_MIN * aa * bb
             && area_element.is_finite()
-            && area_element > 0.0)
+            && area_element > 0.0
+            && extent.is_finite()
+            && extent > 0.0)
         {
             return None;
         }
         let u_deg_f = f64::from(nurbs.u_degree());
         let v_deg_f = f64::from(nurbs.v_degree());
-        let mut u_grev = Vec::with_capacity(u_count);
+        let mut du_grev = Vec::with_capacity(u_count);
         for i in 0..u_count {
-            let sum: f64 = uk[(i + 1)..=(i + u_deg)].iter().sum();
-            u_grev.push(sum / u_deg_f);
+            let sum: f64 = uk[(i + 1)..=(i + u_deg)].iter().map(|&k| k - u0).sum();
+            let offset = sum / u_deg_f;
+            if !offset.is_finite() {
+                return None;
+            }
+            du_grev.push(offset);
         }
-        let mut v_grev = Vec::with_capacity(v_count);
+        let mut dv_grev = Vec::with_capacity(v_count);
         for j in 0..v_count {
-            let sum: f64 = vk[(j + 1)..=(j + v_deg)].iter().sum();
-            v_grev.push(sum / v_deg_f);
+            let sum: f64 = vk[(j + 1)..=(j + v_deg)].iter().map(|&k| k - v0).sum();
+            let offset = sum / v_deg_f;
+            if !offset.is_finite() {
+                return None;
+            }
+            dv_grev.push(offset);
         }
-        let extent = p10.distance(p00).max(p01.distance(p00)).max(1.0);
         let eps = AFFINE_POLE_TOLERANCE_FRACTION * extent;
-        for (i, &gu) in u_grev.iter().enumerate() {
-            for (j, &gv) in v_grev.iter().enumerate() {
+        for (i, &gu) in du_grev.iter().enumerate() {
+            for (j, &gv) in dv_grev.iter().enumerate() {
                 let pole = nurbs.pole(i, j)?.get();
                 let expected = Point3::new(
                     origin.x + du.x * gu + dv.x * gv,
                     origin.y + du.y * gu + dv.y * gv,
                     origin.z + du.z * gu + dv.z * gv,
                 );
-                if pole.distance(expected) > eps {
+                if !(pole.distance(expected) <= eps) {
                     return None;
                 }
             }
@@ -689,48 +704,65 @@ impl AffineNurbsPlane {
             aa,
             ab,
             bb,
-            inv_det: 1.0 / det,
+            inv_det,
             area_element,
         })
     }
 
     #[inline]
-    fn eval(&self, u: f64, v: f64) -> Point3 {
+    fn eval_offset(&self, s: f64, t: f64) -> Point3 {
         Point3::new(
-            self.origin.x + self.du.x * u + self.dv.x * v,
-            self.origin.y + self.du.y * u + self.dv.y * v,
-            self.origin.z + self.du.z * u + self.dv.z * v,
+            self.origin.x + self.du.x * s + self.dv.x * t,
+            self.origin.y + self.du.y * s + self.dv.y * t,
+            self.origin.z + self.du.z * s + self.dv.z * t,
         )
+    }
+
+    #[cfg(test)]
+    #[inline]
+    fn eval(&self, u: f64, v: f64) -> Point3 {
+        self.eval_offset(u - self.u_bounds[0], v - self.v_bounds[0])
     }
 
     #[inline]
     fn foot(&self, point: Point3) -> ([f64; 2], f64) {
         let [u0, u1] = self.u_bounds;
         let [v0, v1] = self.v_bounds;
+        let u_span = u1 - u0;
+        let v_span = v1 - v0;
         let r = point.vector_from(self.origin);
         let ru = r.dot(self.du);
         let rv = r.dot(self.dv);
-        let u_unc = (self.bb * ru - self.ab * rv) * self.inv_det;
-        let v_unc = (self.aa * rv - self.ab * ru) * self.inv_det;
-        if u0 <= u_unc && u_unc <= u1 && v0 <= v_unc && v_unc <= v1 {
-            return ([u_unc, v_unc], self.eval(u_unc, v_unc).distance(point));
+        let s_unc = (self.bb * ru - self.ab * rv) * self.inv_det;
+        let t_unc = (self.aa * rv - self.ab * ru) * self.inv_det;
+        if 0.0 <= s_unc && s_unc <= u_span && 0.0 <= t_unc && t_unc <= v_span {
+            return (
+                [u0 + s_unc, v0 + t_unc],
+                self.eval_offset(s_unc, t_unc).distance(point),
+            );
         }
         let candidates = [
-            [u0, ((rv - self.ab * u0) / self.bb).clamp(v0, v1)],
-            [u1, ((rv - self.ab * u1) / self.bb).clamp(v0, v1)],
-            [((ru - self.ab * v0) / self.aa).clamp(u0, u1), v0],
-            [((ru - self.ab * v1) / self.aa).clamp(u0, u1), v1],
+            [0.0, (rv / self.bb).clamp(0.0, v_span)],
+            [
+                u_span,
+                ((rv - self.ab * u_span) / self.bb).clamp(0.0, v_span),
+            ],
+            [(ru / self.aa).clamp(0.0, u_span), 0.0],
+            [
+                ((ru - self.ab * v_span) / self.aa).clamp(0.0, u_span),
+                v_span,
+            ],
         ];
-        let mut best_uv = candidates[0];
-        let mut best_dist = self.eval(best_uv[0], best_uv[1]).distance(point);
-        for uv in &candidates[1..] {
-            let d = self.eval(uv[0], uv[1]).distance(point);
+        let mut best_st = candidates[0];
+        let mut best_dist = self.eval_offset(best_st[0], best_st[1]).distance(point);
+        for st in &candidates[1..] {
+            let d = self.eval_offset(st[0], st[1]).distance(point);
             if d < best_dist {
                 best_dist = d;
-                best_uv = *uv;
+                best_st = *st;
             }
         }
-        (best_uv, best_dist)
+        ([u0 + best_st[0], v0 + best_st[1]], best_dist)
     }
 
     #[inline]
@@ -855,9 +887,16 @@ fn invert_model_points_on_solved(
     match solved {
         SolvedSurfaceGeometry::Nurbs(nurbs) => {
             if let Some(affine) = affine_nurbs {
+                if let Some(limit) = ctx.resource_refusal() {
+                    return Err(limit.into());
+                }
                 let domain_spans = [
-                    Some(affine.u_bounds[1] - affine.u_bounds[0]),
-                    Some(affine.v_bounds[1] - affine.v_bounds[0]),
+                    stated[0]
+                        .map(|[a, b]| (b - a).abs())
+                        .or(Some(affine.u_bounds[1] - affine.u_bounds[0])),
+                    stated[1]
+                        .map(|[a, b]| (b - a).abs())
+                        .or(Some(affine.v_bounds[1] - affine.v_bounds[0])),
                 ];
                 let mut uvs = Vec::with_capacity(points.len());
                 for &point in points {
@@ -865,7 +904,7 @@ fn invert_model_points_on_solved(
                         return Ok(None);
                     }
                     let (uv, distance) = affine.foot(point);
-                    if !distance.is_finite() || distance > fit_tolerance {
+                    if !(distance <= fit_tolerance) {
                         return Ok(None);
                     }
                     apart = apart.max(distance);
@@ -1322,6 +1361,9 @@ pub(in crate::entities) fn model_loop_winding(
         .as_ref()
         .is_some_and(|affine| affine.is_open_at_resolution(resolution))
     {
+        if let Some(limit) = ctx.resource_refusal() {
+            return Err(limit.into());
+        }
         [None, None]
     } else {
         solved_closed_axes(support, stated, resolution, ctx)?

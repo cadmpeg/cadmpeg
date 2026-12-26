@@ -1018,4 +1018,55 @@ fn affine_nurbs_plane_matches_general_nurbs_foot_and_loop_winding() {
         loop_winding(&ring, Sense::Reversed, true, &normal_rev),
         BoundaryWinding::Kept
     );
+
+    // Curved micro-patch must NOT be misclassified as an affine plane.
+    let micro_curved = NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false),
+        NurbsSurfaceAxis::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false),
+        NurbsSurfaceLanes::new(
+            vec![
+                vec![
+                    Point3::new(0.0, 0.0, 0.0),
+                    Point3::new(0.0, 0.5e-12, 0.0),
+                    Point3::new(0.0, 1.0e-12, 0.0),
+                ],
+                vec![
+                    Point3::new(0.5e-12, 0.0, 0.0),
+                    Point3::new(0.5e-12, 0.5e-12, 0.9e-12),
+                    Point3::new(0.5e-12, 1.0e-12, 0.0),
+                ],
+                vec![
+                    Point3::new(1.0e-12, 0.0, 0.0),
+                    Point3::new(1.0e-12, 0.5e-12, 0.0),
+                    Point3::new(1.0e-12, 1.0e-12, 0.0),
+                ],
+            ],
+            None,
+        ),
+        false,
+    )
+    .expect("micro curved");
+    assert!(AffineNurbsPlane::try_from(&micro_curved).is_none());
+
+    // Large knot offset must retain full precision via (u0, v0)-anchored evaluation.
+    let big_u0 = 1.0e10;
+    let big_v0 = -2.0e10;
+    let shifted_flat = NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(1, vec![big_u0, big_u0, big_u0 + 2.0, big_u0 + 2.0], false),
+        NurbsSurfaceAxis::new(1, vec![big_v0, big_v0, big_v0 + 4.0, big_v0 + 4.0], false),
+        NurbsSurfaceLanes::new(
+            vec![
+                vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 4.0, 0.0)],
+                vec![Point3::new(2.0, 0.0, 0.0), Point3::new(2.0, 4.0, 0.0)],
+            ],
+            None,
+        ),
+        false,
+    )
+    .expect("shifted flat");
+    let shifted_affine = AffineNurbsPlane::try_from(&shifted_flat).expect("shifted affine");
+    let (uv, dist) = shifted_affine.foot(Point3::new(0.75, 2.25, 0.0));
+    assert!((uv[0] - (big_u0 + 0.75)).abs() < 1.0e-12);
+    assert!((uv[1] - (big_v0 + 2.25)).abs() < 1.0e-12);
+    assert!(dist < 1.0e-12);
 }

@@ -187,16 +187,42 @@ impl EdgeFaces {
 }
 
 #[inline]
-fn last_sorted_row<T: AsmHistoricalRow>(rows: &SharedVec<T>, key: i64) -> Option<&T> {
+fn find_last_sorted_row<'a, T: AsmHistoricalRow, R>(
+    rows: &'a SharedVec<T>,
+    key: i64,
+    mut resolve: impl FnMut(&'a T) -> Option<R>,
+) -> Option<R> {
     if let [flat] = rows.pages() {
-        let after = flat.partition_point(|row| row.key() <= key);
-        let idx = after.checked_sub(1)?;
-        return (flat[idx].key() == key).then(|| &flat[idx]);
+        let mut idx = flat.partition_point(|row| row.key() <= key);
+        while idx > 0 {
+            idx -= 1;
+            let row = &flat[idx];
+            if row.key() != key {
+                break;
+            }
+            if let Some(found) = resolve(row) {
+                return Some(found);
+            }
+        }
+        return None;
     }
-    let after = rows.partition_point(|row| row.key() <= key);
-    let idx = after.checked_sub(1)?;
-    let row = &rows[idx];
-    (row.key() == key).then_some(row)
+    let mut idx = rows.partition_point(|row| row.key() <= key);
+    while idx > 0 {
+        idx -= 1;
+        let row = &rows[idx];
+        if row.key() != key {
+            break;
+        }
+        if let Some(found) = resolve(row) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+#[inline]
+fn last_sorted_row<T: AsmHistoricalRow>(rows: &SharedVec<T>, key: i64) -> Option<&T> {
+    find_last_sorted_row(rows, key, Some)
 }
 
 pub(super) struct PlainEdges<'a> {
@@ -323,12 +349,15 @@ impl<'a> PlainEdges<'a> {
 
     fn edge_ends(&self, edge: i64) -> Option<[Point3; 2]> {
         if self.ends_sorted {
-            let row = last_sorted_row(&self.topology.edge_vertices, edge)?;
-            let start_point = last_sorted_row(&self.topology.vertex_points, row.start_vertex)?;
-            let end_point = last_sorted_row(&self.topology.vertex_points, row.end_vertex)?;
-            let start = last_sorted_row(&self.topology.point_positions, start_point.carrier)?;
-            let end = last_sorted_row(&self.topology.point_positions, end_point.carrier)?;
-            return Some([start.position, end.position]);
+            let vertex_pos = |vertex: i64| {
+                find_last_sorted_row(&self.topology.vertex_points, vertex, |binding| {
+                    last_sorted_row(&self.topology.point_positions, binding.carrier)
+                        .map(|point| point.position)
+                })
+            };
+            return find_last_sorted_row(&self.topology.edge_vertices, edge, |row| {
+                Some([vertex_pos(row.start_vertex)?, vertex_pos(row.end_vertex)?])
+            });
         }
         let ends = self.ends_fallback.get_or_init(|| {
             let mut points = FastMap::with_capacity_and_hasher(
