@@ -343,6 +343,36 @@ fn a_hole_on_a_construction_plane_starts_on_the_plane_that_its_selection_names()
 }
 
 #[test]
+fn an_older_hole_charges_only_its_travel_along_the_normal() {
+    for (word, control, z, assumed) in [
+        (None, 0, -1.0, false),
+        (None, 1, 1.0, true),
+        (Some(located(HOLE_TAP_SIMPLE)), 1, 1.0, false),
+    ] {
+        let stated = document(DesignHoleExtent {
+            leading_word: word,
+            direction_control: Some(located(control)),
+            ..extent()
+        })
+        .stated();
+        assert!(!stated.lost("the drilling direction"));
+        let held = hole(&stated);
+        assert_eq!(
+            held.direction,
+            Some(Construction::new(
+                Vec::new(),
+                UnitVector3::normalized(Vector3::new(0.0, 0.0, z))
+            ))
+        );
+        assert!(held.native_options.is_empty());
+        assert_eq!(
+            stated.noted(F3dLossCode::HoleDirectionControlAssumed),
+            assumed
+        );
+    }
+}
+
+#[test]
 fn the_hole_type_states_the_head() {
     let stated = document(DesignHoleExtent {
         hole_type: Some(located(1)),
