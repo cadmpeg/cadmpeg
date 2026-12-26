@@ -803,3 +803,41 @@ fn node_metadata_text_slots_are_extracted() {
     assert_eq!(node.full_description_slot, Some(3));
     assert_eq!(node.component_description_slot, Some(4));
 }
+
+#[test]
+fn nested_hsf_matrix_overflow_does_not_store_nan_and_canceling_terms_stay_exact() {
+    let mut overflow = Stream::new();
+    overflow
+        .open("assempart0")
+        .modelling_matrix(&translation([3.0e38_f32, 0.0, 0.0]))
+        .open("part")
+        .modelling_matrix(&translation([3.0e38_f32, 0.0, 0.0]))
+        .close()
+        .close()
+        .raw(b"z");
+    let (_, structure) = collect(overflow.bytes(), Grammar::new(19, 10));
+    let matrix = structure.nodes[0].matrix;
+    assert!(
+        matrix.is_none_or(|m| m.iter().all(|v| v.is_finite())),
+        "overflowing composition must not store NaN/Inf: {matrix:?}"
+    );
+
+    let big = (1_u64 << 30) as f32;
+    let big_sq = (1_u64 << 60) as f32;
+    let outer = [
+        big, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, -big_sq, 0.0, 0.0,
+    ];
+    let inner = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, big, 1.0, 0.0];
+    let mut cancel = Stream::new();
+    cancel
+        .open("assempart0")
+        .modelling_matrix(&outer)
+        .open("part")
+        .modelling_matrix(&inner)
+        .close()
+        .close()
+        .raw(b"z");
+    let (_, structure) = collect(cancel.bytes(), Grammar::new(19, 10));
+    let composed = structure.nodes[0].matrix.expect("finite composed matrix");
+    assert_eq!(composed[9], 1.0_f32);
+}

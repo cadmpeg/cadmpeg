@@ -17,6 +17,7 @@ use cadmpeg_f3d_native::records::identity::MaybeRecordedValue;
 use cadmpeg_f3d_native::records::placement_construction::DesignPlacementConstruction;
 use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::transform::Transform;
 
 /// The placement a Coil scope binds: its support selection with the solved
 /// frame, or, in the version-4, version-12 and version-16 forms, the solved
@@ -185,15 +186,9 @@ fn supported_long_frame<'a>(
     if found.next().is_some() || !admits_inferred_axes(placement) {
         return None;
     }
-    let support = super::checked_solved_frame(placement)?.value.rows();
-    let local = local.transform.rows();
-    let rows: [[f64; 4]; 4] = std::array::from_fn(|row| {
-        std::array::from_fn(|column| {
-            (0..4)
-                .map(|inner| support[row][inner] * local[inner][column])
-                .sum()
-        })
-    });
+    let support = Transform::from_matrix(super::checked_solved_frame(placement)?.value.rows())?;
+    let local = Transform::from_matrix(local.transform.rows())?;
+    let rows = support.compose(local).ok()?.rows();
     Some((SketchPlacementMatrix::try_from(rows).ok()?, placement))
 }
 

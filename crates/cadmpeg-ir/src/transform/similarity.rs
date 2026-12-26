@@ -2,7 +2,7 @@
 //! How far the linear part of a transform is from a scaled rotation and from
 //! a rotation, and the nearest rotation.
 
-use super::Transform;
+use super::{Transform, Transform2};
 use crate::math::portable::Portable;
 use crate::math::{power_of_two_bound, power_of_two_product, scale_power_of_two, Vector3};
 use crate::scalar::PositiveReal;
@@ -208,6 +208,84 @@ fn closer_to_rotation(columns: [Vector3; 3]) -> [Vector3; 3] {
         corrected(y, [xy, squares[1], yz]),
         corrected(z, [xz, yz, squares[2]]),
     ]
+}
+
+struct Gram2 {
+    squares: [f64; 2],
+    product: f64,
+}
+
+impl Gram2 {
+    fn of([x, y]: [[f64; 2]; 2]) -> Self {
+        let dot = |left: [f64; 2], right: [f64; 2]| left[0] * right[0] + left[1] * right[1];
+        Self {
+            squares: [dot(x, x), dot(y, y)],
+            product: dot(x, y),
+        }
+    }
+
+    fn deviation_from(&self, square: f64) -> f64 {
+        (self.squares[0] - square)
+            .abs()
+            .max((self.squares[1] - square).abs())
+            .max(self.product.abs())
+    }
+
+    fn mean_square(&self) -> f64 {
+        let [x, y] = self.squares;
+        f64::midpoint(x, y)
+    }
+}
+
+impl Transform2 {
+    /// The uniform scale of the linear part, where its deviation from a
+    /// similarity is at most `tolerance`.
+    ///
+    /// A mirrored map is a similarity; [`Similarity::mirrored`] states it. A
+    /// tolerance of infinity gives the best scale of every map. A zero linear
+    /// part has no scale.
+    #[must_use]
+    pub fn similarity(self, tolerance: f64) -> Option<Similarity> {
+        let (gram, exponent) = self.scaled_gram()?;
+        let square = gram.mean_square();
+        let deviation = gram.deviation_from(square) / square;
+        if deviation > tolerance {
+            return None;
+        }
+        Some(Similarity {
+            scale: PositiveReal::new(scale_power_of_two(square.sqrt(), exponent)?.get())?,
+            deviation,
+            mirrored: self.orientation().is_some_and(|sign| sign < 0.0),
+        })
+    }
+
+    /// The largest entry of `|LᵀL − I|` for the linear part `L`: zero for a
+    /// rotation and for a reflection.
+    #[must_use]
+    pub fn rigid_deviation(self) -> f64 {
+        let [[a, b, _], [c, d, _]] = self.rows;
+        Gram2::of([[a, c], [b, d]]).deviation_from(1.0)
+    }
+
+    /// Whether this is a finite, right-handed rigid transform.
+    #[must_use]
+    pub fn is_proper_rigid(self) -> bool {
+        let [[a, b, _], [c, d, _]] = self.rows;
+        self.rigid_deviation() <= EPS_RIGID && (a * d - b * c - 1.0).abs() <= EPS_RIGID
+    }
+
+    fn scaled_gram(self) -> Option<(Gram2, i32)> {
+        let [[a, b, _], [c, d, _]] = self.rows;
+        let largest = [a, b, c, d]
+            .into_iter()
+            .fold(0.0_f64, |largest, value| largest.max(value.abs()));
+        let exponent = power_of_two_bound(largest)?;
+        let scaled = |value| power_of_two_product(value, -exponent);
+        Some((
+            Gram2::of([[scaled(a), scaled(c)], [scaled(b), scaled(d)]]),
+            exponent,
+        ))
+    }
 }
 
 #[cfg(test)]

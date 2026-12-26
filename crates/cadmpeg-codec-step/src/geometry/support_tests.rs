@@ -298,3 +298,20 @@ fn rigid_placements_are_written_into_their_carriers() {
     let circle = emit(&|e| super::pcurve(e, &circle));
     assert!(circle.contains("CURVE_REPLICA"));
 }
+
+#[test]
+fn tiny_uniform_2d_similarity_is_accepted_symmetrically() {
+    use super::Transform2;
+
+    let tiny = Transform2::affine([[1.0e-13, 0.0, 0.0], [0.0, 1.0e-13, 0.0]]).unwrap();
+    assert!(super::similarity_transform_2d(&tiny));
+
+    let col1_larger =
+        Transform2::affine([[1.0, 0.0, 0.0], [0.0, 1.0 + 1.000_000_1e-10, 0.0]]).unwrap();
+    let col0_larger =
+        Transform2::affine([[1.0 + 1.000_000_1e-10, 0.0, 0.0], [0.0, 1.0, 0.0]]).unwrap();
+    assert_eq!(
+        super::similarity_transform_2d(&col1_larger),
+        super::similarity_transform_2d(&col0_larger)
+    );
+}

@@ -17,6 +17,7 @@ use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles, WeightedPole2}
 use cadmpeg_ir::math::planar::circle;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
+use cadmpeg_ir::transform::Transform2;
 use cadmpeg_ir::units::{FinitePoint2, FiniteVector, UnitVector2};
 
 use super::super::mesh_decode::{dequantize_code, read_quantized_code};
@@ -39,7 +40,7 @@ const MAX_POLY_POLYLINE_POINTS: u64 = 1 << 24;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Affine2D {
-    pub(super) m: [f64; 6],
+    transform: Transform2,
 }
 
 impl Default for Affine2D {
@@ -49,84 +50,69 @@ impl Default for Affine2D {
 }
 
 impl Affine2D {
-    pub(super) const fn identity() -> Self {
+    pub(super) fn identity() -> Self {
         Self {
-            m: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+            transform: Transform2::identity(),
         }
     }
 
     pub(super) fn from_hsf(matrix: &[f32; 12]) -> Option<Self> {
         let m = matrix.map(f64::from);
-        let out = [m[0], m[1], m[3], m[4], m[9], m[10]];
-        out.iter().all(|v| v.is_finite()).then_some(Self { m: out })
+        Transform2::affine([[m[0], m[3], m[9]], [m[1], m[4], m[10]]])
+            .map(|transform| Self { transform })
     }
 
-    pub(super) fn then(self, outer: Self) -> Self {
-        let [a0, b0, c0, d0, tx0, ty0] = self.m;
-        let [a1, b1, c1, d1, tx1, ty1] = outer.m;
-        Self {
-            m: [
-                a0 * a1 + b0 * c1,
-                a0 * b1 + b0 * d1,
-                c0 * a1 + d0 * c1,
-                c0 * b1 + d0 * d1,
-                tx0 * a1 + ty0 * c1 + tx1,
-                tx0 * b1 + ty0 * d1 + ty1,
-            ],
-        }
+    pub(super) fn then(self, outer: Self) -> Option<Self> {
+        outer
+            .transform
+            .compose(self.transform)
+            .ok()
+            .map(|transform| Self { transform })
     }
 
     pub(super) fn point_mm(self, px_in: f64, py_in: f64) -> Option<[f64; 2]> {
-        let [xx, xy, yx, yy, tx, ty] = self.m;
-        let px = (px_in * xx + py_in * yx + tx) * MILLIMETRES_PER_METRE;
-        let py = (px_in * xy + py_in * yy + ty) * MILLIMETRES_PER_METRE;
+        let p = self.transform.apply_point(Point2::new(px_in, py_in));
+        let px = p.u * MILLIMETRES_PER_METRE;
+        let py = p.v * MILLIMETRES_PER_METRE;
         (px.is_finite() && py.is_finite()).then_some([px, py])
     }
 
     pub(super) fn vector_mm(self, dx_in: f64, dy_in: f64) -> Option<[f64; 2]> {
-        let [xx, xy, yx, yy, _, _] = self.m;
-        let vx = (dx_in * xx + dy_in * yx) * MILLIMETRES_PER_METRE;
-        let vy = (dx_in * xy + dy_in * yy) * MILLIMETRES_PER_METRE;
+        let v = self.transform.apply_vector(Point2::new(dx_in, dy_in));
+        let vx = v.u * MILLIMETRES_PER_METRE;
+        let vy = v.v * MILLIMETRES_PER_METRE;
         (vx.is_finite() && vy.is_finite()).then_some([vx, vy])
     }
 
-    pub(super) const fn linear_only(self) -> Self {
-        let [a, b, c, d, _, _] = self.m;
+    pub(super) fn linear_only(self) -> Self {
+        let [[a, c, _], [b, d, _]] = self.transform.affine_rows();
         Self {
-            m: [a, b, c, d, 0.0, 0.0],
+            transform: Transform2::affine([[a, c, 0.0], [b, d, 0.0]])
+                .unwrap_or_else(Transform2::identity),
         }
     }
 
     pub(super) fn translation_mm(self) -> Option<[f64; 2]> {
-        let px = self.m[4] * MILLIMETRES_PER_METRE;
-        let py = self.m[5] * MILLIMETRES_PER_METRE;
+        let [[_, _, tx], [_, _, ty]] = self.transform.affine_rows();
+        let px = tx * MILLIMETRES_PER_METRE;
+        let py = ty * MILLIMETRES_PER_METRE;
         (px.is_finite() && py.is_finite()).then_some([px, py])
     }
 
     pub(super) fn decompose_view(self) -> Option<(f64, Option<f64>, [f64; 2])> {
-        let [a, b, c, d, _, _] = self.m;
-        if a * d - b * c <= 0.0 || !self.is_uniform_similarity() {
+        let similarity = self.transform.similarity(ORTHO_TOLERANCE)?;
+        if similarity.mirrored {
             return None;
         }
-        let scale = f64::hypot(a, b);
-        if !scale.is_finite() || scale <= 0.0 {
-            return None;
-        }
+        let [[a, _, _], [b, _, _]] = self.transform.affine_rows();
         let pos = self.translation_mm()?;
         let rot = b.atan2(a);
         let rotation = (rot.is_finite() && rot.abs() > MIN_SPAN_RAD).then_some(rot);
-        Some((scale, rotation, pos))
+        Some((similarity.scale.get(), rotation, pos))
     }
 
     pub(super) fn is_uniform_similarity(self) -> bool {
-        let [a, b, c, d, _, _] = self.m;
-        let sx = f64::hypot(a, b);
-        let sy = f64::hypot(c, d);
-        if sx <= 0.0 || sy <= 0.0 {
-            return false;
-        }
-        let dot = (a * c + b * d).abs();
-        (sx - sy).abs() <= sx * ORTHO_TOLERANCE && dot <= sx * sy * ORTHO_TOLERANCE
+        self.transform.similarity(ORTHO_TOLERANCE).is_some()
     }
 }
 

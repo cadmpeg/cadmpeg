@@ -187,3 +187,19 @@ fn a_motion_that_is_rigid_within_its_tolerance_places_a_line() {
     };
     assert_eq!(*placed.direction().as_raw(), Vector3::new(1.0, 0.0, 0.0));
 }
+
+#[test]
+fn nested_2d_pcurve_placement_cancels_large_terms_without_overflow() {
+    use crate::geometry::pcurve::PlacedPcurve;
+
+    let outer = Transform2::affine([[1.0e200, 1.0e200, 0.0], [0.0, 1.0, 0.0]]).expect("outer");
+    let inner = Transform2::affine([[1.0e200, 0.0, 0.0], [-1.0e200, 1.0, 0.0]]).expect("inner");
+    let line = LinePcurve::try_new(Point2::new(0.0, 0.0), Point2::new(0.0, 1.0)).expect("line");
+    let placed = PcurveGeometry::Transformed(
+        PlacedPcurve::try_new(Box::new(PcurveGeometry::Line(line)), inner).expect("placed"),
+    );
+    let Some(PcurveGeometry::Line(out)) = placed_pcurve(outer, &placed) else {
+        panic!("canceling products must compose to a finite Transform2");
+    };
+    assert_eq!(*out.direction().as_raw(), Point2::new(1.0e200, 1.0));
+}

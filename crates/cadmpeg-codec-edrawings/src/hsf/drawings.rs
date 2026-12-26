@@ -180,9 +180,9 @@ fn sheet_size(tree: &SegmentTree<'_>, seg_id: SegmentId) -> (Option<SheetSize>, 
     (Some(SheetSize { width, height }), true)
 }
 
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Clone)]
 struct StyleState {
-    transform: Affine2D,
+    transform: Option<Affine2D>,
     line_rgb: Option<[u8; 3]>,
     text_rgb: Option<[u8; 3]>,
     line_weight: Option<f64>,
@@ -193,6 +193,24 @@ struct StyleState {
     colour_map: Option<Rc<[[u8; 3]]>>,
     layer: Option<String>,
     in_hole_markers: bool,
+}
+
+impl Default for StyleState {
+    fn default() -> Self {
+        Self {
+            transform: Some(Affine2D::identity()),
+            line_rgb: None,
+            text_rgb: None,
+            line_weight: None,
+            line_pattern: None,
+            edge_pattern: None,
+            text_font: DecodedFont::default(),
+            text_align: None,
+            colour_map: None,
+            layer: None,
+            in_hole_markers: false,
+        }
+    }
 }
 
 /// Applies a style record (`~`, `0x0c`, `0x08`/`0x09`, `=`, `-`, `0x0d`, `F`,
@@ -627,7 +645,8 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
                     if !is_2d_root || apply_root_matrix {
                         if let Some(Record::ModellingMatrix(m)) = self.tree.parse_record(span) {
                             if let Some(local) = Affine2D::from_hsf(&m) {
-                                style.transform = local.then(style.transform);
+                                style.transform =
+                                    style.transform.and_then(|outer| local.then(outer));
                             }
                         }
                     }
@@ -734,7 +753,10 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
         let src = style.curve_source();
         let key = style.curve_style_key();
         let layer = style.layer.clone();
-        let tf = style.transform;
+        let Some(tf) = style.transform else {
+            self.dropped_items += 1;
+            return Ok(());
+        };
         match kind {
             RecordKind::Line { points } => match decode_line(points, tf) {
                 Some(geom) => {
@@ -1326,7 +1348,7 @@ pub(super) fn emit<'a>(
                         None,
                         position,
                         StyleState {
-                            transform: linear,
+                            transform: Some(linear),
                             ..StyleState::default()
                         },
                     )

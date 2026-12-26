@@ -26,8 +26,6 @@ use crate::writer::{push_ref, push_refs, Emitter, Ref, StepEmit};
 
 const EPS_OPERATOR_SIMILARITY: f64 = 2.0e-10;
 const EPS_GEOMETRY_SIMILARITY_TRANSFORM_2D_E10: f64 = 1.0e-10;
-const EPS_GEOMETRY_SIMILARITY_TRANSFORM_2D_E12: f64 = 1.0e-12;
-const EPS_CONIC_FRAME: f64 = 1.0e-9;
 
 pub(crate) fn surface_is_supported(surface: &SolvedSurfaceGeometry) -> bool {
     surface.placements().all(states_similarity)
@@ -156,17 +154,9 @@ pub(crate) fn placement2(e: &mut impl StepEmit, origin: Point2, x_axis: Option<P
 }
 
 fn similarity_transform_2d(transform: &Transform2) -> bool {
-    let first = Point2::new(transform.rows()[0][0], transform.rows()[1][0]);
-    let second = Point2::new(transform.rows()[0][1], transform.rows()[1][1]);
-    let scale = first.u.hypot(first.v);
-    if !scale.is_finite() || scale <= EPS_GEOMETRY_SIMILARITY_TRANSFORM_2D_E12 {
-        return false;
-    }
-    let first = Point2::new(first.u / scale, first.v / scale);
-    let second = Point2::new(second.u / scale, second.v / scale);
-    (second.u.hypot(second.v) - 1.0).abs() <= EPS_GEOMETRY_SIMILARITY_TRANSFORM_2D_E10
-        && (first.u * second.u + first.v * second.v).abs()
-            <= EPS_GEOMETRY_SIMILARITY_TRANSFORM_2D_E10
+    transform
+        .similarity(EPS_GEOMETRY_SIMILARITY_TRANSFORM_2D_E10)
+        .is_some()
 }
 
 fn axis2_placement_2d(e: &mut impl StepEmit, location: Point2, x_axis: Point2) -> Option<Ref> {
@@ -181,18 +171,18 @@ fn axis2_placement_2d(e: &mut impl StepEmit, location: Point2, x_axis: Point2) -
 }
 
 fn transformation_operator_2d(e: &mut impl StepEmit, transform: Transform2) -> Option<Ref> {
+    let scale = transform
+        .similarity(EPS_GEOMETRY_SIMILARITY_TRANSFORM_2D_E10)?
+        .scale
+        .get();
     let origin = point2(
         e,
         Point2::new(transform.rows()[0][2], transform.rows()[1][2]),
     );
     let x = Point2::new(transform.rows()[0][0], transform.rows()[1][0]);
     let y = Point2::new(transform.rows()[0][1], transform.rows()[1][1]);
-    let scale = x.u.hypot(x.v);
     let x = direction2(e, x)?;
     let y = direction2(e, y)?;
-    if !scale.is_finite() {
-        return None;
-    }
     Some(e.emit_entity(e.operator_2d_entity(), |out| {
         out.push_str("'','','',");
         push_ref(out, x);
@@ -206,8 +196,7 @@ fn transformation_operator_2d(e: &mut impl StepEmit, transform: Transform2) -> O
 }
 
 fn is_step_frame(x: &FinitePoint2, y: &FinitePoint2) -> bool {
-    let gap = (y.u + x.v).hypot(y.v - x.u);
-    gap <= EPS_CONIC_FRAME && (x.u.hypot(x.v) - 1.0).abs() <= EPS_CONIC_FRAME
+    Transform2::affine([[x.u, y.u, 0.0], [x.v, y.v, 0.0]]).is_some_and(Transform2::is_proper_rigid)
 }
 
 pub(crate) fn pcurve(e: &mut impl StepEmit, geometry: &PcurveGeometry) -> Option<Ref> {

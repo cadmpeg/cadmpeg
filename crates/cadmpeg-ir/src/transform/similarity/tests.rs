@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use crate::transform::Transform;
+use crate::transform::{Transform, Transform2};
 
 const EPS_ROUNDING: f64 = 1.0e-14;
 
@@ -173,4 +173,40 @@ fn a_scale_and_an_overflow_are_not_rigid() {
     assert!(map(turned(1.001)).nearest_rigid(1.0e-3).is_none());
     assert_eq!(map(turned(1.0e200)).rigid_deviation(), f64::INFINITY);
     assert!(!map(turned(1.0e200)).is_proper_rigid());
+}
+
+#[test]
+fn planar_similarity_and_rigid_classification_handle_scale_and_overflow() {
+    for scale in [1.0e-200, 1.0e-13, 1.0, 25.4, 3.0e200] {
+        let rotated = Transform2::affine([[0.0, -scale, 3.0], [scale, 0.0, -4.0]]).unwrap();
+        let fit = rotated.similarity(0.0).expect("scaled quarter turn");
+        assert_eq!(fit.scale.get(), scale);
+        assert_eq!(fit.deviation, 0.0);
+        assert!(!fit.mirrored);
+
+        let reflected = Transform2::affine([[scale, 0.0, 0.0], [0.0, -scale, 0.0]]).unwrap();
+        let fit = reflected.similarity(0.0).expect("scaled reflection");
+        assert_eq!(fit.scale.get(), scale);
+        assert!(fit.mirrored);
+    }
+
+    let col1 = Transform2::affine([[1.0, 0.0, 0.0], [0.0, 1.0 + 1.0e-6, 0.0]]).unwrap();
+    let col0 = Transform2::affine([[1.0 + 1.0e-6, 0.0, 0.0], [0.0, 1.0, 0.0]]).unwrap();
+    assert_eq!(col1.similarity(1.0e-5), col0.similarity(1.0e-5));
+
+    let sheared_large = Transform2::affine([[1.0e155, 0.6e155, 0.0], [0.0, 0.8e155, 0.0]]).unwrap();
+    assert!(sheared_large.similarity(1.0e-6).is_none());
+    assert!(!sheared_large.is_proper_rigid());
+    assert_eq!(sheared_large.rigid_deviation(), f64::INFINITY);
+
+    let quarter = Transform2::affine([[0.0, -1.0, 2.0], [1.0, 0.0, 3.0]]).unwrap();
+    assert!(quarter.is_proper_rigid());
+    assert_eq!(quarter.rigid_deviation(), 0.0);
+
+    let mirror = Transform2::affine([[1.0, 0.0, 0.0], [0.0, -1.0, 0.0]]).unwrap();
+    assert!(!mirror.is_proper_rigid());
+    assert_eq!(mirror.rigid_deviation(), 0.0);
+
+    let zero = Transform2::affine([[0.0, 0.0, 1.0], [0.0, 0.0, 2.0]]).unwrap();
+    assert!(zero.similarity(f64::INFINITY).is_none());
 }

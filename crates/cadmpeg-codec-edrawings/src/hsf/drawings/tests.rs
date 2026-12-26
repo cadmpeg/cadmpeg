@@ -1193,3 +1193,103 @@ fn a_view_with_parallel_axes_keeps_its_direction() {
     assert_eq!(decode(square), ((direction, Some([1.0, 0.0, 0.0])), false));
     assert_eq!(decode(parallel), ((direction, None), true));
 }
+
+#[test]
+fn sheared_large_scale_nested_transform_rejects_circle_as_non_uniform() {
+    let mut s = Vec::new();
+    push_open(&mut s, "sheet0");
+    push_open(&mut s, "view0");
+    push_open(&mut s, "2dmodel");
+    let scale_1e38 = [
+        1.0e38_f32, 0.0, 0.0, 0.0, 1.0e38_f32, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0,
+    ];
+    let shear_1e3 = [
+        1.0e3_f32, 0.0, 0.0, 0.6e3_f32, 0.8e3_f32, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0,
+    ];
+    for i in 0..4 {
+        push_open(&mut s, &format!("s{i}"));
+        push_matrix(&mut s, scale_1e38);
+    }
+    push_open(&mut s, "leaf");
+    push_matrix(&mut s, shear_1e3);
+    s.push(b'C');
+    push_pt(&mut s, 1.0e-35, 0.0, 0.0);
+    push_pt(&mut s, 0.0, 1.0e-35, 0.0);
+    push_pt(&mut s, -1.0e-35, 0.0, 0.0);
+    s.push(0);
+    for _ in 0..5 {
+        push_close(&mut s);
+    }
+    push_close(&mut s);
+    push_close(&mut s);
+    push_close(&mut s);
+    s.push(b'z');
+
+    let (ir, losses, _) = decode_synthetic(&s);
+    let view = ir
+        .model
+        .drawings
+        .iter()
+        .find_map(|d| match &d.definition {
+            DrawingDefinition::View(v) => Some(v.as_ref()),
+            _ => None,
+        })
+        .expect("view");
+    assert!(
+        view.curves.is_empty(),
+        "sheared large-scale transform must reject circle, got {:?}",
+        view.curves
+    );
+    assert!(has_loss(&losses, EdrawingsLossCode::DrawingsItemDropped));
+}
+
+#[test]
+fn nested_2d_drawing_transforms_preserve_canceling_terms() {
+    let big = (1_u64 << 30) as f32;
+    let big_sq = (1_u64 << 60) as f32;
+    let mut s = Vec::new();
+    push_open(&mut s, "sheet0");
+    push_open(&mut s, "view0");
+    push_open(&mut s, "2dmodel");
+    push_open(&mut s, "outer");
+    push_matrix(
+        &mut s,
+        [
+            big, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, -big_sq, 0.0, 0.0,
+        ],
+    );
+    push_open(&mut s, "inner");
+    push_matrix(
+        &mut s,
+        [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, big, 1.0, 0.0],
+    );
+    s.push(b'l');
+    push_pt(&mut s, 0.0, 0.0, 0.0);
+    push_pt(&mut s, 0.0, 1.0, 0.0);
+    push_close(&mut s);
+    push_close(&mut s);
+    push_close(&mut s);
+    push_close(&mut s);
+    push_close(&mut s);
+    s.push(b'z');
+
+    let (ir, _, _) = decode_synthetic(&s);
+    let view = ir
+        .model
+        .drawings
+        .iter()
+        .find_map(|d| match &d.definition {
+            DrawingDefinition::View(v) => Some(v.as_ref()),
+            _ => None,
+        })
+        .expect("view");
+    let Some(DrawingCurveGeometry::Line { start, .. }) = view.curves.first().map(|c| &c.geometry)
+    else {
+        panic!("expected decoded line");
+    };
+    assert!(
+        (start.as_raw()[0] - 1000.0).abs() < 1.0e-6,
+        "expected canceling translation to keep 1000 mm, got {}",
+        start.as_raw()[0]
+    );
+}

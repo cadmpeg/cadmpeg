@@ -20,8 +20,6 @@ use crate::transform::{Transform, Transform2};
 use crate::units::FinitePoint3;
 use crate::units::{FinitePoint2, NonzeroPoint2, OrthonormalFrame3, UnitVector3};
 
-const EPS_PROPER_RIGID_2D: f64 = 1.0e-9;
-
 /// The composition of `placements`, outermost first.
 #[must_use]
 pub fn composed<'a>(placements: impl IntoIterator<Item = &'a Transform>) -> Option<Transform> {
@@ -293,29 +291,6 @@ pub fn placed_surface(
     })
 }
 
-fn is_proper_rigid_2d(transform: Transform2) -> bool {
-    let [[a, b, _], [c, d, _]] = transform.affine_rows();
-    (a * a + c * c - 1.0).abs() <= EPS_PROPER_RIGID_2D
-        && (b * b + d * d - 1.0).abs() <= EPS_PROPER_RIGID_2D
-        && (a * b + c * d).abs() <= EPS_PROPER_RIGID_2D
-        && (a * d - b * c - 1.0).abs() <= EPS_PROPER_RIGID_2D
-}
-
-#[must_use]
-fn compose_2d(outer: Transform2, inner: Transform2) -> Option<Transform2> {
-    let left = outer.rows();
-    let right = inner.rows();
-    let entry = |row: usize, column: usize| {
-        (0..3)
-            .map(|inner| left[row][inner] * right[inner][column])
-            .sum::<f64>()
-    };
-    Transform2::affine([
-        [entry(0, 0), entry(0, 1), entry(0, 2)],
-        [entry(1, 0), entry(1, 1), entry(1, 2)],
-    ])
-}
-
 fn placed_point_2d(transform: Transform2, point: FinitePoint2) -> Option<FinitePoint2> {
     FinitePoint2::new(transform.apply_point(point.get()))
 }
@@ -334,10 +309,10 @@ fn placed_axis_2d(transform: Transform2, axis: FinitePoint2) -> Option<FinitePoi
 pub fn placed_pcurve(transform: Transform2, geometry: &PcurveGeometry) -> Option<PcurveGeometry> {
     let center = |point: &FinitePoint2| placed_point_2d(transform, *point);
     let axis = |point: &FinitePoint2| placed_axis_2d(transform, *point);
-    let conic = is_proper_rigid_2d(transform);
+    let conic = transform.is_proper_rigid();
     Some(match geometry {
         PcurveGeometry::Transformed(placed) => {
-            return placed_pcurve(compose_2d(transform, *placed.transform())?, placed.basis());
+            return placed_pcurve(transform.compose(*placed.transform()).ok()?, placed.basis());
         }
         PcurveGeometry::Line(line) => PcurveGeometry::Line(LinePcurve::new(
             center(line.origin())?,

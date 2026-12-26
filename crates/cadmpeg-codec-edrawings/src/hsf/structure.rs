@@ -320,24 +320,19 @@ pub(super) fn column_transform(matrix: &[f32; 12], unit_scale: f64) -> Option<Tr
     ])
 }
 
-pub(super) fn compose_row(inner: &[f32; 12], outer: &[f32; 12]) -> [f32; 12] {
-    let [a0, a1, a2, a3, a4, a5, a6, a7, a8, ax, ay, az] = inner.map(f64::from);
-    let [b0, b1, b2, b3, b4, b5, b6, b7, b8, bx, by, bz] = outer.map(f64::from);
-    let to_f32 = |v: f64| f32_from_f64(v).unwrap_or(f32::NAN);
-    [
-        to_f32(a0 * b0 + a1 * b3 + a2 * b6),
-        to_f32(a0 * b1 + a1 * b4 + a2 * b7),
-        to_f32(a0 * b2 + a1 * b5 + a2 * b8),
-        to_f32(a3 * b0 + a4 * b3 + a5 * b6),
-        to_f32(a3 * b1 + a4 * b4 + a5 * b7),
-        to_f32(a3 * b2 + a4 * b5 + a5 * b8),
-        to_f32(a6 * b0 + a7 * b3 + a8 * b6),
-        to_f32(a6 * b1 + a7 * b4 + a8 * b7),
-        to_f32(a6 * b2 + a7 * b5 + a8 * b8),
-        to_f32(ax * b0 + ay * b3 + az * b6 + bx),
-        to_f32(ax * b1 + ay * b4 + az * b7 + by),
-        to_f32(ax * b2 + ay * b5 + az * b8 + bz),
-    ]
+pub(super) fn compose_row(inner: &[f32; 12], outer: &[f32; 12]) -> Option<[f32; 12]> {
+    let composed = column_transform(outer, 1.0)?
+        .compose(column_transform(inner, 1.0)?)
+        .ok()?;
+    let [r0, r1, r2] = composed.affine_rows();
+    let raw = [
+        r0[0], r1[0], r2[0], r0[1], r1[1], r2[1], r0[2], r1[2], r2[2], r0[3], r1[3], r2[3],
+    ];
+    let mut out = [0.0_f32; 12];
+    for (slot, value) in out.iter_mut().zip(raw) {
+        *slot = f32_from_f64(value)?;
+    }
+    Some(out)
 }
 
 pub(super) fn is_numbered(name: &str, prefix: &str) -> bool {
@@ -1125,10 +1120,10 @@ impl Extractor<'_, '_, '_> {
                                 }
                             } else {
                                 seen_matrix = true;
-                                target.matrix = Some(match target.matrix {
+                                target.matrix = match target.matrix {
                                     Some(outer) => compose_row(&matrix, &outer),
-                                    None => matrix,
-                                });
+                                    None => Some(matrix),
+                                };
                             }
                         }
                     } else if !is_drawing_2d

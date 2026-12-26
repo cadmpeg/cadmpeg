@@ -1400,8 +1400,17 @@ pub(crate) fn replay_instances(
                         }
                         PlacementOp::Move { tag, matrix } => {
                             if let Some(inst) = instances.get_mut(tag) {
-                                inst.motion = mul_mat4(*matrix, inst.motion);
-                                inst.last_changed_by_step = Some(step_id);
+                                if let Some(composed) = mul_mat4(*matrix, inst.motion) {
+                                    inst.motion = composed;
+                                    inst.last_changed_by_step = Some(step_id);
+                                } else {
+                                    unresolved_placements =
+                                        unresolved_placements.checked_add(1).ok_or_else(|| {
+                                            CodecError::malformed(
+                                                "Shapr3D replay placement counter overflow",
+                                            )
+                                        })?;
+                                }
                             }
                         }
                         PlacementOp::Remove { tag } => {
@@ -1509,19 +1518,24 @@ pub(crate) fn is_identity_mat4(mat: &[f64; 16]) -> bool {
         .all(|(a, b)| (a - b).abs() <= IDENTITY_TOL)
 }
 
-/// Multiply two column-major 4x4 matrices (`left * right`).
-pub(crate) fn mul_mat4(left: [f64; 16], right: [f64; 16]) -> [f64; 16] {
-    let mut out = [0.0_f64; 16];
-    for col in 0..4 {
-        for row in 0..4 {
-            let mut sum = 0.0_f64;
-            for k in 0..4 {
-                sum += left[k * 4 + row] * right[col * 4 + k];
-            }
-            out[col * 4 + row] = sum;
-        }
-    }
-    out
+fn mat4_to_transform(m: &[f64; 16]) -> Option<Transform> {
+    Transform::affine([
+        [m[0], m[4], m[8], m[12]],
+        [m[1], m[5], m[9], m[13]],
+        [m[2], m[6], m[10], m[14]],
+    ])
+}
+
+/// Multiply two column-major 4x4 affine matrices (`left * right`).
+pub(crate) fn mul_mat4(left: [f64; 16], right: [f64; 16]) -> Option<[f64; 16]> {
+    let composed = mat4_to_transform(&left)?
+        .compose(mat4_to_transform(&right)?)
+        .ok()?;
+    let [r0, r1, r2] = composed.affine_rows();
+    Some([
+        r0[0], r1[0], r2[0], 0.0, r0[1], r1[1], r2[1], 0.0, r0[2], r1[2], r2[2], 0.0, r0[3], r1[3],
+        r2[3], 1.0,
+    ])
 }
 
 /// Validate a column-major 4x4 rigid transform matrix encoded as a `MessagePack` array.
@@ -2419,5 +2433,160 @@ mod tests {
         assert!(!replay.deleted_partitions.contains(&200));
         assert_eq!(replay.unresolved_placements, 2);
         ctx.finish_session().unwrap();
+    }
+
+    #[test]
+    fn replay_move_rejects_overflowing_composition_and_preserves_canceling_translations() {
+        let run_move = |first: [f64; 16], second: [f64; 16]| {
+            let key_imp = mp_bytes(|b| {
+                crate::msgpack::test_encode::write_array_len(b, 2);
+                crate::msgpack::test_encode::write_i64(b, 10);
+                crate::msgpack::test_encode::write_array_len(b, 1);
+                crate::msgpack::test_encode::write_i64(b, 0);
+            });
+            let call_imp = mp_bytes(|b| {
+                crate::msgpack::test_encode::write_array_len(b, 6);
+                crate::msgpack::test_encode::write_i64(b, 0);
+                crate::msgpack::test_encode::write_array_len(b, 1);
+                crate::msgpack::test_encode::write_i64(b, 0);
+                for _ in 0..3 {
+                    crate::msgpack::test_encode::write_array_len(b, 2);
+                    crate::msgpack::test_encode::write_bool(b, false);
+                    crate::msgpack::test_encode::write_nil(b);
+                }
+                crate::msgpack::test_encode::write_array_len(b, 2);
+                crate::msgpack::test_encode::write_bool(b, true);
+                crate::msgpack::test_encode::write_array_len(b, 1);
+                crate::msgpack::test_encode::write_array_len(b, 1);
+                crate::msgpack::test_encode::write_array_len(b, 4);
+                crate::msgpack::test_encode::write_i64(b, 5);
+                crate::msgpack::test_encode::write_i64(b, 200);
+                crate::msgpack::test_encode::write_i64(b, 0);
+                crate::msgpack::test_encode::write_i64(b, 1);
+            });
+            let first_mp = mp_bytes(|b| {
+                crate::msgpack::test_encode::write_array_len(b, 16);
+                for v in first {
+                    crate::msgpack::test_encode::write_f64(b, v);
+                }
+            });
+            let key_move = mp_bytes(|b| {
+                crate::msgpack::test_encode::write_array_len(b, 2);
+                crate::msgpack::test_encode::write_i64(b, 20);
+                crate::msgpack::test_encode::write_array_len(b, 1);
+                crate::msgpack::test_encode::write_i64(b, 0);
+            });
+            let call_move = mp_bytes(|b| {
+                crate::msgpack::test_encode::write_array_len(b, 6);
+                crate::msgpack::test_encode::write_i64(b, 0);
+                crate::msgpack::test_encode::write_array_len(b, 1);
+                crate::msgpack::test_encode::write_i64(b, 0);
+                crate::msgpack::test_encode::write_array_len(b, 2);
+                crate::msgpack::test_encode::write_bool(b, false);
+                crate::msgpack::test_encode::write_nil(b);
+                crate::msgpack::test_encode::write_array_len(b, 2);
+                crate::msgpack::test_encode::write_bool(b, true);
+                crate::msgpack::test_encode::write_array_len(b, 2);
+                crate::msgpack::test_encode::write_array_len(b, 1);
+                crate::msgpack::test_encode::write_array_len(b, 16);
+                for v in second {
+                    crate::msgpack::test_encode::write_f64(b, v);
+                }
+                crate::msgpack::test_encode::write_array_len(b, 1);
+                crate::msgpack::test_encode::write_array_len(b, 3);
+                crate::msgpack::test_encode::write_i64(b, 1);
+                crate::msgpack::test_encode::write_array_len(b, 2);
+                crate::msgpack::test_encode::write_bool(b, false);
+                crate::msgpack::test_encode::write_nil(b);
+                crate::msgpack::test_encode::write_array_len(b, 2);
+                crate::msgpack::test_encode::write_bool(b, true);
+                crate::msgpack::test_encode::write_i64(b, 0);
+                for _ in 0..2 {
+                    crate::msgpack::test_encode::write_array_len(b, 2);
+                    crate::msgpack::test_encode::write_bool(b, false);
+                    crate::msgpack::test_encode::write_nil(b);
+                }
+            });
+            let root_mp = mp_bytes(|b| {
+                crate::msgpack::test_encode::write_array_len(b, 1);
+                crate::msgpack::test_encode::write_array_len(b, 2);
+                crate::msgpack::test_encode::write_i64(b, 10);
+                crate::msgpack::test_encode::write_i64(b, 20);
+            });
+            let step_imp = mp_bytes(|b| {
+                crate::msgpack::test_encode::write_array_len(b, 5);
+                crate::msgpack::test_encode::write_i64(b, 1);
+                crate::msgpack::test_encode::write_i64(b, 95);
+                crate::msgpack::test_encode::write_str(b, "Import");
+                crate::msgpack::test_encode::write_str(b, "MaterializeImportedBodies");
+                crate::msgpack::test_encode::write_array_len(b, 0);
+            });
+            let step_move = mp_bytes(|b| {
+                crate::msgpack::test_encode::write_array_len(b, 5);
+                crate::msgpack::test_encode::write_i64(b, 1);
+                crate::msgpack::test_encode::write_i64(b, 95);
+                crate::msgpack::test_encode::write_str(b, "Move");
+                crate::msgpack::test_encode::write_str(b, "Transform");
+                crate::msgpack::test_encode::write_array_len(b, 0);
+            });
+            let db_bytes = sqlite_db_with_tables(&[
+                TableData {
+                    name: "HistoryTreeNodes",
+                    sql: "CREATE TABLE HistoryTreeNodes(HistoryTreeNodeID INTEGER PRIMARY KEY, HistoryTreeNodeType INTEGER, Properties BLOB)",
+                    without_rowid: false,
+                    rows: vec![
+                        (1, vec![Field::Int(1), Field::Int(0), Field::Blob(&root_mp)]),
+                        (10, vec![Field::Int(10), Field::Int(2), Field::Blob(&step_imp)]),
+                        (20, vec![Field::Int(20), Field::Int(2), Field::Blob(&step_move)]),
+                    ],
+                },
+                TableData {
+                    name: "HistoryImportedBodies",
+                    sql: "CREATE TABLE HistoryImportedBodies(ImportedBodyID INTEGER PRIMARY KEY, Transform BLOB)",
+                    without_rowid: false,
+                    rows: vec![(5, vec![Field::Int(5), Field::Blob(&first_mp)])],
+                },
+                TableData {
+                    name: "PersistedCalls",
+                    sql: "CREATE TABLE PersistedCalls(CallKey BLOB, CallData BLOB)",
+                    without_rowid: false,
+                    rows: vec![
+                        (1, vec![Field::Blob(&key_imp), Field::Blob(&call_imp)]),
+                        (2, vec![Field::Blob(&key_move), Field::Blob(&call_move)]),
+                    ],
+                },
+            ]);
+            let arena = DecodeArena::new();
+            let (ctx, root) =
+                DecodeContext::from_root_bytes(&db_bytes, &arena, &DecodePolicy::default())
+                    .unwrap();
+            let db = SqliteDb::open(root, &ctx).unwrap();
+            let calls = read_calls(&db).unwrap();
+            let replay = replay_instances(&calls, &HistoryNameTable::default()).unwrap();
+            ctx.finish_session().unwrap();
+            (replay.instances[&1].motion, replay.unresolved_placements)
+        };
+
+        let huge_x = [
+            1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.5e308, 0.0, 0.0, 1.0,
+        ];
+        let (motion, unresolved) = run_move(huge_x, huge_x);
+        assert!(
+            motion.iter().all(|v| v.is_finite()),
+            "overflow must not leave Inf/NaN in instance motion: {motion:?}"
+        );
+        assert_eq!(unresolved, 1);
+
+        let local = [
+            1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.29e308, 1.29e308, 0.0,
+            1.0,
+        ];
+        let move_rot = [
+            0.6, -0.8, 0.0, 0.0, 0.8, 0.6, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.79e308, 0.258e308, 0.0,
+            1.0,
+        ];
+        let (motion, unresolved) = run_move(local, move_rot);
+        assert_eq!(unresolved, 0);
+        assert!((motion[12] - 1.6e306).abs() < 1.0e293, "got {}", motion[12]);
     }
 }
