@@ -1,0 +1,1076 @@
+// SPDX-License-Identifier: Apache-2.0
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
+use super::*;
+use crate::brep::attributes::{attribute_next, attribute_owner};
+use crate::brep::carriers::StreamCarriers;
+use crate::history::{
+    archived_active_record_count, dense_record_archive, frame_state_records, inserted_record_count,
+    snapshot_revision_ids, DeltaStateView, EntityChange, StateRecordView, ACTIVE_DATA_END,
+    HISTORY_SECTION_END,
+};
+use crate::kernel_header::RefWidth;
+use crate::nurbs::toks::{ReferenceReach as TokenReferenceReach, SubtypeTable};
+use crate::sab::{Record, RecordScan, RecordScanner, RecordSink, ScanToken, Token};
+use crate::stream_error::StreamFailure;
+use crate::test_support::carrier::{
+    put_double, put_fields, put_header, put_int, put_name, put_plain, put_state, INT, REF,
+};
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+
+fn put_history_header(out: &mut Vec<u8>, width: RefWidth) {
+    let start = out.len();
+    put_header(out, width);
+    let flags_offset = match width {
+        RefWidth::Four => start + 27,
+        RefWidth::Eight => start + 39,
+    };
+    out[flags_offset] |= 1;
+}
+
+fn put_raw_ident(out: &mut Vec<u8>, tag: u8, text: &str) {
+    out.push(tag);
+    out.push(u8::try_from(text.len()).unwrap());
+    out.extend_from_slice(text.as_bytes());
+}
+
+fn put_str_short(out: &mut Vec<u8>, text: &str) {
+    out.push(0x07);
+    out.push(u8::try_from(text.len()).unwrap());
+    out.extend_from_slice(text.as_bytes());
+}
+
+fn put_end_data(out: &mut Vec<u8>) {
+    put_name(out, ACTIVE_DATA_END);
+    out.push(0x11);
+}
+
+fn put_history_preamble(out: &mut Vec<u8>) {
+    put_name(out, "Begin-of-ASM-History-Data");
+    out.push(0x11);
+}
+
+fn with_ctx<T>(bytes: &[u8], f: impl FnOnce(&DecodeContext<'_>) -> T) -> T {
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::service())
+        .expect("fixture fits service policy");
+    f(&ctx)
+}
+
+fn with_deep_ctx<T>(bytes: &[u8], max_depth: u64, f: impl FnOnce(&DecodeContext<'_>) -> T) -> T {
+    let arena = DecodeArena::new();
+    let mut policy = DecodePolicy::service();
+    policy.limits.max_recursion_depth = max_depth;
+    let (ctx, _) =
+        DecodeContext::from_root_bytes(bytes, &arena, &policy).expect("fixture fits policy");
+    f(&ctx)
+}
+
+fn build_archive(bytes: &[u8], width: RefWidth, key: u64) -> RawSabArchive {
+    with_ctx(bytes, |ctx| {
+        RawSabArchive::build(ctx, ArchiveKey::new(key), bytes, width)
+            .expect("no operation error")
+            .built()
+            .expect("archive builds")
+    })
+}
+
+// T1: rev 300 (slot 12) -> rev 301 (slot 17), conflict/duplicate/gap/out-of-range
+// insert-only slots, malformed rev 100_000_000 symbolic O(1) RAM, unmapped nonneg
+// ref rejection, and `slots_keyed_earlier` O(B) parity.
+#[test]
+fn t1_revision_to_slot_remap_and_unmapped_ref_rejection() {
+    let width = RefWidth::Eight;
+    let mut bytes = Vec::new();
+    put_history_header(&mut bytes, width);
+    // 300 active records: 0..300
+    put_plain(&mut bytes, width, "asmheader", &[]);
+    for slot in 1..300_i64 {
+        put_plain(&mut bytes, width, "point", &[(REF, -1), (INT, slot)]);
+    }
+    put_history_preamble(&mut bytes);
+    // State 0 (head): Update { old: 300, new: 12 } and Update { old: 301, new: 17 }.
+    put_state(&mut bytes, width, (2, -1, -1, 0), &[(300, 12), (301, 17)]);
+    // Snapshot rev 300 (slot 12): references rev 301 (slot 17) and negative -2.
+    put_plain(
+        &mut bytes,
+        width,
+        "edge",
+        &[(REF, -1), (REF, 301), (REF, -2)],
+    );
+    // Snapshot rev 301 (slot 17): references rev 12 (active slot 12).
+    put_plain(&mut bytes, width, "vertex", &[(REF, -1), (REF, 12)]);
+
+    let archive = build_archive(&bytes, width, 1);
+    assert_eq!(archive.active_count(), 300);
+    assert_eq!(archive.revision_count(), 302);
+    assert_eq!(archive.archived_ids(), 300..302);
+
+    let key_300 = archive.record_key(300).unwrap();
+    let key_301 = archive.record_key(301).unwrap();
+    assert_eq!(archive.slot_of(key_300).unwrap().get(), 12);
+    assert_eq!(archive.slot_of(key_301).unwrap().get(), 17);
+    assert_eq!(
+        archive
+            .nonneg_refs(key_300)
+            .iter()
+            .map(|s| s.get())
+            .collect::<Vec<_>>(),
+        vec![17]
+    );
+    assert_eq!(
+        archive.chunk(key_300, 1).unwrap(),
+        Some(ChunkSummary::Ref(ChunkRef::Resolved(
+            archive.slot_of(key_301).unwrap()
+        )))
+    );
+    assert_eq!(
+        archive.chunk(key_300, 2).unwrap(),
+        Some(ChunkSummary::Ref(ChunkRef::Negative(-2)))
+    );
+
+    // Materialize rev 300 and verify remapped index, refs, exact offset, and bytes_in.
+    let lease = archive.lease(&bytes).unwrap();
+    let ledger = MemoryLedger::unlimited();
+    let rec_300 = lease.materialize(key_300, &ledger).unwrap();
+    assert_eq!(rec_300.as_record().index, 12);
+    assert_eq!(rec_300.as_record().chunk(1), Some(&Token::Ref(17)));
+    assert_eq!(rec_300.as_record().chunk(2), Some(&Token::Ref(-2)));
+    assert_eq!(
+        u64::try_from(rec_300.as_record().offset).unwrap(),
+        archive.meta(key_300).unwrap().byte_start()
+    );
+    assert_eq!(
+        rec_300.as_record().bytes_in(&bytes).unwrap(),
+        lease.record_bytes(key_300).unwrap()
+    );
+
+    // TokenCursor also yields resolved slot 17.
+    let cursor_tokens: Vec<Token> = lease
+        .cursor(key_300)
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(
+        cursor_tokens,
+        vec![Token::Ref(-1), Token::Ref(17), Token::Ref(-2)]
+    );
+
+    // Conflicting slot assignment for rev 300 -> Rejected.
+    let mut conflict = Vec::new();
+    put_history_header(&mut conflict, width);
+    put_plain(&mut conflict, width, "asmheader", &[]);
+    put_plain(&mut conflict, width, "point", &[(REF, -1)]);
+    put_history_preamble(&mut conflict);
+    put_state(&mut conflict, width, (2, -1, -1, 0), &[(2, 1), (2, 1)]);
+    put_plain(&mut conflict, width, "point", &[(REF, -1)]);
+    let outcome = with_ctx(&conflict, |ctx| {
+        RawSabArchive::build(ctx, ArchiveKey::new(2), &conflict, width).unwrap()
+    });
+    assert!(matches!(outcome, ArchiveOutcome::Rejected { .. }));
+
+    // Unmapped non-negative reference (999) -> Rejected identically to resolve_revisions.
+    let mut bad_ref = Vec::new();
+    put_history_header(&mut bad_ref, width);
+    put_plain(&mut bad_ref, width, "asmheader", &[]);
+    put_plain(&mut bad_ref, width, "point", &[(REF, 999)]);
+    put_history_preamble(&mut bad_ref);
+    put_state(&mut bad_ref, width, (2, -1, -1, 0), &[(2, 1)]);
+    put_plain(&mut bad_ref, width, "point", &[(REF, -1)]);
+    let outcome = with_ctx(&bad_ref, |ctx| {
+        RawSabArchive::build(ctx, ArchiveKey::new(3), &bad_ref, width).unwrap()
+    });
+    assert!(matches!(outcome, ArchiveOutcome::Rejected { .. }));
+}
+
+#[test]
+fn t1_linear_indexing_insert_only_and_snapshot_edge_cases() {
+    let view = |changes: Vec<EntityChange>| DeltaStateView {
+        state_id: 2,
+        node_index: 0,
+        previous_ref: None,
+        next_ref: None,
+        changes,
+        records: Vec::new(),
+    };
+    // Unordered 1..=4 succeeds and returns active count 5.
+    let unordered = [view(vec![
+        EntityChange::Insert { new: 4 },
+        EntityChange::Insert { new: 2 },
+        EntityChange::Insert { new: 1 },
+        EntityChange::Insert { new: 3 },
+    ])];
+    assert_eq!(inserted_record_count(&unordered), Some(5));
+
+    // Gap (missing 2), duplicate (1, 1), zero/negative (0, -1), update present -> None.
+    assert_eq!(
+        inserted_record_count(&[view(vec![
+            EntityChange::Insert { new: 1 },
+            EntityChange::Insert { new: 3 },
+        ])]),
+        None
+    );
+    assert_eq!(
+        inserted_record_count(&[view(vec![
+            EntityChange::Insert { new: 1 },
+            EntityChange::Insert { new: 1 },
+        ])]),
+        None
+    );
+    assert_eq!(
+        inserted_record_count(&[view(vec![
+            EntityChange::Insert { new: 0 },
+            EntityChange::Insert { new: 1 },
+        ])]),
+        None
+    );
+    assert_eq!(
+        inserted_record_count(&[view(vec![EntityChange::Insert { new: -1 }])]),
+        None
+    );
+    assert_eq!(
+        inserted_record_count(&[view(vec![
+            EntityChange::Insert { new: 1 },
+            EntityChange::Update { old: 2, new: 1 },
+        ])]),
+        None
+    );
+
+    // snapshot_revision_ids: unordered contiguous run, duplicate, gap, count mismatch.
+    let valid_changes = [
+        EntityChange::Update { old: 12, new: 2 },
+        EntityChange::Delete { old: 10 },
+        EntityChange::Update { old: 11, new: 1 },
+    ];
+    assert_eq!(
+        snapshot_revision_ids(valid_changes.into_iter(), 3),
+        Some(10..13)
+    );
+    assert_eq!(snapshot_revision_ids(valid_changes.into_iter(), 2), None);
+    let dup_changes = [
+        EntityChange::Update { old: 10, new: 1 },
+        EntityChange::Update { old: 10, new: 2 },
+    ];
+    assert_eq!(snapshot_revision_ids(dup_changes.into_iter(), 2), None);
+    let gap_changes = [
+        EntityChange::Update { old: 10, new: 1 },
+        EntityChange::Update { old: 12, new: 2 },
+    ];
+    assert_eq!(snapshot_revision_ids(gap_changes.into_iter(), 2), None);
+
+    // archived_active_record_count linear verification: valid unordered vs gap vs <= 0.
+    let rec = |id: i64| StateRecordView {
+        revision_id: Some(id),
+        byte_offset: 0,
+        raw_bytes: &[],
+        name: "point",
+    };
+    let good = [DeltaStateView {
+        records: vec![rec(5), rec(3), rec(4)],
+        ..view(Vec::new())
+    }];
+    assert_eq!(archived_active_record_count(&good).unwrap(), Some(3));
+    let non_pos = [DeltaStateView {
+        records: vec![rec(0), rec(1)],
+        ..view(Vec::new())
+    }];
+    assert_eq!(archived_active_record_count(&non_pos).unwrap(), None);
+}
+
+#[test]
+fn t1_symbolic_pre_archive_admission_uses_o1_memory_for_100m_revision() {
+    // Malformed small history claiming active_count = 100_000_000 with one archived revision.
+    let versions = SymbolicVersions::new(100_000_000);
+    assert_eq!(versions.len(), 100_000_000);
+    assert_eq!(versions.override_count(), 0);
+    assert_eq!(versions.get(99_999_999), Some(99_999_999));
+    assert_eq!(versions.get(100_000_000), None);
+
+    let states = vec![DeltaStateView {
+        state_id: 2,
+        node_index: 0,
+        previous_ref: None,
+        next_ref: None,
+        changes: vec![EntityChange::Update {
+            old: 100_000_000,
+            new: 1,
+        }],
+        records: Vec::new(),
+    }];
+    let census = symbolic_binding_census(&states, 100_000_000, &[100_000_000]);
+    // Doesn't end at {0: 0}, completes in O(1) time and RAM without allocating 763 MiB.
+    assert!(!census.complete);
+    assert_eq!(census.changed_slots, Some(100_000_001));
+
+    // Valid small chain also matches exact EntityVersionWalker census.
+    let valid_states = vec![
+        DeltaStateView {
+            state_id: 3,
+            node_index: 0,
+            previous_ref: None,
+            next_ref: Some(1),
+            changes: vec![EntityChange::Insert { new: 2 }],
+            records: Vec::new(),
+        },
+        DeltaStateView {
+            state_id: 2,
+            node_index: 1,
+            previous_ref: Some(0),
+            next_ref: None,
+            changes: vec![EntityChange::Insert { new: 1 }],
+            records: Vec::new(),
+        },
+    ];
+    let valid_census = symbolic_binding_census(&valid_states, 3, &[]);
+    assert!(valid_census.complete);
+    // State 0: 1 change; State 1 (next_ref None): 2 live slots + 1 change = 4 total.
+    assert_eq!(valid_census.changed_slots, Some(4));
+}
+
+#[test]
+fn t1_slots_keyed_earlier_matches_baseline_strictly_for_nonneg_long() {
+    let width = RefWidth::Eight;
+    let mut bytes = Vec::new();
+    put_history_header(&mut bytes, width);
+    put_plain(&mut bytes, width, "asmheader", &[]);
+    // Slots 1..=5 active bodies
+    for slot in 1..=5 {
+        put_plain(
+            &mut bytes,
+            width,
+            "body",
+            &[
+                (REF, -1),
+                (INT, -1),
+                (REF, -1),
+                (REF, -1),
+                (REF, -1),
+                (REF, -1),
+            ],
+        );
+        let _ = slot;
+    }
+    put_history_preamble(&mut bytes);
+    // Update slots 1..=5 from archived revisions 6..=10:
+    // rev 6 (slot 1): chunk 1 = Token::Long(42) -> KEYED!
+    // rev 7 (slot 2): chunk 1 = Token::Long(0) -> KEYED!
+    // rev 8 (slot 3): chunk 1 = Token::Long(-1) -> NOT keyed!
+    // rev 9 (slot 4): chunk 1 = Token::Short(42) -> NOT keyed (must be Token::Long)!
+    // rev 10 (slot 5): chunk 1 = Token::Int64(42) -> NOT keyed (must be Token::Long)!
+    put_state(
+        &mut bytes,
+        width,
+        (2, -1, -1, 0),
+        &[(6, 1), (7, 2), (8, 3), (9, 4), (10, 5)],
+    );
+    // rev 6
+    put_plain(&mut bytes, width, "body", &[(REF, -1), (INT, 42)]);
+    // rev 7
+    put_plain(&mut bytes, width, "body", &[(REF, -1), (INT, 0)]);
+    // rev 8
+    put_plain(&mut bytes, width, "body", &[(REF, -1), (INT, -1)]);
+    // rev 9: Token::Short(42)
+    put_name(&mut bytes, "body");
+    put_int(&mut bytes, width, REF, -1);
+    bytes.push(0x03);
+    bytes.extend_from_slice(&42_i16.to_le_bytes());
+    bytes.push(0x11);
+    // rev 10: Token::Int64(42)
+    put_name(&mut bytes, "body");
+    put_int(&mut bytes, width, REF, -1);
+    bytes.push(0x17);
+    bytes.extend_from_slice(&42_i64.to_le_bytes());
+    bytes.push(0x11);
+
+    let archive = build_archive(&bytes, width, 10);
+    let mut keyed: Vec<i64> = archive
+        .slots_keyed_earlier()
+        .iter()
+        .map(|slot| slot.get())
+        .collect();
+    keyed.sort_unstable();
+    assert_eq!(keyed, vec![1, 2]);
+    assert!(archive.is_keyed_earlier(archive.slot_of(archive.record_key(1).unwrap()).unwrap()));
+    assert!(!archive.is_keyed_earlier(archive.slot_of(archive.record_key(3).unwrap()).unwrap()));
+    assert!(!archive.is_keyed_earlier(archive.slot_of(archive.record_key(4).unwrap()).unwrap()));
+    assert!(!archive.is_keyed_earlier(archive.slot_of(archive.record_key(5).unwrap()).unwrap()));
+}
+
+// T2: open-boundary record, delta_state boundary, pre-allocation token+string
+// MemoryLedger reservation BEFORE TokenSlice allocation, >= 65,536 refs,
+// OVERSIZED_STREAMING, deep nested subtypes O(D) EnclosingScopeNode +
+// edge-budgeted ReferenceReach, cross-archive rejection, into_untracked_record,
+// exact Record.offset/bytes_in, and zero DecodeContext charges on materialization.
+#[test]
+fn t2_open_boundary_and_delta_state_boundary_framing() {
+    struct CountSink(usize);
+    impl<'b> RecordSink<'b> for CountSink {
+        fn begin_payload(&mut self, _parts: &[&'b str]) {}
+        fn token(&mut self, _token: ScanToken<'b>) {
+            self.0 += 1;
+        }
+        fn subtype_depth(&mut self, _depth: usize) -> Result<(), StreamFailure> {
+            Ok(())
+        }
+    }
+
+    let width = RefWidth::Eight;
+    // Open-boundary unterminated record: RecordScanner(open_end=true) matches frame_history.
+    let mut open_bytes = Vec::new();
+    put_plain(&mut open_bytes, width, "point", &[(REF, -1)]);
+    let second_start = open_bytes.len();
+    put_fields(&mut open_bytes, width, "vertex", &[(REF, -1), (INT, 7)]);
+    // No trailing 0x11 terminator!
+    let mut scanner = RecordScanner::new(&open_bytes, open_bytes.len(), width, true).unwrap();
+    let mut sink1 = CountSink(0);
+    let RecordScan::Record { end: end1 } = scanner.scan(0, &mut sink1).unwrap() else {
+        panic!("expected first record");
+    };
+    assert_eq!(end1, second_start);
+    assert_eq!(scanner.name(), "point");
+    let mut sink2 = CountSink(0);
+    let RecordScan::Record { end: end2 } = scanner.scan(second_start, &mut sink2).unwrap() else {
+        panic!("expected unterminated open-end record");
+    };
+    assert_eq!(end2, open_bytes.len());
+    assert_eq!(scanner.name(), "vertex");
+    assert_eq!(sink2.0, 2);
+
+    // Exact extent rejects the unterminated record.
+    let mut exact = RecordScanner::new(&open_bytes, open_bytes.len(), width, false).unwrap();
+    assert!(exact.scan(second_start, &mut CountSink(0)).is_err());
+
+    // delta_state boundary stops RecordScanner cleanly.
+    let mut ds_bytes = Vec::new();
+    put_plain(&mut ds_bytes, width, "point", &[(REF, -1)]);
+    let ds_start = ds_bytes.len();
+    put_state(&mut ds_bytes, width, (2, -1, -1, 0), &[]);
+    let mut ds_scanner = RecordScanner::new(&ds_bytes, ds_bytes.len(), width, false).unwrap();
+    let RecordScan::Record { end } = ds_scanner.scan(0, &mut CountSink(0)).unwrap() else {
+        panic!("expected point");
+    };
+    assert_eq!(end, ds_start);
+    assert_eq!(
+        ds_scanner.scan(ds_start, &mut CountSink(0)).unwrap(),
+        RecordScan::HistoryBoundary
+    );
+
+    // Unterminated final snapshot record is rejected by RawSabArchive::build identically
+    // to dense_record_archive.
+    let mut unterminated_hist = Vec::new();
+    put_history_header(&mut unterminated_hist, width);
+    put_plain(&mut unterminated_hist, width, "asmheader", &[]);
+    put_plain(&mut unterminated_hist, width, "point", &[(REF, -1)]);
+    put_history_preamble(&mut unterminated_hist);
+    put_state(&mut unterminated_hist, width, (2, -1, -1, 0), &[(2, 1)]);
+    put_fields(&mut unterminated_hist, width, "point", &[(REF, -1)]);
+    let outcome = with_ctx(&unterminated_hist, |ctx| {
+        RawSabArchive::build(ctx, ArchiveKey::new(20), &unterminated_hist, width).unwrap()
+    });
+    assert!(matches!(outcome, ArchiveOutcome::Rejected { .. }));
+
+    // Solved-prefix fake delta_state marker inside a string payload:
+    // boundary 0 fails, while solved_record_limit (build) succeeds!
+    let mut fake_marker = Vec::new();
+    put_history_header(&mut fake_marker, width);
+    put_plain(&mut fake_marker, width, "asmheader", &[]);
+    put_name(&mut fake_marker, "string-attrib");
+    put_int(&mut fake_marker, width, REF, -1);
+    // Embed raw `\x11\x0d\x0bdelta_state` + invalid header bytes inside a 0x07 string!
+    let evil = b"\x11\x0d\x0bdelta_state\xff\xff";
+    fake_marker.push(0x07);
+    fake_marker.push(u8::try_from(evil.len()).unwrap());
+    fake_marker.extend_from_slice(evil);
+    fake_marker.push(0x11);
+    put_history_preamble(&mut fake_marker);
+    put_state(&mut fake_marker, width, (2, -1, -1, 0), &[(-1, 1)]);
+    put_end_data(&mut fake_marker);
+
+    let at_zero = with_ctx(&fake_marker, |ctx| {
+        RawSabArchive::build_from_boundary(ctx, ArchiveKey::new(21), &fake_marker, width, 0)
+            .unwrap()
+    });
+    assert!(matches!(at_zero, ArchiveOutcome::Rejected { .. }));
+    let at_boundary = build_archive(&fake_marker, width, 22);
+    assert_eq!(at_boundary.active_count(), 2);
+}
+
+#[test]
+fn t2_boolean_payload_pre_allocation_ledger_and_oversized_streaming() {
+    let width = RefWidth::Four;
+    // 1.1 MiB of 1-byte Token::True (0x0a): 0 refs, 0 subtypes, > MAX_RECORD_DESCRIPTOR_BYTES,
+    // expands to >= 35 MiB of 32-byte Tokens!
+    let bool_count = 1_100_000_usize;
+    let mut bytes = Vec::with_capacity(bool_count + 512);
+    put_history_header(&mut bytes, width);
+    put_plain(&mut bytes, width, "asmheader", &[]);
+    put_name(&mut bytes, "body");
+    put_int(&mut bytes, width, REF, -1);
+    put_int(&mut bytes, width, INT, 7);
+    bytes.resize(bytes.len() + bool_count, 0x0a);
+    bytes.push(0x11);
+    put_history_preamble(&mut bytes);
+    put_state(&mut bytes, width, (2, -1, -1, 0), &[(-1, 1)]);
+    put_end_data(&mut bytes);
+
+    let archive = build_archive(&bytes, width, 30);
+    let key = archive.record_key(1).unwrap();
+    let meta = archive.meta(key).unwrap();
+    assert!(meta.has(RevisionMeta::OVERSIZED_STREAMING));
+    assert_eq!(usize::try_from(meta.token_count()).unwrap(), bool_count + 2);
+    let expected_bytes = u64::from(meta.token_count())
+        * u64::try_from(std::mem::size_of::<Token>()).unwrap()
+        + u64::from(meta.estimated_string_bytes());
+    assert_eq!(meta.materialization_bytes(), expected_bytes);
+    assert!(expected_bytes >= 32 << 20);
+
+    // Unsummarized oversized record returns NeedsMaterialization on archive.chunk,
+    // while lease.chunk streams cleanly without allocating a TokenSlice.
+    assert_eq!(archive.chunk(key, 1), Err(NeedsMaterialization));
+    let lease = archive.lease(&bytes).unwrap();
+    assert_eq!(
+        lease.chunk(key, 1).unwrap(),
+        Some(ChunkSummary::Integer {
+            tag: IntegerTag::Long,
+            value: 7,
+        })
+    );
+
+    // Budget smaller than decoded token expansion: SpeculativeWorker is refused BEFORE
+    // allocation and ledger stays at 0!
+    let tight_ledger = MemoryLedger::with_budget(4 << 20);
+    let err = lease.materialize(key, &tight_ledger).unwrap_err();
+    assert!(matches!(
+        err,
+        MaterializeError::ReservationDenied { requested } if requested == expected_bytes
+    ));
+    assert_eq!(tight_ledger.live_bytes(), 0);
+    assert!(!tight_ledger.soft_exceeded());
+
+    // GlobalCoordinator enters mandatory floor, reports soft_exceeded, and releases on drop.
+    let materialized = lease
+        .materialize_as(key, &tight_ledger, ExecutionAuthority::GlobalCoordinator)
+        .unwrap();
+    assert!(tight_ledger.soft_exceeded());
+    assert_eq!(tight_ledger.live_bytes(), expected_bytes);
+    assert_eq!(materialized.reserved_bytes(), expected_bytes);
+    assert_eq!(materialized.as_record().tokens.len(), bool_count + 2);
+    // into_untracked_record strips ArchiveRecordId and releases reservation.
+    let mut raw_record = materialized.into_untracked_record();
+    assert_eq!(tight_ledger.live_bytes(), 0);
+    assert!(!tight_ledger.soft_exceeded());
+    raw_record.index = 999;
+    assert_eq!(raw_record.index, 999);
+}
+
+#[test]
+fn t2_large_ref_count_over_65536_supported_in_sparse_chunks() {
+    let width = RefWidth::Four;
+    let ref_count = 70_000_usize;
+    let mut bytes = Vec::with_capacity(ref_count * 5 + 256);
+    put_history_header(&mut bytes, width);
+    put_plain(&mut bytes, width, "asmheader", &[]);
+    // 70,000 * 5 = 350,000 bytes (< 1 MiB MAX_RECORD_DESCRIPTOR_BYTES), >= 65,536 refs!
+    put_name(&mut bytes, "face");
+    for _ in 0..ref_count {
+        put_int(&mut bytes, width, REF, 0);
+    }
+    bytes.push(0x11);
+    put_history_preamble(&mut bytes);
+    put_state(&mut bytes, width, (2, -1, -1, 0), &[(-1, 1)]);
+    put_end_data(&mut bytes);
+
+    let archive = build_archive(&bytes, width, 31);
+    let key = archive.record_key(1).unwrap();
+    let meta = archive.meta(key).unwrap();
+    assert!(!meta.has(RevisionMeta::OVERSIZED_STREAMING));
+    assert_eq!(archive.nonneg_refs(key).len(), ref_count);
+    assert_eq!(archive.sparse_chunks(key).unwrap().len(), ref_count);
+    assert_eq!(
+        archive.chunk(key, 69_999).unwrap(),
+        Some(ChunkSummary::Ref(ChunkRef::Resolved(
+            archive.slot_of(archive.record_key(0).unwrap()).unwrap()
+        )))
+    );
+}
+
+#[test]
+fn t2_deep_nested_subtypes_o_d_checkpoints_and_edge_budgeted_reference_reach() {
+    let width = RefWidth::Four;
+    // Nested definitions D = 4_096 with max_stride_defs = 64 -> 64 checkpoints.
+    // Inside the innermost definition, place 32 `{ref K}` references to earlier defs
+    // so every enclosing definition shares those 32 references (4096 * 32 = 131k expanded edges!).
+    let depth = 4_096_usize;
+    let shared_refs = 32_usize;
+    let mut bytes = Vec::with_capacity(depth * 8 + shared_refs * 16 + 256);
+    put_history_header(&mut bytes, width);
+    put_plain(&mut bytes, width, "asmheader", &[]);
+    put_name(&mut bytes, "spline-surface");
+    put_int(&mut bytes, width, REF, -1);
+    for _ in 0..depth {
+        bytes.push(0x0f);
+        put_raw_ident(&mut bytes, 0x0d, "nubs");
+    }
+    for k in 0..shared_refs {
+        bytes.push(0x0f);
+        put_raw_ident(&mut bytes, 0x0d, "ref");
+        put_int(&mut bytes, width, INT, i64::try_from(k).unwrap());
+        bytes.push(0x10);
+    }
+    bytes.resize(bytes.len() + depth, 0x10);
+    bytes.push(0x11);
+    put_history_preamble(&mut bytes);
+    put_state(&mut bytes, width, (2, -1, -1, 0), &[(-1, 1)]);
+    put_end_data(&mut bytes);
+
+    let archive = with_deep_ctx(&bytes, 10_000, |ctx| {
+        RawSabArchive::build(ctx, ArchiveKey::new(32), &bytes, width)
+            .unwrap()
+            .built()
+            .unwrap()
+    });
+    let lease = archive.lease(&bytes).unwrap();
+    let batch = archive.validate_batch(&[0, 1]).unwrap();
+    let bound = lease.bind(&batch).unwrap();
+    let ledger = MemoryLedger::unlimited();
+
+    let dense = ByteSubtypeTable::build(
+        &bound,
+        &ledger,
+        SubtypeIndexOptions {
+            storage: StoragePreference::Dense,
+            ..SubtypeIndexOptions::default()
+        },
+    )
+    .unwrap();
+    let restartable = ByteSubtypeTable::build(
+        &bound,
+        &ledger,
+        SubtypeIndexOptions {
+            storage: StoragePreference::Restartable,
+            max_stride_defs: 64,
+            max_stride_bytes: 1 << 20,
+            cache_entries: 4,
+            cache_bytes: 256,
+            max_cached_span_bytes: 64,
+        },
+    )
+    .unwrap();
+
+    assert_eq!(dense.def_count(), depth);
+    assert_eq!(restartable.def_count(), depth);
+
+    let SubtypeIndexStorage::RestartableCheckpoints {
+        checkpoints,
+        scope_nodes,
+        ..
+    } = restartable.storage()
+    else {
+        panic!("expected restartable checkpoints");
+    };
+    // Exact O(D) shared scope nodes (never O(D^2 / stride) = ~131,072!).
+    assert!(scope_nodes.len() <= depth);
+    assert_eq!(checkpoints.len(), depth / 64);
+    // Verify checkpoint 2 (ordinal 128) has enclosing_depth == 128 and matching scope ends.
+    assert_eq!(checkpoints[2].enclosing_depth, 128);
+    let ends = restartable.enclosing_scope_ends(2);
+    assert_eq!(ends.len(), 128);
+    assert_eq!(ends[0], dense.def(&lease, 127).unwrap().byte_end());
+    assert_eq!(ends[127], dense.def(&lease, 0).unwrap().byte_end());
+
+    // Seek on non-checkpoint ordinals matches Dense exactly.
+    for probe in [0, 1, 63, 64, 65, 129, 2_047, 4_095] {
+        assert_eq!(
+            restartable.def(&lease, probe),
+            dense.def(&lease, probe),
+            "ordinal {probe}"
+        );
+    }
+
+    // Oversized span streams nonblockingly via TokenCursor.
+    let streamed = restartable.span_tokens(&lease, 0, &ledger).unwrap();
+    assert!(matches!(streamed, SubtypeTokens::Streaming(_)));
+
+    // Edge-budgeted ReferenceReach: cap stored edges at 500 (< 4096 * 32) and verify lazy
+    // iteration triggers while producing identical reach depth to unrestricted ReferenceReach!
+    let mut budgeted = ReferenceReach::new(&restartable, &ledger, 500);
+    let mut unbounded = ReferenceReach::new(&dense, &ledger, usize::MAX);
+    let depth_budgeted = budgeted.of(&restartable, &lease, 0);
+    let depth_unbounded = unbounded.of(&dense, &lease, 0);
+    assert_eq!(depth_budgeted, depth_unbounded);
+    assert_eq!(depth_budgeted, shared_refs);
+    assert!(budgeted.stored_edges() <= 500);
+    assert!(budgeted.lazy_vertices() > 0);
+}
+
+#[test]
+fn t2_cross_archive_rejection_trace_replay_and_zero_pin_carriers() {
+    let width = RefWidth::Eight;
+    let make_stream = |val: i64| {
+        let mut bytes = Vec::new();
+        put_history_header(&mut bytes, width);
+        put_plain(&mut bytes, width, "asmheader", &[]);
+        put_plain(&mut bytes, width, "point", &[(REF, -1), (INT, val)]);
+        put_history_preamble(&mut bytes);
+        put_state(&mut bytes, width, (2, -1, -1, 0), &[(-1, 1)]);
+        put_end_data(&mut bytes);
+        bytes
+    };
+    let bytes_a = make_stream(10);
+    let bytes_b = make_stream(20);
+    let archive_a = build_archive(&bytes_a, width, 100);
+    let archive_b = build_archive(&bytes_b, width, 200);
+
+    let batch_a = archive_a.validate_batch(&[0, 1]).unwrap();
+    let key_a = archive_a.record_key(1).unwrap();
+    let lease_a = archive_a.lease(&bytes_a).unwrap();
+    let lease_b = archive_b.lease(&bytes_b).unwrap();
+
+    // Cross-archive batch and key rejections.
+    assert!(lease_b.bind(&batch_a).is_none());
+    assert!(archive_b.meta(key_a).is_none());
+    let ledger = MemoryLedger::unlimited();
+    assert!(matches!(
+        lease_b.materialize(key_a, &ledger),
+        Err(MaterializeError::ForeignArchive)
+    ));
+    // Mismatched byte slice rejected by lease().
+    assert!(archive_a.lease(&bytes_b).is_none());
+
+    // BoundRevisions materializes strictly by positional index 0..len().
+    let bound = lease_a.bind(&batch_a).unwrap();
+    assert_eq!(bound.len(), 2);
+    let rec = bound.materialize_at(1, &ledger).unwrap();
+    assert_eq!(rec.id().archive(), ArchiveKey::new(100));
+    assert_eq!(rec.as_record().index, 1);
+
+    // Build charges caller DecodeContext NOTHING, and unbound_parse_trace replays cleanly!
+    with_ctx(&bytes_a, |ctx| {
+        let before = ctx.usage();
+        let built = RawSabArchive::build(ctx, ArchiveKey::new(101), &bytes_a, width)
+            .unwrap()
+            .built()
+            .unwrap();
+        assert_eq!(ctx.usage(), before);
+        assert!(!built.unbound_parse_trace().is_refused());
+        assert!(ctx.accept_trace(built.unbound_parse_trace()));
+        assert!(ctx.usage().entities > before.entities);
+
+        // Materialization never charges caller's DecodeContext.
+        let after_replay = ctx.usage();
+        let lease = built.lease(&bytes_a).unwrap();
+        let _mat = lease
+            .materialize(built.record_key(1).unwrap(), &ledger)
+            .unwrap();
+        assert_eq!(ctx.usage(), after_replay);
+
+        // StreamCarriers / FrozenCarriers keyed by CarrierKey::Archive pin ZERO TokenSlices.
+        let empty_table = SubtypeTable::from_records(&[]);
+        let carriers = StreamCarriers::new(&empty_table);
+        let _ = carriers.decode_archived_surface_cache(ctx, &rec);
+        assert_eq!(carriers.cached_count(), 1);
+        assert_eq!(carriers.pinned_token_slice_count(), 0);
+        let frozen = carriers.into_frozen();
+        assert_eq!(frozen.cached_count(), 1);
+        assert_eq!(frozen.pinned_token_slice_count(), 0);
+    });
+}
+
+// T4 (projection subset): all 5 IntegerTags, Ref(-1) vs Ref(-2), AttributeBase
+// layouts, RAW_TOKEN8_NEG_REF vs logical chunk(8), binder_subtype_meta vs
+// geometry_subtype_refs, save_format_version <= 22600, and opening-order numbering.
+#[test]
+fn t4_integer_tags_negative_refs_attributes_raw_token8_and_dual_subtypes() {
+    let width = RefWidth::Eight;
+    let mut bytes = Vec::new();
+    put_history_header(&mut bytes, width);
+    put_plain(&mut bytes, width, "asmheader", &[]);
+
+    // Slot 1 (vertex): all 5 IntegerTags + Ref(-1) + Ref(-2) + Ref(0).
+    put_name(&mut bytes, "vertex");
+    bytes.extend_from_slice(&[0x02, 7]); // chunk 0: Char(7)
+    bytes.push(0x03);
+    bytes.extend_from_slice(&(-12_i16).to_le_bytes()); // chunk 1: Short(-12)
+    put_int(&mut bytes, width, INT, 99); // chunk 2: Long(99)
+    put_int(&mut bytes, width, 0x15, 3); // chunk 3: Enum(3)
+    bytes.push(0x17);
+    bytes.extend_from_slice(&1_000_000_000_000_i64.to_le_bytes()); // chunk 4: Int64
+    put_int(&mut bytes, width, REF, -1); // chunk 5: Ref(-1)
+    put_int(&mut bytes, width, REF, -2); // chunk 6: Ref(-2)
+    put_int(&mut bytes, width, REF, 0); // chunk 7: Ref(0)
+    bytes.push(0x11);
+
+    // Slot 2 (edge): payload Ident at raw token 0 shifts logical chunk(8) away from raw token 8!
+    // Raw tokens: [0: Ident("tag"), 1..=7: Long(1..=7), 8: Ref(-2), 9: Ref(0)]
+    // Logical chunks: [0..=6: Long(1..=7), 7: Ref(-2), 8: Ref(0)]
+    // So RAW_TOKEN8_NEG_REF must be TRUE while logical chunk(8) is Resolved(0)!
+    put_name(&mut bytes, "edge");
+    put_raw_ident(&mut bytes, 0x0d, "tag");
+    for v in 1..=7_i64 {
+        put_int(&mut bytes, width, INT, v);
+    }
+    put_int(&mut bytes, width, REF, -2);
+    put_int(&mut bytes, width, REF, 0);
+    bytes.push(0x11);
+
+    // Slots 3, 4, 5: Current, Legacy, Compact attributes.
+    // Slot 3 (Current): Ref(-1), Short(5), Ref(4), Ref(-1), Ref(1) -> next=4, owner=1
+    put_name(&mut bytes, "name-attrib");
+    put_int(&mut bytes, width, REF, -1);
+    bytes.push(0x03);
+    bytes.extend_from_slice(&5_i16.to_le_bytes());
+    put_int(&mut bytes, width, REF, 4);
+    put_int(&mut bytes, width, REF, -1);
+    put_int(&mut bytes, width, REF, 1);
+    bytes.push(0x11);
+
+    // Slot 4 (Legacy): Ref(-1), Ref(5), Ref(3), Ref(1) -> next=5, owner=1
+    put_plain(
+        &mut bytes,
+        width,
+        "color-attrib",
+        &[(REF, -1), (REF, 5), (REF, 3), (REF, 1)],
+    );
+
+    // Slot 5 (Compact): Ref(3), Long(9) -> next=3, owner=None
+    put_plain(&mut bytes, width, "attrib", &[(REF, 3), (INT, 9)]);
+
+    // Slot 6: Dual subtype grammars + nested opening order!
+    // Payload tokens:
+    //  0: SubtypeOpen, 1: Ident("ref"), 2: Long(5), 3: SubtypeClose           -> geom: 5, binder: Some(5)
+    //  4: SubtypeOpen, 5: SubIdent("ref"), 6: Long(7), 7: SubtypeClose        -> geom: -, binder: Some(7)
+    //  8: SubtypeOpen, 9: SubIdent("ref"), 10: Str("x"), 11: SubtypeClose     -> geom: -, binder: None
+    // 12: SubtypeOpen, 13: Long(9), 14: SubtypeClose                          -> geom: 9, binder: Some(9)
+    // 15: SubtypeOpen, 16: Long(11), 17: Str("t"), 18: SubtypeClose           -> geom: -, binder: Some(11)
+    // 19: SubtypeOpen, 20: Long(-3), 21: SubtypeClose                         -> geom: -, binder: None
+    // 22: SubtypeOpen, 23: Ident("outer"), 24: SubtypeOpen, 25: Ident("inner"), 26: SubtypeClose, 27: SubtypeClose
+    put_name(&mut bytes, "spline-surface");
+    // { Ident("ref") Long(5) }
+    bytes.push(0x0f);
+    put_raw_ident(&mut bytes, 0x0d, "ref");
+    put_int(&mut bytes, width, INT, 5);
+    bytes.push(0x10);
+    // { SubIdent("ref") Long(7) }
+    bytes.push(0x0f);
+    put_raw_ident(&mut bytes, 0x0e, "ref");
+    put_int(&mut bytes, width, INT, 7);
+    bytes.push(0x10);
+    // { SubIdent("ref") Str("x") }
+    bytes.push(0x0f);
+    put_raw_ident(&mut bytes, 0x0e, "ref");
+    put_str_short(&mut bytes, "x");
+    bytes.push(0x10);
+    // { Long(9) }
+    bytes.push(0x0f);
+    put_int(&mut bytes, width, INT, 9);
+    bytes.push(0x10);
+    // { Long(11) Str("t") }
+    bytes.push(0x0f);
+    put_int(&mut bytes, width, INT, 11);
+    put_str_short(&mut bytes, "t");
+    bytes.push(0x10);
+    // { Long(-3) }
+    bytes.push(0x0f);
+    put_int(&mut bytes, width, INT, -3);
+    bytes.push(0x10);
+    // { Ident("outer") { Ident("inner") } }
+    bytes.push(0x0f);
+    put_raw_ident(&mut bytes, 0x0d, "outer");
+    bytes.push(0x0f);
+    put_raw_ident(&mut bytes, 0x0d, "inner");
+    bytes.push(0x10);
+    bytes.push(0x10);
+    bytes.push(0x11);
+
+    // Slot 7: tvertex with invalid tolerance (0.0) & Slot 8: tedge with invalid tolerance (0.0)
+    put_name(&mut bytes, "tvertex");
+    for _ in 0..5 {
+        put_int(&mut bytes, width, REF, -1);
+    }
+    put_double(&mut bytes, 0.0);
+    bytes.push(0x11);
+
+    put_name(&mut bytes, "tedge");
+    for _ in 0..10 {
+        put_int(&mut bytes, width, REF, -1);
+    }
+    put_double(&mut bytes, 0.0);
+    bytes.push(0x11);
+
+    put_history_preamble(&mut bytes);
+    // Wrap rev 9 (replacing slot 3) inside End-of-ASM-History-Section!
+    put_state(
+        &mut bytes,
+        width,
+        (2, -1, -1, 0),
+        &[
+            (-1, 1),
+            (-1, 2),
+            (9, 3),
+            (-1, 4),
+            (-1, 5),
+            (-1, 6),
+            (-1, 7),
+            (-1, 8),
+        ],
+    );
+    // Wrapped attribute record rev 9: End-of-ASM-History-Section + name-attrib (Legacy: Ref(-1), Ref(4), Ref(-1), Ref(1))
+    put_name(&mut bytes, HISTORY_SECTION_END);
+    put_name(&mut bytes, "name-attrib");
+    put_int(&mut bytes, width, REF, -1);
+    put_int(&mut bytes, width, REF, 4);
+    put_int(&mut bytes, width, REF, -1);
+    put_int(&mut bytes, width, REF, 1);
+    bytes.push(0x11);
+
+    let archive = build_archive(&bytes, width, 40);
+    let lease = archive.lease(&bytes).unwrap();
+    let ledger = MemoryLedger::unlimited();
+
+    // Verify all 5 IntegerTags and Ref(-1) vs Ref(-2).
+    let k1 = archive.record_key(1).unwrap();
+    let expected_tags = [
+        (0, IntegerTag::Char, 7_i64, None),
+        (1, IntegerTag::Short, -12, None),
+        (2, IntegerTag::Long, 99, Some(99)),
+        (3, IntegerTag::Enum, 3, None),
+        (4, IntegerTag::Int64, 1_000_000_000_000, None),
+    ];
+    for (idx, tag, value, as_long) in expected_tags {
+        let summary = archive.chunk(k1, idx).unwrap().unwrap();
+        assert_eq!(summary, ChunkSummary::Integer { tag, value });
+        assert!(summary.is_integer());
+        assert_eq!(summary.as_long(), as_long);
+    }
+    assert_eq!(
+        archive.chunk(k1, 5).unwrap(),
+        Some(ChunkSummary::Ref(ChunkRef::Negative(-1)))
+    );
+    assert_eq!(
+        archive.chunk(k1, 6).unwrap(),
+        Some(ChunkSummary::Ref(ChunkRef::Negative(-2)))
+    );
+    assert_eq!(
+        archive.chunk(k1, 7).unwrap(),
+        Some(ChunkSummary::Ref(ChunkRef::Resolved(
+            archive.slot_of(archive.record_key(0).unwrap()).unwrap()
+        )))
+    );
+
+    // RAW_TOKEN8_NEG_REF vs logical chunk(8).
+    let k2 = archive.record_key(2).unwrap();
+    assert!(archive
+        .meta(k2)
+        .unwrap()
+        .has(RevisionMeta::RAW_TOKEN8_NEG_REF));
+    assert_eq!(
+        archive.chunk(k2, 7).unwrap(),
+        Some(ChunkSummary::Ref(ChunkRef::Negative(-2)))
+    );
+    assert_eq!(
+        archive.chunk(k2, 8).unwrap(),
+        Some(ChunkSummary::Ref(ChunkRef::Resolved(
+            archive.slot_of(archive.record_key(0).unwrap()).unwrap()
+        )))
+    );
+
+    // Attributes: Current, Legacy, Compact + wrapped End-of-ASM-History-Section parity.
+    for (rev, expected_layout) in [
+        (3, Some(AttributeBase::Current)),
+        (4, Some(AttributeBase::Legacy)),
+        (5, Some(AttributeBase::Compact)),
+        (9, Some(AttributeBase::Legacy)),
+    ] {
+        let key = archive.record_key(rev).unwrap();
+        assert_eq!(archive.attr_layout(key).unwrap(), expected_layout);
+        let rec = lease.materialize(key, &ledger).unwrap();
+        assert_eq!(
+            archive.attr_next(key).unwrap().map(SlotId::get),
+            attribute_next(rec.as_record())
+        );
+        assert_eq!(
+            archive.attr_owner(key).unwrap().map(SlotId::get),
+            attribute_owner(rec.as_record())
+        );
+    }
+
+    // Dual subtype grammars: geometry_subtype_refs vs binder_subtype_meta.
+    let k6 = archive.record_key(6).unwrap();
+    assert_eq!(archive.geometry_subtype_refs(k6), &[5, 9]);
+    let binder = archive.binder_subtype_meta(k6);
+    assert_eq!(binder.definitions, &[22, 24]);
+    assert_eq!(
+        binder.references,
+        &[Some(5), Some(7), None, Some(9), Some(11), None]
+    );
+
+    // Tolerance flags on tvertex & tedge.
+    let k7 = archive.record_key(7).unwrap();
+    let k8 = archive.record_key(8).unwrap();
+    assert!(archive
+        .meta(k7)
+        .unwrap()
+        .has(RevisionMeta::INVALID_TVERTEX_TOL));
+    assert!(archive
+        .meta(k8)
+        .unwrap()
+        .has(RevisionMeta::INVALID_TEDGE_TOL));
+
+    // ByteSubtypeTable save_format_version <= 22600 + opening-order parity with SubtypeTable.
+    let batch = archive.validate_batch(&[0, 6]).unwrap();
+    let bound = lease.bind(&batch).unwrap();
+    let table = ByteSubtypeTable::build(&bound, &ledger, SubtypeIndexOptions::default()).unwrap();
+    assert_eq!(table.def_count(), 2);
+    let def0 = table.def(&lease, 0).unwrap();
+    let def1 = table.def(&lease, 1).unwrap();
+    // Outer def opens first (ordinal 0), inner opens second (ordinal 1) and closes inside outer.
+    assert!(def0.byte_start() < def1.byte_start());
+    assert!(def1.byte_end() < def0.byte_end());
+    assert_eq!(def0.record_key(), k6);
+
+    assert!(table.revision_loft_carries_asm_extension()); // header is 23_200 > 22_600
+    let old_table = table.with_save_format_version(Some(22_600));
+    assert!(!old_table.revision_loft_carries_asm_extension());
+    let newer_table = old_table.with_save_format_version(Some(22_601));
+    assert!(newer_table.revision_loft_carries_asm_extension());
+    let unknown_table = newer_table.with_save_format_version(None);
+    assert!(unknown_table.revision_loft_carries_asm_extension());
+
+    // Parity with dense_record_archive and SubtypeTable/TokenReferenceReach.
+    let rec6 = lease.materialize(k6, &ledger).unwrap();
+    let tok_table = SubtypeTable::from_records(&[rec6.as_record().clone()]);
+    let mut tok_reach = TokenReferenceReach::new(&tok_table);
+    let mut byte_reach = ReferenceReach::new(&unknown_table, &ledger, 64);
+    assert_eq!(
+        byte_reach.of(&unknown_table, &lease, 0),
+        tok_reach.of(&tok_table, 0)
+    );
+    assert_eq!(
+        byte_reach.of(&unknown_table, &lease, 1),
+        tok_reach.of(&tok_table, 1)
+    );
+
+    // Sanity check dense_record_archive accepts the same stream.
+    let views = lease.state_views();
+    let spans = with_ctx(&bytes, |ctx| {
+        let offsets = crate::history::delta_state_offsets(&bytes);
+        let (_, end) = crate::history::read_delta_state(&bytes, offsets[0], width, |_| {})
+            .unwrap()
+            .unwrap();
+        vec![frame_state_records(ctx, &bytes, end, None, width).unwrap()]
+    });
+    let dense = with_ctx(&bytes, |ctx| {
+        dense_record_archive(ctx, &bytes, width, &views, spans, Some(9), 1).unwrap()
+    });
+    let dense_records: Vec<Record> = dense.expect("dense archive matches");
+    assert_eq!(dense_records.len(), archive.revision_count());
+    for (rev, dense_rec) in dense_records.iter().enumerate() {
+        let key = archive.record_key(i64::try_from(rev).unwrap()).unwrap();
+        let mat = lease.materialize(key, &ledger).unwrap();
+        assert_eq!(mat.as_record().index, dense_rec.index);
+        assert_eq!(mat.as_record().name, dense_rec.name);
+        assert_eq!(mat.as_record().offset, dense_rec.offset);
+        assert_eq!(mat.as_record().len, dense_rec.len);
+        assert_eq!(mat.as_record().tokens, dense_rec.tokens);
+    }
+}

@@ -1,0 +1,510 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Validated pairing of a [`RawSabArchive`] with its stream bytes, batch
+//! binding, and budgeted single-record materialization.
+
+use std::fmt;
+
+use super::ids::{ArchiveRecordId, ArchiveRecordKey, ArchiveRevisions, SlotId};
+use super::ledger::{ExecutionAuthority, MemoryLedger, MemoryReservation};
+use super::raw::{fingerprint, RawSabArchive, RevisionMeta};
+use super::summary::ChunkSummary;
+use crate::history::DeltaStateView;
+use crate::kernel_header::RefWidth;
+use crate::sab::{
+    lex, Lexed, Record, RecordScan, RecordScanner, RecordSink, ScanToken, SymStr, Token, TokenSlice,
+};
+use crate::stream_error::{StreamError, StreamFailure};
+use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_core::CodecError;
+
+/// Decoded token and owned-string bytes above which only
+/// [`ExecutionAuthority::GlobalCoordinator`] materializes one record, and
+/// only as a mandatory reservation.
+pub const MAX_MATERIALIZED_RECORD_BYTES: u64 = 256 << 20;
+
+/// Why a record did not materialize.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum MaterializeError {
+    /// The handle names a revision of another archive.
+    ForeignArchive,
+    /// The handle names no revision of the archive.
+    UnknownRevision,
+    /// The ledger did not hold the record's decoded bytes; nothing was
+    /// allocated.
+    ReservationDenied {
+        /// Decoded token and owned-string bytes the record needs.
+        requested: u64,
+    },
+    /// The leased bytes do not frame to the indexed record.
+    Malformed(CodecError),
+}
+
+impl fmt::Display for MaterializeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::ForeignArchive => f.write_str("the record handle names another archive"),
+            Self::UnknownRevision => f.write_str("the record handle names no archived revision"),
+            Self::ReservationDenied { requested } => write!(
+                f,
+                "the memory ledger refused {requested} bytes of decoded record tokens"
+            ),
+            Self::Malformed(error) => write!(f, "the leased record does not frame: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for MaterializeError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Malformed(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
+fn malformed(reason: &str) -> MaterializeError {
+    MaterializeError::Malformed(CodecError::malformed(reason))
+}
+
+/// Read-only record materialized from an archive and bound to its
+/// [`ArchiveRecordId`]. It exposes the record immutably only; converting it
+/// to a mutable record consumes it and strips the identity, so a mutated
+/// record can never poison an archive-keyed cache.
+#[derive(Debug)]
+pub struct ArchivedRecord {
+    id: ArchiveRecordId,
+    record: Record,
+    reservation: MemoryReservation,
+}
+
+impl ArchivedRecord {
+    /// The archive identity of the record.
+    #[must_use]
+    pub const fn id(&self) -> ArchiveRecordId {
+        self.id
+    }
+
+    /// The record, with its index the entity slot and its references
+    /// resolved to slots.
+    #[must_use]
+    pub const fn as_record(&self) -> &Record {
+        &self.record
+    }
+
+    /// Bytes the record holds in its ledger while it lives.
+    #[must_use]
+    pub fn reserved_bytes(&self) -> u64 {
+        self.reservation.bytes()
+    }
+
+    /// The record without its archive identity or ledger reservation.
+    #[must_use]
+    pub fn into_untracked_record(self) -> Record {
+        self.record
+    }
+}
+
+/// Validated pairing of one [`RawSabArchive`] with the stream bytes it
+/// indexes.
+#[derive(Clone, Copy, Debug)]
+pub struct ArchiveLease<'a> {
+    archive: &'a RawSabArchive,
+    bytes: &'a [u8],
+}
+
+impl<'a> ArchiveLease<'a> {
+    pub(super) fn new(archive: &'a RawSabArchive, bytes: &'a [u8]) -> Option<Self> {
+        (u64_from_index(bytes.len()) == archive.byte_len
+            && fingerprint(bytes) == archive.fingerprint)
+            .then_some(Self { archive, bytes })
+    }
+
+    /// The leased archive.
+    #[must_use]
+    pub const fn archive(&self) -> &'a RawSabArchive {
+        self.archive
+    }
+
+    /// The leased stream bytes.
+    #[must_use]
+    pub const fn bytes(&self) -> &'a [u8] {
+        self.bytes
+    }
+
+    /// Bind a batch of this archive's revisions; `None` for a batch of
+    /// another archive.
+    #[must_use]
+    pub fn bind<'l>(&'l self, batch: &'l ArchiveRevisions) -> Option<BoundRevisions<'l>> {
+        (batch.archive == self.archive.key).then_some(BoundRevisions { lease: self, batch })
+    }
+
+    /// The stored bytes of the revision `key` names.
+    #[must_use]
+    pub fn record_bytes(&self, key: ArchiveRecordKey) -> Option<&'a [u8]> {
+        let meta = self.archive.meta_of(key)?;
+        Self::extent(meta).and_then(|(start, end)| self.bytes.get(start..end))
+    }
+
+    /// The states of the history as the shared history walks read them,
+    /// record bytes borrowed from the lease.
+    #[must_use]
+    pub fn state_views(&self) -> Vec<DeltaStateView<'a>> {
+        self.archive.state_views(self.bytes)
+    }
+
+    fn extent(meta: &RevisionMeta) -> Option<(usize, usize)> {
+        let start = usize::try_from(meta.byte_start()).ok()?;
+        let end = start.checked_add(usize::try_from(meta.byte_len()).ok()?)?;
+        Some((start, end))
+    }
+
+    fn meta_checked(&self, key: ArchiveRecordKey) -> Result<&'a RevisionMeta, MaterializeError> {
+        if key.archive != self.archive.key {
+            return Err(MaterializeError::ForeignArchive);
+        }
+        self.archive
+            .meta_of(key)
+            .ok_or(MaterializeError::UnknownRevision)
+    }
+
+    /// Materialize the revision `key` names as a speculative worker: the
+    /// ledger must hold its decoded bytes. Never charges a `DecodeContext`.
+    pub fn materialize(
+        &self,
+        key: ArchiveRecordKey,
+        ledger: &MemoryLedger,
+    ) -> Result<ArchivedRecord, MaterializeError> {
+        self.materialize_as(key, ledger, ExecutionAuthority::SpeculativeWorker)
+    }
+
+    /// Materialize the revision `key` names. The decoded token and
+    /// owned-string bytes are reserved in `ledger` before any token is
+    /// allocated. A speculative worker is refused when the ledger does not
+    /// hold them or they exceed [`MAX_MATERIALIZED_RECORD_BYTES`]; the global
+    /// coordinator reserves them as mandatory. The record keeps its exact
+    /// stream offset and length, takes its slot as index, and has its
+    /// non-negative references resolved to slots.
+    pub fn materialize_as(
+        &self,
+        key: ArchiveRecordKey,
+        ledger: &MemoryLedger,
+        authority: ExecutionAuthority,
+    ) -> Result<ArchivedRecord, MaterializeError> {
+        let meta = self.meta_checked(key)?;
+        let requested = meta.materialization_bytes();
+        let reservation = match authority {
+            ExecutionAuthority::SpeculativeWorker => (requested <= MAX_MATERIALIZED_RECORD_BYTES)
+                .then(|| ledger.try_reserve(requested))
+                .flatten()
+                .ok_or(MaterializeError::ReservationDenied { requested })?,
+            ExecutionAuthority::GlobalCoordinator => ledger
+                .try_reserve(requested)
+                .unwrap_or_else(|| ledger.reserve_mandatory(requested)),
+        };
+        let (start, end) =
+            Self::extent(meta).ok_or_else(|| malformed("record extent overflows"))?;
+        let capacity = usize::try_from(meta.token_count())
+            .map_err(|_| malformed("record token count exceeds the address space"))?;
+        let mut sink = CollectTokens {
+            tokens: Vec::with_capacity(capacity),
+        };
+        let mut scanner = RecordScanner::new(self.bytes, end, self.archive.width, false)
+            .map_err(|error| MaterializeError::Malformed(CodecError::malformed(error)))?;
+        match scanner.scan(start, &mut sink) {
+            Ok(RecordScan::Record { end: framed }) if framed == end => {}
+            Ok(_) => return Err(malformed("leased record does not frame to its extent")),
+            Err(failure) => return Err(MaterializeError::Malformed(stream_failure(failure))),
+        }
+        let mut tokens = sink.tokens;
+        for token in &mut tokens {
+            if let Token::Ref(reference) = token {
+                if *reference >= 0 {
+                    *reference = self
+                        .resolve(*reference)
+                        .ok_or_else(|| malformed("leased record names an unplaced revision"))?
+                        .get();
+                }
+            }
+        }
+        let index = meta
+            .resolved_slot()
+            .index()
+            .ok_or_else(|| malformed("record slot exceeds the address space"))?;
+        Ok(ArchivedRecord {
+            id: ArchiveRecordId {
+                archive: key.archive,
+                revision: key.revision,
+            },
+            record: Record {
+                index,
+                name: scanner.name().to_owned(),
+                tokens: TokenSlice::from_vec(tokens),
+                offset: start,
+                len: end - start,
+            },
+            reservation,
+        })
+    }
+
+    fn resolve(&self, revision: i64) -> Option<SlotId> {
+        *self
+            .archive
+            .rev_to_slot
+            .get(usize::try_from(revision).ok()?)?
+    }
+
+    /// A nonblocking cursor over the payload tokens of the revision `key`
+    /// names, references resolved to slots. It allocates per token only.
+    #[must_use]
+    pub fn cursor(&self, key: ArchiveRecordKey) -> Option<TokenCursor<'a>> {
+        let meta = self.archive.meta_of(key)?;
+        let (start, end) = Self::extent(meta)?;
+        Some(TokenCursor::new(*self, start, end, false))
+    }
+
+    /// A nonblocking cursor over the payload tokens of the byte span
+    /// `start..end`, which starts inside a payload.
+    #[must_use]
+    pub fn span_cursor(&self, start: u64, end: u64) -> Option<TokenCursor<'a>> {
+        let start = usize::try_from(start).ok()?;
+        let end = usize::try_from(end).ok()?;
+        (start <= end && end <= self.bytes.len()).then(|| TokenCursor::new(*self, start, end, true))
+    }
+
+    /// Chunk `index` of a revision, answered from the archive summary where
+    /// it holds the record and by streaming its bytes otherwise.
+    pub fn chunk(
+        &self,
+        key: ArchiveRecordKey,
+        index: usize,
+    ) -> Result<Option<ChunkSummary>, MaterializeError> {
+        let meta = self.meta_checked(key)?;
+        if let Ok(summary) = self.archive.chunk(key, index) {
+            return Ok(summary);
+        }
+        if u64_from_index(index) >= u64::from(meta.chunk_count()) {
+            return Ok(None);
+        }
+        let cursor = self.cursor(key).ok_or(MaterializeError::UnknownRevision)?;
+        let mut chunk = 0_usize;
+        for token in cursor {
+            let token =
+                token.map_err(|error| MaterializeError::Malformed(CodecError::malformed(error)))?;
+            if token.is_payload_ident() {
+                continue;
+            }
+            if chunk == index {
+                return Ok(Some(ChunkSummary::of_raw(&token)));
+            }
+            chunk += 1;
+        }
+        Ok(None)
+    }
+}
+
+fn stream_failure(failure: StreamFailure) -> CodecError {
+    match failure {
+        StreamFailure::Parse(error)
+        | StreamFailure::Malformed(error)
+        | StreamFailure::NotImplemented(error) => CodecError::malformed(error),
+        StreamFailure::Resource(error) => error.into(),
+        StreamFailure::Operation(error) => error.into_codec_error(),
+    }
+}
+
+struct CollectTokens {
+    tokens: Vec<Token>,
+}
+
+impl<'b> RecordSink<'b> for CollectTokens {
+    fn begin_payload(&mut self, _parts: &[&'b str]) {}
+
+    fn token(&mut self, token: ScanToken<'b>) {
+        self.tokens.push(token.into_token());
+    }
+
+    fn subtype_depth(&mut self, _depth: usize) -> Result<(), StreamFailure> {
+        Ok(())
+    }
+}
+
+/// Validated binding of an [`ArchiveRevisions`] batch to an
+/// [`ArchiveLease`]. Records materialize strictly by position
+/// `0..self.len()` inside the batch; no API takes a bare revision.
+#[derive(Clone, Copy, Debug)]
+pub struct BoundRevisions<'a> {
+    lease: &'a ArchiveLease<'a>,
+    batch: &'a ArchiveRevisions,
+}
+
+impl<'a> BoundRevisions<'a> {
+    /// Number of revisions in the batch.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.batch.len()
+    }
+
+    /// Whether the batch holds no revision.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.batch.is_empty()
+    }
+
+    /// The lease the batch is bound to.
+    #[must_use]
+    pub const fn lease(&self) -> &'a ArchiveLease<'a> {
+        self.lease
+    }
+
+    pub(super) const fn batch(&self) -> &'a ArchiveRevisions {
+        self.batch
+    }
+
+    /// The checked handle of the revision at `pos`.
+    #[must_use]
+    pub fn key_at(&self, pos: usize) -> Option<ArchiveRecordKey> {
+        self.batch.key_at(pos)
+    }
+
+    /// Metadata of the revision at `pos`.
+    #[must_use]
+    pub fn meta_at(&self, pos: usize) -> Option<&'a RevisionMeta> {
+        self.lease.archive.meta_of(self.batch.key_at(pos)?)
+    }
+
+    /// The entity slot of the revision at `pos`.
+    #[must_use]
+    pub fn slot_at(&self, pos: usize) -> Option<SlotId> {
+        self.meta_at(pos).map(RevisionMeta::resolved_slot)
+    }
+
+    /// Materialize the revision at `pos` as a speculative worker.
+    pub fn materialize_at(
+        &self,
+        pos: usize,
+        ledger: &MemoryLedger,
+    ) -> Result<ArchivedRecord, MaterializeError> {
+        self.materialize_at_as(pos, ledger, ExecutionAuthority::SpeculativeWorker)
+    }
+
+    /// Materialize the revision at `pos` under `authority`.
+    pub fn materialize_at_as(
+        &self,
+        pos: usize,
+        ledger: &MemoryLedger,
+        authority: ExecutionAuthority,
+    ) -> Result<ArchivedRecord, MaterializeError> {
+        let key = self
+            .batch
+            .key_at(pos)
+            .ok_or(MaterializeError::UnknownRevision)?;
+        self.lease.materialize_as(key, ledger, authority)
+    }
+}
+
+/// Nonblocking cursor over the payload tokens of one leased byte span. It
+/// reads one token per step straight from the stream, resolves non-negative
+/// references to slots, and holds no lock and no token buffer, so an
+/// oversized record or subtype definition is read without materializing it.
+#[derive(Clone, Debug)]
+pub struct TokenCursor<'a> {
+    lease: ArchiveLease<'a>,
+    pos: usize,
+    end: usize,
+    depth: usize,
+    name_done: bool,
+    done: bool,
+}
+
+impl<'a> TokenCursor<'a> {
+    fn new(lease: ArchiveLease<'a>, start: usize, end: usize, in_payload: bool) -> Self {
+        Self {
+            lease,
+            pos: start,
+            end,
+            depth: 0,
+            name_done: in_payload,
+            done: false,
+        }
+    }
+
+    /// Byte offset of the next token.
+    #[must_use]
+    pub const fn position(&self) -> usize {
+        self.pos
+    }
+
+    fn width(&self) -> RefWidth {
+        self.lease.archive.width
+    }
+}
+
+impl Iterator for TokenCursor<'_> {
+    type Item = Result<Token, StreamError>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let bytes = self.lease.bytes.get(..self.end)?;
+        loop {
+            if self.done || self.pos >= self.end {
+                return None;
+            }
+            let (lexed, next) = match lex(bytes, self.pos, self.width()) {
+                Ok(lexed) => lexed,
+                Err(error) => {
+                    self.done = true;
+                    return Some(Err(error));
+                }
+            };
+            self.pos = next;
+            let token = match lexed {
+                Lexed::Terminator if self.depth == 0 => {
+                    self.done = true;
+                    return None;
+                }
+                Lexed::Terminator => {
+                    self.done = true;
+                    return None;
+                }
+                Lexed::SubIdent(_) if !self.name_done => continue,
+                Lexed::Ident(_) if !self.name_done => {
+                    self.name_done = true;
+                    continue;
+                }
+                Lexed::Ident(raw) => match raw.text() {
+                    Ok(name) => Token::Ident(SymStr::intern(name)),
+                    Err(error) => return Some(Err(error)),
+                },
+                Lexed::SubIdent(raw) => match raw.text() {
+                    Ok(name) => Token::SubIdent(SymStr::intern(name)),
+                    Err(error) => return Some(Err(error)),
+                },
+                Lexed::Str(value) => {
+                    self.name_done = true;
+                    Token::Str(value.into_owned())
+                }
+                Lexed::Value(Token::SubtypeOpen) => {
+                    self.name_done = true;
+                    self.depth += 1;
+                    Token::SubtypeOpen
+                }
+                Lexed::Value(Token::SubtypeClose) => {
+                    self.depth = self.depth.saturating_sub(1);
+                    Token::SubtypeClose
+                }
+                Lexed::Value(Token::Ref(reference)) if reference >= 0 => {
+                    self.name_done = true;
+                    match self.lease.resolve(reference) {
+                        Some(slot) => Token::Ref(slot.get()),
+                        None => Token::Ref(reference),
+                    }
+                }
+                Lexed::Value(value) => {
+                    self.name_done = true;
+                    value
+                }
+            };
+            return Some(Ok(token));
+        }
+    }
+}
