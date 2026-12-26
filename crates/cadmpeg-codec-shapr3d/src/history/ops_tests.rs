@@ -2,6 +2,7 @@
 //! Public decode-path tests for history reference resolution and face/body
 //! operation readers.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Cursor;
 
 use cadmpeg_core::decode::DecodeDepth;
@@ -12,191 +13,100 @@ use cadmpeg_ir::design::ops::dressup::{ChamferSize, FilletSet, FilletSize, Offse
 use cadmpeg_ir::design::ops::shared::ToolDisposition;
 use cadmpeg_ir::design::options::BooleanOp;
 use cadmpeg_ir::design::selection::{PickResolution, Picks, UnresolvedPickReason};
+use cadmpeg_parasolid::records::PrimaryRecords;
+use cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout;
+use cadmpeg_parasolid::xt::node_kind::NodeKind;
+use cadmpeg_parasolid::xt::topology::{Graph, Node};
 
 use crate::loss::Shapr3dLossCode;
-use crate::test_support::{sqlite_db_with_tables, zip_archive, Field, TableData};
+use crate::test_support::{cube_stream, sqlite_db_with_tables, zip_archive, Field, TableData};
 use crate::Shapr3dCodec;
 
-const MISSING_TOL_BYTES: [u8; 8] = (-31_415_800_000_000.0_f64).to_be_bytes();
-
-fn put_u16(buf: &mut [u8], at: usize, value: u16) {
-    buf[at..at + 2].copy_from_slice(&value.to_be_bytes());
+struct CubeFixture {
+    stream: Vec<u8>,
+    body_id: String,
+    face_a_id: String,
+    edge_id: String,
 }
 
-fn put_u32(buf: &mut [u8], at: usize, value: u32) {
-    buf[at..at + 4].copy_from_slice(&value.to_be_bytes());
-}
-
-fn put_f64(buf: &mut [u8], at: usize, value: f64) {
-    buf[at..at + 8].copy_from_slice(&value.to_be_bytes());
-}
-
-fn rec(tag: u8, len: usize, xmt: u16, node_id: Option<u32>) -> Vec<u8> {
-    let mut out = vec![0_u8; len];
-    out[0] = 0;
-    out[1] = tag;
-    put_u16(&mut out, 2, xmt);
-    if let Some(id) = node_id {
-        put_u32(&mut out, 4, id);
+fn cube_partition_fixture(face_a_node: u32, face_b_node: u32, edge_node: u32) -> CubeFixture {
+    let mut stream = cube_stream();
+    let graph = Graph::parse(&stream, &ParasolidFixedLayout);
+    let body_xmt = graph
+        .of_kind(NodeKind::Body)
+        .next()
+        .expect("cube body")
+        .xmt();
+    let loop_face: BTreeMap<u32, u32> = graph
+        .of_kind(NodeKind::Loop)
+        .filter_map(|node| Some((node.xmt(), u32::from(node.loop_fields()?.face?))))
+        .collect();
+    let mut edge_faces: BTreeMap<u32, BTreeSet<u32>> = BTreeMap::new();
+    for fin in graph.of_kind(NodeKind::Fin) {
+        let Some(fields) = fin.fin_fields() else {
+            continue;
+        };
+        let (Some(loop_xmt), Some(edge_xmt)) =
+            (fields.loop_xmt.map(u32::from), fields.edge.map(u32::from))
+        else {
+            continue;
+        };
+        if let Some(&face_xmt) = loop_face.get(&loop_xmt) {
+            edge_faces.entry(edge_xmt).or_default().insert(face_xmt);
+        }
     }
-    out
-}
+    let (&edge_xmt, faces) = edge_faces
+        .iter()
+        .find(|(_, faces)| faces.len() == 2)
+        .expect("shared edge between two cube faces");
+    let mut face_iter = faces.iter().copied();
+    let face_a_xmt = face_iter.next().expect("face a");
+    let face_b_xmt = face_iter.next().expect("face b");
 
-fn two_face_partition_stream(face_a_node: u32, face_b_node: u32, edge_node: u32) -> Vec<u8> {
-    let mut stream = Vec::new();
-    stream.extend_from_slice(
-        b"PS\x00\x00\x00/: TRANSMIT FILE (partition) created by modeller\x00\x00\x00\x0fSCH_TEST_1_9999\x00",
+    let patches: BTreeMap<u32, u32> = BTreeMap::from([
+        (face_a_xmt, face_a_node),
+        (face_b_xmt, face_b_node),
+        (edge_xmt, edge_node),
+    ]);
+    let starts: Vec<(usize, u32)> = PrimaryRecords::read(&stream)
+        .expect("cube frames")
+        .expect("cube records")
+        .nodes()
+        .filter_map(|node| Some((node.range().start + 4, *patches.get(&node.index())?)))
+        .collect();
+    assert_eq!(starts.len(), 3, "expected face a, face b, and edge records");
+    for (at, value) in starts {
+        stream[at..at + 4].copy_from_slice(&value.to_be_bytes());
+    }
+    let check = Graph::parse(&stream, &ParasolidFixedLayout);
+    assert_eq!(
+        check
+            .of_kind(NodeKind::Face)
+            .find(|n| n.xmt() == face_a_xmt)
+            .and_then(Node::node_id),
+        Some(face_a_node)
+    );
+    assert_eq!(
+        check
+            .of_kind(NodeKind::Face)
+            .find(|n| n.xmt() == face_b_xmt)
+            .and_then(Node::node_id),
+        Some(face_b_node)
+    );
+    assert_eq!(
+        check
+            .of_kind(NodeKind::Edge)
+            .find(|n| n.xmt() == edge_xmt)
+            .and_then(Node::node_id),
+        Some(edge_node)
     );
 
-    // BODY #2
-    let body = rec(12, 24, 2, None);
-    stream.extend(body);
-
-    // SHELL #3 belonging to BODY #2, REGION #14, first FACE #4
-    let mut shell = rec(13, 24, 3, Some(10));
-    put_u16(&mut shell, 8, 1);
-    put_u16(&mut shell, 10, 2);
-    put_u16(&mut shell, 12, 1);
-    put_u16(&mut shell, 14, 4);
-    put_u16(&mut shell, 16, 1);
-    put_u16(&mut shell, 18, 1);
-    put_u16(&mut shell, 20, 14);
-    put_u16(&mut shell, 22, 1);
-    stream.extend(shell);
-
-    // FACE #4 (node_id = face_a_node)
-    let mut face_a = rec(14, 39, 4, Some(face_a_node));
-    put_u16(&mut face_a, 8, 1);
-    face_a[10..18].copy_from_slice(&MISSING_TOL_BYTES);
-    put_u16(&mut face_a, 18, 5);
-    put_u16(&mut face_a, 20, 1);
-    put_u16(&mut face_a, 22, 6);
-    put_u16(&mut face_a, 24, 3);
-    put_u16(&mut face_a, 26, 12);
-    face_a[28] = b'+';
-    for off in [29, 31, 33, 35, 37] {
-        put_u16(&mut face_a, off, 1);
+    CubeFixture {
+        stream,
+        body_id: format!("shapr3d:p500:body#{body_xmt}"),
+        face_a_id: format!("shapr3d:p500:face#{face_a_xmt}"),
+        edge_id: format!("shapr3d:p500:edge#{edge_xmt}"),
     }
-    stream.extend(face_a);
-
-    // FACE #5 (node_id = face_b_node)
-    let mut face_b = rec(14, 39, 5, Some(face_b_node));
-    put_u16(&mut face_b, 8, 1);
-    face_b[10..18].copy_from_slice(&MISSING_TOL_BYTES);
-    put_u16(&mut face_b, 18, 1);
-    put_u16(&mut face_b, 20, 4);
-    put_u16(&mut face_b, 22, 7);
-    put_u16(&mut face_b, 24, 3);
-    put_u16(&mut face_b, 26, 12);
-    face_b[28] = b'+';
-    for off in [29, 31, 33, 35, 37] {
-        put_u16(&mut face_b, off, 1);
-    }
-    stream.extend(face_b);
-
-    // LOOP #6 on FACE #4
-    let mut loop_a = rec(15, 16, 6, Some(20));
-    put_u16(&mut loop_a, 8, 1);
-    put_u16(&mut loop_a, 10, 8);
-    put_u16(&mut loop_a, 12, 4);
-    put_u16(&mut loop_a, 14, 1);
-    stream.extend(loop_a);
-
-    // LOOP #7 on FACE #5
-    let mut loop_b = rec(15, 16, 7, Some(21));
-    put_u16(&mut loop_b, 8, 1);
-    put_u16(&mut loop_b, 10, 9);
-    put_u16(&mut loop_b, 12, 5);
-    put_u16(&mut loop_b, 14, 1);
-    stream.extend(loop_b);
-
-    // FIN #8 in LOOP #6 on EDGE #10 (no node_id field)
-    let mut fin_a = rec(17, 23, 8, None);
-    put_u16(&mut fin_a, 4, 1);
-    put_u16(&mut fin_a, 6, 6);
-    put_u16(&mut fin_a, 8, 8);
-    put_u16(&mut fin_a, 10, 8);
-    put_u16(&mut fin_a, 12, 11);
-    put_u16(&mut fin_a, 14, 9);
-    put_u16(&mut fin_a, 16, 10);
-    put_u16(&mut fin_a, 18, 1);
-    put_u16(&mut fin_a, 20, 1);
-    fin_a[22] = b'+';
-    stream.extend(fin_a);
-
-    // FIN #9 in LOOP #7 on EDGE #10
-    let mut fin_b = rec(17, 23, 9, None);
-    put_u16(&mut fin_b, 4, 1);
-    put_u16(&mut fin_b, 6, 7);
-    put_u16(&mut fin_b, 8, 9);
-    put_u16(&mut fin_b, 10, 9);
-    put_u16(&mut fin_b, 12, 11);
-    put_u16(&mut fin_b, 14, 8);
-    put_u16(&mut fin_b, 16, 10);
-    put_u16(&mut fin_b, 18, 1);
-    put_u16(&mut fin_b, 20, 1);
-    fin_b[22] = b'-';
-    stream.extend(fin_b);
-
-    // EDGE #10 (node_id = edge_node)
-    let mut edge = rec(16, 32, 10, Some(edge_node));
-    put_u16(&mut edge, 8, 1);
-    edge[10..18].copy_from_slice(&MISSING_TOL_BYTES);
-    put_u16(&mut edge, 18, 8);
-    put_u16(&mut edge, 20, 1);
-    put_u16(&mut edge, 22, 1);
-    put_u16(&mut edge, 24, 13);
-    put_u16(&mut edge, 26, 1);
-    put_u16(&mut edge, 28, 1);
-    put_u16(&mut edge, 30, 1);
-    stream.extend(edge);
-
-    // VERTEX #11
-    let mut vertex = rec(18, 28, 11, Some(301));
-    put_u16(&mut vertex, 8, 1);
-    put_u16(&mut vertex, 10, 8);
-    put_u16(&mut vertex, 12, 1);
-    put_u16(&mut vertex, 14, 1);
-    put_u16(&mut vertex, 16, 15);
-    vertex[18..26].copy_from_slice(&MISSING_TOL_BYTES);
-    put_u16(&mut vertex, 26, 1);
-    stream.extend(vertex);
-
-    // PLANE #12
-    let mut plane = rec(50, 91, 12, Some(401));
-    put_u16(&mut plane, 8, 1);
-    put_u16(&mut plane, 10, 1);
-    put_u16(&mut plane, 12, 1);
-    put_u16(&mut plane, 14, 1);
-    put_u16(&mut plane, 16, 1);
-    plane[18] = b'+';
-    put_f64(&mut plane, 59, 1.0);
-    put_f64(&mut plane, 67, 1.0);
-    stream.extend(plane);
-
-    // LINE #13
-    let mut line = rec(30, 67, 13, Some(402));
-    put_u16(&mut line, 8, 1);
-    put_u16(&mut line, 10, 1);
-    put_u16(&mut line, 12, 1);
-    put_u16(&mut line, 14, 1);
-    put_u16(&mut line, 16, 1);
-    line[18] = b'+';
-    put_f64(&mut line, 43, 1.0);
-    stream.extend(line);
-
-    // REGION #14
-    let region = rec(19, 16, 14, None);
-    stream.extend(region);
-
-    // POINT #15
-    let mut point = rec(29, 40, 15, Some(501));
-    for off in [8, 10, 12, 14] {
-        put_u16(&mut point, off, 1);
-    }
-    stream.extend(point);
-
-    stream
 }
 
 fn mp_array(items: &[Vec<u8>]) -> Vec<u8> {
@@ -456,7 +366,7 @@ fn single_set_resolved_id(picks: &Picks<cadmpeg_ir::design::selection::Unordered
 
 #[test]
 fn decodes_fillet_on_edge_and_face_boundary_via_node_id() {
-    let (stream, _, fa_xmt, _, e_xmt) = super::core_ops_tests::cube_with_node_ids(1001, 1002, 2001);
+    let fixture = cube_partition_fixture(1001, 1002, 2001);
     let names = vec![
         (
             10,
@@ -516,7 +426,7 @@ fn decodes_fillet_on_edge_and_face_boundary_via_node_id() {
         ),
         (400, 3, mp_lit_name_list(&[14])),
     ];
-    let archive = build_archive(&nodes, &names, &calls, &stream);
+    let archive = build_archive(&nodes, &names, &calls, &fixture.stream);
     let (features, losses) = decode_design(&archive);
     assert_eq!(features.len(), 2);
 
@@ -526,10 +436,7 @@ fn decodes_fillet_on_edge_and_face_boundary_via_node_id() {
     let FilletSet::Edges { edges, section, .. } = &edge_fillet.sets[0] else {
         panic!("expected edge set");
     };
-    assert_eq!(
-        single_resolved_id(&edges.picks),
-        format!("shapr3d:p500:edge#{e_xmt}")
-    );
+    assert_eq!(single_resolved_id(&edges.picks), fixture.edge_id);
     assert!(matches!(
         &section.size,
         Some(FilletSize::Radius(Dimension::Literal(r))) if (r.get() - 3.0).abs() < 1e-9
@@ -541,10 +448,7 @@ fn decodes_fillet_on_edge_and_face_boundary_via_node_id() {
     let FilletSet::Edges { edges, .. } = &face_fillet.sets[0] else {
         panic!("expected edge set carrying face target");
     };
-    assert_eq!(
-        single_resolved_id(&edges.picks),
-        format!("shapr3d:p500:face#{fa_xmt}")
-    );
+    assert_eq!(single_resolved_id(&edges.picks), fixture.face_a_id);
     assert!(losses
         .iter()
         .any(|note| Shapr3dLossCode::HistoryOptionPartial.matches(note)));
@@ -552,7 +456,7 @@ fn decodes_fillet_on_edge_and_face_boundary_via_node_id() {
 
 #[test]
 fn decodes_chamfer_with_two_distances() {
-    let (stream, _, fa_xmt, _, e_xmt) = super::core_ops_tests::cube_with_node_ids(1001, 1002, 2001);
+    let fixture = cube_partition_fixture(1001, 1002, 2001);
     let names = vec![
         (
             10,
@@ -591,19 +495,16 @@ fn decodes_chamfer_with_two_distances() {
         (304, 3, mp_lit_length(0.005)),
         (305, 3, mp_lit_bool(false)),
     ];
-    let archive = build_archive(&nodes, &names, &calls, &stream);
+    let archive = build_archive(&nodes, &names, &calls, &fixture.stream);
     let (features, _) = decode_design(&archive);
     let FeatureOperation::Chamfer(chamfer) = &features[0].definition.operation else {
         panic!("expected Chamfer");
     };
     let set = &chamfer.sets[0];
-    assert_eq!(
-        single_set_resolved_id(&set.edges.picks),
-        format!("shapr3d:p500:edge#{e_xmt}")
-    );
+    assert_eq!(single_set_resolved_id(&set.edges.picks), fixture.edge_id);
     assert_eq!(
         single_set_resolved_id(&set.reference.as_ref().expect("reference face").picks),
-        format!("shapr3d:p500:face#{fa_xmt}")
+        fixture.face_a_id
     );
     assert!(matches!(
         &set.size,
@@ -616,7 +517,7 @@ fn decodes_chamfer_with_two_distances() {
 
 #[test]
 fn decodes_face_offset_direct_and_reference_modes() {
-    let (stream, _, fa_xmt, _, _) = super::core_ops_tests::cube_with_node_ids(1001, 1002, 2001);
+    let fixture = cube_partition_fixture(1001, 1002, 2001);
     let names = vec![
         (
             10,
@@ -662,7 +563,7 @@ fn decodes_face_offset_direct_and_reference_modes() {
         (403, 3, mp_lit_int(3)),
         (404, 3, mp_lit_name_list(&[11])),
     ];
-    let archive = build_archive(&nodes, &names, &calls, &stream);
+    let archive = build_archive(&nodes, &names, &calls, &fixture.stream);
     let (features, losses) = decode_design(&archive);
     let FeatureOperation::Offset(direct) = &features[0].definition.operation else {
         panic!("expected Offset");
@@ -670,7 +571,7 @@ fn decodes_face_offset_direct_and_reference_modes() {
     assert_eq!(direct.result, OffsetResult::Move {});
     assert_eq!(
         single_set_resolved_id(&direct.sets[0].faces.picks),
-        format!("shapr3d:p500:face#{fa_xmt}")
+        fixture.face_a_id
     );
     assert!(matches!(
         &direct.sets[0].distance,
@@ -692,7 +593,7 @@ fn decodes_face_offset_direct_and_reference_modes() {
 
 #[test]
 fn vanished_edge_remains_unresolved_native_reference() {
-    let stream = two_face_partition_stream(1001, 1002, 2001);
+    let fixture = cube_partition_fixture(1001, 1002, 2001);
     let names = vec![
         (
             10,
@@ -740,7 +641,7 @@ fn vanished_edge_remains_unresolved_native_reference() {
         (307, 3, mp_lit_bool(false)),
         (308, 3, mp_lit_int(0)),
     ];
-    let archive = build_archive(&nodes, &names, &calls, &stream);
+    let archive = build_archive(&nodes, &names, &calls, &fixture.stream);
     let (features, losses) = decode_design(&archive);
     let FeatureOperation::Fillet(fillet) = &features[0].definition.operation else {
         panic!("expected Fillet");
@@ -765,7 +666,7 @@ fn vanished_edge_remains_unresolved_native_reference() {
 
 #[test]
 fn decodes_boolean_join_and_keeps_unproven_mode_native() {
-    let (stream, body_xmt, _, _, _) = super::core_ops_tests::cube_with_node_ids(1001, 1002, 2001);
+    let fixture = cube_partition_fixture(1001, 1002, 2001);
     let names = vec![(
         10,
         0,
@@ -796,7 +697,7 @@ fn decodes_boolean_join_and_keeps_unproven_mode_native() {
         (303, 3, mp_lit_bool(true)),
         (304, 3, mp_lit_int(1)),
     ];
-    let archive = build_archive(&nodes, &names, &calls, &stream);
+    let archive = build_archive(&nodes, &names, &calls, &fixture.stream);
     let (features, losses) = decode_design(&archive);
     let FeatureOperation::Combine(join) = &features[0].definition.operation else {
         panic!("expected Combine");
@@ -804,10 +705,7 @@ fn decodes_boolean_join_and_keeps_unproven_mode_native() {
     assert_eq!(join.op, Some(BooleanOp::Join));
     assert_eq!(join.tools_after, Some(ToolDisposition::Consumed));
     let target = join.target.as_ref().expect("target selection");
-    assert_eq!(
-        single_set_resolved_id(&target.picks),
-        format!("shapr3d:p500:body#{body_xmt}")
-    );
+    assert_eq!(single_set_resolved_id(&target.picks), fixture.body_id);
 
     let FeatureOperation::Combine(other) = &features[1].definition.operation else {
         panic!("expected Combine");
@@ -821,7 +719,7 @@ fn decodes_boolean_join_and_keeps_unproven_mode_native() {
 
 #[test]
 fn operation_with_unknown_param_count_falls_back_to_native() {
-    let stream = two_face_partition_stream(1001, 1002, 2001);
+    let fixture = cube_partition_fixture(1001, 1002, 2001);
     let nodes = vec![
         (100, 0, mp_root(&[200, 201])),
         (
@@ -839,7 +737,7 @@ fn operation_with_unknown_param_count_falls_back_to_native() {
         (302, 3, mp_lit_int(0)),
         (303, 3, mp_lit_int(0)),
     ];
-    let archive = build_archive(&nodes, &[], &[], &stream);
+    let archive = build_archive(&nodes, &[], &[], &fixture.stream);
     let (features, losses) = decode_design(&archive);
     assert!(matches!(
         &features[0].definition.operation,

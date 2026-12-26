@@ -20,6 +20,8 @@ use super::tree::StepNode;
 pub(crate) struct StepOutputs {
     /// Current live partitions created by each step node.
     pub(crate) created_by_step: BTreeMap<i64, Vec<i64>>,
+    /// Partitions created by each step node that were later consumed or deleted.
+    pub(crate) consumed_by_step: BTreeMap<i64, Vec<i64>>,
     /// Current live partitions last modified by each step node.
     pub(crate) last_changed_by_step: BTreeMap<i64, Vec<i64>>,
     /// Exact mapping from `ImportedBodyID` to `PartitionID` when proven.
@@ -38,8 +40,8 @@ impl StepOutputs {
 
         let mut creator: BTreeMap<i64, i64> = BTreeMap::new();
         let mut last_changer: BTreeMap<i64, i64> = BTreeMap::new();
-        let mut deleted: BTreeSet<i64> = BTreeSet::new();
         let mut seen: BTreeSet<i64> = BTreeSet::new();
+        let removed = calls.removed_partitions();
 
         for record in &calls.records {
             let step_id = record.key.node_id;
@@ -47,10 +49,7 @@ impl StepOutputs {
                 CallKind::ModelerEffects | CallKind::PersistedCalls3 => {
                     for &(pid, mark) in &record.partitions {
                         seen.insert(pid);
-                        if mark == -1 {
-                            deleted.insert(pid);
-                        } else {
-                            deleted.remove(&pid);
+                        if mark != -1 {
                             creator.entry(pid).or_insert(step_id);
                             last_changer.insert(pid, step_id);
                         }
@@ -58,9 +57,6 @@ impl StepOutputs {
                     if calls.kind == CallKind::PersistedCalls3 {
                         for entry in &record.record_entries {
                             seen.insert(entry.partition_id);
-                            if entry.consumed {
-                                deleted.insert(entry.partition_id);
-                            }
                         }
                     }
                     if record.op_name.as_deref() == Some("MaterializeImportedBodies") {
@@ -78,7 +74,6 @@ impl StepOutputs {
                 CallKind::PersistedCalls5 | CallKind::PersistedCalls6 => {
                     for entry in &record.created {
                         seen.insert(entry.partition_id);
-                        deleted.remove(&entry.partition_id);
                         creator.entry(entry.partition_id).or_insert(step_id);
                         last_changer.insert(entry.partition_id, step_id);
                         if record.op_name.as_deref() == Some("MaterializeImportedBodies") {
@@ -86,40 +81,22 @@ impl StepOutputs {
                                 .insert(entry.first_id, entry.partition_id);
                         }
                     }
-                    if record.partition_states.is_empty() {
-                        for entry in &record.touched {
-                            seen.insert(entry.partition_id);
-                            match entry.state {
-                                TouchState::Changed => {
-                                    deleted.remove(&entry.partition_id);
-                                    creator.entry(entry.partition_id).or_insert(step_id);
-                                    last_changer.insert(entry.partition_id, step_id);
-                                }
-                                TouchState::UsedUp => {
-                                    deleted.insert(entry.partition_id);
-                                }
-                                TouchState::Kept => {}
-                            }
+                    for &(pid, state) in &record.partition_states {
+                        seen.insert(pid);
+                        if state == TouchState::Changed {
+                            creator.entry(pid).or_insert(step_id);
+                            last_changer.insert(pid, step_id);
                         }
-                    } else {
-                        for &(pid, state) in &record.partition_states {
-                            seen.insert(pid);
-                            match state {
-                                TouchState::Changed => {
-                                    deleted.remove(&pid);
-                                    creator.entry(pid).or_insert(step_id);
-                                    last_changer.insert(pid, step_id);
-                                }
-                                TouchState::UsedUp => {
-                                    deleted.insert(pid);
-                                }
-                                TouchState::Kept => {}
-                            }
+                    }
+                    for entry in &record.touched {
+                        seen.insert(entry.partition_id);
+                        if entry.state == TouchState::Changed {
+                            creator.entry(entry.partition_id).or_insert(step_id);
+                            last_changer.insert(entry.partition_id, step_id);
                         }
                     }
                     for entry in &record.forked {
                         seen.insert(entry.new_partition_id);
-                        deleted.remove(&entry.new_partition_id);
                         creator.entry(entry.new_partition_id).or_insert(step_id);
                         last_changer.insert(entry.new_partition_id, step_id);
                     }
@@ -129,9 +106,10 @@ impl StepOutputs {
         }
 
         let mut created_sets: BTreeMap<i64, BTreeSet<i64>> = BTreeMap::new();
+        let mut consumed_sets: BTreeMap<i64, BTreeSet<i64>> = BTreeMap::new();
         let mut changed_sets: BTreeMap<i64, BTreeSet<i64>> = BTreeMap::new();
         for pid in seen {
-            if !deleted.contains(&pid) {
+            if !removed.contains(&pid) {
                 out.live_partitions.insert(pid);
                 if let Some(&step_id) = creator.get(&pid) {
                     created_sets.entry(step_id).or_default().insert(pid);
@@ -139,9 +117,15 @@ impl StepOutputs {
                 if let Some(&step_id) = last_changer.get(&pid) {
                     changed_sets.entry(step_id).or_default().insert(pid);
                 }
+            } else if let Some(&step_id) = creator.get(&pid) {
+                consumed_sets.entry(step_id).or_default().insert(pid);
             }
         }
         out.created_by_step = created_sets
+            .into_iter()
+            .map(|(k, v)| (k, v.into_iter().collect()))
+            .collect();
+        out.consumed_by_step = consumed_sets
             .into_iter()
             .map(|(k, v)| (k, v.into_iter().collect()))
             .collect();
@@ -150,6 +134,21 @@ impl StepOutputs {
             .map(|(k, v)| (k, v.into_iter().collect()))
             .collect();
         out
+    }
+
+    /// Return `"consumed"` or `"partially_consumed"` when outputs created by
+    /// `step_id` were consumed or deleted by later steps.
+    pub(crate) fn output_state_for_step(&self, step_id: i64) -> Option<&'static str> {
+        let consumed = self.consumed_by_step.get(&step_id).map_or(0, Vec::len);
+        if consumed == 0 {
+            return None;
+        }
+        let live = self.created_by_step.get(&step_id).map_or(0, Vec::len);
+        if live == 0 {
+            Some("consumed")
+        } else {
+            Some("partially_consumed")
+        }
     }
 
     /// Resolve the live [`BodyId`] list attributed to `step_id` against
@@ -379,6 +378,7 @@ mod tests {
             new_partition_id: 300,
         });
         let mut r_del = mk_record(40, "Delete");
+        r_del.partition_states.push((400, TouchState::UsedUp));
         r_del.touched.push(CallTouched {
             tag: 4,
             partition_id: 400,
@@ -411,6 +411,9 @@ mod tests {
         assert!(outputs.live_partitions.contains(&300));
         assert!(!outputs.live_partitions.contains(&400));
         assert_eq!(outputs.created_by_step.get(&20), Some(&vec![200]));
+        assert_eq!(outputs.consumed_by_step.get(&5), Some(&vec![400]));
+        assert_eq!(outputs.output_state_for_step(5), Some("consumed"));
+        assert_eq!(outputs.output_state_for_step(20), None);
         assert_eq!(outputs.last_changed_by_step.get(&30), Some(&vec![200, 300]));
 
         let b100 = test_body_id("b100");

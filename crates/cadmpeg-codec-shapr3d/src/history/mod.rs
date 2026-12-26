@@ -40,6 +40,7 @@ use self::ids::timeline_container_id;
 use self::outputs::StepOutputs;
 use self::refs::{PartitionTopology, TopologyResolver};
 use self::tree::HistoryTree;
+use self::value::insert_native_option;
 
 /// Parameters bundling preloaded workspace tables and live body topologies
 /// passed into [`decode_into`].
@@ -157,6 +158,18 @@ pub(crate) fn decode_into(
             import_step_ids.insert(step.id);
         }
         let mut feature = decode_step(&mut ctx, step);
+        if let Some(state) = step_outputs
+            .as_ref()
+            .and_then(|out| out.output_state_for_step(step.id))
+        {
+            if let Some(native_options) = feature.definition.operation.native_options_mut() {
+                insert_native_option(
+                    native_options,
+                    "output_state",
+                    cadmpeg_ir::design::options::NativeOption::text(state),
+                );
+            }
+        }
         if let FeatureOperation::Sketch(sketch_id) = &feature.definition.operation {
             if let Some(owner) = sketch_owners.get(sketch_id) {
                 if claimed_sketches.insert(sketch_id.clone()) {

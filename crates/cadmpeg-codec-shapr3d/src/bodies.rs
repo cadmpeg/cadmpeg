@@ -53,9 +53,10 @@ use rmp::decode;
 use rmp::Marker;
 
 use crate::dialect;
+use crate::history::refs::PartitionTopology;
 use crate::items::BodySourceRef;
 use crate::loss::Shapr3dLossCode;
-use crate::names::{CallKind, CallTable, TouchState};
+use crate::names::CallTable;
 use crate::sqlite::{ScanOutcome, SqliteDb};
 
 const METRES_TO_MM: f64 = 1000.0;
@@ -67,9 +68,8 @@ pub(crate) struct BodyDecodeOutcome {
     pub(crate) transferred: bool,
     pub(crate) scan_capped: bool,
     pub(crate) body_sources: Vec<BodySourceRef>,
-    pub(crate) partition_topologies: BTreeMap<i64, crate::history::refs::PartitionTopology>,
-    pub(crate) imported_topologies:
-        BTreeMap<i64, (BodyId, crate::history::refs::PartitionTopology)>,
+    pub(crate) partition_topologies: BTreeMap<i64, PartitionTopology>,
+    pub(crate) imported_topologies: BTreeMap<i64, (BodyId, PartitionTopology)>,
 }
 
 struct BodySource {
@@ -87,8 +87,9 @@ struct DecodeSink {
     unknowns: Vec<UnknownRecord>,
     given_up: Vec<GivenUpPart>,
     body_sources: Vec<BodySourceRef>,
-    partition_topologies: BTreeMap<i64, crate::history::refs::PartitionTopology>,
-    imported_topologies: BTreeMap<i64, (BodyId, crate::history::refs::PartitionTopology)>,
+    partition_topologies: BTreeMap<i64, PartitionTopology>,
+    imported_topologies: BTreeMap<i64, (BodyId, PartitionTopology)>,
+    collect_history_topology: bool,
     losses: Vec<LossNote>,
 }
 
@@ -96,6 +97,7 @@ pub(crate) fn decode_bodies(
     ctx: &DecodeContext<'_>,
     db: &SqliteDb<'_>,
     calls: Option<&CallTable>,
+    collect_history_topology: bool,
     ir: &mut CadIr,
     source_fidelity: &mut SourceFidelity,
     losses: &mut Vec<LossNote>,
@@ -109,6 +111,7 @@ pub(crate) fn decode_bodies(
         body_sources: Vec::new(),
         partition_topologies: BTreeMap::new(),
         imported_topologies: BTreeMap::new(),
+        collect_history_topology,
         losses: std::mem::take(losses),
     };
     for source in sources {
@@ -243,7 +246,7 @@ fn collect_chunked_revisions(
         *scan_capped |= outcome == ScanOutcome::Capped;
     }
 
-    let removed = removed_partitions(calls);
+    let removed = calls.map(CallTable::removed_partitions).unwrap_or_default();
     let mut sources = Vec::new();
     for (pid, chunks) in stable_chunks {
         if removed.contains(&pid) {
@@ -384,7 +387,7 @@ fn collect_single_partitions(
     })?;
     *scan_capped |= outcome == ScanOutcome::Capped;
 
-    let removed = removed_partitions(calls);
+    let removed = calls.map(CallTable::removed_partitions).unwrap_or_default();
     let mut sources = Vec::new();
     for (pid, entry) in rows {
         if removed.contains(&pid) {
@@ -775,7 +778,7 @@ struct BodyHost {
     retained: bool,
     face_node_ids: BTreeMap<String, i64>,
     collect_topology: bool,
-    topology: Option<crate::history::refs::PartitionTopology>,
+    topology: Option<PartitionTopology>,
 }
 
 impl XtHostHooks for BodyHost {
@@ -806,8 +809,9 @@ impl XtHostHooks for BodyHost {
         _ctx: &DecodeContext<'_>,
         parsed: &mut ParsedStreams<'_>,
     ) -> Result<(), CodecError> {
+        let graph = &parsed.stream(0).graph;
         if let Ok(scope) = XtIdScope::new("shapr3d", &self.scope) {
-            for node in parsed.stream(0).graph.nodes() {
+            for node in graph.nodes() {
                 if node.kind() == NodeKind::Face {
                     if let (Some(node_id), Ok(face_id)) = (
                         node.node_id(),
@@ -820,11 +824,8 @@ impl XtHostHooks for BodyHost {
             }
         }
         if self.collect_topology {
-            self.topology = Some(crate::history::refs::PartitionTopology::from_graph(
-                &parsed.stream(0).graph,
-                &format!("shapr3d:{}", self.scope),
-                None,
-            ));
+            let topo_scope = format!("shapr3d:{}", self.scope);
+            self.topology = Some(PartitionTopology::from_graph(graph, &topo_scope, None));
         }
         Ok(())
     }
@@ -877,6 +878,7 @@ fn decode_one_body(
     let unknowns = &mut sink.unknowns;
     let given_up = &mut sink.given_up;
     let body_sources = &mut sink.body_sources;
+    let collect_history_topology = sink.collect_history_topology;
     let losses = &mut sink.losses;
     let label = &source.label;
     let payload = if source.bytes.starts_with(b"PS") {
@@ -972,13 +974,15 @@ fn decode_one_body(
         schema: None,
         mesh_file: None,
     }];
+    let collect_topology = collect_history_topology
+        && (source.partition_id.is_some() || source.import_body_id.is_some());
     let mut host = BodyHost {
         name: name.clone(),
         scope: source.scope.clone(),
         admitted_entities: 0,
         retained: false,
         face_node_ids: BTreeMap::new(),
-        collect_topology: source.partition_id.is_some() || source.import_body_id.is_some(),
+        collect_topology,
         topology: None,
     };
     let mut xt_host = XtHost {
@@ -1104,14 +1108,17 @@ fn decode_one_body(
         });
     }
     if let Some(mut topo) = host.topology.take() {
-        if geometry.bodies.len() == 1 {
-            topo.body_id = Some(geometry.bodies[0].id.clone());
-        }
-        if let Some(pid) = source.partition_id {
-            sink.partition_topologies.insert(pid, topo);
-        } else if let Some(imp_id) = source.import_body_id {
-            if let Some(body_id) = topo.body_id.clone() {
-                sink.imported_topologies.insert(imp_id, (body_id, topo));
+        if !geometry.bodies.is_empty() {
+            let unique_body = (geometry.bodies.len() == 1).then(|| geometry.bodies[0].id.clone());
+            if unique_body.is_some() {
+                topo.body_id.clone_from(&unique_body);
+            }
+            if let Some(pid) = source.partition_id {
+                sink.partition_topologies.insert(pid, topo);
+            } else if let Some(imp_id) = source.import_body_id {
+                if let Some(body_id) = unique_body.or_else(|| topo.body_id.clone()) {
+                    sink.imported_topologies.insert(imp_id, (body_id, topo));
+                }
             }
         }
     }
@@ -1177,55 +1184,6 @@ fn apply_source_overrides(body: &mut Body, source: &BodySource) {
     if let Some(transform) = source.transform {
         body.transform = Some(transform);
     }
-}
-
-fn removed_partitions(calls: Option<&CallTable>) -> BTreeSet<i64> {
-    let Some(calls) = calls else {
-        return BTreeSet::new();
-    };
-    let mut removed = BTreeSet::new();
-    for rec in &calls.records {
-        match rec.kind {
-            CallKind::ModelerEffects => {
-                for &(pid, mark) in &rec.partitions {
-                    if mark == -1 {
-                        removed.insert(pid);
-                    } else {
-                        removed.remove(&pid);
-                    }
-                }
-            }
-            CallKind::PersistedCalls3 => {
-                for &(pid, mark) in &rec.partitions {
-                    if mark == -1 {
-                        removed.insert(pid);
-                    } else {
-                        removed.remove(&pid);
-                    }
-                }
-                for entry in &rec.record_entries {
-                    if entry.consumed {
-                        removed.insert(entry.partition_id);
-                    }
-                }
-            }
-            CallKind::PersistedCalls5 | CallKind::PersistedCalls6 => {
-                for &(pid, state) in &rec.partition_states {
-                    match state {
-                        TouchState::UsedUp => {
-                            removed.insert(pid);
-                        }
-                        TouchState::Changed => {
-                            removed.remove(&pid);
-                        }
-                        TouchState::Kept => {}
-                    }
-                }
-            }
-            CallKind::None | CallKind::Other => {}
-        }
-    }
-    removed
 }
 
 fn completion_messages(completion: BoundaryCompletion) -> Vec<String> {

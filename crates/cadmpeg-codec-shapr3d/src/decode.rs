@@ -114,10 +114,13 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                                 None
                             }
                         };
+                        let collect_history_topology = summary.has_history_tables
+                            && ctx.depth().scope().holds(ArenaClass::Design);
                         let outcome = bodies::decode_bodies(
                             ctx,
                             &db,
                             shared_calls.as_ref(),
+                            collect_history_topology,
                             &mut ir,
                             &mut source_fidelity,
                             &mut losses,
@@ -200,7 +203,10 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                                 }
                                 if !calls_loaded {
                                     shared_calls = match names::read_calls(&db) {
-                                        Ok(table) => Some(table),
+                                        Ok(table) => {
+                                            scan_capped |= table.scan_capped;
+                                            Some(table)
+                                        }
                                         Err(
                                             error @ (CodecError::ResourceLimit(_)
                                             | CodecError::Io(_)),
