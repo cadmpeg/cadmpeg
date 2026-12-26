@@ -503,6 +503,7 @@ pub(crate) enum F3dLossCode {
     HistoryNewComponentUnread,
     HistoryNewComponentStepFlagAssumed,
     HistoryNewComponentFormAssumed,
+    HistoryExternalDeriveLayoutAssumed,
     HistoryStateUnread,
     HistoryStatesUnread,
     HistoryStateBodyOmitted,
@@ -799,6 +800,13 @@ pub(crate) enum F3dLossCode {
     FeatureSplitToolFaceUnresolved,
     FeatureSplitSketchNormalAssumed,
     FeatureSelectionSketchOrBodyAssumed,
+    /// A derive record that a feature links is read in the form that the
+    /// version of its type, or of its base type, is assumed to select. The
+    /// document that it names is read as the source of its derive, and a body
+    /// element with the source identity of the root component element as a
+    /// body in it. Records are read as naming one
+    /// document, one of several definitions as that document, or none.
+    FeatureDerivedSourceAssumed,
     FeatureSurfaceExtendDistanceNonpositive,
     FeatureSurfaceBoundaryFlagRecordAssumed,
     FeaturePathPatternFeatureSeedAssumed,
@@ -1540,6 +1548,7 @@ impl F3dLossCode {
             Self::HistoryNewComponentUnread => "history.new-component-unread",
             Self::HistoryNewComponentStepFlagAssumed => "history.new-component-step-flag-assumed",
             Self::HistoryNewComponentFormAssumed => "history.new-component-form-assumed",
+            Self::HistoryExternalDeriveLayoutAssumed => "history.external-derive-layout-assumed",
             Self::HistoryStateUnread => "history.state-unread",
             Self::HistoryStatesUnread => "history.states-unread",
             Self::HistoryStateBodyOmitted => "history.state-body-omitted",
@@ -1939,6 +1948,7 @@ impl F3dLossCode {
             }
             Self::FeatureSplitSketchNormalAssumed => "feature.split-sketch-normal-assumed",
             Self::FeatureSelectionSketchOrBodyAssumed => "feature.selection-sketch-or-body-assumed",
+            Self::FeatureDerivedSourceAssumed => "feature.derived-source-assumed",
             Self::FeatureSplitToolFaceUnresolved => "feature.split-tool-face-unresolved",
             Self::FeatureSplitToolExtensionUnresolved => "feature.split-tool-extension-unresolved",
             Self::FeatureSurfaceExtendMethodUnresolved => {
@@ -2636,6 +2646,7 @@ impl F3dLossCode {
             | Self::HistoryNewComponentUnread
             | Self::HistoryNewComponentStepFlagAssumed
             | Self::HistoryNewComponentFormAssumed
+            | Self::HistoryExternalDeriveLayoutAssumed
             | Self::HistoryStateUnread
             | Self::HistoryStatesUnread
             | Self::HistoryStateBodyOmitted
@@ -2895,6 +2906,7 @@ impl F3dLossCode {
             | Self::HoleTerminationUnresolved
             | Self::FeatureSplitSketchNormalAssumed
             | Self::FeatureSelectionSketchOrBodyAssumed
+            | Self::FeatureDerivedSourceAssumed
             | Self::FeatureSurfaceExtendDistanceNonpositive
             | Self::FeatureSurfaceBoundaryFlagRecordAssumed
             | Self::FeaturePathPatternFeatureSeedAssumed
@@ -3403,6 +3415,7 @@ impl F3dLossCode {
             | Self::HistoryNewComponentUnread
             | Self::HistoryNewComponentStepFlagAssumed
             | Self::HistoryNewComponentFormAssumed
+            | Self::HistoryExternalDeriveLayoutAssumed
             | Self::HistoryStateUnread
             | Self::HistoryStatesUnread
             | Self::HistoryStateBodyOmitted
@@ -3657,6 +3670,7 @@ impl F3dLossCode {
             | Self::HoleTerminationUnresolved
             | Self::FeatureSplitSketchNormalAssumed
             | Self::FeatureSelectionSketchOrBodyAssumed
+            | Self::FeatureDerivedSourceAssumed
             | Self::FeatureSurfaceExtendDistanceNonpositive
             | Self::FeatureSurfaceBoundaryFlagRecordAssumed
             | Self::FeaturePathPatternFeatureSeedAssumed
@@ -4385,6 +4399,7 @@ mod tests {
                 "history.new-component-unread",
                 "history.new-component-step-flag-assumed",
                 "history.new-component-form-assumed",
+                "history.external-derive-layout-assumed",
                 "history.state-unread",
                 "history.states-unread",
                 "history.state-body-omitted",
@@ -4645,6 +4660,7 @@ mod tests {
                 "feature.split-tool-face-unresolved",
                 "feature.split-sketch-normal-assumed",
                 "feature.selection-sketch-or-body-assumed",
+                "feature.derived-source-assumed",
                 "feature.surface-extend-distance-nonpositive",
                 "feature.surface-boundary-flag-record-assumed",
                 "feature.path-pattern-feature-seed-assumed",
