@@ -5004,6 +5004,8 @@ unique table owner for that section and charges the same code. When that
 feature already has its own section record, the wrapped record keeps no owner,
 and the note says so. The enclosing
 placement record alone does not identify the section owner.
+A section record that states no owner takes the unique datum-table owner only
+when no other section record of the model definitions states that feature.
 A shared datum does not select an owner. Generated faces can refuse an owner;
 they do not select between section definitions. Sections that still claim one
 feature are placed only when each states a complete frame and all these frames

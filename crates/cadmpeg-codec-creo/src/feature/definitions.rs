@@ -6776,6 +6776,11 @@ pub(crate) fn bind_definition_owners(
     mut definitions: Vec<FeatureDefinition>,
     geometry_tables: &[FeatureGeometryTable],
 ) -> Vec<FeatureDefinition> {
+    let claimed = definitions
+        .iter()
+        .filter(|definition| definition.section_3d.is_some())
+        .filter_map(|definition| definition.identity.owner_feature_id())
+        .collect::<BTreeSet<_>>();
     for definition in &mut definitions {
         if definition.identity.owner_feature_id().is_some() {
             continue;
@@ -6799,7 +6804,7 @@ pub(crate) fn bind_definition_owners(
         let Some(owner) = owners.next() else {
             continue;
         };
-        if owners.any(|candidate| candidate != owner) {
+        if claimed.contains(&owner) || owners.any(|candidate| candidate != owner) {
             continue;
         }
         definition.identity = DefinitionIdentity::Parsed {

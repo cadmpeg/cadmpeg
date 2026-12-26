@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::feature::definitions::{definitions, FeatureSection3d, ReferencePlanes};
+use crate::feature::definitions::{
+    bind_definition_owners, definitions, FeatureSection3d, ReferencePlanes,
+};
 use crate::feature::rows::{section_owner_rows, FeatureGeometryTableKind};
 
 fn definition(owner: u8, plane: u32, offset: usize) -> FeatureDefinition {
@@ -140,6 +142,30 @@ fn schema_placement_owner_does_not_own_a_nested_sections_datum() {
         Some(40)
     );
     assert!(losses.is_empty());
+}
+
+#[test]
+fn a_repeated_section_does_not_take_a_feature_that_has_its_own() {
+    let table = FeatureGeometryTable {
+        feature_id: 50,
+        kind: FeatureGeometryTableKind::DatumIds(Some(vec![51])),
+        count: 1,
+        entity_class: 79,
+        offset: 0,
+    };
+    let mut copy = definition(40, 51, 100);
+    copy.identity = DefinitionIdentity::Parsed {
+        schema_id: None,
+        owner_feature_id: None,
+    };
+    let owners = |records| {
+        bind_definition_owners(records, std::slice::from_ref(&table))
+            .iter()
+            .map(|record| record.identity.owner_feature_id())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(owners(vec![copy.clone()]), [Some(50)]);
+    assert_eq!(owners(vec![definition(50, 51, 10), copy]), [Some(50), None]);
 }
 
 #[test]
