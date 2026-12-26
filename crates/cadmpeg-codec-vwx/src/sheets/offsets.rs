@@ -220,26 +220,6 @@ pub(super) fn hatch_layout(format_version: u32) -> Option<HatchLayout> {
     }
 }
 
-/// Read a little-endian `u16` at `off` from `payload`.
-pub(super) fn u16_at(payload: &[u8], off: usize) -> Option<u16> {
-    View::u16_le_at(payload, off)
-}
-
-/// Read a little-endian `i16` at `off` from `payload`.
-pub(super) fn i16_at(payload: &[u8], off: usize) -> Option<i16> {
-    View::i16_le_at(payload, off)
-}
-
-/// Read a little-endian `u32` at `off` from `payload`.
-pub(super) fn u32_at(payload: &[u8], off: usize) -> Option<u32> {
-    View::u32_le_at(payload, off)
-}
-
-/// Read a little-endian `f64` at `off` from `payload`.
-pub(super) fn f64_at(payload: &[u8], off: usize) -> Option<f64> {
-    View::f64_le_at(payload, off)
-}
-
 /// Axis-aligned 2D plan bounding box decoded from `(top, left, bottom, right)`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct BBox2 {
@@ -253,10 +233,10 @@ impl BBox2 {
     /// Read a valid, finite, non-sentinel bounding box at [`BBOX_OFF`].
     /// Empty containers store `[-f64::MAX, f64::MAX, f64::MAX, -f64::MAX]`.
     pub(super) fn read(payload: &[u8]) -> Option<Self> {
-        let top = f64_at(payload, BBOX_OFF)?;
-        let left = f64_at(payload, BBOX_OFF + 8)?;
-        let bottom = f64_at(payload, BBOX_OFF + 16)?;
-        let right = f64_at(payload, BBOX_OFF + 24)?;
+        let top = View::f64_le_at(payload, BBOX_OFF)?;
+        let left = View::f64_le_at(payload, BBOX_OFF + 8)?;
+        let bottom = View::f64_le_at(payload, BBOX_OFF + 16)?;
+        let right = View::f64_le_at(payload, BBOX_OFF + 24)?;
         if !top.is_finite() || !left.is_finite() || !bottom.is_finite() || !right.is_finite() {
             return None;
         }
@@ -290,7 +270,7 @@ impl BBox2 {
 pub(super) fn matrix3_at(payload: &[u8], off: usize) -> Option<[f64; 9]> {
     let mut out = [0.0; 9];
     for (i, slot) in out.iter_mut().enumerate() {
-        let v = f64_at(payload, off + i * 8)?;
+        let v = View::f64_le_at(payload, off + i * 8)?;
         if !v.is_finite() {
             return None;
         }
