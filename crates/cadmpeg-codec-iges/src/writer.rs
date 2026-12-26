@@ -3045,11 +3045,12 @@ fn write_pole_uses(
         let entity = match pole_use_entity(face, pcurve_use) {
             CarrierEntity::Stored => pcurve_indices.get(id).copied(),
             CarrierEntity::ReversedCopy => {
-                let pcurve = records.pcurves.get(id).copied().ok_or_else(|| {
-                    CodecError::malformed(format_args!(
-                        "IGES pole-vertex use references missing pcurve {id}"
-                    ))
-                })?;
+                let pcurve = required(
+                    &records.pcurves,
+                    "pcurve",
+                    &pcurve_use.pcurve,
+                    "pole-vertex use",
+                )?;
                 entities.push(pcurve_entity(ctx, records, pcurve, Sense::Reversed)?);
                 Some(entities.len() - 1)
             }
@@ -3428,8 +3429,7 @@ fn topology_entities(
     let mut entities = Vec::new();
     let surface_indices = append_surfaces(ctx, &mut entities, ir, version, &ownership, losses)?;
 
-    let mut faces = ir.geometry.faces.iter().collect::<Vec<_>>();
-    faces.sort_by(|left, right| left.id.as_str().cmp(right.id.as_str()));
+    let faces = by_id(&ir.geometry.faces);
     let mut boundaries = Vec::new();
     let mut unclassified = BTreeSet::new();
     let model = std::cell::OnceCell::new();
