@@ -27,12 +27,12 @@ use super::super::holes::counterbore::{
 use super::super::holes::placement::cylinder_from_complementary_outline_bounds;
 use super::super::holes::sweep::{circular_sweep_geometry, simple_hole_geometry};
 use super::super::native::annotate;
-use super::super::uniqueness::UniqueById;
-use crate::decode::analytic::equations::PlaneEquation;
 use crate::decode::analytic::planes::{is_axis_aligned, placed_planes, reconciled_model_plane};
 use crate::decode::sketch_transfer::recipe::{
     feature_recipe, feature_section_sweep_semantics_conflict, FeatureSchemaClasses,
 };
+use crate::plane::PlaneEquation;
+use crate::uniqueness::UniqueById;
 use crate::vecmath::dot;
 
 const EPS_CYLINDER_POSITION: f64 = 1.0e-8;
@@ -105,7 +105,7 @@ pub(in super::super) fn transfer_active_datum_cylinders(
 ) -> Result<usize, cadmpeg_core::CodecError> {
     let mut transferred = 0;
     let namespaces = super::NativeSurfaceNamespaces::new(scan);
-    let mut surface_ids = crate::decode::uniqueness::ExactIdPositions::new(
+    let mut surface_ids = crate::uniqueness::ExactIdPositions::new(
         ir.geometry
             .surfaces
             .iter()
@@ -193,19 +193,17 @@ pub(in super::super) fn transfer_constrained_slot_fillet_cylinders(
         let Some(cylinder) = slot_fillet_cylinder(cap_planes, &planes[cap_ids.len()..]) else {
             continue;
         };
-        let Some(row) =
-            crate::decode::uniqueness::exactly_one(scan.surfaces.rows.iter().filter(|row| {
-                row.feature_id == feature_id
-                    && row.kind == crate::surface::SurfaceKind::Cylinder
-                    && !ir.geometry.surfaces.iter().any(|surface| {
-                        crate::identity::matches_numbered_identity(
-                            surface.id.as_str(),
-                            "creo:visibgeom:surface#",
-                            row.id,
-                        )
-                    })
-            }))
-        else {
+        let Some(row) = crate::uniqueness::exactly_one(scan.surfaces.rows.iter().filter(|row| {
+            row.feature_id == feature_id
+                && row.kind == crate::surface::SurfaceKind::Cylinder
+                && !ir.geometry.surfaces.iter().any(|surface| {
+                    crate::identity::matches_numbered_identity(
+                        surface.id.as_str(),
+                        "creo:visibgeom:surface#",
+                        row.id,
+                    )
+                })
+        })) else {
             continue;
         };
         let id = crate::identity::compose_checked::<SurfaceId>(

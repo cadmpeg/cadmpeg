@@ -27,6 +27,7 @@ mod feature;
 #[doc(hidden)]
 pub mod fuzz;
 mod kernel;
+mod label;
 /// Byte-offset constants generated from `docs/layouts/inventor.toml`.
 mod layout;
 mod loss;
@@ -42,6 +43,10 @@ mod record_issue;
 mod records;
 mod rse;
 mod sketch;
+mod streams;
+mod summary;
+mod units;
+mod unresolved;
 mod validate;
 
 use cadmpeg_container::compound::CompoundPrefixProbe;
@@ -98,7 +103,7 @@ impl CodecBackend for InventorCodec {
         ctx: &DecodeContext<'_>,
         root: View<'_>,
     ) -> Result<ContainerSummary, CodecError> {
-        container::InventorContainer::open(ctx, root)?.summary(ctx)
+        summary::summary(&container::InventorContainer::open(ctx, root)?, ctx)
     }
 
     fn decode_impl(

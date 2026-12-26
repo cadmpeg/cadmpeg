@@ -14,13 +14,13 @@ use cadmpeg_ir::design::ops::sketch::{Operand, Planar};
 use cadmpeg_ir::design::selection::{Anchor, OrderedSelection, Picked, PrincipalEntity};
 use cadmpeg_ir::math::Vector3;
 
-use crate::assembly::placement;
-use crate::coord_system::CSYS_CLASS;
-use crate::extents::typed_one_slot;
-use crate::features::ListedIndex;
+use crate::feature_list::ListedIndex;
+use crate::feature_list::CSYS_CLASS;
+use crate::placement::placement;
 use crate::proxy::PROXY_CLASS;
 use crate::psm::{Cluster, TypeTable};
 use crate::reference_planes;
+use crate::slots::typed_one_slot;
 
 const REF_PLANE_CLASS: &str = "ReferencePlaneObject";
 

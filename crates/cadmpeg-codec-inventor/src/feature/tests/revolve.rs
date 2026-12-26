@@ -255,8 +255,9 @@ fn generated_revolve_projection(
             use crate::feature::{
                 AUXILIARY_ENUM_TYPE, BOOLEAN_TYPE, BOUNDARY_PATCH_TYPE, EXTENT_TYPE,
                 FEATURE_DIMENSIONS_TYPE, OBJECT_COLLECTION_TYPE, PART_OPERATION_TYPE,
-                PROFILE_SELECTION_TYPE, SURFACE_BODY_TYPE, WORK_AXIS_TYPE,
+                PROFILE_SELECTION_TYPE, SURFACE_BODY_TYPE,
             };
+            use crate::sketch::spatial::WORK_AXIS_TYPE;
             let type_id = match &record.kind {
                 PmDcFeaturePropertyKind::Enumeration {
                     family: PmDcFeatureEnumFamily::PartOperation,

@@ -7,13 +7,12 @@ use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::FiniteVector;
 
-use crate::families::standard::point_run::parse_count;
-use crate::families::standard::topology::{EdgeRow, TrimRecord};
-use crate::families::standard::trim_packet::{
-    chain_budget, read_handle, trim_record, trim_record_layout, TRIM_KINDS,
-};
+use crate::families::standard::topology::EdgeRow;
 use crate::layout::fbb_face_row as fbb_row;
 use crate::layout::standard_edge_table_delimiter as edge_delimiter;
+use crate::trim_packet::TrimRecord;
+use crate::trim_packet::{chain_budget, read_handle, trim_record, trim_record_layout, TRIM_KINDS};
+use crate::wire::bytes::parse_count;
 use std::collections::{HashMap, HashSet};
 
 pub(super) const EDGE_DELIMITER: [u8; 8] = [0x10, 0x24, 0x04, 0xff, 0xff, 0x00, 0x00, 0x00];

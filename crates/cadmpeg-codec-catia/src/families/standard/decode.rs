@@ -5,6 +5,7 @@ mod planar_domains;
 
 use cadmpeg_core::convert::f32_from_f64;
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_ir::topology::FaceLoops;
 
 type StandardProcedureOutputs = Result<
     (
@@ -32,9 +33,11 @@ use face_carriers::{
 use object_streams::ObjectStreams;
 use stored_boundaries::{BoundaryAssumptions, StoredBoundaries};
 
+use crate::boundary_roles::{outer_boundary, OuterBoundary};
 use crate::families::standard::fbb::EdgeTableForm;
 use crate::families::standard::records::{AnalyticSurfaceKind, StandardSurfaceRecord};
 use crate::families::standard::topology::StandardTopology;
+use crate::nurbs::LaneRefusals;
 use cadmpeg_core::decode::{BudgetExhausted, DecodeContext, WorkBudget};
 use cadmpeg_core::matching::complete_within;
 use cadmpeg_core::CodecError;
@@ -4865,9 +4868,7 @@ fn standard_face_loops(
             .collect::<Vec<_>>();
         rows.push((id, points));
     }
-    Ok(crate::boundary_roles::classify_surface_boundaries(
-        surface, &rows, refusal,
-    ))
+    Ok(crate::families::standard::decode::classify_surface_boundaries(surface, &rows, refusal))
 }
 
 struct EmitStandardTopologyInputs<'a, 'entities, 'budget, Storage> {
@@ -5898,7 +5899,7 @@ fn invariant_face_carrier_bindings(
 
 fn owner_matches_a5_carrier(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    tail: &crate::native::owner_numeric_tail::CatiaOwnerNumericTail,
+    tail: &crate::families::owner_numeric_tail::CatiaOwnerNumericTail,
     surface: &NurbsSurface,
 ) -> Result<bool, cadmpeg_core::decode::ResourceLimit> {
     let Some(domain) = nurbs_surface_parameter_domain(surface) else {
@@ -5980,7 +5981,7 @@ fn bind_standard_a5_owner_surfaces(
 
 fn owner_face_box(
     encoding: crate::families::b2::records::B2OwnerReferenceEncoding,
-    tail: &crate::native::owner_numeric_tail::CatiaOwnerNumericTail,
+    tail: &crate::families::owner_numeric_tail::CatiaOwnerNumericTail,
 ) -> Option<[[f32; 2]; 3]> {
     (encoding == crate::families::b2::records::B2OwnerReferenceEncoding::AllCompact)
         .then(|| tail.bounds())
@@ -5993,6 +5994,29 @@ fn has_unknown_surface(ir: &CadIr) -> bool {
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. })
         )
     })
+}
+
+pub(crate) fn classify_surface_boundaries(
+    surface: &SurfaceGeometry,
+    rows: &[(LoopId, Vec<Point3>)],
+    refusal: &mut LaneRefusals,
+) -> FaceLoops {
+    let boundaries = rows.iter().map(|(_, points)| points).collect::<Vec<_>>();
+    let outer = outer_boundary(surface, &boundaries);
+    let mut ids = rows.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>();
+    match outer {
+        OuterBoundary::At(outer) => {
+            let outer = ids.remove(outer);
+            return FaceLoops::classified(outer, ids);
+        }
+        OuterBoundary::Bounded(points) => {
+            if let Some(first) = ids.first() {
+                refusal.push_planar_boundary_bounded(first.as_str(), points);
+            }
+        }
+        OuterBoundary::Unstated => {}
+    }
+    FaceLoops::unspecified(ids)
 }
 
 #[cfg(test)]

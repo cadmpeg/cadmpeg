@@ -9,13 +9,14 @@ use serde::Serialize;
 
 use super::owner_chart::CatiaOwnerChartRelation;
 use super::{
-    slice_is_empty, CatiaCircleLayout, CatiaConsolidatedCircle, CatiaConsolidatedCylinder,
+    slice_is_empty, CatiaConsolidatedCircle, CatiaConsolidatedCylinder,
     CatiaConsolidatedCylinderPayload, CatiaConsolidatedCylinderPayloadWire,
     CatiaConsolidatedOwnerPacket, CatiaConsolidatedParameterPoint, CatiaConsolidatedPlaneCarrier,
     CatiaFaceNodeRelation, CatiaOwnerBoundaryCycle, CatiaOwnerIdentityEncoding,
     CatiaOwnerIdentityTarget, CatiaOwnerNumericTail, CatiaOwnerPacketPayload,
     CatiaOwnerReferenceEncoding, ConsolidatedFrameFlag, ConsolidatedFrameWidth,
 };
+use crate::families::b2::records::CatiaCircleLayout;
 
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]

@@ -29,7 +29,6 @@
 //! column vector, so its linear rows are the columns of `R`.
 
 mod attachments;
-pub(crate) mod collection;
 mod mirror;
 mod pattern;
 mod visibility;
@@ -53,13 +52,13 @@ use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::transform::Transform;
 
 use crate::container::DocStreams;
-use crate::extents::MM_PER_M;
 use crate::layout::{
     assembly_reference, assembly_reference_early_tail, file_moniker, file_moniker_extension,
     link_stream_header, occurrence_structure_entry, occurrence_structure_header,
     occurrence_structure_node, occurrence_structure_property,
 };
 use crate::loss::SolidEdgeLossCode;
+use crate::placement::placement;
 use crate::psm::{Cluster, ClusterMapError, TypeTable};
 
 mod relations;
@@ -94,9 +93,6 @@ const EXTRA_WORDS_FLAG: u32 = 0x0040_0000;
 const STATE_GROUNDED: u32 = 2;
 /// The state words of an occurrence that is not grounded (§9.2).
 const STATES_FREE: [u32; 2] = [1, 4];
-
-const EPS_ORTHO: f64 = 1e-6;
-const EPS_UNIT: f64 = 1e-9;
 
 pub(crate) fn occurrence_id(object: u32) -> OccurrenceId {
     OccurrenceId::compose(
@@ -144,11 +140,11 @@ fn external_document(site: u32, path: Option<NonBlankString>) -> ProductDefiniti
     definition
 }
 
-fn listing<'a>(cluster: &Cluster<'a>, types: &TypeTable) -> Option<collection::Listing<'a>> {
+fn listing<'a>(cluster: &Cluster<'a>, types: &TypeTable) -> Option<crate::collection::Listing<'a>> {
     cluster
         .objects()
         .find(|object| types.class_name(object.form, object.flags) == Some(COLLECTION_CLASS))
-        .map(|object| collection::listing(object.bytes))
+        .map(|object| crate::collection::listing(object.bytes))
 }
 
 fn occurrence_name(object: u32, text: &[u8], losses: &mut Vec<LossNote>) -> Option<String> {
@@ -169,41 +165,6 @@ struct Stored {
     shifted_tail: bool,
     grounded: Option<bool>,
     transform: Result<Transform, String>,
-}
-
-fn stored_matrix(
-    bytes: &[u8],
-    rotation: usize,
-    translation: usize,
-    unit: usize,
-) -> Result<Transform, String> {
-    let (Some(r), Some(t), Some([unit])) = (
-        View::finite_f64s_le_at::<9>(bytes, rotation),
-        View::finite_f64s_le_at::<3>(bytes, translation),
-        View::finite_f64s_le_at::<1>(bytes, unit),
-    ) else {
-        return Err("the rotation or translation holds a value that is not finite".into());
-    };
-    if (unit - 1.0).abs() > EPS_UNIT {
-        return Err("the word after the translation is not 1".into());
-    }
-    // CADIR rows are the columns of the stored rotation (§9.2).
-    let rows = std::array::from_fn(|j| [r[j], r[3 + j], r[6 + j], t[j] * MM_PER_M]);
-    Transform::affine(rows).ok_or_else(|| "the placement is not finite".into())
-}
-
-pub(super) fn rigid(stored: Transform) -> Option<Transform> {
-    stored.nearest_rigid(EPS_ORTHO).map(Transform::from)
-}
-
-pub(crate) fn placement(
-    bytes: &[u8],
-    rotation: usize,
-    translation: usize,
-    unit: usize,
-) -> Result<Transform, String> {
-    rigid(stored_matrix(bytes, rotation, translation, unit)?)
-        .ok_or_else(|| "the rotation is not orthonormal with determinant +1".into())
 }
 
 fn read_occurrence(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Stored, String> {

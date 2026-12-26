@@ -2,7 +2,6 @@
 //! Tests: interpolation spline.
 
 use super::service_schema_operation;
-use crate::decode::analytic::equations::PlaneEquation;
 use crate::decode::feature_history::knit::thicken_plane_offset;
 use crate::decode::holes::placement::ExtrusionSpan;
 use crate::decode::holes::sweep::extrusion_extent_and_direction;
@@ -32,6 +31,7 @@ use crate::feature::definitions::FeatureParameterFrameKind;
 use crate::feature::definitions::FeatureParameterFrameOwner;
 use crate::feature::schema::SchemaClass;
 use crate::lane_refusal::LaneRefusals;
+use crate::plane::PlaneEquation;
 use crate::test_support::blank_definition;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ids::SketchId;

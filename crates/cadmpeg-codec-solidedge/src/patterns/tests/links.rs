@@ -6,7 +6,7 @@ use super::*;
 fn project_links(
     classes: &[&str],
     objects: &[crate::test_support::Object],
-    listed: &[crate::features::Listed],
+    listed: &[crate::feature_list::Listed],
 ) -> crate::face_names::ProducerLinks {
     project_with_losses(classes, objects, listed).1
 }
@@ -47,7 +47,7 @@ fn linear_pattern_profile_for_doc(count: u32, step: f64) -> Vec<crate::test_supp
 #[test]
 fn producer_links_cover_wrappers_mirrors_nested_copies_and_unowned_part() {
     use crate::face_names::ProducerLink;
-    use crate::features::{Kind, Listed};
+    use crate::feature_list::{Kind, Listed};
     use crate::test_support::{part_body, part_body_with_profile, Object};
     use cadmpeg_ir::design::names::{InstanceIndex, NameKind, TopoName};
     let put_words = |body: &mut [u8], at: usize, values: &[u32]| {
@@ -484,7 +484,7 @@ fn producer_links_cover_wrappers_mirrors_nested_copies_and_unowned_part() {
 #[test]
 fn producer_links_order_smart_pattern_copies_by_arc_direction_and_guard_ambiguous_cases() {
     use crate::face_names::ProducerLink;
-    use crate::features::{Kind, Listed};
+    use crate::feature_list::{Kind, Listed};
     use crate::test_support::{part_body, Object};
     use cadmpeg_ir::design::names::{InstanceIndex, NameKind, TopoName};
 
@@ -610,13 +610,13 @@ fn producer_links_order_smart_pattern_copies_by_arc_direction_and_guard_ambiguou
 fn project_with_losses(
     classes: &[&str],
     objects: &[crate::test_support::Object],
-    listed: &[crate::features::Listed],
+    listed: &[crate::feature_list::Listed],
 ) -> (
     cadmpeg_ir::CadIr,
     crate::face_names::ProducerLinks,
     Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
-    use crate::features::Kind;
+    use crate::feature_list::Kind;
     use crate::psm::{Cluster, SpaceMap, TypeTable};
     use crate::test_support::{cluster_and_map, type_table};
     use cadmpeg_ir::design::feature::{Feature, FeatureDefinition};
@@ -726,7 +726,7 @@ fn pattern_seed_ids(
 #[test]
 fn fast_mirror_carrier_seed_list_reads_all_seeds_empty_invalid_and_missing() {
     use crate::face_names::ProducerLink;
-    use crate::features::{Kind, Listed};
+    use crate::feature_list::{Kind, Listed};
     use crate::test_support::{part_body, Object};
 
     let classes = dressup_pattern_classes("CLSID_JMPattern3dCurve");
@@ -867,7 +867,7 @@ fn fast_mirror_carrier_seed_list_reads_all_seeds_empty_invalid_and_missing() {
 
 #[test]
 fn mirror_copy_list_without_result_group_header_is_rejected() {
-    use crate::features::{Kind, Listed};
+    use crate::feature_list::{Kind, Listed};
     use crate::test_support::{part_body, Object};
 
     let classes = dressup_pattern_classes("CLSID_JMPattern3dCurve");
