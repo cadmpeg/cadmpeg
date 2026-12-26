@@ -1245,6 +1245,48 @@ fn project_degraded_composite(
     sequences: &mut super::geometry::SourceSequences,
     losses: &mut Vec<LossNote>,
 ) -> Result<Option<EdgeId>, CodecError> {
+    let edge = project_ordered_composite(ir, index, carrier, &reason, ctx, sequences, losses)?;
+    if edge.is_some() {
+        charge_degraded_composite(losses, carrier.entry, reason);
+    }
+    Ok(edge)
+}
+
+const UNJOINED: &str = "child endpoints do not join within the Global minimum resolution";
+
+/// Charges a composite whose children do not join as the source states them.
+pub(super) fn charge_unjoined_composite(losses: &mut Vec<LossNote>, entry: &DirectoryEntry) {
+    charge_degraded_composite(losses, entry, UNJOINED);
+}
+
+fn charge_degraded_composite(
+    losses: &mut Vec<LossNote>,
+    entry: &DirectoryEntry,
+    reason: impl fmt::Display,
+) {
+    super::push_attributed_loss(
+        losses,
+        entry,
+        IgesLossCode::CompositeCarrierDegraded,
+        format_args!(
+            "IGES Type 102 entity D{} has no admitted concatenated carrier because {reason}; \
+             the ordered native composite carrier was retained",
+            entry.sequence
+        ),
+    );
+}
+
+/// The composite of the children in their stated order and senses. Where none
+/// can be constructed, the entity is given up for `reason`.
+fn project_ordered_composite(
+    ir: &mut CadIr,
+    index: &mut CompositeIndex,
+    carrier: CompositeCarrier<'_>,
+    reason: impl fmt::Display,
+    ctx: &DecodeContext<'_>,
+    sequences: &mut super::geometry::SourceSequences,
+    losses: &mut Vec<LossNote>,
+) -> Result<Option<EdgeId>, CodecError> {
     let edge =
         match native_child_ends(ir, index, carrier.child_curves, carrier.join_tolerance, ctx)? {
             Some(ends) => project_native_composite(
@@ -1257,18 +1299,7 @@ fn project_degraded_composite(
             )?,
             None => None,
         };
-    if edge.is_some() {
-        super::push_attributed_loss(
-            losses,
-            carrier.entry,
-            IgesLossCode::CompositeCarrierDegraded,
-            format_args!(
-                "IGES Type 102 entity D{} has no admitted concatenated carrier because \
-                 {reason}; the ordered native composite carrier was retained",
-                carrier.entry.sequence
-            ),
-        );
-    } else {
+    if edge.is_none() {
         super::push_geometry_loss_needing(
             losses,
             carrier.entry,
@@ -1774,16 +1805,17 @@ fn project_with_type_130_policy(
                 decoded.insert(entry.sequence);
                 continue;
             }
-            let edge = project_degraded_composite(
+            let edge = project_ordered_composite(
                 ir,
                 &mut index,
                 carrier,
-                "child endpoints do not join within the Global minimum resolution",
+                UNJOINED,
                 ctx,
                 sequences,
                 &mut losses,
             )?;
             if let Some(edge) = edge {
+                sequences.record_unjoined_composite(entry.sequence);
                 wire_edges.push(edge);
                 decoded.insert(entry.sequence);
                 continue;
