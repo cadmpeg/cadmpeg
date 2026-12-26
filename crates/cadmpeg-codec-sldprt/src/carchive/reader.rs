@@ -5,6 +5,7 @@
 //! ...), which take an absolute offset: a range past the end compares unequal
 //! rather than failing, while an index past the end fails.
 
+use super::surface_words::CLOSED_CLASSES;
 use cadmpeg_core::text::lower_hex;
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
@@ -710,6 +711,8 @@ pub(crate) struct WalkedDraft {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum WalkedEntity {
     Datum(u32),
+    /// The whole surface that the feature of this number makes.
+    Surface(u32),
     Face(Vec<u32>),
     Edge(Vec<Vec<u32>>),
     Identity(Box<WalkedFaceHop>),
@@ -844,7 +847,10 @@ const ENTITY_CLASSES: &[&str] = &[
     SKETCH_ENTITY_CLASS,
     "moCompSolidBody_c",
     "moCompSurfaceBody_c",
+    REFERENCE_SURFACE_CLASS,
 ];
+/// The class of a component that names the surface that a feature makes.
+const REFERENCE_SURFACE_CLASS: &str = "moCompRefSurface_c";
 /// The three i32 `-12345` of a handle block.
 const HANDLE_RUN: [u8; 12] = [
     0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff,
@@ -1013,6 +1019,8 @@ pub(crate) struct Reader<'b> {
     pub(crate) favflag: Option<usize>,
     pub(crate) open: Vec<(Arc<str>, usize)>,
     pub(crate) checkpoints: Vec<Checkpoint>,
+    /// Where each profile-family object and each object of [`CLOSED_CLASSES`] ends, by its tag
+    /// position.
     pub(crate) ends: LayeredMap<usize, usize>,
     pub(crate) profile_bodies: Vec<ProfileBody>,
     pub(crate) sketch_planes: Vec<SketchPlanePointer>,
@@ -2472,7 +2480,10 @@ impl<'b> Reader<'b> {
         self.depth -= 1;
         self.check_depth_stop()?;
         let value = value?;
-        if PROFILE_FAMILY.contains(&&*class) || &*class == SPLIT_PROJECTION_CLASS {
+        if PROFILE_FAMILY.contains(&&*class)
+            || CLOSED_CLASSES.contains(&&*class)
+            || &*class == SPLIT_PROJECTION_CLASS
+        {
             self.ends.insert(at, self.p);
         }
         self.note_nested(&class, at);
@@ -2522,6 +2533,10 @@ impl<'b> Reader<'b> {
             .any(|object| &*object.class == "moContextChainComponent_c")
         {
             return None;
+        }
+        if class == REFERENCE_SURFACE_CLASS {
+            let feature = u32::try_from(value.get("fid").as_int()?).ok()?;
+            return Some(WalkedEntity::Surface(feature));
         }
         if matches!(class, PLANE_CLASS | "moCompRefAxis_c") {
             let feature = value.get("fid").as_int()?;
@@ -2966,6 +2981,15 @@ impl<'b> Reader<'b> {
             .iter()
             .map(|(_, hop)| hop.list())
             .collect()
+    }
+
+    /// The lists of the hops read in `span` that name a face and have a list, in stream order.
+    pub(crate) fn faces_in(&self, span: std::ops::Range<usize>) -> Vec<Vec<u32>> {
+        let [first, last] =
+            [span.start, span.end].map(|at| self.hop_reads.partition_point(|(end, _)| *end <= at));
+        let hops = self.hop_reads.get(first..last).unwrap_or_default().iter();
+        let faces = hops.filter(|(_, hop)| !hop.names_edge());
+        faces.filter_map(|(_, hop)| hop.list()).collect()
     }
 
     pub(crate) fn note_edge_ref(&mut self, marker: usize, entries: u32, from: usize) {
