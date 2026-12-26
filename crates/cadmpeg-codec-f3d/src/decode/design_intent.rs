@@ -3005,10 +3005,8 @@ fn extend_related_design_records(
                     .map_err(|_| CodecError::malformed("extrude selection history binding failed"));
                 (
                     extrude_res,
-                    h_body.join().unwrap_or_else(|_| {
-                        Err(CodecError::malformed(
-                            "body recipe operand history binding failed",
-                        ))
+                    h_body.join().map_err(|_| {
+                        CodecError::malformed("body recipe operand history binding failed")
                     }),
                     edge_res,
                     h_owners.join().unwrap_or_else(|_| {
@@ -3022,7 +3020,7 @@ fn extend_related_design_records(
         extrude_res?;
         (body_recipe_res, edge_res, owner_sources_res)
     } else {
-        let body_recipe_res = crate::history::combine_tools::bind_body_operands(
+        let body_recipe_losses = crate::history::combine_tools::bind_body_operands(
             &mut design.design_body_recipe_operands,
             &prereqs.construction_recipes,
             &design.design_parameter_scopes,
@@ -3059,7 +3057,7 @@ fn extend_related_design_records(
             &design.design_construction_operand_identities,
             &prereqs.design_body_bindings,
         )?;
-        (body_recipe_res, Ok(operands), Ok(owner_sources))
+        (Ok(body_recipe_losses), Ok(operands), Ok(owner_sources))
     };
     profile_losses.extend(body_recipe_res?.into_iter().map(|(_, loss)| loss));
     design.design_edge_operands = edge_res?;

@@ -65,6 +65,9 @@ pub struct DesignComponentNamingSpace {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DesignComponentBodyContext {
+    /// Record of the component definition that stores the context. A component
+    /// occurrence names its component by this record.
+    pub definition_record_index: u64,
     /// Context GUID of the body-selection records of the component.
     pub uuid: DesignRelaxedGuidText,
     /// Byte offset of the GUID's length prefix.
