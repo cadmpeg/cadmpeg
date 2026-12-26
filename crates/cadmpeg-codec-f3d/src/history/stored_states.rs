@@ -1050,7 +1050,11 @@ impl StateReader {
             }
         };
 
-        let max_wave_len = wave_width.checked_mul(2).map_or(16, |n| n.clamp(2, 16));
+        let max_wave_len = if active_count > 50_000 {
+            wave_width.clamp(2, 8)
+        } else {
+            wave_width.checked_mul(2).map_or(16, |n| n.clamp(2, 16))
+        };
         let max_dirty_slots_for_wave = usize::try_from(active_count).ok().map(|n| (n / 4).max(64));
         let mut walker_exhausted = false;
         let mut accumulated_delta_slots: Vec<i64> = Vec::new();
@@ -1103,7 +1107,7 @@ impl StateReader {
                     .clone();
                 let tree_overhead = tree.reserved_bytes() / 64;
                 let est_step_bytes = u64_from_index(delta_slots.len())
-                    .checked_mul(512)
+                    .checked_mul(4096)
                     .and_then(|b| b.checked_add(tree_overhead))
                     .map(|b| b.max(64 << 10));
                 let step_oversized = max_dirty_slots_for_wave
@@ -2386,21 +2390,19 @@ struct Ambiguous(BTreeMap<i64, i64>);
 
 impl Ambiguous {
     fn undo(&mut self, state: &DeltaStateView<'_>) {
-        let mut updated = BTreeSet::new();
-        let mut twice = BTreeSet::new();
-        for &change in &state.changes {
-            if let EntityChange::Update { new, .. } = change {
-                if !updated.insert(new) {
-                    twice.insert(new);
+        let updated =
+            cadmpeg_core::decode::unique_index(state.changes.iter().filter_map(|change| {
+                match *change {
+                    EntityChange::Update { new, .. } => Some((new, ())),
+                    _ => None,
                 }
-            }
-        }
+            }));
         for &change in &state.changes {
             let slot = match change {
                 EntityChange::Insert { new } | EntityChange::Update { new, .. } => new,
                 EntityChange::Delete { old } => old,
             };
-            if twice.contains(&slot) {
+            if updated.get(&slot) == Some(&None) {
                 self.0.insert(slot, state.state_id);
             } else {
                 self.0.remove(&slot);

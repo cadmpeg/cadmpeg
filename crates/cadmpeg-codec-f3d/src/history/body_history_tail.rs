@@ -193,10 +193,7 @@ impl<'a, 'h> InvertedTouchIndex<'a, 'h> {
             FastMap::with_capacity_and_hasher(len, std::hash::BuildHasherDefault::default());
         for (rank, &state_index) in order.iter().enumerate() {
             let state_id = states[state_index].state_id;
-            rank_of
-                .entry(state_id)
-                .and_modify(|entry| *entry = None)
-                .or_insert(Some(rank));
+            cadmpeg_core::decode::insert_unique(&mut rank_of, state_id, rank);
         }
 
         let mut ambiguous_prefix = Vec::with_capacity(len + 1);

@@ -478,10 +478,7 @@ fn stream_numbers(
         else {
             continue;
         };
-        numbers
-            .entry(number)
-            .and_modify(|found| *found = None)
-            .or_insert(Some(occurrence));
+        cadmpeg_core::decode::insert_unique(numbers, number, occurrence);
     }
     Ok(())
 }

@@ -145,6 +145,14 @@ that gate.
 | Bend compounds and angular wall frames | Positive-lower-bound bend compounds validate stored signed matrices and radii against all XYZ extrema for circular interval selection. Angular-stream wall frames validate row-major columns and complete signed origins; rotation-reproduced plane envelopes take precedence, and conflicting reproductions are refused. | `creo/geometry.plane-angular-frame-unresolved` (source row and payload offset) for incomplete/extended fields or envelope conflict; synthetic tests cover both section namespaces, arbitration outcomes, and trailing-byte refusal. |
 | Angular endpoint bodies | Shared reader for native scalar tokens and endpoint tuples (`tiny` and `low-byte` literals, exact field consumption, truncated/trailing-byte refusal). | `creo/geometry.angular-endpoint-literal-unresolved` (curve and payload offset) for unresolved full-width subunit literals; source body remains native. |
 
+- Complete binary type-40 interpolation rows transfer bicubic NURBS carriers
+  from their six arrays. Named extents and positional extent overrides are
+  read in row order. Omitted extents use the preceding complete spline row
+  under `creo/geometry.spline-row-extents-assumed`. Mixed
+  corners follow the u-major point order. The note is charged once per
+  transferred surface. Truncated, inconsistent,
+  unordered, and out-of-box grids remain native. The complete grammar owns
+  refusals and does not retry them through the prototype replay reader.
 - Saved planar sections transfer placed sketch points, lines, arcs, splines,
   dimensions, and typed or identity-preserving native constraints.
 - Paired `9e` and `a3` scalars require one distinct section-cache `46` image
@@ -177,6 +185,16 @@ that gate.
   surface-row owner `list_id` values at least `0x4000` keep quilt components
   separate from material bodies. An unused legacy quilt that shares no surface
   row or loop curve with another body transfers as its own sheet body.
+- ND single-root files without `n_bodies` or row owner fields use the stored
+  `frst_geom_ptr` and counted quilt roster to assume surface owners. Quilt
+  lists stay outside the solid. Boundary-`00` rows outside those lists name
+  the solid; boundary-`06`, `08`, and `f6` rows remain unowned. A boundary-`01`
+  row can join the unique same-feature quilt whose list reaches an unread
+  target. Each affected transferred or excluded face receives
+  `topology.row-owners-inferred` with its row identifier and offset. Incomplete
+  frames, repeated identities, overlapping lists, and incompatible roots
+  refuse this path. Body-owned rows can own wires in a component with no
+  admitted face; admitted faces retain the strict owner gate.
 - Legacy ASCII `Sld_VisGeom.active_geom.crv_array` joins complete curve objects
   to their two face references, two successor references, signed endpoint
   directions, and complete `crv_pnt_arr` sample paths. A path with samples

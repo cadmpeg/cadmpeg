@@ -4,7 +4,7 @@
 use crate::psb;
 use crate::scalar;
 use crate::vecmath::{dot, normalize, sub};
-use cadmpeg_core::decode::View;
+use cadmpeg_core::decode::{bounded_len, View};
 
 // resource-cap: MAX_FILLET_SPLINE_POINTS = 2
 const MAX_FILLET_SPLINE_POINTS: usize = 4096;
@@ -127,37 +127,55 @@ fn decode_grouped_ieee(head: u8, view: &mut View<'_>, raw: &mut [u8; 8]) -> Opti
     Some(())
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum ScalarLane {
+    Fillet,
+    SurfaceRow,
+}
+
+impl ScalarLane {
+    fn constant(self, selector: u8) -> Option<u64> {
+        constant_bits(selector).or_else(|| match self {
+            Self::Fillet => None,
+            Self::SurfaceRow => match selector {
+                0x0b => Some(0.06_f64.to_bits()),
+                0x0c => Some(0.1_f64.to_bits()),
+                _ => scalar::sweep::angle(selector).map(f64::to_bits),
+            },
+        })
+    }
+}
+
 fn decode_scalar_run(
     body: &[u8],
     offset: usize,
     previous: Option<f64>,
+    lane: ScalarLane,
 ) -> Option<(f64, usize, usize)> {
     let mut view = View::over_retained(body).child(offset, body.len())?;
     let head = view.u8()?;
     if matches!(head, 0xe4..=0xe6) {
         let value = previous?;
         let repeat = usize::from(head - 0xe3);
-        return Some((value, repeat, offset + view.read_len()));
+        return Some((value, repeat, offset.checked_add(view.read_len())?));
     }
     if head == 0xe7 {
         let value = previous?;
-        let (repeat, end) = psb::complete_compact_int(body, offset + 1)?;
+        let (repeat, end) = psb::complete_compact_int(body, offset.checked_add(1)?)?;
         let repeat = usize::try_from(repeat).ok()?;
-        (repeat > 0).then_some(())?;
+        (repeat > 0 && (!matches!(lane, ScalarLane::SurfaceRow) || repeat <= 127)).then_some(())?;
         return Some((value, repeat, end));
     }
     let mut raw = [0_u8; 8];
     match head {
         0x00..=0x02 => {
             let selector = view.u8()?;
-            raw = constant_bits(selector)?.to_be_bytes();
+            raw = lane.constant(selector)?.to_be_bytes();
             let tail_len = usize::from(head) + 1;
             let tail = view.take(tail_len)?;
             raw.get_mut(8 - tail_len..)?.copy_from_slice(tail);
         }
-        0x04 | 0x05 | 0x0d | 0x0e | 0x0f | 0x10 | 0x18 => {
-            raw = constant_bits(head)?.to_be_bytes();
-        }
+        0x03..=0x18 => raw = lane.constant(head)?.to_be_bytes(),
         0x19..=0x4a => decode_grouped_ieee(head, &mut view, &mut raw)?,
         0x4b..=0xdf => {
             raw[..2].copy_from_slice(&fillet_dict_head(head)?.to_be_bytes());
@@ -177,15 +195,34 @@ fn decode_scalar_run(
     let value = scalar::be_f64(raw);
     value
         .is_finite()
-        .then_some((value, 1, offset + view.read_len()))
+        .then_some((value, 1, offset.checked_add(view.read_len())?))
 }
 
 fn read_scalars(body: &[u8], offset: usize, count: usize) -> Option<(Vec<f64>, usize)> {
+    read_scalars_with(body, offset, count, ScalarLane::Fillet)
+}
+
+pub(super) fn read_scalars_with(
+    body: &[u8],
+    offset: usize,
+    count: usize,
+    lane: ScalarLane,
+) -> Option<(Vec<f64>, usize)> {
+    if matches!(lane, ScalarLane::SurfaceRow) {
+        bounded_len(
+            u64::try_from(count).ok()?,
+            1,
+            body.len().checked_sub(offset)?.checked_mul(64)?,
+        )?;
+    }
     let mut values = Vec::with_capacity(count.min(MAX_FILLET_SPLINE_POINTS * 3));
     let mut cursor = offset;
     let mut previous = None;
     while values.len() < count {
-        let (value, repeat, next) = decode_scalar_run(body, cursor, previous)?;
+        let (value, repeat, next) = decode_scalar_run(body, cursor, previous, lane)?;
+        if next <= cursor {
+            return None;
+        }
         let new_len = values.len().checked_add(repeat)?;
         if new_len > count {
             return None;
@@ -207,11 +244,11 @@ fn read_points(body: &[u8], offset: usize, count: usize) -> Option<(Vec<[f64; 3]
     Some((points, end))
 }
 
-fn skip_optional_ref(body: &[u8], offset: usize) -> Option<usize> {
+pub(super) fn skip_optional_ref(body: &[u8], offset: usize) -> Option<usize> {
     if body.get(offset) != Some(&psb::token::ENTITY_REF) {
         return Some(offset);
     }
-    psb::complete_compact_int(body, offset + 1).map(|(_, end)| end)
+    psb::complete_compact_int(body, offset.checked_add(1)?).map(|(_, end)| end)
 }
 
 fn read_signed_or_compact(body: &[u8], offset: usize) -> Option<(Option<u32>, usize)> {
@@ -235,14 +272,18 @@ fn read_positional_spline_header(body: &[u8], offset: usize) -> Option<(u32, usi
     .then_some((tan_cond, cursor))
 }
 
-fn read_named_field_prefix(body: &[u8], offset: usize, name: &str) -> Option<(u8, usize)> {
+pub(super) fn read_named_field_prefix(
+    body: &[u8],
+    offset: usize,
+    name: &str,
+) -> Option<(u8, usize)> {
     (body.get(offset) == Some(&psb::token::NAMED_RECORD)).then_some(())?;
-    let field_type = *body.get(offset + 1)?;
+    let field_type = *body.get(offset.checked_add(1)?)?;
     let name_bytes = name.as_bytes();
-    let name_start = offset + 2;
+    let name_start = offset.checked_add(2)?;
     let name_end = name_start.checked_add(name_bytes.len())?;
     (body.get(name_start..name_end) == Some(name_bytes) && body.get(name_end) == Some(&0))
-        .then_some((field_type, name_end + 1))
+        .then_some((field_type, name_end.checked_add(1)?))
 }
 
 fn read_positional_spline_block(

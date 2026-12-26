@@ -20,6 +20,7 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::{FiniteReal, Length, NonZeroReal, PositiveLength};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::Exactness;
 
 use super::body::{Source, MM_PER_CM};
 use crate::design::feature_project::move_owners::move_parameter_owners;
@@ -347,26 +348,31 @@ pub(super) fn scale(stored: &DesignScaleOperation, source: &mut Source<'_>) -> F
             .chain(stored.further_body_group_record_indices.iter().copied()),
         "the scaled bodies",
     );
-    if stored.matrix_offset.is_some() {
-        let unlisted = source
-            .read
-            .groups(source.scope)
-            .iter()
-            .filter(|group| group.role() == DesignOperandRole::BODIES_A)
-            .map(|group| group.record_index)
-            .filter(|record| {
-                *record != stored.body_group_record_index
-                    && !stored.further_body_group_record_indices.contains(record)
-            })
-            .collect::<Vec<_>>();
-        if !unlisted.is_empty() {
-            source.assume(
-                F3dLossCode::FeatureScaleUnlistedGroupsAssumed,
-                format_args!(
-                    "the body groups {unlisted:?} that the operation does not list are assumed to select the scaled bodies"
-                ),
-            );
-        }
+    let unlisted = source
+        .read
+        .groups(source.scope)
+        .iter()
+        .filter(|group| group.role() == DesignOperandRole::BODIES_A)
+        .map(|group| group.record_index)
+        .filter(|record| {
+            *record != stored.body_group_record_index
+                && !stored.further_body_group_record_indices.contains(record)
+        })
+        .collect::<Vec<_>>();
+    if !unlisted.is_empty() {
+        source.assume(
+            F3dLossCode::FeatureScaleUnlistedGroupsAssumed,
+            format_args!(
+                "the body groups {unlisted:?} that the operation does not list are assumed to select the scaled bodies"
+            ),
+        );
+    }
+    let resolved = stored.center_position.and_then(|center| {
+        let [x, y, z] = center.value.map(FiniteReal::get);
+        FinitePoint3::new(Point3::new(x * MM_PER_CM, y * MM_PER_CM, z * MM_PER_CM))
+    });
+    if resolved.is_none() {
+        source.unstated("the position of the center");
     }
     let factor = |value, role, source: &Source<'_>| match source
         .role(role, &ValueKind::Quantity(Quantity::REAL))
@@ -389,13 +395,15 @@ pub(super) fn scale(stored: &DesignScaleOperation, source: &mut Source<'_>) -> F
             frame: None,
         },
     };
-    let resolved = stored.center_position.and_then(|center| {
-        let [x, y, z] = center.value.map(FiniteReal::get);
-        FinitePoint3::new(Point3::new(x * MM_PER_CM, y * MM_PER_CM, z * MM_PER_CM))
-    });
     let reference =
         ConstructionInput::coincident(source.records([stored.center_record_index], "the center"));
     let center: Construction<_> = Construction::new(vec![reference], resolved);
+    if stored.assumed_layout || !unlisted.is_empty() {
+        source.mark("value.bodies", Exactness::Inferred);
+    }
+    if stored.assumed_layout {
+        source.mark("value.transformation", Exactness::Inferred);
+    }
     transform_bodies(
         bodies,
         Transformation {

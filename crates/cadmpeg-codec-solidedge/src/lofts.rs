@@ -16,8 +16,9 @@ use cadmpeg_ir::design::selection::Picks;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 
-use crate::extents::{double_slot, is, output, slot};
-use crate::features::{feature_id, feature_indices, part_functions, Listed};
+use crate::extents::ScalarSlot::Double;
+use crate::extents::{is, output, slot, FeatureSlots};
+use crate::features::{feature_id, project_part_functions, Listed};
 use crate::layout::loft_slots;
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::{edge_selection, PROXY_CLASS};
@@ -55,16 +56,11 @@ fn closed(
     sections: usize,
 ) -> Option<bool> {
     let span = sections.checked_mul(LOFT_SECTION_STRIDE)?;
+    let slots = FeatureSlots::new(cluster, types, object, end);
     let value = |base: usize| {
-        double_slot(
-            cluster,
-            types,
-            object,
-            end,
-            base.checked_add(span)?,
-            "loft extent",
-        )
-        .ok()
+        slots
+            .scalar(base.checked_add(span)?, "loft extent", Double)
+            .ok()
     };
     let first = value(FIRST_EXTENT_AFTER_NAME_BASE)?;
     let second = value(SECOND_EXTENT_AFTER_NAME_BASE)?;
@@ -92,10 +88,7 @@ fn loft(
     let mut proxy_sections = 0_usize;
     for word in loft_section_words(cluster, types, object, end) {
         let profile = word.map_err(|()| "the feature block holds no section slot".to_owned())?;
-        let selection = if let Some(proxy) = cluster
-            .object(profile)
-            .filter(|obj| types.class_name(obj.form, obj.flags) == Some(PROXY_CLASS))
-        {
+        let selection = if let Some(proxy) = cluster.object_of_class(types, profile, PROXY_CLASS) {
             let (selection, stated) = edge_selection(&proxy);
             if matches!(selection.picks, Picks::Unread) {
                 return Err("the section proxy stores no readable edge".to_owned());
@@ -192,39 +185,37 @@ pub(crate) fn project(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
-    let feature_indices = feature_indices(&ir.design.features);
-    for (object_id, function, object, end) in part_functions(cluster, types, listed, |function| {
-        matches!(function, LOFT_FUNCTION | LOFT_CUTOUT_FUNCTION)
-    }) {
-        let id = feature_id(object_id);
-        let cut = function == LOFT_CUTOUT_FUNCTION;
-        match loft(cluster, types, ir, &object, end, cut, losses) {
-            Ok((operation, incomplete)) => {
-                let extent_unread = matches!(&operation, FeatureOperation::Loft(loft)
-                    if loft.shape.closed.is_none()
-                        && names_extent(&object, end, loft.sections.len()));
-                if let Some(feature) = feature_indices
-                    .get(&id)
-                    .and_then(|&index| ir.design.features.get_mut(index))
-                {
-                    if extent_unread || incomplete {
-                        feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
-                    }
-                    feature.definition.operation = operation;
-                }
-                if extent_unread {
-                    losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
-                        "the extent objects of loft feature object {object_id:#x} state neither an open \
-                         nor a closed loft"
-                    )));
-                }
+    project_part_functions(
+        cluster,
+        types,
+        listed,
+        |function| matches!(function, LOFT_FUNCTION | LOFT_CUTOUT_FUNCTION),
+        ir,
+        losses,
+        |_, function, object, end, ir, losses| {
+            let object_id = object.id;
+            let cut = function == LOFT_CUTOUT_FUNCTION;
+            let (operation, incomplete) = loft(cluster, types, ir, object, end, cut, losses)
+                .map_err(|reason| {
+                    (
+                        SolidEdgeLossCode::FeatureExtentUnread,
+                        format!(
+                            "the loft of feature object {object_id:#x} ({function}) does not read: {reason}; the feature stays unresolved"
+                        ),
+                    )
+                })?;
+            let extent_unread = matches!(&operation, FeatureOperation::Loft(loft)
+                if loft.shape.closed.is_none()
+                    && names_extent(object, end, loft.sections.len()));
+            if extent_unread {
+                losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
+                    "the extent objects of loft feature object {object_id:#x} state neither an open \
+                     nor a closed loft"
+                )));
             }
-            Err(reason) => losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
-                "the loft of feature object {object_id:#x} ({function}) does not read: {reason}; the \
-                 feature stays unresolved"
-            ))),
-        }
-    }
+            Ok((operation, incomplete || extent_unread))
+        },
+    );
 }
 
 #[cfg(test)]
