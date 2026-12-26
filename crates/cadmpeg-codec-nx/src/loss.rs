@@ -73,7 +73,7 @@ cadmpeg_ir::loss_codes! {
     BodyRecordStateAssumed => ("history.body-record-state-assumed", Warning, FeatureHistoryRetained),
     PlainHistoryImagesWithheld => ("history.plain-images-withheld", Warning, FeatureHistoryRetained),
     AttributeValueUnresolved => ("attribute.value-unresolved", Warning, AttributesNotTransferred),
-    /// The color of a body or face record is not decoded.
+    /// The color of a body or face record is not decoded, or its face is not in the stream.
     DisplayColorUnresolved => ("attribute.display-color-unresolved", Warning, AttributesNotTransferred),
     AttributeListUnresolved => ("attribute.list-unresolved", Warning, AttributesNotTransferred),
     AttributeRecordUnresolved => ("attribute.record-unresolved", Warning, AttributesNotTransferred),

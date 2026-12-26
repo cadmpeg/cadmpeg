@@ -76,13 +76,17 @@ pub(super) fn model_record_streams(
     exported_streams(payload, &body_stream_offsets(start, streams)?)
 }
 
-/// The colors that the body and face records of the model section state.
+/// The colors that the body and face records of the part content state.
 pub(super) fn model_record_colors(
     container: &Container<'_>,
     streams: &[Stream],
 ) -> Option<StatedColors> {
-    let (start, payload) = segment_payload(container)?;
-    stated_colors(payload, &body_stream_offsets(start, streams)?)
+    let (start, _) = container.part_entry()?.file_span()?;
+    let payload = container.bounded_entry_tail(start)?;
+    Some(stated_colors(
+        payload,
+        &body_stream_offsets(start, streams)?,
+    ))
 }
 
 /// The emitted bodies of the given streams.

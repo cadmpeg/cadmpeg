@@ -323,14 +323,17 @@ fn colored_records(section: &[u8]) -> usize {
 /// ordinal and the payload-relative offset of each body stream. The bodies of
 /// a shared stream project as the regions of one body. When their colors
 /// differ, each face without a color of its own gets the color of its body.
-pub(super) fn stated_colors(payload: &[u8], streams: &[(usize, usize)]) -> Option<StatedColors> {
-    let segments = segments(payload)?;
-    let section = model_section(payload, &segments)?;
+pub(super) fn stated_colors(payload: &[u8], streams: &[(usize, usize)]) -> StatedColors {
     let mut colors = StatedColors::default();
+    let segments = segments(payload).unwrap_or_default();
+    let Some(section) = model_section(payload, &segments) else {
+        colors.unresolved = colored_records(payload);
+        return colors;
+    };
     let palettes = color_tables(section);
     let ([palette], Some(named)) = (palettes.as_slice(), named_segments(section, &segments)) else {
         colors.unresolved = colored_records(section);
-        return Some(colors);
+        return colors;
     };
     let segment_streams = SegmentStreams::new(&segments, streams);
     let mut exported = BTreeMap::new();
@@ -387,7 +390,7 @@ pub(super) fn stated_colors(payload: &[u8], streams: &[(usize, usize)]) -> Optio
             Entry::Occupied(entry) => colors.unresolved += usize::from(*entry.get() != color),
         }
     }
-    Some(colors)
+    colors
 }
 
 /// The bodies that the records of the model section select.

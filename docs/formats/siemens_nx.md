@@ -2360,7 +2360,8 @@ one. In a face record, the three bytes `c0 7f ff` replace the token when the fac
 has the color of its body. The body record gives the color of the body, and a face
 record with a token gives a color of the face alone. These colors take precedence
 over the color attributes of the Parasolid stream. A record whose color is not
-decoded charges `attribute.display-color-unresolved`.
+decoded, or whose own color belongs to no FACE of the stream, charges
+`attribute.display-color-unresolved`.
 
 `/Root/part/attrs` is a versioned XML attribute table. Each `Attr` element
 contains its owner token, UTF-8 title and value, schema type, PDM-ownership flag,

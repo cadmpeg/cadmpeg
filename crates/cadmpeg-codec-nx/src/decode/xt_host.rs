@@ -139,18 +139,13 @@ impl<'a, 'scan> NxXtHost<'a, 'scan> {
         let Some(StatedColors {
             bodies,
             faces,
-            unresolved,
+            mut unresolved,
         }) = model_record_colors(&self.scan.container, &self.scan.streams)
         else {
             return Ok(());
         };
-        if unresolved != 0 {
-            self.attach_losses
-                .push(NxLossCode::DisplayColorUnresolved.note(format!(
-                "The colors of {unresolved} body or face record(s) are not decoded. These bodies and faces keep no color from the records."
-            )));
-        }
         let identity = NX_PROFILES.identity;
+        let mut placed = BTreeSet::new();
         for (ordinal, stream) in parsed.iter() {
             let scope = identity.scope(XtScopeRole::Stream(ordinal))?;
             if let Some(color) = bodies.get(&ordinal) {
@@ -162,12 +157,24 @@ impl<'a, 'scan> NxXtHost<'a, 'scan> {
             }
             let kind = identity.kind(XtIdentityKind::Face);
             for face in stream.graph.of_kind(NodeKind::Face) {
-                let color = face.node_id().and_then(|id| faces.get(&(ordinal, id)));
-                if let Some(color) = color {
+                let name = face.node_id().map(|id| (ordinal, id));
+                if let Some((name, color)) = name.and_then(|name| faces.get_key_value(&name)) {
+                    placed.insert(*name);
                     self.face_colors
                         .insert(scope.id_from_display_kind(kind, face.xmt())?, *color);
                 }
             }
+        }
+        // The records whose face no stream holds.
+        unresolved += faces
+            .iter()
+            .filter(|(name, color)| color.is_some() && !placed.contains(*name))
+            .count();
+        if unresolved != 0 {
+            self.attach_losses
+                .push(NxLossCode::DisplayColorUnresolved.note(format!(
+                "The colors of {unresolved} body or face record(s) are not decoded or name no face. These bodies and faces keep no color from the records."
+            )));
         }
         Ok(())
     }

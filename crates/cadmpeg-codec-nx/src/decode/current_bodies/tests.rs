@@ -260,7 +260,7 @@ fn face_record(color: &[u8], body_name: &[u8], face_name: &[u8]) -> Vec<u8> {
 }
 
 /// The stated colors of a part whose model section also holds a palette.
-fn colors(records: &[Vec<u8>], images: &[(u32, u32, Vec<u8>)]) -> Option<StatedColors> {
+fn colors(records: &[Vec<u8>], images: &[(u32, u32, Vec<u8>)]) -> StatedColors {
     let mut section = records.to_vec();
     section.push(color_table(&[0x80, 0xc8], ColorNames::Entries));
     let (payload, streams) = part(&section, images);
@@ -290,7 +290,7 @@ fn a_record_holds_the_color_index_plus_one() {
     ];
     assert_eq!(
         colors(&records, &three_images()),
-        Some(StatedColors {
+        StatedColors {
             bodies: BTreeMap::from([(0, second), (1, other)]),
             faces: BTreeMap::from([
                 ((0, 6), None),
@@ -298,7 +298,7 @@ fn a_record_holds_the_color_index_plus_one() {
                 ((1, 0x1ad5), Some(second)),
             ]),
             unresolved: 0,
-        })
+        }
     );
 }
 
@@ -317,11 +317,11 @@ fn a_color_that_is_not_decoded_is_counted() {
     ] {
         assert_eq!(
             colors(&[body.clone(), face.clone(), unresolved], &three_images()),
-            Some(StatedColors {
+            StatedColors {
                 bodies: BTreeMap::from([(0, second)]),
                 faces: BTreeMap::from([((0, 6), Some(other))]),
                 unresolved: 1,
-            })
+            }
         );
     }
 }
@@ -350,11 +350,11 @@ fn a_shared_stream_states_one_body_color_or_the_color_of_each_face() {
         ];
         assert_eq!(
             colors(&records, &images),
-            Some(StatedColors {
+            StatedColors {
                 bodies,
                 faces: BTreeMap::from([((0, 6), Some(second)), ((0, 7), first), ((0, 8), last)]),
                 unresolved: 0,
-            })
+            }
         );
     }
 }
@@ -376,10 +376,30 @@ fn records_without_one_palette_or_one_body_set_are_counted() {
         let (payload, streams) = part(&[head, faces.to_vec()].concat(), &three_images());
         assert_eq!(
             stated_colors(&payload, &streams),
-            Some(StatedColors {
+            StatedColors {
                 unresolved,
                 ..StatedColors::default()
-            })
+            }
         );
     }
+}
+
+#[test]
+fn records_outside_one_model_section_are_counted() {
+    let records = [
+        record(0, EXPORTED, &[12], SOLID),
+        face_record(COLOR_210, &[12], &[0x07]),
+    ];
+    let counted = StatedColors {
+        unresolved: 2,
+        ..StatedColors::default()
+    };
+    // A second model section.
+    let mut images = three_images().to_vec();
+    images.push((400, 1, vec![0; 8]));
+    assert_eq!(colors(&records, &images), counted);
+    // A segment index of another version.
+    let (mut payload, streams) = part(&records, &three_images());
+    payload[table_header::VERSION] = 1;
+    assert_eq!(stated_colors(&payload, &streams), counted);
 }
