@@ -75,16 +75,12 @@ where
         .map_err(|_| CodecError::malformed("copied Creo identity is invalid"))
 }
 
-fn source_object_id_checked(value: impl Display) -> Result<NonBlankString, CodecError> {
-    NonBlankString::new(format!("{value}"))
-        .ok_or_else(|| CodecError::malformed("source object_id must not be empty"))
-}
-
 pub(crate) fn source_object(object: impl Display) -> Result<SourceObjectAssociation, CodecError> {
     Ok(SourceObjectAssociation {
         geometry_role: None,
         format: cadmpeg_ir::codec_id!("creo"),
-        object_id: source_object_id_checked(object)?,
+        object_id: NonBlankString::new(object.to_string())
+            .ok_or_else(|| CodecError::malformed("source object_id must not be empty"))?,
         instance_path: Vec::new(),
     })
 }
