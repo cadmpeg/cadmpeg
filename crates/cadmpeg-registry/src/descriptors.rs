@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The compiled format registry.
 
+use cadmpeg_core::scan::{DesignScan, ScanBudget, StopReason};
 use cadmpeg_ir::codec::write::{CadirEncoder, Encoder};
 use cadmpeg_ir::codec::{Codec, FormatId};
 
-use crate::{ForcedInput, Format};
+use crate::Format;
 
 type DecoderConstructor = fn() -> Box<dyn Codec>;
 type EncoderConstructor = fn() -> Box<dyn Encoder>;
@@ -54,6 +55,27 @@ macro_rules! scan_backend {
     };
 }
 
+/// Explicit input selection that bypasses content detection.
+#[derive(Debug, Clone, Copy)]
+pub enum ForcedInput {
+    /// Force the registered native codec witnessed by this descriptor.
+    Codec(&'static NativeDescriptor),
+    /// Force CADIR JSON parsing.
+    Cadir,
+}
+
+impl PartialEq for ForcedInput {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Codec(left), Self::Codec(right)) => std::ptr::eq(*left, *right),
+            (Self::Cadir, Self::Cadir) => true,
+            (Self::Codec(_), Self::Cadir) | (Self::Cadir, Self::Codec(_)) => false,
+        }
+    }
+}
+
+impl Eq for ForcedInput {}
+
 /// Opaque witness that a compiled format has a native decoder.
 #[derive(Debug, Clone, Copy)]
 pub struct NativeDescriptor {
@@ -80,7 +102,7 @@ impl NativeDescriptor {
         if let Some(scan) = self.scanner {
             return scan(input, budget);
         }
-        crate::scan::no_design_scan(self.id.as_str(), budget)
+        no_design_scan(self.id.as_str(), budget)
     }
 }
 
@@ -772,6 +794,15 @@ pub fn input_names() -> Result<Vec<&'static str>, crate::registry::RegistryLoadE
         names.extend(crate::registry::format_words(descriptor.id().as_str())?);
     }
     Ok(names)
+}
+
+pub(crate) fn no_design_scan(format: &str, budget: &ScanBudget<'_>) -> DesignScan {
+    let mut scan = DesignScan::new(Some(format));
+    scan.finish(
+        budget,
+        Err(StopReason::Unsupported("reader has no design scan".into())),
+    );
+    scan
 }
 
 #[cfg(test)]
