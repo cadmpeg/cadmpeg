@@ -71,6 +71,9 @@ enum RecipeReading {
     EveryName,
     StaleReference,
     FeatureSide,
+    /// Its first prefix operand names another face than the one whose complete
+    /// boundary its nodes bind.
+    OwnName,
 }
 
 /// Which names of a recipe select its face.
@@ -166,6 +169,10 @@ fn select_recipe_face(
     operand.resolved_face_slots = vec![face];
     let loss = match reading {
         RecipeReading::Unique => return,
+        RecipeReading::OwnName => {
+            select_own_face(operand, face, withdrawals);
+            return;
+        }
         RecipeReading::StaleReference => crate::loss::F3dLossCode::FeatureFaceRecipeDesignReferenceStaleAssumed.note(format!(
             "Face operand {} selects preceding face {face} by one complete counted boundary from matching persistent tokens, assuming its positive Design references are stale.", operand.id
         )),
@@ -541,6 +548,42 @@ fn own_name_face(
             None
         }
     }
+}
+
+/// The own face of an `Extrude` profile recipe, where its nodes bind the
+/// complete boundary of another face, `bound`, and the operation changes the
+/// own face alone. Charges `bound` where the operation does not change it alone.
+fn profile_own_face(
+    operand: &cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
+    bound: i64,
+    transition: &FaceOperandTransition<'_>,
+    index: &super::face_recipe::FaceRecipeIndex,
+    withdrawals: &mut super::fallback_face::Withdrawals,
+) -> Option<i64> {
+    if super::face_recipe::own_name::named_faces(operand, transition.topology).len() < 2 {
+        return None;
+    }
+    let own = own_name_face(operand, transition.topology, index, withdrawals)
+        .filter(|own| *own != bound)?;
+    let changed = face_changes_across_state_chain(
+        transition.history,
+        transition.state,
+        transition.previous.state_id,
+    );
+    let changes_alone = |face, other| {
+        changed
+            .as_ref()
+            .is_some_and(|changed| changed.contains(&face) && !changed.contains(&other))
+    };
+    if changes_alone(own, bound) {
+        return Some(own);
+    }
+    if !changes_alone(bound, own) {
+        withdrawals
+            .losses
+            .push(super::limit_face::bound_face_loss(&operand.id, bound, own));
+    }
+    None
 }
 
 /// The face that the own name of the recipe of a `DeleteFace` member gives,
@@ -1351,6 +1394,17 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
                         super::face_recipe::MAX_FACE_RECIPE_MATCH_WORK
                     )),
                 );
+            }
+        }
+        if let Some(bound) = recipe_face.filter(|_| {
+            feature_family == Some(crate::design::DesignFeatureFamily::Extrude)
+                && is_profile_operand(operand, scope, operand_groups)
+        }) {
+            if let Some(own) =
+                profile_own_face(operand, bound, transition, recipe_index, withdrawals)
+            {
+                recipe_face = Some(own);
+                reading = RecipeReading::OwnName;
             }
         }
         if recipe_face.is_none()
