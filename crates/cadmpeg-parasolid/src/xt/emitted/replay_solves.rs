@@ -1049,8 +1049,15 @@ impl ReplaySolves {
             Projections::scoped(shared_projections, || read(ctx, item))
         };
         let (speculated, rest) = items.split_at(speculative);
-        let mut starts =
-            ctx.try_map_ordered_with(Schedule::at_once(fork_workers), speculated, read)?;
+        let schedule = if speculated.len() >= 8 {
+            Schedule::at_once(fork_workers)
+        } else {
+            Schedule {
+                workers: fork_workers,
+                ..Schedule::default()
+            }
+        };
+        let mut starts = ctx.try_map_ordered_with(schedule, speculated, read)?;
         drop(permit);
         for item in rest {
             starts.push(read(ctx, item)?);
