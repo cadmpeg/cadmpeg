@@ -161,7 +161,7 @@ pub(crate) fn decode(
                         ));
                     }
                     mass_per_volume = material::mass_per_volume(stream.window());
-                    parts_lite::entries(stream.window())
+                    parts_lite::entries(stream.window(), &mut body.losses)
                 }
                 Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
                 Err(_) => {

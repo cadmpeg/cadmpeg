@@ -57,15 +57,6 @@ fn walk_chain(
     })
 }
 
-#[cfg(test)]
-fn walk(curves: &[[Point; 2]], target: usize) -> Result<Walk, String> {
-    let keys: Vec<u32> = (0..curves.len())
-        .map(|i| u32::try_from(i).unwrap_or(u32::MAX))
-        .collect();
-    let target_key = u32::try_from(target).map_err(|_| "invalid target".to_owned())?;
-    walk_chain(curves, &keys, &[target_key], &BTreeSet::new())
-}
-
 pub(super) fn thickness_side(
     ir: &CadIr,
     cluster: &Cluster<'_>,
@@ -117,12 +108,18 @@ pub(super) fn thickness_side(
 mod tests {
     #![allow(clippy::unwrap_used)]
 
-    use super::{walk, Walk, FIRST_FREE_END, INTERIOR_START};
+    use super::{walk_chain, Walk, FIRST_FREE_END, INTERIOR_START};
+    use std::collections::BTreeSet;
 
     const A: (f64, f64) = (0.0, 0.0);
     const B: (f64, f64) = (50.0, 0.0);
     const C: (f64, f64) = (50.0, 30.0);
     const D: (f64, f64) = (80.0, 30.0);
+
+    fn walk(curves: &[[(f64, f64); 2]], target: u32) -> Walk {
+        let keys: Vec<u32> = (0..).take(curves.len()).collect();
+        walk_chain(curves, &keys, &[target], &BTreeSet::new()).unwrap()
+    }
 
     #[test]
     fn the_first_listed_curve_starts_the_walk() {
@@ -137,7 +134,7 @@ mod tests {
             (vec![[A, B], [C, D], [B, C]], 1, false),
         ] {
             assert_eq!(
-                walk(&curves, target).unwrap(),
+                walk(&curves, target),
                 Walk {
                     against,
                     assumed: FIRST_FREE_END
@@ -151,7 +148,7 @@ mod tests {
     fn a_first_curve_inside_the_chain_runs_towards_its_stored_start() {
         for curves in [vec![[B, C], [C, D], [A, B]], vec![[B, C], [A, B], [C, D]]] {
             assert_eq!(
-                walk(&curves, 0).unwrap(),
+                walk(&curves, 0),
                 Walk {
                     against: true,
                     assumed: INTERIOR_START
@@ -159,16 +156,5 @@ mod tests {
                 "{curves:?}"
             );
         }
-    }
-
-    #[test]
-    fn interior_first_member_agrees_with_open_side_walk_towards_stored_start() {
-        // Middle segment [B, C] listed first, with end-neighbor [C, D] before start-neighbor [A, B].
-        // Walking towards stored start of FirstMember sets against = true (matching extents/open_side).
-        let walked = walk(&[[B, C], [C, D], [A, B]], 0).unwrap();
-        assert!(
-            walked.against,
-            "interior FirstMember should walk towards stored start matching extents/open_side"
-        );
     }
 }

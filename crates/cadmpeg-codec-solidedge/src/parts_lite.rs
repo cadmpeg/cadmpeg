@@ -3,15 +3,18 @@
 //! state (`docs/formats/solidedge.md` §12.2).
 
 use cadmpeg_core::bytes::find_from;
-use std::collections::BTreeMap;
+use cadmpeg_core::collections::insert_consistent;
+use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_core::decode::View;
+use cadmpeg_ir::report::loss::LossNote;
 
 use crate::body_records::OwnedBody;
 use crate::layout::{
     parts_lite_body_entry as entry, parts_lite_body_name as body_name,
     parts_lite_older_body_entry as older,
 };
+use crate::loss::SolidEdgeLossCode;
 
 pub(crate) const STREAM: &str = "PartsLiteData";
 
@@ -38,24 +41,24 @@ pub(crate) enum OlderRole {
 
 const NAME_LIMIT: usize = 255;
 
-pub(crate) fn entries(bytes: &[u8]) -> BTreeMap<u32, Entry> {
-    let mut states: BTreeMap<u32, Option<Entry>> = BTreeMap::new();
+pub(crate) fn entries(bytes: &[u8], losses: &mut Vec<LossNote>) -> BTreeMap<u32, Entry> {
+    let mut states = HashMap::new();
     let mut from = 0;
     while let Some((start, form)) = next_entry(bytes, from) {
         if let Some((identifier, entry)) = body_entry(bytes, start, form) {
-            states
-                .entry(identifier)
-                .and_modify(|slot| {
-                    if slot.as_ref() != Some(&entry) {
-                        *slot = None;
-                    }
-                })
-                .or_insert(Some(entry));
+            insert_consistent(&mut states, identifier, entry);
         }
         let Some(next) = start.checked_add(1) else {
             break;
         };
         from = next;
+    }
+    let conflicts = states.values().filter(|entry| entry.is_none()).count();
+    if conflicts > 0 {
+        losses.push(SolidEdgeLossCode::BodyDisplayUnread.note(format!(
+            "{conflicts} body identifier(s) of PartsLiteData have entries that differ; the names \
+             and display states of these bodies are unread"
+        )));
     }
     states
         .into_iter()
@@ -179,20 +182,4 @@ fn body_name_at(bytes: &[u8], tail: usize) -> Option<String> {
         .map(|unit| View::u16_le_at(text, unit * 2))
         .collect::<Option<Vec<u16>>>()?;
     String::from_utf16(&units).ok()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{entries, DISPLAYED, FULL_ENTRY, KIND_DESIGN};
-    use crate::test_support::body_entry;
-
-    #[test]
-    fn conflicting_duplicate_body_entries_are_poisoned() {
-        let mut bytes = body_entry(FULL_ENTRY | DISPLAYED, KIND_DESIGN, 42, "BodyA");
-        bytes.extend_from_slice(&body_entry(FULL_ENTRY, KIND_DESIGN, 42, "BodyB"));
-        assert!(
-            !entries(&bytes).contains_key(&42),
-            "conflicting duplicate PartsLiteData body id must not silently keep the first entry"
-        );
-    }
 }

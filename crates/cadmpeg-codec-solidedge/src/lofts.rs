@@ -16,7 +16,8 @@ use cadmpeg_ir::design::selection::Picks;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 
-use crate::extents::{is, output, slot, FeatureSlots, ScalarSlot};
+use crate::extents::ScalarSlot::Double;
+use crate::extents::{is, output, slot, FeatureSlots};
 use crate::features::{feature_id, project_part_functions, Listed, ProjectedFeature};
 use crate::layout::loft_slots;
 use crate::loss::SolidEdgeLossCode;
@@ -58,7 +59,7 @@ fn closed(
     let slots = FeatureSlots::new(cluster, types, object, end);
     let value = |base: usize| {
         slots
-            .scalar(base.checked_add(span)?, "loft extent", ScalarSlot::Double)
+            .scalar(base.checked_add(span)?, "loft extent", Double)
             .ok()
     };
     let first = value(FIRST_EXTENT_AFTER_NAME_BASE)?;

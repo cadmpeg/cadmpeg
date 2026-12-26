@@ -99,8 +99,10 @@ pub(crate) struct DocStreams<'s, 'a> {
 fn readable<'a>(
     ctx: &DecodeContext<'a>,
     snapshot: &CompoundSnapshot<'a>,
+    opened: &RefCell<BTreeSet<CompoundStreamId>>,
     entry: &CompoundStreamEntry,
 ) -> Result<Option<View<'a>>, CodecError> {
+    opened.borrow_mut().insert(entry.id());
     match snapshot.open(ctx, entry) {
         Ok(stream) => Ok(Some(stream)),
         Err(error @ CodecError::ResourceLimit(_)) => Err(error),
@@ -114,7 +116,7 @@ impl<'s, 'a> DocStreams<'s, 'a> {
             snapshot,
             prefix: Some(String::new()),
             member: None,
-            opened: Rc::new(RefCell::new(BTreeSet::new())),
+            opened: Rc::default(),
         }
     }
 
@@ -130,13 +132,10 @@ impl<'s, 'a> DocStreams<'s, 'a> {
         if snapshot.stream(SITES_LIST).is_some() {
             return Ok(Self::root(snapshot));
         }
-        let opened = Rc::new(RefCell::new(BTreeSet::new()));
+        let opened = Rc::default();
         let name = match snapshot.stream(FAMILY_INFO) {
-            Some(entry) => {
-                opened.borrow_mut().insert(entry.id());
-                readable(ctx, snapshot, entry)?
-                    .and_then(|stream| family::active_name(stream.window()))
-            }
+            Some(entry) => readable(ctx, snapshot, &opened, entry)?
+                .and_then(|stream| family::active_name(stream.window())),
             None => None,
         };
         let prefix = name
@@ -155,11 +154,8 @@ impl<'s, 'a> DocStreams<'s, 'a> {
         let mut member = None;
         if let (Some(name), Some(_)) = (&name, &prefix) {
             let table = match snapshot.stream(family::MEMBERS_PATH) {
-                Some(entry) => {
-                    opened.borrow_mut().insert(entry.id());
-                    readable(ctx, snapshot, entry)?
-                        .and_then(|stream| family::select(stream.window(), name))
-                }
+                Some(entry) => readable(ctx, snapshot, &opened, entry)?
+                    .and_then(|stream| family::select(stream.window(), name)),
                 None => None,
             };
             match &table {
@@ -245,10 +241,7 @@ impl<'s, 'a> DocStreams<'s, 'a> {
         path: &str,
     ) -> Result<Option<View<'a>>, CodecError> {
         match self.stream(path) {
-            Some(entry) => {
-                self.record_opened(entry.id());
-                readable(ctx, self.snapshot, entry)
-            }
+            Some(entry) => readable(ctx, self.snapshot, &self.opened, entry),
             None => Ok(None),
         }
     }

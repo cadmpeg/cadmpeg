@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Construction surface operations.
 
+use crate::extents::ScalarSlot::{Double, Measure};
 use crate::extents::{
-    extrusion, finite_span, is, named, slot, FeatureSlots, ScalarSlot, KIND_FINITE, MM_PER_M,
-    SIDE_AGAINST, SIDE_ALONG, SIDE_BOTH,
+    extrusion, finite_span, is, named, slot, FeatureSlots, KIND_FINITE, MM_PER_M, SIDE_AGAINST,
+    SIDE_ALONG, SIDE_BOTH,
 };
 use crate::features::{construction_function, feature_id, Kind, Listed};
 use crate::layout::{
@@ -47,7 +48,7 @@ fn read_offset(
     let distance = FeatureSlots::new(cluster, types, object, end).scalar(
         construction_offset_slots::DISTANCE,
         "surface offset distance",
-        ScalarSlot::Measure,
+        Measure,
     )?;
     let distance = Some(Dimension::Literal(
         Length::new(distance * MM_PER_M).ok_or("the offset distance is out of range")?,
@@ -93,7 +94,7 @@ fn read_extrude(
     ir: &CadIr,
 ) -> Result<FeatureOperation, String> {
     let slots = FeatureSlots::new(cluster, types, object, end);
-    let double = |after, what| slots.scalar(after, what, ScalarSlot::Double);
+    let double = |after, what| slots.scalar(after, what, Double);
     let kind = double(construction_extrude_slots::KIND, "extent kind")?;
     if !is(kind, KIND_FINITE) {
         return Err(format!("the extent kind {kind} of a surface is not 13"));

@@ -28,9 +28,10 @@ use cadmpeg_ir::units::UnitVector3;
 
 use cadmpeg_ir::design::names::CodecName;
 
+use crate::extents::ScalarSlot::{Double, Measure};
 use crate::extents::{
     axis_at, axis_length_at, is, named, output, profile_of_selection, real_at, slot, FeatureSlots,
-    Profile, ScalarSlot, KIND_FINITE, MM_PER_M,
+    Profile, KIND_FINITE, MM_PER_M,
 };
 use crate::features::{feature_id, feature_indices, part_functions, Listed};
 use crate::layout::{helix_options, sweep_list_header};
@@ -166,11 +167,7 @@ fn helix(
     mode: HelixMode,
 ) -> Result<(FeatureOperation, TaperSide, bool, Vec<&'static str>), HelixError> {
     let slots = FeatureSlots::new(cluster, types, object, end);
-    let kind = slots.scalar(
-        helix_options::EXTENT_KIND,
-        "extent kind",
-        ScalarSlot::Double,
-    )?;
+    let kind = slots.scalar(helix_options::EXTENT_KIND, "extent kind", Double)?;
     if is(kind, 15.0) {
         return Err(HelixError::FromTo("From/To limits remain native: the reverse-side parallel plane sets the extent; turns follow the extent at the stored pitch. The normal-side plane gives no body".to_owned()));
     }
@@ -179,7 +176,7 @@ fn helix(
             "the extent kind {kind} of a helix is not 13"
         )));
     }
-    let from = slots.scalar(helix_options::START_END, "start end", ScalarSlot::Double)?;
+    let from = slots.scalar(helix_options::START_END, "start end", Double)?;
     let reversed = if is(from, FROM_START) {
         false
     } else if is(from, FROM_END) {
@@ -189,7 +186,7 @@ fn helix(
             "the start-end value {from} is not 29 or 30"
         )));
     };
-    let hand = slots.scalar(helix_options::HAND, "hand", ScalarSlot::Double)?;
+    let hand = slots.scalar(helix_options::HAND, "hand", Double)?;
     let (hand, hand_assumed) = if is(hand, HAND_RIGHT) {
         (Hand::Right, false)
     } else if is(hand, HAND_LEFT) {
@@ -199,9 +196,9 @@ fn helix(
             "the hand value {hand} is not 1 or 2"
         )));
     };
-    let mut height = slots.scalar(helix_options::HEIGHT, "height", ScalarSlot::Double)?;
-    let mut pitch = slots.scalar(helix_options::PITCH, "pitch", ScalarSlot::Double)?;
-    let mut turns = slots.scalar(helix_options::TURNS, "revolutions", ScalarSlot::Double)?;
+    let mut height = slots.scalar(helix_options::HEIGHT, "height", Double)?;
+    let mut pitch = slots.scalar(helix_options::PITCH, "pitch", Double)?;
+    let mut turns = slots.scalar(helix_options::TURNS, "revolutions", Double)?;
     if height == 0.0 {
         if let Some(axis_length) = axis_length_at(cluster, types, object, end, helix_options::AXIS)
         {
@@ -220,7 +217,7 @@ fn helix(
     }
     let mut law = [None; LAW_SLOTS.len()];
     for ((after, what), stored) in LAW_SLOTS.into_iter().zip(&mut law) {
-        *stored = slots.optional_scalar(after, what, ScalarSlot::Double)?;
+        *stored = slots.optional_scalar(after, what, Double)?;
     }
     let [angle, end_pitch, delta_pitch, start_radius, end_radius] =
         law.map(|value| value.unwrap_or(0.0));
@@ -393,7 +390,7 @@ fn taper_side(
     let Some(value) = FeatureSlots::new(cluster, types, object, end).optional_scalar(
         helix_options::TAPER_SIDE,
         "taper side",
-        ScalarSlot::Double,
+        Double,
     )?
     else {
         return Ok(None);
@@ -461,7 +458,7 @@ pub(crate) fn project(
         let mut thin_wall = [None; THIN_WALL_SLOTS.len()];
         if thin_wall_present {
             for ((after, name), slot_val) in THIN_WALL_SLOTS.into_iter().zip(&mut thin_wall) {
-                match slots.optional_nonzero_scalar(after, name, ScalarSlot::Measure) {
+                match slots.optional_nonzero_scalar(after, name, Measure) {
                     Ok(value) => *slot_val = value,
                     Err(reason) => {
                         members_unread = true;
@@ -474,7 +471,7 @@ pub(crate) fn project(
         }
         let selector = {
             let (after, name) = OPTION_SELECTOR;
-            match slots.optional_nonzero_scalar(after, name, ScalarSlot::Double) {
+            match slots.optional_nonzero_scalar(after, name, Double) {
                 Ok(value) => value,
                 Err(reason) => {
                     members_unread = true;

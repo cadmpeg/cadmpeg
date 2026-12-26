@@ -25,8 +25,9 @@ use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, Length, NonNegativeLength, PositiveLength};
 
+use crate::extents::ScalarSlot::{Double, Measure};
 use crate::extents::{
-    entity_pick_filter, is, slot, FeatureSlots, ScalarSlot, MM_PER_M, SIDE_AGAINST, SIDE_ALONG,
+    entity_pick_filter, is, slot, FeatureSlots, MM_PER_M, SIDE_AGAINST, SIDE_ALONG,
 };
 use crate::features::{feature_id, project_part_functions, Listed, ProjectedFeature};
 use crate::layout::{variable_record as record, variable_table_header as header};
@@ -385,10 +386,10 @@ fn wall(
         (tab.first_slot, tab.first_slot + 28)
     };
     let slots = FeatureSlots::new(cluster, types, object, end);
-    let thickness = slots.scalar(thickness_after, "thickness", ScalarSlot::Double)?;
+    let thickness = slots.scalar(thickness_after, "thickness", Double)?;
     let thickness =
         positive(thickness).ok_or_else(|| format!("the thickness {thickness} is not positive"))?;
-    let side_raw = slots.scalar(side_after, "side", ScalarSlot::Double)?;
+    let side_raw = slots.scalar(side_after, "side", Double)?;
     let mut native_options = BTreeMap::new();
     let side = if is_tab {
         if let (Some(key), Some(value)) = (option_key("tab_side_code"), FiniteReal::new(side_raw)) {
@@ -537,7 +538,7 @@ fn insert_bend(
     let radius_metres = slots.scalar(
         crate::layout::insert_bend_slots::RADIUS,
         "bend radius",
-        ScalarSlot::Double,
+        Double,
     )?;
     let radius = NonNegativeLength::new(radius_metres * MM_PER_M)
         .map(Dimension::Literal)
@@ -545,7 +546,7 @@ fn insert_bend(
     let angle_rad = slots.scalar(
         crate::layout::insert_bend_slots::ANGLE,
         "bend angle",
-        ScalarSlot::Measure,
+        Measure,
     )?;
     let angle = Angle::new(angle_rad)
         .map(Dimension::Literal)
@@ -579,7 +580,7 @@ fn insert_bend(
             false,
         ),
     ] {
-        match slots.optional_scalar(after, name, ScalarSlot::Double) {
+        match slots.optional_scalar(after, name, Double) {
             Ok(None) => {}
             Ok(Some(value)) => {
                 let option = if is_length {

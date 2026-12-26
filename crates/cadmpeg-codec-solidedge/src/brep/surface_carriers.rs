@@ -61,6 +61,50 @@ pub(super) fn admit_procedural_surface(
     Ok((construction, admitted))
 }
 
+/// The lengths of the arenas and of the losses before a carrier is stated.
+pub(super) struct Checkpoint {
+    surfaces: usize,
+    curves: usize,
+    procedural_surfaces: usize,
+    constructions: usize,
+    losses: usize,
+}
+
+impl Checkpoint {
+    pub(super) fn of(ir: &CadIr, emitted: &Emitted, losses: &[LossNote]) -> Self {
+        Self {
+            surfaces: ir.geometry.surfaces.len(),
+            curves: ir.geometry.curves.len(),
+            procedural_surfaces: ir.geometry.procedural_surfaces.len(),
+            constructions: emitted.constructions.len(),
+            losses: losses.len(),
+        }
+    }
+
+    /// Removes each carrier and loss that was stated after the checkpoint.
+    pub(super) fn restore(
+        &self,
+        ir: &mut CadIr,
+        emitted: &mut Emitted,
+        losses: &mut Vec<LossNote>,
+    ) {
+        for curve in ir.geometry.curves.drain(self.curves..) {
+            emitted.curves.remove(&curve.id);
+            emitted.fit_tolerances.remove(&curve.id);
+            emitted.departures.remove(&curve.id);
+        }
+        for surface in ir.geometry.surfaces.drain(self.surfaces..) {
+            emitted.surfaces.remove(&surface.id);
+        }
+        emitted.surface_count = emitted.surface_count.min(self.surfaces);
+        ir.geometry
+            .procedural_surfaces
+            .truncate(self.procedural_surfaces);
+        emitted.constructions.truncate(self.constructions);
+        losses.truncate(self.losses);
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct CarrierSource<'a, 'b> {
     pub nodes: &'a Nodes<'b>,
@@ -119,23 +163,10 @@ pub(super) fn construction_surface(
     depth: usize,
     losses: &mut Vec<LossNote>,
 ) -> Result<bool, CodecError> {
-    let lengths = (
-        ir.geometry.surfaces.len(),
-        ir.geometry.curves.len(),
-        ir.geometry.procedural_surfaces.len(),
-        ir.geometry.procedural_curves.len(),
-    );
-    let loss_count = losses.len();
+    let before = Checkpoint::of(ir, emitted, losses);
     let result = construction_surface_inner(ctx, source, ir, emitted, index, depth, losses);
     if !matches!(result, Ok(true)) {
-        losses.truncate(loss_count);
-        ir.geometry.surfaces.truncate(lengths.0);
-        ir.geometry.curves.truncate(lengths.1);
-        ir.geometry.procedural_surfaces.truncate(lengths.2);
-        ir.geometry.procedural_curves.truncate(lengths.3);
-        emitted.curves.retain(|_, slot| *slot < lengths.1);
-        emitted.surfaces.retain(|_, slot| *slot < lengths.0);
-        emitted.surface_count = emitted.surface_count.min(lengths.0);
+        before.restore(ir, emitted, losses);
     }
     result
 }
@@ -182,17 +213,12 @@ fn construction_surface_inner(
     let dependency = |index, ir: &mut CadIr, emitted: &mut Emitted, losses: &mut Vec<LossNote>| {
         construction_surface(ctx, source, ir, emitted, index, depth + 1, losses)
     };
-    if node.kind() == kind::SPUN_SURF {
-        spun_surface(ctx, source, ir, emitted, index, node, losses)?;
-        return Ok(ir.geometry.surfaces.last().is_some_and(|surface| {
-            !matches!(
-                surface.geometry.solved(),
-                Some(SolvedSurfaceGeometry::Unknown { .. })
-            )
-        }));
-    }
-    if node.kind() == kind::SWEPT_SURF {
-        super::swept_surface(ctx, source, ir, emitted, index, node, losses)?;
+    if matches!(node.kind(), kind::SPUN_SURF | kind::SWEPT_SURF) {
+        if node.kind() == kind::SPUN_SURF {
+            spun_surface(ctx, source, ir, emitted, index, node, losses)?;
+        } else {
+            super::swept_surface(ctx, source, ir, emitted, index, node, losses)?;
+        }
         return Ok(ir.geometry.surfaces.last().is_some_and(|surface| {
             !matches!(
                 surface.geometry.solved(),
@@ -231,7 +257,7 @@ fn construction_surface_inner(
                 }
             }
             let spine_id = curve_id(stream, spine);
-            if !super::emit_surface_curve(ctx, source, ir, emitted, spine, depth + 1, losses)? {
+            if super::emit_curve(ctx, source, ir, emitted, spine, losses)?.is_err() {
                 return Ok(false);
             }
             let Some(thumbs) = node.real_array::<2>("thumb_weight") else {
@@ -385,66 +411,41 @@ pub(super) fn spun_surface(
     node: Node<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let CarrierSource { nodes: _, stream } = source;
-    let owner = surface_id(stream, index);
-    let fail = |ir: &mut CadIr, losses: &mut Vec<LossNote>, message: String| {
-        losses.push(SolidEdgeLossCode::SurfaceSpunUnsupported.note(message));
+    let owner = surface_id(source.stream, index);
+    let before = Checkpoint::of(ir, emitted, losses);
+    let construction = (|| {
+        let profile = ptr(node, "profile")?;
+        let definition = topology::spun_construction(
+            curve_id(source.stream, profile),
+            node.vector("base")?,
+            node.vector("axis")?,
+        )?;
+        Some((profile, definition))
+    })();
+    let stated = match construction {
+        Some((profile, definition))
+            if super::emit_curve(ctx, source, ir, emitted, profile, losses)?.is_ok() =>
+        {
+            admit_procedural_surface(
+                ir,
+                source.stream,
+                index,
+                &owner,
+                ProceduralSurfaceDefinition::AxisRevolution(definition),
+            )?
+            .1
+            .map_err(|error| format!("SPUN_SURF construction is not admitted: {error}"))
+        }
+        _ => Err("SPUN_SURF profile or axis does not read; its carrier is unknown".to_owned()),
+    };
+    if let Err(reason) = stated {
+        before.restore(ir, emitted, losses);
+        losses.push(SolidEdgeLossCode::SurfaceSpunUnsupported.note(reason));
         ir.geometry.surfaces.push(Surface {
-            id: owner.clone(),
+            id: owner,
             geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
             source_object: None,
         });
-    };
-    let Some((profile, definition)) = (|| {
-        let profile = ptr(node, "profile")?;
-        let base = node.vector("base")?;
-        let axis = node.vector("axis")?;
-        let id = curve_id(stream, profile);
-        let definition = topology::spun_construction(id, base, axis)?;
-        Some((profile, definition))
-    })() else {
-        fail(
-            ir,
-            losses,
-            "SPUN_SURF profile or axis does not read; its carrier is unknown".to_owned(),
-        );
-        return Ok(());
-    };
-    let lengths = (
-        ir.geometry.curves.len(),
-        ir.geometry.procedural_curves.len(),
-        losses.len(),
-    );
-    if !super::emit_surface_curve(ctx, source, ir, emitted, profile, 0, losses)? {
-        ir.geometry.curves.truncate(lengths.0);
-        ir.geometry.procedural_curves.truncate(lengths.1);
-        emitted.curves.retain(|_, slot| *slot < lengths.0);
-        losses.truncate(lengths.2);
-        fail(
-            ir,
-            losses,
-            "SPUN_SURF profile or axis does not read; its carrier is unknown".to_owned(),
-        );
-        return Ok(());
-    }
-    let (_, admitted) = admit_procedural_surface(
-        ir,
-        stream,
-        index,
-        &owner,
-        ProceduralSurfaceDefinition::AxisRevolution(definition),
-    )?;
-    if let Err(error) = admitted {
-        ir.geometry.surfaces.pop();
-        ir.geometry.curves.truncate(lengths.0);
-        ir.geometry.procedural_curves.truncate(lengths.1);
-        emitted.curves.retain(|_, slot| *slot < lengths.0);
-        losses.truncate(lengths.2);
-        fail(
-            ir,
-            losses,
-            format!("SPUN_SURF construction is not admitted: {error}"),
-        );
     } else {
         losses.push(SolidEdgeLossCode::SurfaceSpunDirectionAssumed.note(
             "SPUN_SURF uses the profile curve parameter direction and positive right-hand rotation about the stated axis; the bytes do not settle these parameter directions",

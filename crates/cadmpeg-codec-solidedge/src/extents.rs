@@ -49,6 +49,8 @@ use crate::layout::{
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
 
+use ScalarSlot::{Double, JDim, Measure};
+
 pub(crate) const PART_CLASS: &str = "CLSID_JMPart";
 pub(crate) const DOUBLE_CLASS: &str = "Double Value Object";
 pub(crate) const DIMENSION_CLASS: &str = "CLSID_JDim";
@@ -275,10 +277,12 @@ pub(crate) fn dimension_value(object: &Object<'_>, what: &str) -> Result<f64, St
         .ok_or_else(|| format!("the {what} object is not a readable dimension"))
 }
 
+/// The class of the object that a scalar slot names: a `JDouble`, a dimension,
+/// or either of them.
 #[derive(Clone, Copy)]
 pub(crate) enum ScalarSlot {
     Double,
-    Dimension,
+    JDim,
     Measure,
 }
 
@@ -307,15 +311,15 @@ impl<'a, 'b> FeatureSlots<'a, 'b> {
 
     fn read_scalar(&self, id: u32, what: &str, kind: ScalarSlot) -> Result<f64, String> {
         match kind {
-            ScalarSlot::Double => {
+            Double => {
                 let found = named_of_class(self.cluster, self.types, id, what, DOUBLE_CLASS)?;
                 real_at(&found, double_value::VALUE, what)
             }
-            ScalarSlot::Dimension => {
+            JDim => {
                 let found = named_of_class(self.cluster, self.types, id, what, DIMENSION_CLASS)?;
                 dimension_value(&found, what)
             }
-            ScalarSlot::Measure => {
+            Measure => {
                 let (found, class) = named(self.cluster, self.types, id, what)?;
                 match class {
                     DOUBLE_CLASS => real_at(&found, double_value::VALUE, what),
@@ -401,21 +405,22 @@ pub(crate) fn positive_depth(metres: f64, what: &str) -> Result<Dimension<Length
 }
 
 /// Map a stored extent-kind code (`13`, `14`, or `16`) to a one-sided
-/// [`Limit<Length>`], calling `read_finite_depth` only for finite extents.
+/// [`Limit<Length>`], or `None` for another code. It calls `read_finite_depth`
+/// only for finite extents.
 pub(crate) fn simple_limit(
     kind: f64,
     read_finite_depth: impl FnOnce() -> Result<f64, String>,
     what: &str,
-) -> Result<Limit<Length>, String> {
-    if is(kind, KIND_FINITE) {
-        Ok(Limit::Amount(positive_depth(read_finite_depth()?, what)?))
+) -> Result<Option<Limit<Length>>, String> {
+    Ok(if is(kind, KIND_FINITE) {
+        Some(Limit::Amount(positive_depth(read_finite_depth()?, what)?))
     } else if is(kind, KIND_THROUGH_ALL) {
-        Ok(Limit::ThroughAll)
+        Some(Limit::ThroughAll)
     } else if is(kind, KIND_THROUGH_NEXT) {
-        Ok(Limit::Next)
+        Some(Limit::Next)
     } else {
-        Err(format!("the extent kind {kind} is not 13, 14 or 16"))
-    }
+        None
+    })
 }
 
 fn key_point_limit(
@@ -705,12 +710,12 @@ fn unread_extrude_draft(
     }
     let slots = FeatureSlots::new(cluster, types, object, shifted_end);
     let code = slots
-        .scalar(DRAFT_CODE_AFTER_NAME, "draft code", ScalarSlot::Double)
+        .scalar(DRAFT_CODE_AFTER_NAME, "draft code", Double)
         .ok()?;
     if !is(code, DRAFT_TREATMENT_CODE) {
         return None;
     }
-    let detail = match slots.scalar(DRAFT_ANGLE_AFTER_NAME, "draft angle", ScalarSlot::Dimension) {
+    let detail = match slots.scalar(DRAFT_ANGLE_AFTER_NAME, "draft angle", JDim) {
         Ok(radians) => {
             format!("the extrude stores a draft angle ({radians:.6} rad) that is not transferred")
         }
@@ -752,18 +757,14 @@ fn extrude(
     let draft_note = unread_extrude_draft(cluster, types, object, end);
     let profile_side_unread = (|| -> Result<(), String> {
         if stored > 1 && slot(object, end, multi_profile_slots::PROFILE_SIDE)? != 0 {
-            slots.scalar(
-                multi_profile_slots::PROFILE_SIDE,
-                "profile side",
-                ScalarSlot::Double,
-            )?;
+            slots.scalar(multi_profile_slots::PROFILE_SIDE, "profile side", Double)?;
         }
         Ok(())
     })()
     .is_err();
-    let kind = slots.scalar(KIND_AFTER_NAME, "extent kind", ScalarSlot::Double)?;
+    let kind = slots.scalar(KIND_AFTER_NAME, "extent kind", Double)?;
     if is(kind, KIND_FROM_TO) {
-        let side = slots.optional_scalar(SIDE_AFTER_NAME, "side", ScalarSlot::Double)?;
+        let side = slots.optional_scalar(SIDE_AFTER_NAME, "side", Double)?;
         if side.is_some_and(|side| !is(side, SIDE_ALONG) && !is(side, SIDE_AGAINST)) {
             return Err("the side of extent kind 15 is not 1 or 2".to_owned());
         }
@@ -793,7 +794,7 @@ fn extrude(
             draft_note,
         });
     }
-    let side = slots.scalar(SIDE_AFTER_NAME, "side", ScalarSlot::Double)?;
+    let side = slots.scalar(SIDE_AFTER_NAME, "side", Double)?;
     let through = is(kind, KIND_THROUGH_ALL) || is(kind, KIND_THROUGH_NEXT);
     let both = is(side, SIDE_BOTH) || (through && is(side, SIDE_BOTH_THROUGH));
     let against = is(side, SIDE_AGAINST);
@@ -814,16 +815,10 @@ fn extrude(
     } else {
         let limit = simple_limit(
             kind,
-            || slots.scalar(DEPTH_AFTER_NAME, "depth", ScalarSlot::Measure),
+            || slots.scalar(DEPTH_AFTER_NAME, "depth", Measure),
             "depth",
-        )
-        .map_err(|reason| {
-            if reason.starts_with("the extent kind ") {
-                format!("the extent kind {kind} is not 13, 14, 16 or 72")
-            } else {
-                reason
-            }
-        })?;
+        )?
+        .ok_or_else(|| format!("the extent kind {kind} is not 13, 14, 16 or 72"))?;
         match (limit, both) {
             (Limit::Amount(amount), true) => Span::symmetric(amount, SymmetricMeasure::Total),
             (limit, true) => Span::between(limit.clone(), limit),
@@ -847,11 +842,7 @@ pub(crate) fn finite_span(
     after: usize,
     both: bool,
 ) -> Result<Span<Length>, String> {
-    let depth = FeatureSlots::new(cluster, types, object, end).scalar(
-        after,
-        "depth",
-        ScalarSlot::Measure,
-    )?;
+    let depth = FeatureSlots::new(cluster, types, object, end).scalar(after, "depth", Measure)?;
     let amount = positive_depth(depth, "depth")?;
     Ok(if both {
         Span::symmetric(amount, SymmetricMeasure::Total)
@@ -977,15 +968,15 @@ fn revolve(
         return Err("the revolution has no profile geometry".to_owned());
     };
     let slots = FeatureSlots::new(cluster, types, object, end);
-    let kind = slots.scalar(KIND_AFTER_NAME, "extent kind", ScalarSlot::Double)?;
+    let kind = slots.scalar(KIND_AFTER_NAME, "extent kind", Double)?;
     if !is(kind, KIND_FINITE) && !is(kind, KIND_FULL_TURN) {
         return Err(format!(
             "the extent kind {kind} of a revolve is not 13 or 17"
         ));
     }
-    let side = slots.scalar(SIDE_AFTER_NAME, "side", ScalarSlot::Double)?;
+    let side = slots.scalar(SIDE_AFTER_NAME, "side", Double)?;
     let axis = axis(cluster, types, object, end)?;
-    let angle = slots.scalar(ANGLE_AFTER_NAME, "angle", ScalarSlot::Measure)?;
+    let angle = slots.scalar(ANGLE_AFTER_NAME, "angle", Measure)?;
     if angle <= 0.0 || angle > std::f64::consts::TAU + EPS_FULL_TURN {
         return Err(format!("the sweep angle {angle} is not in (0, 2*pi]"));
     }

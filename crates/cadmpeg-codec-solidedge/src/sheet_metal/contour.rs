@@ -23,7 +23,8 @@ use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength, PositiveLength};
 use super::millimetres;
 use super::option_key;
 use super::positive;
-use crate::extents::{is, FeatureSlots, ScalarSlot};
+use crate::extents::ScalarSlot::{Double, Measure};
+use crate::extents::{is, FeatureSlots};
 use crate::features::{feature_id, feature_indices, part_functions, Listed};
 use crate::layout::contour_slots;
 use crate::loss::SolidEdgeLossCode;
@@ -103,7 +104,7 @@ pub(crate) fn project(
             native_options.insert(key, NativeOption::OrderedSelection(profile));
         }
         let slots = FeatureSlots::new(cluster, types, &object, end);
-        match slots.scalar(contour_slots::RADIUS, "radius", ScalarSlot::Double) {
+        match slots.scalar(contour_slots::RADIUS, "radius", Double) {
             Ok(metres) => match millimetres(metres).filter(|_| metres > 0.0) {
                 Some(radius) => {
                     radius_value = NonNegativeLength::new(radius.get());
@@ -121,11 +122,7 @@ pub(crate) fn project(
             Err(reason) => unread(losses, entry, &reason),
         }
         let mut neutral_factor_read = false;
-        match slots.scalar(
-            contour_slots::NEUTRAL_FACTOR,
-            "neutral factor",
-            ScalarSlot::Double,
-        ) {
+        match slots.scalar(contour_slots::NEUTRAL_FACTOR, "neutral factor", Double) {
             Ok(stored) => match FiniteReal::new(stored) {
                 Some(factor) => {
                     neutral_factor_read = true;
@@ -151,7 +148,7 @@ pub(crate) fn project(
                 &PROJECTION_SIDES[..],
             ),
         ] {
-            match slots.scalar(after, what, ScalarSlot::Double) {
+            match slots.scalar(after, what, Double) {
                 Ok(side) => match allowed.iter().find(|(stored, _)| is(side, *stored)) {
                     Some((_, code)) => {
                         if name == "thickness_side" {
@@ -170,10 +167,10 @@ pub(crate) fn project(
                 Err(reason) => unread(losses, entry, &reason),
             }
         }
-        match slots.scalar(contour_slots::KIND, "extent kind", ScalarSlot::Double) {
+        match slots.scalar(contour_slots::KIND, "extent kind", Double) {
             Ok(kind) if is(kind, KIND_FINITE) => {
                 match slots
-                    .scalar(contour_slots::WIDTH, "extent", ScalarSlot::Measure)
+                    .scalar(contour_slots::WIDTH, "extent", Measure)
                     .map(|metres| (metres, millimetres(metres)))
                 {
                     Ok((metres, Some(length))) if metres > 0.0 => {
@@ -200,7 +197,7 @@ pub(crate) fn project(
             has_profile && radius_value.is_some() && distance.is_some() && projection.is_some();
         let mut assumed = Vec::new();
         let thickness = match slots
-            .scalar(contour_slots::THICKNESS, "thickness", ScalarSlot::Double)
+            .scalar(contour_slots::THICKNESS, "thickness", Double)
             .and_then(|metres| {
                 positive(metres)
                     .zip(millimetres(metres))

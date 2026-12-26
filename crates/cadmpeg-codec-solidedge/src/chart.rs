@@ -7,6 +7,7 @@ use cadmpeg_ir::geometry::legacy_cache::LegacyCache;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_parasolid::records::primary::Node;
+use cadmpeg_parasolid::xt::carrier::intersection::chart_allowance;
 use cadmpeg_parasolid::xt::carrier::intersection::chart_samples::{ChartPreamble, ChartSamples};
 
 use crate::geometry::Nodes;
@@ -29,7 +30,7 @@ pub(crate) struct Chart {
     pub(crate) supports: [u32; 2],
     pub(crate) curve: NurbsCurve,
     pub(crate) range: [f64; 2],
-    pub(crate) fit: Option<LegacyCache>,
+    pub(crate) fit: LegacyCache,
 }
 
 fn invalid(message: &'static str) -> ChartError {
@@ -45,16 +46,9 @@ fn terminator(nodes: &Nodes<'_>, curve: Node<'_>, name: &str) -> Option<(Point3,
     if !(1..=2).contains(&points.len()) {
         return None;
     }
-    let point = cadmpeg_ir::units::FinitePoint3::new(millimetres(*points.first()?))
-        .map(cadmpeg_ir::units::FinitePoint3::get)?;
-    let branch = match points.get(1) {
-        Some(raw) => Some(
-            cadmpeg_ir::units::FinitePoint3::new(millimetres(*raw))
-                .map(cadmpeg_ir::units::FinitePoint3::get)?,
-        ),
-        None => None,
-    };
-    Some((point, branch))
+    let limit = millimetres(*points.first()?);
+    let branch = points.get(1).copied().map(millimetres);
+    (limit.is_finite() && branch.is_none_or(|branch| branch.is_finite())).then_some((limit, branch))
 }
 
 fn millimetres([x, y, z]: [f64; 3]) -> Point3 {
@@ -104,59 +98,28 @@ pub(crate) fn project(
     }
     // A repeated point has no chord; its knot would only stop the refinement.
     points.dedup();
-    let samples = ChartSamples::along_chords(points, preamble)
+    let mut samples = ChartSamples::along_chords(points, preamble)
         .ok_or_else(|| invalid("intersection chart points or parameters are invalid"))?;
-    let (mut points, mut parameters) = (samples.points(), samples.parameters());
-    let allowance = preamble.chordal_error().map_or(
-        cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM,
-        |error| error.get() * MM_PER_METRE,
+    let allowance = chart_allowance(
+        preamble
+            .fit_tolerance()
+            .map_err(|_| invalid("intersection chart fit tolerance overflows millimetres"))?,
     );
     let mut displacement = 0.0_f64;
-    for (name, end) in [("start", 0_usize), ("end", 1_usize)] {
-        let Some((point, branch)) = terminator(nodes, source, name) else {
+    for (end, name) in ["start", "end"].into_iter().enumerate() {
+        let Some((limit, branch)) = terminator(nodes, source, name) else {
             continue;
         };
-        let index = if end == 0 { 0 } else { points.len() - 1 };
-        let endpoint = points[index];
-        let distance = point.distance(endpoint);
-        if distance <= allowance {
-            let beside = if end == 0 {
-                points[1]
-            } else {
-                points[index - 1]
-            };
-            let step = point.vector_from(endpoint);
-            if step.dot(endpoint.vector_from(beside)) > 0.0 {
-                let direction = if end == 0 { -1.0 } else { 1.0 };
-                let shifted = parameters[index]
-                    + direction * (step.norm() / MM_PER_METRE) * preamble.base_scale();
-                if !shifted.is_finite() {
-                    return Err(invalid("intersection chart parameter overflows"));
-                }
-                parameters[index] = shifted;
-            }
-            displacement = displacement.max(distance);
-            points[index] = point;
-        } else if branch.is_some_and(|witness| witness.distance(endpoint) <= allowance) {
-            let direction = if end == 0 { -1.0 } else { 1.0 };
-            let extended =
-                parameters[index] + direction * (distance / MM_PER_METRE) * preamble.base_scale();
-            if !extended.is_finite() {
-                return Err(invalid("intersection chart parameter overflows"));
-            }
-            if end == 0 {
-                points.insert(0, point);
-                parameters.insert(0, extended);
-            } else {
-                points.push(point);
-                parameters.push(extended);
-            }
-        } else {
-            return Err(invalid(
-                "intersection terminator does not match chart endpoint",
-            ));
+        let stored = samples.endpoints()[end];
+        let extended;
+        (samples, extended) = samples
+            .terminated(end, (limit, branch), allowance, Some(preamble.base_scale()))
+            .ok_or_else(|| invalid("intersection terminator does not match chart endpoint"))?;
+        if !extended {
+            displacement = displacement.max(limit.distance(stored));
         }
     }
+    let (mut points, mut parameters) = (samples.points(), samples.parameters());
     if preamble.base_scale() < 0.0 {
         parameters.reverse();
         points.reverse();
@@ -172,10 +135,8 @@ pub(crate) fn project(
     knots[knot_count - 1] = range[1];
     let curve = NurbsCurve::from_lanes(1, knots, points, None, false)
         .map_err(|_| invalid("intersection chart curve is invalid"))?;
-    let fit = Some(
-        LegacyCache::try_new(allowance + displacement)
-            .map_err(|_| invalid("intersection chart fit tolerance overflows millimetres"))?,
-    );
+    let fit = LegacyCache::try_new(allowance + displacement)
+        .map_err(|_| invalid("intersection chart fit tolerance overflows millimetres"))?;
     Ok(Chart {
         supports,
         curve,
@@ -221,9 +182,7 @@ mod tests {
                 chart.curve.control_points()[1].get().x,
                 if scale > 0.0 { 1000.0 } else { 0.0 }
             );
-            assert!(
-                (chart.fit.expect("fit").fit_tolerance().get() - 0.001).abs() < EPS_CHART_FIT_MM
-            );
+            assert!((chart.fit.fit_tolerance().get() - 0.001).abs() < EPS_CHART_FIT_MM);
             ctx.finish_session().expect("session");
         }
     }
@@ -367,11 +326,7 @@ mod tests {
         let policy = DecodePolicy::default();
         let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).expect("context");
         let chart = project(&ctx, &nodes, source).expect("chart");
-        let fit = chart
-            .fit
-            .expect("null chordal error should state linear resolution fit")
-            .fit_tolerance()
-            .get();
+        let fit = chart.fit.fit_tolerance().get();
         assert!(fit > 0.0 && fit <= 1.0e-4, "unexpected fit {fit}");
         ctx.finish_session().expect("session");
     }

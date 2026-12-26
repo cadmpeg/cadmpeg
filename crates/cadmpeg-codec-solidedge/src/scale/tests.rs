@@ -46,18 +46,8 @@ fn factors_and_origin_survive_an_unresolved_body_and_invalid_axis() {
     let object = cluster.object(10).unwrap();
     let (_, end) = function_span(&object).unwrap();
     let slots = FeatureSlots::new(&cluster, &types, &object, end);
-    assert_eq!(
-        slots
-            .scalar(scale_body::SX, "x", ScalarSlot::Double)
-            .unwrap(),
-        2.0
-    );
-    assert_eq!(
-        slots
-            .scalar(scale_body::SZ, "z", ScalarSlot::Double)
-            .unwrap(),
-        -4.0
-    );
+    assert_eq!(slots.scalar(scale_body::SX, "x", Double).unwrap(), 2.0);
+    assert_eq!(slots.scalar(scale_body::SZ, "z", Double).unwrap(), -4.0);
     let point = origin(cluster.object(21).unwrap().bytes).unwrap();
     assert_eq!(Point3::from(point), Point3::new(10.0, -20.0, 30.0));
     let listed = [Listed {

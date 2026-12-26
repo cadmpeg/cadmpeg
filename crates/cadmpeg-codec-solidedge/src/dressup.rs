@@ -35,8 +35,9 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Fraction, InteriorAngle, NonNegativeLength, PositiveLength};
 use cadmpeg_ir::units::UnitVector3;
 
+use crate::extents::ScalarSlot::{Double, JDim, Measure};
 use crate::extents::{
-    is, named, named_of_class, real_at, simple_limit, slot, FeatureSlots, ScalarSlot, DOUBLE_CLASS,
+    is, named, named_of_class, real_at, simple_limit, slot, FeatureSlots, DOUBLE_CLASS,
     KIND_AFTER_NAME_HOLE, MM_PER_M, SIDE_AFTER_NAME_HOLE, SIDE_AGAINST, SIDE_ALONG, SIDE_BOTH,
 };
 use crate::features::{feature_id, feature_indices, part_functions, Listed};
@@ -357,11 +358,7 @@ fn variable_size(
             return Err(format!("vertex {j} is not an end of the edge"));
         };
         let radius = FeatureSlots::new(cluster, types, object, end)
-            .optional_nonzero_scalar(
-                stride(radii_at, j, ROUND_STRIDE)?,
-                "vertex radius",
-                ScalarSlot::Dimension,
-            )?
+            .optional_nonzero_scalar(stride(radii_at, j, ROUND_STRIDE)?, "vertex radius", JDim)?
             .ok_or_else(|| format!("vertex {j} has no radius"))?;
         let value = NonNegativeLength::new(radius * MM_PER_M)
             .ok_or_else(|| format!("the vertex radius {radius} is not a length"))?;
@@ -518,7 +515,7 @@ fn hole(
         match slots.optional_nonzero_scalar(
             HOLE_COUNTERBORE_DEPTH_AFTER_NAME,
             "counterbore depth",
-            ScalarSlot::Measure,
+            Measure,
         )? {
             Some(depth) => Ok(depth),
             None => real_at(&prop, hole_prop_data::HEAD_DEPTH, "counterbore depth"),
@@ -539,7 +536,7 @@ fn hole(
             let radians = match slots.optional_nonzero_scalar(
                 HOLE_SINK_ANGLE_AFTER_NAME,
                 "countersink angle",
-                ScalarSlot::Dimension,
+                JDim,
             )? {
                 Some(radians) => radians,
                 None => {
@@ -586,20 +583,17 @@ fn hole(
             }
         }
     }
-    let kind = slots.scalar(KIND_AFTER_NAME_HOLE, "extent kind", ScalarSlot::Double)?;
-    let side = slots.scalar(SIDE_AFTER_NAME_HOLE, "side", ScalarSlot::Double)?;
+    let kind = slots.scalar(KIND_AFTER_NAME_HOLE, "extent kind", Double)?;
+    let side = slots.scalar(SIDE_AFTER_NAME_HOLE, "side", Double)?;
     let extent = simple_limit(
         kind,
-        || match slots.optional_nonzero_scalar(
-            HOLE_DEPTH_AFTER_NAME,
-            "hole depth",
-            ScalarSlot::Measure,
-        )? {
+        || match slots.optional_nonzero_scalar(HOLE_DEPTH_AFTER_NAME, "hole depth", Measure)? {
             Some(depth) => Ok(depth),
             None => real_at(&prop, hole_prop_data::DEPTH, "hole depth"),
         },
         "hole depth",
-    )?;
+    )?
+    .ok_or_else(|| format!("the extent kind {kind} is not 13, 14 or 16"))?;
     Ok(Read {
         operation: FeatureOperation::Hole(Box::new(Hole {
             positions,
@@ -648,11 +642,7 @@ fn set_radius(
     }
     let (_, class) = named(cluster, types, id, "radius")?;
     let assumed = class == DOUBLE_CLASS;
-    let value = FeatureSlots::new(cluster, types, object, end).scalar(
-        after,
-        "radius",
-        ScalarSlot::Measure,
-    )?;
+    let value = FeatureSlots::new(cluster, types, object, end).scalar(after, "radius", Measure)?;
     Ok(Some((value, assumed)))
 }
 
@@ -715,11 +705,8 @@ fn round(
         )?;
         let radius_at =
             round_radius_offset(count, k).ok_or_else(|| "a slot offset overflows".to_owned())?;
-        let kind = FeatureSlots::new(cluster, types, object, end).scalar(
-            kind_at,
-            "set kind",
-            ScalarSlot::Double,
-        )?;
+        let kind =
+            FeatureSlots::new(cluster, types, object, end).scalar(kind_at, "set kind", Double)?;
         let size = if is(kind, SET_CONSTANT_RADIUS) {
             let (radius, assumed) = set_radius(cluster, types, object, end, radius_at)?
                 .ok_or_else(|| format!("set {k} has no radius"))?;
@@ -763,17 +750,13 @@ fn chamfer(
     end: usize,
 ) -> Result<Read, String> {
     let slots = FeatureSlots::new(cluster, types, object, end);
-    let kind = slots.scalar(CHAMFER_TYPE_AFTER_NAME, "type", ScalarSlot::Double)?;
+    let kind = slots.scalar(CHAMFER_TYPE_AFTER_NAME, "type", Double)?;
     if !is_proxy(cluster, types, object, end, CHAMFER_EDGES_AFTER_NAME) {
         return Err("the edge slot names no topology proxy".to_owned());
     }
     let (edges, stated) = edges_of(cluster, types, object, end, CHAMFER_EDGES_AFTER_NAME)?;
-    let first = slots.scalar(
-        CHAMFER_FIRST_AFTER_NAME,
-        "first setback",
-        ScalarSlot::Measure,
-    )?;
-    let second = |what: &str| slots.scalar(CHAMFER_SECOND_AFTER_NAME, what, ScalarSlot::Measure);
+    let first = slots.scalar(CHAMFER_FIRST_AFTER_NAME, "first setback", Measure)?;
+    let second = |what: &str| slots.scalar(CHAMFER_SECOND_AFTER_NAME, what, Measure);
     let (size, reference) = if is(kind, CHAMFER_EQUAL) {
         (ChamferSize::Distance(length(first, "setback")?), None)
     } else if is(kind, CHAMFER_TWO_DISTANCES) {
@@ -826,20 +809,12 @@ fn thinwall(
     end: usize,
 ) -> Result<Read, String> {
     let slots = FeatureSlots::new(cluster, types, object, end);
-    let kind = slots.scalar(
-        THINWALL_TYPE_AFTER_NAME,
-        "thin-wall type",
-        ScalarSlot::Double,
-    )?;
+    let kind = slots.scalar(THINWALL_TYPE_AFTER_NAME, "thin-wall type", Double)?;
     if !is(kind, THINWALL_INWARD) {
         return Err(format!("the thin-wall type {kind} is not 4"));
     }
     let thickness = slots
-        .optional_nonzero_scalar(
-            THINWALL_THICKNESS_AFTER_NAME,
-            "wall thickness",
-            ScalarSlot::Dimension,
-        )?
+        .optional_nonzero_scalar(THINWALL_THICKNESS_AFTER_NAME, "wall thickness", JDim)?
         .ok_or_else(|| "the thickness slot names no object".to_owned())?;
     let proxy = proxy_at(
         cluster,

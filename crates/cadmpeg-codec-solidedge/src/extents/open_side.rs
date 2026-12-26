@@ -8,9 +8,10 @@ use cadmpeg_ir::design::regions::chains::{chains, Chain};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 
+use super::ScalarSlot::Double;
 use super::{
     is, multi_profile_slots, Cluster, Dimension, FeatureSlots, Object, PlanarCurve, ProfileRun,
-    ScalarSlot, TypeTable,
+    TypeTable,
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::sketches::current_members::curve_ends;
@@ -255,7 +256,7 @@ pub(super) fn read(
     let value = FeatureSlots::new(cluster, types, object, shift).scalar(
         multi_profile_slots::PROFILE_SIDE,
         "open-profile side",
-        ScalarSlot::Double,
+        Double,
     )?;
     let stored_right = is(value, 2.0);
     if !stored_right && !is(value, 1.0) {

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Scale Body operands in the part frame.
 
-use crate::extents::{slot, FeatureSlots, ScalarSlot, MM_PER_M};
+use crate::extents::ScalarSlot::Double;
+use crate::extents::{slot, FeatureSlots, MM_PER_M};
 use crate::features::{feature_id, function_span, Kind, Listed};
 use crate::layout::{scale_body, scale_body_proxy, scale_vertex_proxy};
 use crate::loss::SolidEdgeLossCode;
@@ -62,7 +63,7 @@ pub(crate) fn project(
         let slots = FeatureSlots::new(cluster, types, &object, end);
         let factors = [scale_body::SX, scale_body::SY, scale_body::SZ].map(|offset| {
             let value = slots
-                .scalar(offset, "scale factor", ScalarSlot::Double)
+                .scalar(offset, "scale factor", Double)
                 .ok()
                 .and_then(NonZeroReal::new)
                 .map(Dimension::Literal);

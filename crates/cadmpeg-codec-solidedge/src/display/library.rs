@@ -2,8 +2,6 @@
 //! Strict sequential parser for `Display/Styles/Library<n>` and
 //! `Display/Styles/DefaultStyles` (`docs/formats/solidedge.md` §16.2).
 
-use std::collections::BTreeMap;
-
 use cadmpeg_core::decode::View;
 
 use super::{read_f32, read_u32};
@@ -86,26 +84,6 @@ pub(crate) fn parse_library(bytes: &[u8]) -> Result<Vec<StyleRecord>, String> {
         pos = next;
     }
     Ok(records)
-}
-
-pub(crate) fn index_face_styles(records: Vec<StyleRecord>) -> BTreeMap<u32, StyleRecord> {
-    let mut found: BTreeMap<u32, Option<StyleRecord>> = BTreeMap::new();
-    for record in records {
-        if record.is_face_style() {
-            found
-                .entry(record.key)
-                .and_modify(|slot| {
-                    if slot.as_ref() != Some(&record) {
-                        *slot = None;
-                    }
-                })
-                .or_insert(Some(record));
-        }
-    }
-    found
-        .into_iter()
-        .filter_map(|(key, style)| Some((key, style?)))
-        .collect()
 }
 
 fn parse_record(bytes: &[u8], start: usize) -> Result<(StyleRecord, usize), String> {

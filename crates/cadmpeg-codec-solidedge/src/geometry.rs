@@ -219,16 +219,7 @@ mod tests {
             .line(2, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0])
             .trimmed_curve(3, 2, [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]], [0.0, 1.0])
             .trimmed_curve(4, 3, [[0.0, 0.0, 0.0], [0.5, 0.0, 0.0]], [0.0, 0.5]);
-        let mut bytes = Vec::new();
-        bytes.extend_from_slice(b"PS");
-        for text in [
-            b": TRANSMIT FILE (partition) node sequence".as_slice(),
-            b"SCH_999_999_13006",
-        ] {
-            bytes.extend_from_slice(&u32::try_from(text.len()).unwrap().to_be_bytes());
-            bytes.extend_from_slice(text);
-        }
-        bytes.extend(builder.stream_body());
+        let bytes = crate::test_support::carrier_partition(builder.stream_body());
         let records = PrimaryRecords::read(&bytes)
             .expect("header")
             .expect("partition");

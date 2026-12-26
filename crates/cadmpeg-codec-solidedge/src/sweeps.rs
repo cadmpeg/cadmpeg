@@ -11,7 +11,8 @@
 use std::collections::BTreeMap;
 
 use crate::construction_features::INTERSECTION_FUNCTION;
-use crate::extents::{output, FeatureSlots, ScalarSlot};
+use crate::extents::ScalarSlot::Double;
+use crate::extents::{output, FeatureSlots};
 use crate::layout::{smooth_edge_proxy, sweep_scale};
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::dimension::Dimension;
@@ -41,8 +42,8 @@ fn scale(
     end: usize,
 ) -> Result<Option<ScalingLaw>, String> {
     let slots = FeatureSlots::new(cluster, types, object, end);
-    let start = slots.scalar(sweep_scale::START, "sweep start scale", ScalarSlot::Double)?;
-    let finish = slots.scalar(sweep_scale::END, "sweep end scale", ScalarSlot::Double)?;
+    let start = slots.scalar(sweep_scale::START, "sweep start scale", Double)?;
+    let finish = slots.scalar(sweep_scale::END, "sweep end scale", Double)?;
     if start == 1.0 && finish == 1.0 {
         return Ok(None);
     }

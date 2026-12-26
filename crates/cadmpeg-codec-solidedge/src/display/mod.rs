@@ -2,9 +2,10 @@
 //! Transfer of Solid Edge style libraries, body styles, face styles, and
 //! stored display meshes (`docs/formats/solidedge.md` §16).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_container::compound::{CompoundEntry, CompoundSnapshot, CompoundStreamEntry};
+use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::text::{decimal_number, NonBlankString};
 use cadmpeg_core::CodecError;
@@ -326,7 +327,8 @@ fn read_libraries(
         .collect();
     library_paths.sort_by_key(|(index, _, _)| *index);
 
-    let mut style_map: BTreeMap<u32, Option<(String, library::StyleRecord)>> = BTreeMap::new();
+    let mut paths = BTreeMap::new();
+    let mut styles = HashMap::new();
     for (_, rel, entry) in library_paths {
         let Some(packed_stream) = open_and_unpack(ctx, member, entry, &rel, losses)? else {
             continue;
@@ -341,20 +343,17 @@ fn read_libraries(
                 continue;
             }
         };
-        for (key, style) in library::index_face_styles(records) {
-            style_map
-                .entry(key)
-                .and_modify(|slot| {
-                    if slot.as_ref().map(|(_, existing)| existing) != Some(&style) {
-                        *slot = None;
-                    }
-                })
-                .or_insert_with(|| Some((rel.clone(), style)));
+        for style in records
+            .into_iter()
+            .filter(library::StyleRecord::is_face_style)
+        {
+            paths.entry(style.key).or_insert_with(|| rel.clone());
+            insert_consistent(&mut styles, style.key, style);
         }
     }
-    Ok(style_map
+    Ok(paths
         .into_iter()
-        .filter_map(|(key, entry)| Some((key, entry?)))
+        .filter_map(|(key, path)| Some((key, (path, styles.remove(&key)??))))
         .collect())
 }
 
@@ -1173,19 +1172,30 @@ mod tests {
     }
 
     #[test]
-    fn conflicting_duplicate_face_style_keys_are_poisoned() {
-        let mut raw = library::synthetic_face_style(0x8000_0007, "Red", [0.9, 0.1, 0.1, 1.0], 0.0);
-        raw.extend_from_slice(&library::synthetic_face_style(
-            0x8000_0007,
-            "Blue",
-            [0.1, 0.1, 0.9, 1.0],
-            0.0,
-        ));
-        let records = library::parse_library(&raw).unwrap();
-        let indexed = library::index_face_styles(records);
-        assert!(
-            !indexed.contains_key(&0x8000_0007),
-            "conflicting duplicate style key should not silently keep the first entry"
-        );
+    fn a_style_key_with_conflicting_records_binds_no_appearance() {
+        let style = |name, color| library::synthetic_face_style(0x8000_0007, name, color, 0.0);
+        let red = style("Red", [0.9, 0.1, 0.1, 1.0]);
+        let blue = style("Blue", [0.1, 0.1, 0.9, 1.0]);
+        for (first, second) in [
+            ([red.clone(), blue.clone()].concat(), red.clone()),
+            (red, blue),
+        ] {
+            let decoded = test_support::decode(test_support::document(&[
+                ("PARASOLID/STREAM0.P_B", test_support::sphere_partition()),
+                (
+                    "Display/Styles/Library0",
+                    packed::encode_packed_stored(&first),
+                ),
+                (
+                    "Display/Styles/Library1",
+                    packed::encode_packed_stored(&second),
+                ),
+                (
+                    "Display/Styles/DefaultStyles",
+                    default_styles_bytes(0x8000_0007, 0x8000_0007),
+                ),
+            ]));
+            assert!(decoded.ir().model.appearances.is_empty());
+        }
     }
 }

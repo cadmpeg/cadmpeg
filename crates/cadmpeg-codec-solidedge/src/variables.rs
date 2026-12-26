@@ -1112,61 +1112,39 @@ fn link_sketch_dimensions(
             continue;
         };
         if let Some((param_id, qty, param_val)) = dim_links.get(&member) {
-            let mismatch = match (&mut constraint.relation, *qty) {
-                (
-                    SketchRelation::Distance {
-                        value: value @ Dimension::Literal(_),
-                        ..
-                    }
-                    | SketchRelation::Radial {
-                        value: value @ Dimension::Literal(_),
-                        ..
-                    },
-                    Quantity::LENGTH,
-                ) => match *value {
-                    Dimension::Literal(len) if same_value(len.get(), *param_val) => {
+            let (stated, quantity) = match &constraint.relation {
+                SketchRelation::Distance {
+                    value: Dimension::Literal(length),
+                    ..
+                }
+                | SketchRelation::Radial {
+                    value: Dimension::Literal(length),
+                    ..
+                } => (length.get(), Quantity::LENGTH),
+                SketchRelation::Angle {
+                    value: Dimension::Literal(angle),
+                    ..
+                } => (angle.get(), Quantity::ANGLE),
+                _ => continue,
+            };
+            let mismatch = if *qty != quantity {
+                Some("has a different quantity from the sketch constraint".to_owned())
+            } else if !same_value(stated, *param_val) {
+                Some(format!(
+                    "holds {param_val} but the sketch constraint states {stated}"
+                ))
+            } else {
+                match &mut constraint.relation {
+                    SketchRelation::Distance { value, .. }
+                    | SketchRelation::Radial { value, .. } => {
                         *value = Dimension::Parameter(param_id.clone());
-                        None
                     }
-                    Dimension::Literal(len) => Some(format!(
-                        "holds {param_val} but the sketch constraint states {}",
-                        len.get()
-                    )),
-                    _ => None,
-                },
-                (
-                    SketchRelation::Angle {
-                        value: value @ Dimension::Literal(_),
-                        ..
-                    },
-                    Quantity::ANGLE,
-                ) => match *value {
-                    Dimension::Literal(ang) if same_value(ang.get(), *param_val) => {
+                    SketchRelation::Angle { value, .. } => {
                         *value = Dimension::Parameter(param_id.clone());
-                        None
                     }
-                    Dimension::Literal(ang) => Some(format!(
-                        "holds {param_val} but the sketch constraint states {}",
-                        ang.get()
-                    )),
-                    _ => None,
-                },
-                (
-                    SketchRelation::Distance {
-                        value: Dimension::Literal(_),
-                        ..
-                    }
-                    | SketchRelation::Radial {
-                        value: Dimension::Literal(_),
-                        ..
-                    }
-                    | SketchRelation::Angle {
-                        value: Dimension::Literal(_),
-                        ..
-                    },
-                    _,
-                ) => Some("has a different quantity from the sketch constraint".to_owned()),
-                _ => None,
+                    _ => {}
+                }
+                None
             };
             if let Some(reason) = mismatch {
                 losses.push(SolidEdgeLossCode::ParameterLinkMismatch.note(format!(

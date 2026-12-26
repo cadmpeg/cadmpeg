@@ -22,7 +22,8 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Angle;
 
 use super::{code_of, millimetres, option_key};
-use crate::extents::{is, named_of_class, slot, FeatureSlots, ScalarSlot};
+use crate::extents::ScalarSlot::Double;
+use crate::extents::{is, named_of_class, slot, FeatureSlots};
 use crate::features::{feature_id, feature_indices, part_functions, Listed};
 use crate::layout::hem_slots;
 use crate::loss::SolidEdgeLossCode;
@@ -99,14 +100,14 @@ pub(crate) fn project(
                 "straight length",
             ),
         ] {
-            match slots.scalar(after, what, ScalarSlot::Double) {
+            match slots.scalar(after, what, Double) {
                 Ok(metres) => {
                     length_option(&mut native_options, name, metres, losses, entry);
                 }
                 Err(reason) => unread(losses, entry, &reason),
             }
         }
-        match slots.scalar(hem_slots::SIDE, "side", ScalarSlot::Double) {
+        match slots.scalar(hem_slots::SIDE, "side", Double) {
             Ok(value) => match code_of(value) {
                 Some(side) => {
                     if let Some(key) = option_key("hem_side_code") {
@@ -121,7 +122,7 @@ pub(crate) fn project(
             },
             Err(reason) => unread(losses, entry, &reason),
         }
-        let form = match slots.scalar(hem_slots::FORM, "form", ScalarSlot::Double) {
+        let form = match slots.scalar(hem_slots::FORM, "form", Double) {
             Ok(code) => match code_of(code) {
                 Some(n) => {
                     if let Some(key) = option_key("hem_form_code") {
@@ -132,14 +133,14 @@ pub(crate) fn project(
                             ("hem_second_radius", hem_slots::SECOND_RADIUS),
                             ("hem_second_length", hem_slots::SECOND_LENGTH),
                         ] {
-                            match slots.scalar(after, name, ScalarSlot::Double) {
+                            match slots.scalar(after, name, Double) {
                                 Ok(value) => {
                                     length_option(&mut native_options, name, value, losses, entry);
                                 }
                                 Err(reason) => unread(losses, entry, &reason),
                             }
                         }
-                        match slots.scalar(hem_slots::SWEEP, "sweep", ScalarSlot::Double) {
+                        match slots.scalar(hem_slots::SWEEP, "sweep", Double) {
                             Ok(value) => match Angle::new(value) {
                                 Some(angle) => {
                                     if let Some(key) = option_key("hem_sweep_angle") {

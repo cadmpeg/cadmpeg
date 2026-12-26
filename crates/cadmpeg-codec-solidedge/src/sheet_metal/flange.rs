@@ -27,7 +27,8 @@ use super::{
     code_of, millimetres, option_key, positive, METHOD_BEND_ALLOWANCE, METHOD_BEND_DEDUCTION,
     METHOD_NEUTRAL_FACTOR,
 };
-use crate::extents::{is, named, named_of_class, slot, FeatureSlots, ScalarSlot, MM_PER_M};
+use crate::extents::ScalarSlot::{self, Double, JDim};
+use crate::extents::{is, named, named_of_class, slot, FeatureSlots, MM_PER_M};
 use crate::features::{feature_id, feature_indices, part_functions, Listed};
 use crate::layout::{
     flange_centred_extension, flange_offset_extension, flange_slots, standard_relation,
@@ -272,7 +273,7 @@ fn relief(
     losses: &mut Losses<'_>,
 ) -> Option<(Relief, Vec<&'static str>)> {
     let after = flange_slots::RELIEF_TYPE + shift;
-    let code = match slots.scalar(after, "relief type", ScalarSlot::Double) {
+    let code = match slots.scalar(after, "relief type", Double) {
         Ok(code) => code,
         Err(reason) => {
             unread(losses, object, &reason);
@@ -299,7 +300,7 @@ fn relief(
         if governed && matches!(slots.bound(after, bound), Ok(true)) {
             return None;
         }
-        let metres = match slots.scalar(after, what, ScalarSlot::Double) {
+        let metres = match slots.scalar(after, what, Double) {
             Ok(metres) => metres,
             Err(reason) => {
                 unread(losses, object, &reason);
@@ -369,11 +370,7 @@ fn bend_method(
         if let Some(value) = take(
             losses,
             object,
-            slots.scalar(
-                flange_slots::NEUTRAL_FACTOR,
-                "neutral factor",
-                ScalarSlot::Double,
-            ),
+            slots.scalar(flange_slots::NEUTRAL_FACTOR, "neutral factor", Double),
         )
         .and_then(|value| FiniteReal::new(value).map(|v| NativeOption::Real(Dimension::Literal(v))))
         {
@@ -396,7 +393,7 @@ fn bend_method(
     let Some(code) = take(
         losses,
         object,
-        slots.scalar(method_at, "bend method", ScalarSlot::Double),
+        slots.scalar(method_at, "bend method", Double),
     ) else {
         return;
     };
@@ -434,12 +431,7 @@ fn bend_method(
     if let (Some(key), Some(code)) = (option_key("bend_method"), code_of(code)) {
         options.insert(key, NativeOption::Integer(Dimension::Literal(code)));
     }
-    let value = take(
-        losses,
-        object,
-        slots.scalar(value_at, what, ScalarSlot::Double),
-    )
-    .and_then(|value| {
+    let value = take(losses, object, slots.scalar(value_at, what, Double)).and_then(|value| {
         if value_at == flange_slots::NEUTRAL_FACTOR {
             FiniteReal::new(value).map(|value| NativeOption::Real(Dimension::Literal(value)))
         } else {
@@ -473,13 +465,13 @@ fn offset_width(
     let offset = take(
         losses,
         object,
-        slots.scalar(flange_slots::PARTIAL_WIDTH, "offset", ScalarSlot::Dimension),
+        slots.scalar(flange_slots::PARTIAL_WIDTH, "offset", JDim),
     )?;
     let width = take(
         losses,
         object,
         slots
-            .scalar(flange_slots::WIDTH, "width", ScalarSlot::Dimension)
+            .scalar(flange_slots::WIDTH, "width", JDim)
             .and_then(|metres| positive_length(metres, "width").map(|_| metres)),
     )?;
     let length = take(losses, object, slots.edge_length())?;
@@ -530,11 +522,7 @@ fn flange(
     let height_datum = take(
         losses,
         object,
-        slots.scalar(
-            flange_slots::DIMENSION_SIDE,
-            "dimension side",
-            ScalarSlot::Double,
-        ),
+        slots.scalar(flange_slots::DIMENSION_SIDE, "dimension side", Double),
     )
     .and_then(|code| {
         if is(code, 97.0) {
@@ -554,7 +542,7 @@ fn flange(
         losses,
         object,
         slots
-            .scalar(flange_slots::LENGTH, "length", ScalarSlot::Dimension)
+            .scalar(flange_slots::LENGTH, "length", JDim)
             .and_then(|metres| positive_length(metres, "flange length")),
     )
     .map(FlangeHeight::Distance);
@@ -562,7 +550,7 @@ fn flange(
         losses,
         object,
         slots
-            .scalar(flange_slots::ANGLE, "angle", ScalarSlot::Dimension)
+            .scalar(flange_slots::ANGLE, "angle", JDim)
             .and_then(turn),
     );
     // A value bound to a document variable follows the rule (§15.3), which
@@ -576,7 +564,7 @@ fn flange(
             losses,
             object,
             slots
-                .scalar(flange_slots::RADIUS, "bend radius", ScalarSlot::Double)
+                .scalar(flange_slots::RADIUS, "bend radius", Double)
                 .and_then(bend_radius),
         )
     };
@@ -587,7 +575,7 @@ fn flange(
     let side = take(
         losses,
         object,
-        slots.scalar(flange_slots::SIDE, "side", ScalarSlot::Double),
+        slots.scalar(flange_slots::SIDE, "side", Double),
     );
     match side {
         Some(side) if is(side, SIDE_TOWARDS_NORMAL) => {}
@@ -606,11 +594,7 @@ fn flange(
     let position = take(
         losses,
         object,
-        slots.scalar(
-            flange_slots::MATERIAL_SIDE,
-            "material side",
-            ScalarSlot::Double,
-        ),
+        slots.scalar(flange_slots::MATERIAL_SIDE, "material side", Double),
     )
     .and_then(|code| {
         if is(code, MATERIAL_INSIDE) {
@@ -630,7 +614,7 @@ fn flange(
     let extent = take(
         losses,
         object,
-        slots.scalar(flange_slots::EXTENT, "extent kind", ScalarSlot::Double),
+        slots.scalar(flange_slots::EXTENT, "extent kind", Double),
     );
     let shift = match extent {
         Some(kind) if is(kind, EXTENT_CENTRED) => Some(flange_centred_extension::LEN),
@@ -650,11 +634,7 @@ fn flange(
             losses,
             object,
             slots
-                .scalar(
-                    flange_slots::PARTIAL_WIDTH,
-                    "partial width",
-                    ScalarSlot::Dimension,
-                )
+                .scalar(flange_slots::PARTIAL_WIDTH, "partial width", JDim)
                 .and_then(|metres| positive_length(metres, "partial width")),
         )
         .map(|width| FlangeWidth::Centered { width: Some(width) }),
@@ -666,18 +646,14 @@ fn flange(
                 losses,
                 object,
                 slots
-                    .scalar(
-                        flange_slots::PARTIAL_WIDTH,
-                        "start setback",
-                        ScalarSlot::Dimension,
-                    )
+                    .scalar(flange_slots::PARTIAL_WIDTH, "start setback", JDim)
                     .and_then(|metres| setback(metres, "start setback")),
             );
             let second = take(
                 losses,
                 object,
                 slots
-                    .scalar(flange_slots::WIDTH, "end setback", ScalarSlot::Dimension)
+                    .scalar(flange_slots::WIDTH, "end setback", JDim)
                     .and_then(|metres| setback(metres, "end setback")),
             );
             first
@@ -720,11 +696,7 @@ fn flange(
         options.push((flange_slots::CORNER_RELIEF + shift, "corner_relief", 56.0));
     }
     for (after, name, default) in options {
-        let Some(value) = take(
-            losses,
-            object,
-            slots.scalar(after, name, ScalarSlot::Double),
-        ) else {
+        let Some(value) = take(losses, object, slots.scalar(after, name, Double)) else {
             continue;
         };
         if is(value, default) {
