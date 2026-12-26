@@ -90,7 +90,7 @@ fn every_carrier_of_a_pose_that_does_not_compose_is_counted() {
         body_bindings: &[],
         bodies: Some(&bodies),
         hidden_bodies: None,
-        limits: Default::default(),
+        limits: cadmpeg_core::decode::ResourceLimits::default(),
     };
     let mut projector = super::super::super::Projector::new(&sources);
     projector.place_root_contained_carriers().unwrap();
