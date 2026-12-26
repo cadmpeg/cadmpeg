@@ -139,6 +139,30 @@ GENERATED_ID_OWNERS = {
     "xt": GeneratedIdOwner(
         Path("crates/cadmpeg-codec-xt/src/dialect/registry_ids.rs"), "pub(crate)"
     ),
+    "stl": GeneratedIdOwner(
+        Path("crates/cadmpeg-codec-mesh/src/dialect/stl_ids.rs"), "pub(crate)"
+    ),
+    "obj": GeneratedIdOwner(
+        Path("crates/cadmpeg-codec-mesh/src/dialect/obj_ids.rs"), "pub(crate)"
+    ),
+    "3mf": GeneratedIdOwner(
+        Path("crates/cadmpeg-codec-mesh/src/dialect/threemf_ids.rs"), "pub(crate)"
+    ),
+    "ply": GeneratedIdOwner(
+        Path("crates/cadmpeg-codec-mesh/src/dialect/ply_ids.rs"), "pub(crate)"
+    ),
+    "off": GeneratedIdOwner(
+        Path("crates/cadmpeg-codec-mesh/src/dialect/off_ids.rs"), "pub(crate)"
+    ),
+    "gltf": GeneratedIdOwner(
+        Path("crates/cadmpeg-codec-mesh/src/dialect/gltf_ids.rs"), "pub(crate)"
+    ),
+    "dae": GeneratedIdOwner(
+        Path("crates/cadmpeg-codec-mesh/src/dialect/dae_ids.rs"), "pub(crate)"
+    ),
+    "brep": GeneratedIdOwner(
+        Path("crates/cadmpeg-codec-freecad/src/dialect/brep_ids.rs"), "pub(crate)"
+    ),
 }
 
 # The schema keys a `[[dialect]]` row may carry. Anything else is a typo or an

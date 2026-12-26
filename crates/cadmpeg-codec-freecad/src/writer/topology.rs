@@ -4,13 +4,20 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
+use super::images::{Image, Images};
 use crate::topology_transfer::occt_parabola_range;
+use cadmpeg_core::decode::index_from_u32;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::eval::admission::EvaluationAdmission;
+use cadmpeg_ir::eval::decode::curve_point_solved;
+use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::analytic::unsigned::UnsignedChart;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
+use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::topology::{Body, BodyKind, Face, LoopBoundary, Sense};
+use cadmpeg_ir::topology::{Body, BodyKind, Edge, Face, LoopBoundary, Sense};
+use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::OrthonormalFrame3;
 
 #[derive(Default)]
@@ -25,22 +32,106 @@ pub(super) struct Index<'a> {
     coedges_by_id: BTreeMap<&'a str, usize>,
     faces: BTreeMap<&'a str, Vec<usize>>,
     regions: BTreeMap<&'a str, Vec<usize>>,
+    /// The edges whose interval the document does not state.
+    assumed: BTreeSet<&'a str>,
 }
+/// An edge on a curved surface of the text: the surface, its curve in the
+/// parameters there, and the second curve of a seam.
+struct Pcurve {
+    surface: usize,
+    curve: usize,
+    second: Option<usize>,
+    sense: Sense,
+}
+
+enum Data {
+    Text(&'static str),
+    Face {
+        tolerance: f64,
+        surface: usize,
+    },
+    Vertex {
+        tolerance: f64,
+        position: Point3,
+    },
+    Edge {
+        tolerance: f64,
+        /// The curve in space. An edge without length has none.
+        curve: Option<usize>,
+        range: [f64; 2],
+        pcurves: Vec<Pcurve>,
+    },
+}
+
+impl Data {
+    fn widen(&mut self, to: f64) {
+        if let Self::Vertex { tolerance, .. } | Self::Edge { tolerance, .. } = self {
+            *tolerance = tolerance.max(to);
+        }
+    }
+
+    fn write(&self, text: &mut String) {
+        match self {
+            Self::Text(data) => text.push_str(data),
+            Self::Face { tolerance, surface } => {
+                write!(text, "Fa\n0 {tolerance:?} {surface:?} 0\n\n").unwrap_or_default();
+            }
+            Self::Vertex {
+                tolerance,
+                position: p,
+            } => {
+                write!(
+                    text,
+                    "Ve\n{tolerance:?} {:?} {:?} {:?}\n0 0\n\n",
+                    p.x, p.y, p.z
+                )
+                .unwrap_or_default();
+            }
+            Self::Edge {
+                tolerance,
+                curve,
+                range: [start, end],
+                pcurves,
+            } => {
+                let degenerate = u8::from(curve.is_none());
+                write!(text, "Ed\n{tolerance:?} 1 1 {degenerate:?}\n").unwrap_or_default();
+                if let Some(curve) = curve {
+                    writeln!(text, "1 {curve:?} 0 {start:?} {end:?}").unwrap_or_default();
+                }
+                for pcurve in pcurves {
+                    let Pcurve { surface, curve, .. } = pcurve;
+                    match pcurve.second {
+                        Some(second) => writeln!(
+                            text,
+                            "3 {curve:?} {second:?} CN {surface:?} 0 {start:?} {end:?}"
+                        ),
+                        None => writeln!(text, "2 {curve:?} {surface:?} 0 {start:?} {end:?}"),
+                    }
+                    .unwrap_or_default();
+                }
+                text.push_str("0\n\n");
+            }
+        }
+    }
+}
+
 /// A shape of the text B-rep: the record it states, its data, and its
 /// children with their senses.
 struct Shape {
     id: String,
-    data: String,
+    data: Data,
     children: Vec<(usize, Sense)>,
 }
 
 struct Shapes<'a> {
     index: &'a Index<'a>,
+    images: &'a Images,
     records: Vec<Shape>,
     ids: BTreeMap<String, usize>,
     /// The records without a shape of their own that the text holds.
     held: Vec<String>,
     curves: Vec<String>,
+    curves_2d: Vec<String>,
     surfaces: Vec<String>,
     omitted: Vec<OmittedMember>,
     /// One message for each edge interval that the text assumes.
@@ -71,7 +162,7 @@ fn unsupported(message: &str) -> CodecError {
 }
 
 impl Shapes<'_> {
-    fn add(&mut self, id: &str, data: String, children: Vec<(usize, Sense)>) -> usize {
+    fn add(&mut self, id: &str, data: Data, children: Vec<(usize, Sense)>) -> usize {
         let index = self.records.len();
         self.records.push(Shape {
             id: id.to_owned(),
@@ -86,6 +177,7 @@ impl Shapes<'_> {
     fn whole_face(&mut self, ir: &CadIr, face: &Face) -> Result<(usize, Sense), CodecError> {
         let (records, held) = (self.records.len(), self.held.len());
         let (curves, surfaces) = (self.curves.len(), self.surfaces.len());
+        let curves_2d = self.curves_2d.len();
         let added = self.face(ir, face);
         if added.is_err() {
             for shape in self.records.drain(records..) {
@@ -93,6 +185,12 @@ impl Shapes<'_> {
             }
             self.held.truncate(held);
             self.curves.truncate(curves);
+            self.curves_2d.truncate(curves_2d);
+            for shape in &mut self.records {
+                if let Data::Edge { pcurves, .. } = &mut shape.data {
+                    pcurves.retain(|pcurve| pcurve.surface <= surfaces);
+                }
+            }
             self.surfaces.truncate(surfaces);
         }
         added
@@ -119,7 +217,10 @@ impl Shapes<'_> {
         let tolerance = vertex.tolerance.unwrap_or(ir.tolerances.linear).get();
         Ok(self.add(
             id,
-            format!("Ve\n{tolerance:?} {:?} {:?} {:?}\n0 0\n", p.x, p.y, p.z),
+            Data::Vertex {
+                tolerance,
+                position: p,
+            },
             vec![],
         ))
     }
@@ -143,6 +244,80 @@ impl Shapes<'_> {
         ))
     }
 
+    fn is_degenerate(&self, ir: &CadIr, edge: &Edge) -> bool {
+        edge.curve().is_none_or(|id| {
+            self.index
+                .curves_by_id
+                .get(id.as_str())
+                .and_then(|&i| ir.geometry.curves[i].geometry.solved())
+                .is_some_and(|curve| matches!(curve, SolvedCurveGeometry::Degenerate(_)))
+        })
+    }
+
+    /// Gives the edge of the record `edge` its curve `image` on the surface
+    /// `surface`, whose parameters in the text `chart` makes.
+    fn add_image(
+        &mut self,
+        edge: usize,
+        sense: Sense,
+        surface: usize,
+        image: &Image,
+        chart: impl Fn([f64; 2]) -> [f64; 2],
+    ) {
+        let place = self.curves_2d.len() + 1;
+        let Data::Edge {
+            range: [start, end],
+            pcurves,
+            ..
+        } = &mut self.records[edge].data
+        else {
+            return;
+        };
+        let mut placed: Vec<f64> = image
+            .knots
+            .iter()
+            .map(|knot| (*end - *start).mul_add(*knot, *start))
+            .collect();
+        // The ends are the ends of the edge without rounding.
+        for (knot, at) in placed.iter_mut().zip(&image.knots) {
+            if *at >= 1.0 {
+                *knot = *end;
+            }
+        }
+        let (knots, count) = knots(&placed);
+        let mut text = format!(
+            "7 0 0 {:?} {:?} {count}\n",
+            image.degree,
+            image.points.len()
+        );
+        for point in &image.points {
+            let [u, v] = chart(*point);
+            write!(text, "{u:?} {v:?} ").unwrap_or_default();
+        }
+        text.push_str(&knots);
+        text.push('\n');
+        match pcurves
+            .iter_mut()
+            .find(|pcurve| pcurve.surface == surface && pcurve.second.is_none())
+        {
+            // The first curve of a seam is that of its forward use.
+            Some(pcurve) if pcurve.sense == Sense::Forward => pcurve.second = Some(place),
+            Some(pcurve) => pcurve.second = Some(std::mem::replace(&mut pcurve.curve, place)),
+            None => pcurves.push(Pcurve {
+                surface,
+                curve: place,
+                second: None,
+                sense,
+            }),
+        }
+        self.curves_2d.push(text);
+        let deviation = image.deviation * 1.1;
+        self.records[edge].data.widen(deviation);
+        for (vertex, _) in self.records[edge].children.clone() {
+            self.records[vertex].data.widen(deviation);
+        }
+    }
+
     fn edge(&mut self, ir: &CadIr, id: &str) -> Result<usize, CodecError> {
         if let Some(index) = self.ids.get(id) {
             return Ok(*index);
@@ -153,6 +328,24 @@ impl Shapes<'_> {
             .get(id)
             .map(|&i| &ir.geometry.edges[i])
             .ok_or_else(|| unsupported("missing edge"))?;
+        if self.is_degenerate(ir, edge) {
+            let ends = edge
+                .ends
+                .as_ref()
+                .filter(|ends| ends.start == ends.end)
+                .ok_or_else(|| unsupported("edge has no curve"))?;
+            let vertex = self.vertex(ir, ends.start.as_str())?;
+            return Ok(self.add(
+                id,
+                Data::Edge {
+                    tolerance: edge.tolerance.unwrap_or(ir.tolerances.linear).get(),
+                    curve: None,
+                    range: [0.0, std::f64::consts::TAU],
+                    pcurves: Vec::new(),
+                },
+                vec![(vertex, Sense::Forward), (vertex, Sense::Reversed)],
+            ));
+        }
         let curve_id = edge
             .curve()
             .ok_or_else(|| unsupported("edge has no curve"))?;
@@ -211,7 +404,10 @@ impl Shapes<'_> {
                 ),
                 None,
             ),
-            SolvedCurveGeometry::Nurbs(curve) if !curve.periodic() => {
+            SolvedCurveGeometry::Nurbs(curve)
+                if !curve.periodic()
+                    || is_clamped(curve.knots().as_slice(), index_from_u32(curve.degree())) =>
+            {
                 let (knots, count) = knots(curve.knots().as_slice());
                 let weights = curve.weights();
                 let points = curve.control_points();
@@ -255,21 +451,33 @@ impl Shapes<'_> {
                     interval_from_ends(geometry, start, end, tolerance).ok_or_else(|| {
                         unsupported("edge ends do not bound an interval of the carrier")
                     })?;
-                self.assumed.push(format!(
-                    "FCStd export derives the interval [{}, {}] of edge {id} from its end vertices",
-                    range[0], range[1]
-                ));
+                self.assumed.push(assumed_interval(id, range));
                 range
             }
             (None, None) => {
                 default_range.ok_or_else(|| unsupported("edge parameter interval is absent"))?
             }
         };
+        if self.index.assumed.contains(id) {
+            self.assumed.push(assumed_interval(id, range));
+        }
+        let ends_at = range;
         let range = match geometry {
             SolvedCurveGeometry::Parabola(parabola) => occt_parabola_range(parabola, range)
                 .ok_or_else(|| unsupported("parabola parameter outside the finite range"))?,
             _ => range,
         };
+        // The vertices reach the ends of the curve.
+        let mut gap = 0.0_f64;
+        if let Some(ends) = &edge.ends {
+            for (vertex, t) in [(&ends.start, ends_at[0]), (&ends.end, ends_at[1])] {
+                let at = curve_point_solved(EvaluationAdmission::Standard, geometry, t);
+                if let Some(at) = finite_or_refusal(at)? {
+                    let (point, _) = self.position(ir, vertex.as_str())?;
+                    gap = gap.max(point.vector_from(at.get()).norm() * 1.1);
+                }
+            }
+        }
         self.curves.push(text);
         self.held.push(curve.id.to_string());
         let mut children = Vec::new();
@@ -280,15 +488,18 @@ impl Shapes<'_> {
             children.push((self.vertex(ir, ends.start.as_str())?, Sense::Forward));
             children.push((self.vertex(ir, ends.end.as_str())?, Sense::Reversed));
         }
+        for (vertex, _) in &children {
+            self.records[*vertex].data.widen(gap);
+        }
         let tolerance = edge.tolerance.unwrap_or(ir.tolerances.linear).get();
         Ok(self.add(
             id,
-            format!(
-                "Ed\n{tolerance:?} 1 1 0\n1 {:?} 0 {:?} {:?}\n0\n",
-                self.curves.len(),
-                range[0],
-                range[1]
-            ),
+            Data::Edge {
+                tolerance,
+                curve: Some(self.curves.len()),
+                range,
+                pcurves: Vec::new(),
+            },
             children,
         ))
     }
@@ -324,7 +535,7 @@ impl Shapes<'_> {
                 Err(error) => return Err(error),
             }
         }
-        Ok((!faces.is_empty()).then(|| self.add(id, "Sh\n".to_owned(), faces)))
+        Ok((!faces.is_empty()).then(|| self.add(id, Data::Text("Sh\n\n"), faces)))
     }
 
     /// Adds `face` and its sense against the positive chart of its surface.
@@ -375,7 +586,17 @@ impl Shapes<'_> {
                 c.minor_radius().get()
             ),
             SolvedSurfaceGeometry::Nurbs(surface)
-                if !surface.u_periodic() && !surface.v_periodic() && !surface.normal_reversed() =>
+                if (!surface.u_periodic()
+                    || is_clamped(
+                        surface.u_knots().as_slice(),
+                        index_from_u32(surface.u_degree()),
+                    ))
+                    && (!surface.v_periodic()
+                        || is_clamped(
+                            surface.v_knots().as_slice(),
+                            index_from_u32(surface.v_degree()),
+                        ))
+                    && !surface.normal_reversed() =>
             {
                 let (u_knots, u_count) = knots(surface.u_knots().as_slice());
                 let (v_knots, v_count) = knots(surface.v_knots().as_slice());
@@ -413,6 +634,18 @@ impl Shapes<'_> {
         self.surfaces.push(text);
         self.held.push(surface.id.to_string());
         let surface_index = self.surfaces.len();
+        // The kernel measures the second parameter of a cone along its side.
+        let side = match geometry.as_ref() {
+            SolvedSurfaceGeometry::Cone(cone) => cone.half_angle().get().cos(),
+            _ => 1.0,
+        };
+        let to_text = |uv: [f64; 2]| {
+            let [u, v] = chart.map_or(uv, |chart| {
+                let (sign, offset) = (chart.sign(), chart.offset());
+                [0, 1].map(|axis| sign[axis].mul_add(uv[axis], offset[axis]))
+            });
+            [u, v / side]
+        };
         let mut wires = Vec::new();
         for loop_id in face.loops.stated() {
             let boundary = self
@@ -438,16 +671,41 @@ impl Shapes<'_> {
                 if coedge.use_curve.is_some() {
                     return Err(unsupported("coedge-local curve"));
                 }
-                edges.push((self.edge(ir, coedge.edge.as_str())?, coedge.sense));
+                let image = self.images.get(coedge.id.as_str());
+                let edge = self
+                    .index
+                    .edges_by_id
+                    .get(coedge.edge.as_str())
+                    .map(|&i| &ir.geometry.edges[i])
+                    .ok_or_else(|| unsupported("missing edge"))?;
+                if image.is_none() && self.is_degenerate(ir, edge) {
+                    continue;
+                }
+                let edge = self.edge(ir, coedge.edge.as_str())?;
+                if let Some(image) = image {
+                    let in_face = if sense == Sense::Forward {
+                        coedge.sense
+                    } else {
+                        coedge.sense.reversed()
+                    };
+                    self.add_image(edge, in_face, surface_index, image, to_text);
+                }
+                edges.push((edge, coedge.sense));
                 self.held.push(coedge.id.to_string());
             }
-            wires.push((self.add(loop_id.as_str(), "Wi\n".to_owned(), edges), sense));
+            wires.push((
+                self.add(loop_id.as_str(), Data::Text("Wi\n\n"), edges),
+                sense,
+            ));
         }
         let tolerance = face.tolerance.unwrap_or(ir.tolerances.linear).get();
         Ok((
             self.add(
                 face.id.as_str(),
-                format!("Fa\n0 {tolerance:?} {surface_index} 0\n"),
+                Data::Face {
+                    tolerance,
+                    surface: surface_index,
+                },
                 wires,
             ),
             sense,
@@ -479,7 +737,7 @@ fn conic_angle(
 /// The parameter interval of an edge that runs from `start` to `end` in the
 /// parameter direction of its carrier, when both ends lie on the carrier
 /// within `tolerance`. Equal ends on a closed conic give one full turn.
-fn interval_from_ends(
+pub(super) fn interval_from_ends(
     geometry: &SolvedCurveGeometry,
     start: Point3,
     end: Point3,
@@ -531,6 +789,21 @@ fn interval_from_ends(
     }
 }
 
+fn assumed_interval(edge: &str, [start, end]: [f64; 2]) -> String {
+    format!(
+        "FCStd export derives the interval [{start}, {end}] of edge {edge} from its end vertices"
+    )
+}
+
+/// Whether a spline of `degree` starts and ends on its first and last pole.
+fn is_clamped(knots: &[f64], degree: usize) -> bool {
+    knots.len() > 2 * degree + 1
+        && knots[..=degree].iter().all(|knot| *knot == knots[0])
+        && knots[knots.len() - degree - 1..]
+            .iter()
+            .all(|knot| *knot == knots[knots.len() - 1])
+}
+
 fn knots(values: &[f64]) -> (String, usize) {
     let mut text = String::new();
     let mut count = 0;
@@ -575,7 +848,7 @@ fn frame(point: Point3, frame: &OrthonormalFrame3) -> String {
     )
 }
 
-pub(super) fn index(ir: &CadIr) -> Index<'_> {
+pub(super) fn index<'a>(ir: &'a CadIr, assumed: &'a BTreeSet<String>) -> Index<'a> {
     let mut faces = BTreeMap::<_, Vec<_>>::new();
     let mut regions = BTreeMap::<_, Vec<_>>::new();
     for (i, f) in ir.geometry.faces.iter().enumerate() {
@@ -585,6 +858,7 @@ pub(super) fn index(ir: &CadIr) -> Index<'_> {
         regions.entry(r.body.as_str()).or_default().push(i);
     }
     Index {
+        assumed: assumed.iter().map(String::as_str).collect(),
         faces,
         regions,
         vertices_by_id: ir
@@ -656,20 +930,12 @@ pub(super) fn index(ir: &CadIr) -> Index<'_> {
 /// The text B-rep of `body`, whose topology is complete, with each of its faces
 /// that has a text form. A region that lacks a face is written as a compound
 /// of its shells.
-pub(super) fn body(index: &Index<'_>, ir: &CadIr, body: &Body) -> Result<WrittenBody, CodecError> {
-    let mut shapes = Shapes {
-        index,
-        records: Vec::new(),
-        ids: BTreeMap::new(),
-        held: Vec::new(),
-        curves: Vec::new(),
-        surfaces: Vec::new(),
-        omitted: Vec::new(),
-        assumed: Vec::new(),
-        open: false,
-    };
+/// Adds `body` and returns the shape that states it, before its transform.
+fn add_body(shapes: &mut Shapes<'_>, ir: &CadIr, body: &Body) -> Result<usize, CodecError> {
     let mut regions = Vec::new();
-    for &i in index.regions.get(body.id.as_str()).into_iter().flatten() {
+    let first_omitted = shapes.omitted.len();
+    let topology = shapes.index;
+    for &i in topology.regions.get(body.id.as_str()).into_iter().flatten() {
         let region = &ir.geometry.regions[i];
         shapes.open = false;
         let mut shells = Vec::new();
@@ -690,14 +956,14 @@ pub(super) fn body(index: &Index<'_>, ir: &CadIr, body: &Body) -> Result<Written
             continue;
         }
         let index = if body.kind == BodyKind::Solid && !shapes.open {
-            shapes.add(region.id.as_str(), "So\n".to_owned(), shells)
+            shapes.add(region.id.as_str(), Data::Text("So\n\n"), shells)
         } else {
-            shapes.add(region.id.as_str(), "Co\n".to_owned(), shells)
+            shapes.add(region.id.as_str(), Data::Text("Co\n\n"), shells)
         };
         regions.push((index, Sense::Forward));
     }
     if regions.is_empty() {
-        return Err(match shapes.omitted.into_iter().next() {
+        return Err(match shapes.omitted.drain(first_omitted..).next() {
             Some(member) => member.reason,
             None => unsupported("body has no face"),
         });
@@ -705,51 +971,148 @@ pub(super) fn body(index: &Index<'_>, ir: &CadIr, body: &Body) -> Result<Written
     let root = if regions.len() == 1 {
         regions[0].0
     } else {
-        shapes.add(body.id.as_str(), "Co\n".to_owned(), regions)
+        shapes.add(body.id.as_str(), Data::Text("Co\n\n"), regions)
     };
     shapes.held.push(body.id.to_string());
-    let count = shapes.records.len();
-    let (locations, root_location) = body.transform.map_or_else(
-        || ("0\n".to_owned(), 0),
-        |transform| {
-            let values = transform
-                .affine_rows()
-                .into_iter()
-                .flatten()
-                .map(|value| format!("{value:?}"))
-                .collect::<Vec<_>>()
-                .join(" ");
-            (format!("1\n1 {values}\n"), 1)
-        },
-    );
+    Ok(root)
+}
+
+/// The text of `shapes` with one root: the one use, or a compound of `uses`.
+fn text(shapes: &Shapes<'_>, uses: &[(usize, Option<Transform>)]) -> String {
+    let count = shapes.records.len() + usize::from(uses.len() != 1);
+    let mut located = 0_usize;
+    let mut locations = String::new();
+    let mut roots = Vec::with_capacity(uses.len());
+    for (root, transform) in uses {
+        let location = transform.map_or(0, |transform| {
+            located += 1;
+            locations.push('1');
+            for value in transform.affine_rows().into_iter().flatten() {
+                write!(locations, " {value:?}").unwrap_or_default();
+            }
+            locations.push('\n');
+            located
+        });
+        roots.push(format!("+{} {location}", count - root));
+    }
     let mut text = format!(
-        "CASCADE Topology V3, (c) Open Cascade\nLocations {locations}Curve2ds 0\nCurves {}\n{}Polygon3D 0\nPolygonOnTriangulations 0\nSurfaces {}\n{}Triangulations 0\nTShapes {count}\n",
+        "CASCADE Topology V3, (c) Open Cascade\nLocations {located}\n{locations}Curve2ds {}\n{}Curves {}\n{}Polygon3D 0\nPolygonOnTriangulations 0\nSurfaces {}\n{}Triangulations 0\nTShapes {count}\n",
+        shapes.curves_2d.len(),
+        shapes.curves_2d.concat(),
         shapes.curves.len(),
         shapes.curves.concat(),
         shapes.surfaces.len(),
         shapes.surfaces.concat()
     );
-    let mut held: BTreeSet<String> = shapes.held.into_iter().collect();
-    for Shape { id, data, children } in shapes.records {
-        held.insert(id);
-        text.push_str(&data);
+    for Shape { data, children, .. } in &shapes.records {
+        data.write(&mut text);
         text.push_str("0101000\n");
         for (index, sense) in children {
-            text.push(if sense == Sense::Forward { '+' } else { '-' });
+            text.push(if *sense == Sense::Forward { '+' } else { '-' });
             text.push_str(&(count - index).to_string());
             text.push_str(" 0 ");
         }
         text.push_str("*\n");
     }
-    text.push('+');
-    text.push_str(&(count - root).to_string());
-    text.push(' ');
-    text.push_str(&root_location.to_string());
+    if let [root] = roots.as_slice() {
+        text.push_str(root);
+    } else {
+        text.push_str("Co\n\n0101000\n");
+        for root in &roots {
+            text.push_str(root);
+            text.push(' ');
+        }
+        text.push_str("*\n+1 0");
+    }
     text.push('\n');
-    Ok(WrittenBody {
-        bytes: text.into_bytes(),
+    text
+}
+
+fn written(shapes: Shapes<'_>, uses: &[(usize, Option<Transform>)]) -> WrittenBody {
+    let bytes = text(&shapes, uses).into_bytes();
+    let mut held: BTreeSet<String> = shapes.held.into_iter().collect();
+    held.extend(shapes.records.into_iter().map(|shape| shape.id));
+    WrittenBody {
+        bytes,
         held,
         omitted: shapes.omitted,
         assumed: shapes.assumed,
-    })
+    }
+}
+
+fn shapes<'a>(index: &'a Index<'a>, images: &'a Images) -> Shapes<'a> {
+    Shapes {
+        index,
+        images,
+        records: Vec::new(),
+        ids: BTreeMap::new(),
+        held: Vec::new(),
+        curves: Vec::new(),
+        curves_2d: Vec::new(),
+        surfaces: Vec::new(),
+        omitted: Vec::new(),
+        assumed: Vec::new(),
+        open: false,
+    }
+}
+
+pub(super) fn body(
+    index: &Index<'_>,
+    images: &Images,
+    ir: &CadIr,
+    body: &Body,
+) -> Result<WrittenBody, CodecError> {
+    let mut shapes = shapes(index, images);
+    let root = add_body(&mut shapes, ir, body)?;
+    Ok(written(shapes, &[(root, body.transform)]))
+}
+
+/// One text B-rep of every placed body, or `None` where no body has a text
+/// form. A body that has none is an omitted member.
+pub(super) fn placed_bodies(
+    index: &Index<'_>,
+    images: &Images,
+    ir: &CadIr,
+    placed: &[(BodyId, Transform)],
+) -> Result<Option<WrittenBody>, CodecError> {
+    let mut shapes = shapes(index, images);
+    let mut roots = BTreeMap::new();
+    for body in &ir.geometry.bodies {
+        if !placed.iter().any(|(id, _)| *id == body.id) {
+            continue;
+        }
+        match add_body(&mut shapes, ir, body) {
+            Ok(root) => {
+                roots.insert(&body.id, (root, body.transform));
+            }
+            Err(reason @ CodecError::NotImplemented(_)) => shapes.omitted.push(OmittedMember {
+                id: body.id.to_string(),
+                reason,
+            }),
+            Err(error) => return Err(error),
+        }
+    }
+    let mut uses = Vec::new();
+    for (id, placement) in placed {
+        let Some((root, own)) = roots.get(id) else {
+            continue;
+        };
+        let transform = own.map_or(Ok(*placement), |own| {
+            placement
+                .compose(own)
+                .map_err(|error| CodecError::malformed(error.to_string()))
+        })?;
+        if !transform.is_proper_rigid() {
+            shapes.omitted.push(OmittedMember {
+                id: id.to_string(),
+                reason: unsupported("an instance is mirrored, scaled or sheared"),
+            });
+            continue;
+        }
+        uses.push((
+            *root,
+            Some(transform).filter(|transform| *transform != Transform::identity()),
+        ));
+    }
+    Ok((!uses.is_empty()).then(|| written(shapes, &uses)))
 }

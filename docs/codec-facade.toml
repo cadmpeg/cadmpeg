@@ -39,7 +39,7 @@ fuzz_reason = "focused targets call cadmpeg_asm"
 
 [[crate]]
 id = "freecad"
-names = ["FcstdCodec"]
+names = ["BrepCodec", "FcstdCodec"]
 hidden = [
     "FcstdDocumentBuilder",
     "FcstdPropertyValue",
@@ -57,6 +57,21 @@ fuzz = "required"
 id = "inventor"
 names = ["InventorCodec"]
 fuzz = "required"
+
+[[crate]]
+id = "mesh"
+names = [
+    "ColladaCodec",
+    "GltfCodec",
+    "ObjCodec",
+    "OffCodec",
+    "PlyCodec",
+    "StlCodec",
+    "ThreeMfCodec",
+    "faceted",
+]
+fuzz = "absent"
+fuzz_reason = "damaged-file tests call the codecs directly"
 
 [[crate]]
 id = "nx"

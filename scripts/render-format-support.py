@@ -288,15 +288,15 @@ def capability_targets(root: Path) -> dict[str, tuple[Path, Path]]:
         lib_matches = lib_begin.findall(_read(root, lib.relative_to(root)))
         if not readme_matches and not lib_matches:
             continue
-        if len(readme_matches) != 1 or readme_matches != lib_matches:
+        if readme_matches != lib_matches:
             raise RenderError(
                 f"{crate.relative_to(root)}: README.md and src/lib.rs must name "
-                "the same one capability format"
+                "the same capability formats"
             )
-        fmt = readme_matches[0]
-        if fmt in targets:
-            raise RenderError(f"several codec crates own capability format {fmt}")
-        targets[fmt] = (readme.relative_to(root), lib.relative_to(root))
+        for fmt in readme_matches:
+            if fmt in targets:
+                raise RenderError(f"several regions own capability format {fmt}")
+            targets[fmt] = (readme.relative_to(root), lib.relative_to(root))
     return targets
 
 
@@ -346,13 +346,13 @@ def render(root: Path) -> dict[Path, str]:
     for fmt, (crate_readme, crate_lib) in targets.items():
         line = crate_line(fmt, formats, profiles)
         out[crate_readme] = splice(
-            _read(root, crate_readme),
+            out.get(crate_readme) or _read(root, crate_readme),
             f"{MARKER_CAPABILITY} {fmt}",
             f"\n{line}\n",
             rel=crate_readme,
         )
         out[crate_lib] = splice(
-            _read(root, crate_lib),
+            out.get(crate_lib) or _read(root, crate_lib),
             f"{MARKER_CAPABILITY} {fmt}",
             f"//! {line}",
             rel=crate_lib,

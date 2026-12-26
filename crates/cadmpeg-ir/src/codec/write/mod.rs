@@ -81,6 +81,7 @@ pub mod point_uses;
 #[doc(hidden)]
 pub mod record_edits;
 mod scene;
+pub mod solved_carriers;
 #[doc(hidden)]
 pub mod solved_form_pcurves;
 #[doc(hidden)]

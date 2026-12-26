@@ -1,0 +1,739 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The component files that an assembly names and its decoder leaves unread.
+//!
+//! A decoder states such a component as a definition with external storage.
+//! [`place`] looks for the file beside the assembly, decodes it, and puts its
+//! root definition in the place of the external one. The definition takes the
+//! id `<format>:xref:product-definition#<key>` everywhere, and every other
+//! identity of the component takes `<key>@` before its scope (CADIR §2.2).
+//!
+//! The stored path is most often one of the computer that saved the assembly,
+//! so only its last parts are used: `C:\work\parts\Pin.SLDPRT` is looked for
+//! as `work/parts/Pin.SLDPRT`, `parts/Pin.SLDPRT` and `Pin.SLDPRT` in the
+//! folder of the assembly, then by its name alone in the folders below that
+//! one, where a shared assembly often has its parts, and last in the folder
+//! above. A CATIA product names its components by document identity instead,
+//! which is compared with that of the CATIA files at the same places. No
+//! other file of the computer is opened.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, View};
+use cadmpeg_core::CodecError;
+use cadmpeg_ir::codec::member::Moved;
+use cadmpeg_ir::codec::{DecodeBody, DecodeOptions, Decoded};
+use cadmpeg_ir::ids::{component, is_valid_identity, ProductDefinitionId};
+use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, RepresentationRef, Storage};
+use cadmpeg_ir::report::decode::DecodeTransfer;
+use cadmpeg_ir::report::loss::{LossKind, LossNote, LossTaxonomy, NamespacedLossKind};
+use cadmpeg_ir::report::Severity;
+use cadmpeg_ir::CadIr;
+use cadmpeg_registry::InputCatalog;
+
+use super::DigestReaders;
+use crate::application::document::{LoadOrigin, LoadedDocument};
+use crate::application::refusal::{ApplicationError, ConversionRefusal};
+
+/// The id of a `File` definition between its format and its key.
+const FILE_DEFINITION: &str = ":xref:product-definition#";
+const MAX_NESTING: usize = 32;
+const MAX_FILES: usize = 4096;
+/// The folders of a stored path that are looked for beside the assembly.
+const MAX_FOLDERS: usize = 8;
+
+/// How deep, and through how many files and folders, a component is searched
+/// for below the folder of the assembly.
+const MAX_SEARCH_DEPTH: usize = 3;
+const MAX_SEARCH_ENTRIES: usize = 5000;
+
+/// Why a component is unread whose file is not there.
+const NOT_FOUND: &str = "not found beside the assembly";
+
+/// The bytes before the first document identity of a CATIA file, its own.
+const CATIA_IDENTITY: [u8; 8] = [0x03, 0x00, 0xf7, 0x00, 0x03, 0x00, 0x00, 0x00];
+const MAX_CATIA_BYTES: u64 = 512 << 20;
+const SECONDS_OF_A_DAY: u32 = 86_400;
+
+/// Formats whose decoder opens the component files itself and leaves a
+/// component external on purpose.
+const RESOLVED_BY_DECODER: [&str; 2] = ["alibre", "f3d"];
+
+/// Component files of an assembly that are not in the converted document.
+pub(crate) fn unread_kind() -> LossKind {
+    NamespacedLossKind::new(
+        cadmpeg_ir::loss_namespace!("decode"),
+        "component.unread",
+        LossTaxonomy::AssemblyComponentsExternal,
+    )
+    .into()
+}
+
+/// Component files that were read from beside the assembly.
+fn read_kind() -> LossKind {
+    NamespacedLossKind::new(
+        cadmpeg_ir::loss_namespace!("decode"),
+        "component.saved-configuration",
+        LossTaxonomy::AssemblyComponentsExternal,
+    )
+    .into()
+}
+
+struct Expansion<'a> {
+    catalog: &'a InputCatalog,
+    options: &'a DecodeOptions,
+    /// The files being decoded, the assembly first.
+    open: Vec<PathBuf>,
+    files: usize,
+    bytes: u64,
+    /// The CATIA documents near the assembly of a folder.
+    documents: BTreeMap<PathBuf, Vec<CatiaDocument>>,
+}
+
+/// Decodes the component files beside `path` that `document` names, and
+/// places them in it.
+///
+/// # Errors
+///
+/// A resource refusal of a component. A component that is not found or does
+/// not decode stays external and is reported.
+pub(crate) fn place(
+    catalog: &InputCatalog,
+    path: &Path,
+    options: &DecodeOptions,
+    document: &mut LoadedDocument,
+) -> Result<(), ApplicationError> {
+    let mut expansion = Expansion {
+        catalog,
+        options,
+        open: vec![canonical(path)],
+        files: 0,
+        bytes: document.input_bytes,
+        documents: BTreeMap::new(),
+    };
+    expansion.place(document)
+}
+
+fn canonical(path: &Path) -> PathBuf {
+    path.canonicalize().unwrap_or_else(|_| path.to_owned())
+}
+
+impl Expansion<'_> {
+    fn place(&mut self, document: &mut LoadedDocument) -> Result<(), ApplicationError> {
+        let resolved = document
+            .ir
+            .source
+            .as_ref()
+            .is_none_or(|source| RESOLVED_BY_DECODER.contains(&source.format()));
+        if resolved {
+            return Ok(());
+        }
+        let is_creo = (document.ir.source.as_ref()).is_some_and(|source| source.format() == "creo");
+        let mut unread = Vec::new();
+        let mut read = Vec::new();
+        let mut components = Vec::new();
+        for (id, part_number, external) in wanted(document) {
+            let Some(folder) = self.open.last().and_then(|file| file.parent()) else {
+                continue;
+            };
+            let (name, file) = match (&external.path, &external.document_id) {
+                (Some(path), _) => {
+                    let stored = path.to_string();
+                    let file = find(folder, &stored).ok_or(NOT_FOUND);
+                    (file_name(&stored).to_owned(), file)
+                }
+                (None, Some(document)) => {
+                    let Some(link) = DocumentLink::read(document.as_str()) else {
+                        let name = part_number.unwrap_or_else(|| document.to_string());
+                        unread.push(format!("{name} (the assembly does not name its file)"));
+                        continue;
+                    };
+                    let folder = folder.to_owned();
+                    let files = self
+                        .documents
+                        .entry(folder)
+                        .or_insert_with_key(|folder| documents(folder));
+                    let file = link.file(files);
+                    let name = match &file {
+                        Ok(file) => file_label(file),
+                        Err(_) => part_number.unwrap_or_else(|| document.to_string()),
+                    };
+                    (name, file)
+                }
+                (None, None) => {
+                    let Some(model) = external.object.as_ref().filter(|_| is_creo) else {
+                        let name = part_number.unwrap_or_else(|| id.to_string());
+                        unread.push(format!("{name} (the assembly does not name its file)"));
+                        continue;
+                    };
+                    let file = find_creo(folder, model.as_str()).ok_or(NOT_FOUND);
+                    let name = match &file {
+                        Ok(file) => file_label(file),
+                        Err(_) => model.to_string(),
+                    };
+                    (name, file)
+                }
+            };
+            let component = match file {
+                Ok(file) => self.component(&canonical(&file))?,
+                Err(why) => Err(why.to_owned()),
+            };
+            match component {
+                Ok((file, component)) => {
+                    components.push((id, file, component));
+                    read.push(name);
+                }
+                Err(why) => unread.push(format!("{name} ({why})")),
+            }
+        }
+        insert_all(document, components)?;
+        let LoadOrigin::Decoded { report, .. } = &mut document.origin else {
+            return Ok(());
+        };
+        if !read.is_empty() {
+            report.losses.push(
+                LossNote::new(
+                    read_kind(),
+                    format!(
+                        "{} component file(s) were read from beside the assembly, each in the \
+                         configuration it was saved in: {}.",
+                        read.len(),
+                        read.join(", ")
+                    ),
+                )
+                .with_severity(Severity::Info),
+            );
+        }
+        if unread.is_empty() && !read.is_empty() {
+            report
+                .losses
+                .retain(|loss| loss.code.local_code() != "assembly.components-external");
+        }
+        if !unread.is_empty() {
+            report.losses.push(
+                LossNote::new(
+                    unread_kind(),
+                    format!(
+                        "{} component file(s) of the assembly are missing from the result: {}.",
+                        unread.len(),
+                        unread.join(", ")
+                    ),
+                )
+                .with_severity(Severity::Error),
+            );
+        }
+        Ok(())
+    }
+
+    /// The decoded component file `file`, or why there is none.
+    fn component(
+        &mut self,
+        file: &Path,
+    ) -> Result<Result<(PathBuf, Box<LoadedDocument>), String>, ApplicationError> {
+        let file = file.to_owned();
+        if self.open.contains(&file) {
+            return Ok(Err("the file contains itself".to_owned()));
+        }
+        if self.open.len() > MAX_NESTING || self.files >= MAX_FILES {
+            return Ok(Err("too many component files".to_owned()));
+        }
+        self.files += 1;
+        let loaded = super::load(
+            self.catalog,
+            &file,
+            self.options,
+            None,
+            None,
+            DigestReaders::None,
+        );
+        let mut document = match loaded {
+            Ok(document) => Box::new(document),
+            Err(error)
+                if matches!(
+                    error.refusal(),
+                    Some(ConversionRefusal::ResourceLimit { .. })
+                ) =>
+            {
+                return Err(error)
+            }
+            Err(error) => return Ok(Err(format!("does not decode: {error}"))),
+        };
+        let bytes = self.bytes.checked_add(document.input_bytes);
+        let limit = self.options.policy.limits.max_input_bytes;
+        let Some(bytes) = bytes.filter(|bytes| *bytes <= limit) else {
+            return Ok(Err("the input size limit is reached".to_owned()));
+        };
+        self.bytes = bytes;
+        self.open.push(file.clone());
+        let placed = self.place(&mut document);
+        self.open.pop();
+        placed?;
+        Ok(Ok((file, document)))
+    }
+}
+
+/// The external definitions that an occurrence shows at a stated place.
+fn wanted(
+    document: &LoadedDocument,
+) -> Vec<(ProductDefinitionId, Option<String>, ExternalDocument)> {
+    let mut placed = BTreeMap::new();
+    for occurrence in &document.ir.model.occurrences {
+        if occurrence.suppressed != Some(true) {
+            *placed.entry(&occurrence.prototype).or_insert(true) &= occurrence.transform.is_some();
+        }
+    }
+    document
+        .ir
+        .model
+        .product_definitions
+        .iter()
+        .filter(|definition| placed.get(&definition.id) == Some(&true))
+        .filter_map(|definition| match &definition.storage {
+            Storage::External(external) => Some((
+                definition.id.clone(),
+                definition.part_number.clone(),
+                external.clone(),
+            )),
+            Storage::Embedded | Storage::File { .. } => None,
+        })
+        .collect()
+}
+
+fn parts(stored: &str) -> Vec<&str> {
+    stored
+        .split(['\\', '/'])
+        .filter(|part| !part.is_empty() && !part.ends_with(':') && *part != "." && *part != "..")
+        .collect()
+}
+
+fn file_name(stored: &str) -> &str {
+    parts(stored).last().copied().unwrap_or(stored)
+}
+
+/// The file that `stored` names beside or near an assembly in `folder`, the
+/// longest match first.
+fn find(folder: &Path, stored: &str) -> Option<PathBuf> {
+    let parts = parts(stored);
+    let parts = parts.rchunks(MAX_FOLDERS + 1).next()?;
+    let at = |base: &Path| {
+        (0..parts.len())
+            .filter_map(|skip| descend(base, parts.get(skip..)?))
+            .find(|file| file.is_file())
+    };
+    at(folder)
+        .or_else(|| search(folder, parts.last()?))
+        .or_else(|| at(folder.parent()?))
+}
+
+fn file_label(file: &Path) -> String {
+    file.file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// A CATIA document as the link of a product states it: the identity of the
+/// document and the time of the version that was placed.
+struct DocumentLink {
+    document: [u8; 16],
+    time: u32,
+}
+
+/// A CATIA file with the identity of its document and the times it holds.
+struct CatiaDocument {
+    file: PathBuf,
+    document: [u8; 16],
+    bytes: Vec<u8>,
+}
+
+impl DocumentLink {
+    /// The link `<identity>-<time>`, both in hexadecimal.
+    fn read(text: &str) -> Option<Self> {
+        let (document, time) = text.split_once('-')?;
+        Some(Self {
+            document: u128::from_str_radix(document, 16)
+                .ok()
+                .filter(|_| document.len() == 32)?
+                .to_be_bytes(),
+            time: u32::from_str_radix(time, 16).ok()?,
+        })
+    }
+
+    /// The file of this document. A file saved under a new name keeps the
+    /// identity, so of several files with the identity it is the one that
+    /// holds the latest time up to the time of the link.
+    fn file(&self, files: &[CatiaDocument]) -> Result<PathBuf, &'static str> {
+        let same: Vec<_> = files
+            .iter()
+            .filter(|file| file.document == self.document)
+            .collect();
+        match same.as_slice() {
+            [] => Err(NOT_FOUND),
+            [only] => Ok(only.file.clone()),
+            several => {
+                let mut dated: Vec<_> = several
+                    .iter()
+                    .map(|file| (file.latest_time(self.time), &file.file))
+                    .collect();
+                dated.sort();
+                match dated.as_slice() {
+                    [.., (before, _), (last, file)] if before < last => Ok((*file).clone()),
+                    _ => Err("several files beside the assembly have its identity"),
+                }
+            }
+        }
+    }
+}
+
+impl CatiaDocument {
+    fn read(file: PathBuf) -> Option<Self> {
+        let size = std::fs::metadata(&file).ok()?.len();
+        if size > MAX_CATIA_BYTES {
+            return None;
+        }
+        let bytes = std::fs::read(&file).ok()?;
+        let at = bytes
+            .windows(CATIA_IDENTITY.len())
+            .position(|window| window == CATIA_IDENTITY)?;
+        let document = bytes
+            .get(at + CATIA_IDENTITY.len()..)?
+            .first_chunk::<16>()
+            .copied()?;
+        Some(Self {
+            file,
+            document,
+            bytes,
+        })
+    }
+
+    /// The latest time in the file that is within a day before `limit`.
+    fn latest_time(&self, limit: u32) -> Option<u32> {
+        self.bytes
+            .windows(4)
+            .filter_map(|time| View::u32_be_at(time, 0))
+            .filter(|time| *time <= limit && limit - time < SECONDS_OF_A_DAY)
+            .max()
+    }
+}
+
+/// The CATIA files in `folder`, below it and in the folder above it.
+fn documents(folder: &Path) -> Vec<CatiaDocument> {
+    let is_document = |name: &str| name.ends_with(".catpart") || name.ends_with(".catproduct");
+    let mut files = files_below(folder, MAX_SEARCH_DEPTH, &is_document);
+    if let Some(above) = folder.parent() {
+        files.extend(files_below(above, 0, &is_document));
+    }
+    files.into_iter().filter_map(CatiaDocument::read).collect()
+}
+
+/// The file of the Creo model `model` in the folders below `folder` or in the
+/// one above: `model.prt` or `model.asm`, in its latest version `model.prt.3`.
+fn find_creo(folder: &Path, model: &str) -> Option<PathBuf> {
+    let wanted = model.to_lowercase();
+    let version = |own: &str| {
+        let rest = own.strip_prefix(&wanted)?;
+        let rest = rest
+            .strip_prefix(".prt")
+            .or_else(|| rest.strip_prefix(".asm"))?;
+        match rest.strip_prefix('.') {
+            Some(number) => number.parse::<u32>().ok(),
+            None => rest.is_empty().then_some(0),
+        }
+    };
+    let latest = |folder: &Path, depth: usize| {
+        let files = files_below(folder, depth, &|own| version(own).is_some());
+        let nearest = files.first()?.parent()?.to_owned();
+        files
+            .into_iter()
+            .filter(|file| file.parent() == Some(nearest.as_path()))
+            .max_by_key(|file| version(&file_label(file).to_lowercase()))
+    };
+    latest(folder, MAX_SEARCH_DEPTH).or_else(|| latest(folder.parent()?, 0))
+}
+
+/// The file `name` in the folders below `folder`, the nearest first.
+fn search(folder: &Path, name: &str) -> Option<PathBuf> {
+    let wanted = name.to_lowercase();
+    files_below(folder, MAX_SEARCH_DEPTH, &|own| own == wanted)
+        .into_iter()
+        .next()
+}
+
+/// The files in `folder` and up to `depth` folders below it whose name in
+/// small letters `is_wanted` accepts, the nearest first.
+fn files_below(folder: &Path, depth: usize, is_wanted: &dyn Fn(&str) -> bool) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut level = vec![folder.to_owned()];
+    let mut left = MAX_SEARCH_ENTRIES;
+    for _ in 0..=depth {
+        let mut next = Vec::new();
+        for folder in level {
+            let Ok(entries) = std::fs::read_dir(&folder) else {
+                continue;
+            };
+            let mut entries: Vec<_> = entries.filter_map(Result::ok).take(left).collect();
+            left -= entries.len();
+            entries.sort_by_key(std::fs::DirEntry::file_name);
+            for entry in entries {
+                let own = entry.file_name().to_string_lossy().to_lowercase();
+                match entry.file_type() {
+                    Ok(kind) if kind.is_file() && is_wanted(&own) => found.push(entry.path()),
+                    Ok(kind) if kind.is_dir() && !own.starts_with('.') => next.push(entry.path()),
+                    _ => {}
+                }
+            }
+        }
+        level = next;
+    }
+    found
+}
+
+/// `parts` below `base`. A name in other letter case is the same name, as
+/// where the assembly was saved.
+fn descend(base: &Path, parts: &[&str]) -> Option<PathBuf> {
+    parts.iter().try_fold(base.to_owned(), |folder, part| {
+        let exact = folder.join(part);
+        if exact.exists() {
+            return Some(exact);
+        }
+        let wanted = part.to_lowercase();
+        let mut same: Vec<_> = std::fs::read_dir(&folder)
+            .ok()?
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name().to_string_lossy().to_lowercase() == wanted)
+            .map(|entry| entry.path())
+            .collect();
+        same.sort();
+        same.into_iter().next()
+    })
+}
+
+/// The id of the `File` definition with the key `key`.
+fn file_definition(format: &str, key: &str) -> String {
+    format!("{format}{FILE_DEFINITION}{key}")
+}
+
+/// `id` of the component with the key `key`. The key of a file that the
+/// component places grows by the key of the component, and so does the key of
+/// that file's own definition.
+fn qualified(id: &str, key: &str) -> Option<String> {
+    let (nested, alone) = component::split(id);
+    let placed = alone
+        .split_once(':')
+        .and_then(|(format, _)| Some((format, alone.strip_prefix(format)?)))
+        .and_then(|(format, rest)| Some((format, rest.strip_prefix(FILE_DEFINITION)?)))
+        .map(|(format, placed)| file_definition(format, &format!("{key}/{placed}")));
+    let alone = placed.as_deref().unwrap_or(&alone);
+    match nested {
+        Some(nested) => component::qualify(alone, &format!("{key}/{nested}")),
+        None => component::qualify(alone, key),
+    }
+}
+
+/// Applies `identity` to every id that `document` holds, and `stream` to every
+/// stream name.
+fn rescoped(
+    mut document: LoadedDocument,
+    identity: Moved<'_>,
+    stream: Moved<'_>,
+) -> Result<LoadedDocument, CodecError> {
+    let LoadOrigin::Decoded {
+        selection,
+        mut report,
+        fidelity,
+    } = document.origin
+    else {
+        return Err(CodecError::malformed("a component file is not a CAD file"));
+    };
+    let mut body = DecodeBody::new(DecodeTransfer::at(
+        report.depth(),
+        report.geometry_transferred(),
+    ));
+    body.losses = std::mem::take(&mut report.losses);
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
+    let moved = Decoded {
+        ir: document.ir,
+        body,
+        source_fidelity: *fidelity,
+    }
+    .rescoped(&ctx, identity, stream)?;
+    report.losses = moved.body.losses;
+    document.ir = moved.ir;
+    document.origin = LoadOrigin::Decoded {
+        selection,
+        report,
+        fidelity: Box::new(moved.source_fidelity),
+    };
+    Ok(document)
+}
+
+fn insert_all(
+    document: &mut LoadedDocument,
+    components: Vec<(ProductDefinitionId, PathBuf, Box<LoadedDocument>)>,
+) -> Result<(), CodecError> {
+    let Some(format) = document
+        .ir
+        .source
+        .as_ref()
+        .map(|source| source.format().to_owned())
+        .filter(|_| !components.is_empty())
+    else {
+        return Ok(());
+    };
+    let key = |at: usize| format!("c{at}");
+    let ids: BTreeMap<_, _> = components
+        .iter()
+        .enumerate()
+        .map(|(at, (id, ..))| (id.as_str().to_owned(), file_definition(&format, &key(at))))
+        .collect();
+    let input_bytes = document.input_bytes;
+    let whole = std::mem::replace(
+        document,
+        LoadedDocument::neutral(CadIr::empty(), input_bytes),
+    );
+    *document = rescoped(whole, &|text| ids.get(text).cloned(), &|_| None)?;
+    for (at, (id, file, component)) in components.into_iter().enumerate() {
+        let id = ProductDefinitionId::mint(&ids[id.as_str()]).map_err(CodecError::malformed)?;
+        insert(document, *component, &id, &file, &key(at))?;
+    }
+    // An assembly can state features of its own, such as in Solid Edge, also
+    // where the conversion does not ask for the design.
+    if !document.ir.scope().design {
+        document.ir.design = cadmpeg_ir::document::Design::default();
+    }
+    document.ir.finalize();
+    document.rendering = None;
+    document.bounds_clean = false;
+    Ok(())
+}
+
+fn insert(
+    document: &mut LoadedDocument,
+    mut child: LoadedDocument,
+    id: &ProductDefinitionId,
+    file: &Path,
+    key: &str,
+) -> Result<(), CodecError> {
+    let source = child.ir.source.clone();
+    let definitions = &mut document.ir.model.product_definitions;
+    let Some(at) = definitions
+        .iter()
+        .position(|definition| definition.id == *id)
+    else {
+        return Err(CodecError::malformed("a component has no definition"));
+    };
+    let Some(root) = child
+        .ir
+        .model
+        .product_definitions
+        .iter_mut()
+        .find(|definition| definition.is_root())
+    else {
+        return Err(CodecError::malformed(
+            "a component file states no root definition",
+        ));
+    };
+    let external = definitions.remove(at);
+    adopt(root, &external, file, source);
+    let names: BTreeSet<_> = root
+        .representations
+        .iter()
+        .flatten()
+        .map(|representation| representation.name.to_string())
+        .collect();
+    let root = root.id.as_str().to_owned();
+    for occurrence in &mut document.ir.model.occurrences {
+        let missing = matches!(&occurrence.representation,
+            Some(RepresentationRef::Named(name)) if !names.contains(&name.to_string()));
+        if occurrence.prototype == *id && missing {
+            occurrence.representation = None;
+        }
+    }
+    let linear = child.ir.tolerances.linear;
+    if linear.get() > document.ir.tolerances.linear.get() {
+        document.ir.tolerances.linear = linear;
+    }
+    let held = child.ir.scope();
+    let mut scope = document.ir.scope();
+    scope.design |= held.design;
+    scope.process |= held.process;
+    document.ir.set_scope(scope);
+    let format = id.as_str().split(':').next().unwrap_or_default();
+    let child = rescoped(
+        child,
+        &|text| {
+            if text == root {
+                return Some(id.as_str().to_owned());
+            }
+            is_valid_identity(text)
+                .then(|| qualified(text, key))
+                .flatten()
+        },
+        &|stream| {
+            Some(
+                qualified(stream, key)
+                    .unwrap_or_else(|| format!("{format}:{}", component::scope(key, stream))),
+            )
+        },
+    )?;
+    let (
+        LoadOrigin::Decoded {
+            report, fidelity, ..
+        },
+        LoadOrigin::Decoded {
+            report: child_report,
+            fidelity: child_fidelity,
+            ..
+        },
+    ) = (&mut document.origin, child.origin)
+    else {
+        return Err(CodecError::malformed("an assembly was not decoded"));
+    };
+    let transfer = DecodeTransfer::at(child_report.depth(), child_report.geometry_transferred());
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    report
+        .losses
+        .extend(child_report.losses.into_iter().map(|mut loss| {
+            loss.message = format!("component {name}: {}", loss.message);
+            loss
+        }));
+    let body = DecodeBody::new(transfer);
+    Decoded {
+        ir: child.ir,
+        body,
+        source_fidelity: *child_fidelity,
+    }
+    .append_to(&mut document.ir, fidelity, Some(id))?;
+    Ok(())
+}
+
+/// Gives the root definition of a component file the storage of a component,
+/// and what the assembly states about it and the file does not.
+fn adopt(
+    root: &mut ProductDefinition,
+    external: &ProductDefinition,
+    file: &Path,
+    source: Option<cadmpeg_ir::document::SourceMeta>,
+) {
+    root.storage = Storage::File {
+        document: ExternalDocument::path(file.file_name().unwrap_or_default().to_string_lossy()),
+        source,
+    };
+    let fill = |own: &mut Option<String>, stated: &Option<String>| {
+        if own.is_none() {
+            own.clone_from(stated);
+        }
+    };
+    fill(&mut root.source_name, &external.source_name);
+    fill(&mut root.label, &external.label);
+    fill(&mut root.description, &external.description);
+    fill(&mut root.part_number, &external.part_number);
+    if root.kind.is_none() {
+        root.kind = external.kind;
+    }
+}
+
+#[cfg(test)]
+mod tests;

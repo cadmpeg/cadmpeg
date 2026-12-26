@@ -506,7 +506,7 @@ pub(crate) fn prepare_opened(
     policy: &ConversionPolicy,
 ) -> Result<PreparedConversion, ApplicationError> {
     let OpenedConversion {
-        document,
+        mut document,
         spool,
         destination,
         assets,
@@ -518,6 +518,22 @@ pub(crate) fn prepare_opened(
         target
             .admit_edit(edit)
             .map_err(|error| error.with_load(&document))?;
+    }
+    let format = target.selection.format;
+    if format != Format::Cadir
+        && document
+            .ir
+            .source
+            .as_ref()
+            .is_some_and(|source| source.format() != format.name().as_str())
+    {
+        loader::components::place(inputs, source.path, &source.options, &mut document)?;
+    }
+    #[cfg(feature = "mesh")]
+    if let Some(faceted) = faceted(&document, target.selection.format, source)
+        .map_err(|error| ApplicationError::from(error).with_load(&document))?
+    {
+        document.ir = faceted;
     }
     let validation = match validate_loaded_with_demand(
         inputs,
@@ -551,6 +567,25 @@ pub(crate) fn prepare_opened(
         missing_states: policy.missing_states,
         limits: source.options.policy.limits,
     })
+}
+
+/// The faceted form of a document of meshes for a target of exact faces.
+#[cfg(feature = "mesh")]
+fn faceted(
+    document: &LoadedDocument,
+    target: Format,
+    source: &SourceRequest<'_>,
+) -> Result<Option<cadmpeg_ir::CadIr>, cadmpeg_core::CodecError> {
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let ctx = cadmpeg_core::decode::DecodeContext::for_loaded_input_with_demand(
+        &arena,
+        &source.options.policy,
+        document.input_bytes,
+        source.options.demand,
+    )?;
+    let faceted = cadmpeg_registry::faceted_for(&ctx, &document.ir, target)?;
+    ctx.finish_session()?;
+    Ok(faceted)
 }
 
 fn is_resource_limit(error: &ApplicationError) -> bool {

@@ -10,12 +10,17 @@
 //! <!-- generated: capability fcstd -->
 //! Support: L5 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#freecad-fcstd)).
 //! <!-- /generated: capability fcstd -->
+//!
+//! <!-- generated: capability brep -->
+//! Support: L3 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#open-cascade-brep-brep-and-brp)).
+//! <!-- /generated: capability brep -->
 
 mod annotation;
 mod application;
 mod application_geometry;
 mod attachment;
 mod brep;
+mod brep_file;
 mod builder;
 mod container;
 mod design;
@@ -76,6 +81,7 @@ const GEOMETRY_NATIVE_NOTE: &str = "a geometry-depth decode keeps of the fcstd n
 #[derive(Debug, Default, Clone, Copy)]
 pub struct FcstdCodec;
 
+pub use brep_file::BrepCodec;
 #[doc(hidden)]
 pub use builder::{FcstdDocumentBuilder, FcstdPropertyValue};
 #[doc(hidden)]

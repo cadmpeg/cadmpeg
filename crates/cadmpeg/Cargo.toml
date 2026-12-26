@@ -48,6 +48,7 @@ default = [
   "rvt",
   "dwg",
   "xt",
+  "mesh",
   "3dxml",
   "jt",
 ]
@@ -81,6 +82,7 @@ prc = ["cadmpeg-registry/prc"]
 rvt = ["cadmpeg-registry/rvt"]
 dwg = ["cadmpeg-registry/dwg"]
 xt = ["cadmpeg-registry/xt"]
+mesh = ["cadmpeg-registry/mesh"]
 3dxml = ["cadmpeg-registry/3dxml"]
 jt = ["cadmpeg-registry/jt"]
 

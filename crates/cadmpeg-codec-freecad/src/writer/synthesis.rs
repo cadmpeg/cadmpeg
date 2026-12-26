@@ -297,12 +297,20 @@ fn synthesize(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<Synthes
     let mut bodies = BTreeMap::new();
     let mut gui = String::new();
     let history = super::design::applies(ir);
-    let topology = super::topology::index(&complete);
+    let solved = cadmpeg_ir::codec::write::solved_carriers::solved(ctx, &complete);
+    let (complete, assumed) = super::closed_faces::closed(&solved);
+    let (images, refused) = super::images::images(ctx, &complete);
+    losses.extend(refused.into_iter().map(|(face, reason)| {
+        FreecadLossCode::WriterRecordOmitted.note(format!(
+            "FCStd export omits the parameter curves of {face}: {reason}"
+        ))
+    }));
+    let topology = super::topology::index(&complete, &assumed);
     for id in &absent.bodies {
         dropped(&mut losses, id.as_str(), OUT_OF_PRODUCT);
     }
     for (index, body) in complete.geometry.bodies.iter().enumerate() {
-        let written = match super::topology::body(&topology, &complete, body) {
+        let written = match super::topology::body(&topology, &images, &complete, body) {
             Ok(result) => result,
             Err(error) => {
                 dropped(&mut losses, body.id.as_str(), &error.to_string());

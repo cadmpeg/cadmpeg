@@ -366,6 +366,7 @@ dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
  "cadmpeg-measure",
+ "cadmpeg-tessellate",
  "cadmpeg-test-features",
  "cadmpeg-test-support",
  "crc32fast",
@@ -438,6 +439,20 @@ dependencies = [
  "flate2",
  "lzma-rs",
  "serde_json",
+]
+
+[[package]]
+name = "cadmpeg-codec-mesh"
+version = "0.7.17"
+dependencies = [
+ "base64",
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-tessellate",
+ "cadmpeg-test-features",
+ "serde_json",
+ "zip",
 ]
 
 [[package]]
@@ -858,6 +873,7 @@ dependencies = [
  "cadmpeg-codec-inventor",
  "cadmpeg-codec-ironcad",
  "cadmpeg-codec-jt",
+ "cadmpeg-codec-mesh",
  "cadmpeg-codec-nx",
  "cadmpeg-codec-onshape",
  "cadmpeg-codec-prc",
