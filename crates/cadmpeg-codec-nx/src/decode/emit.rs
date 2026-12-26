@@ -6,8 +6,8 @@
 //! census, the retained-byte charges, and the source metadata built from the
 //! container scan.
 
-use super::Scan;
 use crate::parasolid::{Stream, StreamKind};
+use crate::scan::Scan;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::dialect::DialectLayers;
 use cadmpeg_core::CodecError;

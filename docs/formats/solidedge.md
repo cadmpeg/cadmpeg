@@ -1912,6 +1912,26 @@ Its object identifiers after the end of its function name are:
 72 bytes after the name. A round of the three edges that meet at one corner
 holds three sets of kind `1`, one for each edge, each with its own radius.
 
+The face that a round makes continues past the end of a stored edge. Where it
+leaves the body, the round ends. Where it does not leave the body, the round
+changes the next tangent edge too, except in one save (DR-5238). For an arc and
+the straight edges that are tangent to it, the saves show:
+
+| Corner | Stored edge | Tangent edge | Changed |
+| --- | --- | --- | --- |
+| convex | straight | arc | no |
+| convex | arc | straight | yes |
+| concave | straight | arc | yes |
+| concave | arc | straight | no |
+
+The proxies do not store the changed edges, and they do not state on which side
+of an edge the body is. When every stored edge reads and each end of every
+curved edge of the round meets another stored edge, the decoder states the
+stored edges as a selection with propagation off. When a straight edge of this
+selection has an end that meets no other stored edge, the decoder assumes that
+no concave corner follows and charges `feature.edge-stop-assumed`. In all other
+cases it does not state the propagation.
+
 A radius slot can name a `Double Value Object` in place of a `CLSID_JDim`. The
 decoder reads its value (§6.1) as the constant radius of the set in metres and
 charges `feature.round-radius-assumed`. A value that is not a positive length
@@ -1946,6 +1966,15 @@ The table gives the offsets of a chamfer with one edge set. A chamfer of type
 offset 128, and the first setback is at offset 136 + 20·n. The count `n` is
 the number of consecutive proxy identifiers. A chamfer of another type with
 several edge sets stays unresolved (DR-5237).
+
+The face of a chamfer continues past the end of a stored edge, but a chamfer
+does not change a tangent edge that is not stored. Solid Edge refuses a chamfer
+of only an arc of a convex corner between straight edges, and also a chamfer of
+the arc and one of the two straight edges. When every stored edge of a chamfer
+reads, the decoder states its edges as a selection with propagation off, except
+that the edges of a `SEGetSmoothEdgeSeq` selector keep the tangent-connected
+selection of §7.6. When a stored edge does not read, the selection states no
+propagation.
 
 Chamfer type `41` has one setback on both faces. Type `43` has two setbacks;
 the first setback is on the reference face. Type `42` has a setback on the

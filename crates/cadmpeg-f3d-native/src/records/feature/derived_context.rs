@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The document that an older derive operation names.
+//! The source document of a derive operation.
 
 use cadmpeg_core::text::is_guid_hyphenated;
 use serde::{Deserialize, Serialize};
@@ -51,6 +51,9 @@ cadmpeg_core::named_optional_field!(deserialize_version_urn, String, "version_ur
 pub enum DesignDerivedSourceKind {
     Body,
     Sketch,
+    Occurrence,
+    Component,
+    Joint,
 }
 
 /// The source identity that an element stores.
@@ -101,6 +104,15 @@ pub struct DesignDerivedSource {
     pub other_identity: Option<DesignDerivedIdentity>,
 }
 
+/// A source element that a derive operation lists beside those of its scopes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DesignDerivedListed {
+    pub source: DesignDerivedSource,
+    /// The record of this document that the list pairs with the element.
+    pub local_record_index: u32,
+}
+
 /// One derived base scope of a derive operation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -112,12 +124,15 @@ pub struct DesignDerivedContextScope {
     pub sources: Vec<Option<DesignDerivedSource>>,
 }
 
-/// A `DerivedContext` record: one derive operation, the document that it
-/// names, and its derived base scopes.
+/// A `DerivedContext` or `ExternalDerived` record: one derive operation, its
+/// source document, and its scopes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "Wire")]
 pub struct DesignDerivedContext {
     pub id: String,
+    /// Whether this is an `ExternalDerived` record of version `3`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub external_derived: bool,
     pub byte_offset: u64,
     pub record_index: u32,
     pub ordinal: u32,
@@ -130,14 +145,25 @@ pub struct DesignDerivedContext {
     /// The cloud file of the document with its version.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_version_urn: Option<String>,
-    /// The scopes, in stored order.
+    /// The derived base scopes, in stored order.
     pub scopes: Vec<DesignDerivedContextScope>,
+    /// The scopes that insert the derived components, in stored order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub component_scopes: Vec<u32>,
+    /// The occurrences of the source that these scopes insert, by stored entry.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub component_sources: Vec<Vec<DesignDerivedSource>>,
+    /// The components and the joints of the source that the record lists.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub listed_sources: Vec<DesignDerivedListed>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Wire {
     pub id: String,
+    #[serde(default)]
+    pub external_derived: bool,
     pub byte_offset: u64,
     pub record_index: u32,
     pub ordinal: u32,
@@ -147,6 +173,12 @@ pub struct Wire {
     #[serde(default, deserialize_with = "deserialize_source_version_urn")]
     pub source_version_urn: Option<String>,
     pub scopes: Vec<DesignDerivedContextScope>,
+    #[serde(default)]
+    pub component_scopes: Vec<u32>,
+    #[serde(default)]
+    pub component_sources: Vec<Vec<DesignDerivedSource>>,
+    #[serde(default)]
+    pub listed_sources: Vec<DesignDerivedListed>,
 }
 
 /// The GUID that a record stores in the place of an asset GUID that it does
@@ -157,11 +189,14 @@ impl TryFrom<Wire> for DesignDerivedContext {
     type Error = String;
 
     fn try_from(wire: Wire) -> Result<Self, Self::Error> {
+        use DesignDerivedSourceKind::{Body, Component, Joint, Occurrence, Sketch};
+
         NativeRecordId::try_f3d_new(wire.id.clone(), "design-derived-context", wire.byte_offset)?;
         let mut distinct = wire
             .scopes
             .iter()
             .map(|scope| scope.scope_record_index)
+            .chain(wire.component_scopes.iter().copied())
             .collect::<Vec<_>>();
         distinct.sort_unstable();
         distinct.dedup();
@@ -193,23 +228,36 @@ impl TryFrom<Wire> for DesignDerivedContext {
         if wire.source_asset.is_none() && sources.any(compares_a_file) {
             return Err("derived context compares a source element without its asset".into());
         }
-        if distinct.len() != wire.scopes.len()
+        let off = |source: &DesignDerivedSource, kinds: &[DesignDerivedSourceKind]| {
+            source.record_index == 0
+                || !kinds.contains(&source.kind)
+                || source.matches_source_identity == Some(true) && source.other_identity.is_some()
+        };
+        let mut scoped = wire
+            .scopes
+            .iter()
+            .flat_map(|scope| scope.sources.iter().flatten());
+        if distinct.len() != wire.scopes.len() + wire.component_scopes.len()
             || distinct.contains(&0)
             || distinct.contains(&wire.record_index)
+            || wire.component_scopes.is_empty() != wire.component_sources.is_empty()
+            || wire.component_sources.iter().any(Vec::is_empty)
+            || scoped.any(|source| off(source, &[Body, Sketch]))
             || wire
-                .scopes
+                .component_sources
                 .iter()
-                .flat_map(|scope| scope.sources.iter().flatten())
-                .any(|source| {
-                    source.record_index == 0
-                        || source.matches_source_identity == Some(true)
-                            && source.other_identity.is_some()
-                })
+                .flatten()
+                .any(|source| off(source, &[Occurrence]))
+            || wire
+                .listed_sources
+                .iter()
+                .any(|row| row.local_record_index == 0 || off(&row.source, &[Component, Joint]))
         {
             return Err("derived context has an invalid scope run".into());
         }
         Ok(Self {
             id: wire.id,
+            external_derived: wire.external_derived,
             byte_offset: wire.byte_offset,
             record_index: wire.record_index,
             ordinal: wire.ordinal,
@@ -217,6 +265,9 @@ impl TryFrom<Wire> for DesignDerivedContext {
             source_asset: wire.source_asset,
             source_version_urn: wire.source_version_urn,
             scopes: wire.scopes,
+            component_scopes: wire.component_scopes,
+            component_sources: wire.component_sources,
+            listed_sources: wire.listed_sources,
         })
     }
 }
