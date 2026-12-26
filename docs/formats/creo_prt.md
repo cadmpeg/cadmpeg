@@ -8052,7 +8052,7 @@ give-up is one entry.
 | Part or record | Case | Cause |
 |---|---|---|
 | `compressed-section` part | The LZW code stream is not valid, the output length differs from the TOC expanded-length field, or the expansion of a legacy stream does not start with the header of its directory entry (§1). | `record.unreadable` |
-| `compressed-section` part | The declared expanded length is over 256 MiB or over the per-expansion allowance of the decode. | `record.undecoded` |
+| `compressed-section` part | The declared expanded length, or the expanded length of a section that declares none, is over 256 MiB or over the per-expansion allowance of the decode. | `record.undecoded` |
 | `neutral-section` part | The `attributes` array of `NeuPrtSld` declares more rows than its section holds bytes (§8.9). | `record.unreadable` |
 | `neutral-section` part | The `NeuPrtSld` section holds no `attributes` field or holds more than one, the field holds a value form other than the object array, or a row holds a value type or class that the decoder does not read (§8.9). | `record.undecoded` |
 | `pmi-attribute-row` part | A geometric-tolerance type row or a dimensional row has a null `ref_id` or `ref_type` (§8.9). | `record.undecoded` |

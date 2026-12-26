@@ -77,30 +77,22 @@ pub(crate) fn expand(
         let start = file.bytes.len();
         let mut stored = None;
         if is_compressed(region, 0) {
-            match expand_lzw_section(ctx, region, None)? {
-                Ok(expanded) if has_section_header(&expanded, &raw_name) => {
+            let expansion = expand_lzw_section(ctx, region, None)?.and_then(|expanded| {
+                if has_section_header(&expanded, &raw_name) {
+                    Ok(expanded)
+                } else {
+                    let reason = "the expansion starts with another header".to_owned();
+                    Err((Cause::Unreadable, reason))
+                }
+            });
+            match expansion {
+                Ok(expanded) => {
                     stored = Some(StoredRegion { offset, length });
                     file.bytes.extend_from_slice(&expanded);
                 }
-                Ok(_) => {
+                Err(refusal) => {
                     file.losses.push(SectionExpansionLoss::omitted(
-                        &raw_name,
-                        start,
-                        start,
-                        region.len(),
-                        Cause::Unreadable,
-                        "the expansion starts with another header",
-                    ));
-                    file.bytes.extend_from_slice(region);
-                }
-                Err((cause, reason)) => {
-                    file.losses.push(SectionExpansionLoss::omitted(
-                        &raw_name,
-                        start,
-                        start,
-                        region.len(),
-                        cause,
-                        &reason,
+                        &raw_name, start, start, region, refusal,
                     ));
                     file.bytes.extend_from_slice(region);
                 }
@@ -132,14 +124,13 @@ fn expand_monolithic(
     };
     match expand_lzw_section(ctx, body, None)? {
         Ok(expanded) => file.bytes.extend_from_slice(&expanded),
-        Err((cause, reason)) => {
+        Err(refusal) => {
             file.losses.push(SectionExpansionLoss::omitted(
                 UNEXPANDED_BODY,
                 body_offset,
                 body_offset,
-                body.len(),
-                cause,
-                &reason,
+                body,
+                refusal,
             ));
             file.bytes.extend_from_slice(body);
             file.rows.push(DirectoryRow {

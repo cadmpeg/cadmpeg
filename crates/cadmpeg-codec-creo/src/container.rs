@@ -303,17 +303,16 @@ impl SectionExpansionLoss {
         name: &str,
         section_offset: usize,
         payload_offset: usize,
-        stored_len: usize,
-        cause: Cause,
-        reason: &str,
+        payload: &[u8],
+        (cause, reason): (Cause, String),
     ) -> Self {
-        let message = format!(
-            "section `{name}` at offset {payload_offset}, {stored_len} stored bytes: \
-             {reason}; expansion omitted; source bytes retained"
-        );
+        let stored = payload.len();
         Self {
             section_offset,
-            message,
+            message: format!(
+                "section `{name}` at offset {payload_offset}, {stored} stored bytes: \
+                 {reason}; expansion omitted; source bytes retained"
+            ),
             cause,
         }
     }
@@ -937,56 +936,35 @@ fn legacy_sections(data: &[u8], rows: Vec<DirectoryRow>) -> Vec<ScannedSection<'
     sorted_by_offset(sections)
 }
 
+/// Expands the Unix-compress `payload` of one section. The inner error is the
+/// reason to keep the stored bytes instead.
 pub(crate) fn expand_lzw_section(
     ctx: &DecodeContext<'_>,
     payload: &[u8],
     expected_length: Option<usize>,
 ) -> Result<Result<Vec<u8>, (Cause, String)>, CodecError> {
-    if let Some(expected) = expected_length {
-        if expected > crate::compress::MAX_EXPANDED_SECTION {
-            return Ok(Err((
-                Cause::Undecoded,
-                "declared expansion exceeds the 256 MiB section ceiling".into(),
-            )));
-        }
-        let allowance = ctx.per_expand_allowance();
-        if cadmpeg_core::decode::u64_from_index(expected) > allowance {
-            return Ok(Err((
-                Cause::Undecoded,
-                format!(
-                    "declared expansion of {expected} bytes exceeds the \
-                     {allowance}-byte per-expansion allowance"
-                ),
-            )));
-        }
-    }
-    match ctx.run_part(|| {
-        crate::compress::decode(
-            ctx,
-            payload,
-            expected_length,
-            crate::compress::MAX_EXPANDED_SECTION,
-        )
-    })? {
-        Ok(crate::compress::DecodeOutcome::Expanded(expanded)) => Ok(Ok(expanded)),
-        Ok(crate::compress::DecodeOutcome::InvalidFraming) => Ok(Err((
-            Cause::Unreadable,
-            "invalid or incomplete LZW framing".into(),
-        ))),
-        Ok(crate::compress::DecodeOutcome::OverCeiling) => Ok(Err((
-            Cause::Undecoded,
-            "expansion exceeds the 256 MiB section ceiling".into(),
-        ))),
-        Err(CodecError::Malformed(reason)) => Ok(Err((Cause::Unreadable, reason))),
-        Err(CodecError::ResourceLimit(limit)) => Ok(Err((
-            Cause::Undecoded,
-            format!(
-                "expansion exceeds the {}-byte per-expansion allowance",
-                limit.limit
+    use crate::compress::{decode, MAX_EXPANDED_SECTION};
+    let refusal =
+        match ctx.run_part(|| decode(ctx, payload, expected_length, MAX_EXPANDED_SECTION))? {
+            Ok(Some(expanded)) => return Ok(Ok(expanded)),
+            Ok(None) => (
+                Cause::Unreadable,
+                "invalid or incomplete LZW framing".to_owned(),
             ),
-        ))),
-        Err(error) => Err(error),
-    }
+            Err(CodecError::Malformed(reason)) => (Cause::Unreadable, reason),
+            Err(CodecError::ResourceLimit(limit)) => {
+                let expansion = expected_length.map_or("expansion".to_owned(), |length| {
+                    format!("declared expansion of {length} bytes")
+                });
+                let allowance = limit.limit;
+                (
+                    Cause::Undecoded,
+                    format!("{expansion} exceeds the {allowance}-byte per-expansion allowance"),
+                )
+            }
+            Err(error) => return Err(error),
+        };
+    Ok(Err(refusal))
 }
 
 fn expanded_sections(
@@ -1014,14 +992,13 @@ fn expanded_sections(
         }
         let expanded = match expand_lzw_section(ctx, payload, Some(expected_length))? {
             Ok(expanded) => expanded,
-            Err((cause, reason)) => {
+            Err(refusal) => {
                 losses.push(SectionExpansionLoss::omitted(
                     section.section.name(),
                     section.section.offset(),
                     source_offset,
-                    payload.len(),
-                    cause,
-                    &reason,
+                    payload,
+                    refusal,
                 ));
                 continue;
             }
