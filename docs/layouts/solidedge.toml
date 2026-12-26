@@ -9208,9 +9208,8 @@ anchor = "| 2 | `u8` kind: `1` design body, `2` construction body |"
 name = "marker"
 offset = 3
 type = "u8"
-value = 0x84
 source = "spec"
-anchor = "| 3 | `u8` `0x84` |"
+anchor = "| 3 | `u8` marker: `0x84` and the optional bits `0x02`, `0x08` and `0x10` |"
 
 [[record.field]]
 name = "form"

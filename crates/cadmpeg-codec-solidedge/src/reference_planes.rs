@@ -3,8 +3,9 @@
 
 use crate::extents::{
     double_object, has_slot_header, is, scalar_object, typed_one_slot, vec3_at, MM_PER_M,
+    SIDE_AGAINST, SIDE_ALONG,
 };
-use crate::features::{feature_id, feature_indices, Kind, Listed};
+use crate::features::{feature_id, feature_indices, Kind, Listed, ListedIndex};
 use crate::layout::{
     reference_plane, reference_plane_construction, reference_plane_construction_current,
     reference_plane_display,
@@ -14,21 +15,30 @@ use crate::psm::TypeTable;
 use crate::psm::{Cluster, Object};
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::design::construction::{kinds, Construction, PlaneValue};
+use cadmpeg_ir::design::construction::{
+    kinds, Construction, ConstructionInput, InputReference, InputRole, PlaneValue, PostStep,
+    Relation, ScalarDimension, Subject,
+};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
+use cadmpeg_ir::design::selection::{
+    Anchor, OrderedSelection, PickTarget, Picked, PrincipalEntity,
+};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::scalar::{FiniteReal, Length};
+use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::units::reference::ReferenceRule;
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use std::collections::BTreeMap;
 
+pub(crate) const REF_PLANE_CLASS: &str = "ReferencePlaneObject";
 const EPS_NORMAL_UNIT: f64 = 1e-6;
+const EPS_OFFSET_MM: f64 = 1e-3;
 const EPS_RECT_M: f64 = 1e-6;
 const EPS_RECT_CLOSED: f64 = 1e-9;
 /// Five-point closed display rectangle (`f64[3]` stride 24) (§8.2).
@@ -158,6 +168,148 @@ fn display_settings(object: &Object<'_>) -> NativeOptions {
     settings
 }
 
+/// Identify a principal coordinate plane from its stored plane geometry,
+/// returning the principal entity and whether the stored normal opposes
+/// [`PrincipalEntity::plane_normal`].
+pub(crate) fn principal_plane_of(plane: &PlaneValue) -> Option<(PrincipalEntity, bool)> {
+    let (entity, sense, distance) =
+        PrincipalEntity::parallel_plane(plane.origin.get(), plane.normal, EPS_NORMAL_UNIT)?;
+    (distance.abs() <= EPS_OFFSET_MM).then_some((entity, sense == Sense::Reversed))
+}
+
+/// Resolve a `ReferencePlaneObject` identifier to a neutral pick target
+/// (either an earlier listed datum feature or an unlisted principal coordinate
+/// plane), its resolved plane value, and whether its stored normal opposes the
+/// IR reference normal.
+pub(crate) fn plane_pick_target(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    listed_index: &ListedIndex<'_>,
+    owner_id: u32,
+    rp_id: u32,
+) -> Option<(PickTarget, PlaneValue, bool)> {
+    let obj = cluster.object(rp_id)?;
+    if types.class_name(obj.form, obj.flags) != Some(REF_PLANE_CLASS) {
+        return None;
+    }
+    let resolved = plane(&obj).ok()?.resolved?;
+    if listed_index.contains(rp_id) {
+        let is_ref_plane = matches!(
+            listed_index.kind(rp_id),
+            Some(Kind::Other(class)) if class == REF_PLANE_CLASS
+        );
+        if !is_ref_plane || !listed_index.lists_before(rp_id, owner_id) {
+            return None;
+        }
+        Some((
+            PickTarget::Datum {
+                feature: feature_id(rp_id),
+                part: None,
+            },
+            resolved,
+            false,
+        ))
+    } else {
+        let (entity, flipped) = principal_plane_of(&resolved)?;
+        Some((
+            PickTarget::Principal {
+                entity,
+                container: None,
+            },
+            resolved,
+            flipped,
+        ))
+    }
+}
+
+fn typed_parallel_offset(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    listed_index: &ListedIndex<'_>,
+    id: u32,
+    resolved: &PlaneValue,
+) -> Option<Construction<kinds::Plane>> {
+    let object = cluster.object(id)?;
+    let offsets = construction_offsets(object.bytes)?;
+    let value_offset = offsets.value?;
+    let side_offset = offsets.side?;
+    let selector = View::u32_le_at(object.bytes, offsets.kind)
+        .and_then(|sel_id| double_object(cluster, types, sel_id))?;
+    if !is(selector, SELECTOR_PARALLEL_OFFSET) {
+        return None;
+    }
+    let first_parent = View::u32_le_at(object.bytes, offsets.first_parent)?;
+    let second_parent = View::u32_le_at(object.bytes, offsets.second_parent)?;
+    let third_parent = View::u32_le_at(object.bytes, offsets.third_parent)?;
+    if first_parent == 0 || second_parent != 0 || third_parent != 0 {
+        return None;
+    }
+    let value_m = slot_scalar_at(cluster, types, object.bytes, value_offset)?;
+    let side = slot_scalar_at(cluster, types, object.bytes, side_offset)?;
+    if !value_m.is_finite() || !(is(side, SIDE_ALONG) || is(side, SIDE_AGAINST)) {
+        return None;
+    }
+    let (target, parent_plane, flipped_ref) =
+        plane_pick_target(cluster, types, listed_index, id, first_parent)?;
+    let parent_normal = *parent_plane.normal.as_raw();
+    let child_normal = *resolved.normal.as_raw();
+    if child_normal.dot(parent_normal).abs() < 1.0 - EPS_NORMAL_UNIT {
+        return None;
+    }
+    let child_o = resolved.origin.get();
+    let parent_o = parent_plane.origin.get();
+    let actual_along_parent = Vector3::new(
+        child_o.x - parent_o.x,
+        child_o.y - parent_o.y,
+        child_o.z - parent_o.z,
+    )
+    .dot(parent_normal);
+    let expected_along_parent = if is(side, SIDE_ALONG) {
+        value_m * MM_PER_M
+    } else {
+        -value_m * MM_PER_M
+    };
+    if (actual_along_parent - expected_along_parent).abs() > EPS_OFFSET_MM {
+        return None;
+    }
+    let signed_offset_mm = if flipped_ref {
+        -expected_along_parent
+    } else {
+        expected_along_parent
+    };
+    let offset = Length::new(signed_offset_mm)?;
+    let input = ConstructionInput {
+        role: Some(InputRole {
+            subject: Subject::Whole,
+            relation: Relation::Offset,
+        }),
+        reference: Some(InputReference::Picks(OrderedSelection::one(
+            Anchor::Input,
+            Picked::new(target),
+        ))),
+        value: Some(ScalarDimension::Length(Dimension::Literal(offset))),
+        reversed: None,
+    };
+    let ref_normal = if flipped_ref {
+        parent_plane.normal.reversed()
+    } else {
+        parent_plane.normal
+    };
+    let after = if child_normal.dot(*ref_normal.as_raw()) < 0.0 {
+        vec![PostStep::Flip(Dimension::Literal(true))]
+    } else {
+        Vec::new()
+    };
+    Some(Construction {
+        inputs: vec![input],
+        after,
+        solution: None,
+        mode: None,
+        resolved: Some(resolved.clone()),
+        resolved_in: BTreeMap::new(),
+    })
+}
+
 pub(crate) fn project(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -166,8 +318,9 @@ pub(crate) fn project(
     losses: &mut Vec<LossNote>,
 ) {
     let feature_indices = feature_indices(&ir.design.features);
+    let listed_index = ListedIndex::from_listed(listed);
     for entry in listed {
-        if !matches!(&entry.kind, Kind::Other(class) if class == "ReferencePlaneObject") {
+        if !matches!(&entry.kind, Kind::Other(class) if class == REF_PLANE_CLASS) {
             continue;
         }
         let object = cluster.object(entry.object);
@@ -182,13 +335,27 @@ pub(crate) fn project(
                     .and_then(|&i| ir.design.features.get_mut(i))
                 {
                     let source_settings = object.as_ref().map(display_settings).unwrap_or_default();
+                    let unread = unread_construction(cluster, types, entry.object);
+                    let typed = if unread.is_empty() {
+                        plane.resolved.as_ref().and_then(|resolved| {
+                            typed_parallel_offset(
+                                cluster,
+                                types,
+                                &listed_index,
+                                entry.object,
+                                resolved,
+                            )
+                        })
+                    } else {
+                        None
+                    };
+                    let assumed = typed.is_none();
                     feature.definition.operation = FeatureOperation::Datum(Box::new(Datum {
-                        element: DatumElement::Plane(plane),
+                        element: DatumElement::Plane(typed.unwrap_or(plane)),
                         link: None,
                         native_options: stored_options(cluster, types, entry.object),
                         source_settings,
                     }));
-                    let unread = unread_construction(cluster, types, entry.object);
                     if !unread.is_empty() {
                         feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
                         losses.push(SolidEdgeLossCode::FeaturePlaneUnread.note(format!(
@@ -197,15 +364,17 @@ pub(crate) fn project(
                             unread.join(", ")
                         )));
                     }
-                    losses.push(
-                        SolidEdgeLossCode::FeaturePlaneConstructionAssumed.note(format!(
-                        "reference-plane object {:#x}: the reference plane is stated at its stored \
-                         position and orientation and does not follow its parents or construction \
-                         parameters; the construction method, parent identifiers, parameter value, \
-                         side, and option remain native",
-                        entry.object
-                    )),
-                    );
+                    if assumed {
+                        losses.push(
+                            SolidEdgeLossCode::FeaturePlaneConstructionAssumed.note(format!(
+                            "reference-plane object {:#x}: the reference plane is stated at its stored \
+                             position and orientation and does not follow its parents or construction \
+                             parameters; the construction method, parent identifiers, parameter value, \
+                             side, and option remain native",
+                            entry.object
+                        )),
+                        );
+                    }
                 }
             }
             Err(reason) => {
@@ -483,5 +652,243 @@ mod tests {
                 NonBlankString::new("angle").unwrap()
             )))
         );
+    }
+
+    fn plane_body_with_offset(
+        origin_m: [f64; 3],
+        normal: [f64; 3],
+        x_axis: [f64; 3],
+        slots: Option<(u32, u32, u32, u32)>,
+    ) -> Vec<u8> {
+        let mut raw = vec![0_u8; 640];
+        for (idx, val) in origin_m.into_iter().enumerate() {
+            raw[reference_plane::POINT + idx * 8..reference_plane::POINT + (idx + 1) * 8]
+                .copy_from_slice(&val.to_le_bytes());
+        }
+        for (idx, val) in normal.into_iter().enumerate() {
+            raw[reference_plane::NORMAL + idx * 8..reference_plane::NORMAL + (idx + 1) * 8]
+                .copy_from_slice(&val.to_le_bytes());
+        }
+        for (idx, val) in x_axis.into_iter().enumerate() {
+            raw[reference_plane_display::X_AXIS + idx * 8
+                ..reference_plane_display::X_AXIS + (idx + 1) * 8]
+                .copy_from_slice(&val.to_le_bytes());
+        }
+        if let Some((sel_id, parent_id, val_id, side_id)) = slots {
+            let header = reference_plane_construction_current::SLOT_TAG;
+            write_slot(&mut raw, header, sel_id);
+            write_slot(&mut raw, header + 28, parent_id);
+            write_slot(&mut raw, header + 56, 0);
+            write_slot(&mut raw, header + 84, 0);
+            write_slot(&mut raw, header + 112, val_id);
+            write_slot(&mut raw, header + 140, side_id);
+            write_slot(&mut raw, header + 168, 0);
+        }
+        raw[8..].to_vec()
+    }
+
+    #[test]
+    fn parallel_offset_from_principal_and_listed_datum_planes_projects_typed_offset() {
+        use crate::psm::SpaceMap;
+        use crate::test_support::{cluster_and_map, type_table, Object as TestObject};
+        use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, OperationFamily};
+
+        let objects = [
+            // Base XY (33) and Solid Edge Front XZ (35, normal (0, -1, 0)).
+            TestObject {
+                id: 33,
+                form: 0,
+                flags: 0,
+                body: plane_body_with_offset(
+                    [0.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0],
+                    [1.0, 0.0, 0.0],
+                    None,
+                ),
+            },
+            TestObject {
+                id: 35,
+                form: 0,
+                flags: 0,
+                body: plane_body_with_offset(
+                    [0.0, 0.0, 0.0],
+                    [0.0, -1.0, 0.0],
+                    [1.0, 0.0, 0.0],
+                    None,
+                ),
+            },
+            // Listed offset from XY (+50 mm, side 2).
+            TestObject {
+                id: 100,
+                form: 0,
+                flags: 0,
+                body: plane_body_with_offset(
+                    [0.0, 0.0, 0.05],
+                    [0.0, 0.0, 1.0],
+                    [1.0, 0.0, 0.0],
+                    Some((200, 33, 201, 202)),
+                ),
+            },
+            // Listed offset from XZ (normal (0, -1, 0)) side 1 => y = +135 mm, flipped relative to XzPlane (+Y).
+            TestObject {
+                id: 101,
+                form: 0,
+                flags: 0,
+                body: plane_body_with_offset(
+                    [0.0, 0.135, 0.0],
+                    [0.0, -1.0, 0.0],
+                    [1.0, 0.0, 0.0],
+                    Some((200, 35, 203, 204)),
+                ),
+            },
+            // Listed offset from earlier datum 100 (-25 mm, side 1 => z = +25 mm).
+            TestObject {
+                id: 102,
+                form: 0,
+                flags: 0,
+                body: plane_body_with_offset(
+                    [0.0, 0.0, 0.025],
+                    [0.0, 0.0, 1.0],
+                    [1.0, 0.0, 0.0],
+                    Some((200, 100, 205, 204)),
+                ),
+            },
+            // Mismatched stored origin (z = 90 mm vs value 50 mm) must fall back to assumed.
+            TestObject {
+                id: 103,
+                form: 0,
+                flags: 0,
+                body: plane_body_with_offset(
+                    [0.0, 0.0, 0.09],
+                    [0.0, 0.0, 1.0],
+                    [1.0, 0.0, 0.0],
+                    Some((200, 33, 201, 202)),
+                ),
+            },
+            TestObject {
+                id: 200,
+                form: 1,
+                flags: 0,
+                body: double_body(SELECTOR_PARALLEL_OFFSET),
+            },
+            TestObject {
+                id: 201,
+                form: 1,
+                flags: 0,
+                body: double_body(0.05),
+            },
+            TestObject {
+                id: 202,
+                form: 1,
+                flags: 0,
+                body: double_body(SIDE_ALONG),
+            },
+            TestObject {
+                id: 203,
+                form: 1,
+                flags: 0,
+                body: double_body(0.135),
+            },
+            TestObject {
+                id: 204,
+                form: 1,
+                flags: 0,
+                body: double_body(SIDE_AGAINST),
+            },
+            TestObject {
+                id: 205,
+                form: 1,
+                flags: 0,
+                body: double_body(0.025),
+            },
+        ];
+        let (cluster_bytes, map_bytes) = cluster_and_map(&objects);
+        let map = SpaceMap::parse(&map_bytes).unwrap();
+        let maps = [(0, map)];
+        let cluster = Cluster::parse_many(&cluster_bytes, &maps).unwrap();
+        let types =
+            TypeTable::parse(&type_table(&[REF_PLANE_CLASS, "Double Value Object"], &[])).unwrap();
+
+        let listed: Vec<Listed> = [100, 101, 102, 103]
+            .into_iter()
+            .map(|id| Listed {
+                object: id,
+                kind: Kind::Other(REF_PLANE_CLASS.to_owned()),
+                suppressed: Some(false),
+            })
+            .collect();
+        let mut ir = CadIr::empty();
+        for &id in &[100, 101, 102, 103] {
+            ir.design.features.push(Feature {
+                id: feature_id(id),
+                name: None,
+                suppressed: Some(Dimension::Literal(false)),
+                definition: FeatureDefinition {
+                    operation: FeatureOperation::unresolved(OperationFamily::Datum),
+                    assembly: None,
+                    refine: None,
+                    fuzzy_tolerance: None,
+                },
+                placement: None,
+                component: None,
+                driven_by: None,
+                unstated: None,
+                native_ref: None,
+            });
+        }
+        let mut losses = Vec::new();
+        project(&cluster, &types, &listed, &mut ir, &mut losses);
+
+        // Only plane 103 (mismatched origin) should charge plane-construction-assumed.
+        let assumed: Vec<_> = losses
+            .iter()
+            .filter(|l| l.code.local_code() == "feature.plane-construction-assumed")
+            .collect();
+        assert_eq!(assumed.len(), 1, "{assumed:?}");
+
+        let plane_of = |idx: usize| match &ir.design.features[idx].definition.operation {
+            FeatureOperation::Datum(d) => match &d.element {
+                DatumElement::Plane(p) => p,
+                other => panic!("expected plane, got {other:?}"),
+            },
+            other => panic!("expected datum, got {other:?}"),
+        };
+
+        // 100: +50 mm offset from XyPlane, no flip.
+        let p100 = plane_of(0);
+        assert_eq!(p100.inputs.len(), 1);
+        assert!(p100.after.is_empty());
+        assert_eq!(
+            p100.inputs[0].value,
+            Some(ScalarDimension::Length(Dimension::Literal(
+                Length::new(50.0).unwrap()
+            )))
+        );
+
+        // 101: +135 mm offset along XzPlane (+Y), flipped normal (-Y).
+        let p101 = plane_of(1);
+        assert_eq!(p101.inputs.len(), 1);
+        assert_eq!(p101.after, vec![PostStep::Flip(Dimension::Literal(true))]);
+        assert_eq!(
+            p101.inputs[0].value,
+            Some(ScalarDimension::Length(Dimension::Literal(
+                Length::new(135.0).unwrap()
+            )))
+        );
+
+        // 102: -25 mm offset from datum 100.
+        let p102 = plane_of(2);
+        assert_eq!(p102.inputs.len(), 1);
+        assert!(p102.after.is_empty());
+        assert_eq!(
+            p102.inputs[0].value,
+            Some(ScalarDimension::Length(Dimension::Literal(
+                Length::new(-25.0).unwrap()
+            )))
+        );
+
+        // 103: refused, resolved-only.
+        let p103 = plane_of(3);
+        assert!(p103.inputs.is_empty());
     }
 }

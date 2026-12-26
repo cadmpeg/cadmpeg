@@ -659,22 +659,21 @@ validator's sense invariant is wrong, then make the decoder and invariant
 agree. Add a two-face shared-edge witness that checks face reversal, trim
 reversal, coedge sense, and radial order together.
 
-### OF-01. Records and objects with no typed owner
+### OF-01. V1 settings records with no typed reading
 
 **Question.** What do the fields of the V1 settings records
 `TCODE_ANNOTATION_SETTINGS` (`0x00200001`) and `TCODE_RENDERMESHPARAMS`
-(`0x00400020`) mean, and which neutral owner holds a member of an instance
-definition that no instance reference places?
+(`0x00400020`) mean?
 
-**Known.** openNURBS names both typecodes and reads neither. The bodies are
-bounded, and each typecode has an `object.family-not-transferred` loss. The
-decoder reads a definition member when it expands a reference to the
-definition. A member of an unplaced definition therefore stays in the retained
-state with the same loss, although its class has a geometry reader.
+**Known.** openNURBS names both typecodes and reads neither. Both hold document
+settings and no object, and each typecode has a `settings.record-not-typed`
+loss. An annotation-settings body reads as one `i32`, six `f64`, eight `i32`, a
+length-prefixed font face, and one `i32`. A render-mesh body is 80 bytes:
+`i32`, `i32`, three `f64`, `i32`, `i32`, three `f64`, and four `i32`. The widths
+do not say which setting each field holds.
 
-**Need.** Two witnesses of each V1 record that differ in one known annotation
-or render-mesh setting, and a neutral product definition that holds geometry
-without an occurrence.
+**Need.** Two witnesses of each record that differ in one known annotation or
+render-mesh setting.
 
 ### AN-01. Annotation style binding
 
@@ -709,11 +708,11 @@ ratio of the detail it measures, in a file whose two units differ.
 ### AN-03. Annotations with no neutral shape
 
 **Question.** What neutral shape holds the direction of a page-space dimension
-that measures its sheet along neither sheet axis, a V2 annotation arrow, and an annotation of an instance definition?
+that measures its sheet along neither sheet axis, and an annotation of an
+instance definition?
 
-**Known.** `along` names a sheet axis or a model direction. A leader path needs a plane,
-and an arrow is two points in space. An annotation that is a member of an
-instance definition is retained.
+**Known.** `along` names a sheet axis or a model direction. An annotation that
+is a member of an instance definition is retained.
 
 **Need.** A home for each, or a reason for its absence.
 
@@ -748,48 +747,48 @@ application can store any payload, such as an XML document, in its own class.
 **Need.** A published payload grammar for each class that states a view
 property. A class without one stays opaque with its loss.
 
-### SD-01. SubD cache, texture, symmetry, and packing metadata is untyped
+### SD-01. SubD content that the neutral cage does not hold
 
-**Question.** Which serialized SubD metadata must remain associated with a
-typed neutral SubD surface?
+**Question.** Which neutral or native owner holds the SubD content that §17 of
+`rhino_3dm.md` lists as having no member of the neutral cage?
 
-**Known.** `decode.rs:2187-2189` commits the SubD surface but reduces cache,
-texture, symmetry, or packing state to an `object.decode-diagnostic` warning.
-The neutral SubD has no typed representation of those fields and the generic
-diagnostic does not identify which individual metadata channels were omitted.
+**Known.** `subd.rs` names each kind of content that a SubD stores, and each has
+its own `object.decode-diagnostic` loss. A reflection is a symmetry of the
+neutral cage. The caches are skipped without a loss.
 
-**Need.** Map each source-defined SubD metadata channel to a typed neutral or
-native field and emit a field-specific loss for any channel that still has no
-owner. Cache data that is only derived acceleration state must be distinguished
-from symmetry and packing data that changes editing or parameterization.
+**Need.** A neutral or native member for rotations and other symmetries,
+texture mappings and points, face packing, per-face material channels and
+colors, component groups, and refined levels.
 
-### CT-01. Hatch fill is passthrough only
+### CT-01. Hatch fill has no neutral owner
 
-**Question.** Which hatch and detail-view semantics are represented by the
-neutral model?
+**Question.** Which neutral member holds the fill of a hatch, and the view state
+that a detail's view does not state?
 
-**Known.** `decode.rs:994-1122` transfers hatch boundary curves and records
-the fill as native passthrough (`HatchFillNotTransferred` at `decode.rs:1121`). A detail object is a view of the sheet of its
-page, with its camera and scale (§18.3.1 of `rhino_3dm.md`); its border is a
-linked curve, and the display mode, layers, and clipping planes of its view
-record stay native.
+**Known.** The boundary loops of a hatch are neutral curves. The fill is a
+native feature with its pattern, scale, rotation, base point, gradient, and loop
+roles, and `hatch.fill-not-transferred` reports it. CADIR has no member for a
+filled region: a presentation draws curves, and a drawing record of a hatch is
+`Native`. A detail object is a view of the sheet of its page, with its camera
+and scale (§18.3.1 of `rhino_3dm.md`); its border is a linked curve, and the
+display mode, layers, and clipping planes of its view record stay native.
 
-**Need.** Add typed hatch pattern, scale, rotation, base point, gradient, and
-loop-role state, and the view state that a detail's view does not state.
+**Need.** A neutral filled region with its boundary, pattern, and gradient, and
+the view state that a detail's view does not state.
 
 ### IN-01. Instance references are retained when expansion is incomplete
 
 **Question.** What neutral occurrence survives when an instance transform,
 definition, or definition member cannot be expanded?
 
-**Known.** Under proper rigid transforms, instance expansion now preserves
-revolution, axis-revolution, and sum procedural surfaces (`decode.rs:2047`,
-`5945`) and removes links to dropped procedural carriers via
-`drop_expansion_links` (`decode.rs:1652`, `2087`). Remaining instance
-diagnostics cover non-rigid or non-affine transforms, other procedural
-constructions, missing definitions, and undecoded definition members.
-`decode.rs:2408-2416` then leaves retained instance-reference records in
-`object.family-not-transferred`. The document can lose occurrence structure
+**Known.** Under proper rigid transforms, instance expansion preserves
+revolution, axis-revolution, sum, and extrusion procedural surfaces
+(`place_procedural_surface` in `decode.rs`) and removes links to dropped
+procedural carriers via `drop_expansion_links` (`decode.rs:1652`, `2087`).
+Remaining instance diagnostics cover non-rigid or non-affine transforms, other
+procedural constructions, missing definitions, and undecoded definition
+members. `decode.rs:2408-2416` then leaves retained instance-reference records
+in `object.family-not-transferred`. The document can lose occurrence structure
 even when the definition and exact untransformed carriers remain available.
 
 **Need.** Preserve a typed occurrence and its serialized transform and
@@ -818,24 +817,6 @@ these incremental-admission changes.
 full-model fallback on shared-reference candidates or batch candidates before
 commit, and add a scaling benchmark that varies accumulated entity count and
 object count with a regression ceiling.
-
-### BR-4065. `ON_Mesh` minor-5 tri-state flags outside `0..=2`
-
-**Question.** Which values are valid for the three `u8` tri-state flag bytes
-in a major-3, minor-5-or-later `ON_Mesh` post-2006 tail, and what semantics do
-values above `2` carry?
-
-**Known.** `mesh.rs:348-361` reads three consecutive `u8` bytes after the
-mapping tag when `major == 3`, `minor >= 5`, and the archive writer version is
-at least `200_606_010`. Any byte value greater than `2` appends
-`invalid mesh tri-state flag retained` to `object.decode-diagnostic` without
-typing the flags or rejecting the mesh. Valid `.3dm` files frequently store
-bytes above `2` at these positions.
-
-**Need.** Confirm whether these three bytes encode signed values (for example
-`-1` stored as `0xff`), packed bitfields, or an offset table rather than three
-unsigned `0..=2` tri-states, by saving meshes with each orientation/validity
-flag toggled and comparing the three bytes.
 
 ### BR-4065A. Brep faces whose first serialized loop is not `Outer`
 

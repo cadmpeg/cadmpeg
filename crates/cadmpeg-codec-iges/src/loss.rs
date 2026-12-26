@@ -37,8 +37,15 @@ cadmpeg_ir::loss_codes! {
     GeometryNotProjected => "geometry.not-projected",
     ParameterLiteralUnusable => "parameter.literal-unusable",
     SplineClaimRecovered => "geometry.spline-claim-recovered",
+    /// A Type 126 or Type 128 active range leaves its knot domain, and the end
+    /// spans are extended to it.
+    SplineDomainExtended => "geometry.spline-domain-extended",
     BoundaryPcurveOutsideSupportDomain => "topology.boundary-pcurve-outside-support-domain",
     BoundaryPcurveDisagrees => "topology.boundary-pcurve-disagrees",
+    /// A Type 502 vertex lies apart from the end of an edge curve that names it.
+    EdgeVertexDisagrees => "topology.edge-vertex-disagrees",
+    /// A closed shell states its Type 508 loops about the normals of its face uses.
+    LoopOrientationAssumed => "topology.loop-orientation-assumed",
     /// A Type 108 or Type 144 boundary has no winding about its support normal and keeps its source traversal.
     BoundaryWindingUnresolved => "topology.boundary-winding-unresolved",
     TopologyFaceBoundaryUnstated => "topology.face-boundary-unstated",
@@ -86,6 +93,8 @@ cadmpeg_ir::loss_codes! {
     GlobalMetadataFieldUnusable => "global.metadata-field-unusable",
     GlobalSemanticContextSubstituted => "global.semantic-context-substituted",
     GlobalSemanticContextInvalid => "global.semantic-context-invalid",
+    /// `SolidWorks` states Global field 19 in metres, not in the model unit.
+    GlobalResolutionUnitAssumed => "global.resolution-unit-assumed",
     GlobalNumericSyntaxRecovered => "global.numeric-syntax-recovered",
     GlobalLengthUnitUnresolved => "global.length-unit-unresolved",
     GlobalNoncanonicalFraming => "global.noncanonical-framing",
@@ -112,6 +121,7 @@ cadmpeg_ir::loss_codes! {
     WriterOpenShellUnjoined => "writer.open-shell-unjoined",
     WriterSolidUnjoined => "writer.solid-unjoined",
     WriterShellSplit => "writer.shell-split",
+    WriterWireBodyUnjoined => "writer.wire-body-unjoined",
     WriterFaceLoopsUnchained => "writer.face-loops-unchained",
     WriterEdgeRangeAssumed => "writer.edge-range-assumed",
     WriterPcurveOmitted => "writer.pcurve-omitted",
@@ -153,8 +163,11 @@ impl IgesLossCode {
             | Self::CsgSolidUnsynthesized
             | Self::ParameterLiteralUnusable
             | Self::SplineClaimRecovered
+            | Self::SplineDomainExtended
             | Self::BoundaryPcurveOutsideSupportDomain
             | Self::BoundaryPcurveDisagrees
+            | Self::EdgeVertexDisagrees
+            | Self::LoopOrientationAssumed
             | Self::BoundaryWindingUnresolved
             | Self::TopologyFaceBoundaryUnstated
             | Self::PointerUnresolved
@@ -197,6 +210,7 @@ impl IgesLossCode {
             | Self::GlobalMetadataFieldUnusable
             | Self::GlobalSemanticContextSubstituted
             | Self::GlobalSemanticContextInvalid
+            | Self::GlobalResolutionUnitAssumed
             | Self::GlobalNumericSyntaxRecovered
             | Self::DirectoryMetadataUnreadable
             | Self::DirectoryMetadataNoncanonical
@@ -225,6 +239,7 @@ impl IgesLossCode {
             | Self::WriterOpenShellUnjoined
             | Self::WriterSolidUnjoined
             | Self::WriterShellSplit
+            | Self::WriterWireBodyUnjoined
             | Self::WriterFaceLoopsUnchained
             | Self::ProjectionInvalid
             | Self::FaceNameAmbiguous
@@ -241,6 +256,7 @@ impl IgesLossCode {
             | Self::WriterOpenShellUnjoined
             | Self::WriterSolidUnjoined
             | Self::WriterShellSplit
+            | Self::WriterWireBodyUnjoined
             | Self::WriterFaceLoopsUnchained
             | Self::WriterLoopClassificationOmitted
             | Self::WriterUnownedTopologyOmitted => LossTaxonomy::TopologyNotTransferred,
@@ -259,9 +275,9 @@ impl IgesLossCode {
             Self::EntityRetainedUnprojected
             | Self::EntityOutsideEnvelope
             | Self::EntityNotProjected => LossTaxonomy::RecordNotTyped,
-            Self::BoundaryPcurveOutsideSupportDomain | Self::BoundaryPcurveDisagrees => {
-                LossTaxonomy::SourceTopologyInvalid
-            }
+            Self::BoundaryPcurveOutsideSupportDomain
+            | Self::BoundaryPcurveDisagrees
+            | Self::EdgeVertexDisagrees => LossTaxonomy::SourceTopologyInvalid,
             Self::BoundaryWindingUnresolved => LossTaxonomy::TopologyGaugeSubstituted,
             Self::TopologyFaceBoundaryUnstated => LossTaxonomy::TopologyNotTransferred,
             Self::PointerUnresolved => LossTaxonomy::ReferenceGraphNotClosed,
@@ -305,10 +321,13 @@ impl IgesLossCode {
             | Self::WriterDuplicateCarrierOmitted
             | Self::WriterPcurveOmitted => LossTaxonomy::GeometryNotTransferred,
             Self::SplineClaimRecovered
+            | Self::SplineDomainExtended
+            | Self::LoopOrientationAssumed
             | Self::RuledDevelopabilityRecovered
             | Self::OffsetSideAssumed
             | Self::GlobalSemanticContextSubstituted
             | Self::GlobalSemanticContextInvalid
+            | Self::GlobalResolutionUnitAssumed
             | Self::GlobalNumericSyntaxRecovered
             | Self::DirectoryMetadataUnreadable
             | Self::DirectoryMetadataNoncanonical
@@ -342,6 +361,9 @@ impl IgesLossCode {
     const fn strict_floor(self) -> Option<Severity> {
         match self {
             Self::PointerUnresolved
+            | Self::SplineDomainExtended
+            | Self::EdgeVertexDisagrees
+            | Self::LoopOrientationAssumed
             | Self::DirectoryMetadataNoncanonical
             | Self::GlobalSemanticContextInvalid
             | Self::SourceVersionFlagInvalid
@@ -394,8 +416,11 @@ mod tests {
                 "geometry.not-projected",
                 "parameter.literal-unusable",
                 "geometry.spline-claim-recovered",
+                "geometry.spline-domain-extended",
                 "topology.boundary-pcurve-outside-support-domain",
                 "topology.boundary-pcurve-disagrees",
+                "topology.edge-vertex-disagrees",
+                "topology.loop-orientation-assumed",
                 "topology.boundary-winding-unresolved",
                 "topology.face-boundary-unstated",
                 "graph.pointer-unresolved",
@@ -438,6 +463,7 @@ mod tests {
                 "global.metadata-field-unusable",
                 "global.semantic-context-substituted",
                 "global.semantic-context-invalid",
+                "global.resolution-unit-assumed",
                 "global.numeric-syntax-recovered",
                 "global.length-unit-unresolved",
                 "global.noncanonical-framing",
@@ -463,6 +489,7 @@ mod tests {
                 "writer.open-shell-unjoined",
                 "writer.solid-unjoined",
                 "writer.shell-split",
+                "writer.wire-body-unjoined",
                 "writer.face-loops-unchained",
                 "writer.edge-range-assumed",
                 "writer.pcurve-omitted",
@@ -503,6 +530,9 @@ mod tests {
             [
                 "directory.metadata-noncanonical",
                 "parameter.literal-unusable",
+                "geometry.spline-domain-extended",
+                "topology.edge-vertex-disagrees",
+                "topology.loop-orientation-assumed",
                 "graph.pointer-unresolved",
                 "parameter.count-overdeclared",
                 "card.framing-recovered",

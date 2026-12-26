@@ -440,20 +440,21 @@ fn decimal_token_half_ulp(bytes: &[u8]) -> Option<f64> {
     let dot = mantissa.iter().position(|byte| *byte == b'.')?;
     let int_part = &mantissa[..dot];
     let frac_part = &mantissa[dot + 1..];
-    if frac_part.len() < 7
-        || !int_part.iter().all(u8::is_ascii_digit)
-        || !frac_part.iter().all(u8::is_ascii_digit)
-    {
+    if !int_part.iter().all(u8::is_ascii_digit) || !frac_part.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    let frac_len = i32::try_from(frac_part.len()).ok()?;
+    let power = exponent.checked_sub(frac_len)?;
+    if power > -7 {
         return None;
     }
     let digits: Vec<u8> = int_part.iter().chain(frac_part.iter()).copied().collect();
     let first_nonzero = digits.iter().position(|byte| *byte != b'0')?;
     let last_nonzero = digits.iter().rposition(|byte| *byte != b'0')?;
-    if last_nonzero + 1 - first_nonzero < 5 {
+    let min_significant = if power <= -9 { 4 } else { 5 };
+    if last_nonzero + 1 - first_nonzero < min_significant {
         return None;
     }
-    let frac_len = i32::try_from(frac_part.len()).ok()?;
-    let power = exponent.checked_sub(frac_len)?;
     let half_ulp = 0.5 * 10.0_f64.powi(power);
     (half_ulp.is_finite() && half_ulp > 0.0).then_some(half_ulp)
 }

@@ -5797,10 +5797,22 @@ source = "spec"
 anchor = "nominal-size, designation, and standard strings"
 
 [[record.field]]
-name = "controls"
-type = "u32[6]"
+name = "controls_prefix"
+type = "u32[4]"
 source = "spec"
-anchor = "six u32 controls"
+anchor = "four u32 controls"
+
+[[record.field]]
+name = "control_text"
+type = "lp_utf16"
+source = "spec"
+anchor = "a counted UTF-16LE control text"
+
+[[record.field]]
+name = "controls_suffix"
+type = "u32"
+source = "spec"
+anchor = "one u32 control"
 
 [[record.field]]
 name = "class"
