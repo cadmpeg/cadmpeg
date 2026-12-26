@@ -41,3 +41,41 @@ fn an_outer_stream_that_holds_the_nested_container_is_not_a_record_source() {
     assert_eq!(with_outer[0], scan.data[..4]);
     assert_eq!(with_outer[1..], streams);
 }
+
+#[test]
+fn overlapping_logical_record_streams_are_charged_for_what_exceeds_the_file() {
+    let mut scan = crate::test_support::scan_service(standard_catpart());
+    let length = u32::try_from(scan.data.len()).expect("fixture value fits u32");
+    let half = length / 2;
+    let mut read = |descriptors, limit| {
+        scan.inner = None;
+        scan.outer = Some(InnerDir {
+            inner: 0,
+            header_offset: 0,
+            descriptors,
+        });
+        crate::test_support::with_retained_limit(limit, |ctx| {
+            logical_record_streams(ctx, &scan).map(|streams| streams.len())
+        })
+    };
+    let disjoint = || {
+        vec![
+            test_descriptor("First", 0, half),
+            test_descriptor("Second", half, length - half),
+        ]
+    };
+    assert_eq!(read(disjoint(), 0).expect("each byte once"), 2);
+
+    let overlapping = || {
+        let mut descriptors = disjoint();
+        descriptors.push(test_descriptor("Third", 1, half));
+        descriptors
+    };
+    let limit = u64::from(half);
+    assert_eq!(read(overlapping(), limit).expect("exact budget"), 3);
+    assert!(matches!(
+        read(overlapping(), limit - 1),
+        Err(cadmpeg_core::CodecError::ResourceLimit(refused))
+            if refused.operation == "catia_logical_stream_bytes"
+    ));
+}

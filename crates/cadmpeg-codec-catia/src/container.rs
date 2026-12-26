@@ -1122,6 +1122,7 @@ pub(crate) fn logical_record_streams<'scan>(
     };
     let main = canonical("MainDataStream");
     let surface = canonical("SurfacicReps");
+    let mut room = scan.data.len();
     for (directory, descriptor) in record_descriptors(scan) {
         let is = |canonical: Option<&Descriptor>| {
             canonical.is_some_and(|canonical| std::ptr::eq(canonical, descriptor))
@@ -1139,7 +1140,15 @@ pub(crate) fn logical_record_streams<'scan>(
         let stream = if let Some(bytes) = shared {
             Cow::Borrowed(bytes)
         } else if let Some(extents) = descriptor.logical_extents(directory.inner, scan.data.len()) {
-            extents.read_retained(ctx, &scan.data, "catia_logical_stream_bytes")?
+            let operation = "catia_logical_stream_bytes";
+            let stream = extents.read_retained(ctx, &scan.data, operation)?;
+            if let Cow::Borrowed(bytes) = stream {
+                // Descriptors can overlap, and each stream is parsed: charge what exceeds the file.
+                let excess = bytes.len().saturating_sub(room);
+                room = room.saturating_sub(bytes.len());
+                ctx.retain_bytes(u64_from_index(excess), operation)?;
+            }
+            stream
         } else {
             continue;
         };
