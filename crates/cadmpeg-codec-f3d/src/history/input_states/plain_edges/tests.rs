@@ -260,3 +260,36 @@ fn an_edge_of_an_open_shell_is_not_plain() {
     topology.shell_faces = Vec::new().into();
     assert!(plain(&topology, 12).is_empty());
 }
+
+#[test]
+fn sorted_duplicate_vertex_points_with_missing_last_carrier_matches_unsorted() {
+    let mut sorted = prism(&BLOCK);
+    let mut vp = sorted.vertex_points.to_vec();
+    let first_vertex = vp[0].entity;
+    vp.push(AsmHistoricalCarrierBinding {
+        entity: first_vertex,
+        carrier: 999_999,
+    });
+    vp.sort_by_key(|row| row.entity);
+    sorted.vertex_points = vp.into();
+    assert!(sorted.vertex_points.in_key_order());
+
+    let mut unsorted = sorted.clone();
+    let mut uvp = unsorted.vertex_points.to_vec();
+    let last_idx = uvp.len() - 1;
+    uvp.swap(0, last_idx);
+    // Keep same relative order for duplicate `first_vertex` rows while breaking key order.
+    let dup_indices: Vec<usize> = uvp
+        .iter()
+        .enumerate()
+        .filter_map(|(i, row)| (row.entity == first_vertex).then_some(i))
+        .collect();
+    if dup_indices.len() == 2 && uvp[dup_indices[0]].carrier == 999_999 {
+        uvp.swap(dup_indices[0], dup_indices[1]);
+    }
+    unsorted.vertex_points = uvp.into();
+    assert!(!unsorted.vertex_points.in_key_order());
+
+    assert_eq!(plain(&sorted, 12), plain(&unsorted, 12));
+    assert!(!plain(&sorted, 12).is_empty());
+}

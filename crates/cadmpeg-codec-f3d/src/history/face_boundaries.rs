@@ -198,17 +198,17 @@ pub(super) fn face_boundary_contexts_for_slots<'a>(
         .get(topology, super::topology_cache::endpoint_index);
     let mut contexts = Vec::new();
     'faces: for face_slot in face_slots {
-        let Some(face_loops) = index.face_loops.get(face_slot).copied().flatten() else {
+        let Some(face_loops) = index.face_loops(*face_slot) else {
             continue;
         };
         let mut loops = Vec::new();
         for loop_slot in face_loops {
-            let Some(loop_coedges) = index.loop_coedges.get(loop_slot).copied().flatten() else {
+            let Some(loop_coedges) = index.loop_coedges(*loop_slot) else {
                 continue 'faces;
             };
             let mut coedges = Vec::new();
             for coedge_slot in loop_coedges {
-                let Some(edge_slot) = index.coedge_edges.get(coedge_slot).copied().flatten() else {
+                let Some(edge_slot) = index.coedge_edge(*coedge_slot) else {
                     continue 'faces;
                 };
 
@@ -279,12 +279,7 @@ pub(super) fn historical_loop_boundary(
     }
     let mut points = Vec::new();
     for vertex in &vertices {
-        let Some(point_slot) = index
-            .vertex_points
-            .get(&vertex.vertex_slot)
-            .copied()
-            .flatten()
-        else {
+        let Some(point_slot) = index.vertex_point(vertex.vertex_slot) else {
             return DesignHistoricalLoopBoundary::Vertices(vertices);
         };
 
@@ -295,7 +290,7 @@ pub(super) fn historical_loop_boundary(
     }
     let mut positions = Vec::new();
     for point in &points {
-        let Some(position) = index.positions.get(&point.point_slot).copied().flatten() else {
+        let Some(position) = index.point_position(point.point_slot) else {
             return DesignHistoricalLoopBoundary::Points(points);
         };
 

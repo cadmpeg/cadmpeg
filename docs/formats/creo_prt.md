@@ -852,7 +852,7 @@ A decoder must not infer the kind of a row without a materialized parameter row 
 
 ### 3.2 Surface prototypes
 
-`srf_prim_ptr` records contain the surface prototype fields. The prototype block closes with `f1 f7 <entity_ref> e3`. An `f9` scalar field body ends before that structural close, and a scalar field ending with bare `18` before it stores zero.
+`srf_prim_ptr` records contain the surface prototype fields. The prototype block closes with `f1 f7 <entity_ref> e3`. Positional rows can follow a cylinder prototype close when `local_sys` is its last field. An `f9` scalar field body ends before that structural close, and a scalar field ending with bare `18` before it stores zero.
 In a named analytic surface-radius field, prefix `28` stores a positive
 eight-byte scalar: `3f` is the implicit first IEEE-754 byte and the seven bytes
 after the prefix are bytes one through seven. Prefix `2d` stores the positive
@@ -1390,6 +1390,58 @@ complete-rotation production refuses is still given to the coordinate-axis
 production. A quarter-turn or positive-lower-bound bend envelope followed by
 such a matrix is read first by its own production; a frame that production
 refuses is given to these two productions.
+
+A cylinder row of the model surface arrays also has one complete-row
+production. All slots use one scalar lane, whatever the section or the slot.
+The row is:
+
+| Field           | Slots | Content                                                                                      |
+| --------------- | ----- | -------------------------------------------------------------------------------------------- |
+| Limits          | 4     | `u0`, `v0`, `u1`, `v1`                                                                       |
+| Outline         | 6     | two XYZ corners                                                                              |
+| Envelope close  | -     | optional `f7 <reference>`, then `e3`                                                         |
+| Rotation frame  | 9     | row-major matrix with the columns radial reference, transverse direction, and axis           |
+| Origin          | 3     | the axis point at `v = 0`                                                                    |
+| Radius          | 1     | positive                                                                                     |
+| Row close       | -     | optional `e1` with an optional `f7 <reference>`, then `e3`                                   |
+
+The lane has these tokens:
+
+| Token                      | Slot value                                                                             |
+| -------------------------- | -------------------------------------------------------------------------------------- |
+| `04`                       | the largest double below one                                                           |
+| `0b` `0d` `0e` `0f` `10`   | 0.06, 0.25, 0.5, 1, -1                                                                 |
+| `11` `12` `13` `14`        | pi, pi/2, 2 pi, 3 pi/2                                                                 |
+| `15` `16` `18`             | -pi, -pi/2, 0                                                                          |
+| `00` `01` `02`             | the next byte selects a constant above; one, two, or three bytes replace its low bytes |
+| `19..4a`                   | the grouped lattice of §9.1, except the fourth form of each group                       |
+| `4b..df`                   | the DICT form of §9.1; `a4 <tail6>` gives `bf c0 <tail6>`                              |
+| `e4` `e5` `e6`, `e7 <n>`   | one, two, three, or `n` copies of the preceding slot                                   |
+| `ea` `eb` `ec` `ed`        | the first three, four, seven, or eight IEEE-754 bytes; the other bytes are zero        |
+
+A repeat stays inside the ten envelope slots or inside the twelve frame slots.
+The matrix is right-handed and orthonormal. The axial limits increase. The
+angular limits increase and span at most one turn. A row can store each angular
+limit `1e-9` outside its nominal value.
+
+The outline is the bounding box of the cylinder patch between the limits, for
+any axis direction. Each of its six coordinates agrees with the patch within
+scaled `1e-9`. When both corners are the same point, the outline states no
+extent. For a half turn, the decoder assumes that the stored frame and radius
+apply to the row. This assumption charges
+`geometry.cylinder-point-outline-assumed`; a row with two distinct agreeing
+corners does not charge it. Other one-point outlines have no complete-row
+reading. A row that fails a condition has no complete-row reading. When
+the complete-row reading and a production above state different cylinders, the
+complete-row reading applies.
+
+Two forms store the frame slots and the radius in the named fields `local_sys`
+and `radius` of a `srf_prim_ptr(cylinder)` prototype. In the first form a
+positional row stores the ten envelope slots, and the prototype follows them.
+In the second form the first row of the surface array stores the limits in the
+named field `envlp f9 02 02` and the outline in the named field
+`outline f9 02 03`, and the prototype follows. Both forms use the same lane and
+the same conditions.
 
 A referenced inline-cylinder envelope begins with one complete `32` model
 reference, followed by three first-directrix-coordinate scalars, six
