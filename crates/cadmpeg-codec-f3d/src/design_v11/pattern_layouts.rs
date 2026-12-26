@@ -739,17 +739,7 @@ fn circle(
         axis,
         angular: PatternRun::new(
             Spacing::Span {
-                count: Some(
-                    source
-                        .owner(stored.count_record_index, &ValueKind::Integer)
-                        .filter(|parameter| {
-                            parameter.value
-                                == Some(ParameterValue::Integer(i64::from(stored.count.get())))
-                        })
-                        .map_or(Dimension::Literal(stored.count.get()), |parameter| {
-                            Dimension::Parameter(parameter.id.clone())
-                        }),
-                ),
+                count: Some(source.counted(stored.count.get(), stored.count_record_index)),
                 span,
             },
             sides,

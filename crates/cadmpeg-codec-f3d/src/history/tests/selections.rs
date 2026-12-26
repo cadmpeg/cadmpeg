@@ -402,7 +402,7 @@ fn compact_transition_fallback_is_scoped_to_each_operand_group() {
         &mut operands,
         &[],
         std::slice::from_ref(&scope),
-        crate::history::binding_histories::BindingHistories::Shared(std::slice::from_ref(&history)),
+        std::slice::from_ref(&history),
         &HashMap::from([(scope.id.clone(), history.id.clone())]),
         &HashSet::new(),
     );
@@ -434,7 +434,7 @@ fn compact_transition_fallback_is_scoped_to_each_operand_group() {
         std::slice::from_mut(&mut lineage_operand),
         &[],
         std::slice::from_ref(&scope),
-        crate::history::binding_histories::BindingHistories::Shared(std::slice::from_ref(&history)),
+        std::slice::from_ref(&history),
         &HashMap::from([(scope.id.clone(), history.id.clone())]),
         &HashSet::new(),
     );
@@ -444,7 +444,7 @@ fn compact_transition_fallback_is_scoped_to_each_operand_group() {
         std::slice::from_mut(&mut lineage_operand),
         &[],
         std::slice::from_ref(&scope),
-        crate::history::binding_histories::BindingHistories::Shared(std::slice::from_ref(&history)),
+        std::slice::from_ref(&history),
         &HashMap::from([(scope.id.clone(), history.id.clone())]),
         &HashSet::from([scope.id.clone()]),
     );
@@ -1445,7 +1445,7 @@ fn edge_identity_history_ignores_nested_record_and_group_identity_collisions() {
         &mut operands,
         &[group_identity],
         &[scope],
-        crate::history::binding_histories::BindingHistories::Shared(std::slice::from_ref(&history)),
+        std::slice::from_ref(&history),
         &HashMap::from([("f3d:test:scope".into(), history.id.clone())]),
         &HashSet::new(),
     );

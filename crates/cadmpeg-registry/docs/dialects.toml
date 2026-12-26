@@ -1970,3 +1970,176 @@ unknown_kind = "detect-unreachable"
 title = "Input outside the Vectorworks binary document identity"
 discriminants = { container = "any other input" }
 witness = "code:crates/cadmpeg-codec-vwx/src/container.rs"
+
+# --------------------------------------------------------------------------
+# Dassault Systemes 3DXML (.3dxml)
+# --------------------------------------------------------------------------
+# A 3DXML file is either a ZIP package carrying `Manifest.xml` (whose
+# `<Manifest>/<Root>` element names the root `Model_3dxml` member) paired with
+# `.3DRep` representation members, or a standalone UTF-8 XML document whose
+# root element is `<Model_3dxml>`.
+[format.3dxml]
+complete = false
+
+[[dialect]]
+id = "3dxml:archive"
+title = "Dassault Systemes 3DXML ZIP archive"
+discriminants = { container = "ZIP", member = "Manifest.xml (<Manifest>/<Root>)" }
+witness = "spec:docs/formats/3dxml.md"
+
+[[dialect]]
+id = "3dxml:xml"
+title = "Dassault Systemes 3DXML standalone XML document"
+discriminants = { container = "flat-xml", root_element = "Model_3dxml" }
+witness = "spec:docs/formats/3dxml.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection returns `Confidence::No` and a forced
+# decode or inspect returns `CodecError::WrongFormat` for every input outside
+# `3dxml:archive` and `3dxml:xml`.
+id = "3dxml:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input outside the 3DXML archive and standalone XML identities"
+discriminants = { container = "any other input" }
+witness = "code:crates/cadmpeg-codec-3dxml/src/container.rs"
+
+# --------------------------------------------------------------------------
+# SketchUp (.skp, .skb)
+# --------------------------------------------------------------------------
+# A SketchUp model opens with the MFC UTF-16LE `SketchUp Model` signature and
+# `{major.minor.build}` version string, followed by either a classic MFC
+# `CArchive` stream (`CVersionMap`) or a VFF header and embedded ZIP archive.
+[format.skp]
+complete = false
+aliases = ["sketchup"]
+
+[[dialect]]
+id = "skp:classic"
+title = "SketchUp classic MFC binary model"
+discriminants = { container = "flat MFC CArchive stream", marker = "SketchUp Model + {version} + CVersionMap" }
+witness = "spec:docs/formats/skp.md §2"
+
+[[dialect]]
+id = "skp:vff"
+title = "SketchUp VFF ZIP archive"
+discriminants = { container = "VFF-prefixed embedded ZIP", marker = "SketchUp Model + {version} + VFF" }
+witness = "spec:docs/formats/skp.md §3"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection returns `Confidence::No` and a forced
+# decode or inspect returns `CodecError::WrongFormat` for every input outside
+# `skp:classic` and `skp:vff`.
+id = "skp:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input outside the SketchUp classic and VFF model identities"
+discriminants = { container = "any other input" }
+witness = "code:crates/cadmpeg-codec-skp/src/container.rs"
+
+# --------------------------------------------------------------------------
+# PRC and 3D PDF (.prc, .pdf)
+# --------------------------------------------------------------------------
+# ISO 14739-1 Product Representation Compact streams appear either standalone
+# (opening with `PRC`) or embedded inside a PDF container (`%PDF-`) as a
+# `/Subtype /PRC` 3D stream or embedded-file PRC payload.
+[format.prc]
+complete = false
+aliases = ["3dpdf"]
+
+[[dialect]]
+id = "prc:stream"
+title = "Standalone ISO 14739-1 PRC binary stream"
+discriminants = { magic = "PRC", header = "valid FileHeader with minimal_version_for_read <= authoring_version and >= 1 FileStructure" }
+witness = "spec:docs/formats/prc.md"
+
+[[dialect]]
+id = "prc:pdf-3d"
+title = "3D PDF container carrying embedded PRC stream(s)"
+discriminants = { container = "PDF (%PDF-)", stream = "/Subtype /PRC or embedded stream opening with a valid PRC FileHeader" }
+seam = "PDF object and stream framing (raw or FlateDecode) wrapping one or more ISO 14739-1 PRC streams"
+witness = "spec:docs/formats/prc.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection returns `Confidence::No` (including for
+# ordinary 2D PDFs and U3D-only 3D PDFs) and a forced decode or inspect returns
+# `CodecError::WrongFormat` for every input outside `prc:stream` and `prc:pdf-3d`.
+id = "prc:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input outside the PRC stream and 3D PDF PRC identities"
+discriminants = { container = "any other input, including 2D PDFs and non-PRC 3D PDFs" }
+witness = "code:crates/cadmpeg-codec-prc/src/container.rs"
+
+# --------------------------------------------------------------------------
+# Autodesk Revit (.rvt, .rfa)
+# --------------------------------------------------------------------------
+# An Autodesk Revit file is a Microsoft Compound File Binary (CFB) container
+# holding `BasicFileInfo` alongside Revit storages (`Global`, `Formats`,
+# `Partitions`) and streams (`Contents`, `RevitPreview4.0`,
+# `TransmissionData`), with `ProjectInformation` for projects (`.rvt`) and
+# `PartAtom` for families (`.rfa`).
+[format.rvt]
+complete = false
+aliases = ["revit", "rfa"]
+
+[[dialect]]
+id = "rvt:project"
+title = "Autodesk Revit project compound file (.rvt)"
+discriminants = { container = "CFB", streams = "BasicFileInfo and Revit root streams with ProjectInformation or without PartAtom" }
+witness = "spec:docs/formats/rvt.md"
+
+[[dialect]]
+id = "rvt:family"
+title = "Autodesk Revit family compound file (.rfa)"
+discriminants = { container = "CFB", streams = "BasicFileInfo and Revit root streams with PartAtom" }
+witness = "spec:docs/formats/rvt.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection returns `Confidence::No` and a forced
+# decode or inspect returns `CodecError::WrongFormat` for every input outside
+# `rvt:project` and `rvt:family`.
+id = "rvt:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input outside the Autodesk Revit compound file identity"
+discriminants = { container = "any other input" }
+witness = "code:crates/cadmpeg-codec-rvt/src/container.rs"
+
+# --------------------------------------------------------------------------
+# Siemens JT (.jt, ISO 14306)
+# --------------------------------------------------------------------------
+# A JT file opens with an 80-byte ASCII version banner (`Version <major>.<minor>`),
+# byte-order flag (`0` little-endian or `1` big-endian), zero reserved word,
+# TOC offset (u32 below major 10, u64 at major 10 and later), and 16-byte LSG
+# segment GUID (`jt.md` §1). `dialect::classify`
+# (crates/cadmpeg-codec-jt/src/dialect.rs) is the codec's single construction
+# path for a `DialectMatch`.
+[format.jt]
+complete = false
+
+[[dialect]]
+id = "jt:v8"
+title = "Siemens JT 8.x file"
+discriminants = { header_major = "8", header_bytes = "105", toc_entry_bytes = "28" }
+seam = "32-bit TOC offsets and pre-versioned LSG elements without per-class version fields"
+witness = "spec:docs/formats/jt.md §1"
+
+[[dialect]]
+id = "jt:v9"
+title = "Siemens JT 9.x (ISO 14306:2012) file"
+discriminants = { header_major = "9", header_bytes = "105", toc_entry_bytes = "28" }
+seam = "32-bit TOC offsets, u16-versioned LSG elements, and Int32CDP2 topological dual-mesh shape LODs"
+witness = "spec:docs/formats/jt.md §1"
+
+[[dialect]]
+id = "jt:v10"
+title = "Siemens JT 10.x (ISO 14306:2017+) file"
+discriminants = { header_major = "10", header_bytes = "109", toc_entry_bytes = "32" }
+seam = "64-bit TOC offsets, u8-versioned LSG elements, and optional LZMA segment compression"
+witness = "spec:docs/formats/jt.md §1"
+
+[[dialect]]
+# Mandatory `unknown` row. A valid JT file header whose major version is
+# outside {8, 9, 10}; decode returns UnsupportedDialect.
+id = "jt:unknown"
+unknown_kind = "refused-residual"
+title = "JT file with an unsupported major version"
+discriminants = { header_major = "other than 8, 9, or 10" }
+witness = "code:crates/cadmpeg-codec-jt/src/dialect.rs"

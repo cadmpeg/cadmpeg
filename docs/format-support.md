@@ -79,6 +79,11 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 | Parasolid transmit files                           | L0    |
 | Shapr3D `.shapr`                                   | L4    |
 | Vectorworks `.vwx`                                 | L0    |
+| 3DXML (`.3dxml`)                                   | L0    |
+| SketchUp `.skp`                                    | L0    |
+| PRC and 3D PDF `.prc` and `.pdf`                   | L0    |
+| Autodesk Revit `.rvt` and `.rfa`                   | L0    |
+| Siemens JT `.jt`                                   | L1    |
 
 <!-- /generated: ladder-table -->
 
@@ -904,6 +909,134 @@ Content detection, outer header parsing, document-header framing, Snappy block f
 - **Write:** None.
 
 See [`formats/vwx.md`](formats/vwx.md) and [`formats/vwx-open-items.md`](formats/vwx-open-items.md).
+
+## 3DXML (`.3dxml`)
+
+<!-- generated: dialects 3dxml -->
+
+**Ladder: L0.**
+
+| Dialect         | Read     | Write |
+| --------------- | -------- | ----- |
+| `3dxml:archive` | detected | none  |
+| `3dxml:xml`     | detected | none  |
+| `3dxml:unknown` | refused  | none  |
+
+<!-- /generated: dialects 3dxml -->
+
+- **Container:** Detects and inspects ZIP archives containing `Manifest.xml` (`3dxml:archive`) and standalone UTF-8 `<Model_3dxml>` XML documents (`3dxml:xml`), classifying manifest, root document, `.3DRep`/`.cgr` model data, auxiliary `.3dxml`, preview image, image, signature, and metadata entries.
+- **Metadata and inventory:** Parses `Manifest.xml` (`<Root>`, `<Date>`, `<WithAuthoringData>`) and `<Model_3dxml>` (`<Header>` fields, `<ProductStructure>` reference and instance counts, representation format counts, `<CATMaterialRef>`, `<CATRepImage>`, and `<DefaultView>` sections) into `SourceMeta` attributes and dialect declarations.
+- **Geometry, assembly, and materials:** Emits explicit pending loss codes (`3dxml:body.decode-pending`, `3dxml:assembly.decode-pending`, `3dxml:material.decode-pending`) when representations, product structure, or material/image definitions are present.
+- **Write:** None.
+
+See [`formats/3dxml.md`](formats/3dxml.md) and [`formats/3dxml-open-items.md`](formats/3dxml-open-items.md).
+
+## SketchUp `.skp`
+
+**Container:** Classic flat MFC binary stream (`skp:classic`, versions through 20) or VFF-prefixed embedded ZIP archive (`skp:vff`, versions 21 and later) holding `meta/meta.dat`, `model.dat`, XML materials and styles, and optional PNG preview thumbnails.
+
+<!-- generated: dialects skp -->
+
+**Ladder: L0.**
+
+| Dialect       | Read     | Write |
+| ------------- | -------- | ----- |
+| `skp:classic` | detected | none  |
+| `skp:vff`     | detected | none  |
+| `skp:unknown` | refused  | none  |
+
+<!-- /generated: dialects skp -->
+
+Content detection, container inspection, header/metadata extraction, and PNG preview embedding establish L0 across both `skp:classic` and `skp:vff`. Model geometry and material decoding remain pending.
+
+### Read profile
+
+- **Container and metadata (Partial):** Detects and classifies `skp:classic` and `skp:vff` from the UTF-16LE `SketchUp Model` preamble, version string, and framing marker (`CVersionMap` or `VFF` + embedded ZIP). Extracts version, model GUID, saved path, save timestamp, `CVersionMap` entry count, VFF schema versions, units name, save history client, `model.dat` top-level section count, and embedded PNG preview thumbnails (`CDib` or `meta/*_thumbnail.png`) into `SourceMeta` and `ir.model.assets`.
+- **Geometry and appearances (None):** Reports `skp:geometry.decode-pending` and `skp:appearance.decode-pending`.
+- **Write:** None.
+
+See [`formats/skp.md`](formats/skp.md) and [`formats/skp-open-items.md`](formats/skp-open-items.md).
+
+## PRC and 3D PDF `.prc` and `.pdf`
+
+**Container and kernel:** Standalone ISO 14739-1 Product Representation Compact (`.prc`) binary streams and 3D PDF (`.pdf`) documents embedding raw or `FlateDecode`-compressed PRC streams (via `/Subtype /PRC` 3D stream objects or embedded-file payloads).
+
+<!-- generated: dialects prc -->
+
+**Ladder: L0.**
+
+| Dialect       | Read     | Write |
+| ------------- | -------- | ----- |
+| `prc:stream`  | detected | none  |
+| `prc:pdf-3d`  | detected | none  |
+| `prc:unknown` | refused  | none  |
+
+<!-- /generated: dialects prc -->
+
+Container detection, header and file-structure section framing, embedded 3D PDF PRC stream extraction, and `ModelFileData` bitstream metadata reading establish L0. Ordinary 2D PDFs and non-PRC 3D PDFs (such as U3D-only PDFs) are rejected as `Confidence::No`. Full `FileStructureGlobals` table parsing, schema skipping, and section-level validation block L1; exact B-rep geometry, display tessellation, and product occurrence tree decoding remain pending.
+
+### Read profile
+
+- **Container and metadata (Partial):** Detects standalone `.prc` streams and `.pdf` documents carrying embedded PRC payloads; parses global `FileHeader` versions, UUIDs, `FileStructureInformation` offset tables, uncompressed auxiliary file blocks, and `FileStructureHeader` records; inflates `ModelFileData` under bounded `DecodeContext` expansion to read internal version and model name metadata; reports unreadable streams, unsupported PDF filters, capped scans, and pending geometry, tessellation, and product-tree sections through typed `prc:*` loss codes.
+- **Geometry, tessellation, and product structure (None):** Exact B-rep (`FileStructureGeometry` / `FileStructureExtraGeometry`), display meshes (`FileStructureTessellation`), and occurrence hierarchies (`FileStructureTree`) report pending losses (`prc:geometry.decode-pending`, `prc:tessellation.decode-pending`, `prc:tree.decode-pending`).
+- **Write:** None.
+
+See [`formats/prc.md`](formats/prc.md) and [`formats/prc-open-items.md`](formats/prc-open-items.md).
+
+## Autodesk Revit `.rvt` and `.rfa`
+
+**Container and kernel:** Microsoft Compound File Binary (CFB v4, 4096-byte sectors) container holding `BasicFileInfo`, `RevitPreview4.0`, `TransmissionData`, `Contents`, `ProjectInformation` (`.rvt`) or `PartAtom` (`.rfa`), and `Global`, `Formats`, and `Partitions` storages.
+
+**Primary envelope:** CFB containers carrying `BasicFileInfo` alongside Revit root streams (`RevitPreview4.0`, `TransmissionData`, `ProjectInformation`, `PartAtom`, `Global/Latest`, `Global/ElemTable`, `Global/History`, or `Formats/Latest`), classified as `rvt:project` (`.rvt`) or `rvt:family` (`.rfa`).
+
+<!-- generated: dialects rvt -->
+
+**Ladder: L0.**
+
+| Dialect       | Read     | Write |
+| ------------- | -------- | ----- |
+| `rvt:project` | detected | none  |
+| `rvt:family`  | detected | none  |
+| `rvt:unknown` | refused  | none  |
+
+<!-- /generated: dialects rvt -->
+
+**Domain status:**
+
+- **Container & detection (Inspect):** Detects Revit CFB containers without colliding with other CFB CAD codecs, classifies `rvt:project` and `rvt:family`, lists compound storages and streams with semantic roles, and reports recovered CFB deviations (`rvt:container.noncanonical`).
+- **Metadata & preview (Partial):** Extracts bounded document metadata from `BasicFileInfo`, `ProjectInformation` / `PartAtom`, and `TransmissionData` into `SourceMeta` attributes and dialect declared entries, and extracts the embedded PNG preview image from `RevitPreview4.0` as an `image/png` asset.
+- **Model, geometry & references (None):** Reports pending losses for `Global/*`, `Formats/*`, and `Contents` streams (`rvt:global.decode-pending`), `Partitions/*` streams (`rvt:partitions.decode-pending`), and external links declared in `TransmissionData` (`rvt:references.decode-pending`).
+- **Write:** None.
+
+See [`formats/rvt.md`](formats/rvt.md) and [`formats/rvt-open-items.md`](formats/rvt-open-items.md).
+
+## Siemens JT `.jt`
+
+**Container and kernel:** ISO 14306 binary segment container with an 80-byte ASCII version banner (`Version <major>.<minor>`), 105-byte (JT 8/9) or 109-byte (JT 10) file header, 28-byte or 32-byte table of contents (before or after segments), ZLIB or LZMA compressed segment envelopes, Logical Scene Graph (LSG) element sequences and property tables, and late-loaded shape-LOD segments (plus optional type-17 XT B-Rep Parasolid segments).
+
+<!-- generated: dialects jt -->
+
+**Ladder: L1.**
+
+| Dialect      | Read     | Write |
+| ------------ | -------- | ----- |
+| `jt:v8`      | detected | none  |
+| `jt:v9`      | detected | none  |
+| `jt:v10`     | detected | none  |
+| `jt:unknown` | refused  | none  |
+
+<!-- /generated: dialects jt -->
+
+Content detection, container inspection, bounded ZLIB and LZMA segment decompression, LSG scene-graph traversal, transforms, materials, external partition links (`Storage::External`), Range-LOD finest-branch selection, and JT 9 topologically compressed `Int32CDP2` tri-strip mesh decoding through the shared `cadmpeg-jt` crate establish L1. Embedded XT B-Rep (type-17 Parasolid) decoding, JT 8 and JT 10 tri-strip shape-LOD decoders, and semantic PMI segments block L2 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml). Code-built synthetic golden snapshots cover inspect and decode without committed binary fixtures, so the admitted dialect rows remain `detected`.
+
+### Read profile
+
+- **Container and TOC:** Detects JT 8, JT 9, and JT 10 files (little-endian and big-endian), validates header/TOC spans without overlap, deduplicates repeated TOC entries (`jt:container.duplicate-toc-entry`), checks 24-byte segment headers against TOC metadata (`jt:container.segment-header-mismatch`), and lists all segments and compression envelopes during `inspect` without decompressing payloads.
+- **Logical Scene Graph (Partial):** Decompresses type-1 LSG segments under `DecodeContext` expansion bounds, parses JT 8 (pre-versioned), JT 9 (`u16`-versioned), and JT 10 (`u8`-versioned) nodes, attributes, and string/late-loaded property tables, resolves measurement units (`JT_PROP_MEASUREMENT_UNITS` / `JT_PROP_UNITS`, assuming metres with `jt:document.units-assumed`), projects non-root external partitions as `Storage::External` occurrences (`jt:scene.external-partition-unresolved`), selects the finest child of Range-LOD/LOD nodes (`jt:scene.coarser-lod-omitted`), applies orthogonal geometric transforms and diffuse material colors (with compact-RGB JT 8 flags), and enforces cycle and visit-count bounds (`jt:scene.graph-cycle`, `jt:scene.walk-bounded`).
+- **Geometry (Partial):** Decodes JT 9 type-7 topologically compressed `Int32CDP2` tri-strip shape LODs via `cadmpeg-jt` into `Tessellation` meshes with positions, triangles, normals, vertex colors, provenance annotations, and `jt:geometry.tessellation-only`. Reports undecoded XT B-Rep (`jt:container.xt-brep-undecoded`), undecoded metadata/PMI segments (`jt:container.segment-undecoded`), undecoded shape LODs (`jt:geometry.shape-lod-undecoded`), arithmetic packet bounds (`jt:geometry.arithmetic-lane-bounded`), and big-endian inner-body deferral (`jt:source.big-endian-partial`).
+- **Write:** None.
+
+See [`formats/jt.md`](formats/jt.md) and [`formats/jt-open-items.md`](formats/jt-open-items.md).
 
 ## Maintaining these profiles
 

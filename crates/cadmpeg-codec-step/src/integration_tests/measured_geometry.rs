@@ -20,7 +20,7 @@ use crate::StepSchema;
 
 const TEST_ABSOLUTE_FLOOR: f64 = 1.0e-9;
 
-fn orientation_findings(ir: &CadIr) -> Vec<cadmpeg_ir::report::check::Finding> {
+pub(super) fn orientation_findings(ir: &CadIr) -> Vec<cadmpeg_ir::report::check::Finding> {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
     let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).expect("context");
@@ -261,7 +261,7 @@ fn implicit_outer_patch_round_trip_keeps_the_face_domain() {
     }
 }
 
-fn fillet_wedge(angles: [f64; 2]) -> CadIr {
+pub(super) fn fillet_wedge(angles: [f64; 2]) -> CadIr {
     use crate::test_support::revolved_wedge::{revolved_wedge, Piece};
     revolved_wedge(
         [1.0, 0.0],
@@ -284,7 +284,7 @@ fn fillet_wedge(angles: [f64; 2]) -> CadIr {
 
 const GROOVE_HALF_ANGLE: f64 = std::f64::consts::FRAC_PI_3;
 
-fn groove_wedge(angles: [f64; 2]) -> CadIr {
+pub(super) fn groove_wedge(angles: [f64; 2]) -> CadIr {
     use crate::test_support::revolved_wedge::{revolved_wedge, Piece};
     let wall = 6.0 + 2.0 * GROOVE_HALF_ANGLE.cos();
     let reach = 2.0 * GROOVE_HALF_ANGLE.sin();
@@ -308,7 +308,7 @@ fn groove_wedge(angles: [f64; 2]) -> CadIr {
     )
 }
 
-fn dish_wedge(angles: [f64; 2]) -> CadIr {
+pub(super) fn dish_wedge(angles: [f64; 2]) -> CadIr {
     use crate::test_support::revolved_wedge::{revolved_wedge, Piece};
     revolved_wedge(
         [1.0, 0.0],
