@@ -39,6 +39,7 @@ default = [
   "rvt",
   "xt",
   "3dxml",
+  "jt",
 ]
 fcstd = ["dep:cadmpeg-codec-freecad"]
 f3d = ["dep:cadmpeg-codec-f3d"]
@@ -66,6 +67,7 @@ prc = ["dep:cadmpeg-codec-prc"]
 rvt = ["dep:cadmpeg-codec-rvt"]
 xt = ["dep:cadmpeg-codec-xt"]
 3dxml = ["dep:cadmpeg-codec-3dxml"]
+jt = ["dep:cadmpeg-codec-jt"]
 
 [dependencies]
 cadmpeg-core.workspace = true
@@ -99,6 +101,7 @@ cadmpeg-codec-prc = { workspace = true, optional = true }
 cadmpeg-codec-rvt = { workspace = true, optional = true }
 cadmpeg-codec-xt = { workspace = true, optional = true }
 cadmpeg-codec-3dxml = { workspace = true, optional = true }
+cadmpeg-codec-jt = { workspace = true, optional = true }
 serde.workspace = true
 thiserror.workspace = true
 # The dialect registries are embedded with `include_str!` and parsed on first

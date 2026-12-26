@@ -258,42 +258,39 @@ and on a little-endian machine. Compare the header and node bytes.
 
 **Conflict.** None.
 
-## SWEPT_SURF scale
+## SWEPT_SURF scale samples
 
-**Question.** What does the SWEPT_SURF `scale` field state?
+**Question.** At which section parameters does the writer take the least
+curvature radius that the SWEPT_SURF `scale` states?
 
-**Known.** `parasolid.md` §6.1 gives the SWEPT_SURF record: `scale:f64` at
-`+45` after the unit `sweep` vector. The section moves along the unit `sweep`
-direction, and `v` is the distance along `sweep` in metres. A SWEPT_SURF can
-store a `scale` far from one, or the null real. The pcurve ends of its FIN
-curves then reach the edge vertices when `v` is a distance in metres, and miss
-them when `v` is a multiple of `sweep × scale`. The decoder reads a linear
-sweep along `sweep` and no other use of `scale`.
+**Known.** `parasolid.md` §6.1 gives `scale` as the least curvature radius of
+the section. For most B_CURVE sections it is the least radius at the midpoints
+of the knot spans, and for others it is the least radius at the two ends. For a
+periodic B_CURVE section `scale` can agree with neither, although it lies near
+the radii of the section. The decoder charges a loss for a
+`scale` that agrees with neither.
 
-**Need.** One extruded face saved with each extrusion length and draft control
-changed in turn. Compare `scale` with the extrusion length, the draft, and a
-surface point at a known parameter.
+**Need.** One extruded face with a periodic B_CURVE section and one with an open
+B_CURVE section. Move one section pole between saves. Compare `scale` with the
+curvature radius over the section.
 
 **Conflict.** None.
 
-## Blend subtype `E`
+## Blend subtype `E` on a blend with a radius
 
-**Question.** Which blend law does the BLEND_SURF subtype byte `0x45` (`E`)
-select?
+**Question.** What does the BLEND_SURF subtype byte `0x45` (`E`) state where no
+support of the record is the zero-radius canal of an edge?
 
-**Known.** `parasolid.md` §6.5 gives the subtype `R` canal law and the
-subtype `E` record. An `E` record has the same three support references, four
-doubles, and tail references as an `R` record. Its two support offsets have
-equal magnitudes, and both thumb weights are `1.0`. Support 0 is a subtype `R`
-record with zero offsets, the zero-radius canal of an edge, and the `E` spine
-lies on the pipe about that edge. A circular rolling ball on the zero-radius
-canal touches the edge. The decoder reads an `E` record with the `R` fields
-and the `R` canal law.
+**Known.** `parasolid.md` §6.5 gives the subtype `E` record and its reading
+where one support is the zero-radius canal of an edge. An `E` record can
+instead name a BLEND_SURF with nonzero offsets as that support. Its spine then
+lies at the sum of the two radii from the spine of that support, as for a
+subtype `R` ball that touches the support from outside. The decoder reads the
+record with the `R` canal law and charges a loss.
 
-**Need.** A blend that rolls on an edge, saved once with each cross-section
-control that the application offers. Compare the subtype byte with the
-cross-section, and compare surface points at known `(t,s)` with the `R` canal
-law.
+**Need.** One blend against an existing blend that is stored as subtype `E`, and
+the same blend stored as subtype `R`. Compare the records, and compare surface
+points at known `(t,s)` with the `R` canal law.
 
 **Conflict.** None.
 

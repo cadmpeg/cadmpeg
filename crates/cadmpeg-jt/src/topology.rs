@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Topological dual-mesh reconstruction for embedded JT display models.
+//! Topological dual-mesh reconstruction for JT compressed polygon meshes.
 
 // resource-cap: MAX_TOPOLOGY_ITEMS = 2
 const MAX_TOPOLOGY_ITEMS: usize = 1_000_000;
@@ -13,11 +13,15 @@ use std::num::NonZeroUsize;
 mod face_slots;
 use face_slots::FaceSlots;
 
+/// One reconstructed output polygon with paired coordinate and attribute indices.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Polygon {
-    pub(crate) corners: Vec<(u32, Option<u32>)>,
-    pub(crate) group: i32,
-    pub(crate) flags: u16,
+pub struct Polygon {
+    /// Ordered `(coordinate_index, optional_attribute_index)` corner pairs.
+    pub corners: Vec<(u32, Option<u32>)>,
+    /// Face-group identifier (`>= 0` for rendered polygons).
+    pub group: i32,
+    /// Per-polygon flags.
+    pub flags: u16,
 }
 
 #[derive(Clone)]
@@ -53,17 +57,25 @@ impl AttributeMaskContext {
     }
 }
 
-pub(crate) struct AttributeMaskLanes<'a> {
-    pub(crate) small: [&'a [i32]; 8],
-    pub(crate) context_7_next_30: &'a [i32],
-    pub(crate) context_7_upper_4: &'a [i32],
-    pub(crate) large_words: &'a [i32],
+/// Decoded face attribute-mask lanes for topological dual-mesh reconstruction.
+pub struct AttributeMaskLanes<'a> {
+    /// Eight 30-bit attribute-mask context lanes.
+    pub small: [&'a [i32]; 8],
+    /// Bits 30..60 of context-7 attribute masks.
+    pub context_7_next_30: &'a [i32],
+    /// Bits 60..64 of context-7 attribute masks.
+    pub context_7_upper_4: &'a [i32],
+    /// Concatenated 32-bit mask words for faces with degree above 64.
+    pub large_words: &'a [i32],
 }
 
+/// Split-face active-list offset and target-slot lanes.
 #[derive(Clone, Copy)]
-pub(crate) struct SplitLanes<'a> {
-    pub(crate) faces: &'a [i32],
-    pub(crate) positions: &'a [i32],
+pub struct SplitLanes<'a> {
+    /// One-based offsets from the end of the active face list.
+    pub faces: &'a [i32],
+    /// Target vertex slot positions on the referenced split faces.
+    pub positions: &'a [i32],
 }
 
 struct Symbols<'a> {
@@ -143,7 +155,7 @@ impl Symbols<'_> {
                 return Ok(None);
             };
             self.attribute_mask_pos[lane] += 1;
-            let mut result = ctx.alloc_filled(degree, false, "nx JT face attribute mask")?;
+            let mut result = ctx.alloc_filled(degree, false, "JT face attribute mask")?;
             for (bit, target) in result.iter_mut().enumerate() {
                 *target = mask & (1_u64 << bit) != 0;
             }
@@ -171,7 +183,7 @@ impl Symbols<'_> {
                 return Ok(None);
             }
         }
-        let mut mask = ctx.alloc_filled(degree, false, "nx JT high-degree face attribute mask")?;
+        let mut mask = ctx.alloc_filled(degree, false, "JT high-degree face attribute mask")?;
         for (bit, target) in mask.iter_mut().enumerate() {
             let word = words[bit / 32].cast_unsigned();
             *target = word & (1_u32 << (bit % 32)) != 0;
@@ -223,7 +235,7 @@ impl Decoder<'_> {
         if self.slot_count > MAX_TOPOLOGY_SLOTS {
             return Ok(None);
         }
-        let faces = ctx.alloc_filled(valence, None, "nx JT vertex face slots")?;
+        let faces = ctx.alloc_filled(valence, None, "JT vertex face slots")?;
         let index = self.vertices.len();
         self.vertices.push(Vertex {
             faces,
@@ -629,7 +641,8 @@ impl Decoder<'_> {
     }
 }
 
-pub(crate) fn decode(
+/// Reconstructs output polygons from decoded JT topological dual-mesh symbol lanes.
+pub fn decode(
     ctx: &DecodeContext<'_>,
     degrees: [&[i32]; 8],
     valences: &[i32],
