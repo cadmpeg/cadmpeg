@@ -747,7 +747,6 @@ fn terminated_samples(
     witnesses: [Option<TermWitness>; 2],
 ) -> Result<(ChartSamples, Option<PointChart>, [bool; 2]), Rejection> {
     let tolerance = chart_allowance(chart.fit_tolerance);
-    let endpoints = chart.samples.endpoints();
     let mut samples = chart.samples.clone();
     let mut point_chart = chart.chord_scale.map(|scale| {
         PointChart::new(
@@ -758,24 +757,17 @@ fn terminated_samples(
     });
     let mut extended = [false, false];
     for (end, witness) in witnesses.into_iter().enumerate() {
-        let Some(witness) = witness else {
+        let Some(TermWitness { point, branch }) = witness else {
             continue;
         };
-        if Point3::distance(witness.point, endpoints[end]) <= tolerance {
-            samples = samples
-                .with_endpoint(end, witness.point, chart.chord_scale)
-                .ok_or(Rejection::EndpointMismatch)?;
-            point_chart = point_chart.map(|chart| chart.ended_at(end, witness.point));
-            continue;
-        }
-        samples = witness
-            .branch
-            .filter(|branch| Point3::distance(*branch, endpoints[end]) <= tolerance)
-            .zip(chart.chord_scale)
-            .and_then(|(_, scale)| samples.extended_to(end, witness.point, scale))
+        (samples, extended[end]) = samples
+            .terminated(end, (point, branch), tolerance, chart.chord_scale)
             .ok_or(Rejection::EndpointMismatch)?;
-        point_chart = point_chart.and_then(|chart| chart.extended_to(end, witness.point));
-        extended[end] = true;
+        point_chart = if extended[end] {
+            point_chart.and_then(|chart| chart.extended_to(end, point))
+        } else {
+            point_chart.map(|chart| chart.ended_at(end, point))
+        };
     }
     Ok((samples, point_chart, extended))
 }
@@ -956,9 +948,10 @@ fn is_surface(graph: &topology::Graph, xmt: u32) -> bool {
     .any(|kind| graph.get(kind, xmt).is_some())
 }
 
-/// The distance within which a chart point matches a witness: the chart's
+/// The distance in millimetres within which a chart point matches a witness: the chart's
 /// chordal error, or the linear resolution for a null chordal error.
-pub(crate) fn chart_allowance(fit_tolerance: Option<FitTolerance>) -> f64 {
+#[must_use]
+pub fn chart_allowance(fit_tolerance: Option<FitTolerance>) -> f64 {
     fit_tolerance.map_or(
         crate::xt::emitted::carrier::LINEAR_RESOLUTION_MM,
         FitTolerance::get,
