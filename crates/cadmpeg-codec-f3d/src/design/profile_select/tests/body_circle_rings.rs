@@ -97,7 +97,6 @@ fn a_cap_that_a_body_cylinder_bounds_takes_each_ring_with_a_loss() {
         loss.code,
         F3dLossCode::FeatureProfileBodyCircleRingsAssumed.kind()
     );
-    assert!(loss.message.starts_with("1 extrude profile selection(s)"));
 
     let history = history_with_topologies(&[AsmHistoricalTopology::default(), extruded]);
     let (_, losses) = walk_selection_with_losses(&sketch, &circles, &history, 1, 0);

@@ -151,7 +151,7 @@ pub(super) struct DesignNative {
     pub(super) design_dimension_null_locus_pairs: DesignDimensionNullLocusPairs,
     design_body_bounds: Vec<DesignBodyBounds>,
     pub(super) design_configurations: Vec<NativeDesignConfiguration>,
-    pub(super) configuration_roots_unbound: usize,
+    pub(super) configuration_roots_unbound: NamedRecords,
     design_parameter_scopes: Vec<DesignParameterScope>,
     design_record_headers: Vec<DesignRecordHeader>,
     design_surface_trim_operations: Vec<DesignSurfaceTrimOperation>,
@@ -1312,6 +1312,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     design.design_dimension_locus_groups = groups;
     design.design_dimension_null_locus_pairs = null_pairs;
     losses.extend(dim_losses);
+    charge_unread_dimension_frames(scan, &design, &mut losses)?;
     settle_companion_payloads(prereqs, &mut design, &mut losses);
     crate::design::dimensions::remove_dimension_frame_relations(
         &mut design.sketch_relations,
@@ -2287,6 +2288,48 @@ struct RelatedDesignOutcome {
     scope_histories: HashMap<String, String>,
     scope_history_losses: Vec<LossNote>,
     shell_wall_selections: Vec<crate::history::shell_walls::ShellWallSelection>,
+}
+
+fn charge_unread_dimension_frames(
+    scan: &ContainerScan,
+    design: &DesignNative,
+    losses: &mut Vec<LossNote>,
+) -> Result<(), CodecError> {
+    let read = design
+        .design_dimension_annotation_frames
+        .iter()
+        .map(|frame| (frame.id.as_str(), frame.byte_offset()))
+        .chain(
+            design
+                .design_dimension_presentation_frames
+                .iter()
+                .map(|frame| (frame.id.as_str(), frame.byte_offset)),
+        )
+        .chain(
+            design
+                .design_dimension_locus_pairs
+                .iter()
+                .chain(design.design_dimension_null_locus_pairs.iter())
+                .map(|pair| (pair.id.as_str(), pair.byte_offset())),
+        )
+        .chain(
+            design
+                .design_dimension_locus_groups
+                .iter()
+                .map(|group| (group.id.as_str(), group.byte_offset)),
+        )
+        .filter_map(|(id, offset)| Some((cadmpeg_f3d_native::ids::native_stream(id)?, offset)))
+        .collect();
+    for (stream, offsets) in frames::unread_dimension_frames(scan, &read)? {
+        let Some(first) = offsets.first() else {
+            continue;
+        };
+        losses.push(F3dLossCode::DimensionFrameUnread.note(format!(
+            "{} sketch dimension frame(s) in {stream}, the first at byte offset {first}, have no dimension record; what they measure is not stated.",
+            offsets.len()
+        )));
+    }
+    Ok(())
 }
 
 fn settle_companion_payloads(

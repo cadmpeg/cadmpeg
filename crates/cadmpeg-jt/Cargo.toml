@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: Apache-2.0
+[package]
+name = "cadmpeg-jt"
+description = "Shared Siemens JT (ISO 14306) framing, compression, scene-graph, and topological mesh parsers."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+keywords = ["cad", "jt", "iso-14306", "mesh", "geometry"]
+categories = ["encoding", "parser-implementations", "graphics"]
+
+[dependencies]
+cadmpeg-container.workspace = true
+cadmpeg-core.workspace = true
+cadmpeg-ir.workspace = true
+lzma-rs.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+cadmpeg-test-features.workspace = true
+cadmpeg-test-support.workspace = true
+flate2.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

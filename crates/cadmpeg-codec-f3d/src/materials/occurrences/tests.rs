@@ -13,6 +13,7 @@ use super::{
     MAX_BOUND_INSTANCES,
 };
 
+const RECORD: &str = "f3d:Design/BulkStream.dat record 600";
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 const CARRIER: &str = "f3d:Design/BulkStream.dat:design-component-occurrence#1";
 const RED: &str = "00000000-2222-3333-4444-555555555555";
@@ -78,7 +79,16 @@ fn a_record_names_no_occurrence_of_another_stream() {
             MAX_BOUND_INSTANCES,
         );
         assert_eq!(ir.model.appearance_bindings.len(), bindings, "{stream}");
-        assert_eq!(unstated.native, 1 - bindings, "{stream}");
+        assert_eq!(unstated.native.count(), 1 - bindings, "{stream}");
+        if bindings == 0 {
+            assert_eq!(unstated.native, [RECORD].into_iter().collect());
+            let losses = unstated.losses();
+            assert_eq!(losses.len(), 1);
+            assert_eq!(
+                losses[0].code,
+                crate::loss::F3dLossCode::OccurrenceAppearanceNative.kind()
+            );
+        }
     }
 }
 
@@ -121,8 +131,11 @@ fn a_root_appearance_beside_occurrences_of_another_stream_is_counted() {
                 MAX_BOUND_INSTANCES,
             );
             let expected = Unstated {
-                native,
-                root_bodies: usize::from(native == 0 && bodies_in_root),
+                native: std::iter::repeat_n(RECORD, native).collect(),
+                root_bodies: (native == 0 && bodies_in_root)
+                    .then_some(body.as_str())
+                    .into_iter()
+                    .collect(),
                 ..Unstated::default()
             };
             assert_eq!(unstated, expected, "{second}, {bodies_in_root}");
@@ -177,7 +190,7 @@ fn a_root_appearance_that_only_an_occurrence_takes_is_counted() {
         MAX_BOUND_INSTANCES,
     );
     let expected = Unstated {
-        native: 1,
+        native: [RECORD].into_iter().collect(),
         ..Unstated::default()
     };
     assert_eq!(unstated, expected);

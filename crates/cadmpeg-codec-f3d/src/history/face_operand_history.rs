@@ -11,10 +11,11 @@ use super::face_boundaries::{
     face_operand_support_candidates,
 };
 use super::face_resolution::{
-    effective_faces, grouped_reference_face_candidate, resolve_bounded_face_recipe_target,
-    resolve_direct_face_recipe_clauses, resolve_draft_face_by_surface_transition,
-    resolve_pattern_face_by_surface_radius, resolve_split_tool_face,
-    resolve_thread_face_by_transition, select_legacy_extrude_face_candidate, LegacyFaceResolution,
+    effective_faces, grouped_reference_face_candidate, plane_turns,
+    resolve_bounded_face_recipe_target, resolve_direct_face_recipe_clauses,
+    resolve_draft_face_by_surface_transition, resolve_pattern_face_by_surface_radius,
+    resolve_split_tool_face, resolve_thread_face_by_transition,
+    select_legacy_extrude_face_candidate, LegacyFaceResolution,
 };
 use super::profile_face_groups::bind_profile_face_group_cardinality;
 use super::projection_was_finalized;
@@ -113,7 +114,7 @@ impl OwnNameFace {
             .filter(|own| selected.get(own.operand.as_str()) == Some(&&[own.face][..]))
             .map(|own| match own.names {
                 FaceNames::FirstOperand => crate::loss::F3dLossCode::FeatureFaceRecipeOwnNameAssumed.note(format!(
-                    "Face operand {} selects preceding face {}, the one that the first prefix operand of its recipe names: the recipe binds no complete counted boundary, or that of a face that its names or its operation contradict.",
+                    "Face operand {} selects preceding face {}, the one that the first prefix operand of its recipe names: the recipe binds no complete counted boundary, several of them, or that of a face that its names or its operation contradict.",
                     own.operand, own.face
                 )),
                 FaceNames::EarlierFeatures => earlier_features_loss(&own.operand, own.face),
@@ -548,7 +549,21 @@ fn own_name_face(
 ) -> Option<i64> {
     let work =
         cadmpeg_core::decode::WorkBudget::new(super::face_recipe::MAX_FACE_RECIPE_MATCH_WORK);
-    match index.resolve_own_name(operand, topology, &work) {
+    own_name_within_work(
+        operand,
+        index.resolve_own_name(operand, topology, &work),
+        withdrawals,
+    )
+}
+
+/// The face of `named`, or none under a loss where its search exhausted its
+/// work.
+fn own_name_within_work(
+    operand: &cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
+    named: Result<Option<i64>, cadmpeg_core::decode::BudgetExhausted>,
+    withdrawals: &mut super::fallback_face::Withdrawals,
+) -> Option<i64> {
+    match named {
         Ok(face) => face,
         Err(cadmpeg_core::decode::BudgetExhausted) => {
             withdrawals.losses.push(
@@ -560,6 +575,28 @@ fn own_name_face(
             None
         }
     }
+}
+
+/// The face that the names of the recipe of a drafted-face member give, where
+/// the `Draft` turns the plane of that face.
+fn drafted_name_face(
+    operand: &cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
+    transition: &FaceOperandTransition<'_>,
+    index: &super::face_recipe::FaceRecipeIndex,
+    withdrawals: &mut super::fallback_face::Withdrawals,
+) -> Option<(i64, FaceNames)> {
+    let result = transition.history.topology(transition.state)?;
+    let drafted = |face: i64| plane_turns(transition.topology, &result, face);
+    let work =
+        cadmpeg_core::decode::WorkBudget::new(super::face_recipe::MAX_FACE_RECIPE_MATCH_WORK);
+    let named = index.resolve_admitted_own_name(operand, transition.topology, drafted, &work);
+    own_name_within_work(operand, named, withdrawals)
+        .map(|face| (face, FaceNames::FirstOperand))
+        .or_else(|| {
+            earlier_feature_face(operand, index, &mut withdrawals.losses)
+                .filter(|face| drafted(*face))
+                .map(|face| (face, FaceNames::EarlierFeatures))
+        })
 }
 
 /// The own face of an `Extrude` profile recipe, where its nodes bind the
@@ -1206,7 +1243,6 @@ fn transition_group_faces(
     transition: &FaceOperandTransition<'_>,
     operand_groups: &[cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup],
 ) -> Option<Vec<i64>> {
-    use super::face_motion::FaceMotion;
     use cadmpeg_f3d_native::records::feature::scope::DesignScopePayload;
     let FaceOperandTransition {
         scope,
@@ -1216,32 +1252,19 @@ fn transition_group_faces(
         topology,
         held,
     } = *transition;
-    let members = exact_face_selection_group(operand, scope, operand_groups)?
-        .members()
-        .iter()
-        .map(|member| member.value)
-        .collect::<Vec<_>>();
-    let motion = match scope.payload() {
-        DesignScopePayload::Shell(Some(stored)) => {
-            return super::shell_walls::removed_faces(
-                stored,
-                &members,
-                state.transition.as_ref()?,
-                topology,
-                held.topology(history, state)?,
-            );
-        }
-        DesignScopePayload::OffsetFaces(Some(stored)) => FaceMotion::Offset {
-            distance: cadmpeg_ir::scalar::Length::new(stored.distance.get() * 10.0)?,
-        },
-        DesignScopePayload::MoveFace(Some(stored)) if stored.preserves_orientation() => {
-            super::face_motion::move_face_motion(stored.transform.as_ref())?
-        }
-        _ => return None,
-    };
+    let members = transition_group_members(operand, scope, operand_groups)?;
+    if let DesignScopePayload::Shell(Some(stored)) = scope.payload() {
+        return super::shell_walls::removed_faces(
+            stored,
+            &members,
+            state.transition.as_ref()?,
+            topology,
+            held.topology(history, state)?,
+        );
+    }
     super::face_motion::binding::selected_in_topologies(
         &members,
-        &motion,
+        &scope_face_motion(scope)?,
         history,
         (state, previous),
         (topology, held.topology(history, state)?),
@@ -1249,9 +1272,63 @@ fn transition_group_faces(
     )
 }
 
+fn transition_group_members(
+    operand: &cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
+    scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
+    operand_groups: &[cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup],
+) -> Option<Vec<u32>> {
+    let group = exact_face_selection_group(operand, scope, operand_groups)?;
+    Some(group.members().iter().map(|member| member.value).collect())
+}
+
+fn scope_face_motion(
+    scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
+) -> Option<super::face_motion::FaceMotion> {
+    use cadmpeg_f3d_native::records::feature::scope::DesignScopePayload;
+    match scope.payload() {
+        DesignScopePayload::OffsetFaces(Some(stored)) => {
+            Some(super::face_motion::FaceMotion::Offset {
+                distance: cadmpeg_ir::scalar::Length::new(stored.distance.get() * 10.0)?,
+            })
+        }
+        DesignScopePayload::MoveFace(Some(stored)) if stored.preserves_orientation() => {
+            super::face_motion::move_face_motion(stored.transform.as_ref())
+        }
+        _ => None,
+    }
+}
+
+/// Whether the motion of the group of `operand` leaves its selection open and
+/// `face` is none of the faces that can be in it.
+fn open_group_excludes(
+    face: i64,
+    operand: &cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
+    transition: &FaceOperandTransition<'_>,
+    operand_groups: &[cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup],
+) -> bool {
+    let (Some(members), Some(motion), Some(output)) = (
+        transition_group_members(operand, transition.scope, operand_groups),
+        scope_face_motion(transition.scope),
+        transition
+            .held
+            .topology(transition.history, transition.state),
+    ) else {
+        return false;
+    };
+    super::face_motion::binding::open_group_excludes(
+        face,
+        &members,
+        &motion,
+        transition.history,
+        (transition.state, transition.previous),
+        (transition.topology, output),
+    )
+}
+
 /// Select the face with every name for a member of a `MoveFace`, `OffsetFaces`
 /// or `Shell` group that no other reading resolves. The member stays open where
-/// the transitions state the faces of the group or leave its face unchanged.
+/// the transitions state the faces of the group, leave its face unchanged, or
+/// show that its face is in no selection of the group.
 fn bind_every_name_face<'a>(
     operand: &mut cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
     transition: &FaceOperandTransition<'a>,
@@ -1281,7 +1358,10 @@ fn bind_every_name_face<'a>(
         &mut caches.topology_queries,
         face,
     );
-    if !unchanged && transition_group_faces(operand, transition, operand_groups).is_none() {
+    if !unchanged
+        && transition_group_faces(operand, transition, operand_groups).is_none()
+        && !open_group_excludes(face, operand, transition, operand_groups)
+    {
         select_recipe_face(operand, face, RecipeReading::EveryName, withdrawals);
     }
 }
@@ -1479,6 +1559,9 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
     } else {
         None
     };
+    let is_drafted_face = scope.kind()
+        == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Draft
+        && exact_face_selection_group(operand, scope, operand_groups).is_some();
     let own_face = if reads_index && recipe_face.is_none() && deletes_faces {
         deleted_name_face(operand, transition, member_name, withdrawals)
             .map(|face| (face, FaceNames::FirstOperand))
@@ -1494,6 +1577,9 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
                         .map(|face| (face, FaceNames::EarlierFeatures))
                 })
         }
+    } else if reads_index && recipe_face.is_none() && is_drafted_face {
+        let recipe_index = face_recipes.get(topology, super::face_recipe::FaceRecipeIndex::new);
+        drafted_name_face(operand, transition, recipe_index, withdrawals)
     } else {
         None
     };
@@ -1900,6 +1986,15 @@ let mut groups=matching_groups();
             topology_queries,
             withdrawals,
         );
+    }
+    if recipe_face.is_none()
+        && own_face.is_none()
+        && (feature_family == Some(crate::design::DesignFeatureFamily::Extrude) || is_drafted_face)
+        && grouped_reference_face_candidates.is_none()
+        && operand.alternate_selector_candidate_faces.is_empty()
+        && operand.resolved_face_slots == fallback_slots
+    {
+        super::fallback_face::withdraw_unnamed_face(operand, topology, withdrawals);
     }
     if operand.resolved_face_slots.is_empty()
         && scope.kind() == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::Draft

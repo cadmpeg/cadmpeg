@@ -316,6 +316,7 @@ fn project_read_with_loss(
     let (parameters, _, _) = entries.parameters(
         &definition,
         &super::super::parameters::Readings {
+            turns: std::collections::HashSet::new(),
             decoded: super::super::parameters::Decoded::new(
                 &read.parameters,
                 &[],

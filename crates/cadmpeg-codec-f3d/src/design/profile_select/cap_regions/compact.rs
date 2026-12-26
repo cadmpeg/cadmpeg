@@ -6,7 +6,7 @@ use super::{
     changed_planes_with_gaps, covered_regions, distance, face_cap, oriented_loops, outlines_agree,
     parallel_plane, sample_regions, sides_of_middle, Agreement, Cap, CapPlane,
     HistoricalTopologyIndex, ParallelPlane, PlaneFrame, PlaneSides, Step, PARALLEL_CAP,
-    SIDE_OFFSET, STRAIGHT_CARRIER,
+    SIDE_OFFSET,
 };
 use crate::design::extrude_travel::{ExtrudeTravel, TravelSides, TravelStart};
 use crate::design::geometry::{atomic_sketch_regions, ProfileGeometryWork};
@@ -23,6 +23,7 @@ use std::collections::{HashMap, HashSet};
 mod two_sided;
 
 const PERPENDICULAR_SIDE: f64 = 1.0e-9;
+const STRAIGHT_CARRIER: f64 = 1e-9;
 const TRANSVERSE_CYLINDER: f64 = 1.0e-9;
 const SAME_SIDE_SINE: f64 = 4.472_135_953_881_546e-5;
 

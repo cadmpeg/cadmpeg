@@ -174,6 +174,7 @@ use cadmpeg_core::CodecError;
 use crate::container::ContainerScan;
 use crate::design::decode::sampled_fingerprint;
 use crate::design::decode::text::design_record_id;
+use crate::loss::named_records::NamedRecords;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 use cadmpeg_f3d_native::bytes::{take_reference, Reference};
@@ -273,8 +274,12 @@ struct BindingSite {
     record: Option<(usize, u32)>,
 }
 
+fn component_name(bulk_name: &str, entity: u64) -> String {
+    format!("component {entity} of {bulk_name}")
+}
+
 fn insert_component_naming_space(
-    state: (&mut ComponentBindings, &mut usize),
+    state: (&mut ComponentBindings, &mut NamedRecords),
     bulk_name: &str,
     site: BindingSite,
     component_record_index: u64,
@@ -310,13 +315,15 @@ fn insert_component_naming_space(
         return Ok(());
     }
     if name.is_some() {
-        *reference_contexts += bindings
+        for _ in bindings
             .iter()
             .filter(|(binding, _)| binding.name.is_none())
-            .count();
+        {
+            reference_contexts.push(&component_name(bulk_name, component_record_index));
+        }
         bindings.retain(|(binding, _)| binding.name.is_some());
     } else if bindings.iter().any(|(binding, _)| binding.name.is_some()) {
-        *reference_contexts += 1;
+        reference_contexts.push(&component_name(bulk_name, component_record_index));
         return Ok(());
     }
     let new_name = name.as_ref().map(|(name, _)| name);
@@ -433,8 +440,8 @@ fn linked_component_binding(
 #[derive(Debug)]
 pub(crate) struct DecodedComponentNamingSpaces {
     pub(crate) spaces: Vec<DesignComponentNamingSpace>,
-    pub(crate) unbound: usize,
-    pub(crate) reference_contexts: usize,
+    pub(crate) unbound: NamedRecords,
+    pub(crate) reference_contexts: NamedRecords,
 }
 
 fn is_component_naming_space_type(design_type: &SegmentTypeData) -> bool {
@@ -484,8 +491,8 @@ pub(crate) fn decode_component_naming_spaces(
     scan: &ContainerScan,
 ) -> Result<DecodedComponentNamingSpaces, CodecError> {
     let mut out = Vec::new();
-    let mut unbound = 0;
-    let mut reference_contexts = 0;
+    let mut unbound = NamedRecords::default();
+    let mut reference_contexts = NamedRecords::default();
     for meta_entry in scan
         .entries
         .iter()
@@ -662,10 +669,13 @@ pub(crate) fn decode_component_naming_spaces(
                 component_name_after_context_uuid(bytes, uuid_offset),
             )?;
         }
-        unbound += component_entities
+        let missing = component_entities
             .iter()
             .filter(|entity| !by_component.contains_key(entity))
-            .count();
+            .collect::<std::collections::BTreeSet<_>>();
+        for entity in missing {
+            unbound.push(&component_name(bulk_name, *entity));
+        }
         out.extend(by_component.into_values().flatten().map(|(space, _)| space));
     }
     out.sort_by(|a, b| a.id.cmp(&b.id));

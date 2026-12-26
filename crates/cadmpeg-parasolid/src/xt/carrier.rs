@@ -33,7 +33,7 @@ pub mod pcurves;
 pub(crate) mod polyline;
 mod revolution;
 pub mod support_uv;
-mod sweep;
+pub(crate) mod sweep;
 
 use std::collections::BTreeMap;
 

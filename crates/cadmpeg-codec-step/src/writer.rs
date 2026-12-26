@@ -116,6 +116,7 @@ step_tallies! {
     MechanicalDesignGeometricPresentationRepresentation => "MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION",
 }
 
+mod placement;
 pub(crate) mod target;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -566,7 +567,7 @@ impl Emitter {
     }
 
     pub(crate) fn supports_operator_3d(&self) -> bool {
-        !matches!(self.schema, StepSchema::Ap203Edition1)
+        self.schema.supports_operator_3d()
     }
 
     pub(crate) fn real(v: f64) -> String {
