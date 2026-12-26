@@ -758,7 +758,7 @@ where
             [u0_vec.z, u1_vec.z, u2_vec.z, 0.0],
         ];
         cadmpeg_ir::transform::Transform::affine(unit_rows)?
-            .is_rigid_within(ORTHOGONALITY_TOLERANCE)?;
+            .rigid_mirrored(ORTHOGONALITY_TOLERANCE)?;
         let transform = cadmpeg_ir::transform::Transform::affine([
             [img0[0], img1[0], img2[0], tr[0]],
             [img0[1], img1[1], img2[1], tr[1]],

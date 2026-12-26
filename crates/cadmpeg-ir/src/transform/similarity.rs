@@ -111,11 +111,10 @@ impl Transform {
         Gram::of(self.linear_columns().map(FiniteVector3::get)).deviation_from(1.0)
     }
 
-    /// Classifies whether the linear part is rigid within `tolerance`
-    /// (measured by [`Self::rigid_deviation`]), returning `Some(true)` for a
-    /// reflection and `Some(false)` for a proper rigid motion.
+    /// Whether a linear part that is rigid within `tolerance`, measured by
+    /// [`Self::rigid_deviation`], is a reflection. `None` when it is not rigid.
     #[must_use]
-    pub fn is_rigid_within(self, tolerance: f64) -> Option<bool> {
+    pub fn rigid_mirrored(self, tolerance: f64) -> Option<bool> {
         if self.rigid_deviation() > tolerance {
             return None;
         }

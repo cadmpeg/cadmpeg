@@ -8,6 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::transform::Transform;
 use serde_json::Value as JsonValue;
 
@@ -1513,11 +1514,7 @@ pub(crate) fn replay_instances(
 
 /// Convert a column-major 4x4 transform matrix in metres to a CADIR affine transform in mm.
 pub(crate) fn mat4_meters_to_transform(m: &[f64; 16]) -> Option<Transform> {
-    Transform::affine([
-        [m[0], m[4], m[8], m[12] * MM_PER_METER],
-        [m[1], m[5], m[9], m[13] * MM_PER_METER],
-        [m[2], m[6], m[10], m[14] * MM_PER_METER],
-    ])
+    mat4_to_transform(m)?.scaled_translation(PositiveReal::new(MM_PER_METER)?)
 }
 
 /// Return true if `mat` is within `IDENTITY_TOL` of the 4x4 identity matrix.
@@ -1556,7 +1553,7 @@ pub(crate) fn rigid_mat4_from_msgpack(value: &MsgPackValue) -> Option<[f64; 16]>
     {
         return None;
     }
-    (mat4_to_transform(&m)?.is_rigid_within(ORTHO_TOL) == Some(false)).then_some(m)
+    (mat4_to_transform(&m)?.rigid_mirrored(ORTHO_TOL) == Some(false)).then_some(m)
 }
 
 #[cfg(test)]

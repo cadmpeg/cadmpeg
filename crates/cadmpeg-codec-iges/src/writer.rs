@@ -8186,7 +8186,7 @@ fn placement(origin: Point3, x_axis: Vector3, y_axis: Vector3) -> Result<Placeme
 
 fn rigid_placement(transform: cadmpeg_ir::transform::Transform) -> Option<Placement> {
     const EPS_RIGID_PLACEMENT: f64 = 1.0e-9;
-    let reflected = transform.is_rigid_within(EPS_RIGID_PLACEMENT)?;
+    let reflected = transform.rigid_mirrored(EPS_RIGID_PLACEMENT)?;
     let raw = transform.affine_rows();
     let mut rows = [[FiniteReal::ZERO; 4]; 3];
     for (dst, src) in rows.iter_mut().zip(raw) {

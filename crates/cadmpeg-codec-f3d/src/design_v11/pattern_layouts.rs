@@ -799,7 +799,7 @@ fn reflection(stored: &DesignMirrorConstruction, source: &mut Source<'_>) -> Mir
                 .plane_selection_record_index
                 .unwrap_or(stored.plane_group_record_index);
             let mut pick = source.read.pick(source.scope, record);
-            let mut resolved = stored.plane.and_then(solved_plane);
+            let mut resolved = stored.plane.map(solved_plane);
             if resolved.is_some() && source.read.is_foreign_origin_plane(source.scope, record) {
                 resolved = resolved.and_then(|plane| placed(plane, placement));
                 if placement.is_none() {
@@ -1024,13 +1024,13 @@ fn placed(plane: PlaneValue, placement: Option<Transform>) -> Option<PlaneValue>
     })
 }
 
-fn solved_plane(plane: DesignPlane) -> Option<PlaneValue> {
+fn solved_plane(plane: DesignPlane) -> PlaneValue {
     let normal = plane.normal();
-    Some(PlaneValue {
+    PlaneValue {
         origin: plane.origin(),
         normal,
         x_axis: cadmpeg_ir::units::reference::ReferenceRule::F3D_SOLVED_PLANE.direction(normal),
-    })
+    }
 }
 
 pub(super) fn path(

@@ -268,7 +268,7 @@ impl Transform {
 
     /// Whether this is a finite, right-handed rigid transform.
     pub fn is_proper_rigid(&self) -> bool {
-        self.is_rigid_within(similarity::EPS_RIGID) == Some(false)
+        self.rigid_mirrored(similarity::EPS_RIGID) == Some(false)
     }
 
     /// Whether `self` agrees with `other`: their translations lie within

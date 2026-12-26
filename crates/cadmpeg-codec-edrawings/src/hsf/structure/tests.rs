@@ -805,7 +805,7 @@ fn node_metadata_text_slots_are_extracted() {
 }
 
 #[test]
-fn nested_hsf_matrix_overflow_does_not_store_nan_and_canceling_terms_stay_exact() {
+fn a_nested_matrix_whose_product_overflows_is_ignored_and_canceling_terms_stay_exact() {
     let mut overflow = Stream::new();
     overflow
         .open("assempart0")
@@ -816,14 +816,14 @@ fn nested_hsf_matrix_overflow_does_not_store_nan_and_canceling_terms_stay_exact(
         .close()
         .raw(b"z");
     let (_, structure) = collect(overflow.bytes(), Grammar::new(19, 10));
-    let matrix = structure.nodes[0].matrix;
-    assert!(
-        matrix.is_none_or(|m| m.iter().all(|v| v.is_finite())),
-        "overflowing composition must not store NaN/Inf: {matrix:?}"
+    assert_eq!(
+        structure.nodes[0].matrix,
+        Some(translation([3.0e38_f32, 0.0, 0.0]))
     );
+    assert_eq!(structure.ignored_matrices, 1);
 
-    let big = (1_u64 << 30) as f32;
-    let big_sq = (1_u64 << 60) as f32;
+    let big = 32_768.0_f32 * 32_768.0;
+    let big_sq = big * big;
     let outer = [
         big, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, -big_sq, 0.0, 0.0,
     ];

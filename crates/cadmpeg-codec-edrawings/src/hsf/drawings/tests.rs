@@ -1245,8 +1245,8 @@ fn sheared_large_scale_nested_transform_rejects_circle_as_non_uniform() {
 
 #[test]
 fn nested_2d_drawing_transforms_preserve_canceling_terms() {
-    let big = (1_u64 << 30) as f32;
-    let big_sq = (1_u64 << 60) as f32;
+    let big = 32_768.0_f32 * 32_768.0;
+    let big_sq = big * big;
     let mut s = Vec::new();
     push_open(&mut s, "sheet0");
     push_open(&mut s, "view0");

@@ -1495,10 +1495,7 @@ fn collect_dim_subtree(
                         continue;
                     }
                     saw_local_matrix = true;
-                    local_matrix = match inherited_matrix {
-                        Some(outer) => compose_row(&m, &outer),
-                        None => Some(m),
-                    };
+                    local_matrix = Some(out.composed(m, inherited_matrix));
                     if name.starts_with("textseg") && out.fallback_matrix.is_none() {
                         out.fallback_matrix = local_matrix;
                     }
@@ -1520,16 +1517,9 @@ fn collect_dim_subtree(
                     let child_matrix = closed
                         .and_then(|cid| tree.segment(cid))
                         .and_then(|child_seg| first_segment_matrix(tree, child_seg).0);
-                    let mat = match (child_matrix, local_matrix) {
-                        (Some(child_m), Some(outer)) => match compose_row(&child_m, &outer) {
-                            Some(composed) => Some(composed),
-                            None => {
-                                out.non_rigid_matrices += 1;
-                                None
-                            }
-                        },
-                        (Some(child_m), None) => Some(child_m),
-                        (None, outer) => outer,
+                    let mat = match child_matrix {
+                        Some(inner) => Some(out.composed(inner, local_matrix)),
+                        None => local_matrix,
                     };
                     if mat.is_some_and(|m| rigid_matrix(&m).is_none()) {
                         out.non_rigid_matrices += 1;
@@ -1693,6 +1683,18 @@ struct DimCollect {
     undecoded_texts: usize,
     non_rigid_matrices: usize,
     extra_matrices: usize,
+}
+
+impl DimCollect {
+    /// `inner` placed in `outer`. An `inner` whose product overflows is not
+    /// applied.
+    fn composed(&mut self, inner: [f32; 12], outer: Option<[f32; 12]>) -> [f32; 12] {
+        let Some(outer) = outer else { return inner };
+        compose_row(&inner, &outer).unwrap_or_else(|| {
+            self.extra_matrices += 1;
+            outer
+        })
+    }
 }
 
 struct DimText {

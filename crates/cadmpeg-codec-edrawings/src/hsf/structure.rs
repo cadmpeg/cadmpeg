@@ -1101,46 +1101,28 @@ impl Extractor<'_, '_, '_> {
                     let Some(Record::ModellingMatrix(matrix)) = self.tree.parse_record(span) else {
                         continue;
                     };
-                    if matches!(role, Role::Part | Role::Node(_)) {
-                        if let Some(target) =
-                            node.and_then(|index| self.structure.nodes.get_mut(index))
-                        {
-                            if seen_matrix {
-                                if !is_identity_matrix(&matrix) {
-                                    self.structure.ignored_matrices += 1;
-                                    if !self
-                                        .structure
-                                        .ignored_matrix_segments
-                                        .contains(&segment.name)
-                                    {
-                                        self.structure
-                                            .ignored_matrix_segments
-                                            .insert(segment.name.clone());
-                                    }
+                    let ignored = if matches!(role, Role::Part | Role::Node(_)) {
+                        node.and_then(|index| self.structure.nodes.get_mut(index))
+                            .is_some_and(|target| {
+                                if std::mem::replace(&mut seen_matrix, true) {
+                                    return true;
                                 }
-                            } else {
-                                seen_matrix = true;
-                                target.matrix = match target.matrix {
-                                    Some(outer) => compose_row(&matrix, &outer),
+                                let placed = match &target.matrix {
+                                    Some(outer) => compose_row(&matrix, outer),
                                     None => Some(matrix),
                                 };
-                            }
-                        }
-                    } else if !is_drawing_2d
-                        && !is_drawing_3d
-                        && (body.is_some() || node.is_some())
-                        && !is_identity_matrix(&matrix)
-                    {
+                                let overflows = placed.is_none();
+                                target.matrix = placed.or(target.matrix);
+                                overflows
+                            })
+                    } else {
+                        !is_drawing_2d && !is_drawing_3d && (body.is_some() || node.is_some())
+                    };
+                    if ignored && !is_identity_matrix(&matrix) {
                         self.structure.ignored_matrices += 1;
-                        if !self
-                            .structure
+                        self.structure
                             .ignored_matrix_segments
-                            .contains(&segment.name)
-                        {
-                            self.structure
-                                .ignored_matrix_segments
-                                .insert(segment.name.clone());
-                        }
+                            .insert(segment.name.clone());
                     }
                 }
                 RecordKind::Include { path, .. } => {

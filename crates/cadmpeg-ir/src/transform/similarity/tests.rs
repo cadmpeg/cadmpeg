@@ -213,10 +213,10 @@ fn planar_similarity_and_rigid_classification_handle_scale_and_overflow() {
 
 #[test]
 fn rigid_within_classifies_proper_reflected_and_non_rigid_transforms() {
-    assert_eq!(map(turned(1.0)).is_rigid_within(1.0e-9), Some(false));
-    assert_eq!(map(turned(-1.0)).is_rigid_within(1.0e-9), Some(true));
-    assert_eq!(map(turned(1.001)).is_rigid_within(1.0e-5), None);
+    assert_eq!(map(turned(1.0)).rigid_mirrored(1.0e-9), Some(false));
+    assert_eq!(map(turned(-1.0)).rigid_mirrored(1.0e-9), Some(true));
+    assert_eq!(map(turned(1.001)).rigid_mirrored(1.0e-5), None);
     let slightly_perturbed = map([[1.0, 1.0e-6, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]);
-    assert_eq!(slightly_perturbed.is_rigid_within(1.0e-7), None);
-    assert_eq!(slightly_perturbed.is_rigid_within(1.0e-5), Some(false));
+    assert_eq!(slightly_perturbed.rigid_mirrored(1.0e-7), None);
+    assert_eq!(slightly_perturbed.rigid_mirrored(1.0e-5), Some(false));
 }
