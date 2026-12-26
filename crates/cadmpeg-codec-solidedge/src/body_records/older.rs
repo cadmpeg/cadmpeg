@@ -56,7 +56,14 @@ fn record_at(bytes: &[u8], at: usize) -> Option<(Option<DesignBody>, usize)> {
         next = next.checked_add(ones::LEN)?;
     }
     let (features, next) = id_list(bytes, next)?;
-    Some((design.then_some(DesignBody { creator, features }), next))
+    Some((
+        design.then_some(DesignBody {
+            body: None,
+            creator,
+            features,
+        }),
+        next,
+    ))
 }
 
 pub(crate) fn stores_no_record(cluster: &Cluster<'_>, types: &TypeTable) -> bool {

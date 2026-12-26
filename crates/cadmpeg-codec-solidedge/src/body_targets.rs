@@ -12,6 +12,7 @@ use crate::construction_features::{EXTRUDE_FUNCTION, INTERSECTION_FUNCTION};
 use crate::features::{feature_id, Kind, Listed};
 use crate::loss::SolidEdgeLossCode;
 
+pub(crate) mod recorded;
 pub(crate) mod unrecorded;
 
 pub(crate) fn project(

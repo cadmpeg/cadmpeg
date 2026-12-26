@@ -7,6 +7,7 @@
 //! does not state, stays unresolved and adds `feature.extent-unread`. Stored
 //! lengths are metres; the design states millimetres.
 
+mod combination;
 mod open_side;
 mod sheet_cut;
 
@@ -1105,7 +1106,7 @@ fn first_features(listed: &[Listed]) -> impl Iterator<Item = u32> + '_ {
         .map(|entry| entry.object)
 }
 
-fn create_body(operation: &mut FeatureOperation) {
+pub(crate) fn create_body(operation: &mut FeatureOperation) {
     let Some(output) = operation.solid_output_mut() else {
         return;
     };
@@ -1300,7 +1301,9 @@ pub(crate) fn project(
                         format!("feature object {object_id:#x}: the key point limit uses the topology proxy identifier as a native vertex pick; its portable persistent topology reference is not resolved")
                     ));
                 }
-                if profiles.len() > 1 {
+                if profiles.len() > 1
+                    && !combination::settled(cluster, types, function, &profiles)
+                {
                     losses.push(
                         SolidEdgeLossCode::FeatureProfileCombinationAssumed.note(format!(
                             "feature object {object_id:#x}: consecutive profiles are assumed to \

@@ -39,6 +39,7 @@ const ENTRIES_PER_BLOCK_BYTE: usize = 8;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DesignBody {
+    pub(crate) body: Option<u32>,
     pub(crate) creator: u32,
     pub(crate) features: BTreeSet<u32>,
 }
@@ -150,6 +151,11 @@ pub(crate) fn creator_body_ids(
 }
 
 pub(crate) fn sole_design_body(cluster: &Cluster<'_>, types: &TypeTable) -> Option<DesignBody> {
+    let [body] = <[DesignBody; 1]>::try_from(design_records(cluster, types)?).ok()?;
+    Some(body)
+}
+
+pub(crate) fn design_records(cluster: &Cluster<'_>, types: &TypeTable) -> Option<Vec<DesignBody>> {
     let older_form = types.has_legacy_feature_storage();
     let mut sets = cluster
         .objects()
@@ -164,8 +170,7 @@ pub(crate) fn sole_design_body(cluster: &Cluster<'_>, types: &TypeTable) -> Opti
     if sets.next().is_some() {
         return None;
     }
-    let [body] = <[DesignBody; 1]>::try_from(found).ok()?;
-    Some(body)
+    Some(found)
 }
 
 fn table_end(bytes: &[u8]) -> Option<usize> {
@@ -229,6 +234,7 @@ fn design_bodies(records: Vec<Record>) -> Vec<DesignBody> {
         .filter(|record| record.kind == KIND_DESIGN)
         .filter_map(|record| {
             Some(DesignBody {
+                body: Some(record.body_id),
                 creator: record.creator?,
                 features: record.features,
             })

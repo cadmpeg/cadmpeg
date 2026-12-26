@@ -107,6 +107,7 @@ fn the_sole_body_record_states_the_target_of_a_listed_cut_between_patterns() {
         entry(3, Kind::Group),
     ];
     let record = |creator, features: &[u32]| DesignBody {
+        body: Some(1),
         creator,
         features: features.iter().copied().collect(),
     };
@@ -255,3 +256,5 @@ fn an_older_part_without_records_takes_its_one_body_by_assumption() {
     listed[0] = entry(0, "JMCutoutFunction");
     assert_eq!(unrecorded(&listed), (vec![false; 5], 0));
 }
+
+mod cutouts;

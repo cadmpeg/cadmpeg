@@ -1838,6 +1838,8 @@ pub(crate) fn project<'a>(
             if crate::body_records::older::stores_no_record(cluster, types) {
                 crate::body_targets::unrecorded::project(&listed, ir, losses);
             }
+        } else {
+            crate::body_targets::recorded::project(cluster, types, &listed, ir, losses);
         }
     }
     let pending = ir

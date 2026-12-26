@@ -608,3 +608,37 @@ fn dressup_edge_selection_emits_g1_rule_for_smooth_edge_seq_and_keeps_others_nam
             .all(|pick| pick.native.is_none() && pick.witness.is_some()));
     }
 }
+
+#[test]
+fn whole_body_lists_refuse_bad_counts_members_and_repeated_identifiers() {
+    use crate::test_support::bodies::body_proxy;
+
+    for ids in [&[1][..], &[101, 1][..]] {
+        assert_eq!(
+            super::picked_bodies(&body_proxy(ids)),
+            Some(ids.iter().copied().collect())
+        );
+    }
+    let good = body_proxy(&[1, 101]);
+    for length in 0..good.len() {
+        assert_eq!(super::picked_bodies(&good[..length]), None);
+    }
+    for (at, value) in [(16, 0), (17, 2), (29, 1), (46, 2)] {
+        let mut bytes = good.clone();
+        bytes[at] = value;
+        assert_eq!(super::picked_bodies(&bytes), None);
+    }
+    for count in [0_u32, 1, 3, u32::MAX] {
+        let mut bytes = good.clone();
+        bytes[25..29].copy_from_slice(&count.to_le_bytes());
+        if count == 1 {
+            assert_eq!(super::picked_bodies(&bytes), Some([1].into()));
+        } else {
+            assert_eq!(super::picked_bodies(&bytes), None);
+        }
+    }
+    assert_eq!(super::picked_bodies(&body_proxy(&[1, 1])), None);
+    let mut named_face = body_proxy(&[1]);
+    named_face[30..34].copy_from_slice(&1_u32.to_le_bytes());
+    assert_eq!(super::picked_bodies(&named_face), None);
+}

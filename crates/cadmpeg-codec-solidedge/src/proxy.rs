@@ -5,6 +5,8 @@
 //!
 //! Stored lengths are metres; the design states millimetres.
 
+use std::collections::BTreeSet;
+
 use cadmpeg_core::decode::{bounded_len, View};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::{Base64Bytes, NativeName, NativeNameValue};
@@ -24,7 +26,10 @@ use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 pub(crate) mod monikers;
 
 use crate::extents::MM_PER_M;
-use crate::layout::{bend_arc, spline_edge, spline_face, topology_proxy};
+use crate::layout::{
+    bend_arc, spline_edge, spline_face, topology_proxy, topology_proxy_bodies as bodies,
+    topology_proxy_body as member,
+};
 use crate::psm::Object;
 
 pub(crate) const PROXY_CLASS: &str = "CLSID_JMTopologyProxy";
@@ -112,6 +117,33 @@ pub(crate) fn picked_body(bytes: &[u8]) -> Option<u32> {
         return None;
     }
     View::u32_le_at(bytes, topology_proxy::BODY_KEY)
+}
+
+pub(crate) fn picked_bodies(bytes: &[u8]) -> Option<BTreeSet<u32>> {
+    if let Some(body) = picked_body(bytes) {
+        return Some(BTreeSet::from([body]));
+    }
+    if bytes.get(bodies::MARKER) != Some(&bodies::MARKER_VALUE)
+        || bytes.get(bodies::ENTITY_KIND) != Some(&8)
+    {
+        return None;
+    }
+    let count = View::u32_le_at(bytes, bodies::COUNT)?;
+    let count = bounded_len(
+        u64::from(count),
+        member::LEN,
+        bytes.len().checked_sub(bodies::LEN)?,
+    )?;
+    let mut picked = BTreeSet::new();
+    for index in 0..count {
+        let at = bodies::LEN.checked_add(index.checked_mul(member::LEN)?)?;
+        if bytes.get(at.checked_add(member::ENTITY_KIND)?) != Some(&ENTITY_BODY)
+            || !picked.insert(View::u32_le_at(bytes, at.checked_add(member::BODY_KEY)?)?)
+        {
+            return None;
+        }
+    }
+    (!picked.is_empty()).then_some(picked)
 }
 
 pub(crate) fn has_several_records(bytes: &[u8]) -> bool {

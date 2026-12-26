@@ -347,7 +347,7 @@ fn consecutive_profiles_share_the_shifted_extent() {
                     .iter()
                     .filter(|code| code.as_str() == "feature.profile-combination-assumed")
                     .count(),
-                usize::from(count > 1)
+                usize::from(count > 1 && function == EXTRUDE)
             );
             assert!(!codes(&result)
                 .iter()
