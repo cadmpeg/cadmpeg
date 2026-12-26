@@ -340,7 +340,7 @@ fn a_fin_curve_on_its_face_is_the_parameter_curve_of_the_coedge() {
                 &[2, 2],
             )
             .sp_curve(100, 10, 101)
-            .trimmed_curve(103, 100, [[0.0; 3]; 2], [0.5, 0.0]);
+            .trimmed_curve(103, 100, [[0.0; 3]; 2], [0.0, 0.5]);
         let result = decode_partition(relinked(
             test_support::cube_partition(),
             &[(62, "curve", 103)],
@@ -370,7 +370,7 @@ fn a_fin_curve_on_its_face_is_the_parameter_curve_of_the_coedge() {
         };
         assert_eq!(
             use_.parameter_range.map(|range| range.endpoints()),
-            Some([0.5, 0.0])
+            Some([0.0, 0.5])
         );
         let cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs { nurbs } =
             &ir.geometry.pcurves[0].geometry
