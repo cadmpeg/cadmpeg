@@ -6111,14 +6111,6 @@ pub(crate) fn parameter_records_for_rows_cached(
                     )
                     .or_else(|| record.type24_round_frame(cache)),
                 };
-                if frame.is_some()
-                    && cylinder_frame_readers::complete_rows::point_outline(&record.body)
-                {
-                    losses.push(crate::loss::CreoLossCode::CylinderPointOutlineAssumed.note(format!(
-                        "Cylinder {} at byte {} assumes that its half-turn frame applies to its one-point outline",
-                        row.id, row.offset,
-                    )));
-                }
                 let split_bounds = if refused {
                     None
                 } else {

@@ -824,6 +824,13 @@ fn perpendicular_round_edge_cylinder_frame(
         .ok_or(PerpendicularRoundEdgeFailure::CarrierValidationFailure)
 }
 
+fn point_outline_assumed(id: u32, offset: usize) -> cadmpeg_ir::report::loss::LossNote {
+    crate::loss::CreoLossCode::CylinderPointOutlineAssumed.note(format!(
+        "Cylinder {id} at byte {offset} assumes that its half-turn frame applies to its \
+         one-point outline"
+    ))
+}
+
 pub(in super::super) fn transfer_positional_cylinders(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -1238,6 +1245,27 @@ pub(in super::super) fn transfer_positional_cylinders(
         summary.round_edge_transferred_carriers +=
             usize::from(mechanism == CylinderFrameMechanism::RoundEdgeEndpoint);
     }
+    let visible = scan
+        .surfaces
+        .parameters
+        .iter()
+        .filter(|record| {
+            !scan
+                .surfaces
+                .withheld_cap_surface_ids
+                .contains(&record.surface_id)
+        });
+    transfer_losses.extend(
+        visible
+            .chain(&scan.surfaces.nonvisible_parameters)
+            .filter(|record| {
+                record.positional_cylinder_frame().is_some()
+                    && crate::surface::cylinder_frame_readers::complete_rows::point_outline(
+                        &record.body,
+                    )
+            })
+            .map(|record| point_outline_assumed(record.surface_id, record.offset)),
+    );
     for (row, (frame, point_outline)) in named_rows {
         if scan.surfaces.withheld_cap_surface_ids.contains(&row.id) {
             continue;
@@ -1254,10 +1282,7 @@ pub(in super::super) fn transfer_positional_cylinders(
             ),
         ));
         if point_outline {
-            transfer_losses.push(crate::loss::CreoLossCode::CylinderPointOutlineAssumed.note(format!(
-                "Cylinder {} at byte {} assumes that its half-turn frame applies to its one-point outline",
-                row.id, row.offset,
-            )));
+            transfer_losses.push(point_outline_assumed(row.id, row.offset));
         }
         if let Some(surface) = ir
             .geometry

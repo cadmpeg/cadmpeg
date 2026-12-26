@@ -234,7 +234,7 @@ fn prototype_fields(prototype: &SurfacePrototypeRecord) -> Option<([f64; 12], f6
     }
 }
 
-pub(in crate::surface) fn point_outline(body: &[u8]) -> bool {
+pub(crate) fn point_outline(body: &[u8]) -> bool {
     let mut view = View::over_retained(body);
     Envelope::read(body, &mut view).is_some_and(|envelope| {
         let [first, second] = envelope.corners;
