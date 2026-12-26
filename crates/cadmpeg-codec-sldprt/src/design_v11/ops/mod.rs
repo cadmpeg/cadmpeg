@@ -67,6 +67,8 @@ pub(super) struct Out {
     sweep_laws: Vec<FeatureId>,
     sweep_walls: Vec<FeatureId>,
     draft_roles: Vec<FeatureId>,
+    /// The drafts whose pull runs along the normal of its reference.
+    draft_pulls: Vec<FeatureId>,
     chamfer_orders: Vec<FeatureId>,
     chamfer_references: Vec<FeatureId>,
     chamfer_flags: Vec<FeatureId>,
@@ -408,6 +410,14 @@ impl Out {
                  they merge: {}",
                 self.sweep_merges.len(),
                 NamedCount::of(features)
+            )));
+        }
+        if !self.draft_pulls.is_empty() {
+            notes.push(SldprtLossCode::DesignDraftPullSenseAssumed.note(format!(
+                "{} drafts state the plane that gives their pull and no sense that the decoder \
+                 reads: {}. Assumed: the pull runs along the normal of the plane.",
+                self.draft_pulls.len(),
+                NamedCount::of(&self.draft_pulls),
             )));
         }
         if !self.draft_roles.is_empty() {

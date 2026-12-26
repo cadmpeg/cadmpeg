@@ -377,6 +377,7 @@ fn generate_inventor_submodule_seeds() -> Result<(), SeedError> {
     )?;
     write_seed("seeds/ironcad_codec", "minimal", &synthetic_ironcad_seed()?)?;
     write_seed("seeds/shapr3d_codec", "minimal", &synthetic_shapr3d_seed()?)?;
+    write_seed("seeds/vwx_codec", "minimal", &synthetic_vwx_seed())?;
     write_seed("seeds/compound_snapshot", "minimal", &cfb)?;
     write_seed(
         "seeds/inventor_database",
@@ -700,6 +701,31 @@ fn synthetic_shapr3d_seed() -> std::io::Result<Vec<u8>> {
         writer.finish().map_err(std::io::Error::other)?;
     }
     Ok(cursor.into_inner())
+}
+
+fn synthetic_vwx_seed() -> Vec<u8> {
+    const HDR_LEN: usize = 0x94;
+    const DOC_LEN: usize = 0x10;
+    // Uncompressed body holding one 16-byte record (8-byte LE length + 8-byte payload).
+    const BODY_LEN: usize = 16;
+    const TOTAL_LEN: usize = HDR_LEN + DOC_LEN + BODY_LEN;
+    const TOTAL_LEN_U32: u32 = 0x94 + 0x10 + 16;
+
+    let mut file = [0_u8; TOTAL_LEN];
+    file[0x00..0x04].copy_from_slice(&0x10_u32.to_be_bytes());
+    file[0x08..0x0c].copy_from_slice(&0x94_u32.to_be_bytes());
+    file[0x0c..0x0e].copy_from_slice(&[0x00, 0x20]);
+    let banner = b"VectorWorks 210";
+    file[0x0e..0x0e + banner.len()].copy_from_slice(banner);
+    file[0x34..0x38].copy_from_slice(&210_u32.to_be_bytes());
+    file[0x38..0x3a].copy_from_slice(&0x0100_u16.to_be_bytes());
+    file[0x3a..0x46].copy_from_slice(b"VectorWorks\0");
+    file[0x54..0x58].copy_from_slice(&TOTAL_LEN_U32.to_be_bytes());
+    file[0x90..0x92].copy_from_slice(&0_u16.to_be_bytes());
+    file[HDR_LEN..HDR_LEN + 4].copy_from_slice(&0x10_u32.to_le_bytes());
+    file[HDR_LEN + DOC_LEN..HDR_LEN + DOC_LEN + 8].copy_from_slice(&16_u64.to_le_bytes());
+    file[HDR_LEN + DOC_LEN + 8..TOTAL_LEN].copy_from_slice(b"VWXSEED!");
+    file.to_vec()
 }
 
 fn synthetic_registry_seed() -> Vec<u8> {

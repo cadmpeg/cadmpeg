@@ -53,7 +53,9 @@ fn typed_v11_units_clear_only_their_own_untyped_unit_diagnostic() {
         )
         .unwrap();
         assert_eq!(losses.len(), 1);
-        assert!(losses[0].message.starts_with("1 decoded Design parameter"));
+        assert_eq!(losses[0].code, F3dLossCode::ParameterUnitUntyped.kind());
+        assert!(losses[0].message.contains(&other.id));
+        assert!(!losses[0].message.contains(&mass.id));
         ir.native
             .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"))
             .set_arena(ctx, "design_parameters", std::slice::from_ref(&mass))
@@ -79,7 +81,8 @@ fn typed_v11_units_clear_only_their_own_untyped_unit_diagnostic() {
             &mut losses,
         )
         .unwrap();
-        assert!(losses[0].message.starts_with("2 decoded Design parameter"));
+        assert!(losses[0].message.contains(&mass.id));
+        assert!(losses[0].message.contains(&other.id));
     });
 }
 
@@ -215,9 +218,9 @@ fn design_projection_gaps_count_native_equal_relations_of_two_ellipses() {
         .unwrap(),
     );
     let gaps = super::super::design_projection_gaps(&native, &sketches).unwrap();
-    assert_eq!(gaps.native_sketch_relations, 5);
-    assert_eq!(gaps.native_equal_ellipses, 2);
-    assert_eq!(gaps.native_dimensions, 1);
+    assert_eq!(gaps.native_sketch_relations.count(), 5);
+    assert_eq!(gaps.native_equal_ellipses.count(), 2);
+    assert_eq!(gaps.native_dimensions.count(), 1);
     let mut report =
         cadmpeg_ir::codec::DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
             cadmpeg_core::decode::DecodeDepth::Design,
@@ -230,9 +233,7 @@ fn design_projection_gaps_count_native_equal_relations_of_two_ellipses() {
         .filter(|loss| loss.code == crate::loss::F3dLossCode::SketchEqualEllipsesNative.kind())
         .collect::<Vec<_>>();
     assert_eq!(named.len(), 1);
-    assert!(named[0]
-        .message
-        .starts_with("2 sketch relation(s) with only the equal bit on two elliptical entities"));
+    assert!(named[0].message.contains("native:sketch-relation"));
 }
 
 #[test]
@@ -377,9 +378,9 @@ fn design_projection_gaps_count_equal_owner_groups_that_withhold_an_elliptical_e
     }
 
     let gaps = super::super::design_projection_gaps(&native, &sketches).unwrap();
-    assert_eq!(gaps.withheld_equal_ellipse_groups, 2);
-    assert_eq!(gaps.native_equal_ellipses, 0);
-    assert_eq!(gaps.native_dimensions, 1);
+    assert_eq!(gaps.withheld_equal_ellipse_groups.count(), 2);
+    assert_eq!(gaps.native_equal_ellipses.count(), 0);
+    assert_eq!(gaps.native_dimensions.count(), 1);
     let mut report =
         cadmpeg_ir::codec::DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
             cadmpeg_core::decode::DecodeDepth::Design,
@@ -392,9 +393,14 @@ fn design_projection_gaps_count_equal_owner_groups_that_withhold_an_elliptical_e
         .filter(|loss| loss.code == crate::loss::F3dLossCode::SketchEqualEllipsesNative.kind())
         .collect::<Vec<_>>();
     assert_eq!(named.len(), 1);
-    assert!(named[0].message.starts_with(
-        "2 dimension locus group(s) whose owner role names the equal constraint and no other constraint"
-    ));
+    for record_index in [0, 1] {
+        assert!(named[0].message.contains(&format!(
+            "{stream}:design-dimension-locus-group#{record_index}"
+        )));
+    }
+    assert!(!named[0]
+        .message
+        .contains(&format!("{stream}:design-dimension-locus-group#2")));
 }
 
 #[test]
@@ -403,14 +409,32 @@ fn fixture_text_style_gaps_have_a_distinct_loss_count() {
         let mut native = F3dNative::default();
         native.sketch_texts.push(case.decode());
         let gaps = design_projection_gaps(&native);
+        let mut report =
+            cadmpeg_ir::codec::DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
+                cadmpeg_core::decode::DecodeDepth::Design,
+                true,
+            ));
+        super::super::report_design_projection_gaps(&mut report, &native, &Sketches::default())
+            .unwrap();
+        let code = if case.neutral_state {
+            crate::loss::F3dLossCode::SketchTextUnprojected
+        } else {
+            crate::loss::F3dLossCode::SketchTextStyleUnprojected
+        };
+        let loss = report
+            .losses
+            .iter()
+            .find(|loss| loss.code == code.kind())
+            .unwrap();
+        assert!(loss.message.contains(&native.sketch_texts[0].id));
         assert_eq!(
-            gaps.unprojected_sketch_text_styles,
+            gaps.unprojected_sketch_text_styles.count(),
             usize::from(!case.neutral_state),
             "{}",
             case.label
         );
         assert_eq!(
-            gaps.unprojected_sketch_texts,
+            gaps.unprojected_sketch_texts.count(),
             usize::from(case.neutral_state),
             "{}",
             case.label
@@ -516,7 +540,7 @@ fn design_projection_gaps_count_offsets_of_one_operand_annotation_frames() {
     }
 
     let gaps = super::super::design_projection_gaps(&native, &sketches).unwrap();
-    assert_eq!(gaps.one_operand_offset_frames, 1);
+    assert_eq!(gaps.one_operand_offset_frames.count(), 1);
     let mut report =
         cadmpeg_ir::codec::DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
             cadmpeg_core::decode::DecodeDepth::Design,
@@ -529,7 +553,8 @@ fn design_projection_gaps_count_offsets_of_one_operand_annotation_frames() {
         .filter(|loss| loss.code == crate::loss::F3dLossCode::SketchOffsetOneOperandAssumed.kind())
         .collect::<Vec<_>>();
     assert_eq!(named.len(), 1);
-    assert!(named[0].message.starts_with("1 offset dimension(s)"));
+    assert!(named[0].message.contains("native:frame-one"));
+    assert!(!named[0].message.contains("native:frame-two"));
 }
 
 #[test]
@@ -541,15 +566,33 @@ fn fixture_pattern_states_have_a_distinct_native_retention_loss_count() {
         let mut native = F3dNative::default();
         native.sketch_relations.push(case.decode());
         let gaps = design_projection_gaps(&native);
+        let mut report =
+            cadmpeg_ir::codec::DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
+                cadmpeg_core::decode::DecodeDepth::Design,
+                true,
+            ));
+        super::super::report_design_projection_gaps(&mut report, &native, &Sketches::default())
+            .unwrap();
+        let code = if neutral_state {
+            crate::loss::F3dLossCode::SketchRelationUnprojected
+        } else {
+            crate::loss::F3dLossCode::SketchPatternStateUnprojected
+        };
+        let loss = report
+            .losses
+            .iter()
+            .find(|loss| loss.code == code.kind())
+            .unwrap();
+        assert!(loss.message.contains(&native.sketch_relations[0].id));
         let unsupported = !neutral_state;
         assert_eq!(
-            gaps.unprojected_sketch_pattern_states,
+            gaps.unprojected_sketch_pattern_states.count(),
             usize::from(unsupported),
             "{}",
             case.label
         );
         assert_eq!(
-            gaps.unprojected_sketch_relations,
+            gaps.unprojected_sketch_relations.count(),
             usize::from(!unsupported),
             "{}",
             case.label

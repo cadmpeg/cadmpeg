@@ -523,7 +523,7 @@ fn a_partition_of_a_direct_schema_without_field_lists_frames_with_assumed_lists(
 
 #[test]
 fn a_partition_of_an_undecoded_schema_version_gives_up_as_undecoded() {
-    let partition = sphere_partition_of_schema(*b"14006");
+    let partition = sphere_partition_of_schema(*b"18006");
     let bytes = test_support::with_partitions(&[partition, test_support::sphere_partition()]);
     let result = test_support::decode(bytes.clone());
     assert_eq!(result.ir().geometry.bodies.len(), 1);
@@ -533,7 +533,7 @@ fn a_partition_of_an_undecoded_schema_version_gives_up_as_undecoded() {
         .iter()
         .filter(|loss| {
             loss.message
-                .contains("unsupported Parasolid schema SCH_999_14006 in partition header")
+                .contains("unsupported Parasolid schema SCH_999_18006 in partition header")
         })
         .collect();
     let [given_up] = header.as_slice() else {

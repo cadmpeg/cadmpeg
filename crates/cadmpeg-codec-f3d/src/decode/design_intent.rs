@@ -2302,19 +2302,21 @@ fn settle_companion_payloads(
         &bounds,
         followers,
     );
-    for (stream, count) in
+    for (stream, passing) in
         companions::companions_past_a_parameter(&design.design_parameter_companions, &bounds)
     {
-        losses.push(F3dLossCode::ParameterCompanionPayloadAssumed.note(format!(
-            "{count} parameter companion(s) in {stream} keep the records after a parameter with the null owner in their payload (f3d-open-items.md DR-4322)."
-        )));
+        losses.push(F3dLossCode::ParameterCompanionPayloadAssumed.note_records(
+            &passing,
+            &format!("parameter companion(s) in {stream} keep the records after a parameter with the null owner in their payload (f3d-open-items.md DR-4322)."),
+        ));
     }
-    for (stream, count) in
+    for (stream, passing) in
         companions::companions_past_a_position(&design.design_parameter_companions, &bounds)
     {
-        losses.push(F3dLossCode::ParameterCompanionPayloadAssumed.note(format!(
-            "{count} parameter companion(s) in {stream} keep a Position scope without ordered references and the records after it in their payload (f3d-open-items.md DR-4471)."
-        )));
+        losses.push(F3dLossCode::ParameterCompanionPayloadAssumed.note_records(
+            &passing,
+            &format!("parameter companion(s) in {stream} keep a Position scope without ordered references and the records after it in their payload (f3d-open-items.md DR-4471)."),
+        ));
     }
 }
 

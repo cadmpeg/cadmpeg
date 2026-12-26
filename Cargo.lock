@@ -593,6 +593,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-vwx"
+version = "0.7.17"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "memchr",
+ "serde_json",
+]
+
+[[package]]
 name = "cadmpeg-codec-xt"
 version = "0.7.17"
 dependencies = [
@@ -764,6 +776,7 @@ dependencies = [
  "cadmpeg-codec-solidedge",
  "cadmpeg-codec-step",
  "cadmpeg-codec-usd",
+ "cadmpeg-codec-vwx",
  "cadmpeg-codec-xt",
  "cadmpeg-container",
  "cadmpeg-core",
