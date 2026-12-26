@@ -438,7 +438,7 @@ fn stored_offset_distance(
     let padded = super::scalars::padded_header(&lane.native_payload, &lane.names);
     let cell = super::scalars::scalar_value_offset(&lane.native_payload, name, padded)?;
     let metres = View::f64_le_at(&lane.native_payload, cell)?;
-    let distance = Length::new(metres.abs() * NATIVE_TO_MM)?;
+    let distance = Length::new(metres.abs() * NATIVE_TO_IR)?;
     display_shows(text, distance, unit).then_some(distance)
 }
 
@@ -549,9 +549,9 @@ fn plane_data_head_at(payload: &[u8], at: usize) -> Option<(Point3, Vector3)> {
     let bytes = payload.get(at..at.checked_add(data_head::LEN)?)?;
     let scalar = |offset| View::f64_le_at(bytes, offset).filter(|value| value.is_finite());
     let point = Point3::new(
-        scalar(data_head::POINT)? * NATIVE_TO_MM,
-        scalar(data_head::POINT + 8)? * NATIVE_TO_MM,
-        scalar(data_head::POINT + 16)? * NATIVE_TO_MM,
+        scalar(data_head::POINT)? * NATIVE_TO_IR,
+        scalar(data_head::POINT + 8)? * NATIVE_TO_IR,
+        scalar(data_head::POINT + 16)? * NATIVE_TO_IR,
     );
     let normal = Vector3::new(
         scalar(data_head::NORMAL)?,
@@ -2576,8 +2576,6 @@ const COMPACT_REFERENCE_PLANE_FRAME_LEN: usize = 82;
 const COMPACT_FRAME_PREFILTER_MARGIN: f64 = 1.0e-6;
 const ANGLED_REFERENCE_PLANE_FRAME_LEN: usize = 121;
 const REFERENCE_PLANE_FRAME_TOLERANCE: f64 = 1.0e-9;
-
-const NATIVE_TO_MM: f64 = 1000.0;
 
 /// Relative tolerance within which a length literal shows a stored distance.
 const DISPLAY_LITERAL_TOLERANCE: f64 = 1.0e-9;

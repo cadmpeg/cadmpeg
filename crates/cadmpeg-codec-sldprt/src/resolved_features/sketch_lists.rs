@@ -13,6 +13,7 @@
 //! point record or a curve record"). A curve record of curve type `2` states a
 //! spline by its knot vector and control points.
 
+use super::grid::NATIVE_TO_IR;
 use super::lane_cache::LaneScanCache;
 use super::SKETCH_ANGLE_TOLERANCE;
 use crate::design_read::sketches::{Helper, SketchGeometry, SketchGeometryDefinition};
@@ -38,7 +39,6 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::f64::consts::TAU;
 
 const EPS_ARC_RADIUS_M: f64 = 1.0e-9;
-const MM_PER_M: f64 = 1000.0;
 const EPS_PLANE_OFFSET_M: f64 = 1.0e-9;
 
 /// The f32 `-1` at +13 and +31 of every record head.
@@ -1870,7 +1870,7 @@ pub(super) fn spatial_spline(
         let spline = read_spatial_spline(payload, fields)?;
         let ends = fit_point_records(payload, offset, sketch, &spline, place)?;
         let points = spline.poles.iter().map(|pole| {
-            let [x, y, z] = pole.map(|value| value * MM_PER_M);
+            let [x, y, z] = pole.map(|value| value * NATIVE_TO_IR);
             Point3::new(x, y, z)
         });
         let points = points.collect();
