@@ -2968,19 +2968,13 @@ impl AsmHistory {
                 env_gate = Some(guard);
             }
         }
-        let start_pos = order.len() - 1 - start_rank;
-        let replayed = if state_rank >= start_rank {
-            state_rank - start_rank + 1
-        } else {
-            1
-        };
-        if start_rank <= state_rank {
-            for &ordinal in order.get(position..=start_pos)?.iter().rev() {
-                let transition = self.states.get(ordinal)?.transition.as_ref()?;
-                transition
-                    .apply_envelopes_sorted(&mut face_env, &mut edge_env)
-                    .ok()?;
-            }
+        // A checkpoint of this state itself leaves nothing to replay.
+        let replayed = state_rank + 1 - start_rank;
+        for &ordinal in order.get(position..position + replayed)?.iter().rev() {
+            let transition = self.states.get(ordinal)?.transition.as_ref()?;
+            transition
+                .apply_envelopes_sorted(&mut face_env, &mut edge_env)
+                .ok()?;
         }
         if replayed >= 16 {
             let mut cache = self
