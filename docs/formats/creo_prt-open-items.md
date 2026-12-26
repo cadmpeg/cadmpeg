@@ -658,7 +658,7 @@ lane (`0d` for `0.25`, `2d <tail7>` for `40 <tail7>`). It accepts
 
 The complete row in §3.2 reads its envelope, local system, and both radii
 with one scalar lane. It precedes the partial forms above. A complete row
-with one shortened extent uses the assumption in GS-4066.
+with a shortened extent uses the assumption in GS-4066.
 
 **Need.** Type-26 positional rows that the complete row and all three partial forms reject, with
 independently known center, axis, and radii.
@@ -670,7 +670,8 @@ extent in a complete cone, torus, or sphere row?
 
 **Known.** The complete row stores ten envelope scalars, a right-handed
 local system, and the family suffix. Five stored extrema can equal the extrema
-of its parameter rectangle while the sixth lies strictly inside. The stored
+of its parameter rectangle while the sixth lies strictly inside. A cone can
+have several such extents across its axis. The stored
 frame and radii or angle remain complete. The assumption in §3.2 retains this
 carrier and charges `geometry.revolved-row-extent-assumed`.
 

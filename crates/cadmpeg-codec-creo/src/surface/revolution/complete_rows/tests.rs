@@ -77,6 +77,22 @@ fn complete_rows_refuse_invalid_domains_and_extents() {
 }
 
 #[test]
+fn a_cone_keeps_its_carrier_when_only_radial_extents_are_shortened() {
+    let shortened = |slots: &[(usize, f64)]| {
+        let mut envelope = cone_envelope(false);
+        for (slot, change) in slots {
+            *envelope.get_mut(*slot).expect("slot") += change;
+        }
+        complete_row(SurfaceKind::Cone, &body(envelope, FRAME, &[0.5]))
+            .map(|row| row.assumed_extent)
+    };
+    assert_eq!(shortened(&[]), Some(false));
+    assert_eq!(shortened(&[(4, 0.1), (9, -0.1)]), Some(true));
+    assert_eq!(shortened(&[(4, 0.1), (5, 0.1)]), None);
+    assert_eq!(shortened(&[(4, 0.1), (9, 0.1)]), None);
+}
+
+#[test]
 fn complete_rows_refuse_invalid_frames_and_suffixes() {
     for (slot, value) in [(0, 0.1), (1, -1.0), (1, 2.0), (9, f64::INFINITY)] {
         let mut frame = FRAME;
@@ -196,6 +212,20 @@ fn wholly_named_type26_requires_one_complete_frame_and_each_suffix_field() {
     assert_eq!(frame.major_radius().get(), 2.0);
     assert_eq!(frame.minor_radius().get(), 0.5);
     assert_eq!(frame.frame().origin(), [4.0, -2.0, 3.0]);
+    for (trailer, admitted) in [
+        (vec![0xe1], true),
+        (vec![0xe3], false),
+        (vec![0xe1, 0xe1], false),
+    ] {
+        let mut closed = prototype.clone();
+        closed
+            .parameters
+            .first_mut()
+            .expect("local system")
+            .body
+            .extend(trailer);
+        assert_eq!(named_torus(None, &closed).is_some(), admitted);
+    }
     for trailer in [vec![0xe3], vec![0xf1, 0xf7], vec![0xf1, 0xf7, 28, 0x18]] {
         let mut malformed = prototype.clone();
         malformed

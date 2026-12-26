@@ -3960,7 +3960,17 @@ fn named_prototype_frames_cached<'a>(
                     truncated_at_close = true;
                 }
             }
-            if scalar_body {
+            let closed_local_system = (scalar_body && name == "local_sys")
+                .then(|| {
+                    revolution::complete_rows::closed_local_system_len(
+                        &payload[value_offset..value_end],
+                    )
+                })
+                .flatten();
+            if let Some(length) = closed_local_system {
+                value_end = value_offset + length;
+                truncated_at_close = true;
+            } else if scalar_body {
                 let mut bounded = false;
                 if name == "local_sys" {
                     if let Some(length) =
@@ -4029,9 +4039,6 @@ fn prototype_block_close(body: &[u8]) -> Option<usize> {
 }
 
 fn bounded_local_system_body_len(body: &[u8], cache: &scalar::ScalarCache) -> Option<usize> {
-    if let Some(end) = revolution::complete_rows::closed_local_system_len(body) {
-        return Some(end);
-    }
     (body.first() == Some(&psb::token::SCALAR_BODY)).then_some(())?;
     let (dimensions, dimensions_end) = compact_int(body, 1);
     let (count, values_start) = compact_int(body, dimensions_end);

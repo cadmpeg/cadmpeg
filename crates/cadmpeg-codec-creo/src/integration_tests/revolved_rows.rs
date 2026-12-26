@@ -119,3 +119,43 @@ fn named_revolved_first_instance_keeps_the_following_counted_row() {
             .all(|loss| loss.code != CreoLossCode::RevolvedRowExtentAssumed.kind()));
     }
 }
+
+#[test]
+fn a_close_byte_inside_a_frame_scalar_does_not_end_the_named_local_system() {
+    assert_eq!(0.6_f64.to_be_bytes().get(1), Some(&0xe3));
+    let frame = [1.0, 0.0, 0.0, 0.0, 0.8, -0.6, 0.0, 0.6, 0.8, 4.0, -2.0, 3.0];
+    let mut envelope = torus_envelope(0.0);
+    for (slot, value) in [(4, 3.5), (5, -2.5), (6, 2.5), (7, 4.5), (8, -1.5), (9, 3.5)] {
+        *envelope.get_mut(slot).expect("corner") = value;
+    }
+    let mut payload = b"srf_array\0\xf8\x02".to_vec();
+    payload.extend_from_slice(&[7, 0x26, 4, 1, 0, 0]);
+    payload.extend(scalars(envelope));
+    payload.extend_from_slice(&[0xf7, 28]);
+    payload.extend_from_slice(b"\xe0\x00srf_prim_ptr(torus)\0");
+    for (name, value) in [("radius1", 0.0), ("radius2", 0.5)] {
+        payload.extend_from_slice(b"\xe0\x01");
+        payload.extend_from_slice(name.as_bytes());
+        payload.push(0);
+        payload.extend(scalars([value]));
+    }
+    payload.extend_from_slice(b"\xe0\x02local_sys\0\xf9\x04\x03");
+    payload.extend(scalars(frame));
+    payload.extend_from_slice(&[0xf1, 0xf7, 28, 0xe3]);
+    payload.extend_from_slice(&[8, 0x26, 4, 1, 0, 0]);
+    payload.extend(body(torus_envelope(2.0), FRAME, &[2.0, 0.5]));
+    payload.extend_from_slice(b"crv_array\0\xf8\0");
+    let result = decode_prt(&build_prt("c", &[("ND:0:VisibGeom:0", payload)]));
+    let surfaces = &result.ir().geometry.surfaces;
+    let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere)) =
+        &visible_surface(surfaces, 7).geometry
+    else {
+        panic!("named sphere");
+    };
+    assert_eq!(<[f64; 3]>::from(sphere.center().get()), [4.0, -2.0, 3.0]);
+    assert_eq!(sphere.radius().get(), 0.5);
+    assert!(matches!(
+        visible_surface(surfaces, 8).geometry,
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(_))
+    ));
+}

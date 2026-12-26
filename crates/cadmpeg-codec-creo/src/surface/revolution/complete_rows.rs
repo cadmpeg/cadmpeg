@@ -242,14 +242,19 @@ fn reproduces_extent(envelope: &Envelope, frame: &Frame, suffix: Suffix) -> Opti
     let [first, second] = envelope.corners;
     let tolerance = EPS_INLINE_WITNESS * extent_scale(envelope, frame);
     let mut inside = 0_usize;
+    let mut inside_on_axis = false;
     for (index, (a, b)) in first.into_iter().zip(second).enumerate() {
         let [low, high] = coordinate_extent(envelope, frame, suffix, index)?;
+        let on_axis = frame.axis.get(index)?.abs() >= 1.0 - super::super::EPS_INLINE_FRAME;
         for excess in [a.min(b) - low, high - a.max(b)] {
             (excess >= -tolerance).then_some(())?;
-            inside = inside.checked_add(usize::from(excess > tolerance))?;
+            let shortened = excess > tolerance;
+            inside = inside.checked_add(usize::from(shortened))?;
+            inside_on_axis |= shortened && on_axis;
         }
     }
-    (inside <= 1).then_some(inside == 1)
+    let radial_cone = matches!(suffix, Suffix::Cone { .. }) && !inside_on_axis;
+    (inside <= 1 || radial_cone).then_some(inside > 0)
 }
 
 fn carrier(frame: &Frame, suffix: Suffix) -> Option<InlineSurfaceCarrier> {
@@ -322,7 +327,7 @@ pub(in crate::surface) fn inline_body(kind: SurfaceKind, body: &[u8]) -> Option<
 
 pub(crate) fn extent_assumed_note(id: u32, offset: usize) -> cadmpeg_ir::report::loss::LossNote {
     crate::loss::CreoLossCode::RevolvedRowExtentAssumed.note(format!(
-        "Surface {id} at byte {offset} assumes one shortened extent preserves its stored carrier"
+        "Surface {id} at byte {offset} assumes its shortened outline preserves its stored carrier"
     ))
 }
 
@@ -375,7 +380,7 @@ fn named_frame(prototype: &SurfacePrototypeRecord) -> Option<Frame> {
     let body = &prototype.field("local_sys")?.body;
     body.starts_with(&LOCAL_SYSTEM_PREFIX).then_some(())?;
     let (frame, end) = read_frame(body, LOCAL_SYSTEM_PREFIX.len())?;
-    (end == body.len()).then_some(frame)
+    matches!(body.get(end..)?, [] | [0xe1]).then_some(frame)
 }
 
 fn whole_envelope(parameter: &SurfaceParameterRecord) -> Option<Envelope> {

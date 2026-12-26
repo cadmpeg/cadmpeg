@@ -2147,10 +2147,11 @@ one. Pairwise dot products have magnitude at most `1e-9`, and
 `dot(cross(U, V), N)` is within `1e-9` of one.
 
 A separate assumption admits one stored extent strictly inside the calculated
-extent when the other five agree and none lies outside. The assumption is that
-this shortening preserves the stored carrier. It charges
-`geometry.revolved-row-extent-assumed` only on this path. The shortening rule
-remains open in GS-4066.
+extent when the other five agree and none lies outside. For type 25 it admits
+any number of such extents on coordinates that are not parallel to the axis.
+The assumption is that this shortening preserves the stored carrier. It
+charges `geometry.revolved-row-extent-assumed` only on this path. The
+shortening rule remains open in GS-4066.
 
 A named first instance stores the same frame in `local_sys f9 04 03` and its
 suffix in `half_angle`, or `radius1` and `radius2`. A suffix field ends after
