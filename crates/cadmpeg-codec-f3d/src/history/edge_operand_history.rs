@@ -787,6 +787,14 @@ fn bind_edge_operand_transition<'a>(
         return resolve_swept_edge_in_topology(operand, topology, topology_queries);
     }
     if crate::design::design_feature_family(&scope.kind())
+        == Some(crate::design::DesignFeatureFamily::Pipe)
+    {
+        if let Some(edge) = path_clause_edge(operand, topology, topology_queries) {
+            operand.resolved_edge_slot = Some(edge);
+            return Ok(EdgeReading::Plain);
+        }
+    }
+    if crate::design::design_feature_family(&scope.kind())
         == Some(crate::design::DesignFeatureFamily::Revolve)
     {
         let reference_faces = terminal_edge_recipe_reference_faces(
@@ -1066,6 +1074,15 @@ fn clause_edge<'a>(
         [edge] => Some(edge),
         _ => None,
     }
+}
+
+fn path_clause_edge<'a>(
+    operand: &cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand,
+    topology: &'a AsmHistoricalTopology,
+    topology_queries: &mut TopologyQueryCache<'a>,
+) -> Option<i64> {
+    operand.recipe_structure.as_ref()?;
+    clause_edge(operand, topology, topology_queries)
 }
 
 fn clause_edge_slots<'a>(
@@ -1455,6 +1472,7 @@ fn resolve_swept_edge_in_topology<'a>(
     topology: &'a AsmHistoricalTopology,
     topology_queries: &mut TopologyQueryCache<'a>,
 ) -> Result<EdgeReading, cadmpeg_core::CodecError> {
+    let bound_by_clauses = path_clause_edge(operand, topology, topology_queries);
     let reference_faces = terminal_edge_recipe_reference_faces(
         &operand.recipe_references,
         operand.local_topology_references.as_deref(),
@@ -1484,6 +1502,7 @@ fn resolve_swept_edge_in_topology<'a>(
     operand.resolved_edge_slot = own_edge
         .filter(|(_, reading)| *reading == EdgeReading::Plain)
         .map(|(edge, _)| edge)
+        .or(bound_by_clauses)
         .or_else(|| {
             crate::design::edge_resolve::unique_incidence_edge_shared_by_reference_faces(
                 &operand.recipe_selectors,

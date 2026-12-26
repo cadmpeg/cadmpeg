@@ -152,6 +152,8 @@ A `Fillet` or `Chamfer` recipe selects among the edges that its transition delet
 
 An `EdgeFlange` or `Hem` recipe selects among the edges that its transition deletes or updates. The edge is proven when the clauses bind exactly one of them. An earlier flange on an adjacent edge adds its bend face and its end face at the common corner. Four faces then meet at that end of the edge, and the clause of that end holds four ordinals. When the clauses bind no edge or several, the one-based first-side reading and the transition rule of the `EdgeFlange` or `Hem` group apply.
 
+A `Loft`, `Pipe`, or `Sweep` recipe selects among all edges of the feature-input topology, because the feature keeps its path or section edge or removes it. Its clauses are zero-based endpoint clauses too. The edge is proven when the clauses bind exactly one edge. In a counted prelude, the rule of the reference to the edge itself comes first. When the clauses bind no edge or several, the other rules of the scope apply.
+
 When the clause of a one-clause recipe binds no edge, the edge that its two values select is reported as `feature.edge-recipe-one-side-zero-based-assumed` (DR-4065A).
 
 A two-side edge recipe can have a payload on only one side. If the primary support faces share two transition-deleted edges, use the secondary support pair to distinguish them. Require one common support face between the pairs and one changed edge shared by the secondary pair. Select the sole primary candidate adjacent to that edge in the input loop of the common face. Report this reading once per operand as `history.edge-selection-side-neighbor-assumed`. If these conditions do not give one edge, retain the native pick and its resolution evidence.
