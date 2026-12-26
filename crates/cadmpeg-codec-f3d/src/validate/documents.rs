@@ -168,7 +168,7 @@ mod tests {
                         operands,
                         &scopes,
                         &[],
-                        crate::history::binding_histories::BindingHistories::Shared(histories),
+                        histories,
                         &scope_histories,
                     )
                     .map(drop)

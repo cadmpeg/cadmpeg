@@ -43,7 +43,7 @@ fn select(tags: &[(AsmHistoricalEntityKind, i64, &[u32])]) -> Option<i64> {
         std::slice::from_mut(&mut operand),
         std::slice::from_ref(&scope),
         &[],
-        crate::history::binding_histories::BindingHistories::Shared(std::slice::from_ref(&history)),
+        std::slice::from_ref(&history),
         &HashMap::from([(scope.id.clone(), history.id.clone())]),
     )
     .unwrap();
