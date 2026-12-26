@@ -1409,22 +1409,10 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
     } else {
         1
     };
-    let mut wave_start = 0;
-    while wave_start < files.len() {
-        let mut wave_end = wave_start + 1;
-        let mut wave_weight = files[wave_start].uncompressed_size;
-        while wave_end < files.len() && wave_end - wave_start < WAVE_ENTRIES {
-            let next_weight = files[wave_end].uncompressed_size;
-            let Some(sum) = wave_weight.checked_add(next_weight) else {
-                break;
-            };
-            if sum > WAVE_BYTES {
-                break;
-            }
-            wave_weight = sum;
-            wave_end += 1;
-        }
-        let wave_files = &files[wave_start..wave_end];
+    for wave in cadmpeg_core::decode::wave_ranges(files, WAVE_ENTRIES, WAVE_BYTES, |file| {
+        file.uncompressed_size
+    }) {
+        let wave_files = &files[wave];
         let mut pending = ctx
             .fork_each_with(
                 cadmpeg_core::decode::ForkOptions {
@@ -2059,7 +2047,6 @@ fn scan_in_with_arena_and_pool<'a, 'h: 'a>(
                 inflated_entries.insert(name, view);
             }
         }
-        wave_start = wave_end;
     }
 
     let mut root_document_members = root_f3d_members(&inflated_entries);

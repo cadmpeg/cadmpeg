@@ -1044,3 +1044,152 @@ fn deflated_shape_records_survive_release_of_the_inflated_bytes() {
     );
     assert_eq!(serde_json::to_vec(&archived).unwrap(), expected);
 }
+
+fn deflated_members_archive(members: &[(&str, &[u8])]) -> Vec<u8> {
+    use std::io::Write;
+    let document = br#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="0"/><ObjectData Count="0"/></Document>"#;
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let stored = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    let deflated =
+        SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    zip.start_file("Document.xml", stored).unwrap();
+    zip.write_all(document).unwrap();
+    for (name, data) in members {
+        zip.start_file(*name, deflated).unwrap();
+        zip.write_all(data).unwrap();
+    }
+    zip.finish().unwrap().into_inner()
+}
+
+#[test]
+fn open_members_inflates_in_parallel_when_sum_exceeds_per_expand_limit() {
+    let payload_a = vec![b'a'; 64];
+    let payload_b = vec![b'b'; 64];
+    let payload_c = vec![b'c'; 64];
+    let bytes = deflated_members_archive(&[
+        ("a.bin", &payload_a),
+        ("b.bin", &payload_b),
+        ("c.bin", &payload_c),
+    ]);
+    let arena = DecodeArena::new();
+    let mut policy = DecodePolicy::service();
+    policy.limits.max_decompressed_bytes_per_expand = 100;
+    policy.limits.max_decompressed_bytes_total = 1_000;
+    let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+    let archive = cadmpeg_container::ArchiveSnapshot::new(&ctx, root).unwrap();
+
+    let mut parallel = Vec::new();
+    super::open_members(&ctx, &archive, |file, expanded| {
+        if let Some(bytes) = expanded {
+            parallel.push((file.name.clone(), bytes));
+        }
+        Ok(())
+    })
+    .unwrap();
+    if cadmpeg_core::parallelism::parallelism() >= 2 {
+        assert_eq!(
+            parallel,
+            vec![
+                ("a.bin".to_owned(), payload_a),
+                ("b.bin".to_owned(), payload_b),
+                ("c.bin".to_owned(), payload_c),
+            ]
+        );
+    }
+}
+
+#[test]
+fn open_members_stops_committing_forks_after_first_trace_rejection() {
+    use cadmpeg_core::decode::ExpandSpec;
+
+    let payload_a = vec![b'a'; 16];
+    let payload_b = vec![b'b'; 32];
+    let payload_c = vec![b'c'; 16];
+    let bytes = deflated_members_archive(&[
+        ("a.bin", &payload_a),
+        ("b.bin", &payload_b),
+        ("c.bin", &payload_c),
+    ]);
+    let arena = DecodeArena::new();
+    let mut policy = DecodePolicy::service();
+    policy.limits.max_decompressed_bytes_per_expand = 128;
+    policy.limits.max_decompressed_bytes_total = 128;
+    let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+    let archive = cadmpeg_container::ArchiveSnapshot::new(&ctx, root).unwrap();
+
+    let mut outcomes = Vec::new();
+    super::open_members(&ctx, &archive, |file, expanded| {
+        outcomes.push((file.name.clone(), expanded.is_some()));
+        if file.name == "a.bin" {
+            let mut writer = ctx.begin_expand(ExpandSpec::Exact(90))?;
+            writer.write(&[0_u8; 90])?;
+            writer.finalize_owned()?;
+        }
+        Ok(())
+    })
+    .unwrap();
+    if cadmpeg_core::parallelism::parallelism() >= 2 {
+        assert_eq!(
+            outcomes,
+            vec![
+                ("Document.xml".to_owned(), false),
+                ("a.bin".to_owned(), true),
+                ("b.bin".to_owned(), false),
+                ("c.bin".to_owned(), false),
+            ]
+        );
+    }
+}
+
+#[test]
+fn open_members_partitions_large_archives_into_bounded_waves() {
+    use cadmpeg_core::decode::ExpandSpec;
+
+    let names: Vec<String> = (0..130).map(|i| format!("m{i:03}.bin")).collect();
+    let small = [b'x'; 16];
+    let larger = [b'y'; 64];
+    let members: Vec<(&str, &[u8])> = names
+        .iter()
+        .enumerate()
+        .map(|(i, name)| {
+            let payload = if i == 1 {
+                larger.as_slice()
+            } else {
+                small.as_slice()
+            };
+            (name.as_str(), payload)
+        })
+        .collect();
+    let bytes = deflated_members_archive(&members);
+    let arena = DecodeArena::new();
+    let mut policy = DecodePolicy::service();
+    policy.limits.max_decompressed_bytes_per_expand = 2_080;
+    policy.limits.max_decompressed_bytes_total = 2_128;
+    let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+    let archive = cadmpeg_container::ArchiveSnapshot::new(&ctx, root).unwrap();
+
+    let mut parallel_names = Vec::new();
+    super::open_members(&ctx, &archive, |file, expanded| {
+        if expanded.is_some() {
+            parallel_names.push(file.name.clone());
+        }
+        if file.name == "m000.bin" {
+            let mut writer = ctx.begin_expand(ExpandSpec::Exact(2_064))?;
+            writer.write(&[0_u8; 2_064])?;
+            writer.finalize_owned()?;
+        }
+        Ok(())
+    })
+    .unwrap();
+    if cadmpeg_core::parallelism::parallelism() >= 2 {
+        assert_eq!(
+            parallel_names,
+            vec![
+                "m000.bin".to_owned(),
+                "m127.bin".to_owned(),
+                "m128.bin".to_owned(),
+                "m129.bin".to_owned(),
+            ]
+        );
+    }
+}

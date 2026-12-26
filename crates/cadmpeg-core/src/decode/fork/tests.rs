@@ -1022,3 +1022,29 @@ fn empty_items_with_beside_stays_serial() {
     assert!(beside.is_none());
     assert!(!ran.load(Ordering::SeqCst));
 }
+
+#[test]
+fn wave_ranges_bounds_item_count_weight_and_overflow() {
+    use super::wave_ranges;
+
+    let empty: [u64; 0] = [];
+    assert!(wave_ranges(&empty, 4, 10, |&w| w).next().is_none());
+
+    let weights = [4_u64, 6, 5, 20, 3, 3, 3, 3];
+    assert_eq!(
+        wave_ranges(&weights, 3, 10, |&w| w).collect::<Vec<_>>(),
+        vec![0..2, 2..3, 3..4, 4..7, 7..8]
+    );
+
+    let overflow = [u64::MAX - 1, 5_u64, 1_u64];
+    assert_eq!(
+        wave_ranges(&overflow, 4, u64::MAX, |&w| w).collect::<Vec<_>>(),
+        vec![0..1, 1..3]
+    );
+
+    let zero_items = [1_u64, 2, 3];
+    assert_eq!(
+        wave_ranges(&zero_items, 0, 10, |&w| w).collect::<Vec<_>>(),
+        vec![0..1, 1..2, 2..3]
+    );
+}
