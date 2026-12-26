@@ -1,15 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Typed Inventor kernel-carrier selection and envelope framing.
 
-use cadmpeg_core::decode::{DecodeContext, ScratchContext, View};
+use std::collections::{BTreeMap, BTreeSet};
+
+use cadmpeg_core::decode::{unique_index, DecodeContext, ScratchContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::unknown::part::Cause;
 
 use cadmpeg_asm::brep::given_up::WithheldRecord;
 use cadmpeg_asm::brep::{decode_with_header, inspect_with_header, AsmBrep, DecodePurpose};
 use cadmpeg_asm::history::FramedSpan;
 use cadmpeg_asm::kernel_header::{BinaryHeader, KernelFamily};
-use cadmpeg_asm::sab::{self, PartitionEnd, SolvedPartition};
+use cadmpeg_asm::nurbs::proc_curve::procedural_curve_resolving_refs;
+use cadmpeg_asm::nurbs::toks::SubtypeTable;
+use cadmpeg_asm::sab::{self, PartitionEnd, Record, SolvedPartition, Token};
 
 use crate::layout::kernel_carrier_footer_class_offsets as carrier_footer_class_offsets;
 use crate::layout::kernel_carrier_header as carrier_header;
@@ -163,6 +168,81 @@ pub(crate) fn inspect_kernel_carrier(
         &carrier.record_stream(),
         cadmpeg_asm::asm_format!("inventor"),
     )
+}
+
+/// A spline curve of a kernel carrier that a record names by its entity key.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct KeyedCurve {
+    /// The part of the curve in the stored range, in the direction of the
+    /// record sense and in millimetres.
+    pub(crate) curve: NurbsCurve,
+    pub(crate) fit_tolerance_mm: f64,
+}
+
+const INTCURVE_RECORD: &str = "intcurve-curve";
+const ENTITY_KEY_TOKEN: usize = 1;
+const INTCURVE_SENSE_TOKEN: usize = 3;
+const EPS_KEYED_CURVE_RANGE: f64 = 1.0e-9;
+
+/// The spline curves of `carrier` whose entity keys are in `keys`. A key that
+/// no spline curve record or more than one holds has no entry.
+pub(crate) fn keyed_curves(
+    scratch: &ScratchContext<'_>,
+    carrier: &ActiveCarrier<'_>,
+    header: &BinaryHeader,
+    keys: &BTreeSet<u32>,
+) -> Result<BTreeMap<u32, KeyedCurve>, CodecError> {
+    let solved = frame_kernel_records(scratch, carrier, header)?;
+    let table = SubtypeTable::from_records(&solved.records)
+        .with_save_format_version(header.metadata.save_format_version);
+    let named = unique_index(solved.records.iter().filter_map(|record| {
+        let key = match record.tokens.get(ENTITY_KEY_TOKEN) {
+            Some(Token::Long(key)) => u32::try_from(*key).ok()?,
+            _ => return None,
+        };
+        (record.name == INTCURVE_RECORD && keys.contains(&key)).then_some((key, record))
+    }));
+    let mut curves = BTreeMap::new();
+    for (key, record) in named {
+        let Some(record) = record else { continue };
+        if let Some(curve) = keyed_curve(scratch, record, &table)? {
+            curves.insert(key, curve);
+        }
+    }
+    Ok(curves)
+}
+
+fn keyed_curve(
+    ctx: &DecodeContext<'_>,
+    record: &Record,
+    table: &SubtypeTable,
+) -> Result<Option<KeyedCurve>, CodecError> {
+    let reversed = match record.tokens.get(INTCURVE_SENSE_TOKEN) {
+        Some(Token::True) => true,
+        Some(Token::False) => false,
+        _ => return Ok(None),
+    };
+    let [.., Token::SubtypeClose, Token::True, Token::Double(start), Token::True, Token::Double(end)] =
+        &record.tokens[..]
+    else {
+        return Ok(None);
+    };
+    let Some(decoded) = procedural_curve_resolving_refs(ctx, &record.tokens, table).transpose()?
+    else {
+        return Ok(None);
+    };
+    let mut curve = decoded.curve;
+    if reversed {
+        curve.reverse_parameterization();
+    }
+    let slack = EPS_KEYED_CURVE_RANGE * (end - start).abs();
+    Ok(curve
+        .restricted([*start, *end], slack)
+        .ok()
+        .map(|curve| KeyedCurve {
+            curve,
+            fit_tolerance_mm: decoded.cache_fit_tolerance.unwrap_or(0.0),
+        }))
 }
 
 fn frame_kernel_records(
