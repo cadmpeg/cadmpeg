@@ -246,6 +246,8 @@ impl<'a> EdgeContextIndex<'a> {
                 },
             );
         }
+        // Restore forward (FIFO) input order before stable sorting by coedge_slot.
+        incident_loops.reverse();
         incident_loops.sort_by_key(|left| left.coedge_slot);
         cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalEdgeContext {
             edge_slot: edge,
