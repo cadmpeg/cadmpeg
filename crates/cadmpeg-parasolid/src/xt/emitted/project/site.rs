@@ -10,8 +10,9 @@ use cadmpeg_core::CodecError;
 
 use super::{EmittedProjectionHost, ProjectedBrep, ProjectedSink};
 use crate::xt::emitted::blend_fit::FacePoints;
+use crate::xt::emitted::blend_surface::ProjectedSpine;
 use crate::xt::emitted::replay_solves::{
-    CompactInputKey, KeySink, ReplaySolves, SupportEndpointKey, SurfaceDigestScope,
+    CompactInputKey, EdgeSpan, KeySink, ReplaySolves, SupportEndpointKey, SurfaceDigestScope,
 };
 use crate::xt::identity::XtScopeRole;
 use cadmpeg_ir::annotations::AnnotationBuilder;
@@ -179,12 +180,13 @@ const MAX_FIT_WORKERS: usize = 16;
 
 /// Refine every degree-one surface-intersection chart, and every copy of one
 /// in [`ProjectedBrep::bounded_charts`], onto the exact intersection of its two
-/// supports. A refinement replaces the chart when
-/// its ends and chord error lie within the chart's stored fit tolerance; the
-/// chart's parameterization is unchanged, and its construction states the
-/// refined chord error, at least the linear resolution, as the cache's fit
-/// tolerance. Returns each refined curve and that tolerance. `solves`
-/// shares the refinements with the other decodes of the site.
+/// supports. A refinement replaces the chart when its ends and chord error lie
+/// within the chart's stored fit tolerance and no stored point that an edge
+/// runs over is farther than [`REFINED_CHORD_LIMIT_MM`] from it. The chart's
+/// parameterization is unchanged. Its construction states the larger of the
+/// refined chord error and the distance of such a point, at least the linear
+/// resolution, as the cache's fit tolerance. Returns each refined curve and
+/// that tolerance. `solves` shares the refinements with the other decodes of the site.
 ///
 /// # Errors
 ///
@@ -194,7 +196,7 @@ pub fn refine_intersection_charts(
     solves: Option<&ReplaySolves>,
     brep: &mut ProjectedBrep,
 ) -> Result<Vec<(cadmpeg_ir::ids::CurveId, f64)>, CodecError> {
-    use super::super::chart_refine::{Support, REFINED_CHORD_TOLERANCE_MM};
+    use super::super::chart_refine::{Support, REFINED_CHORD_LIMIT_MM, REFINED_CHORD_TOLERANCE_MM};
     use cadmpeg_ir::geometry::{
         blends::BlendRadiusLaw, procedural_curves::ProceduralCurveDefinition, CurveGeometry,
         SolvedCurveGeometry, SurfaceGeometry,
@@ -475,7 +477,9 @@ pub fn refine_intersection_charts(
                 for (curve_slot, solved) in refined {
                     let curve = &brep.curves[curve_slot];
                     let carried = edges.get(&curve.id).map_or(&[][..], Vec::as_slice);
-                    if keeps_vertices(ctx, &curve.geometry, &solved.curve, carried, &vertices)?
+                    let departure = departure_under_edges(&solved, carried);
+                    if departure <= REFINED_CHORD_LIMIT_MM
+                        && keeps_vertices(ctx, &curve.geometry, &solved.curve, carried, &vertices)?
                         && keeps_support_pcurves(
                             ctx,
                             &index,
@@ -485,7 +489,7 @@ pub fn refine_intersection_charts(
                             &solved,
                         )?
                     {
-                        kept.push((curve_slot, solved));
+                        kept.push((curve_slot, solved, departure));
                     }
                 }
                 Ok(())
@@ -505,8 +509,11 @@ pub fn refine_intersection_charts(
             for (curve_slot, solved) in refined {
                 let curve = &brep.curves[curve_slot];
                 let carried = edges.get(&curve.id).map_or(&[][..], Vec::as_slice);
-                if keeps_vertices(ctx, &curve.geometry, &solved.curve, carried, &vertices)? {
-                    kept.push((curve_slot, solved));
+                let departure = departure_under_edges(&solved, carried);
+                if departure <= REFINED_CHORD_LIMIT_MM
+                    && keeps_vertices(ctx, &curve.geometry, &solved.curve, carried, &vertices)?
+                {
+                    kept.push((curve_slot, solved, departure));
                 }
             }
         }
@@ -516,9 +523,12 @@ pub fn refine_intersection_charts(
     drop(points);
     let mut tolerances = HashMap::default();
     let mut out = Vec::with_capacity(kept.len());
-    for (index, solved) in kept {
+    for (index, solved, departure) in kept {
         let curve = &mut brep.curves[index];
-        let tolerance = solved.chord_error_mm.max(REFINED_CHORD_TOLERANCE_MM);
+        let tolerance = solved
+            .chord_error_mm
+            .max(departure)
+            .max(REFINED_CHORD_TOLERANCE_MM);
         match &mut curve.geometry {
             CurveGeometry::Procedural {
                 construction,
@@ -614,6 +624,27 @@ fn keeps_support_pcurves(
     Ok(refined_failures
         .iter()
         .all(|side| stored_failures.contains(side)))
+}
+
+/// The largest distance from the `refined` chart of a stored chart point that
+/// one of `edges` runs over, or of any stored point when there is no edge.
+fn departure_under_edges(
+    refined: &super::super::chart_refine::RefinedChart,
+    edges: &[&cadmpeg_ir::topology::Edge],
+) -> f64 {
+    const WHOLE: [f64; 2] = [f64::NEG_INFINITY, f64::INFINITY];
+    if edges.is_empty() {
+        return refined.departure_from_stored(WHOLE);
+    }
+    edges
+        .iter()
+        .map(|edge| {
+            let range = edge
+                .param_range()
+                .map_or(WHOLE, cadmpeg_ir::units::FiniteVector::get);
+            refined.departure_from_stored(range)
+        })
+        .fold(0.0, f64::max)
 }
 
 fn keeps_vertices(
@@ -1080,41 +1111,14 @@ fn restate_refined_chart_pcurves(
             &misses,
             |ctx, &(slot, index, pcurve_range, surface, geometry, domain, single_use, key)| {
                 let (departure, replacement) = solves.restate_chart_pcurve(ctx, key, || {
-                    let pcurve = &brep.pcurves[index];
-                    let departure = chart_departure(
+                    restated_chart_pcurve(
                         ctx,
-                        &pcurve.geometry,
-                        pcurve_range,
+                        (&brep.pcurves[index].geometry, pcurve_range),
                         surface,
-                        geometry,
-                        domain,
-                        REFINED_PCURVE_SAMPLES,
-                    )?;
-                    let mut replacement = None;
-                    if single_use && departure > REFINED_CHORD_TOLERANCE_MM {
-                        if let Some(candidate) = refined_chart_pcurve(
-                            ctx,
-                            &pcurve.geometry,
-                            pcurve_range,
-                            surface,
-                            geometry,
-                            domain,
-                        )? {
-                            let refined_departure = chart_departure(
-                                ctx,
-                                &candidate,
-                                pcurve_range,
-                                surface,
-                                geometry,
-                                domain,
-                                REFINED_PCURVE_CHECK_SAMPLES,
-                            )?;
-                            if refined_departure < departure {
-                                replacement = Some((candidate, refined_departure));
-                            }
-                        }
-                    }
-                    Ok((departure, replacement))
+                        (geometry, domain),
+                        single_use,
+                        f64::INFINITY,
+                    )
                 })?;
                 Ok::<_, CodecError>(Some((slot, index, departure, replacement)))
             },
@@ -1130,40 +1134,14 @@ fn restate_refined_chart_pcurves(
             None,
             &candidates,
             |ctx, &(index, pcurve_range, surface, geometry, domain)| {
-                let pcurve = &brep.pcurves[index];
-                let departure = chart_departure(
+                let (departure, replacement) = restated_chart_pcurve(
                     ctx,
-                    &pcurve.geometry,
-                    pcurve_range,
+                    (&brep.pcurves[index].geometry, pcurve_range),
                     surface,
-                    geometry,
-                    domain,
-                    REFINED_PCURVE_SAMPLES,
+                    (geometry, domain),
+                    uses.get(&index) == Some(&1),
+                    f64::INFINITY,
                 )?;
-                let mut replacement = None;
-                if uses.get(&index) == Some(&1) && departure > REFINED_CHORD_TOLERANCE_MM {
-                    if let Some(candidate) = refined_chart_pcurve(
-                        ctx,
-                        &pcurve.geometry,
-                        pcurve_range,
-                        surface,
-                        geometry,
-                        domain,
-                    )? {
-                        let refined_departure = chart_departure(
-                            ctx,
-                            &candidate,
-                            pcurve_range,
-                            surface,
-                            geometry,
-                            domain,
-                            REFINED_PCURVE_CHECK_SAMPLES,
-                        )?;
-                        if refined_departure < departure {
-                            replacement = Some((candidate, refined_departure));
-                        }
-                    }
-                }
                 Ok(Some((index, departure, replacement)))
             },
         )?
@@ -1222,6 +1200,114 @@ fn restate_refined_chart_pcurves(
     Ok(())
 }
 
+fn restated_chart_pcurve(
+    ctx: &DecodeContext<'_>,
+    (pcurve, range): (&cadmpeg_ir::geometry::pcurve::PcurveGeometry, [f64; 2]),
+    surface: &cadmpeg_ir::geometry::SolvedSurfaceGeometry,
+    (chart, domain): (&cadmpeg_ir::geometry::CurveGeometry, [f64; 2]),
+    movable: bool,
+    enough: f64,
+) -> Result<ChartPcurve, CodecError> {
+    use super::super::chart_refine::REFINED_CHORD_TOLERANCE_MM;
+    let departure = |pcurve, samples, enough| {
+        chart_departure(
+            ctx,
+            pcurve,
+            range,
+            surface,
+            chart,
+            domain,
+            (samples, enough),
+        )
+    };
+    let mut stored = departure(pcurve, REFINED_PCURVE_SAMPLES, enough)?;
+    if !movable || stored <= REFINED_CHORD_TOLERANCE_MM {
+        return Ok((stored, None));
+    }
+    let candidate = refined_chart_pcurve(ctx, pcurve, range, surface, chart, domain)?;
+    let refined = match &candidate {
+        Some(candidate) => departure(candidate, REFINED_PCURVE_CHECK_SAMPLES, f64::INFINITY)?,
+        None => f64::INFINITY,
+    };
+    if stored > enough && refined > enough {
+        stored = departure(pcurve, REFINED_PCURVE_SAMPLES, f64::INFINITY)?;
+    }
+    let Some(candidate) = candidate else {
+        return Ok((stored, None));
+    };
+    Ok((stored, (refined < stored).then_some((candidate, refined))))
+}
+
+type ChartPcurve = (
+    f64,
+    Option<(cadmpeg_ir::geometry::pcurve::PcurveGeometry, f64)>,
+);
+
+pub(super) fn derive_refined_chart_pcurve(
+    ctx: &DecodeContext<'_>,
+    solves: Option<&ReplaySolves>,
+    surface: &cadmpeg_ir::geometry::SolvedSurfaceGeometry,
+    chart: &cadmpeg_ir::geometry::CurveGeometry,
+    range: [f64; 2],
+    ends: [cadmpeg_ir::math::Point3; 2],
+) -> Result<Option<(cadmpeg_ir::geometry::pcurve::PcurveGeometry, f64)>, CodecError> {
+    use super::nurbs::inverse::NurbsPcurveResolution;
+    use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
+    let (SolvedSurfaceGeometry::Nurbs(support), Some(SolvedCurveGeometry::Nurbs(curve))) =
+        (surface, chart.solved())
+    else {
+        return Ok(None);
+    };
+    let Some(domain) = cadmpeg_ir::eval::nurbs_curve_parameter_domain(curve)
+        .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+    else {
+        return Ok(None);
+    };
+    let mut inner: Vec<f64> = curve.knots().iter().copied().collect();
+    inner.retain(|knot| range[0] < *knot && *knot < range[1]);
+    inner.dedup();
+    // A refined chart is on its supports within the linear resolution, and the
+    // inverse of an edge end asks for less.
+    let mut nodes = vec![(range[0], ends[0])];
+    for parameter in inner {
+        let Some(point) = super::super::evaluate::curve_point(ctx, chart, parameter)? else {
+            return Ok(None);
+        };
+        nodes.push((parameter, point.get()));
+    }
+    nodes.push((range[1], ends[1]));
+    let Some(chords) = crate::xt::emitted::carrier::polyline_chart(&nodes) else {
+        return Ok(None);
+    };
+    let Ok(
+        NurbsPcurveResolution::Exact(seed) | NurbsPcurveResolution::Cache { geometry: seed, .. },
+    ) = ReplaySolves::edge_pcurve(solves, ctx, support, &chords, range, true)?
+    else {
+        return Ok(None);
+    };
+    // How far the chords leave the chart matters only where the pcurve that
+    // follows it leaves it too.
+    let enough = super::super::chart_refine::REFINED_CHORD_TOLERANCE_MM;
+    let run = || restated_chart_pcurve(ctx, (&seed, range), surface, (chart, domain), true, enough);
+    let (departure, followed) = match solves {
+        Some(solves) => {
+            let mut key = CompactInputKey::default();
+            let key = (|| {
+                key.pcurve(&seed)?;
+                key.numbers(&range)?;
+                key.surface(surface)?;
+                key.solved_curve(chart.solved()?)?;
+                key.numbers(&domain)?;
+                key.add([2].into_iter())?;
+                Some(key)
+            })();
+            solves.restate_chart_pcurve(ctx, key, run)?
+        }
+        None => run()?,
+    };
+    Ok(Some(followed.unwrap_or((seed, departure))))
+}
+
 fn pcurve_use_parameter_range(
     pcurve: &cadmpeg_ir::geometry::pcurve::Pcurve,
     pcurve_use: &cadmpeg_ir::topology::PcurveUse,
@@ -1253,10 +1339,13 @@ fn chart_departure(
     surface: &cadmpeg_ir::geometry::SolvedSurfaceGeometry,
     chart: &cadmpeg_ir::geometry::CurveGeometry,
     domain: [f64; 2],
-    samples: usize,
+    (samples, enough): (usize, f64),
 ) -> Result<f64, CodecError> {
     let mut departure: f64 = 0.0;
     for sample in 0..=samples {
+        if departure > enough {
+            break;
+        }
         let fraction = cadmpeg_core::convert::f64_from_index(sample).unwrap_or(0.0)
             / cadmpeg_core::convert::f64_from_index(samples).unwrap_or(1.0);
         let t = low + (high - low) * fraction;
@@ -2508,6 +2597,16 @@ where
                     }
                 };
             }
+            // A refined spine chart can end where no ball centre solves, or
+            // miss the face's vertices; the stored chart it replaced, in the
+            // same parameters, is then the second spine the ball rolls along.
+            let projected = ProjectedSpine::new(spine);
+            let stored = blend
+                .spine()
+                .as_ref()
+                .and_then(|id| stored_spines.get(id))
+                .filter(|stored| *stored != spine)
+                .map(ProjectedSpine::new);
             let mut sections = match supports {
                 [None, _] => BlendUnsolved::SupportUnresolved(0),
                 [_, None] => BlendUnsolved::SupportUnresolved(1),
@@ -2518,7 +2617,7 @@ where
                     solves,
                     ctx,
                     &super::super::blend_surface::BlendInputs {
-                        spine,
+                        spine: &projected,
                         supports: [first, second],
                         radius,
                         boundary: &boundary,
@@ -2535,15 +2634,13 @@ where
                 None => (None, None),
             };
             let (fitted, cache, spine) = if let Some(cache) = held {
-                (cache.fit_tolerance, cache, spine)
+                (cache.fit_tolerance, cache, &projected)
             } else {
-                let stored = blend
-                    .spine()
-                    .as_ref()
-                    .and_then(|id| stored_spines.get(id))
-                    .filter(|stored| *stored != spine);
                 let mut rolled = None;
-                for (attempt, fit_spine) in std::iter::once(spine).chain(stored).enumerate() {
+                for (attempt, fit_projected) in
+                    std::iter::once(&projected).chain(&stored).enumerate()
+                {
+                    let fit_spine = fit_projected.curve;
                     let memo: RollingMemo<'_, '_> = std::cell::RefCell::default();
                     let mut sides = [None, None];
                     for (slot, support) in blend.supports().iter().enumerate() {
@@ -2596,7 +2693,11 @@ where
                                     .flat_map(|(_, covered, _)| covered.iter().copied())
                                     .collect();
                                 let miss = ReplaySolves::vertex_miss(
-                                    solves, ctx, &cache, fit_spine, &covered,
+                                    solves,
+                                    ctx,
+                                    &cache,
+                                    fit_projected,
+                                    &covered,
                                 )?;
                                 if miss.is_none_or(|miss| miss > branch) {
                                     sections = BlendUnsolved::RollingFit {
@@ -2609,7 +2710,7 @@ where
                                     continue;
                                 }
                             }
-                            rolled = Some((cache, fit_spine));
+                            rolled = Some((cache, fit_projected));
                             break;
                         }
                         Err(failure) if attempt == 0 => {
@@ -2628,7 +2729,7 @@ where
                         Err(_) => {}
                     }
                 }
-                match rolled.or(off_vertex.map(|cache| (cache, spine))) {
+                match rolled.or(off_vertex.map(|cache| (cache, &projected))) {
                     Some((mut cache, cache_spine)) => {
                         match ReplaySolves::vertex_miss(
                             solves,
@@ -2991,15 +3092,19 @@ fn coedge_pcurves_on_caches(
                         .and_then(|construction| chart_tolerances.get(construction))
                         .copied()
                         .unwrap_or(0.0);
-                    let allowed = chart_tolerance
-                        + fit_tolerance
-                        + edge
-                            .tolerance
-                            .map_or(linear, cadmpeg_ir::scalar::PositiveLength::get);
+                    let own = edge
+                        .tolerance
+                        .map_or(linear, cadmpeg_ir::scalar::PositiveLength::get);
+                    let allowed = [chart_tolerance + fit_tolerance + own, own];
                     match (curve, pcurves.get(&used.pcurve), ends) {
                         (Some(curve), Some(pcurve), Some(ends)) => {
                             let task_index = eval_tasks.len();
-                            eval_tasks.push((curve, &pcurve.geometry, cache, allowed, ends));
+                            let interval = used.parameter_range.map_or_else(
+                                || edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
+                                |range| Some(range.endpoints()),
+                            );
+                            let span = (ends, interval);
+                            eval_tasks.push((curve, &pcurve.geometry, cache, allowed, span));
                             use_slots.push((&used.pcurve, Some(task_index)));
                         }
                         _ => {
@@ -3014,21 +3119,35 @@ fn coedge_pcurves_on_caches(
         }
     }
     let eval_coedge_task = |ctx: &DecodeContext<'_>,
-                            &(curve, pcurve_geom, cache, allowed, ends): &(
+                            &(curve, pcurve_geom, cache, [allowed, own], (ends, interval)): &(
         &cadmpeg_ir::geometry::CurveGeometry,
         &cadmpeg_ir::geometry::pcurve::PcurveGeometry,
         &cadmpeg_ir::geometry::nurbs::NurbsSurface,
-        f64,
-        [cadmpeg_ir::math::Point3; 2],
-    )| match solves {
-        Some(solves) => solves
-            .pcurve_on_cache(
-                ctx,
-                (curve, pcurve_geom, cache, allowed, Some(ends)),
-                || pcurve_on_cache(ctx, curve, pcurve_geom, cache, allowed, Some(ends)),
-            )
-            .map(|opt| opt.map(|p| (*p).clone())),
-        None => pcurve_on_cache(ctx, curve, pcurve_geom, cache, allowed, Some(ends)),
+        [f64; 2],
+        EdgeSpan,
+    )| {
+        let inside = (ends, interval);
+        if curve.solved().is_none() {
+            return Ok(ends_reach_on_cache(ctx, pcurve_geom, cache, own, inside)?
+                .then(|| pcurve_geom.clone()));
+        }
+        // A pcurve that goes on past its edge has no end of its own at a
+        // vertex, so its edge is held to its own tolerance alone.
+        let mut attempts = vec![(allowed, (ends, None))];
+        attempts.extend(interval.map(|_| (own, inside)));
+        for (allowed, span) in attempts {
+            let run = || pcurve_on_cache(ctx, curve, pcurve_geom, cache, allowed, Some(span));
+            let restated = match solves {
+                Some(solves) => solves
+                    .pcurve_on_cache(ctx, (curve, pcurve_geom, cache, allowed, Some(span)), run)?
+                    .map(|restated| (*restated).clone()),
+                None => run()?,
+            };
+            if restated.is_some() {
+                return Ok::<_, CodecError>(restated);
+            }
+        }
+        Ok(None)
     };
     let eval_results = if eval_tasks.len() >= 16 {
         ordered_fits(ctx, solves, &eval_tasks, |ctx, task| {
@@ -3066,13 +3185,48 @@ fn coedge_pcurves_on_caches(
     })
 }
 
+fn ends_reach_on_cache(
+    ctx: &DecodeContext<'_>,
+    geometry: &cadmpeg_ir::geometry::pcurve::PcurveGeometry,
+    cache: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
+    allowed: f64,
+    (ends, interval): EdgeSpan,
+) -> Result<bool, CodecError> {
+    if !matches!(
+        geometry,
+        cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs { .. }
+    ) {
+        return Ok(false);
+    }
+    let Some(domain) = geometry.parameter_domain(ctx)? else {
+        return Ok(false);
+    };
+    let [low, high] = domain.endpoints();
+    let mut images = [None; 2];
+    let interval = interval.unwrap_or([low, high]);
+    for (image, parameter) in images.iter_mut().zip(interval) {
+        let parameter = parameter.clamp(low, high);
+        if let Some(uv) = super::super::evaluate::pcurve_uv(ctx, geometry, parameter)? {
+            *image =
+                super::super::evaluate::nurbs_surface_point(ctx, cache, uv.get().u, uv.get().v)?;
+        }
+    }
+    let [Some(first), Some(last)] = images else {
+        return Ok(false);
+    };
+    let reaches = |a: cadmpeg_ir::math::Point3, b: cadmpeg_ir::math::Point3| {
+        first.get().distance(a) <= allowed && last.get().distance(b) <= allowed
+    };
+    Ok(reaches(ends[0], ends[1]) || reaches(ends[1], ends[0]))
+}
+
 fn pcurve_on_cache(
     ctx: &DecodeContext<'_>,
     chart: &cadmpeg_ir::geometry::CurveGeometry,
     geometry: &cadmpeg_ir::geometry::pcurve::PcurveGeometry,
     cache: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
     allowed: f64,
-    ends: Option<[cadmpeg_ir::math::Point3; 2]>,
+    span: Option<EdgeSpan>,
 ) -> Result<Option<cadmpeg_ir::geometry::pcurve::PcurveGeometry>, CodecError> {
     use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs, PcurveNurbsPoles};
     let PcurveGeometry::Nurbs { nurbs } = geometry else {
@@ -3087,7 +3241,6 @@ fn pcurve_on_cache(
     let knots = nurbs.knots().as_slice();
     let periods = cache.parameter_periods();
     let mut poles: Vec<cadmpeg_ir::units::FinitePoint2> = Vec::with_capacity(points.len());
-    let mut images = Vec::with_capacity(points.len());
     let mut seed = None;
     for index in 0..points.len() {
         let Some(&parameter) = knots.get(index + 1) else {
@@ -3124,24 +3277,21 @@ fn pcurve_on_cache(
             uv
         };
         poles.push(lifted);
-        images.push(image.get());
     }
-    if let (Some(ends), Some(first), Some(last)) = (ends, images.first(), images.last()) {
-        let reaches = |a: cadmpeg_ir::math::Point3, b: cadmpeg_ir::math::Point3| {
-            first.distance(a) <= allowed && last.distance(b) <= allowed
-        };
-        if !reaches(ends[0], ends[1]) && !reaches(ends[1], ends[0]) {
-            return Ok(None);
-        }
-    }
-    Ok(PcurveNurbs::new(
+    let restated = PcurveNurbs::new(
         1,
         nurbs.knots().clone(),
         PcurveNurbsPoles::Polynomial { points: poles },
         false,
     )
     .ok()
-    .map(|nurbs| PcurveGeometry::Nurbs { nurbs }))
+    .map(|nurbs| PcurveGeometry::Nurbs { nurbs });
+    if let (Some(span), Some(pcurve)) = (span, &restated) {
+        if !ends_reach_on_cache(ctx, pcurve, cache, allowed, span)? {
+            return Ok(None);
+        }
+    }
+    Ok(restated)
 }
 
 // resource-cap: MAX_BLEND_NESTING = 4
@@ -4266,6 +4416,8 @@ pub fn complete_boundaries(
     let blends = blends?;
     let derived = derived?;
     crate::xt::driver::complete_blend_boundaries(ctx, decode)?;
+    // Every pass that reads the stored charts is done.
+    crate::xt::emitted::carrier::run_charts_through_vertices(&mut decode.ir.geometry);
     Ok(BoundaryCompletion {
         refined,
         blends,
