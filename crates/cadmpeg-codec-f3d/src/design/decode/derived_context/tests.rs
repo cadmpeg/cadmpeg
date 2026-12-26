@@ -1061,6 +1061,8 @@ fn an_external_derive_off_its_grammar_stays_unread() {
             changed[*at] ^= 2;
             assert_eq!(parse_operation(&changed, RECORD), None, "byte {at}");
         }
+        let other_kind = with_text(&frame.bytes, OPERATION_KIND, KIND);
+        assert_eq!(parse_operation(&other_kind, RECORD), None);
         for end in indexed_design_record_header::LEN..frame.bytes.len() {
             assert_eq!(
                 parse_operation(&frame.bytes[..end], RECORD),
