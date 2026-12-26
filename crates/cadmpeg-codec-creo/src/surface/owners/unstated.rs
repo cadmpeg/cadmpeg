@@ -21,9 +21,14 @@ struct Quilt {
     next: u32,
 }
 
-fn value(record: &[u8], label: &[u8]) -> Option<Option<u32>> {
-    let start = crate::psb::exactly_one_match(record, label)?.checked_add(label.len())?;
-    list_id_value(record, start).map(|(id, _)| id)
+/// The offset after the only `label` in `record`. A label states its field head,
+/// because `feat_id` also ends the name `used_by_feat_id`.
+fn field(record: &[u8], label: &[u8]) -> Option<usize> {
+    psb::exactly_one_match(record, label)?.checked_add(label.len())
+}
+
+fn value(record: &[u8], label: &[u8]) -> Option<u32> {
+    list_id_value(record, field(record, label)?)?.0
 }
 
 fn identifier(record: &[u8], at: usize) -> Option<(u32, usize)> {
@@ -89,11 +94,13 @@ fn quilt_records(payloads: &[&[u8]], head: u32) -> Option<Vec<Quilt>> {
     (region.get(open) == Some(&token::ARRAY_OPEN)).then_some(())?;
     let (count, _) = psb::complete_compact_int(region, open.checked_add(1)?)?;
     let first = Quilt {
-        id: value(region, b"quilt_id\0")??,
-        feature: value(region, b"feat_id\0")??,
-        root: value(region, b"first_geom_ptr\0")??,
-        used: value(region, b"used_by_feat_id\0")?.is_some(),
-        next: value(region, b"next_quilt_ptr\0")??,
+        id: value(region, b"\xe0\x01quilt_id\0")?,
+        feature: value(region, b"\xe0\x01feat_id\0")?,
+        root: value(region, b"\xe0\x01first_geom_ptr\0")?,
+        used: list_id_value(region, field(region, b"\xe0\x01used_by_feat_id\0")?)?
+            .0
+            .is_some(),
+        next: value(region, b"\xe0\x01next_quilt_ptr\0")?,
     };
     (first.id == head
         && named_compact_value(region, b"data_type\0") == Some(u32::from(super::LIST_TYPE_QUILT)))
@@ -127,9 +134,9 @@ pub(crate) fn infer(
     cadmpeg_core::bytes::find(geomlists, b"n_bodies\0")
         .is_none()
         .then_some(())?;
-    let root = value(geomlists, b"frst_geom_ptr\0")??;
+    let root = value(geomlists, b"\xe0\x01frst_geom_ptr\0")?;
     (root != 0).then_some(())?;
-    let head = value(geomlists, b"first_quilt_ptr\0")??;
+    let head = value(geomlists, b"\xe0\x01first_quilt_ptr\0")?;
     (head != 0).then_some(())?;
     let mut framed_count = 0usize;
     for payload in payloads {
