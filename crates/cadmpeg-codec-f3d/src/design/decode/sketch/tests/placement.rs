@@ -143,6 +143,10 @@ fn sketch_placement_decodes_compact_identity_and_explicit_affine_frame() {
 
 #[test]
 fn entity_genesis_placement_origin_scales_to_neutral_units() {
+    use cadmpeg_f3d_native::records::sketch_placement::{
+        DesignSketchFrameForm, SketchPlacementMatrix,
+    };
+
     let placement =
         |form: fn(
             cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix,
@@ -248,12 +252,12 @@ fn entity_genesis_placement_origin_scales_to_neutral_units() {
         cadmpeg_f3d_native::ids::neutral_sketch_record_id(&sketches[0].id, 21)
     );
 
-    use cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrameForm;
-    for form in [
-        DesignSketchFrameForm::ScopeExplicit as fn(_) -> _,
+    let forms: [fn(SketchPlacementMatrix) -> DesignSketchFrameForm; 3] = [
+        DesignSketchFrameForm::ScopeExplicit,
         DesignSketchFrameForm::ScopeLegacy305,
         DesignSketchFrameForm::ScopeLegacy325,
-    ] {
+    ];
+    for form in forms {
         let (sketches, _) = crate::test_support::with_decode_context(|decode_ctx| {
             project_sketch_design(
                 decode_ctx,
