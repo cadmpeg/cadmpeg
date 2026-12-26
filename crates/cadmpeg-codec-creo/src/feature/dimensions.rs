@@ -336,7 +336,7 @@ fn optional_token(view: &mut View<'_>) -> Option<()> {
 
 fn value(view: &mut View<'_>) -> Option<f64> {
     let head = view.u8()?;
-    crate::assembly::frame_scalar(head, view)
+    crate::scalar::frame_scalar(head, view)
 }
 
 fn null_feature(view: &mut View<'_>) -> Option<bool> {

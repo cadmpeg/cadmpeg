@@ -319,7 +319,7 @@ pub(in crate::feature) fn project(
         ) else {
             continue;
         };
-        let plate_id = crate::feature::history_feature_id(&plate.identity)?;
+        let plate_id = crate::record_identity::history_feature_id(&plate.identity)?;
         let result_shared = result_shared(source, plate);
         let plate_active = projected
             .iter()

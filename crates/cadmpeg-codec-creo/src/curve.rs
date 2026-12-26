@@ -16,6 +16,7 @@ use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
 use cadmpeg_ir::math::planar::circle;
 use cadmpeg_ir::math::Point2;
 
+use crate::axis::Sign;
 use crate::psb::{self, compact_int, reference_id};
 use crate::scalar;
 
@@ -544,6 +545,15 @@ impl serde::Serialize for FcCurveOpaqueSpan {
 pub(crate) enum ParameterSense {
     Increasing,
     Decreasing,
+}
+
+impl From<ParameterSense> for Sign {
+    fn from(sense: ParameterSense) -> Self {
+        match sense {
+            ParameterSense::Increasing => Self::Positive,
+            ParameterSense::Decreasing => Self::Negative,
+        }
+    }
 }
 
 impl ParameterSense {

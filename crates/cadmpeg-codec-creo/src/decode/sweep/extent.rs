@@ -8,10 +8,10 @@ use super::planes::{
     start_cap_point,
 };
 use crate::container::ContainerScan;
-use crate::decode::analytic::equations::PlaneEquation;
 use crate::decode::analytic::planes::{canonical_plane, placed_planes, reconciled_model_plane};
 use crate::decode::operation::ExtrudeExtent;
-use crate::decode::uniqueness::exactly_one;
+use crate::plane::PlaneEquation;
+use crate::uniqueness::exactly_one;
 use crate::vecmath::dot;
 use crate::vecmath::normalize;
 use crate::vecmath::unit_length;
@@ -268,10 +268,8 @@ pub(in super::super) fn generated_bounded_cylinder_extent(
         return Ok(None);
     }
     let parameters =
-        crate::decode::uniqueness::UniqueById::new(&scan.surfaces.parameters, |record| {
-            record.surface_id
-        });
-    let rows = crate::decode::uniqueness::UniqueById::new(&scan.surfaces.rows, |row| row.id);
+        crate::uniqueness::UniqueById::new(&scan.surfaces.parameters, |record| record.surface_id);
+    let rows = crate::uniqueness::UniqueById::new(&scan.surfaces.rows, |row| row.id);
     let local_planes = placed_planes(scan)?;
     let mut frames = Vec::new();
     let mut planes = Vec::new();
@@ -530,7 +528,7 @@ pub(in super::super) fn generated_nurbs_translation_extent(
     let mut carriers = Vec::new();
     let mut planes = Vec::new();
     let local_planes = placed_planes(scan)?;
-    let visible = crate::decode::uniqueness::UniqueById::new(&scan.surfaces.rows, |row| row.id);
+    let visible = crate::uniqueness::UniqueById::new(&scan.surfaces.rows, |row| row.id);
     let mut saw_row = false;
     for row in scan
         .surfaces
