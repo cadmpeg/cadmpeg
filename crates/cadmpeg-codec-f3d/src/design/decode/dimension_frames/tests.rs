@@ -714,6 +714,108 @@ fn recipe_reference_suffix_accepts_counted_multi_entry_and_rejects_malformed() {
     assert!(!super::recipe_reference_suffix(&multi_extra_two_zeros));
 }
 
+/// The closing table of a recipe prefix with the Design references of each
+/// name of each operand.
+fn closing_table(operands: &[&[&[u32]]]) -> Vec<u8> {
+    let word = |count: usize| u32::try_from(count).expect("small table");
+    let mut words = vec![word(operands.len())];
+    for names in operands {
+        words.push(word(names.len()));
+        for references in *names {
+            words.extend([0, 0, word(references.len())]);
+            words.extend_from_slice(references);
+            words.push(0);
+        }
+    }
+    words.into_iter().flat_map(u32::to_le_bytes).collect()
+}
+
+/// A standard recipe prefix of two operands with two names and one name.
+fn two_operand_prefix(suffix: &[u8]) -> Vec<u8> {
+    let mut prefix = vec![0; 10];
+    for word in [1u32, 3, 2] {
+        prefix.extend_from_slice(&word.to_le_bytes());
+    }
+    for names in [&[("6", 71i32), ("18", -72)][..], &[("2", 83)]] {
+        prefix.extend_from_slice(&u32::try_from(names.len()).expect("few names").to_le_bytes());
+        for (token, reference) in names {
+            prefix.extend_from_slice(&u32::try_from(token.len()).expect("short").to_le_bytes());
+            prefix.extend_from_slice(token.as_bytes());
+            for word in [0, 1, *reference, 0] {
+                prefix.extend_from_slice(&word.to_le_bytes());
+            }
+        }
+    }
+    prefix.extend_from_slice(suffix);
+    prefix
+}
+
+#[test]
+fn a_closing_table_can_hold_several_names_for_one_operand() {
+    let table = closing_table(&[
+        &[&[91, 97], &[91]],
+        &[&[97]],
+        &[&[91, 95, 97], &[95], &[97]],
+    ]);
+    assert!(super::recipe_reference_suffix(&table));
+
+    for end in 0..table.len() {
+        assert!(!super::recipe_reference_suffix(&table[..end]), "{end}");
+    }
+    for extra in 1..=8 {
+        let mut long = table.clone();
+        long.resize(table.len() + extra, 0);
+        assert!(!super::recipe_reference_suffix(&long), "{extra}");
+    }
+    // Neither the operand count nor a name count may disagree with the rows.
+    for (at, value) in [
+        (0usize, 2u32),
+        (0, 4),
+        (4, 1),
+        (4, 3),
+        (4, 0),
+        (4, u32::MAX),
+    ] {
+        let mut wrong = table.clone();
+        wrong[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        assert!(!super::recipe_reference_suffix(&wrong), "{at} {value}");
+    }
+    // A closing name has no token, no token integer and no discriminator.
+    for at in [8usize, 12, 28] {
+        let mut wrong = table.clone();
+        wrong[at..at + 4].copy_from_slice(&1u32.to_le_bytes());
+        assert!(!super::recipe_reference_suffix(&wrong), "{at}");
+    }
+}
+
+#[test]
+fn a_closing_table_changes_no_name_of_the_recipe() {
+    let plain = super::decode_recipe_references(&two_operand_prefix(&[0; 4]), 500);
+    assert_eq!(
+        plain
+            .iter()
+            .map(|name| (name.token.as_str(), name.design_reference))
+            .collect::<Vec<_>>(),
+        [("6", 71), ("18", -72), ("2", 83)]
+    );
+    assert_eq!(plain[0].operand_offset, plain[1].operand_offset);
+    assert_ne!(plain[0].operand_offset, plain[2].operand_offset);
+
+    for table in [
+        closing_table(&[&[&[91, 97]]]),
+        closing_table(&[&[&[91, 97], &[91]]]),
+        closing_table(&[&[&[91, 97], &[91]], &[&[97]]]),
+    ] {
+        assert_eq!(
+            super::decode_recipe_references(&two_operand_prefix(&table), 500),
+            plain
+        );
+        let mut open = table.clone();
+        open.extend_from_slice(&[0; 4]);
+        assert!(super::decode_recipe_references(&two_operand_prefix(&open), 500).is_empty());
+    }
+}
+
 #[test]
 fn a_recipe_takes_named_faces_with_a_discriminator_where_it_joins_no_other() {
     use super::RecipeTags;

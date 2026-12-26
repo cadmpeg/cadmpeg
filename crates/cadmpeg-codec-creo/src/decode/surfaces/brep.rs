@@ -1456,6 +1456,129 @@ fn resolve_complementary_semicircle_ranges(
     Ok(resolved)
 }
 
+struct PlanarLoopCircleIndex<'a> {
+    model_curves: &'a NumberedIdentityPositions,
+    surface_positions: &'a crate::decode::analytic::pcurves::ModelSurfacePositions,
+    native_pcurves: &'a NativePcurveCandidates,
+    refused_revolution_ranges: &'a BTreeSet<u32>,
+    existing_ranges: &'a BTreeMap<u32, cadmpeg_ir::topology::IncreasingParameterInterval>,
+    solved_vertices: &'a BTreeMap<u32, [f64; 3]>,
+    edge_vertices: &'a BTreeMap<u32, [u32; 2]>,
+}
+
+fn resolve_planar_loop_circle_ranges(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    scan: &ContainerScan,
+    ir: &mut CadIr,
+    index: &PlanarLoopCircleIndex<'_>,
+    source_carriers: &mut crate::decode::source_carriers::SourceUnitCarriers,
+) -> Result<Vec<(u32, cadmpeg_ir::topology::IncreasingParameterInterval)>, cadmpeg_core::CodecError>
+{
+    let mut curve_faces = BTreeMap::<u32, [u32; 2]>::new();
+    for row in scan.curves.joined_topology_rows() {
+        curve_faces.insert(
+            row.id,
+            row.faces
+                .map(|face| face.map_or(0, std::num::NonZeroU32::get)),
+        );
+    }
+    let mut loop_counts_by_face = BTreeMap::<u32, usize>::new();
+    for lp in &scan.topology.loops {
+        if let Some(face_id) = lp.face_id() {
+            *loop_counts_by_face.entry(face_id.get()).or_default() += 1;
+        }
+    }
+    let mut candidate_curves = BTreeSet::new();
+    for lp in &scan.topology.loops {
+        let is_multi_loop_face = lp.face_id().is_some_and(|face_id| {
+            loop_counts_by_face
+                .get(&face_id.get())
+                .copied()
+                .unwrap_or(0)
+                >= 2
+        });
+        if lp.half_edges().len() != 2 && !is_multi_loop_face {
+            continue;
+        }
+        for half_edge in lp.half_edges() {
+            let cid = half_edge.curve_id;
+            if index.refused_revolution_ranges.contains(&cid)
+                || index.existing_ranges.contains_key(&cid)
+            {
+                continue;
+            }
+            let Some(pos) = index.model_curves.unique(cid) else {
+                continue;
+            };
+            let Some(curve) = ir.geometry.curves.get(pos) else {
+                continue;
+            };
+            if curve.parameter_range.is_none()
+                && matches!(
+                    source_carriers.curve_geometry(curve).solved(),
+                    Some(SolvedCurveGeometry::Circle(_))
+                )
+            {
+                candidate_curves.insert(cid);
+            }
+        }
+    }
+    let mut resolved = Vec::new();
+    for curve_id in candidate_curves {
+        let Some(position) = index.model_curves.unique(curve_id) else {
+            continue;
+        };
+        if ir.geometry.curves[position].parameter_range.is_some() {
+            continue;
+        }
+        let Some(faces) = curve_faces.get(&curve_id).copied() else {
+            continue;
+        };
+        let Some([start_vertex, end_vertex]) = index.edge_vertices.get(&curve_id).copied() else {
+            continue;
+        };
+        let (Some(start_point), Some(end_point)) = (
+            index.solved_vertices.get(&start_vertex).copied(),
+            index.solved_vertices.get(&end_vertex).copied(),
+        ) else {
+            continue;
+        };
+        let points = [start_point, end_point];
+        let mut geometry = source_carriers
+            .curve_geometry(&ir.geometry.curves[position])
+            .clone();
+        let mut range = pcurve_backed_periodic_conic_parameter_range(
+            ctx,
+            &mut geometry,
+            (curve_id, faces),
+            index.native_pcurves,
+            (&ir.geometry.surfaces, index.surface_positions),
+            points,
+            source_carriers,
+        )?;
+        if range.is_none() {
+            range =
+                crate::decode::analytic::pcurves::sampled_pcurve_periodic_conic_parameter_range(
+                    ctx,
+                    scan,
+                    &mut geometry,
+                    (curve_id, faces),
+                    &ir.geometry.surfaces,
+                    points,
+                    source_carriers,
+                )?;
+        }
+        let Some(interval) = range.and_then(cadmpeg_ir::topology::IncreasingParameterInterval::new)
+        else {
+            continue;
+        };
+        source_carriers.replace_curve_geometry(ctx, &mut ir.geometry.curves[position], geometry)?;
+        ir.geometry.curves[position].parameter_range = Some(interval);
+        resolved.push((curve_id, interval));
+    }
+    Ok(resolved)
+}
+
 fn parameter_points_agree(first: [f64; 2], second: [f64; 2]) -> bool {
     points_agree_within(first, second, EPS_PARAMETER_AGREE)
 }
@@ -2743,7 +2866,9 @@ fn disjoint_native_parameter_regions<'a>(
         }
         polygons.push(polygon);
     }
-    for (index, first) in polygons.iter().enumerate() {
+    let periodic_u = surface_has_periodic_u(face.1);
+    let mut all_box_separated = true;
+    'pairs: for (index, first) in polygons.iter().enumerate() {
         for second in polygons.iter().skip(index + 1) {
             let scale = first
                 .iter()
@@ -2751,7 +2876,6 @@ fn disjoint_native_parameter_regions<'a>(
                 .flatten()
                 .map(|value| value.abs())
                 .fold(1.0_f64, f64::max);
-            let periodic_u = surface_has_periodic_u(face.1);
             let separated = (0..2).any(|axis| {
                 let first_min = first.iter().map(|p| p[axis]).fold(f64::INFINITY, f64::min);
                 let first_max = first
@@ -2776,11 +2900,64 @@ fn disjoint_native_parameter_regions<'a>(
                 }
             });
             if !separated {
-                return Ok(None);
+                all_box_separated = false;
+                break 'pairs;
             }
         }
     }
-    let mut groups: Vec<_> = loops.iter().map(|lp| vec![*lp]).collect();
+    if all_box_separated {
+        let mut groups: Vec<_> = loops.iter().map(|lp| vec![*lp]).collect();
+        groups.sort_by_key(|group| group[0].half_edges()[0]);
+        return Ok(Some(groups));
+    }
+    if periodic_u {
+        let unwrapped_safe = polygons.iter().all(|poly| {
+            let u_min = poly.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min);
+            let u_max = poly.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max);
+            (u_max - u_min) < std::f64::consts::TAU - EPS_GEOMETRY_AGREE
+        }) && polygons.iter().enumerate().all(|(i, first)| {
+            polygons.iter().skip(i + 1).all(|second| {
+                let scale = first
+                    .iter()
+                    .chain(second)
+                    .flatten()
+                    .map(|value| value.abs())
+                    .fold(1.0_f64, f64::max);
+                let margin = EPS_GEOMETRY_AGREE * scale;
+                let f_u_min = first.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min);
+                let f_u_max = first.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max);
+                let s_u_min = second.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min);
+                let s_u_max = second
+                    .iter()
+                    .map(|p| p[0])
+                    .fold(f64::NEG_INFINITY, f64::max);
+                let f_v_min = first.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min);
+                let f_v_max = first.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max);
+                let s_v_min = second.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min);
+                let s_v_max = second
+                    .iter()
+                    .map(|p| p[1])
+                    .fold(f64::NEG_INFINITY, f64::max);
+                let v_separated = f_v_max + margin < s_v_min || s_v_max + margin < f_v_min;
+                v_separated
+                    || [-(std::f64::consts::TAU), std::f64::consts::TAU]
+                        .into_iter()
+                        .all(|shift| {
+                            f_u_max + margin < s_u_min + shift || s_u_max + shift + margin < f_u_min
+                        })
+            })
+        });
+        if !unwrapped_safe {
+            return Ok(None);
+        }
+    }
+    let Some(index_groups) = regions::group_parameter_polygons(&polygons) else {
+        return Ok(None);
+    };
+    let mut groups: Vec<Vec<&'a crate::topology::Loop>> = index_groups
+        .into_iter()
+        .map(|group| group.into_iter().map(|index| loops[index]).collect())
+        .collect();
     groups.sort_by_key(|group| group[0].half_edges()[0]);
     Ok(Some(groups))
 }
@@ -3995,6 +4172,24 @@ pub(in super::super) fn transfer_native_brep(
     )? {
         revolution_ranges.insert(curve_id, interval);
     }
+    let planar_loop_circles = resolve_planar_loop_circle_ranges(
+        ctx,
+        scan,
+        ir,
+        &PlanarLoopCircleIndex {
+            model_curves: &model_curves,
+            surface_positions: &surface_positions,
+            native_pcurves: &native_pcurves,
+            refused_revolution_ranges: &refused_revolution_ranges,
+            existing_ranges: &revolution_ranges,
+            solved_vertices,
+            edge_vertices: &edge_vertices,
+        },
+        source_carriers,
+    )?;
+    for (curve_id, interval) in planar_loop_circles {
+        revolution_ranges.insert(curve_id, interval);
+    }
     let BrepFaceCandidateIndexes {
         loops_by_face,
         candidate_face_ids,
@@ -4300,24 +4495,39 @@ pub(in super::super) fn transfer_native_brep(
         scan.framing.first_quilt_ptr,
         admitted_components.len(),
     );
+    let legacy_owned_body_count = matches!(
+        scan.framing.layout,
+        crate::container::Layout::LegacyAscii(_)
+    )
+    .then(|| {
+        let mut body_ids = BTreeSet::new();
+        for row in &scan.surfaces.row_owners {
+            if let crate::surface::owners::SurfaceOwner::Body(id) = row.owner {
+                body_ids.insert(id);
+            }
+        }
+        (!body_ids.is_empty()).then_some(body_ids.len())
+    })
+    .flatten();
     let empty_component_count = body_components
         .iter()
         .filter(|component| component.faces.is_empty() && component.wire_curves.is_empty())
         .count();
     let explicit_single_body =
         scan.framing.declared_body_count == Some(1) || scan.framing.first_quilt_ptr == Some(0);
-    let owned_grouping = (!matches!(
+    let owned_grouping = ((!matches!(
         scan.framing.layout,
         crate::container::Layout::LegacyAscii(_)
-    ) && (empty_component_count != 0
-        || selected_body_count != Some(body_components.len())
-        || !unowned_face_ids.is_empty()))
+    ) || legacy_owned_body_count.is_some())
+        && (empty_component_count != 0
+            || selected_body_count != Some(body_components.len())
+            || !unowned_face_ids.is_empty()))
     .then(|| {
         surface_owned_body_components(
             scan,
             &admitted_components,
             &body_components,
-            selected_body_count,
+            selected_body_count.or(legacy_owned_body_count),
             &unowned_face_ids,
         )
     })
@@ -4374,7 +4584,7 @@ pub(in super::super) fn transfer_native_brep(
         && !body_components.is_empty()
         && selected_body_count != Some(body_components.len());
     diagnostics.legacy_body_ownership_ambiguous =
-        !legacy_body_ownership_is_unambiguous(scan, admitted_components.len());
+        !owner_grouped && !legacy_body_ownership_is_unambiguous(scan, admitted_components.len());
     diagnostics.empty_component_count = empty_component_count;
     diagnostics.admitted_component_count = admitted_components.len();
     diagnostics.selected_body_count = selected_body_count;

@@ -51,6 +51,12 @@ pub(super) fn draft(
     }
     let anchor = anchor(flags.is_some(), parting.as_ref(), source);
     let flipped = flags.is_some_and(|flags| flags.flipped);
+    if flags.is_none() {
+        source.assume(
+            F3dLossCode::DraftSidesAssumed,
+            "the flip and the mode of the draft are not read, and it is stated as not flipped, with one angle for all of each drafted face (DR-4996)",
+        );
+    }
     let mut fixed = None;
     let angle = match (stored, &parting) {
         (Some(stored), Some(controls)) => {
@@ -97,8 +103,9 @@ pub(super) fn draft(
     let (pull, neutral, parting) = match anchor {
         Anchor::Neutral(group) => {
             let mut neutral = plane(group, "the neutral plane", source);
-            if neutral.resolved.is_none() && flags.is_some() {
-                neutral.resolved = group.and_then(|g| source.read.face_plane(source.scope, g));
+            if neutral.resolved.is_none() {
+                neutral.resolved =
+                    group.and_then(|group| source.read.neutral_face_plane(source.scope, group));
                 if neutral.resolved.is_some() {
                     source.mark("value.neutral.resolved", Exactness::Derived);
                     source.mark("value.pull.resolved", Exactness::Derived);
