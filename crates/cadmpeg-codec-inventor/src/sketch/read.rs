@@ -24,10 +24,12 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::transform::Transform2;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
 use crate::design::PmDcUnitDimension;
 use crate::loss::InventorLossCode;
+use crate::record_identity::RecordIdentity;
 
 #[derive(Clone)]
 pub(crate) struct ReadCurve {
@@ -173,6 +175,40 @@ fn center_binding(decision: &RelationDecision, entities: &[ReadEntity]) -> Optio
     })
 }
 
+/// The folder of a part that lists a block definition.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct BlockFolder {
+    pub(crate) key: String,
+    pub(crate) name: Option<String>,
+}
+
+/// A block definition, with its entities and relations in its coordinates.
+#[derive(Clone)]
+pub(crate) struct ReadBlock {
+    pub(crate) id: SketchId,
+    pub(crate) record: RecordIdentity,
+    pub(crate) owner: FeatureId,
+    pub(crate) name: Option<String>,
+    pub(crate) folder: Option<BlockFolder>,
+    pub(crate) native_ref: String,
+    pub(crate) entities: Vec<ReadEntity>,
+    pub(crate) constraints: Vec<ReadConstraint>,
+}
+
+/// A placed block definition. Its placed curves are entities of `sketch`.
+#[derive(Clone)]
+pub(crate) struct ReadBlockInstance {
+    pub(crate) id: SketchEntityId,
+    pub(crate) sketch: SketchId,
+    pub(crate) block: SketchId,
+    pub(crate) placement: Transform2,
+    pub(crate) native_ref: String,
+    /// The definition curve of each placed curve.
+    pub(crate) placed: BTreeMap<SketchEntityId, SketchEntityId>,
+    /// The member links whose relations are neutral relations.
+    pub(crate) links: Vec<String>,
+}
+
 pub(crate) struct SketchReads {
     pub(crate) sketches: Vec<ReadSketch>,
     pub(crate) partial_sketches: Vec<ReadSketch>,
@@ -180,6 +216,8 @@ pub(crate) struct SketchReads {
     pub(crate) open_entities: Vec<ReadEntity>,
     pub(crate) constraints: Vec<ReadConstraint>,
     pub(crate) projected_edges: Vec<(String, u32)>,
+    pub(crate) blocks: Vec<ReadBlock>,
+    pub(crate) block_instances: Vec<ReadBlockInstance>,
 }
 
 impl SketchReads {
@@ -190,6 +228,8 @@ impl SketchReads {
         open_entities: Vec::new(),
         constraints: Vec::new(),
         projected_edges: Vec::new(),
+        blocks: Vec::new(),
+        block_instances: Vec::new(),
     };
 }
 

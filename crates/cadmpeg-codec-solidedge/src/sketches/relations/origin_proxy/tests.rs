@@ -152,3 +152,111 @@ fn resolves_csys_and_perpendicular_ref_plane_origin_proxies_and_rejects_mismatch
         &cluster, &types, &frame, 104, 0x20
     ));
 }
+
+fn slotted_ref_plane_proxy(total_len: usize, extended: bool, target: u32) -> Vec<u8> {
+    let mut raw = vec![0_u8; total_len];
+    let flags: u32 = if extended { 0x8000_0025 } else { 0x0000_0025 };
+    raw[8..12].copy_from_slice(&flags.to_le_bytes());
+    let hdr_off = if extended { 20 } else { 16 };
+    raw[hdr_off..hdr_off + 5].copy_from_slice(&[0xC8, 0x04, 0x93, 0x48, 0x00]);
+    for from_end in [176usize, 148usize] {
+        let slot = total_len - from_end;
+        raw[slot..slot + 4].copy_from_slice(&0x10_u32.to_le_bytes());
+        raw[slot + 4..slot + 8].copy_from_slice(&0x8000_0000_u32.to_le_bytes());
+        raw[slot + 8..slot + 12].copy_from_slice(&target.to_le_bytes());
+    }
+    raw[8..].to_vec()
+}
+
+#[test]
+fn resolves_ref_plane_line_for_axes_and_listed_datums_and_rejects_invalid() {
+    use crate::features::{Kind, Listed, ListedIndex};
+    use cadmpeg_ir::design::ops::sketch::Operand;
+    use cadmpeg_ir::design::selection::PrincipalEntity;
+
+    let classes = ["CLSID_JMTopologyProxy", "ReferencePlaneObject"];
+    let objects = [
+        // Base XZ plane (y = 0, normal (0, -1, 0)) -> sketch XAxis on XY frame.
+        Object {
+            id: 20,
+            form: 1,
+            flags: 0x2000,
+            body: ref_plane_body([0.0, 0.0, 0.0], [0.0, -1.0, 0.0]),
+        },
+        // Listed offset datum plane at x = 40 mm -> Model(Datum).
+        Object {
+            id: 21,
+            form: 1,
+            flags: 0x2000,
+            body: ref_plane_body([0.04, 0.0, 0.0], [1.0, 0.0, 0.0]),
+        },
+        // Parallel plane (z = 10 mm) -> rejected.
+        Object {
+            id: 22,
+            form: 1,
+            flags: 0x2000,
+            body: ref_plane_body([0.0, 0.0, 0.01], [0.0, 0.0, 1.0]),
+        },
+        // 536-byte proxy (non-extended) to base XZ plane.
+        Object {
+            id: 100,
+            form: 0,
+            flags: 0x2000,
+            body: slotted_ref_plane_proxy(536, false, 20),
+        },
+        // 673-byte proxy (extended, bit 31 set) to listed datum 21.
+        Object {
+            id: 101,
+            form: 0,
+            flags: 0x2000,
+            body: slotted_ref_plane_proxy(673, true, 21),
+        },
+        // Proxy to parallel plane 22.
+        Object {
+            id: 102,
+            form: 0,
+            flags: 0x2000,
+            body: slotted_ref_plane_proxy(673, true, 22),
+        },
+    ];
+    let (cluster_bytes, map_bytes) = cluster_and_map(&objects);
+    let map = SpaceMap::parse(&map_bytes).unwrap();
+    let maps = [(0, map)];
+    let cluster = Cluster::parse_many(&cluster_bytes, &maps).unwrap();
+    let types = TypeTable::parse(&type_table(&classes, &[])).unwrap();
+
+    let listed = [
+        Listed {
+            object: 21,
+            kind: Kind::Other("ReferencePlaneObject".to_owned()),
+            suppressed: Some(false),
+        },
+        Listed {
+            object: 50,
+            kind: Kind::Function(Some("JMProtrusionFunction".to_owned())),
+            suppressed: Some(false),
+        },
+    ];
+    let listed_index = ListedIndex::from_listed(&listed);
+    let frame = xy_frame([0.0, 0.0, 10.0]);
+
+    let axis_line = super::resolve_ref_plane_line(&cluster, &types, &listed_index, 50, &frame, 100)
+        .expect("base XZ plane resolves to XAxis");
+    assert_eq!(axis_line.operand, Operand::Frame(PrincipalEntity::XAxis));
+    assert!(axis_line.d.abs() < 1e-6);
+
+    let datum_line =
+        super::resolve_ref_plane_line(&cluster, &types, &listed_index, 50, &frame, 101)
+            .expect("earlier listed datum resolves");
+    assert!(matches!(datum_line.operand, Operand::Model(_)));
+    assert!((datum_line.d - 40.0).abs() < 1e-6);
+
+    // Parallel plane rejected.
+    assert!(
+        super::resolve_ref_plane_line(&cluster, &types, &listed_index, 50, &frame, 102).is_none()
+    );
+    // Datum listed at or after owner rejected.
+    assert!(
+        super::resolve_ref_plane_line(&cluster, &types, &listed_index, 21, &frame, 101).is_none()
+    );
+}

@@ -437,6 +437,10 @@ fn compare_step_with_source_subtypes(
                 .interner
                 .get(slot)
                 .and_then(|id| binder.live.table_get(id))
+                .and_then(|rec| match rec {
+                    super::LiveRec::Legacy(record) => Some(record),
+                    super::LiveRec::Archive { .. } => None,
+                })
         })
         .collect();
     let expected = super::decode_record_list(
@@ -780,11 +784,8 @@ fn dense_slot_interner_handles_sparse_and_negative_slots() {
         super::sorted_mark_i64(&mark, &binder.interner),
         vec![10, 20]
     );
-    let ordered = super::sorted_mark_records(&mark, &binder.live, &binder.interner);
-    assert_eq!(
-        ordered.iter().map(|r| r.index).collect::<Vec<_>>(),
-        vec![10, 20]
-    );
+    let ordered = super::sorted_mark_revisions(&mark, &binder.live, &binder.interner);
+    assert_eq!(ordered, vec![10, 20]);
     let neg_a = binder.interner.intern(neg_slot).unwrap();
     let neg_b = binder.interner.intern(neg_slot).unwrap();
     assert_eq!(neg_a, neg_b);
@@ -873,7 +874,7 @@ fn over_budget_and_parallel_refusal_parity() {
 
     let subtypes = cadmpeg_asm::nurbs::toks::SubtypeTable::from_definitions(Vec::new());
     let env = super::ParallelBindEnv {
-        archive: &archive,
+        source: super::BindSource::Legacy(&archive),
         active_count,
         archived_ids: &archived_ids,
         source_subtypes: &subtypes,
@@ -1027,7 +1028,7 @@ fn plan_steps_parallel_matches_serial_and_handles_over_budget() {
     let subtypes = cadmpeg_asm::nurbs::toks::SubtypeTable::from_records(&[]);
     let full_work = WorkBudget::new(MAX_HISTORY_BINDING_WORK);
     let env_serial = super::ParallelBindEnv {
-        archive: &archive,
+        source: super::BindSource::Legacy(&archive),
         active_count,
         archived_ids: &archived_ids,
         source_subtypes: &subtypes,
@@ -1079,4 +1080,206 @@ fn plan_steps_parallel_matches_serial_and_handles_over_budget() {
         super::plan_steps(&views, &tight_env),
         super::Planned::OverBudget
     ));
+}
+
+#[test]
+fn t4_binder_archive_revisions_waves_and_binder_subtype_meta_parity_at_work_boundaries() {
+    use crate::test_support::history_stream::DesignScale;
+    use cadmpeg_asm::history::{
+        ArchiveKey, ArchiveOutcome, ExecutionAuthority, MemoryLedger, RawSabArchive,
+    };
+    use cadmpeg_asm::kernel_header::RefWidth;
+    use cadmpeg_f3d_native::history_records::framing::HistoryFraming;
+
+    // 1. Verify binder_subtype_meta vs Subtypes::of parity on Ident("ref"), SubIdent("ref"),
+    //    negative/malformed refs (None), and nested subtype definitions.
+    let width = RefWidth::Eight;
+    let mut sub_stream = Vec::new();
+    cadmpeg_asm::test_support::carrier::put_header(&mut sub_stream, width);
+    sub_stream[39] |= 1; // has_history flag
+    cadmpeg_asm::test_support::carrier::put_plain(&mut sub_stream, width, "asmheader", &[]);
+    // Record 1: spline with nested subtype definition + Ident("ref") + SubIdent("ref") + negative ref
+    cadmpeg_asm::test_support::carrier::put_name(&mut sub_stream, "intcurve-curve");
+    cadmpeg_asm::test_support::carrier::put_int(
+        &mut sub_stream,
+        width,
+        cadmpeg_asm::test_support::carrier::REF,
+        -1,
+    );
+    // Open nested definition `{ exact_int_cur ... }`
+    sub_stream.push(0x0f); // SubtypeOpen
+    cadmpeg_asm::test_support::carrier::put_name(&mut sub_stream, "exact_int_cur");
+    // Open `{ ref 0 }` using Ident("ref")
+    sub_stream.push(0x0f);
+    cadmpeg_asm::test_support::carrier::put_name(&mut sub_stream, "ref");
+    cadmpeg_asm::test_support::carrier::put_int(
+        &mut sub_stream,
+        width,
+        cadmpeg_asm::test_support::carrier::INT,
+        0,
+    );
+    sub_stream.push(0x10); // SubtypeClose
+                           // Open `{ ref -5 }` using SubIdent("ref") -> malformed/negative None
+    sub_stream.push(0x0f);
+    sub_stream.push(0x0e); // SubIdent
+    sub_stream.push(3);
+    sub_stream.extend_from_slice(b"ref");
+    cadmpeg_asm::test_support::carrier::put_int(
+        &mut sub_stream,
+        width,
+        cadmpeg_asm::test_support::carrier::INT,
+        -5,
+    );
+    sub_stream.push(0x10); // SubtypeClose
+    sub_stream.push(0x10); // SubtypeClose outer def
+    sub_stream.push(0x11); // Terminator
+    cadmpeg_asm::test_support::carrier::put_name(&mut sub_stream, "Begin-of-ASM-History-Data");
+    sub_stream.push(0x11);
+    cadmpeg_asm::test_support::carrier::put_state(
+        &mut sub_stream,
+        width,
+        (2, -1, -1, 0),
+        &[(-1, 1)],
+    );
+    cadmpeg_asm::test_support::carrier::put_name(&mut sub_stream, "End-of-ASM-History-Section");
+    sub_stream.push(0x11);
+
+    let arena = DecodeArena::new();
+    let (ctx, _) =
+        DecodeContext::from_root_bytes(&sub_stream, &arena, &DecodePolicy::desktop()).unwrap();
+    let ArchiveOutcome::Built(sub_raw) =
+        RawSabArchive::build(&ctx, ArchiveKey::new(41), &sub_stream, width).unwrap()
+    else {
+        panic!("subtype stream must build RawSabArchive");
+    };
+    let sub_lease = sub_raw.lease(&sub_stream).unwrap();
+    let ledger = MemoryLedger::unlimited();
+    let key1 = sub_raw.record_key(1).unwrap();
+    let meta = sub_raw.binder_subtype_meta(key1);
+    let mat = sub_lease
+        .materialize_as(key1, &ledger, ExecutionAuthority::GlobalCoordinator)
+        .unwrap();
+    let legacy = super::Subtypes::of(mat.as_record());
+    assert_eq!(
+        meta.definitions
+            .iter()
+            .map(|&p| usize::try_from(p).unwrap())
+            .collect::<Vec<_>>(),
+        legacy.definitions
+    );
+    assert_eq!(
+        meta.references
+            .iter()
+            .map(|r| r.map(|v| usize::try_from(v).unwrap()))
+            .collect::<Vec<_>>(),
+        legacy.references.as_ref()
+    );
+    assert!(meta.references.contains(&Some(0)));
+    assert!(meta.references.contains(&None));
+
+    // 2. Verify ParallelStepPlan/ParallelContainerPlan ArchiveRevisions + BoundRevisions
+    //    wave execution parity against legacy bind_with_views across workers=1 and workers=4
+    //    and exact WorkBudget boundaries!
+    let bytes = DesignScale {
+        states: 16,
+        bodies: 16,
+        faces_per_body: 6,
+        updates_per_state: 2,
+    }
+    .history_smbh();
+    let (ctx, _) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
+    let framing = HistoryFraming::scan(&bytes, 0);
+    let mut compact = crate::history::compact::read_states_compact(
+        &ctx, &bytes, "test", width, &framing, 1, true,
+    )
+    .unwrap();
+    let legacy_cached = compact.archive(&ctx, &bytes, width).unwrap().unwrap();
+    let base_headers = compact.headers;
+    let views = compact.views;
+
+    let ArchiveOutcome::Built(raw) =
+        RawSabArchive::build(&ctx, ArchiveKey::new(42), &bytes, width).unwrap()
+    else {
+        panic!("history stream must build RawSabArchive");
+    };
+    let lease = raw.lease(&bytes).unwrap();
+
+    // Verify foreign archive cannot bind ArchiveRevisions from `raw`.
+    let batch = raw.validate_batch(&[0, 1]).unwrap();
+    assert!(lease.bind(&batch).is_some());
+    assert!(sub_lease.bind(&batch).is_none());
+
+    let run_legacy = |workers: usize, limit: usize| {
+        let mut headers = base_headers.clone();
+        let work = WorkBudget::new(limit);
+        let a = DecodeArena::new();
+        let (c, _) = DecodeContext::from_root_bytes(&bytes, &a, &DecodePolicy::desktop()).unwrap();
+        let stats = super::bind_with_views(
+            &c,
+            &mut headers,
+            &views,
+            &bytes,
+            &legacy_cached,
+            &work,
+            workers,
+        )
+        .unwrap();
+        (
+            headers,
+            limit - work.remaining(),
+            work.exhausted(),
+            stats.steps,
+        )
+    };
+    let run_archive = |workers: usize, limit: usize| {
+        let mut headers = base_headers.clone();
+        let work = WorkBudget::new(limit);
+        let a = DecodeArena::new();
+        let (c, _) = DecodeContext::from_root_bytes(&bytes, &a, &DecodePolicy::desktop()).unwrap();
+        let stats = super::bind_with_archive(
+            &c,
+            &mut headers,
+            &views,
+            &lease,
+            (&ledger, ExecutionAuthority::GlobalCoordinator),
+            (&work, workers),
+        )
+        .unwrap();
+        (
+            headers,
+            limit - work.remaining(),
+            work.exhausted(),
+            stats.steps,
+        )
+    };
+
+    let (leg_headers, leg_used, leg_ex, leg_steps) = run_legacy(1, MAX_HISTORY_BINDING_WORK);
+    assert!(leg_used > 0 && !leg_ex && leg_steps > 0);
+    for workers in [1, 4] {
+        let (arc_headers, arc_used, arc_ex, arc_steps) =
+            run_archive(workers, MAX_HISTORY_BINDING_WORK);
+        assert_eq!(
+            arc_headers, leg_headers,
+            "workers={workers} transitions mismatch"
+        );
+        assert_eq!(arc_used, leg_used, "workers={workers} work budget mismatch");
+        assert_eq!(arc_ex, leg_ex);
+        assert_eq!(arc_steps, leg_steps);
+
+        // Exact work boundary succeeds; exact - 1 exhausts identically to legacy!
+        let (exact_h, exact_u, exact_ex, _) = run_archive(workers, leg_used);
+        assert_eq!(exact_h, leg_headers);
+        assert_eq!(exact_u, leg_used);
+        assert!(!exact_ex);
+
+        let (short_leg_h, _, short_leg_ex, _) = run_legacy(workers, leg_used - 1);
+        let (short_arc_h, _, short_arc_ex, _) = run_archive(workers, leg_used - 1);
+        assert_eq!(
+            short_arc_h, short_leg_h,
+            "workers={workers} at exact-1 boundary"
+        );
+        assert_eq!(short_arc_ex, short_leg_ex);
+        assert!(short_arc_ex);
+    }
 }
