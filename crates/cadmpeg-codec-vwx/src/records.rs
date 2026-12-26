@@ -287,6 +287,10 @@ impl<'a> Record<'a> {
         View::over_retained(self.payload())
     }
 
+    pub(crate) const fn raw_bytes(self) -> &'a [u8] {
+        self.bytes
+    }
+
     pub(crate) fn rec_type(self) -> u8 {
         self.bytes.get(OFF_TYPE).copied().unwrap_or(0)
     }

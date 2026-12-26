@@ -14,6 +14,9 @@ pub(crate) enum VwxLossCode {
     BodyScanCapped,
     RecordTruncated,
     RecordTreeAnomaly,
+    SolidBodyUnreadable,
+    SolidBodyPartial,
+    SolidCacheMissing,
     BodiesPending,
     ScenePending,
 }
@@ -36,6 +39,13 @@ impl VwxLossCode {
                 "record.tree-anomaly",
                 LossTaxonomy::NoncanonicalSourceSyntax,
             ),
+            Self::SolidBodyUnreadable => {
+                ("solid.body-unreadable", LossTaxonomy::MissingGeometryStream)
+            }
+            Self::SolidBodyPartial => ("solid.body-partial", LossTaxonomy::DecodeDiagnostic),
+            Self::SolidCacheMissing => {
+                ("solid.cache-missing", LossTaxonomy::GeometryNotTransferred)
+            }
             Self::BodiesPending => ("body.decode-pending", LossTaxonomy::GeometryNotTransferred),
             Self::ScenePending => (
                 "scene.decode-pending",
@@ -71,6 +81,9 @@ mod tests {
             (VwxLossCode::BodyScanCapped, "body.scan-capped"),
             (VwxLossCode::RecordTruncated, "record.truncated"),
             (VwxLossCode::RecordTreeAnomaly, "record.tree-anomaly"),
+            (VwxLossCode::SolidBodyUnreadable, "solid.body-unreadable"),
+            (VwxLossCode::SolidBodyPartial, "solid.body-partial"),
+            (VwxLossCode::SolidCacheMissing, "solid.cache-missing"),
             (VwxLossCode::BodiesPending, "body.decode-pending"),
             (VwxLossCode::ScenePending, "scene.decode-pending"),
         ];

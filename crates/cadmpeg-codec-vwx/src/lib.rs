@@ -19,6 +19,7 @@ mod dialect;
 mod loss;
 mod records;
 mod snappy;
+mod solids;
 mod tables;
 
 use cadmpeg_core::decode::{DecodeContext, View};

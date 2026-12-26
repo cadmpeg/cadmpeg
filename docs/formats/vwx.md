@@ -146,7 +146,45 @@ Payload offsets below are measured from the start of the record payload (`header
 - **User data (type `76`):** payloads beginning with `TDMD` contain a 16-byte header (`"TDMD"`, `u16` LE version, 4-byte key stored in reverse byte order, `u16` LE field count, `u32` LE body size), followed by a field directory of `(u16 LE field_number, u32 LE offset)` entries relative to the start of the body and typed field payloads `(u16 LE kind, u32 LE count, bytes)`. Other user-data records begin with a 4-byte tag.
 - **Colour palette (`TDMD:DCDN`):** document-level `TDMD` record with logical key `DCDN`. Field `1` holds the `u32` LE count in use. Fields `2`, `3`, `4`, and `5` hold cyan, magenta, yellow, and black channels as `f32` LE arrays in `[0, 1]`. Conversion to sRGB uses `(1 - ink) * (1 - black)`. Palette contents vary per document.
 
-## 5. Embedded kernel and image payloads
+## 5. Solid caches and 3D geometry records
+
+Offsets below use `header_len` (`0x48` for format versions `195` and `199`, `0x50` for `200` through `232`), `ab` (`0x80` for `195` and `199`, `0x88` for `203`, `0x8c` for `210` through `232`), and `tbl` (`0x4e` for `195` and `199`, `0x56` for `203`, `0x60` for `210` through `232`), all measured from the start of the full record.
+
+### 5.1 Solid cache (type `114`)
+
+A type `114` record stores a slot table prefixed by 6 bytes `(u16 LE slot_header, u32 LE total_size)` at `tbl - 6`. The slot table holds 14 active `(u16 LE section_id, u32 LE offset)` entries starting at `tbl`, where `0xffff` marks an unused slot and offsets are relative to `tbl`. The final section ends at `tbl + total_size`, leaving 6 trailing bytes (or 7 bytes for alignment in format version `195`).
+
+- **Section `0`:** packed `3 x f64` LE point coordinates in millimetres.
+- **Section `13`:** packed `(u16 LE count, u32 LE first_point)` edge polyline entries referencing section `0`.
+- **Section `19`:** embedded `Parasolid` neutral-binary transmit stream beginning directly at offset `0` with `PS\x00\x00` and no section header prefix. One transmit unit equals `10 m` (`10_000 mm`), so decoded coordinates, lengths, and tolerances scale by `10.0` relative to `1 m/unit` transmit output.
+
+### 5.2 Coordinate frames, placement, and skipped helpers
+
+- **Parent-coordinate objects:** CSG solids (type `84`), NURBS surfaces (type `113`), walls (type `68`), slabs (type `71`), layers (type `31`), and primitive poly-meshes (type `85`) store their geometry in parent coordinates.
+- **Local-coordinate objects:** extrudes (type `24`), sweeps (type `34`), plug-in objects (type `86`), and primitives (type `95`) store their cached section `19` bodies in local coordinates transformed by a 12-double row-vector matrix `[r0, r1, r2, t]` mapping `(x, y, z)` to `x*r0 + y*r1 + z*r2 + t`.
+  - Types `24`, `34`, and `38` store the matrix at `ab + 0x40`.
+  - Type `95` stores the matrix at `ab + 0x08`.
+  - Type `86` stores the matrix at `0xe4` (`195` and `199`), `0xec` (`203`), or `0xf0` (`210` through `232`), and composes onto descendant objects and direct section `19` caches.
+- **Multiple cached bodies:** extrudes (type `24`) and sweeps (type `34`) can carry more than one direct type `114` section `19` child (one per disjoint profile component).
+- **Groups and symbol definitions:** group records (type `11`) carry no 3D transform. Bodies inside symbol definitions (type `16`) belong to the definition once and are not copied per symbol instance (type `15`).
+- **Layer elevation:** layer elevation is already applied to 3D object placement matrices and is not added again.
+- **Skipped helper subtrees:**
+  - Groups (type `11`) carrying a direct user-data (type `76`) child beginning with `gchw`, `ggcw`, `cotq`, `porc`, `onna`, `mnna`, or `hcac`.
+  - Viewport subtrees (type `122`).
+  - Operand children of a CSG solid (type `84`) that owns a section `19` cache.
+  - Duplicate sibling faces and profile groups under a plug-in object (type `86`) that owns a section `19` cache.
+
+### 5.3 Native 3D object records
+
+- **Primitive solid (type `95`):** `u16` LE kind at `ab + 0x02`, row-vector matrix at `ab + 0x08`, and five `f64` LE parameters at `ab + 0x98`. Kind `0` (sphere) and kind `4` (hemisphere, pole along `+r2`) store `(rx, ry, rz)`; kind `3` (cone, base at origin, apex at `origin + height * r2`) stores `(top_x, top_y, height, rx, ry)`. Round spheres, hemispheres, and right circular cones decode as exact analytic B-rep solids; other forms fall back to the child type `85` mesh.
+- **Primitive poly-mesh (type `85`):** `u32` LE counts `(np, nc, nf, ne)` at `ab`, followed by `np` `3 x f64` LE vertices, `nc` `u32` LE 1-based vertex indices, `nf` `(u32 LE count, u32 LE first_corner)` face records, and `ne` 16-byte edge records.
+- **Mesh (type `40`) and mesh face (type `41`):** type `40` stores `u32` LE vertex count at `ab + 0x44`, followed by 28-byte vertex entries (`3 x f64` LE coordinates plus 4 trailing bytes). Type `41` stores `u16` LE index count at `ab + 0x02` and `u32` LE 1-based indices at `ab + 0x40` for format versions `195` and `199`, or count at `ab + 0x40` and indices at `ab + 0x42` for format versions `203` through `232`. Consecutive duplicate indices are collapsed and polygons are fan-triangulated in source winding order.
+- **NURBS surface (type `113`):** `u32` LE `(nu, nv, ku, kv, du, dv)` at `ab + 0x0c`, followed at `ab + 0x24` by `nu * nv` homogeneous `(x*w, y*w, z*w, w)` `f64` LE poles with `u` running slowest (`poles[u * nv + v]`), then `ku` `u`-knots and `kv` `v`-knots as `f64` LE values. Direct child type `111` records encode 2D `(u, v, 0)` parameter-space trim curves.
+- **NURBS curve (type `111`):** `u32` LE piece count at `ab`, followed by pieces consisting of `u32` LE `(ncp, nk, degree, flags)`, `ncp` homogeneous `(x*w, y*w, z*w, w)` `f64` LE poles, and `nk` `f64` LE knots. Some format versions (`223` and `228`) append a 48-byte 3D bounding box after the piece table.
+- **3D polygon (type `25`):** stores `u16` LE vertex count at `ab + 0x02` and `3 x f64` LE points at `ab + 0x44` for format versions `195` and `199`, or count at `ab + 0x44` and points at `ab + 0x46` for format versions `203` through `232`.
+- **3D locus (type `9`):** fixed length `header_len + 0x2e` bytes, with `(x, y, z)` as `3 x f64` LE in the final 24 bytes.
+
+## 6. Embedded kernel and image payloads
 
 Unpacked body records contain embedded payloads identified by their native headers:
 
