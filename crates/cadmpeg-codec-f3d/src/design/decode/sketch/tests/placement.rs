@@ -248,23 +248,28 @@ fn entity_genesis_placement_origin_scales_to_neutral_units() {
         cadmpeg_f3d_native::ids::neutral_sketch_record_id(&sketches[0].id, 21)
     );
 
-    let (sketches, _) = crate::test_support::with_decode_context(|decode_ctx| {
-        project_sketch_design(
-            decode_ctx,
-            &SketchProjectInputs::new(
-                &[placement(
-                    cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrameForm::ScopeExplicit,
-                )],
-                &[point],
-                &[],
-                &[],
-                &[],
-            ),
-            1.0e-6,
-        )
-    })
-    .expect("sketch lanes pair");
-    assert_eq!(sketches[0].frame.origin.get(), Point3::new(260.0, 0.0, 0.0));
+    use cadmpeg_f3d_native::records::sketch_placement::DesignSketchFrameForm;
+    for form in [
+        DesignSketchFrameForm::ScopeExplicit as fn(_) -> _,
+        DesignSketchFrameForm::ScopeLegacy305,
+        DesignSketchFrameForm::ScopeLegacy325,
+    ] {
+        let (sketches, _) = crate::test_support::with_decode_context(|decode_ctx| {
+            project_sketch_design(
+                decode_ctx,
+                &SketchProjectInputs::new(
+                    &[placement(form)],
+                    std::slice::from_ref(&point),
+                    &[],
+                    &[],
+                    &[],
+                ),
+                1.0e-6,
+            )
+        })
+        .expect("sketch lanes pair");
+        assert_eq!(sketches[0].frame.origin.get(), Point3::new(260.0, 0.0, 0.0));
+    }
 }
 
 #[test]
