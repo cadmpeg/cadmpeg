@@ -17,8 +17,8 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::extents::ScalarSlot::Double;
-use crate::extents::{is, output, slot, FeatureSlots};
-use crate::features::{feature_id, project_part_functions, Listed};
+use crate::extents::{output, slot, FeatureSlots};
+use crate::feature_list::{feature_id, project_part_functions, Listed};
 use crate::layout::loft_slots;
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::{edge_selection, PROXY_CLASS};
@@ -28,6 +28,7 @@ use crate::sketches::{
     loft_section_words, profiles_selection, LOFT_CUTOUT_FUNCTION, LOFT_FUNCTION,
     LOFT_SECTION_STRIDE,
 };
+use crate::slots::is;
 
 const MIN_SECTIONS: usize = 2;
 /// Bytes from the end of the function name to the two extent slots of a loft

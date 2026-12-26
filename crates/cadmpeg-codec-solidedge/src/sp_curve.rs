@@ -16,7 +16,9 @@ use cadmpeg_parasolid::geometry::nurbs::{self, BCurve};
 use cadmpeg_parasolid::records::node_type as kind;
 use cadmpeg_parasolid::records::primary::Node;
 
-use crate::geometry::{self, Nodes};
+use crate::carrier;
+use crate::carrier::Nodes;
+use crate::geometry;
 
 const MM_PER_METRE: f64 = cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get();
 
@@ -119,7 +121,7 @@ pub(crate) fn sample(
     let support = sp
         .pointer("surface")
         .and_then(|index| nodes.get(&index).copied())
-        .and_then(|node| geometry::surface(nodes, node));
+        .and_then(|node| carrier::surface(nodes, node));
     let Some(BCurve::Planar(stored)) = sp
         .pointer("b_curve")
         .and_then(|index| nodes.get(&index).copied())
@@ -523,7 +525,7 @@ mod tests {
 
     #[test]
     fn edge_owned_pcurves_sample_plane_and_cylinder_with_trim() {
-        use crate::geometry::Nodes;
+        use crate::carrier::Nodes;
         use cadmpeg_parasolid::records::PrimaryRecords;
         for cylinder in [false, true] {
             for trimmed in [false, true] {
