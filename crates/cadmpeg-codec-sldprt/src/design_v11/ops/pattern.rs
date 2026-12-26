@@ -740,9 +740,9 @@ impl Reader<'_> {
         if let Some(table) = table {
             self.table_pattern_options(&table, native_options);
         } else {
-            self.unread("the coordinates of a table-driven pattern");
-            self.unread("the coordinate system of a table-driven pattern");
-            self.unread("the reference point of a table-driven pattern");
+            self.table_pattern_unread("the coordinates of a table-driven pattern");
+            self.table_pattern_unread("the coordinate system of a table-driven pattern");
+            self.table_pattern_unread("the reference point of a table-driven pattern");
         }
     }
 
@@ -765,7 +765,7 @@ impl Reader<'_> {
             Some((key, rows)) => {
                 native_options.insert(key, NativeOption::List(rows));
             }
-            None => self.unread("the coordinates of a table-driven pattern"),
+            None => self.table_pattern_unread("the coordinates of a table-driven pattern"),
         }
 
         let csys_bound = table
@@ -786,7 +786,7 @@ impl Reader<'_> {
                 let selection = self.selection(picked);
                 native_options.insert(key, NativeOption::OrderedSelection(selection));
             } else {
-                self.unread("the coordinate system of a table-driven pattern");
+                self.table_pattern_unread("the coordinate system of a table-driven pattern");
             }
             let frame = self
                 .context
@@ -801,10 +801,11 @@ impl Reader<'_> {
                 Some((key, frame)) => {
                     native_options.insert(key, NativeOption::Frame(frame));
                 }
-                None => self.unread("the coordinate system frame of a table-driven pattern"),
+                None => self
+                    .table_pattern_unread("the coordinate system frame of a table-driven pattern"),
             }
         } else {
-            self.unread("the coordinate system of a table-driven pattern");
+            self.table_pattern_unread("the coordinate system of a table-driven pattern");
         }
 
         let [rx, ry, rz] = table.reference_point.map(|v| v * NATIVE_TO_IR);
@@ -815,17 +816,17 @@ impl Reader<'_> {
             Some((key, point)) => {
                 native_options.insert(key, NativeOption::Point(point));
             }
-            None => self.unread("the reference point of a table-driven pattern"),
+            None => self.table_pattern_unread("the reference point of a table-driven pattern"),
         }
 
         if table.has_selected_reference_point {
-            self.unread("the selected reference point of a table-driven pattern");
+            self.table_pattern_unread("the selected reference point of a table-driven pattern");
         } else if let Some(key) = option_name("table_pattern_reference_mode") {
             native_options.insert(key, NativeOption::text("centroid"));
         }
 
         if table.has_skipped_instances {
-            self.unread("the skipped instances of a table-driven pattern");
+            self.table_pattern_unread("the skipped instances of a table-driven pattern");
         }
     }
 }

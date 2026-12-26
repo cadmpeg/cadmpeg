@@ -78,6 +78,7 @@ pub(super) struct Out {
     pub(super) conic_ratio: Vec<ParameterId>,
     fillet_radii: Vec<FeatureId>,
     unread: Vec<(FeatureId, &'static str)>,
+    table_pattern_unread: Vec<(FeatureId, &'static str)>,
     sketch_pattern_layouts: Vec<(FeatureId, usize)>,
     sketch_pattern_counts: Vec<(FeatureId, usize, Option<usize>)>,
     native: Vec<FeatureId>,
@@ -551,6 +552,10 @@ impl Out {
     pub(super) fn unread_operands(&self) -> Vec<(FeatureId, &'static str)> {
         self.unread.clone()
     }
+
+    pub(super) fn table_pattern_unread_operands(&self) -> Vec<(FeatureId, &'static str)> {
+        self.table_pattern_unread.clone()
+    }
 }
 
 pub(super) fn merge_unread(
@@ -610,6 +615,14 @@ impl Reader<'_> {
         let unread = (self.feature.id.clone(), operand);
         if self.out.unread.last() != Some(&unread) {
             self.out.unread.push(unread);
+        }
+    }
+
+    fn table_pattern_unread(&mut self, operand: &'static str) {
+        self.unread(operand);
+        let unread = (self.feature.id.clone(), operand);
+        if !self.out.table_pattern_unread.contains(&unread) {
+            self.out.table_pattern_unread.push(unread);
         }
     }
 

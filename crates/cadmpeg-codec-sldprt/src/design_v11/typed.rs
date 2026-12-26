@@ -241,7 +241,7 @@ pub(super) fn project<'a>(
         context.sketch_aliases = sketch_aliases(nodes, &stated.sketches);
         active.clone_from(&untyped);
         let projected = ops::project(&mut active, &context);
-        push_unread(projected.unread_operands());
+        push_unread(projected.table_pattern_unread_operands());
     }
     context.solid = Evidence::new(&no_solid, &[]);
     context.surfaces = &no_solid.surfaces;
@@ -264,7 +264,7 @@ pub(super) fn project<'a>(
         let mut features = untyped.clone();
         let projected = ops::project(&mut features, &context);
         if scope.active != Some(configuration) {
-            push_unread(projected.unread_operands());
+            push_unread(projected.table_pattern_unread_operands());
         }
         conic_ratio.extend(projected.conic_ratio.iter().cloned());
         external.extend(projected.foreign.definitions);

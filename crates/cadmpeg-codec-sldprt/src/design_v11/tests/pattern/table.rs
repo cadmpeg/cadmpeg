@@ -518,7 +518,6 @@ fn a_table_pattern_preserves_configuration_specific_losses() {
     assert_eq!(
         unread_for(&typed.configured_unread, &pat.id),
         HashSet::from([
-            "the layout of a pattern",
             "the coordinate system frame of a table-driven pattern",
             "the selected reference point of a table-driven pattern",
             "the skipped instances of a table-driven pattern",
@@ -599,7 +598,6 @@ fn a_table_pattern_preserves_configuration_specific_losses() {
     assert_eq!(
         unread_for(&typed_2.configured_unread, &pat_2.id),
         HashSet::from([
-            "the layout of a pattern",
             "the coordinate system frame of a table-driven pattern",
             "the selected reference point of a table-driven pattern",
             "the skipped instances of a table-driven pattern",
@@ -992,14 +990,11 @@ fn a_configuration_only_unread_boolean_does_not_overwrite_a_known_base_boolean()
 
     let rev_id = timeline_feature(&timeline, "Rev1").id.clone();
     assert!(!unread_for(&typed.unread, &rev_id).contains(UNREAD_BOOLEAN));
-    assert!(unread_for(&typed.configured_unread, &rev_id).contains(UNREAD_BOOLEAN));
-    let unread_note = typed
-        .operations
-        .iter()
-        .find(|note| note.code == SldprtLossCode::DesignOperandUnread.kind())
-        .expect("unread operand loss note");
-    assert!(unread_note.message.contains(UNREAD_BOOLEAN));
-    assert!(unread_note.message.contains(rev_id.as_str()));
+    assert!(!unread_for(&typed.configured_unread, &rev_id).contains(UNREAD_BOOLEAN));
+    assert!(typed.operations.iter().all(|note| {
+        note.code != SldprtLossCode::DesignOperandUnread.kind()
+            || !note.message.contains(UNREAD_BOOLEAN)
+    }));
 
     let start = Position::Start(ContainerId::mint("sldprt:model:container#timeline").unwrap());
     let mut base_unread = typed.unread.clone();
@@ -1388,4 +1383,511 @@ fn a_table_pattern_retains_supported_frames_across_configurations_when_another_l
                 .message
                 .contains("the coordinate system frame of a table-driven pattern")
     }));
+}
+
+#[test]
+fn multi_configuration_one_sided_extrude_cut_does_not_report_side_unread() {
+    use crate::design_read::sketches::{
+        SketchEntity, SketchGeometry, SketchGeometryDefinition as Geometry, SketchPlacement,
+    };
+    use crate::resolved_features::terminations::{EndSpec, Termination};
+    use crate::test_support::tessellation::open_top_mesh;
+    use cadmpeg_ir::design::ids::SketchEntityId;
+    use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
+    use cadmpeg_ir::math::Point2;
+    use cadmpeg_ir::topology::Unstated;
+
+    let history = br#"<Keywords Name="Part">
+        <RefPlane Name="Front" id="2"/>
+        <RefPlane Name="Top" id="3"/>
+        <RefPlane Name="Right" id="4"/>
+        <Sketch Name="Origin" Type="OriginProfileFeature" id="106"/>
+        <Sketch Name="Sketch1" Type="ProfileFeature" id="8"><Dimension Name="D1">50</Dimension><Dimension Name="D2">30</Dimension><Dimension Name="D3">10</Dimension></Sketch>
+        <Extrusion Name="Boss" Type="CutExtrude" id="7"><Dimension Name="D1">10</Dimension></Extrusion>
+    </Keywords>"#;
+    let ir = part_with_history(
+        history,
+        &[
+            ("moRefPlane_c", "Front", 2),
+            ("moRefPlane_c", "Top", 3),
+            ("moRefPlane_c", "Right", 4),
+            ("moOriginProfileFeature_c", "Origin", 106),
+            ("moProfileFeature_c", "Sketch1", 8),
+            ("moExtrusion_c", "Boss", 7),
+        ],
+    );
+    let (mut ir, mut stated) = super::super::state_zero::read_fixture_for(ir);
+    ir.geometry = cadmpeg_ir::examples::unit_cube().unwrap().geometry;
+    ir.model.tessellations.push(open_top_mesh(
+        &ir.geometry,
+        "synthetic:cut:mesh#opening",
+        [(2.0, 2.0), (8.0, 2.0), (8.0, 8.0), (2.0, 8.0)],
+    ));
+    stated.sketches[0].placement = SketchPlacement::try_resolved(
+        Point3::new(0.0, 0.0, 10.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    )
+    .unwrap();
+    let sketch = stated.sketches[0].id.clone();
+    let corners = [(2.0, 2.0), (8.0, 2.0), (8.0, 8.0), (2.0, 8.0)];
+    let ends = corners.iter().zip(corners.iter().cycle().skip(1));
+    stated.sketch_constraints.clear();
+    stated.sketch_entities = ends
+        .enumerate()
+        .map(|(index, (start, end))| {
+            SketchEntity::new(
+                SketchEntityId::mint(format!("sldprt:model:sketch-entity#cut:side{index}"))
+                    .unwrap(),
+                sketch.clone(),
+                SketchGeometry::try_from(Geometry::Line {
+                    start: Point2::new(start.0, start.1),
+                    end: Point2::new(end.0, end.1),
+                })
+                .unwrap(),
+            )
+        })
+        .collect();
+
+    let native = crate::test_support::native::sldprt_native(&ir);
+    let lanes = native.feature_input_lanes.as_slice();
+    let cut_record_id = native.feature_histories[0]
+        .features
+        .iter()
+        .find(|f| f.name == "Boss")
+        .unwrap()
+        .id
+        .clone();
+    let datums = Datums::default();
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+
+    let make_read = || {
+        let mut objs = objects(&native.feature_histories, lanes);
+        objs.operations
+            .insert(cut_record_id.clone(), BooleanOp::Cut);
+        objs.end_specs.insert(
+            cut_record_id.clone(),
+            EndSpec {
+                outside: false,
+                start: None,
+                termination: Some(Termination::ThroughAll),
+                reversed: None,
+                travel: None,
+                direction: None,
+                start_offset: None,
+                start_face: None,
+                start_entity: None,
+                second: None,
+            },
+        );
+        super::super::super::read::Read::new(
+            &native.feature_histories,
+            lanes,
+            &datums,
+            &datums,
+            Hops::default(),
+            objs,
+            ir.tolerances,
+        )
+    };
+
+    let default_id = ConfigurationId::mint("sldprt:model:configuration#Default").unwrap();
+    let other_id = ConfigurationId::mint("sldprt:model:configuration#Other").unwrap();
+    let read_base = make_read();
+    let configured = [
+        (default_id.clone(), make_read()),
+        (other_id.clone(), make_read()),
+    ];
+
+    let mut timeline = super::super::super::tree::timeline(&native.feature_histories).unwrap();
+    let entries = super::super::super::parameters::Entries::new(
+        &native.feature_histories,
+        &native.feature_histories,
+        &timeline,
+    )
+    .unwrap();
+    let typed = super::super::super::typed::project(
+        &ir.model.tessellations,
+        &stated,
+        &read_base,
+        &mut timeline,
+        &entries,
+        &super::super::super::typed::Scope {
+            ctx: &ctx,
+            definition: &ir.design.scopes[0].definition,
+            outside_profile: &HashSet::new(),
+            geometry: &ir.geometry,
+            linear: ir.tolerances.linear.get(),
+            configured: &configured,
+            active: Some(&default_id),
+            built: None,
+            sheet: crate::design_v11::sheet_metal::Inputs::default(),
+        },
+        no_ids(),
+    )
+    .unwrap();
+
+    let cut = timeline_feature(&timeline, "Boss");
+    let FeatureOperation::Extrude(extrude) = &cut.definition.operation else {
+        panic!("expected extrude operation");
+    };
+    assert_eq!(
+        extrude.direction,
+        Some(ExtrudeDirection::ProfileNormal {
+            reversed: Some(Dimension::Literal(true)),
+        })
+    );
+    // Confirm the non-active pass actually hit `&no_solid` and could not resolve the cut side.
+    let other_cut = typed.configured[1]
+        .features
+        .iter()
+        .find(|f| f.name.as_deref() == Some("Boss"))
+        .unwrap();
+    let FeatureOperation::Extrude(other_extrude) = &other_cut.definition.operation else {
+        panic!("expected extrude operation in non-active configuration");
+    };
+    assert_eq!(other_extrude.direction, None);
+    assert_eq!(other_cut.unstated, Some(Unstated::Members));
+
+    assert!(typed.configured_unread.is_empty());
+    assert!(!unread_for(&typed.unread, &cut.id).contains("the side of a cut"));
+    assert!(typed.operations.iter().all(|note| {
+        note.code != SldprtLossCode::DesignOperandUnread.kind()
+            || !note.message.contains("the side of a cut")
+    }));
+}
+
+#[test]
+fn multi_configuration_circular_pattern_unstated_axis_does_not_report_axis_unread() {
+    use crate::brep::attrib::NativeIdentity;
+    use cadmpeg_ir::geometry::analytic::CylinderSurface;
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+    use cadmpeg_ir::ids::{FaceId, ShellId, SurfaceId};
+    use cadmpeg_ir::topology::{Face, FaceLoops, Sense};
+    use cadmpeg_ir::units::UnitVector3;
+
+    let history = concat!(
+        r#"<Keywords Name="Part"><Sketch Name="Sketch1" id="8"/>"#,
+        r#"<Feature Name="Pattern1" id="30"><Dimension Name="D1">4</Dimension>"#,
+        r#"<Dimension Name="D3">360°</Dimension></Feature></Keywords>"#,
+    );
+    let mut ir = part_with_history(
+        history.as_bytes(),
+        &[
+            ("moProfileFeature_c", "Sketch1", 8),
+            ("moCirPattern_c", "Pattern1", 30),
+        ],
+    );
+    let centre = [0.0, 12.0];
+    let seed = [74, 8, 100, 0, 1];
+    let mut identities = Vec::new();
+    for instance in 0..4u32 {
+        let turn = std::f64::consts::TAU * f64::from(instance) / 4.0;
+        let surface = SurfaceId::mint(format!("sldprt:test:surface#cir{instance}")).unwrap();
+        let face = FaceId::mint(format!("sldprt:test:face#cir{instance}")).unwrap();
+        ir.geometry.surfaces.push(Surface {
+            id: surface.clone(),
+            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+                CylinderSurface::try_new(
+                    Point3::new(
+                        centre[0] + 10.0 * turn.cos(),
+                        centre[1] + 10.0 * turn.sin(),
+                        0.0,
+                    ),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                    1.0,
+                )
+                .unwrap(),
+            )),
+            source_object: None,
+        });
+        ir.geometry.faces.push(Face {
+            id: face.clone(),
+            shell: ShellId::mint("sldprt:test:shell#0").unwrap(),
+            surface,
+            sense: Sense::Reversed,
+            loops: FaceLoops::unspecified(Vec::new()),
+            name: None,
+            color: None,
+            tolerance: None,
+        });
+        let mut values = Vec::new();
+        if instance > 0 {
+            values.extend([52, 30, 200, 0, instance]);
+        }
+        values.extend(seed);
+        identities.push(NativeIdentity {
+            target: face,
+            values,
+        });
+    }
+    let native = crate::test_support::native::sldprt_native(&ir);
+    let lanes = native.feature_input_lanes.as_slice();
+    let list = SeedList {
+        at: 40,
+        pattern: Some("Pattern1".into()),
+        seeds: vec![Some("Sketch1".into())],
+        parameters: Vec::new(),
+        axis: None,
+        body_sources: None,
+        body_carrier: None,
+        axis_line: false,
+        axis_reference: None,
+        axis_entity: None,
+        directions: [None, None],
+        mirror_plane: None,
+        reverse: None,
+        table_pattern: None,
+        other_sources: false,
+    };
+    let walked = WalkedPatterns::from([(lanes[0].id.clone(), vec![list])]);
+    let datums = Datums::default();
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let stated = crate::design_read::DesignRead {
+        nodes: crate::design_read::nodes::read(&native.feature_histories, &datums, lanes).unwrap(),
+        parameters: crate::history::parameters::project_parameters(&ctx, &native.feature_histories)
+            .unwrap(),
+        ..Default::default()
+    };
+    let (wrapped, native_lists): (Vec<_>, Vec<_>) = identities
+        .into_iter()
+        .partition(|identity| identity.values.len() > 7);
+    let persistent = super::super::super::names::Persistent {
+        faces: &native_lists,
+        wrapped: &wrapped,
+        bodies: &[],
+    };
+
+    let make_read = || {
+        let mut objs = objects(&native.feature_histories, lanes);
+        objs.witnessed.patterns = &walked;
+        super::super::super::read::Read::new(
+            &native.feature_histories,
+            lanes,
+            &datums,
+            &datums,
+            Hops::default(),
+            objs,
+            ir.tolerances,
+        )
+    };
+
+    let default_id = ConfigurationId::mint("sldprt:model:configuration#Default").unwrap();
+    let other_id = ConfigurationId::mint("sldprt:model:configuration#Other").unwrap();
+    let read_base = make_read();
+    let configured = [
+        (default_id.clone(), make_read()),
+        (other_id.clone(), make_read()),
+    ];
+
+    let mut timeline = super::super::super::tree::timeline(&native.feature_histories).unwrap();
+    let entries = super::super::super::parameters::Entries::new(
+        &native.feature_histories,
+        &native.feature_histories,
+        &timeline,
+    )
+    .unwrap();
+    let typed = super::super::super::typed::project(
+        &ir.model.tessellations,
+        &stated,
+        &read_base,
+        &mut timeline,
+        &entries,
+        &super::super::super::typed::Scope {
+            ctx: &ctx,
+            definition: &ir.design.scopes[0].definition,
+            outside_profile: &HashSet::new(),
+            geometry: &ir.geometry,
+            linear: ir.tolerances.linear.get(),
+            configured: &configured,
+            active: Some(&default_id),
+            built: None,
+            sheet: crate::design_v11::sheet_metal::Inputs::default(),
+        },
+        persistent,
+    )
+    .unwrap();
+
+    let pat = timeline_feature(&timeline, "Pattern1");
+    let FeatureOperation::Pattern(pattern) = &pat.definition.operation else {
+        panic!("expected pattern operation");
+    };
+    let PatternLayout::Circular(layout) = &pattern.layout else {
+        panic!("expected circular pattern");
+    };
+    let placed = layout
+        .axis
+        .resolved
+        .as_ref()
+        .expect("copies_state resolves the unstated axis");
+    assert!(placed.origin.get().distance(Point3::new(0.0, 12.0, 0.0)) <= 1e-9);
+    assert_eq!(placed.direction, UnitVector3::Z_AXIS);
+
+    // Confirm the non-active pass ran under `&no_solid` and could not place the axis.
+    let other_pat = typed.configured[1]
+        .features
+        .iter()
+        .find(|f| f.name.as_deref() == Some("Pattern1"))
+        .unwrap();
+    let FeatureOperation::Pattern(other_pattern) = &other_pat.definition.operation else {
+        panic!("expected pattern in non-active configuration");
+    };
+    let PatternLayout::Circular(other_layout) = &other_pattern.layout else {
+        panic!("expected circular pattern in non-active configuration");
+    };
+    assert!(other_layout.axis.resolved.is_none());
+
+    assert!(typed.configured_unread.is_empty());
+    assert!(!unread_for(&typed.unread, &pat.id).contains("the axis of a circular pattern"));
+    assert!(typed.operations.iter().all(|note| {
+        note.code != SldprtLossCode::DesignOperandUnread.kind()
+            || !note.message.contains("the axis of a circular pattern")
+    }));
+}
+
+#[test]
+fn multi_configuration_settled_swept_boolean_does_not_remain_unread() {
+    let history = br#"<Keywords Name="Part">
+        <Extrusion Name="Boss" Type="BossExtrude" id="12"/>
+        <Feature Name="Rev1" Type="Revolution" id="24"/>
+        <Feature Name="Csys1" Type="CoordSys" id="30"/>
+        <Feature Name="TablePat1" Type="TablePattern" id="36"/>
+    </Keywords>"#;
+    let ir = part_with_history(
+        history,
+        &[
+            ("moExtrusion_c", "Boss", 12),
+            ("moRevolution_c", "Rev1", 24),
+            ("moCoordSys_c", "Csys1", 30),
+            ("moTablePattern_c", "TablePat1", 36),
+        ],
+    );
+    let native = crate::test_support::native::sldprt_native(&ir);
+    let lanes = native.feature_input_lanes.as_slice();
+    let lane_id = lanes[0].id.clone();
+    let csys_record_id = native.feature_histories[0].features[2].id.clone();
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+
+    let mut datums_resolved = Datums::default();
+    datums_resolved.frames.insert(
+        csys_record_id,
+        (
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            Vector3::new(0.0, 1.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+        ),
+    );
+    let datums_unresolved = Datums::default();
+    let stated = crate::design_read::DesignRead {
+        nodes: crate::design_read::nodes::read(&native.feature_histories, &datums_resolved, lanes)
+            .unwrap(),
+        parameters: crate::history::parameters::project_parameters(&ctx, &native.feature_histories)
+            .unwrap(),
+        ..Default::default()
+    };
+
+    let table = TablePatternData {
+        points: vec![[0.01, 0.02]],
+        coordinate_system: Some(30),
+        reference_point: [0.0, 0.0, 0.0],
+        has_selected_reference_point: false,
+        has_skipped_instances: false,
+    };
+    let walked = WalkedPatterns::from([(lane_id, vec![seed_list(Some(table))])]);
+
+    let make_read = |datums| {
+        let mut objs = objects(&native.feature_histories, lanes);
+        objs.witnessed.patterns = &walked;
+        super::super::super::read::Read::new(
+            &native.feature_histories,
+            lanes,
+            datums,
+            datums,
+            Hops::default(),
+            objs,
+            ir.tolerances,
+        )
+    };
+
+    let default_id = ConfigurationId::mint("sldprt:model:configuration#Default").unwrap();
+    let other_id = ConfigurationId::mint("sldprt:model:configuration#Other").unwrap();
+    let read_base = make_read(&datums_resolved);
+    let configured = [
+        (default_id.clone(), make_read(&datums_resolved)),
+        (other_id.clone(), make_read(&datums_unresolved)),
+    ];
+
+    let mut timeline = super::super::super::tree::timeline(&native.feature_histories).unwrap();
+    let entries = super::super::super::parameters::Entries::new(
+        &native.feature_histories,
+        &native.feature_histories,
+        &timeline,
+    )
+    .unwrap();
+    let typed = super::super::super::typed::project(
+        &ir.model.tessellations,
+        &stated,
+        &read_base,
+        &mut timeline,
+        &entries,
+        &super::super::super::typed::Scope {
+            ctx: &ctx,
+            definition: &ir.design.scopes[0].definition,
+            outside_profile: &HashSet::new(),
+            geometry: &ir.geometry,
+            linear: ir.tolerances.linear.get(),
+            configured: &configured,
+            active: Some(&default_id),
+            built: None,
+            sheet: crate::design_v11::sheet_metal::Inputs::default(),
+        },
+        no_ids(),
+    )
+    .unwrap();
+
+    let rev_id = timeline_feature(&timeline, "Rev1").id.clone();
+    let pat_id = timeline_feature(&timeline, "TablePat1").id.clone();
+    assert!(unread_for(&typed.unread, &rev_id).contains(UNREAD_BOOLEAN));
+    assert!(!unread_for(&typed.configured_unread, &rev_id).contains(UNREAD_BOOLEAN));
+    assert_eq!(
+        unread_for(&typed.configured_unread, &pat_id),
+        HashSet::from(["the coordinate system frame of a table-driven pattern"])
+    );
+
+    let start = Position::Start(ContainerId::mint("sldprt:model:container#timeline").unwrap());
+    let mut unread = typed.unread.clone();
+    let settled = booleans::settle(
+        &mut timeline.features,
+        &booleans::Settled {
+            scope: &ir.design.scopes[0].definition,
+            evaluations: Vec::new(),
+            configuration: Some(&default_id),
+            current: (&start, &[]),
+            faces: &ir.geometry.faces,
+            alone: HashSet::from([rev_id.clone()]),
+        },
+        &ctx.policy().limits,
+        &mut unread,
+        |_| true,
+    );
+    assert_eq!(settled, vec![rev_id.clone()]);
+
+    let before = super::super::super::ops::merge_unread(&typed.unread, &typed.configured_unread);
+    let after = super::super::super::ops::merge_unread(&unread, &typed.configured_unread);
+    let noted = super::super::super::ops::operand_note(&before);
+    let mut losses = typed.operations.clone();
+    losses.retain(|loss| Some(loss) != noted.as_ref());
+    losses.extend(super::super::super::ops::operand_note(&after));
+
+    assert!(!unread_for(&after, &rev_id).contains(UNREAD_BOOLEAN));
+    let unread_note = losses
+        .iter()
+        .find(|note| note.code == SldprtLossCode::DesignOperandUnread.kind())
+        .expect("table-pattern configured unread loss remains");
+    assert!(!unread_note.message.contains(UNREAD_BOOLEAN));
+    assert!(unread_note
+        .message
+        .contains("the coordinate system frame of a table-driven pattern"));
 }
