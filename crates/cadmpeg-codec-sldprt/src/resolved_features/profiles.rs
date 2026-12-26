@@ -145,6 +145,8 @@ pub(crate) struct ExactProfiles {
     extensions: HashMap<String, Vec<crate::carchive::reader::WalkedExtension>>,
     curve_contacts: HashMap<String, Vec<crate::carchive::reader::WalkedCurveContact>>,
     loft_merges: HashMap<String, Vec<(String, u32)>>,
+    /// The split lines that the walk of each lane read.
+    split_lines: HashMap<String, Vec<crate::carchive::reader::WalkedSplitLine>>,
     mirrors: HashMap<String, Vec<crate::carchive::reader::WalkedMirror>>,
     entities: HashMap<String, Vec<(usize, Option<crate::carchive::reader::WalkedEntity>)>>,
     fillet_lists: HashMap<String, Vec<crate::carchive::reader::WalkedList>>,
@@ -492,6 +494,27 @@ impl ExactProfiles {
     pub(crate) fn loft_merge(&self, lane: &str, name: &str) -> Option<u32> {
         let merges = self.loft_merges.get(lane)?.iter();
         sole::sole(merges.filter(|(loft, _)| loft == name)).map(|(_, word)| *word)
+    }
+
+    /// Keep the split lines that the walk of the lane `lane` read.
+    pub(crate) fn insert_split_lines(
+        &mut self,
+        lane: &str,
+        lines: Vec<crate::carchive::reader::WalkedSplitLine>,
+    ) {
+        self.split_lines.insert(lane.to_owned(), lines);
+    }
+
+    /// The one split line of the lane `lane` whose feature has the number
+    /// `feature`.
+    pub(crate) fn split_line(
+        &self,
+        lane: &str,
+        feature: u32,
+    ) -> Option<&crate::carchive::reader::WalkedSplitLine> {
+        let lines = self.split_lines.get(lane)?.iter();
+        let mut lines = lines.filter(|line| line.feature == feature);
+        lines.next().filter(|_| lines.next().is_none())
     }
 
     pub(crate) fn insert_mirrors(
