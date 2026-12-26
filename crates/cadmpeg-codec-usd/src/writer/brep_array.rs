@@ -245,6 +245,13 @@ impl<'ir> Prepared<'ir> {
             ));
             return None;
         }
+        if exported.unwritten.outer_loops > 0 {
+            self.breps.push(format!(
+                "{name}: {} faces do not tell which of their loops is the outer one",
+                exported.unwritten.outer_loops
+            ));
+            return None;
+        }
         let records = exported.brep.divided(units);
         let converted = match crate::brep::convert::nurbs_only(&records) {
             Ok(converted) => converted,

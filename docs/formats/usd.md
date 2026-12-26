@@ -1354,6 +1354,8 @@ A count array partitions the next level into consecutive runs. The regions of B-
 
 The first shell of a region is its outer shell; the other shells bound cavities. The first loop of a face is its outer loop. `faceuse:faceIndex`, `edgeuse:edgeIndex`, `edgeuse:nextRadialEUIndex`, `loop:vertexIndex`, and the vertex indices of edges are positions in their arrays over all B-reps of the prim.
 
+A face of the model can hold more than one loop and not state which is the outer one. The writer then takes a loop that goes around a period of the surface, else the one loop that no other loop holds in the parameter plane of the surface, and writes it first. When neither exists and the surface has no period, the body has no `BrepArray` prim (`usd/export.brep-not-written`). On a surface with a period the loops keep the order of the model.
+
 The geometry of face `i` is surface `k` of `BrepSurfaceNurbAPI`, where `k` is the number of faces before `i` with the same `face:surfaceType`. The curve of an edge, the curve of a wire edge, and the position of a vertex use the same rule with `edge:curveType` and `brep:edge3dNurb`, `wireEdge:curveType` and `brep:wireEdge3dNurb`, and `vertex:pointType` and `brep:vertexPoint`. The position of point shell `k`, the `k`-th shell with `shell:pointType = BrepPointAPI`, is `brep:shellPoint:point:position[k]`. A shell with faceuses or wire edges has no point; its `shell:pointType` is `none`.
 
 When `BrepCurveUvNurbAPI` holds one curve for each edgeuse, curve `i` is the trim curve of edgeuse `i`.
