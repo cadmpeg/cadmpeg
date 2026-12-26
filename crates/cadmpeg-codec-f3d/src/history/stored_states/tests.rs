@@ -1433,7 +1433,7 @@ fn patch_incremental_admits_and_unique_match_full_on_procedural_churn() {
             blob: &b,
             header: &header,
             carriers: cadmpeg_asm::brep::carriers::StreamCarriers::new(&empty_subtypes),
-            archive: &archive,
+            archive: super::table::StateArchive::Legacy(&archive),
             tolerances: &tolerances,
             budget: &budget,
             table: std::cell::RefCell::default(),

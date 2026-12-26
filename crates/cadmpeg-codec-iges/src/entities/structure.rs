@@ -68,15 +68,34 @@ struct SolidAssembly {
     items: Vec<(u32, u32)>,
 }
 
-fn subfigure_definition_directory_fields_valid(
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SubfigureDirectoryFields {
+    Canonical,
+    NoncanonicalUseFlag,
+    Invalid,
+}
+
+fn subfigure_definition_directory_fields(
     entry: &DirectoryEntry,
     global_table: GlobalTable,
-) -> bool {
-    entry.status.use_flag(global_table) == Some(UseFlag::Definition)
-        && (!matches!(global_table, GlobalTable::V4_0)
-            || (entry.status.subordinate() == Some(Subordinate::Independent)
-                && (entry.status.hierarchy() == Some(Hierarchy::GlobalDefer)
-                    || entry.line_font.is_none_or(|value| value != 0))))
+) -> SubfigureDirectoryFields {
+    let v4_extra_ok = !matches!(global_table, GlobalTable::V4_0)
+        || (entry.status.subordinate() == Some(Subordinate::Independent)
+            && (entry.status.hierarchy() == Some(Hierarchy::GlobalDefer)
+                || entry.line_font.is_none_or(|value| value != 0)));
+    if !v4_extra_ok {
+        return SubfigureDirectoryFields::Invalid;
+    }
+    match entry.status.use_flag(global_table) {
+        Some(UseFlag::Definition) => SubfigureDirectoryFields::Canonical,
+        Some(UseFlag::Geometry)
+            if entry.entity_type == 308
+                && matches!(global_table, GlobalTable::V5_0 | GlobalTable::V5Later) =>
+        {
+            SubfigureDirectoryFields::NoncanonicalUseFlag
+        }
+        _ => SubfigureDirectoryFields::Invalid,
+    }
 }
 
 fn subfigure_definition_label_display_valid(
@@ -2787,25 +2806,62 @@ pub(super) fn project(
             continue;
         };
         let count = record.count(1).filter(|count| *count > 0);
-        let members_valid = count.is_some_and(|count| {
-            (0..count).all(|index| {
-                record
-                    .integer(2 + index)
-                    .and_then(|value| u32::try_from(value).ok())
-                    .filter(|sequence| sequence % 2 == 1 && entries.contains_key(sequence))
-                    .is_some_and(|sequence| {
-                        !matches!(entry.form, 1 | 14)
-                            || records.get(&sequence).is_some_and(|member_record| {
-                                has_association_back_pointer(
-                                    member_record,
-                                    entry.sequence,
-                                    trailing_pointer_analysis,
-                                )
-                            })
-                    })
+        let member_sequences = count.and_then(|count| {
+            (0..count)
+                .map(|index| {
+                    record
+                        .integer(2 + index)
+                        .and_then(|value| u32::try_from(value).ok())
+                        .filter(|sequence| sequence % 2 == 1 && entries.contains_key(sequence))
+                })
+                .collect::<Option<Vec<_>>>()
+        });
+        let Some(member_sequences) = member_sequences else {
+            super::push_entity_finding(
+                &mut losses,
+                entry,
+                format_args!("group member list or required association back pointer is invalid"),
+            );
+            continue;
+        };
+        if !matches!(entry.form, 1 | 14) {
+            decoded.insert(entry.sequence);
+            continue;
+        }
+        let all_have_back_pointer = member_sequences.iter().all(|sequence| {
+            records.get(sequence).is_some_and(|member_record| {
+                has_association_back_pointer(
+                    member_record,
+                    entry.sequence,
+                    trailing_pointer_analysis,
+                )
             })
         });
-        if members_valid {
+        if all_have_back_pointer {
+            decoded.insert(entry.sequence);
+            continue;
+        }
+        let missing_back_pointer_only = member_sequences.iter().all(|sequence| {
+            records.contains_key(sequence)
+                && matches!(
+                    trailing_pointer_analysis.get(sequence),
+                    None | Some(
+                        TrailingPointerAnalysis::Unambiguous(_)
+                            | TrailingPointerAnalysis::Ambiguous { candidates: 0, .. }
+                    )
+                )
+        });
+        if missing_back_pointer_only {
+            super::push_attributed_loss(
+                &mut losses,
+                entry,
+                crate::loss::IgesLossCode::DirectoryMetadataNoncanonical,
+                format_args!(
+                    "Directory D{} Type 402 Form {} group omits required member association back \
+                     pointer; group retained",
+                    entry.sequence, entry.form
+                ),
+            );
             decoded.insert(entry.sequence);
         } else {
             super::push_entity_finding(
