@@ -270,18 +270,20 @@ pub(crate) fn f64_to_vax_d_float(value: f64) -> [u8; 8] {
         return [0_u8; 8];
     }
     let bits = value.to_bits();
-    let sign = ((bits >> 63) & 1) as u16;
-    let ieee_exp = ((bits >> 52) & 0x7FF) as i32;
+    let sign = u16::try_from((bits >> 63) & 1).unwrap();
+    let ieee_exp = i32::try_from((bits >> 52) & 0x7FF).unwrap();
     let mant52 = bits & ((1_u64 << 52) - 1);
     let raw_exp = ieee_exp - 1023 + 129;
     if raw_exp <= 0 || raw_exp > 255 {
         return [0_u8; 8];
     }
     let mant55 = mant52 << 3;
-    let w0 = (sign << 15) | ((raw_exp as u16) << 7) | (((mant55 >> 48) & 0x7F) as u16);
-    let w1 = ((mant55 >> 32) & 0xFFFF) as u16;
-    let w2 = ((mant55 >> 16) & 0xFFFF) as u16;
-    let w3 = (mant55 & 0xFFFF) as u16;
+    let raw_exp_u16 = u16::try_from(raw_exp).unwrap();
+    let mant_hi = u16::try_from((mant55 >> 48) & 0x7F).unwrap();
+    let w0 = (sign << 15) | (raw_exp_u16 << 7) | mant_hi;
+    let w1 = u16::try_from((mant55 >> 32) & 0xFFFF).unwrap();
+    let w2 = u16::try_from((mant55 >> 16) & 0xFFFF).unwrap();
+    let w3 = u16::try_from(mant55 & 0xFFFF).unwrap();
     let mut out = [0_u8; 8];
     out[0..2].copy_from_slice(&w0.to_le_bytes());
     out[2..4].copy_from_slice(&w1.to_le_bytes());
@@ -291,8 +293,8 @@ pub(crate) fn f64_to_vax_d_float(value: f64) -> [u8; 8] {
 }
 
 pub(crate) fn write_me_u32(buf: &mut [u8], offset: usize, value: u32) {
-    let hi = (value >> 16) as u16;
-    let lo = (value & 0xFFFF) as u16;
+    let hi = u16::try_from(value >> 16).unwrap();
+    let lo = u16::try_from(value & 0xFFFF).unwrap();
     buf[offset..offset + 2].copy_from_slice(&hi.to_le_bytes());
     buf[offset + 2..offset + 4].copy_from_slice(&lo.to_le_bytes());
 }
@@ -301,19 +303,19 @@ pub(crate) fn build_v7_tcb(
     is_3d: bool,
     sub_per_master: u32,
     uor_per_sub: u32,
-    master_unit: &[u8; 2],
-    sub_unit: &[u8; 2],
+    master_unit: [u8; 2],
+    sub_unit: [u8; 2],
     origin_uor: [f64; 3],
 ) -> Vec<u8> {
     let mut tcb = vec![0_u8; TCB_STANDARD_LEN];
     let w0: u16 = (9 << 8) | 8;
-    let wtf: u16 = ((TCB_STANDARD_LEN / 2) - 2) as u16;
+    let wtf = u16::try_from((TCB_STANDARD_LEN / 2) - 2).unwrap();
     tcb[0..2].copy_from_slice(&w0.to_le_bytes());
     tcb[2..4].copy_from_slice(&wtf.to_le_bytes());
     write_me_u32(&mut tcb, 1112, sub_per_master);
     write_me_u32(&mut tcb, 1116, uor_per_sub);
-    tcb[1120..1122].copy_from_slice(master_unit);
-    tcb[1122..1124].copy_from_slice(sub_unit);
+    tcb[1120..1122].copy_from_slice(&master_unit);
+    tcb[1122..1124].copy_from_slice(&sub_unit);
     if is_3d {
         tcb[1214] |= 0x40;
     }
@@ -337,7 +339,7 @@ pub(crate) fn build_v7_element(etype: u8, level: u8, deleted: bool, wtf: u16) ->
 }
 
 pub(crate) fn synthetic_v7_document(is_3d: bool, with_eof: bool) -> Vec<u8> {
-    let mut doc = build_v7_tcb(is_3d, 10, 1000, b"mu", b"su", [10_000.0, -20_000.0, 0.0]);
+    let mut doc = build_v7_tcb(is_3d, 10, 1000, *b"mu", *b"su", [10_000.0, -20_000.0, 0.0]);
     // Color table (type 5) + graphic line (type 3) + graphic shape (type 6) + deleted line (type 3).
     doc.extend_from_slice(&build_v7_element(5, 2, false, 112));
     doc.extend_from_slice(&build_v7_element(3, 2, false, 24));
@@ -373,7 +375,7 @@ fn push_model_text_record(buf: &mut Vec<u8>, field_id: u32, text: &str) {
     buf.extend_from_slice(&tag.to_le_bytes());
     buf.extend_from_slice(&0x56D2_u16.to_le_bytes());
     buf.extend_from_slice(&field_id.to_le_bytes());
-    buf.extend_from_slice(&(value.len() as u32).to_le_bytes());
+    buf.extend_from_slice(&u32::try_from(value.len()).unwrap().to_le_bytes());
     buf.extend_from_slice(&value);
 }
 
@@ -410,7 +412,7 @@ pub(crate) fn build_ole_property_set(fmtid: &[u8; 16], props: &[(u32, Vec<u8>)])
     let mut section_body = Vec::new();
     let mut list = Vec::new();
     for (pid, value) in props {
-        let value_off = (header_and_list + section_body.len()) as u32;
+        let value_off = u32::try_from(header_and_list + section_body.len()).unwrap();
         list.extend_from_slice(&pid.to_le_bytes());
         list.extend_from_slice(&value_off.to_le_bytes());
         section_body.extend_from_slice(value);
@@ -418,7 +420,7 @@ pub(crate) fn build_ole_property_set(fmtid: &[u8; 16], props: &[(u32, Vec<u8>)])
             section_body.push(0);
         }
     }
-    let section_len = (header_and_list + section_body.len()) as u32;
+    let section_len = u32::try_from(header_and_list + section_body.len()).unwrap();
 
     let mut out = Vec::new();
     out.extend_from_slice(&0xFFFE_u16.to_le_bytes());
@@ -429,7 +431,7 @@ pub(crate) fn build_ole_property_set(fmtid: &[u8; 16], props: &[(u32, Vec<u8>)])
     out.extend_from_slice(fmtid);
     out.extend_from_slice(&section_offset.to_le_bytes());
     out.extend_from_slice(&section_len.to_le_bytes());
-    out.extend_from_slice(&(props.len() as u32).to_le_bytes());
+    out.extend_from_slice(&u32::try_from(props.len()).unwrap().to_le_bytes());
     out.extend_from_slice(&list);
     out.extend_from_slice(&section_body);
     out
@@ -448,7 +450,7 @@ pub(crate) fn vt_lpwstr(text: &str) -> Vec<u8> {
     units.push(0);
     let mut out = Vec::new();
     out.extend_from_slice(&31_u32.to_le_bytes());
-    out.extend_from_slice(&(units.len() as u32).to_le_bytes());
+    out.extend_from_slice(&u32::try_from(units.len()).unwrap().to_le_bytes());
     for u in units {
         out.extend_from_slice(&u.to_le_bytes());
     }
@@ -456,7 +458,7 @@ pub(crate) fn vt_lpwstr(text: &str) -> Vec<u8> {
 }
 
 pub(crate) fn vt_cf_dib(dib: &[u8]) -> Vec<u8> {
-    let cb = (4 + 4 + dib.len()) as u32;
+    let cb = u32::try_from(4 + 4 + dib.len()).unwrap();
     let mut out = Vec::new();
     out.extend_from_slice(&71_u32.to_le_bytes());
     out.extend_from_slice(&cb.to_le_bytes());

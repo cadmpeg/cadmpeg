@@ -199,7 +199,7 @@ fn v7_reports_missing_eof_and_truncated_tail_as_noncanonical() {
         .iter()
         .any(|loss| DgnLossCode::ContainerNoncanonical.matches(loss)));
 
-    let mut truncated = build_v7_tcb(false, 10, 1000, b"ft", b"in", [0.0, 0.0, 0.0]);
+    let mut truncated = build_v7_tcb(false, 10, 1000, *b"ft", *b"in", [0.0, 0.0, 0.0]);
     truncated.extend_from_slice(&[0x02, 0x03, 0x18, 0x00, 0x00, 0x00]);
     let decoded_trunc = decode_bytes(&truncated, DecodeDepth::Design);
     assert!(decoded_trunc
