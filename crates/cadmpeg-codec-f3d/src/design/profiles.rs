@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use std::hash::Hash;
 use std::ops::{Deref, DerefMut};
 
+use cadmpeg_f3d_native::records::feature::swept_selection::DesignSpatialProfilePiece;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId};
 use cadmpeg_ir::design::regions::TrimmedUse;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
@@ -337,6 +338,11 @@ pub(crate) enum ProfileRef {
         sketch: SpatialSketchId,
         entities: NonEmpty<SpatialSketchEntityId>,
     },
+    /// The curves around the selected regions, each whole or one piece of it.
+    SpatialSketchPieces {
+        sketch: SpatialSketchId,
+        pieces: NonEmpty<DesignSpatialProfilePiece>,
+    },
     SpatialSketchSelection {
         sketch: SpatialSketchId,
         selections: NonEmpty<String>,
@@ -359,6 +365,14 @@ impl ProfileRef {
     ) -> Result<Self, &'static str> {
         let entities = NonEmpty::distinct(entities)?;
         Ok(Self::SpatialSketchEntities { sketch, entities })
+    }
+
+    pub(crate) fn spatial_sketch_pieces(
+        sketch: SpatialSketchId,
+        pieces: Vec<DesignSpatialProfilePiece>,
+    ) -> Result<Self, &'static str> {
+        let pieces = NonEmpty::try_from(pieces)?;
+        Ok(Self::SpatialSketchPieces { sketch, pieces })
     }
 
     pub(crate) fn spatial_sketch_selection(

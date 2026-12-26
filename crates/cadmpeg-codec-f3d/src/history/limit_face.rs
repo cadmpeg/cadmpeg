@@ -6,7 +6,7 @@
 use super::body_closures::stable_ref;
 use super::extrude_target::{changed_faces, exact_plane, profile_frame, Inputs};
 use super::face_boundaries::face_changes_across_state_chain;
-use super::face_operand_history::OwnNameFace;
+use super::face_operand_history::{FaceNames, OwnNameFace};
 use super::face_recipe::{own_name::named_faces, FaceRecipeIndex, MAX_FACE_RECIPE_MATCH_WORK};
 use crate::design::extrude_travel::{TravelEnd, TravelSides, TravelStart};
 use crate::design::extrusions::Extrusion;
@@ -58,14 +58,17 @@ impl BoundFace {
                     operand.id == face.operand && operand.resolved_face_slots == [face.bound]
                 })
             })
-            .map(|face| {
-                F3dLossCode::FeatureExtrudeFaceRecipeBoundFaceAssumed.note(format!(
-                    "Extrude face operand {} selects preceding face {}, whose complete boundary its recipe binds; the first prefix operand of the recipe names face {}, and the stored states do not support face {} alone (DR-335).",
-                    face.operand, face.bound, face.own, face.bound
-                ))
-            })
+            .map(|face| bound_face_loss(&face.operand, face.bound, face.own))
             .collect()
     }
+}
+
+/// The loss of an operand that selects `bound`, the face whose complete
+/// boundary its recipe binds, although the recipe names `own`.
+pub(super) fn bound_face_loss(operand: &str, bound: i64, own: i64) -> LossNote {
+    F3dLossCode::FeatureExtrudeFaceRecipeBoundFaceAssumed.note(format!(
+        "Extrude face operand {operand} selects preceding face {bound}, whose complete boundary its recipe binds; the first prefix operand of the recipe names face {own}, and the stored states do not support face {bound} alone (DR-335)."
+    ))
 }
 
 struct Limit<'a> {
@@ -310,6 +313,7 @@ fn bind_limit(
         input.own_names.push(OwnNameFace {
             operand: operand.id.clone(),
             face: own,
+            names: FaceNames::FirstOperand,
         });
     }
 }

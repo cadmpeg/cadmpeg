@@ -73,6 +73,9 @@ pub(super) fn note_sweep(
         return None;
     };
     let source = |curve: &Ptr| curve.value().and_then(curve_source);
+    let chosen = reader.contours.iter().any(|(end, _)| *end > path_at);
+    let linked = reader.sketch_chains.iter().any(|chain| chain.end > path_at);
+    let partial = chosen || linked;
     let mut chains = reader
         .sketch_chains
         .iter()
@@ -87,6 +90,7 @@ pub(super) fn note_sweep(
         section: section.and_then(source),
         path: source(path),
         chain,
+        partial,
         options,
         curve: WalkedSweepCurve::Unread,
     });
@@ -205,6 +209,7 @@ mod tests {
         let mut reader = reader_over(&ctx, &[]);
         reader.sweeps.push(WalkedSweep {
             chain: None,
+            partial: false,
             name: "Sweep1".to_owned(),
             section: None,
             path: None,
@@ -215,5 +220,35 @@ mod tests {
         assert_eq!(reader.sweeps[0].curve, WalkedSweepCurve::Unread);
         super::note_curve(&mut reader, Some(0), &Ptr::Null);
         assert_eq!(reader.sweeps[0].curve, WalkedSweepCurve::None);
+    }
+
+    /// A chooser or a chain after the start of the path tells that the path can be
+    /// a part of its sketch, also where no chain names its curves.
+    #[test]
+    fn a_path_with_a_chooser_or_a_chain_can_be_a_part_of_its_sketch() {
+        use crate::carchive::reader::{Ptr, SketchChain, V};
+
+        let chain = |end, curves: &[u32]| SketchChain {
+            end,
+            contour: 1,
+            curves: curves.to_vec(),
+        };
+        for (chains, contours, named, partial) in [
+            (vec![], vec![], None, false),
+            (vec![chain(9, &[1])], vec![(9, 1)], None, false),
+            (vec![chain(20, &[1])], vec![], Some(vec![1]), true),
+            (vec![chain(20, &[1]), chain(30, &[2])], vec![], None, true),
+            (vec![chain(20, &[])], vec![], None, true),
+            (vec![], vec![(20, 1)], None, true),
+        ] {
+            let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+            let mut reader = reader_over(&ctx, &[]);
+            reader.sketch_chains = chains;
+            reader.contours = contours;
+            let head = V::map([("name", V::from("Sweep1"))]);
+            super::note_sweep(&mut reader, &head, None, (&Ptr::Null, 10), None).unwrap();
+            let sweep = &reader.sweeps[0];
+            assert_eq!((&sweep.chain, sweep.partial), (&named, partial));
+        }
     }
 }

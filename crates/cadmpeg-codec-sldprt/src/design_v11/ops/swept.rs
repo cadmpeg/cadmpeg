@@ -286,6 +286,18 @@ impl Reader<'_> {
         Some(self.selection(picks))
     }
 
+    /// The whole spatial sketch `record`, where the object of the sweep chooses no
+    /// part of it.
+    fn spatial_path(&self, record: &records::Feature) -> Option<OrderedSelection> {
+        let context = self.context;
+        let sweep = context.read.walked_sweep(self.record)?;
+        let feature = context.features.get(&record.id)?;
+        let mut sketches = context.spatial.iter();
+        let spatial = sketches.any(|sketch| sketch.sketch.owner == *feature);
+        (spatial && !sweep.partial && context.precedes(feature, &self.feature.id))
+            .then(|| Self::picked(PickTarget::FeatureResult(feature.clone())))
+    }
+
     fn sketch_path(&mut self, record: &str) -> Option<OrderedSelection> {
         let sketch = self.sketch_of(record)?;
         let (entities, curves): (Vec<_>, Vec<_>) = self
@@ -444,7 +456,8 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
         .filter(|record| makes_curve(record))
         .and_then(|record| reader.chain(&record.id))
         .or_else(|| reader.stated_chain(unsettled?))
-        .or_else(|| reader.sketch_path(&unsettled?.id));
+        .or_else(|| reader.sketch_path(&unsettled?.id))
+        .or_else(|| reader.spatial_path(unsettled?));
     let path = match (path, curve) {
         (Some(Some(path)), _) | (_, Some(path)) => Some(path),
         (Some(None), None) => None,

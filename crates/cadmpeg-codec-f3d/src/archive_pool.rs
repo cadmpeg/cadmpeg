@@ -31,7 +31,7 @@ use cadmpeg_f3d_native::history_records::framing::{
 };
 
 /// Default soft memory budget for one [`HistoryArchivePool`].
-pub(crate) const DEFAULT_POOL_BUDGET_BYTES: u64 = 640 << 20;
+pub(crate) const DEFAULT_POOL_BUDGET_BYTES: u64 = 1536 << 20;
 
 /// Logical identifier for one uncompressed history byte buffer.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

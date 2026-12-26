@@ -2,7 +2,6 @@
 //! Edges that the clauses of `Fillet`, `Chamfer` and circular-pattern axis
 //! edge recipes bind.
 
-use crate::history::binding_histories::BindingHistories;
 use crate::history::edge_operand_history::bind_edge_operand_history_candidates_with_notes;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::history_records::{
@@ -217,7 +216,7 @@ pub(super) fn bind_recipe_updating(
         std::slice::from_mut(&mut operand),
         &[scope],
         &[recipe],
-        BindingHistories::Shared(&[history]),
+        &[history],
         &owners,
     )
     .unwrap();

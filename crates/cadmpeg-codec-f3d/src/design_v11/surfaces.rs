@@ -254,7 +254,10 @@ pub(super) fn untrim(
             {
                 source.assume(
                     F3dLossCode::SurfaceUntrimStoredLoopGroupsAssumed,
-                    "the loop groups are assumed inactive beside the stored choice of loops (DR-600)",
+                    format_args!(
+                        "the loop groups {:?} are assumed inactive beside the stored choice of loops (DR-600)",
+                        stored.loop_group_record_indices
+                    ),
                 );
             }
             let loops = match stored.loops {
@@ -275,7 +278,9 @@ pub(super) fn untrim(
                         if value < 0.0 {
                             source.assume(
                                 F3dLossCode::SurfaceUntrimNegativeExtensionAssumed,
-                                "the negative distance is read as a signed extension of the outer boundary (DR-601)",
+                                format_args!(
+                                    "the distance {value} mm is read as a signed extension of the outer boundary (DR-601)"
+                                ),
                             );
                         }
                         native_options.insert(

@@ -25,11 +25,12 @@ use cadmpeg_ir::units::FinitePoint3;
 
 use super::super::swept::Context;
 use super::super::typed::{counted_note, named, profile_differs, profile_unchecked};
-use super::picks::coincident;
+use super::picks::{self, coincident};
 use super::sizes::ANGLE;
 use super::swept::{source_boolean, Profiles, SourceBoolean};
 use super::Reader;
-use crate::classification::{native_object_class, NativeClassKind};
+use crate::carchive::reader::WalkedEntity;
+use crate::classification::{classify, native_object_class, FeatureClass, NativeClassKind};
 use crate::loss::SldprtLossCode;
 use crate::resolved_features::assembly::is_supplemental_config_lane;
 use crate::resolved_features::axes::{
@@ -184,6 +185,8 @@ fn axis_lines(code: SldprtLossCode, what: &str, revolves: &[AxisPick]) -> Option
 }
 
 const MID_PLANE: u32 = 6;
+/// The end condition of a revolution that turns up to a face.
+const UP_TO_FACE: u32 = 4;
 
 pub(super) fn revolve(mut reader: Reader<'_>) -> FeatureOperation {
     let context = reader.context;
@@ -335,6 +338,9 @@ impl<'a> Reader<'a> {
 
     fn turn(&mut self, sensed: bool) -> Option<Span<Angle>> {
         let Some((name, angle)) = self.angle() else {
+            if self.context.read.turn_end(self.record) == Some(UP_TO_FACE) {
+                return self.turn_to_face(sensed);
+            }
             let end = self.zero_angle();
             if end.is_none() {
                 self.unread("the angle of a revolve");
@@ -352,6 +358,46 @@ impl<'a> Reader<'a> {
         }
         let end = self.bind(name, &ANGLE, angle.map(Angle::from));
         Some(Span::one_side(end.map_or(Limit::Unread, Limit::Amount)))
+    }
+
+    /// The span of a revolve that turns up to a face.
+    fn turn_to_face(&mut self, sensed: bool) -> Option<Span<Angle>> {
+        if !sensed {
+            self.unread("the sense of a partial turn");
+            return None;
+        }
+        let revolve = (self.feature.id.clone(), self.feature.name.clone());
+        self.out.revolves.sense.push(revolve);
+        self.inferred("definition.operation.value.span");
+        let face = self.context.read.turn_face(self.record);
+        let plane = face.filter(|face| match face {
+            WalkedEntity::Datum(source) => self
+                .preceding(*source)
+                .is_some_and(|(record, _)| classify(record) == Some(FeatureClass::ReferencePlane)),
+            _ => false,
+        });
+        if let Some(plane) = plane {
+            if let Some(plane) = picks::named(std::iter::once(self.entity(plane))) {
+                let plane = coincident(self.selection(plane));
+                return Some(Span::one_side(Limit::ToPlane(plane)));
+            }
+        }
+        let face = face.filter(|face| match face {
+            WalkedEntity::Face(_) | WalkedEntity::Body(_) => true,
+            WalkedEntity::Identity(hop) => !hop.names_edge(),
+            _ => false,
+        });
+        let face = face.map(|face| self.entity(face));
+        let target = match picks::named(std::iter::once(face.flatten())) {
+            Some(face) => self.selection(face),
+            None => self.unread_picks("the face at which a revolve ends"),
+        };
+        Some(Span::one_side(Limit::ToGeometry {
+            target,
+            offset: None,
+            extend: None,
+            far: None,
+        }))
     }
 
     fn zero_angle(&mut self) -> Option<Dimension<Angle>> {

@@ -66,6 +66,7 @@ fn a_walked_path_takes_the_curves_that_its_chain_names() {
             section: None,
             path: Some(8),
             chain: Some(chain),
+            partial: true,
         };
         exact.insert_sweeps(&lane.id, vec![sweep]);
         let mut objects =
@@ -125,4 +126,71 @@ fn a_loft_guide_takes_the_curves_of_its_contour() {
     assert!(picks.eq(curves));
     assert_eq!(others.len(), 2);
     assert!(others.iter().all(|guide| guide.path.picks == Picks::Unread));
+}
+
+/// The object of a sweep that names a spatial sketch and no curves of it takes
+/// the whole sketch as its path.
+#[test]
+fn a_walked_path_without_a_chain_takes_the_whole_spatial_sketch() {
+    use crate::carchive::reader::{WalkedSweep, WalkedSweepCurve};
+    use crate::design_read::nodes::Role;
+    use crate::design_read::spatial_sketches::SpatialSketch;
+    use cadmpeg_ir::design::ids::SpatialSketchId;
+    use cadmpeg_test_support::ids::mint;
+
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Sketch Name="Sketch1" Type="3DSketch" id="8"><Dimension Name="D1">50</Dimension><Dimension Name="D2">30</Dimension><Dimension Name="D3">10</Dimension></Sketch><Extrusion Name="Boss" id="5"/><Feature Name="Sweep1" Type="Sweep" id="9"/></Keywords>"#,
+        &[
+            ("mo3DProfileFeature_c", "Sketch1", 8),
+            ("moExtrusion_c", "Boss", 5),
+            ("moSweep_c", "Sweep1", 9),
+        ],
+    );
+    let (ir, mut read) = super::super::state_zero::read_fixture_for(ir);
+    let native = crate::test_support::native::sldprt_native(&ir);
+    let spatial = mint::<SpatialSketchId>("sldprt:model:spatial-sketch#path");
+    let mut nodes = read.nodes.iter_mut();
+    let node = nodes.find(|node| node.name.as_deref() == Some("Sketch1"));
+    node.unwrap().role = Role::SpatialSketch(Some(spatial.clone()));
+    read.sketches.clear();
+    read.sketch_entities.clear();
+    read.sketch_constraints.clear();
+    read.spatial_sketches.push(SpatialSketch {
+        id: spatial,
+        name: Some("Sketch1".into()),
+        configuration: None,
+        native_ref: None,
+    });
+    for (chain, partial, whole) in [
+        (None, false, true),
+        (None, true, false),
+        (Some(vec![4]), true, false),
+    ] {
+        let mut exact = crate::resolved_features::profiles::ExactProfiles::default();
+        let sweep = WalkedSweep {
+            curve: WalkedSweepCurve::Unread,
+            options: None,
+            name: "Sweep1".to_owned(),
+            section: None,
+            path: Some(8),
+            chain,
+            partial,
+        };
+        exact.insert_sweeps(&native.feature_input_lanes[0].id, vec![sweep]);
+        let mut objects =
+            super::super::objects(&native.feature_histories, &native.feature_input_lanes);
+        objects.witnessed.exact_profiles = &exact;
+        let (timeline, _, _) =
+            super::super::typed_timeline_with_read(&ir, &native, None, objects, &read);
+        let sketch = timeline_feature(&timeline, "Sketch1").id.clone();
+        let Operation::Sweep(sweep) = &timeline_feature(&timeline, "Sweep1").definition.operation
+        else {
+            panic!("sweep")
+        };
+        let target = match &sweep.path.picks {
+            Picks::Named(picks) => Some(picks.as_slice()[0].target.clone()),
+            _ => None,
+        };
+        assert_eq!(target, whole.then_some(PickTarget::FeatureResult(sketch)));
+    }
 }

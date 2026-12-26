@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use cadmpeg_core::decode::{index_from_u32, u64_from_index, ArenaClass, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
+use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, GivenUpRecord, Part};
 
 use crate::layout::{ol_directory_entry as entry, ol_header, ol_preamble_block as preamble, token};
 use crate::loss::PvzLossCode;
@@ -238,7 +238,7 @@ pub(crate) fn decode(
             stored,
             (&mut residue, &mut given_up),
             (token::STREAM_ATTRIBUTES, "attribute"),
-            |stream, local| attributes::read(stream, token::STREAM_ATTRIBUTES, local),
+            |stream, local| attributes::read(ctx, stream, token::STREAM_ATTRIBUTES, local),
         )?
         .unwrap_or_default(),
         None => {
@@ -343,6 +343,13 @@ impl StreamTally {
     }
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct UnreadReference {
+    pub(crate) entry: usize,
+    pub(crate) offset: usize,
+    pub(crate) reason: String,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct MemberResidue {
     pub(crate) attribute_records: StreamTally,
@@ -352,6 +359,7 @@ pub(crate) struct MemberResidue {
     pub(crate) appearance_redefinitions: usize,
     pub(crate) appearance_unresolved: usize,
     pub(crate) appearance_tails: usize,
+    pub(crate) unread_references: Vec<UnreadReference>,
     pub(crate) patch_headers: usize,
     pub(crate) texture_vertices: usize,
     pub(crate) edge_index_tables: usize,
@@ -372,6 +380,8 @@ impl MemberResidue {
         self.appearance_redefinitions += other.appearance_redefinitions;
         self.appearance_unresolved += other.appearance_unresolved;
         self.appearance_tails += other.appearance_tails;
+        self.unread_references
+            .extend(other.unread_references.iter().cloned());
         self.patch_headers += other.patch_headers;
         self.texture_vertices += other.texture_vertices;
         self.edge_index_tables += other.edge_index_tables;
@@ -388,6 +398,7 @@ pub(crate) struct PackageResidue {
     members: usize,
     failures: Vec<(String, String)>,
     unknown_streams: Vec<(String, Vec<u32>)>,
+    unread_references: Vec<(String, UnreadReference)>,
 }
 
 impl PackageResidue {
@@ -397,6 +408,12 @@ impl PackageResidue {
         for reason in &residue.failed_streams {
             self.failures.push((name.to_owned(), reason.clone()));
         }
+        self.unread_references.extend(
+            residue
+                .unread_references
+                .iter()
+                .map(|reference| (name.to_owned(), reference.clone())),
+        );
         if !residue.unknown_streams.is_empty() {
             self.unknown_streams
                 .push((name.to_owned(), residue.unknown_streams.clone()));
@@ -429,6 +446,19 @@ impl PackageResidue {
                 total.attribute_records.describe()
             )));
         }
+        losses.extend(self.unread_references.iter().map(|(member, reference)| {
+            GivenUpRecord::new(
+                crate::ids::appearance_reference(member, reference.entry),
+                Cause::Unreadable,
+                format_args!(
+                    "geometry member {member:?}: appearance table entry {} at offset {} does not \
+                     read: {}",
+                    reference.entry, reference.offset, reference.reason
+                ),
+            )
+            .costing("the patches that name the entry have no appearance")
+            .loss()
+        }));
         let appearance_defects = total.appearance_orphan_values
             + total.appearance_redefinitions
             + total.appearance_unresolved;

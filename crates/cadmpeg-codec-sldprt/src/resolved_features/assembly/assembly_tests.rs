@@ -243,3 +243,33 @@ fn a_macro_part_depth_stop_charges_the_archive_walk_loss() {
     }));
     assert!(ctx.resource_refusal().is_none());
 }
+
+/// Only a length parameter outside the feature objects gives a length.
+#[test]
+fn a_configuration_stream_gives_its_loose_length_parameters() {
+    use crate::resolved_features::{NAME_MARKER, SCALAR_HEADER};
+    use crate::test_support::carchive::declaration;
+    use crate::test_support::container::{make_block, outer_header};
+
+    let parameter = |class: &str, name: u8, value: f64| {
+        let mut bytes = declaration(class);
+        bytes.extend(NAME_MARKER);
+        bytes.extend([2, b'D', 0, name, 0]);
+        bytes.extend(SCALAR_HEADER);
+        bytes.extend(value.to_le_bytes());
+        bytes.push(0);
+        bytes
+    };
+    let mut stream = parameter("moLengthParameter_c", b'1', 0.01);
+    stream.extend(parameter("moScalerParameter_c", b'2', 0.5));
+    stream.extend(declaration("moEnvFolder_c"));
+    stream.extend(NAME_MARKER);
+    stream.extend([1, b'A', 0]);
+    stream.extend([0; 64]);
+    let mut bytes = outer_header();
+    bytes.extend(make_block(0x20, "Contents/Config-0", &stream));
+    let scan = scan(&bytes);
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let read = super::configuration_parameters(&ctx, &scan).unwrap();
+    assert_eq!(read, [("D1".to_owned(), 0.01)]);
+}

@@ -23,7 +23,7 @@ with this CLSID and these streams is an IronCAD scene. Legacy scenes without
 | Stream | Encoding | Content |
 |---|---|---|
 | `Brep Data` | frame (§2) | Kernel record tree (§3). |
-| `Shape Data` | frame | Scene object graph. |
+| `Shape Data` | frame | Item data of the scene objects: parameter tables and curves (§6.2). |
 | `Shape Contents` | frame | Scene objects (§6). |
 | `Shared Objects` | frame or raw | Drafting styles and presentation layers (§1.7). |
 | `Public Access` | frame | Scene-node tree and part property records (§5). |
@@ -366,9 +366,9 @@ than a `u64`-length node tree. A 4-byte record holds an empty placeholder word.
 Each kernel record opens with three little-endian `u32` words `(1, 1, count)`
 followed by `count` consecutive ACIS SAT text streams, each prefixed by its
 little-endian `u32` byte length. Active part result offsets come from
-`Shape Data` items referenced by `Shape Contents` (§6.1); records before the
-last active part result that are not active part results are retained as feature
-shapes with `ironcad/body.feature-shape-retained`. Stale bytes written past the
+`Shape Data` items referenced by `Shape Contents` (§6.1). A record before the
+last active part result that is not an active part result is the record of a
+shape, whose sweep item holds its offset (§6.2). Stale bytes written past the
 active scene records are ignored.
 
 In a legacy scene without `Brep Data` (`Shape Contents` version `0x88`), each
@@ -552,8 +552,9 @@ the scene origin stores the identity matrix. A part turned by 30° about the
 scene Z axis stores the rows `(cos 30°, sin 30°, 0)` and `(-sin 30°, cos 30°, 0)`
 in the first two rows of `R`.
 
-`Shape Data` holds one matrix of the same form for each feature. It maps a
-point of the feature body to the part frame as `p · R + t`.
+`Shape Data` holds one matrix of the same form for each shape of a part. It
+maps a point of the kernel body of the shape to the part frame as `p · R + t`
+(§6.2).
 
 ## 6. Scene objects
 
@@ -580,8 +581,8 @@ An item has this form:
 | 12 | 2 | `kind` | Item kind. |
 | 14 | 2 | `count` | `1`. |
 | 16 | 8 | `reserved` | `0`. |
-| 24 | 8 | `data_offset` | Offset of the item data in the `Shape Data` payload. |
-| 32 | 4 | `size_tag` | `16`. |
+| 24 | 8 | `data_offset` | Offset of the item data in the payload that `size_tag` names. |
+| 32 | 4 | `size_tag` | `16` where the item data lie in `Shape Data`, `17` where they lie in `Public Access Data`. |
 | 36 | 4 | `data_size` | Byte count of the item data. |
 | 40 | 4 | `object_version` | The header `version`. |
 | 44 | 8 | `object_end` | The header `end`. |
@@ -599,6 +600,14 @@ kernel data each add an empty node, and their `end` is the end of that node.
 The `end` of an assembly is the end of its assembly node, which is also the
 end of its last member. The `end` of a feature lies inside the child node of
 the pair of its part, or is the end of that child node.
+
+A shape and a part store two names. The first name and an item sequence, which
+directly follows it, come before the entry. The first name of an edge treatment
+is empty. The entry header starts at the byte 40 of the terminating item of that
+first sequence, so the last 16 bytes of the item are the first 16 bytes of the
+header, and only the `id` lies between the item and the entry name. The profile
+of a sweep comes before the sweep. It stores the name `2D Profile1` and one item
+sequence, and has no entry of its own.
 
 ### 6.1 Legacy scene objects and placements
 
@@ -624,12 +633,166 @@ B-rep descriptor in `Shape Data` (a `(1, 1, offset)` triple pointing into
 version `0x11`), and second-list item `kind = 0x04` locates the placement
 parameter block in `Shape Data`.
 
-A legacy `kind = 0x04` placement parameter block opens with 24 header bytes
-(`flags`, marker, `4`, `6`, `0`, `count`) and `count` parameter slots. Slots
-`1`, `2`, and `3` store the translation `(x, y, z)` in internal length units
-(metres in version `0x14`, centimetres in version `0x11`). Slots `4`, `5`, and
-`6` store the rotation axis `(ax, ay, az)` and slot `7` stores the right-handed
-rotation angle in radians. Unset slots carry flag `0x1000` and default to `0`.
+An item ends where the next item of its list starts. The offset of the
+terminating item is the end of the last item.
+
+The placement parameter block is a placement table (§6.2). Its lengths are
+metres in version `0x14` and centimetres in version `0x11`.
+
+A part object holds an item of kind `12`. Its shapes are the objects that come
+before it, after the preceding part, assembly, light, or camera. A light holds
+an item of kind `8`, a camera an item of kind `49`. The profile of a sweep comes
+before the sweep; it has an empty name and the identifier `0`. Zero bytes can
+stand between the last shape and the part. A shape whose first list is absent
+starts with its identifier directly after the second list of the object before
+it. It links the shape of another object and has no kernel record.
+
+### 6.2 Shapes of a part
+
+The item kinds of a shape, a profile, and a part are:
+
+| Kind | Object | Item data |
+|---|---|---|
+| 1 | Profile, edge treatment | Table 3: size box. |
+| 3 | Profile | Two `u32` words, then a profile curve. The second word is the ordinal of the curve. One item for each curve. |
+| 4 | All | A `u32`, then table 6: placement. |
+| 5 | All | A `u32`, then table 5: anchor. |
+| 12 | Part | Kernel record reference. |
+| 13 | Edge treatment | Table 17: edge treatment. |
+| 14 | Sweep | A topology block, then table 13: sweep definition. |
+| 20 | Shape, part | Table 19, then the placement matrix in a modern scene. |
+
+A **parameter table** holds the parameters of an item. All words are
+little-endian. A modern table has this header:
+
+| Offset | Size | Field | Meaning |
+|---|---|---|---|
+| 0 | 4 | `marker` | `i32` `-4`. |
+| 4 | 4 | `length` | Byte count of the table after this field. |
+| 8 | 4 | `version` | Table version. |
+| 12 | 4 | `table` | Table number. |
+| 16 | 4 | `reserved` | `0`. |
+| 20 | 4 | `slot_count` | Count of the slots that follow. |
+
+A legacy table has the marker `-3`, or `-2` in version `0x11`, and no `length`
+field. A slot has this form:
+
+| Size | Field | Meaning |
+|---|---|---|
+| 4 | `lead` | A word that varies. |
+| 4 | `index` | Slot number. |
+| 4 | `elements` | Element count. |
+| 4 | `formula_count` | Count of the formulas that follow. |
+| variable | `formulas` | For each: the `u32` element, a `u32` that is not `0` where a text follows, and that text. |
+| 2 | `type` | `1` length, `2` angle, `4` number, each an f64; `0x100` and `0x200` an `i32`. The bit `0x8000` marks an array. |
+| 2 | `count` | Value count. |
+| 2 | `flags` | `0` where the values follow. `0x1000` where the slot has no value and no more bytes. |
+| variable | `values` | `count` values. |
+
+A formula text is a record name (§5) in a modern table, and a `u8` count with
+that many ASCII bytes in a legacy table. The stored value is the result of the
+formula. Lengths are metres and angles are radians. A placement or anchor slot
+without a value is `0`.
+
+**Anchor and placement.** In tables 5 and 6, slots `1` to `3` hold a
+translation, slots `4` to `6` an axis, and slot `7` a right-handed angle about
+that axis. A table is the map that turns by the angle about the axis through the
+origin and then moves by the translation. With `A` the anchor of a shape and `P`
+its placement, `P · A⁻¹` maps the frame of the shape to the frame of its part.
+Item 20 of a modern shape holds the same map: table 19 without a slot, four
+`u32` words, and sixteen f64 values in the form of the record matrix of §5. The
+placement of a profile maps the profile plane, `z = 0`, to the frame of its
+sweep.
+
+**Profile curve.** Table 4 holds arrays with one element for each point:
+
+| Slot | Meaning |
+|---|---|
+| 1, 2 | `x` and `y` of the point. |
+| 3 | Radius of a rounded corner. For a circle, `x` of a vector from the centre to a point of the circle. |
+| 4 | Not `0` for an arc. For a circle, `y` of that vector. |
+| 9 | Bulge of the edge that ends at the point: the height of the arc over the length of its chord. It is positive where the arc lies to the left of the chord, so the arc turns clockwise. |
+| 10 | Code of the point. The first point of a construction line has `4` in a modern and `2` in a legacy scene. |
+
+After the table come a `u32` edge count `n` and the edges. The curve has the
+points `0` to `n`; the arrays can hold more elements, which have no meaning. The
+second `u32` after the table is the kind of the first edge: `0` a line, `1` an
+arc, `3` a circle, `7` a rounded corner. In a legacy scene, each edge is the
+`u32` kind and a `u32` identifier.
+
+A circle has one edge. Its first point is the centre, and its radius is the
+length of the vector in slots `3` and `4`. The second point is the centre or the
+point of the circle at the end of the vector. A construction line has one edge
+and two points, and has no ends. An edge that ends where it starts is no curve.
+Where such an edge has a radius in slot `3`, an arc of that radius replaces the
+corner at the point, tangent to the lines on both sides. A chain of edges that
+does not close is a reference line and bounds no region.
+
+**Sweep definition.** The slots of table 13 that define a sweep are:
+
+| Slot | Meaning |
+|---|---|
+| 1 | `1` where the shape removes material. No value where it adds material. |
+| 37 | Angle of a revolved shape. The axis is the `y` axis of the profile plane. |
+| 55 | Length ahead of the profile plane, along its normal. |
+| 56 | Length behind the profile plane. |
+
+A shape with a value in slot `55` and none in slot `37` is an extrusion. A shape
+with a value in slot `37` and none in slot `55` is a revolution. Modern tables
+also hold `3` in slot `62`, `1` in slot `75`, and `2` in slot `78`.
+
+In a legacy scene, the topology block of item 14 starts with the `u32` words `1`
+and `1` and the `u32` offset of the kernel record of the shape in `Brep Data`.
+In a modern scene, the `end` of a shape is the end of its kernel record. The
+kernel record holds the solid of the sweep in the frame of the shape. A kernel
+body has one edge where consecutive profile edges lie on the same line or
+circle. An edge treatment has no kernel record; its `end` in a modern scene is
+the end of an empty node.
+
+**Edge treatment.** Table 17 holds `3` for a blend and `4` for a chamfer in slot
+`1`, and two sizes in slots `3` and `4`. The slot `1` can have no value.
+
+### 6.3 Feature history
+
+The decoder states an ordered body container for each part whose shapes read and
+have different identifiers, with one feature for each shape in stored order. It types a shape as an extruded
+or revolved profile only where all of these conditions hold:
+
+- Each slot of table 13 that has a value is in the table of §6.2 or is one of
+  the three constant slots with its constant.
+- The profile has at most 4096 edges.
+- A revolution is a full turn, its profile lies on one side of the axis, and no
+  arc of it is a half circle or more.
+- The kernel record holds one solid body. Each face of the body lies on a face
+  of the sweep with the same outward normal, and each face of the sweep holds a
+  face of the body. The vertices and the arcs of the two are the same.
+- The placement of the shape puts faces of the sweep on faces of the part
+  result, with opposite normals where the shape removes material. The planes
+  must have two directions, or one face must be curved.
+- The first shape of a part adds material. The one shape of a part has all of
+  the faces of the part result and no others.
+
+A closed curve inside an odd number of other closed curves bounds a hole. The
+first typed shape makes a new body. Each later typed shape joins its solid to
+the body or cuts it from the body. The decoder states the profile as a sketch
+that a sketch feature holds. A construction line and an open chain are
+construction curves of the sketch.
+
+The solid of a typed shape is a stored state of the design: the state after the
+first shape, or the tool body of a later shape. The current model is the state of
+a part of one shape, so the decoder states no other. It then retains the kernel
+record as a record that can hold other model content. It also retains the record
+where an attribute of the solid has an owner that a stored state cannot name, for
+example a loop or a surface, and charges
+`ironcad/metadata.attribute-unresolved`.
+
+Every other sweep is an extrusion or a revolution without operands. An edge
+treatment is a fillet or a chamfer without operands, or a native operation where
+slot `1` has no value, and states its sizes. A linked shape is a native
+operation. A kernel record without a typed shape is retained with
+`ironcad/body.feature-shape-retained`. The decoder does not read the shapes of a
+version `0x11` scene. A decode at geometry depth reads no shapes and does not
+charge the retained kernel records.
 
 ## 7. Given-up parts and strict floors
 

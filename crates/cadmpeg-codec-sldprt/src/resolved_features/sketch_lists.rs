@@ -798,10 +798,11 @@ pub(super) enum FramedCurve {
 /// `-1` is an arc when four i32 `-2` follow the centre index.
 fn framed_curve(payload: &[u8], offset: usize) -> Option<(usize, FramedCurve)> {
     let fields = curve_fields(payload, offset)?;
-    if !kind_layout(payload, offset, fields)
-        || !ROSTER_SELECTORS.contains(&record_selector(payload, offset)?)
-    {
+    if !kind_layout(payload, offset, fields) {
         return None;
+    }
+    if !ROSTER_SELECTORS.contains(&record_selector(payload, offset)?) {
+        return helper_line(payload, offset).map(|_| (fields, FramedCurve::Line));
     }
     match sense_word(payload, offset, fields)? {
         sense if sense & LINE_TYPE_MASK == 0 => Some((fields, FramedCurve::Line)),
@@ -822,6 +823,46 @@ fn framed_curve(payload: &[u8], offset: usize) -> Option<(usize, FramedCurve)> {
         }
         _ => None,
     }
+}
+
+/// The two endpoint indices of the line record at `offset` whose selector is
+/// `1`, `5` or `13` and whose u32 at +17 is `0`, the value of a point. A shorter head has another
+/// value there.
+fn helper_line(payload: &[u8], offset: usize) -> Option<[usize; 2]> {
+    if RecordHead::at(payload, offset).form != HeadForm::Head64 {
+        return None;
+    }
+    let fields = curve_fields(payload, offset)?;
+    let selector = record_selector(payload, offset)?;
+    let helper = selector & !HELPER_CURVE_SELECTOR_BITS == 0;
+    let open = helper && selector & SELECTOR_OPEN_BIT != 0;
+    let line = sense_word(payload, offset, fields)? & LINE_TYPE_MASK == 0;
+    let valueless =
+        View::u32_le_at(payload, offset.checked_add(kind_offset(payload, offset))?)? == 0;
+    let start = usize::from(View::u16_le_at(payload, fields)?);
+    let end = usize::from(View::u16_le_at(payload, fields.checked_add(2)?)?);
+    (open && line && valueless && start != end).then_some([start, end])
+}
+
+/// The point records of the line of [`helper_line`] at `offset`, by position in
+/// `sketch`, where a curve whose selector has bit 0 clear ends on each one.
+fn helper_line_ends(
+    payload: &[u8],
+    sketch: &SketchRecordList,
+    offset: usize,
+) -> Option<[usize; 2]> {
+    let ends = helper_line(payload, offset)?;
+    let curves = sketch.curves.iter();
+    let forms = curves.filter_map(|&curve| curve_form(payload, curve));
+    let met = forms.flat_map(|form| match form {
+        CurveForm::Line { start, end } | CurveForm::Arc { start, end, .. } => [start, end],
+    });
+    let met = met.collect::<HashSet<_>>();
+    if !ends.iter().all(|end| met.contains(end)) {
+        return None;
+    }
+    let [start, end] = ends;
+    Some([sketch.point(start)?, sketch.point(end)?])
 }
 
 /// The form of the curve record at `offset`, in either head layout, when its
@@ -1664,17 +1705,25 @@ fn read_listed_entity(
             Err(conflict) => Some(Err(conflict)),
         };
     }
+    let line = |start: usize, end: usize| {
+        if !owns(start) || !owns(end) {
+            return None;
+        }
+        let geometry = SketchGeometry::try_from(SketchGeometryDefinition::Line {
+            start: project(point_coordinates(payload, start)?)?,
+            end: project(point_coordinates(payload, end)?)?,
+        });
+        entity(geometry.ok()?, Some([start, end]), None)
+    };
     let (start, end, center, counterclockwise) = match curve_form(payload, offset) {
-        None => return unread_form_conflict(payload, lists, offset, classes).map(Err),
+        None => {
+            if let Some([start, end]) = helper_line_ends(payload, sketch, offset) {
+                return line(start, end);
+            }
+            return unread_form_conflict(payload, lists, offset, classes).map(Err);
+        }
         Some(CurveForm::Line { start, end }) => {
-            let start = sketch.point(start).filter(|&at| owns(at))?;
-            let end = sketch.point(end).filter(|&at| owns(at))?;
-            let geometry = SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                start: project(point_coordinates(payload, start)?)?,
-                end: project(point_coordinates(payload, end)?)?,
-            })
-            .ok()?;
-            return entity(geometry, Some([start, end]), None);
+            return line(sketch.point(start)?, sketch.point(end)?);
         }
         Some(CurveForm::Arc {
             start,

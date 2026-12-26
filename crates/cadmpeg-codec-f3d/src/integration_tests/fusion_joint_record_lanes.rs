@@ -98,8 +98,8 @@ fn joint_record_lanes_select_the_joint_kind_and_limits() {
         panic!("rotation limits: {:?}", joints[7].1)
     };
     let (minimum, maximum) = literal_bounds(angular, cadmpeg_ir::scalar::Angle::get);
-    assert!((minimum + 30f64.to_radians()).abs() < 1e-12);
-    assert!((maximum - 60f64.to_radians()).abs() < 1e-12);
+    assert!((minimum + 60f64.to_radians()).abs() < 1e-12);
+    assert!((maximum - 30f64.to_radians()).abs() < 1e-12);
     let [AxisLimits::Translation {
         axis: FrameAxis::Z,
         limits: Some(linear),
@@ -109,8 +109,8 @@ fn joint_record_lanes_select_the_joint_kind_and_limits() {
         panic!("translation limits: {:?}", joints[8].1)
     };
     let (minimum, maximum) = literal_bounds(linear, cadmpeg_ir::scalar::Length::get);
-    assert!((minimum + 5.0).abs() < 1e-12);
-    assert!((maximum - 20.0).abs() < 1e-12);
+    assert!((minimum + 20.0).abs() < 1e-12);
+    assert!((maximum - 5.0).abs() < 1e-12);
 }
 
 #[test]

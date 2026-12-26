@@ -289,7 +289,7 @@ fn semantic_decode_admits_ir_entities_at_stage_boundaries() {
             continue;
         };
         if limit.dimension == cadmpeg_core::decode::ResourceDimension::Entities
-            && limit.operation == "step_dependency_decode"
+            && limit.operation == "step_carrier_index"
         {
             entity_limit = Some(limit);
             break;

@@ -103,7 +103,7 @@ fn single_part_scenes_hold_two_parasolid_records() {
         let result = decode(name);
         assert_eq!(
             count(&result, IronCadLossCode::FeatureShapeRetained),
-            1,
+            0,
             "{name}"
         );
         assert_eq!(given_up(&result), 0, "{name}");
@@ -136,7 +136,7 @@ fn single_part_scenes_hold_two_parasolid_records() {
 #[test]
 fn mixed_kernel_scene_holds_parasolid_and_acis_records() {
     let result = decode(SCENE);
-    assert_eq!(count(&result, IronCadLossCode::FeatureShapeRetained), 7);
+    assert_eq!(count(&result, IronCadLossCode::FeatureShapeRetained), 0);
     assert_eq!(given_up(&result), 0);
     let mut faces: Vec<_> = result
         .ir()
@@ -359,11 +359,11 @@ fn acis_block_decodes_one_closed_box_in_the_part_frame() {
         .losses
         .iter()
         .all(|loss| !gives_up(&loss.code)));
-    assert_eq!(count(&result, IronCadLossCode::FeatureShapeRetained), 1);
+    assert_eq!(count(&result, IronCadLossCode::FeatureShapeRetained), 0);
     assert_eq!(count(&result, IronCadLossCode::BodyExtensionsRetained), 0);
     assert_eq!(
         result.source_fidelity().unrepresented(),
-        [ArenaClass::Design].into()
+        [ArenaClass::Model].into()
     );
     let geometry = &result.ir().geometry;
     assert_eq!(geometry.bodies.len(), 1);

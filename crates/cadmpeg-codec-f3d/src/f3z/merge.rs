@@ -19,11 +19,14 @@ use super::archive::ClassifiedMember;
 use super::{F3zDecodedMember, F3zSession};
 use crate::container::ContainerScan;
 use crate::decode::joint_descent::{rebind_joint_descent, JointRebind};
+use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
 use crate::tree::{pose_below, InstanceTree, OwnerRecords};
 use crate::xref::operation_pose::agree;
 use crate::xref::{self, XrefTable};
-use crate::xref_compose::own_path::{own_pose, path_pose, OwnPlaced, OwnPoseCounts, PathPose};
+use crate::xref_compose::own_path::{
+    carrier_name, own_pose, path_pose, OwnPlaced, OwnPoseRecords, PathPose,
+};
 use cadmpeg_f3d_native::records::feature::scope_joint::{OperandContainer, ScopeJoint};
 use cadmpeg_f3d_native::records::xref::XrefReference;
 
@@ -1238,6 +1241,19 @@ fn without_superseded(
     Cow::Owned(current)
 }
 
+fn superseded_carriers<'a>(
+    stored: &'a [cadmpeg_f3d_native::records::xref::XrefOwnedPose],
+    current: &'a [cadmpeg_f3d_native::records::xref::XrefOwnedPose],
+    at_root: bool,
+) -> impl Iterator<Item = u64> + 'a {
+    let mut kept = current.iter().peekable();
+    stored
+        .iter()
+        .filter(move |stored| kept.next_if(|pose| pose == stored).is_none())
+        .skip(usize::from(at_root))
+        .map(|pose| pose.carrier_record_index)
+}
+
 #[derive(Clone, Copy)]
 struct PoseScope<'a> {
     token: NativeToken,
@@ -1356,7 +1372,7 @@ fn place_contained_poses_in_members_cached(
             .filter(|&position| in_scope(position))
             .collect::<Vec<_>>()
     };
-    let mut superseded = 0usize;
+    let mut superseded = NamedRecords::default();
     let references = table
         .references
         .iter()
@@ -1377,20 +1393,20 @@ fn place_contained_poses_in_members_cached(
                     })
                     .collect()
             });
-            let removed = reference.owned_poses.len() - current.owned_poses.len();
-            superseded += match removed {
-                0 => 0,
-                removed if at_root => removed - 1,
-                removed => removed,
-            };
+            for carrier in
+                superseded_carriers(&reference.owned_poses, &current.owned_poses, at_root)
+            {
+                superseded.push(&carrier_name(&reference.id, carrier));
+            }
             current
         })
         .collect::<Vec<_>>();
     let mut placed = Vec::new();
-    let mut disagreeing = 0usize;
+    let mut disagreeing = NamedRecords::default();
+    let mut contained_placed = NamedRecords::default();
     let mut bound = BTreeSet::new();
     let mut bound_owned = BTreeSet::new();
-    let mut own_counts = OwnPoseCounts::default();
+    let mut own_counts = OwnPoseRecords::default();
     let mut own_placed = Vec::new();
     let mut qualified_constraints = false;
     let saved_state_native = references
@@ -1609,7 +1625,9 @@ fn place_contained_poses_in_members_cached(
                     } => {
                         protected.insert(ir.model.occurrences[instance].id.clone());
                         placed.push((instance, world));
-                        own_counts.placed += 1;
+                        own_counts
+                            .placed
+                            .push(ir.model.occurrences[instance].id.as_str());
                         if *complete && listed == owners.len() {
                             own_placed.push(OwnPlaced {
                                 position: instance,
@@ -1617,7 +1635,9 @@ fn place_contained_poses_in_members_cached(
                             });
                         }
                     }
-                    PathPose::Disagrees => own_counts.disagreeing += 1,
+                    PathPose::Disagrees => own_counts
+                        .disagreeing
+                        .push(ir.model.occurrences[instance].id.as_str()),
                 }
             }
             for (target, poses) in target_poses {
@@ -1625,8 +1645,9 @@ fn place_contained_poses_in_members_cached(
                     Some(PathPose::Placed { world, .. }) if world.is_proper_rigid() => {
                         protected.insert(ir.model.occurrences[target].id.clone());
                         placed.push((target, world));
+                        contained_placed.push(ir.model.occurrences[target].id.as_str());
                     }
-                    Some(_) => disagreeing += 1,
+                    Some(_) => disagreeing.push(ir.model.occurrences[target].id.as_str()),
                     None => {}
                 }
             }
@@ -1650,25 +1671,28 @@ fn place_contained_poses_in_members_cached(
                             ContainedPass::Nested => pass.reads(reference, pose),
                         }
                 })
-                .map(move |(ordinal, _)| (reference.id.as_str(), ordinal))
+                .map(move |(ordinal, pose)| (reference.id.as_str(), ordinal, pose))
         })
-        .filter(|key| !bound.contains(key))
-        .count();
-    own_counts.unbound = references
+        .filter(|(id, ordinal, _)| !bound.contains(&(*id, *ordinal)))
+        .map(|(id, _, pose)| carrier_name(id, pose.carrier_record_index))
+        .collect::<Vec<_>>();
+    let unbound = unbound.iter().map(String::as_str).collect::<NamedRecords>();
+    for reference in references
         .iter()
         .map(std::ops::Deref::deref)
         .filter(|reference| pass == ContainedPass::Ordered && pass.places(reference))
-        .flat_map(|reference| {
-            (0..reference.owned_poses.len()).map(move |ordinal| (reference.id.as_str(), ordinal))
-        })
-        .filter(|key| !bound_owned.contains(key))
-        .count()
-        + if pass == ContainedPass::Ordered {
-            superseded
-        } else {
-            0
-        };
-    let count = placed.len() - own_counts.placed;
+    {
+        for (ordinal, pose) in reference.owned_poses.iter().enumerate() {
+            if !bound_owned.contains(&(reference.id.as_str(), ordinal)) {
+                own_counts
+                    .unbound
+                    .push(&carrier_name(&reference.id, pose.carrier_record_index));
+            }
+        }
+    }
+    if pass == ContainedPass::Ordered {
+        own_counts.unbound.append(&superseded);
+    }
     let mut left_identity = 0usize;
     let mut posed = Vec::with_capacity(placed.len());
     placed.sort_by_key(|(position, _)| tree.owners(*position).count());
@@ -1687,42 +1711,30 @@ fn place_contained_poses_in_members_cached(
     }
     pose_index.own_placed.extend(own_placed);
     pose_index.posed.extend(posed);
-    if count != 0 {
+    if !contained_placed.is_empty() {
         let message = if qualified_constraints {
-            format!(
-                "{count} occurrence instance(s) take component-path pose constraints in their composed owner frames; their stored placement records stay native"
-            )
+            "occurrence instance(s) take component-path pose constraints in their composed owner frames; their stored placement records stay native."
         } else {
-            format!(
-                "{count} external occurrence instance(s) take the pose that the component-path carriers of the occurrences inside them store; their occurrence-placement matrices stay in the native frames"
-            )
+            "external occurrence instance(s) take the pose that the component-path carriers of the occurrences inside them store; their occurrence-placement matrices stay in the native frames."
         };
-        losses.push(F3dLossCode::XrefContainedPose.note(message));
+        losses.push(F3dLossCode::XrefContainedPose.note_records(&contained_placed, message));
     }
-    if disagreeing != 0 {
+    if !disagreeing.is_empty() {
         let message = if qualified_constraints {
-            format!(
-                "{disagreeing} occurrence instance(s) keep their local placement: equally specific component-path carriers give different poses"
-            )
+            "occurrence instance(s) keep their local placement: equally specific component-path carriers give different poses."
         } else {
-            format!(
-                "{disagreeing} external occurrence instance(s) keep their placement: the component-path carriers of the occurrences inside them give different poses"
-            )
+            "external occurrence instance(s) keep their placement: the component-path carriers of the occurrences inside them give different poses."
         };
-        losses.push(F3dLossCode::XrefContainedPoseDisagrees.note(message));
+        losses.push(F3dLossCode::XrefContainedPoseDisagrees.note_records(&disagreeing, message));
     }
     own_counts.charge(losses);
-    if unbound != 0 {
+    if !unbound.is_empty() {
         let message = if qualified_constraints || saved_state_native {
-            format!(
-                "{unbound} contained component-path carrier(s) stay native: their member, target, owner scope or saved state is unresolved, or a carrier lists more of the instance's owners"
-            )
+            "contained component-path carrier(s) stay native: their member, target, owner scope or saved state is unresolved, or a carrier lists more of the instance's owners."
         } else {
-            format!(
-                "{unbound} component-path carrier(s) of occurrences inside external occurrences name no merged instance with their owner chain; they stay native"
-            )
+            "component-path carrier(s) of occurrences inside external occurrences name no merged instance with their owner chain; they stay native."
         };
-        losses.push(F3dLossCode::XrefContainedPoseNative.note(message));
+        losses.push(F3dLossCode::XrefContainedPoseNative.note_records(&unbound, message));
     }
     Ok(left_identity)
 }

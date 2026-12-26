@@ -1072,10 +1072,7 @@ fn a_mirror_seed_that_is_no_feature_leaves_the_seed_group_with_a_loss() {
     let code = F3dLossCode::FeaturePatternFeatureSeedSubstituted;
     for (seed_feature, assumed) in [(None, false), (Some(40), true)] {
         let stated = mirrored(seed_feature);
-        assert_eq!(
-            noted_with(&stated, code, "no earlier feature of the design"),
-            assumed
-        );
+        assert_eq!(noted_with(&stated, code, "scope record 40 "), assumed);
         let FeatureOperation::Pattern(pattern) = stated.operation else {
             panic!("expected a pattern")
         };

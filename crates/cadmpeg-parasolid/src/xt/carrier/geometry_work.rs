@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Shared work accounting for adaptive geometry certification.
 
-use cadmpeg_core::decode::{BudgetExhausted, DecodeContext, WorkBudget};
+use cadmpeg_core::decode::{AtomicWorkPool, BudgetExhausted, DecodeContext, WorkBudget};
 use std::cell::RefCell;
 use std::ops::Deref;
 use std::rc::Rc;
@@ -77,6 +77,21 @@ impl<'a> GeometryWorkBudget<'a> {
     pub fn from_context(ctx: &'a DecodeContext<'_>, limit: usize) -> Self {
         Self {
             work: WorkBudget::new(limit),
+            limit,
+            ctx,
+            blend_frame_cache: Rc::new(RefCell::new(
+                super::blend::BlendSurfaceFrameCache::default(),
+            )),
+        }
+    }
+
+    pub(crate) fn from_context_drawing_from(
+        ctx: &'a DecodeContext<'_>,
+        pool: &Arc<AtomicWorkPool>,
+        limit: usize,
+    ) -> Self {
+        Self {
+            work: WorkBudget::drawing_from(pool, limit),
             limit,
             ctx,
             blend_frame_cache: Rc::new(RefCell::new(

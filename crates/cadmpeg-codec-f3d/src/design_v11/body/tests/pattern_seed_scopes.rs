@@ -75,7 +75,7 @@ fn a_seed_scope_that_is_no_feature_leaves_its_faces_as_seeds_with_a_loss() {
     assert!(!document.stated().noted(code));
     document.outside_design = vec![40];
     let stated = document.stated();
-    assert!(noted_with(&stated, code, "no features of the design"));
+    assert!(noted_with(&stated, code, "[40]"));
     let FeatureOperation::Pattern(pattern) = stated.operation else {
         panic!("expected a pattern")
     };

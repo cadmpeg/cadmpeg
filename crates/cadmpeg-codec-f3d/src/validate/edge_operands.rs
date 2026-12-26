@@ -40,7 +40,7 @@ pub(super) fn validate_edge_operands<'a>(
                     operands,
                     &native.design_parameter_scopes,
                     &native.construction_recipes,
-                    history::binding_histories::BindingHistories::Shared(histories),
+                    histories,
                     scope_histories,
                 )?,
             );

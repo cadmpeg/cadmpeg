@@ -82,6 +82,27 @@ fn message(losses: &[LossNote]) -> Option<&str> {
         .map(|note| note.message.as_str())
 }
 
+fn assert_records(losses: &[LossNote], records: &[u32]) {
+    let message = message(losses).expect("incomplete definitions");
+    assert_eq!(
+        message
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .parse::<usize>()
+            .unwrap(),
+        records.len()
+    );
+    for record in 1..=3 {
+        let id = format!("{STREAM}:design-parameter-scope#{record}");
+        assert_eq!(
+            message.contains(&id),
+            records.contains(&record),
+            "{message}"
+        );
+    }
+}
+
 #[test]
 fn a_feature_whose_native_fields_all_resolve_leaves_the_count() {
     let (records, design) = fixture();
@@ -93,10 +114,7 @@ fn a_feature_whose_native_fields_all_resolve_leaves_the_count() {
         &native,
         &ids(&design, &[0]),
     );
-    assert_eq!(
-        message(&losses),
-        Some("1 feature scope(s) have no complete neutral feature definition: Split=1.")
-    );
+    assert_records(&losses, &[2]);
 }
 
 #[test]
@@ -106,10 +124,7 @@ fn a_feature_marked_unstated_or_without_an_operation_stays() {
     design.features[1].definition.operation = FeatureOperation::unresolved(OperationFamily::Split);
     let native = ids(&design, &[0, 1]);
     let losses = restated(&records, &design, &BTreeSet::new(), &native, &native);
-    assert_eq!(
-        message(&losses),
-        Some("2 feature scope(s) have no complete neutral feature definition: Combine=1, Split=1.")
-    );
+    assert_records(&losses, &[1, 2]);
 }
 
 #[test]
@@ -135,4 +150,42 @@ fn a_later_restate_does_not_count_again_a_feature_that_an_earlier_one_cleared() 
     );
     assert!(native.is_empty());
     assert_eq!(message(&losses), None);
+}
+
+#[test]
+fn incomplete_definitions_name_eight_scopes_and_keep_the_total_count() {
+    let scopes = (1..=10)
+        .map(|index| scope(index, DesignFeatureKind::Split))
+        .collect::<Vec<_>>();
+    let design = Design {
+        features: scopes
+            .iter()
+            .map(|scope| feature(scope, FeatureOperation::unresolved(OperationFamily::Split)))
+            .collect(),
+        ..Default::default()
+    };
+    let records = Records {
+        design_parameter_scopes: scopes.clone(),
+        ..Default::default()
+    };
+    let losses = restated(
+        &records,
+        &design,
+        &BTreeSet::new(),
+        &BTreeSet::new(),
+        &BTreeSet::new(),
+    );
+    let message = message(&losses).expect("incomplete definitions");
+    assert_eq!(
+        message
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .parse::<usize>()
+            .unwrap(),
+        10
+    );
+    for (index, scope) in scopes.iter().enumerate() {
+        assert_eq!(message.contains(&scope.id), index < 8, "{message}");
+    }
 }

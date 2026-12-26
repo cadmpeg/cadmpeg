@@ -7,11 +7,13 @@ use super::component_transform::{
 };
 use super::{
     bodyhead, end_point_handle_len, f64s, feature, geo_end_found, geo_frame, isblob, isclass,
-    isver, list, next_named_object, next_object_tag, next_object_within, objat, oldgeo, ptrs,
+    isver, list, next_named_object, next_object_tag, next_object_within, objat, oldgeo,
     two_handle_at, ver, ver_or, zff_twelve, BLOB_ZLIB_HEADER_AT, LINE_REFERENCE_VALUES, M12345,
     TWO_HANDLE_RUN, ZLIB_HEADER,
 };
-use crate::carchive::reader::{bad, Reader, Res, V};
+use crate::carchive::reader::{
+    bad, PlaneRelation, Ptr, Reader, Res, WalkedPlane, WalkedPlaneReference, V,
+};
 use crate::carchive::rules::frame::{frame, frame_end};
 use crate::carchive::rules::refs::{handle_only, handle_only_at};
 use crate::carchive::rules::{contact, sketch};
@@ -595,17 +597,91 @@ fn angle_at(r: &Reader<'_>) -> bool {
 }
 
 pub(crate) fn angleplanegeom(r: &mut Reader<'_>) -> Res<V> {
+    let start = r.p;
     let mut n = planegeom(r)?;
     if angle_at(r) {
         let angle = r.f64()?;
         r.skip(1);
         n.set("angle", V::from(angle));
+    } else if n.get(GEOMETRY_IN_REFERENCE).truthy() {
+        // The object of the reference, read just before, holds the plane geometry and the angle.
+        if let Some(angle) = angle_in(r, start..r.p) {
+            n.set("angle", V::from(angle));
+        }
     }
     Ok(n)
 }
 
+/// The angle at the end of the object in `span`: the two values and the 24 zero bytes that end a
+/// plane geometry stand before it in the object.
+pub(crate) fn angle_in(r: &Reader<'_>, span: std::ops::Range<usize>) -> Option<f64> {
+    let at = span.end.checked_sub(ANGLE_LEN)?;
+    let close = at.checked_sub(PLANE_GEOM_CLOSE)?;
+    if close < span.start {
+        return None;
+    }
+    let ends = [close, close + 8].map(|at| r.pf64(at));
+    let geometry = ends
+        .into_iter()
+        .all(|value| value.is_ok_and(|value| value.is_finite() && value != 0.0))
+        && r.zeros(close + 16, PLANE_GEOM_CLOSE - 16);
+    let angle = r.pf64(at).ok().filter(|angle| angle.is_finite())?;
+    (geometry && r.byte(at + 8).ok()? <= 1).then_some(angle)
+}
+
+/// Whether the object of a plane geometry's reference, written in place, ends the geometry.
+const GEOMETRY_IN_REFERENCE: &str = "inline";
+
+/// The bytes of an angle and the byte after it.
+const ANGLE_LEN: usize = 9;
+
+/// The two f64 and the 24 zero bytes at the end of a plane geometry.
+const PLANE_GEOM_CLOSE: usize = 40;
+
+/// The references of the plane whose object is the last one before this object.
 pub(crate) fn planeiface(r: &mut Reader<'_>) -> Res<V> {
-    Ok(V::from(ptrs(r, 3)?))
+    let start = r.p;
+    let mut slots = Vec::new();
+    let mut references = Vec::new();
+    for _ in 0..3 {
+        let at = r.p;
+        let slot = r.ptr(None)?;
+        if let Some(reference) = plane_reference(r, at, &slot) {
+            references.push(reference);
+        }
+        slots.push(V::from(slot));
+    }
+    let mut planes = r.trace.iter().rev().filter(|object| object.at < start);
+    let plane = planes.find(|object| &*object.class == "moRefPlane_c");
+    if let Some(name) = plane.and_then(|plane| r.names.get(&plane.at).cloned()) {
+        r.plane_references.push(WalkedPlane { name, references });
+    }
+    Ok(V::List(slots))
+}
+
+/// The reference that the geometry object `slot`, read from `at` on, holds. `None` for a null slot
+/// and for an object with a null reference.
+fn plane_reference(r: &Reader<'_>, at: usize, slot: &Ptr) -> Option<WalkedPlaneReference> {
+    let class = slot.obj_class()?;
+    let value = slot.value()?;
+    if matches!(value.get("ref"), V::Ptr(reference) if reference.is_null()) {
+        return None;
+    }
+    let relation = match class {
+        "moRefPlaneCoincidentGeom_c" => Some(PlaneRelation::Coincident),
+        "moRefPlaneParallelGeom_c" => Some(PlaneRelation::Parallel),
+        "moRefPlanePerpendicularGeom_c" => Some(PlaneRelation::Perpendicular),
+        "moRefPlaneTangentGeom_c" => Some(PlaneRelation::Tangent),
+        "moRefPlaneMidPlaneGeom_c" => Some(PlaneRelation::Midway),
+        _ => match value.get("angle") {
+            V::F(angle) => Some(PlaneRelation::Angle(*angle)),
+            _ => None,
+        },
+    };
+    Some(WalkedPlaneReference {
+        relation,
+        entity: r.entity_in(at..r.p),
+    })
 }
 
 /// The bytes from a plane geometry's handle block to its frame block when
@@ -656,7 +732,12 @@ pub(crate) fn planegeom(r: &mut Reader<'_>) -> Res<V> {
     r.st.sk.set_mirror(false);
     let rf = rf?;
     if !rf.is_null() && objat(r, r.p) {
-        return Ok(V::map([("ref", V::from(rf)), ("v", V::None)]));
+        let inline = V::from(rf.is_obj());
+        return Ok(V::map([
+            ("ref", V::from(rf)),
+            ("v", V::None),
+            (GEOMETRY_IN_REFERENCE, inline),
+        ]));
     }
     if !rf.is_null() && r.eq(r.p, &[0, 0, 1, 0]) && objat(r, r.p + 4) {
         // The in-context form: a context component and the face's geometry.

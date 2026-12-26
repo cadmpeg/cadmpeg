@@ -13,6 +13,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 
 use crate::design::components::neutral_affine;
+use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
 use crate::tree::{pose_below, InstanceTree, OwnerRecords};
 use crate::xref::operation_pose::agree;
@@ -68,36 +69,43 @@ pub(crate) fn own_pose(
     Ok(path_pose(&poses).map(|pose| OwnPose { paths, pose }))
 }
 
-#[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct OwnPoseCounts {
-    pub(crate) placed: usize,
-    pub(crate) disagreeing: usize,
-    pub(crate) unbound: usize,
+#[derive(Debug, Clone, Default)]
+pub(crate) struct OwnPoseRecords {
+    pub(crate) placed: NamedRecords,
+    pub(crate) disagreeing: NamedRecords,
+    pub(crate) unbound: NamedRecords,
 }
 
-impl OwnPoseCounts {
+impl OwnPoseRecords {
     pub(crate) fn charge(self, losses: &mut Vec<LossNote>) {
         let Self {
             placed,
             disagreeing,
             unbound,
         } = self;
-        if placed != 0 {
-            losses.push(F3dLossCode::XrefOwnedPose.note(format!(
-                "{placed} external occurrence instance(s) below local owners take the pose their own component-path carriers store; their occurrence-placement matrices stay in the native frames"
-            )));
+        if !placed.is_empty() {
+            losses.push(F3dLossCode::XrefOwnedPose.note_records(
+                &placed,
+                "external occurrence instance(s) below local owners take the pose their own component-path carriers store; their occurrence-placement matrices stay in the native frames.",
+            ));
         }
-        if disagreeing != 0 {
-            losses.push(F3dLossCode::XrefOwnedPoseDisagrees.note(format!(
-                "{disagreeing} external occurrence instance(s) below local owners keep their placement: the instance's own component-path carriers give different poses"
-            )));
+        if !disagreeing.is_empty() {
+            losses.push(F3dLossCode::XrefOwnedPoseDisagrees.note_records(
+                &disagreeing,
+                "external occurrence instance(s) below local owners keep their placement: the instance's own component-path carriers give different poses.",
+            ));
         }
-        if unbound != 0 {
-            losses.push(F3dLossCode::XrefOwnedPoseNative.note(format!(
-                "{unbound} own component-path carrier(s) of external occurrences place no instance below local owners: no instance has their owner chain, or a contained-occurrence carrier places the instance"
-            )));
+        if !unbound.is_empty() {
+            losses.push(F3dLossCode::XrefOwnedPoseNative.note_records(
+                &unbound,
+                "own component-path carrier(s) of external occurrences place no instance below local owners: no instance has their owner chain, or a contained-occurrence carrier places the instance.",
+            ));
         }
     }
+}
+
+pub(crate) fn carrier_name(reference: &str, carrier: u64) -> String {
+    format!("{reference} carrier {carrier}")
 }
 
 #[derive(Clone, Copy)]
@@ -221,7 +229,7 @@ fn place(
         &BTreeMap::new(),
     );
     let mut bound = BTreeSet::new();
-    let mut counts = OwnPoseCounts::default();
+    let mut counts = OwnPoseRecords::default();
     let mut posed = Vec::new();
     for (position, occurrence) in model.occurrences.iter().enumerate() {
         let native_ref = occurrence.native_ref.as_ref();
@@ -254,20 +262,26 @@ fn place(
             PathPose::Placed {
                 world,
                 owners: listed,
-            } => posed.push((
-                position,
-                pose_below(owner_world, world)?,
-                owners.complete && listed == owners.records.len(),
-            )),
-            PathPose::Disagrees => counts.disagreeing += 1,
+            } => {
+                counts.placed.push(occurrence.id.as_str());
+                posed.push((
+                    position,
+                    pose_below(owner_world, world)?,
+                    owners.complete && listed == owners.records.len(),
+                ));
+            }
+            PathPose::Disagrees => counts.disagreeing.push(occurrence.id.as_str()),
         }
     }
-    let own_poses = references
-        .values()
-        .map(|reference| reference.owned_poses.len())
-        .sum::<usize>();
-    counts.unbound = own_poses - bound.len();
-    counts.placed = posed.len();
+    for reference in references.values() {
+        for (ordinal, pose) in reference.owned_poses.iter().enumerate() {
+            if !bound.contains(&(reference.id.as_str(), ordinal)) {
+                counts
+                    .unbound
+                    .push(&carrier_name(&reference.id, pose.carrier_record_index));
+            }
+        }
+    }
     let identity = Transform::identity().rows();
     let mut left_identity = 0;
     for (position, local, lists_every_owner) in posed {

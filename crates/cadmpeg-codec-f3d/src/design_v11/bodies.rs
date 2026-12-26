@@ -530,7 +530,10 @@ pub(super) fn replace_faces(
             if stored.trailing_identity.as_str() != NULL_GUID {
                 source.assume(
                     F3dLossCode::ReplaceFaceIdentityAssumed,
-                    "the trailing identity is assumed not to change the operation (DR-810)",
+                    format_args!(
+                        "the trailing identity {} is assumed not to change the operation (DR-810)",
+                        stored.trailing_identity.as_str()
+                    ),
                 );
             }
         }

@@ -166,7 +166,10 @@ mod tolerance_order;
 
 mod near_coincident_edges;
 mod reflected_and_visibility;
+mod scaled_bodies;
 
 mod tolerant_edges;
 
 mod projection_offsets;
+
+mod revolved_spheres;

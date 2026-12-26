@@ -194,9 +194,21 @@ pub(super) fn project_feature(
         );
     };
     if relationship.constraints.len() > 1 {
-        populate_multi_constraint_options(feature, scope, stream, relationship, inputs);
+        let unvalued = populate_multi_constraint_options(feature, stream, relationship, inputs);
+        let left_out = if unvalued.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "; the native options leave out the value of constraint owner(s) {}",
+                unvalued
+                    .iter()
+                    .map(u32::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        };
         return Err(format!(
-            "GeometricRelationship holds {} constraints; CADIR v11 has no constraint-set operation",
+            "GeometricRelationship holds {} constraints; CADIR v11 has no constraint-set operation{left_out}",
             relationship.constraints.len()
         ));
     }
@@ -336,6 +348,33 @@ pub(super) fn project_feature(
     let moved_connector = build_connector(moved).ok_or_else(|| {
         "its moved GeometricRelationship connector builds no valid pick".to_owned()
     })?;
+    let unplaced_owner = [&other_connector, &moved_connector]
+        .into_iter()
+        .any(|connector| {
+            let JointConnector::Entity(selection) = connector else {
+                return false;
+            };
+            let Picks::Named(picks) = &selection.picks else {
+                return false;
+            };
+            picks.as_slice().iter().any(|pick| {
+                matches!(
+                    &pick.context,
+                    Some(PickContext::InContext { own: None, .. })
+                )
+            })
+        });
+    if unplaced_owner {
+        losses.push(F3dLossCode::AssemblyOperandDescentUnresolved.note(format!(
+            "feature {} (scope {}): definition {} does not place the component of the feature exactly once; the operand contexts do not state that place",
+            feature.id, scope.id, owner
+        )));
+    }
+
+    losses.push(F3dLossCode::FeatureDesignOperandNative.note(format!(
+        "feature {} (scope {}): each connector names its face by the record of its selection and by a point of the face",
+        feature.id, scope.id
+    )));
 
     Ok(FeatureOperation::Joint(Box::new(Joint {
         connectors: [other_connector, moved_connector],
@@ -443,14 +482,13 @@ fn resolve_context(
 
 fn populate_multi_constraint_options(
     feature: &mut Feature,
-    _scope: &DesignParameterScope,
     stream: &str,
     relationship: &DesignGeometricRelationship,
     inputs: &GeometricInputs<'_>,
-) {
+) -> Vec<u32> {
     let FeatureOperation::Unresolved { native_options, .. } = &mut feature.definition.operation
     else {
-        return;
+        return Vec::new();
     };
     if let Ok(count) = i64::try_from(relationship.constraints.len()) {
         insert_integer(native_options, "constraint_count", count);
@@ -461,16 +499,20 @@ fn populate_multi_constraint_options(
     {
         insert_integer(native_options, "moved_operand", moved);
     }
+    let mut unvalued = Vec::new();
     for (index, constraint) in relationship.constraints.iter().enumerate() {
-        insert_constraint_options(
+        if !insert_constraint_options(
             native_options,
             index,
             constraint,
             stream,
             &feature.id,
             inputs,
-        );
+        ) {
+            unvalued.push(constraint.owner);
+        }
     }
+    unvalued
 }
 
 fn insert_constraint_options(
@@ -480,7 +522,7 @@ fn insert_constraint_options(
     stream: &str,
     feature_id: &FeatureId,
     inputs: &GeometricInputs<'_>,
-) {
+) -> bool {
     let form_label = match constraint.form {
         DesignGeometricForm::Linear { code: 5, .. } => "planar_linear",
         DesignGeometricForm::Linear { code: 3, .. } => "cylindrical_linear",
@@ -505,25 +547,25 @@ fn insert_constraint_options(
         .get(&(stream.to_owned(), constraint.owner, feature_id.clone()))
         .and_then(|slot| slot.as_ref())
     else {
-        return;
+        return false;
     };
-    match constraint.form {
-        DesignGeometricForm::Linear { .. } if scalar.quantity == Quantity::LENGTH => {
-            if let Some(name) = super::codec_name(&format!("constraint.{index}.offset")) {
-                native_options.insert(
-                    name,
-                    NativeOption::Length(Dimension::Parameter(scalar.id.clone())),
-                );
-            }
-        }
-        DesignGeometricForm::Angular if scalar.quantity == Quantity::ANGLE => {
-            if let Some(name) = super::codec_name(&format!("constraint.{index}.angle")) {
-                native_options.insert(
-                    name,
-                    NativeOption::Angle(Dimension::Parameter(scalar.id.clone())),
-                );
-            }
-        }
-        _ => {}
-    }
+    let (key, option) = match constraint.form {
+        DesignGeometricForm::Linear { .. } if scalar.quantity == Quantity::LENGTH => (
+            "offset",
+            NativeOption::Length(Dimension::Parameter(scalar.id.clone())),
+        ),
+        DesignGeometricForm::Angular if scalar.quantity == Quantity::ANGLE => (
+            "angle",
+            NativeOption::Angle(Dimension::Parameter(scalar.id.clone())),
+        ),
+        _ => return false,
+    };
+    let Some(name) = super::codec_name(&format!("constraint.{index}.{key}")) else {
+        return false;
+    };
+    native_options.insert(name, option);
+    true
 }
+
+#[cfg(test)]
+mod tests;

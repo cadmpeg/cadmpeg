@@ -115,8 +115,10 @@ impl Builder<'_> {
             PmiTarget::Point { point } => self.point_refs.get(point.as_str()),
             PmiTarget::Curve { curve } => self.curve_refs.get(curve.as_str()),
             PmiTarget::Surface { surface } => {
-                let surface = self.surface_refs.get(surface.as_str());
-                surface.map(|surface| &surface.reference)
+                return self
+                    .written_surface_ref(surface.as_str())
+                    .into_iter()
+                    .collect();
             }
             PmiTarget::Tessellation { tessellation } => {
                 self.mesh_step_refs.get(tessellation.as_str())

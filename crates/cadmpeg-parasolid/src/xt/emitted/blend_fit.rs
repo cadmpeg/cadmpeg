@@ -256,13 +256,46 @@ enum ExactSpineSample {
     Point(Point3),
 }
 
+struct ExactSpineRun {
+    knots: Vec<f64>,
+    nodes: Vec<SpineNode>,
+}
+
+impl ExactSpineRun {
+    fn from_nodes(nodes: Vec<SpineNode>) -> Self {
+        let knots = nodes.iter().map(|node| node.0).collect();
+        Self { knots, nodes }
+    }
+
+    fn point(&self, s: f64) -> Option<Point3> {
+        let first = *self.knots.first()?;
+        let last = *self.knots.last()?;
+        if !(first..=last).contains(&s) {
+            return None;
+        }
+        let index = self
+            .knots
+            .partition_point(|&knot| knot <= s)
+            .checked_sub(1)?;
+        let start = self.nodes.get(index)?;
+        let end = self.nodes.get(index + 1).unwrap_or(start);
+        Some(hermite_segment_point(*start, *end, s))
+    }
+}
+
 struct ExactSpine {
-    runs: Vec<Vec<SpineNode>>,
+    runs: Vec<ExactSpineRun>,
 }
 
 impl ExactSpine {
+    fn from_runs(runs: Vec<Vec<SpineNode>>) -> Self {
+        Self {
+            runs: runs.into_iter().map(ExactSpineRun::from_nodes).collect(),
+        }
+    }
+
     fn point(&self, s: f64) -> Option<Point3> {
-        self.runs.iter().find_map(|run| hermite_spine_point(run, s))
+        self.runs.iter().find_map(|run| run.point(s))
     }
 }
 
@@ -344,13 +377,20 @@ fn exact_spine_bytes(spine: Option<&ExactSpine>) -> Option<u64> {
         spine
             .runs
             .capacity()
-            .checked_mul(std::mem::size_of::<Vec<SpineNode>>())?,
+            .checked_mul(std::mem::size_of::<ExactSpineRun>())?,
     )?;
     for run in &spine.runs {
-        bytes = bytes.checked_add(
-            run.capacity()
-                .checked_mul(std::mem::size_of::<SpineNode>())?,
-        )?;
+        bytes = bytes
+            .checked_add(
+                run.knots
+                    .capacity()
+                    .checked_mul(std::mem::size_of::<f64>())?,
+            )?
+            .checked_add(
+                run.nodes
+                    .capacity()
+                    .checked_mul(std::mem::size_of::<SpineNode>())?,
+            )?;
     }
     Some(u64_from_index(bytes))
 }
@@ -406,6 +446,29 @@ fn side_blends<'a, 'ctx>(members: [&Side<'a, 'ctx>; 2]) -> Vec<Rc<BlendGeometry<
     blends
 }
 
+#[inline]
+fn hermite_segment_point(start: SpineNode, end: SpineNode, s: f64) -> Point3 {
+    let span = end.0 - start.0;
+    if span <= 0.0 {
+        return start.1;
+    }
+    let f = (s - start.0) / span;
+    let f2 = f * f;
+    let f3 = f2 * f;
+    let two_f3 = 2.0 * f3;
+    let three_f2 = 3.0 * f * f;
+    let h00 = two_f3 - three_f2 + 1.0;
+    let h10_span = (f3 - 2.0 * f2 + f) * span;
+    let h01 = -two_f3 + three_f2;
+    let h11_span = (f3 - f2) * span;
+    let lane = |a: f64, da: f64, b: f64, db: f64| h00 * a + h10_span * da + h01 * b + h11_span * db;
+    Point3::new(
+        lane(start.1.x, start.2[1].x, end.1.x, end.2[0].x),
+        lane(start.1.y, start.2[1].y, end.1.y, end.2[0].y),
+        lane(start.1.z, start.2[1].z, end.1.z, end.2[0].z),
+    )
+}
+
 fn hermite_spine_point(nodes: &[SpineNode], s: f64) -> Option<Point3> {
     let first = nodes.first()?;
     let last = nodes.last()?;
@@ -415,24 +478,7 @@ fn hermite_spine_point(nodes: &[SpineNode], s: f64) -> Option<Point3> {
     let index = nodes.partition_point(|node| node.0 <= s).checked_sub(1)?;
     let start = nodes.get(index)?;
     let end = nodes.get(index + 1).unwrap_or(start);
-    let span = end.0 - start.0;
-    if span <= 0.0 {
-        return Some(start.1);
-    }
-    let f = (s - start.0) / span;
-    let (h00, h10, h01, h11) = (
-        2.0 * f * f * f - 3.0 * f * f + 1.0,
-        f * f * f - 2.0 * f * f + f,
-        -2.0 * f * f * f + 3.0 * f * f,
-        f * f * f - f * f,
-    );
-    let lane =
-        |a: f64, da: f64, b: f64, db: f64| h00 * a + h10 * span * da + h01 * b + h11 * span * db;
-    Some(Point3::new(
-        lane(start.1.x, start.2[1].x, end.1.x, end.2[0].x),
-        lane(start.1.y, start.2[1].y, end.1.y, end.2[0].y),
-        lane(start.1.z, start.2[1].z, end.1.z, end.2[0].z),
-    ))
+    Some(hermite_segment_point(*start, *end, s))
 }
 
 pub(crate) enum Side<'a, 'ctx> {
@@ -1122,11 +1168,12 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         let contact_s = |s: f64| self.side_normal(candidate, spine.point(s)?).map(|(f, _)| f);
         let mut runs = Vec::with_capacity(spine.runs.len());
         for spine_run in &spine.runs {
-            if spine_run.len() < 2 {
+            let spine_nodes = &spine_run.nodes;
+            if spine_nodes.len() < 2 {
                 continue;
             }
-            let first_s = spine_run.first()?.0;
-            let last_s = spine_run.last()?.0;
+            let first_s = spine_nodes.first()?.0;
+            let last_s = spine_nodes.last()?.0;
             let step = TRACK_DIFFERENCE_STEP;
             let node = |s: f64| -> Option<SpineNode> {
                 let c = contact_s(s)?;
@@ -1140,12 +1187,12 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
                     cadmpeg_ir::math::Vector3::new(diff.x / span, diff.y / span, diff.z / span);
                 Some((s, c, [deriv; 2]))
             };
-            let mut run = Vec::with_capacity(spine_run.len());
-            let Some(first_node) = node(spine_run[0].0) else {
+            let mut run = Vec::with_capacity(spine_nodes.len());
+            let Some(first_node) = node(spine_nodes[0].0) else {
                 continue;
             };
             run.push(first_node);
-            for spine_node in &spine_run[1..] {
+            for spine_node in &spine_nodes[1..] {
                 let Some(end_node) = node(spine_node.0) else {
                     if run.len() > 1 {
                         runs.push(std::mem::take(&mut run));
@@ -1182,7 +1229,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
                 runs.push(run);
             }
         }
-        let solved = (!runs.is_empty()).then(|| Arc::new(ExactSpine { runs }));
+        let solved = (!runs.is_empty()).then(|| Arc::new(ExactSpine::from_runs(runs)));
         self.exact_tracks.borrow_mut().push((key, solved.clone()));
         solved
     }
@@ -1936,7 +1983,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         if run.len() > 1 {
             runs.push(run);
         }
-        (!runs.is_empty()).then_some(ExactSpine { runs })
+        (!runs.is_empty()).then(|| ExactSpine::from_runs(runs))
     }
 
     fn extend_spine(
@@ -3549,6 +3596,80 @@ mod tests {
                 .unwrap();
                 assert!(nearest.is_some(), "{sweep}");
             }
+        }
+    }
+
+    #[test]
+    fn exact_spine_hermite_matches_unfactored_cubic_bit_for_bit() {
+        use cadmpeg_ir::math::Vector3;
+        let run1: Vec<super::SpineNode> = vec![
+            (
+                0.0,
+                Point3::new(1.0, -2.0, 0.5),
+                [Vector3::new(0.2, 0.3, -0.4), Vector3::new(0.5, -0.1, 0.8)],
+            ),
+            (
+                0.37,
+                Point3::new(1.4, -1.7, 1.1),
+                [Vector3::new(0.6, 0.4, 0.7), Vector3::new(0.6, 0.4, 0.7)],
+            ),
+            (
+                1.0,
+                Point3::new(2.2, -1.0, 1.9),
+                [Vector3::new(0.9, 0.8, 0.5), Vector3::new(0.9, 0.8, 0.5)],
+            ),
+        ];
+        let run2: Vec<super::SpineNode> = vec![
+            (
+                2.0,
+                Point3::new(3.0, 0.0, 2.0),
+                [Vector3::new(1.0, 0.0, 0.0), Vector3::new(1.0, 0.2, -0.3)],
+            ),
+            (
+                3.25,
+                Point3::new(4.5, 0.4, 1.6),
+                [Vector3::new(1.2, 0.5, -0.2), Vector3::new(1.2, 0.5, -0.2)],
+            ),
+        ];
+        let reference = |nodes: &[super::SpineNode], s: f64| -> Option<Point3> {
+            let first = nodes.first()?;
+            let last = nodes.last()?;
+            if !(first.0..=last.0).contains(&s) {
+                return None;
+            }
+            let index = nodes.partition_point(|node| node.0 <= s).checked_sub(1)?;
+            let start = nodes.get(index)?;
+            let end = nodes.get(index + 1).unwrap_or(start);
+            let span = end.0 - start.0;
+            if span <= 0.0 {
+                return Some(start.1);
+            }
+            let f = (s - start.0) / span;
+            let (h00, h10, h01, h11) = (
+                2.0 * f * f * f - 3.0 * f * f + 1.0,
+                f * f * f - 2.0 * f * f + f,
+                -2.0 * f * f * f + 3.0 * f * f,
+                f * f * f - f * f,
+            );
+            let lane = |a: f64, da: f64, b: f64, db: f64| {
+                h00 * a + h10 * span * da + h01 * b + h11 * span * db
+            };
+            Some(Point3::new(
+                lane(start.1.x, start.2[1].x, end.1.x, end.2[0].x),
+                lane(start.1.y, start.2[1].y, end.1.y, end.2[0].y),
+                lane(start.1.z, start.2[1].z, end.1.z, end.2[0].z),
+            ))
+        };
+        let spine = super::ExactSpine::from_runs(vec![run1.clone(), run2.clone()]);
+        for step in -2..=70 {
+            let s = f64::from(step) * 0.05;
+            let got = spine.point(s);
+            let want = reference(&run1, s).or_else(|| reference(&run2, s));
+            assert_eq!(
+                got.map(|p| [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()]),
+                want.map(|p| [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()]),
+                "hermite bit mismatch at s={s}"
+            );
         }
     }
 }

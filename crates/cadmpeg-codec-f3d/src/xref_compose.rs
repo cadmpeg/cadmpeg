@@ -12,6 +12,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 
 use crate::design::components::{neutral_transform, LocalComponentSources};
+use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
 use crate::xref::{
     contained_pose_is_nested, design_for, document_definition_id, document_identity, XrefTable,
@@ -84,7 +85,7 @@ pub(crate) fn project_occurrences(
         }
     }
     let mut current_poses = BTreeSet::new();
-    let mut native_poses = 0usize;
+    let mut native_poses = NamedRecords::default();
     let place_at = |mut occurrence: Occurrence,
                     pose: Option<[[f64; 4]; 4]>,
                     current_poses: &mut BTreeSet<_>|
@@ -157,7 +158,7 @@ pub(crate) fn project_occurrences(
             let pose = selected_root_pose(reference, RootOwner::Unresolved, &mut projection.losses);
             if let Some(pose) = pose {
                 if reference.current_pose.is_some() && chain_poses(reference).next().is_some() {
-                    native_poses += 1;
+                    native_poses.push(&reference.id);
                 }
                 projection.losses.push(F3dLossCode::XrefOwnerUnresolved.note(format!(
                     "external occurrence carrier {} in {}: local owner {} has no unique instantiated component; the decoded world carrier places the occurrence at the document root",
@@ -192,7 +193,7 @@ pub(crate) fn project_occurrences(
             continue;
         };
         if reference.current_pose.is_some() {
-            native_poses += 1;
+            native_poses.push(&reference.id);
         }
         for parent in parents {
             let used = cadmpeg_core::decode::u64_from_index(local.len())
@@ -220,16 +221,17 @@ pub(crate) fn project_occurrences(
         }
     }
     if !current_poses.is_empty() {
-        projection.losses.push(F3dLossCode::XrefPlacementCurrentPose.note(format!(
-            "{} external occurrence(s) at the document root take their current pose from a component-path carrier; their occurrence-placement matrices stay in the native frames",
-            current_poses.len()
-        )));
+        projection.losses.push(F3dLossCode::XrefPlacementCurrentPose.note_records(
+            &current_poses.iter().map(cadmpeg_ir::ids::OccurrenceId::as_str).collect(),
+            "external occurrence(s) at the document root take their current pose from a component-path carrier; their occurrence-placement matrices stay in the native frames.",
+        ));
     }
     projection.at_current_pose = current_poses;
-    if native_poses != 0 {
-        projection.losses.push(F3dLossCode::XrefCurrentPoseNative.note(format!(
-            "{native_poses} external placement(s) below a local owner have a component-path carrier whose occurrence chain names no owner; the world pose of that carrier stays native"
-        )));
+    if !native_poses.is_empty() {
+        projection.losses.push(F3dLossCode::XrefCurrentPoseNative.note_records(
+            &native_poses,
+            "external placement(s) below a local owner have a component-path carrier whose occurrence chain names no owner; the world pose of that carrier stays native.",
+        ));
     }
     Ok(projection)
 }
@@ -376,7 +378,7 @@ pub(crate) mod operation_pose {
     use super::own_path::OwnPlaced;
     use super::{
         contained_pose_is_nested, neutral_transform, BTreeMap, BTreeSet, CodecError, DecodeContext,
-        F3dLossCode, LossNote, NativeToken, Occurrence, Transform, XrefReference,
+        F3dLossCode, LossNote, NamedRecords, NativeToken, Occurrence, Transform, XrefReference,
     };
     use crate::tree::{pose_below, world_pose, InstanceTree};
     use crate::xref::operation_pose::{agree, read, OperationPose, OperationTables, PathRecord};
@@ -709,8 +711,11 @@ pub(crate) mod operation_pose {
             return Ok(BTreeMap::new());
         }
         let table = read(ctx, scan)?;
-        if table.native != 0 {
-            losses.push(F3dLossCode::OperationPoseNative.note(format!("{} operation table(s) have no unique admitted direct occurrence frame; they stay native", table.native)));
+        if !table.native.is_empty() {
+            losses.push(F3dLossCode::OperationPoseNative.note_records(
+                &table.native,
+                "operation table(s) have no unique admitted direct occurrence frame; they stay native.",
+            ));
         }
         if table.poses.values().all(Option::is_none) {
             return Ok(BTreeMap::new());
@@ -1235,14 +1240,16 @@ pub(crate) mod operation_pose {
             (FrameAssumption::RootComponent, "take the pose of an operation table whose path names the containing occurrences; the pose is assumed to stand in the root component frame, and the stored placement does not confirm it"),
             (FrameAssumption::RecordedContainer, "take the pose of an operation table inside an occurrence that stands at its component-path record; the tables of both are assumed to state one captured position, a containing occurrence without a usable direct table is assumed to stand at its captured pose, and the stored placement does not confirm it"),
         ] {
-            let count = definitions
+            let assumed = definitions
                 .iter()
                 .filter(|(_, assumed)| *assumed == assumption)
-                .count();
-            if count != 0 {
-                losses.push(F3dLossCode::OperationPoseFrameAssumed.note(format!(
-                    "{count} nested occurrence definition(s) {reason} (DR-1253)."
-                )));
+                .map(|(definition, _)| definition.as_str())
+                .collect::<NamedRecords>();
+            if !assumed.is_empty() {
+                losses.push(F3dLossCode::OperationPoseFrameAssumed.note_records(
+                    &assumed,
+                    &format!("nested occurrence definition(s) {reason} (DR-1253)."),
+                ));
             }
         }
     }
@@ -1624,11 +1631,13 @@ pub(crate) mod operation_pose {
                     .get(*key)
                     .is_some_and(|pose| pose.path_ordinal.is_some())
             })
-            .count();
-        if path_ordinals != 0 {
-            losses.push(F3dLossCode::OperationPosePathOrdinalAssumed.note(format!(
-                "{path_ordinals} occurrence definition(s) take the pose of a version-four operation table; the path-ordinal value of the table is assumed to leave that pose unchanged (DR-1253)."
-            )));
+            .map(String::as_str)
+            .collect::<NamedRecords>();
+        if !path_ordinals.is_empty() {
+            losses.push(F3dLossCode::OperationPosePathOrdinalAssumed.note_records(
+                &path_ordinals,
+                "occurrence definition(s) take the pose of a version-four operation table; the path-ordinal value of the table is assumed to leave that pose unchanged (DR-1253).",
+            ));
         }
         let assumed_versions = applied
             .iter()
@@ -1637,14 +1646,19 @@ pub(crate) mod operation_pose {
                     matches!(pose.table_version, Some(2 | 3)) && !pose.has_settled_form()
                 })
             })
-            .count();
-        if assumed_versions != 0 {
-            losses.push(F3dLossCode::OperationPoseVersionAssumed.note(format!(
-                "{assumed_versions} occurrence definition(s) take the pose of a version-two or version-three operation table; these tables are assumed to carry the pose semantics of a version-one table (DR-1253)."
-            )));
+            .map(String::as_str)
+            .collect::<NamedRecords>();
+        if !assumed_versions.is_empty() {
+            losses.push(F3dLossCode::OperationPoseVersionAssumed.note_records(
+                &assumed_versions,
+                "occurrence definition(s) take the pose of a version-two or version-three operation table; these tables are assumed to carry the pose semantics of a version-one table (DR-1253).",
+            ));
         }
         if !applied.is_empty() {
-            losses.push(F3dLossCode::OperationPoseApplied.note(format!("{} occurrence definition(s) take their direct operation table's final pose in every instance; {count} instance transform(s) changed", applied.len())));
+            losses.push(F3dLossCode::OperationPoseApplied.note_records(
+                &applied.iter().map(String::as_str).collect(),
+                &format!("occurrence definition(s) take their direct operation table's final pose in every instance; {count} instance transform(s) changed."),
+            ));
         }
         Ok(projection)
     }
