@@ -40,28 +40,180 @@ const RETENTION_ARENAS: [ArenaKind; 16] = [
     ArenaKind::Unknowns,
 ];
 
-fn is_entity_arena(kind: ArenaKind) -> bool {
-    matches!(
-        kind,
-        ArenaKind::Bodies
-            | ArenaKind::Regions
-            | ArenaKind::Shells
-            | ArenaKind::Faces
-            | ArenaKind::Loops
-            | ArenaKind::Coedges
-            | ArenaKind::Edges
-            | ArenaKind::Vertices
-            | ArenaKind::Points
-            | ArenaKind::Surfaces
-            | ArenaKind::Curves
-            | ArenaKind::Pcurves
-    )
+const NONE_ENTITY_KIND: u8 = u8::MAX;
+
+#[inline]
+const fn arena_kind_code(kind: ArenaKind) -> u8 {
+    match kind {
+        ArenaKind::Bodies => 0,
+        ArenaKind::Regions => 1,
+        ArenaKind::Shells => 2,
+        ArenaKind::Faces => 3,
+        ArenaKind::Loops => 4,
+        ArenaKind::Coedges => 5,
+        ArenaKind::Edges => 6,
+        ArenaKind::Vertices => 7,
+        ArenaKind::Points => 8,
+        ArenaKind::Surfaces => 9,
+        ArenaKind::Curves => 10,
+        ArenaKind::Pcurves => 11,
+        ArenaKind::ProceduralSurfaces => 12,
+        ArenaKind::ProceduralCurves => 13,
+        ArenaKind::BodyNativeKeys => 14,
+        ArenaKind::Unknowns => 15,
+        ArenaKind::Attributes => 16,
+        ArenaKind::UnboundedFaces => 17,
+        ArenaKind::UndecodedProceduralCurveEdges => 18,
+        ArenaKind::ApproximatedProceduralCurveEdges => 19,
+    }
+}
+
+#[inline]
+const fn entity_arena_code(kind: ArenaKind) -> Option<u8> {
+    let code = arena_kind_code(kind);
+    if code < 12 {
+        Some(code)
+    } else {
+        None
+    }
+}
+
+/// Compact 16-byte row binding key packing `(ArenaKind, OrderKey)` tightly.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct PackedRowKey {
+    slot: i64,
+    tag: u64,
+}
+
+impl PackedRowKey {
+    #[inline]
+    fn new(kind: ArenaKind, key: OrderKey) -> Self {
+        let tag = (u64::from(arena_kind_code(kind)) << 40)
+            | (u64::from(key.pass_ordinal()) << 32)
+            | u64::from(key.sub_ordinal());
+        Self {
+            slot: key.slot(),
+            tag,
+        }
+    }
+}
+
+/// Inline small edge list eliminating heap `Vec` allocations for rows with `<= 4` edges.
+#[derive(Clone, Debug)]
+enum SmallEdgeList {
+    Empty,
+    One(ReachEdgeId),
+    Two([ReachEdgeId; 2]),
+    Three([ReachEdgeId; 3]),
+    Four([ReachEdgeId; 4]),
+    Many(Box<[ReachEdgeId]>),
+}
+
+impl SmallEdgeList {
+    #[inline]
+    fn from_slice(edges: &[ReachEdgeId]) -> Self {
+        match edges {
+            [] => Self::Empty,
+            [a] => Self::One(*a),
+            [a, b] => Self::Two([*a, *b]),
+            [a, b, c] => Self::Three([*a, *b, *c]),
+            [a, b, c, d] => Self::Four([*a, *b, *c, *d]),
+            more => Self::Many(more.into()),
+        }
+    }
+
+    #[inline]
+    fn as_slice(&self) -> &[ReachEdgeId] {
+        match self {
+            Self::Empty => &[],
+            Self::One(a) => std::slice::from_ref(a),
+            Self::Two(a) => a,
+            Self::Three(a) => a,
+            Self::Four(a) => a,
+            Self::Many(b) => b,
+        }
+    }
+}
+
+/// Inline small row list indexed by dense `NodeId`, eliminating heap `Vec`
+/// allocations for the 99.9% of nodes owned by a single row.
+#[derive(Clone, Debug, Default)]
+enum SmallRowList {
+    #[default]
+    Empty,
+    One((ArenaKind, OrderKey)),
+    Many(Vec<(ArenaKind, OrderKey)>),
+}
+
+impl SmallRowList {
+    #[inline]
+    fn as_slice(&self) -> &[(ArenaKind, OrderKey)] {
+        match self {
+            Self::Empty => &[],
+            Self::One(item) => std::slice::from_ref(item),
+            Self::Many(v) => v.as_slice(),
+        }
+    }
+
+    #[inline]
+    fn push(&mut self, item: (ArenaKind, OrderKey)) {
+        match self {
+            Self::Empty => *self = Self::One(item),
+            Self::One(first) => {
+                let first = *first;
+                *self = Self::Many(vec![first, item]);
+            }
+            Self::Many(v) => v.push(item),
+        }
+    }
+
+    #[inline]
+    fn remove_item(&mut self, target: (ArenaKind, OrderKey)) {
+        match self {
+            Self::Empty => {}
+            Self::One(first) => {
+                if *first == target {
+                    *self = Self::Empty;
+                }
+            }
+            Self::Many(v) => {
+                if let Some(pos) = v.iter().position(|&item| item == target) {
+                    v.swap_remove(pos);
+                }
+                if v.len() == 1 {
+                    let only = v.swap_remove(0);
+                    *self = Self::One(only);
+                } else if v.is_empty() {
+                    *self = Self::Empty;
+                }
+            }
+        }
+    }
+}
+
+/// Compact per-`NodeId` entity/keyed-body counters (`8` bytes per node).
+#[derive(Clone, Copy, Debug)]
+struct NodeCountMeta {
+    entity_count: u32,
+    keyed_body_count: u16,
+    entity_kind: u8,
+}
+
+impl Default for NodeCountMeta {
+    #[inline]
+    fn default() -> Self {
+        Self {
+            entity_count: 0,
+            keyed_body_count: 0,
+            entity_kind: NONE_ENTITY_KIND,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
 struct BoundRow {
     key_node: NodeId,
-    edges: Vec<ReachEdgeId>,
+    edges: SmallEdgeList,
 }
 
 /// Incremental `O(1)`-unlink retention graph wrapper over [`WitnessReachGraph`]
@@ -69,12 +221,14 @@ struct BoundRow {
 #[derive(Clone, Default)]
 pub(super) struct WitnessReachState {
     graph: WitnessReachGraph,
-    row_bindings: FastMap<(ArenaKind, OrderKey), BoundRow>,
-    node_to_rows: FastMap<NodeId, Vec<(ArenaKind, OrderKey)>>,
+    row_bindings: FastMap<PackedRowKey, BoundRow>,
+    node_to_rows: Vec<SmallRowList>,
+    node_meta: Vec<NodeCountMeta>,
+    overflow_entity_counts: FastMap<(ArenaKind, NodeId), u32>,
+    overflow_keyed_body_counts: FastMap<NodeId, u32>,
     live_bodies: BTreeMap<OrderKey, (BodyId, NodeId)>,
-    keyed_body_counts: FastMap<NodeId, u32>,
-    entity_key_counts: FastMap<(ArenaKind, NodeId), u32>,
     duplicate_entity_keys: usize,
+    edges_scratch: Vec<ReachEdgeId>,
     initialized: bool,
 }
 
@@ -104,8 +258,100 @@ impl WitnessReachState {
         self.graph.is_reached(node)
     }
 
+    #[inline]
     pub(super) fn rows_for_node(&self, node: NodeId) -> &[(ArenaKind, OrderKey)] {
-        self.node_to_rows.get(&node).map_or(&[], Vec::as_slice)
+        self.node_to_rows
+            .get(node.index())
+            .map_or(&[], SmallRowList::as_slice)
+    }
+
+    #[inline]
+    fn ensure_node_slot(&mut self, node: NodeId) {
+        let idx = node.index();
+        if idx >= self.node_to_rows.len() {
+            let new_len = self.graph.node_count().max(idx + 1);
+            self.node_to_rows
+                .resize_with(new_len, SmallRowList::default);
+            self.node_meta.resize(new_len, NodeCountMeta::default());
+        }
+    }
+
+    #[inline]
+    fn is_keyed_body(&self, node: NodeId) -> bool {
+        let idx = node.index();
+        self.node_meta
+            .get(idx)
+            .is_some_and(|m| m.keyed_body_count > 0)
+            || self.overflow_keyed_body_counts.contains_key(&node)
+    }
+
+    fn inc_keyed_body(&mut self, node: NodeId) {
+        self.ensure_node_slot(node);
+        let meta = &mut self.node_meta[node.index()];
+        if let Some(next) = meta.keyed_body_count.checked_add(1) {
+            meta.keyed_body_count = next;
+        } else {
+            *self.overflow_keyed_body_counts.entry(node).or_default() += 1;
+        }
+    }
+
+    fn dec_keyed_body(&mut self, node: NodeId) {
+        if let Some(ov) = self.overflow_keyed_body_counts.get_mut(&node) {
+            if *ov <= 1 {
+                self.overflow_keyed_body_counts.remove(&node);
+            } else {
+                *ov -= 1;
+            }
+            return;
+        }
+        if let Some(meta) = self.node_meta.get_mut(node.index()) {
+            if let Some(next) = meta.keyed_body_count.checked_sub(1) {
+                meta.keyed_body_count = next;
+            }
+        }
+    }
+
+    fn inc_entity_key(&mut self, kind: ArenaKind, code: u8, node: NodeId) {
+        self.ensure_node_slot(node);
+        let meta = &mut self.node_meta[node.index()];
+        if meta.entity_kind == NONE_ENTITY_KIND || meta.entity_kind == code {
+            meta.entity_kind = code;
+            meta.entity_count += 1;
+            if meta.entity_count == 2 {
+                self.duplicate_entity_keys += 1;
+            }
+        } else {
+            let count = self.overflow_entity_counts.entry((kind, node)).or_default();
+            *count += 1;
+            if *count == 2 {
+                self.duplicate_entity_keys += 1;
+            }
+        }
+    }
+
+    fn dec_entity_key(&mut self, kind: ArenaKind, code: u8, node: NodeId) {
+        if let Some(meta) = self.node_meta.get_mut(node.index()) {
+            if meta.entity_kind == code && meta.entity_count > 0 {
+                if meta.entity_count == 2 {
+                    self.duplicate_entity_keys -= 1;
+                }
+                meta.entity_count -= 1;
+                if meta.entity_count == 0 {
+                    meta.entity_kind = NONE_ENTITY_KIND;
+                }
+                return;
+            }
+        }
+        if let Some(count) = self.overflow_entity_counts.get_mut(&(kind, node)) {
+            if *count == 2 {
+                self.duplicate_entity_keys -= 1;
+            }
+            if *count <= 1 {
+                self.overflow_entity_counts.remove(&(kind, node));
+            } else {
+                *count -= 1;
+            }
+        }
     }
 
     /// Applies `out`'s dirty manifest (or seeds all arenas on first call) to
@@ -124,6 +370,28 @@ impl WitnessReachState {
 
         if full_seed {
             self.clear();
+            let arenas = out.arenas();
+            let total_rows = arenas.bodies().len()
+                + arenas.regions().len()
+                + arenas.shells().len()
+                + arenas.faces().len()
+                + arenas.loops().len()
+                + arenas.coedges().len()
+                + arenas.edges().len()
+                + arenas.vertices().len()
+                + arenas.points().len()
+                + arenas.surfaces().len()
+                + arenas.curves().len()
+                + arenas.pcurves().len()
+                + arenas.procedural_surfaces().len()
+                + arenas.procedural_curves().len()
+                + arenas.body_native_keys().len()
+                + arenas.unknowns().len();
+            self.graph.reserve_nodes(total_rows);
+            self.row_bindings.reserve(total_rows);
+            self.node_to_rows.reserve(total_rows + 1);
+            self.node_meta.reserve(total_rows + 1);
+            upserted_rows.reserve(total_rows);
             for kind in RETENTION_ARENAS {
                 self.seed_arena(ctx, out, kind, &mut upserted_rows)?;
             }
@@ -158,9 +426,9 @@ impl WitnessReachState {
         for body in selected_bodies {
             seeds.push(self.graph.intern(body.as_str())?);
         }
-        for (_, node) in self.live_bodies.values() {
-            if !self.keyed_body_counts.contains_key(node) {
-                seeds.push(*node);
+        for &(_, node) in self.live_bodies.values() {
+            if !self.is_keyed_body(node) {
+                seeds.push(node);
             }
         }
 
@@ -184,75 +452,211 @@ impl WitnessReachState {
         upserted_rows: &mut Vec<(ArenaKind, OrderKey, NodeId)>,
     ) -> Result<(), CodecError> {
         let arenas = out.arenas();
-        macro_rules! seed_keys {
-            ($arena:expr) => {{
-                let keys: Vec<OrderKey> = $arena.iter().map(|(k, _)| k).collect();
-                for key in keys {
-                    if let Some(node) = self.bind_row_from_output(ctx, out, kind, key)? {
-                        upserted_rows.push((kind, key, node));
-                    }
-                }
-            }};
-        }
         match kind {
-            ArenaKind::Bodies => seed_keys!(arenas.bodies()),
-            ArenaKind::Regions => seed_keys!(arenas.regions()),
-            ArenaKind::Shells => seed_keys!(arenas.shells()),
-            ArenaKind::Faces => seed_keys!(arenas.faces()),
-            ArenaKind::Loops => seed_keys!(arenas.loops()),
-            ArenaKind::Coedges => seed_keys!(arenas.coedges()),
-            ArenaKind::Edges => seed_keys!(arenas.edges()),
-            ArenaKind::Vertices => seed_keys!(arenas.vertices()),
-            ArenaKind::Points => seed_keys!(arenas.points()),
-            ArenaKind::Surfaces => seed_keys!(arenas.surfaces()),
-            ArenaKind::Curves => seed_keys!(arenas.curves()),
-            ArenaKind::Pcurves => seed_keys!(arenas.pcurves()),
-            ArenaKind::ProceduralSurfaces => seed_keys!(arenas.procedural_surfaces()),
-            ArenaKind::ProceduralCurves => seed_keys!(arenas.procedural_curves()),
-            ArenaKind::BodyNativeKeys => seed_keys!(arenas.body_native_keys()),
-            ArenaKind::Unknowns => seed_keys!(arenas.unknowns()),
+            ArenaKind::Bodies => {
+                for (key, row) in arenas.bodies().iter() {
+                    let node = self.bind_body_row(ctx, key, row)?;
+                    upserted_rows.push((kind, key, node));
+                }
+            }
+            ArenaKind::Regions => {
+                for (key, row) in arenas.regions().iter() {
+                    let node = self.bind_row_ref(
+                        ctx,
+                        kind,
+                        key,
+                        row.id.as_str(),
+                        Some(row.body.as_str()),
+                        row.as_ref(),
+                    )?;
+                    upserted_rows.push((kind, key, node));
+                }
+            }
+            ArenaKind::Shells => {
+                for (key, row) in arenas.shells().iter() {
+                    let node = self.bind_row_ref(
+                        ctx,
+                        kind,
+                        key,
+                        row.id.as_str(),
+                        Some(row.region.as_str()),
+                        row.as_ref(),
+                    )?;
+                    upserted_rows.push((kind, key, node));
+                }
+            }
+            ArenaKind::Faces => {
+                for (key, row) in arenas.faces().iter() {
+                    let node = self.bind_row_ref(
+                        ctx,
+                        kind,
+                        key,
+                        row.id.as_str(),
+                        Some(row.shell.as_str()),
+                        row.as_ref(),
+                    )?;
+                    upserted_rows.push((kind, key, node));
+                }
+            }
+            ArenaKind::Loops => {
+                for (key, row) in arenas.loops().iter() {
+                    let node =
+                        self.bind_row_ref(ctx, kind, key, row.id.as_str(), None, row.as_ref())?;
+                    upserted_rows.push((kind, key, node));
+                }
+            }
+            ArenaKind::Coedges => {
+                for (key, row) in arenas.coedges().iter() {
+                    let node =
+                        self.bind_row_ref(ctx, kind, key, row.id.as_str(), None, row.as_ref())?;
+                    upserted_rows.push((kind, key, node));
+                }
+            }
+            ArenaKind::Edges => {
+                for (key, row) in arenas.edges().iter() {
+                    let node =
+                        self.bind_row_ref(ctx, kind, key, row.id.as_str(), None, row.as_ref())?;
+                    upserted_rows.push((kind, key, node));
+                }
+            }
+            ArenaKind::Vertices => {
+                for (key, row) in arenas.vertices().iter() {
+                    let node =
+                        self.bind_row_ref(ctx, kind, key, row.id.as_str(), None, row.as_ref())?;
+                    upserted_rows.push((kind, key, node));
+                }
+            }
+            ArenaKind::Points => {
+                for (key, row) in arenas.points().iter() {
+                    let node =
+                        self.bind_row_ref(ctx, kind, key, row.id.as_str(), None, row.as_ref())?;
+                    upserted_rows.push((kind, key, node));
+                }
+            }
+            ArenaKind::Surfaces => {
+                for (key, row) in arenas.surfaces().iter() {
+                    let node =
+                        self.bind_row_ref(ctx, kind, key, row.id.as_str(), None, row.as_ref())?;
+                    upserted_rows.push((kind, key, node));
+                }
+            }
+            ArenaKind::Curves => {
+                for (key, row) in arenas.curves().iter() {
+                    let node =
+                        self.bind_row_ref(ctx, kind, key, row.id.as_str(), None, row.as_ref())?;
+                    upserted_rows.push((kind, key, node));
+                }
+            }
+            ArenaKind::Pcurves => {
+                for (key, row) in arenas.pcurves().iter() {
+                    let node =
+                        self.bind_row_ref(ctx, kind, key, row.id.as_str(), None, row.as_ref())?;
+                    upserted_rows.push((kind, key, node));
+                }
+            }
+            ArenaKind::ProceduralSurfaces => {
+                for (key, row) in arenas.procedural_surfaces().iter() {
+                    let node = self.bind_row_ref(ctx, kind, key, row.0.as_str(), None, &row.1)?;
+                    upserted_rows.push((kind, key, node));
+                }
+            }
+            ArenaKind::ProceduralCurves => {
+                for (key, row) in arenas.procedural_curves().iter() {
+                    let node = self.bind_row_ref(ctx, kind, key, row.0.as_str(), None, &row.1)?;
+                    upserted_rows.push((kind, key, node));
+                }
+            }
+            ArenaKind::BodyNativeKeys => {
+                for (key, row) in arenas.body_native_keys().iter() {
+                    let node =
+                        self.bind_row_ref(ctx, kind, key, row.body.as_str(), None, row.as_ref())?;
+                    upserted_rows.push((kind, key, node));
+                }
+            }
+            ArenaKind::Unknowns => {
+                for (key, row) in arenas.unknowns().iter() {
+                    let node =
+                        self.bind_row_ref(ctx, kind, key, row.id().as_str(), None, row.as_ref())?;
+                    upserted_rows.push((kind, key, node));
+                }
+            }
             _ => {}
         }
         Ok(())
     }
 
     fn unbind_row(&mut self, kind: ArenaKind, key: OrderKey) -> Option<NodeId> {
-        let bound = self.row_bindings.remove(&(kind, key))?;
-        for eid in bound.edges {
+        let bound = self.row_bindings.remove(&PackedRowKey::new(kind, key))?;
+        for &eid in bound.edges.as_slice() {
             self.graph.remove_edge(eid);
         }
-        if let Some(list) = self.node_to_rows.get_mut(&bound.key_node) {
-            if let Some(pos) = list.iter().position(|&item| item == (kind, key)) {
-                list.swap_remove(pos);
-            }
-            if list.is_empty() {
-                self.node_to_rows.remove(&bound.key_node);
-            }
+        if let Some(list) = self.node_to_rows.get_mut(bound.key_node.index()) {
+            list.remove_item((kind, key));
         }
         if kind == ArenaKind::Bodies {
             self.live_bodies.remove(&key);
         } else if kind == ArenaKind::BodyNativeKeys {
-            if let Some(count) = self.keyed_body_counts.get_mut(&bound.key_node) {
-                if *count <= 1 {
-                    self.keyed_body_counts.remove(&bound.key_node);
-                } else {
-                    *count -= 1;
-                }
-            }
+            self.dec_keyed_body(bound.key_node);
         }
-        if is_entity_arena(kind) {
-            if let Some(count) = self.entity_key_counts.get_mut(&(kind, bound.key_node)) {
-                if *count == 2 {
-                    self.duplicate_entity_keys -= 1;
-                }
-                if *count <= 1 {
-                    self.entity_key_counts.remove(&(kind, bound.key_node));
-                } else {
-                    *count -= 1;
-                }
-            }
+        if let Some(code) = entity_arena_code(kind) {
+            self.dec_entity_key(kind, code, bound.key_node);
         }
         Some(bound.key_node)
+    }
+
+    fn bind_body_row(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        key: OrderKey,
+        row: &cadmpeg_ir::topology::Body,
+    ) -> Result<NodeId, CodecError> {
+        let owner = row.id.as_str();
+        let node = self.graph.intern(owner)?;
+        self.edges_scratch.clear();
+        collect_dep_edges(
+            ctx,
+            &mut self.graph,
+            node,
+            owner,
+            row,
+            &mut self.edges_scratch,
+        )?;
+        self.live_bodies.insert(key, (row.id.clone(), node));
+        let edges = SmallEdgeList::from_slice(&self.edges_scratch);
+        self.finish_bind(ArenaKind::Bodies, key, node, edges);
+        Ok(node)
+    }
+
+    fn bind_row_ref(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        kind: ArenaKind,
+        key: OrderKey,
+        owner: &str,
+        extra_parent: Option<&str>,
+        row: &impl RewriteIdentities,
+    ) -> Result<NodeId, CodecError> {
+        let node = self.graph.intern(owner)?;
+        self.edges_scratch.clear();
+        collect_dep_edges(
+            ctx,
+            &mut self.graph,
+            node,
+            owner,
+            row,
+            &mut self.edges_scratch,
+        )?;
+        if let Some(parent) = extra_parent {
+            let parent_node = self.graph.intern(parent)?;
+            self.edges_scratch
+                .push(self.graph.add_edge(parent_node, node)?);
+        }
+        if kind == ArenaKind::BodyNativeKeys {
+            self.inc_keyed_body(node);
+        }
+        let edges = SmallEdgeList::from_slice(&self.edges_scratch);
+        self.finish_bind(kind, key, node, edges);
+        Ok(node)
     }
 
     fn bind_row_from_output(
@@ -263,324 +667,224 @@ impl WitnessReachState {
         key: OrderKey,
     ) -> Result<Option<NodeId>, CodecError> {
         let arenas = out.arenas();
-        let (owner_str, extra_parent): (String, Option<String>) = match kind {
+        match kind {
             ArenaKind::Bodies => {
                 let Some(row) = arenas.bodies().get(key) else {
                     return Ok(None);
                 };
-                let owner = row.id.as_str().to_owned();
-                let node = self.graph.intern(&owner)?;
-                let mut edges = Vec::new();
-                collect_dep_edges(ctx, &mut self.graph, node, &owner, row.as_ref(), &mut edges)?;
-                self.live_bodies.insert(key, (row.id.clone(), node));
-                self.finish_bind(kind, key, node, edges);
-                return Ok(Some(node));
+                Ok(Some(self.bind_body_row(ctx, key, row.as_ref())?))
             }
             ArenaKind::Regions => {
                 let Some(row) = arenas.regions().get(key) else {
                     return Ok(None);
                 };
-                (
-                    row.id.as_str().to_owned(),
-                    Some(row.body.as_str().to_owned()),
-                )
+                Ok(Some(self.bind_row_ref(
+                    ctx,
+                    kind,
+                    key,
+                    row.id.as_str(),
+                    Some(row.body.as_str()),
+                    row.as_ref(),
+                )?))
             }
             ArenaKind::Shells => {
                 let Some(row) = arenas.shells().get(key) else {
                     return Ok(None);
                 };
-                (
-                    row.id.as_str().to_owned(),
-                    Some(row.region.as_str().to_owned()),
-                )
+                Ok(Some(self.bind_row_ref(
+                    ctx,
+                    kind,
+                    key,
+                    row.id.as_str(),
+                    Some(row.region.as_str()),
+                    row.as_ref(),
+                )?))
             }
             ArenaKind::Faces => {
                 let Some(row) = arenas.faces().get(key) else {
                     return Ok(None);
                 };
-                (
-                    row.id.as_str().to_owned(),
-                    Some(row.shell.as_str().to_owned()),
-                )
+                Ok(Some(self.bind_row_ref(
+                    ctx,
+                    kind,
+                    key,
+                    row.id.as_str(),
+                    Some(row.shell.as_str()),
+                    row.as_ref(),
+                )?))
             }
             ArenaKind::Loops => {
                 let Some(row) = arenas.loops().get(key) else {
                     return Ok(None);
                 };
-                (row.id.as_str().to_owned(), None)
+                Ok(Some(self.bind_row_ref(
+                    ctx,
+                    kind,
+                    key,
+                    row.id.as_str(),
+                    None,
+                    row.as_ref(),
+                )?))
             }
             ArenaKind::Coedges => {
                 let Some(row) = arenas.coedges().get(key) else {
                     return Ok(None);
                 };
-                (row.id.as_str().to_owned(), None)
+                Ok(Some(self.bind_row_ref(
+                    ctx,
+                    kind,
+                    key,
+                    row.id.as_str(),
+                    None,
+                    row.as_ref(),
+                )?))
             }
             ArenaKind::Edges => {
                 let Some(row) = arenas.edges().get(key) else {
                     return Ok(None);
                 };
-                (row.id.as_str().to_owned(), None)
+                Ok(Some(self.bind_row_ref(
+                    ctx,
+                    kind,
+                    key,
+                    row.id.as_str(),
+                    None,
+                    row.as_ref(),
+                )?))
             }
             ArenaKind::Vertices => {
                 let Some(row) = arenas.vertices().get(key) else {
                     return Ok(None);
                 };
-                (row.id.as_str().to_owned(), None)
+                Ok(Some(self.bind_row_ref(
+                    ctx,
+                    kind,
+                    key,
+                    row.id.as_str(),
+                    None,
+                    row.as_ref(),
+                )?))
             }
             ArenaKind::Points => {
                 let Some(row) = arenas.points().get(key) else {
                     return Ok(None);
                 };
-                (row.id.as_str().to_owned(), None)
+                Ok(Some(self.bind_row_ref(
+                    ctx,
+                    kind,
+                    key,
+                    row.id.as_str(),
+                    None,
+                    row.as_ref(),
+                )?))
             }
             ArenaKind::Surfaces => {
                 let Some(row) = arenas.surfaces().get(key) else {
                     return Ok(None);
                 };
-                (row.id.as_str().to_owned(), None)
+                Ok(Some(self.bind_row_ref(
+                    ctx,
+                    kind,
+                    key,
+                    row.id.as_str(),
+                    None,
+                    row.as_ref(),
+                )?))
             }
             ArenaKind::Curves => {
                 let Some(row) = arenas.curves().get(key) else {
                     return Ok(None);
                 };
-                (row.id.as_str().to_owned(), None)
+                Ok(Some(self.bind_row_ref(
+                    ctx,
+                    kind,
+                    key,
+                    row.id.as_str(),
+                    None,
+                    row.as_ref(),
+                )?))
             }
             ArenaKind::Pcurves => {
                 let Some(row) = arenas.pcurves().get(key) else {
                     return Ok(None);
                 };
-                (row.id.as_str().to_owned(), None)
+                Ok(Some(self.bind_row_ref(
+                    ctx,
+                    kind,
+                    key,
+                    row.id.as_str(),
+                    None,
+                    row.as_ref(),
+                )?))
             }
             ArenaKind::ProceduralSurfaces => {
                 let Some(row) = arenas.procedural_surfaces().get(key) else {
                     return Ok(None);
                 };
-                (row.0.as_str().to_owned(), None)
+                Ok(Some(self.bind_row_ref(
+                    ctx,
+                    kind,
+                    key,
+                    row.0.as_str(),
+                    None,
+                    &row.1,
+                )?))
             }
             ArenaKind::ProceduralCurves => {
                 let Some(row) = arenas.procedural_curves().get(key) else {
                     return Ok(None);
                 };
-                (row.0.as_str().to_owned(), None)
+                Ok(Some(self.bind_row_ref(
+                    ctx,
+                    kind,
+                    key,
+                    row.0.as_str(),
+                    None,
+                    &row.1,
+                )?))
             }
             ArenaKind::BodyNativeKeys => {
                 let Some(row) = arenas.body_native_keys().get(key) else {
                     return Ok(None);
                 };
-                (row.body.as_str().to_owned(), None)
+                Ok(Some(self.bind_row_ref(
+                    ctx,
+                    kind,
+                    key,
+                    row.body.as_str(),
+                    None,
+                    row.as_ref(),
+                )?))
             }
             ArenaKind::Unknowns => {
                 let Some(row) = arenas.unknowns().get(key) else {
                     return Ok(None);
                 };
-                (row.id().as_str().to_owned(), None)
+                Ok(Some(self.bind_row_ref(
+                    ctx,
+                    kind,
+                    key,
+                    row.id().as_str(),
+                    None,
+                    row.as_ref(),
+                )?))
             }
-            _ => return Ok(None),
-        };
-
-        let node = self.graph.intern(&owner_str)?;
-        let mut edges = Vec::new();
-        match kind {
-            ArenaKind::Regions => {
-                if let Some(row) = arenas.regions().get(key) {
-                    collect_dep_edges(
-                        ctx,
-                        &mut self.graph,
-                        node,
-                        &owner_str,
-                        row.as_ref(),
-                        &mut edges,
-                    )?;
-                }
-            }
-            ArenaKind::Shells => {
-                if let Some(row) = arenas.shells().get(key) {
-                    collect_dep_edges(
-                        ctx,
-                        &mut self.graph,
-                        node,
-                        &owner_str,
-                        row.as_ref(),
-                        &mut edges,
-                    )?;
-                }
-            }
-            ArenaKind::Faces => {
-                if let Some(row) = arenas.faces().get(key) {
-                    collect_dep_edges(
-                        ctx,
-                        &mut self.graph,
-                        node,
-                        &owner_str,
-                        row.as_ref(),
-                        &mut edges,
-                    )?;
-                }
-            }
-            ArenaKind::Loops => {
-                if let Some(row) = arenas.loops().get(key) {
-                    collect_dep_edges(
-                        ctx,
-                        &mut self.graph,
-                        node,
-                        &owner_str,
-                        row.as_ref(),
-                        &mut edges,
-                    )?;
-                }
-            }
-            ArenaKind::Coedges => {
-                if let Some(row) = arenas.coedges().get(key) {
-                    collect_dep_edges(
-                        ctx,
-                        &mut self.graph,
-                        node,
-                        &owner_str,
-                        row.as_ref(),
-                        &mut edges,
-                    )?;
-                }
-            }
-            ArenaKind::Edges => {
-                if let Some(row) = arenas.edges().get(key) {
-                    collect_dep_edges(
-                        ctx,
-                        &mut self.graph,
-                        node,
-                        &owner_str,
-                        row.as_ref(),
-                        &mut edges,
-                    )?;
-                }
-            }
-            ArenaKind::Vertices => {
-                if let Some(row) = arenas.vertices().get(key) {
-                    collect_dep_edges(
-                        ctx,
-                        &mut self.graph,
-                        node,
-                        &owner_str,
-                        row.as_ref(),
-                        &mut edges,
-                    )?;
-                }
-            }
-            ArenaKind::Points => {
-                if let Some(row) = arenas.points().get(key) {
-                    collect_dep_edges(
-                        ctx,
-                        &mut self.graph,
-                        node,
-                        &owner_str,
-                        row.as_ref(),
-                        &mut edges,
-                    )?;
-                }
-            }
-            ArenaKind::Surfaces => {
-                if let Some(row) = arenas.surfaces().get(key) {
-                    collect_dep_edges(
-                        ctx,
-                        &mut self.graph,
-                        node,
-                        &owner_str,
-                        row.as_ref(),
-                        &mut edges,
-                    )?;
-                }
-            }
-            ArenaKind::Curves => {
-                if let Some(row) = arenas.curves().get(key) {
-                    collect_dep_edges(
-                        ctx,
-                        &mut self.graph,
-                        node,
-                        &owner_str,
-                        row.as_ref(),
-                        &mut edges,
-                    )?;
-                }
-            }
-            ArenaKind::Pcurves => {
-                if let Some(row) = arenas.pcurves().get(key) {
-                    collect_dep_edges(
-                        ctx,
-                        &mut self.graph,
-                        node,
-                        &owner_str,
-                        row.as_ref(),
-                        &mut edges,
-                    )?;
-                }
-            }
-            ArenaKind::ProceduralSurfaces => {
-                if let Some(row) = arenas.procedural_surfaces().get(key) {
-                    collect_dep_edges(ctx, &mut self.graph, node, &owner_str, &row.1, &mut edges)?;
-                }
-            }
-            ArenaKind::ProceduralCurves => {
-                if let Some(row) = arenas.procedural_curves().get(key) {
-                    collect_dep_edges(ctx, &mut self.graph, node, &owner_str, &row.1, &mut edges)?;
-                }
-            }
-            ArenaKind::BodyNativeKeys => {
-                if let Some(row) = arenas.body_native_keys().get(key) {
-                    collect_dep_edges(
-                        ctx,
-                        &mut self.graph,
-                        node,
-                        &owner_str,
-                        row.as_ref(),
-                        &mut edges,
-                    )?;
-                }
-            }
-            ArenaKind::Unknowns => {
-                if let Some(row) = arenas.unknowns().get(key) {
-                    collect_dep_edges(
-                        ctx,
-                        &mut self.graph,
-                        node,
-                        &owner_str,
-                        row.as_ref(),
-                        &mut edges,
-                    )?;
-                }
-            }
-            _ => {}
+            _ => Ok(None),
         }
-        if let Some(parent) = extra_parent {
-            let parent_node = self.graph.intern(&parent)?;
-            edges.push(self.graph.add_edge(parent_node, node)?);
-        }
-        if kind == ArenaKind::BodyNativeKeys {
-            *self.keyed_body_counts.entry(node).or_default() += 1;
-        }
-        self.finish_bind(kind, key, node, edges);
-        Ok(Some(node))
     }
 
-    fn finish_bind(
-        &mut self,
-        kind: ArenaKind,
-        key: OrderKey,
-        node: NodeId,
-        edges: Vec<ReachEdgeId>,
-    ) {
+    fn finish_bind(&mut self, kind: ArenaKind, key: OrderKey, node: NodeId, edges: SmallEdgeList) {
         self.row_bindings.insert(
-            (kind, key),
+            PackedRowKey::new(kind, key),
             BoundRow {
                 key_node: node,
                 edges,
             },
         );
-        self.node_to_rows.entry(node).or_default().push((kind, key));
-        if is_entity_arena(kind) {
-            let count = self.entity_key_counts.entry((kind, node)).or_default();
-            *count += 1;
-            if *count == 2 {
-                self.duplicate_entity_keys += 1;
-            }
+        self.ensure_node_slot(node);
+        self.node_to_rows[node.index()].push((kind, key));
+        if let Some(code) = entity_arena_code(kind) {
+            self.inc_entity_key(kind, code, node);
         }
     }
 }
@@ -1201,5 +1505,169 @@ impl F3dRetentionState {
 
         map.finish()?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cadmpeg_asm::brep::incremental::{
+        AsmIncrementalEngine, AsmSlotChange, AsmStepInput, SlotRecord,
+    };
+    use cadmpeg_asm::ids::IdFormat;
+    use cadmpeg_asm::nurbs::toks::SubtypeTable;
+    use cadmpeg_asm::sab::{Record, Token, TokenSlice};
+    use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
+
+    const F3D_FMT: IdFormat = cadmpeg_f3d_native::ids::ID_FORMAT;
+
+    fn mk_rec(index: usize, name: &str, tokens: Vec<Token>) -> Record {
+        Record {
+            index,
+            name: name.to_owned(),
+            tokens: TokenSlice::from_vec(tokens),
+            offset: 0,
+            len: 8,
+        }
+    }
+
+    #[test]
+    fn dense_witness_reach_state_handles_bind_unbind_keyed_and_unkeyed_bodies() {
+        let bytes = vec![b'R'; 128];
+        let b0 = mk_rec(
+            0,
+            "body",
+            vec![
+                Token::Ref(-1),
+                Token::Long(100),
+                Token::Ref(-1),
+                Token::Ref(1),
+                Token::Ref(-1),
+                Token::Ref(-1),
+            ],
+        );
+        let r1 = mk_rec(
+            1,
+            "lump",
+            vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Ref(-1),
+                Token::Ref(-1),
+                Token::Ref(0),
+            ],
+        );
+        let b2 = mk_rec(
+            2,
+            "body",
+            vec![
+                Token::Ref(-1),
+                Token::Ref(-1), // unkeyed body -> always seeded!
+                Token::Ref(-1),
+                Token::Ref(3),
+                Token::Ref(-1),
+                Token::Ref(-1),
+            ],
+        );
+        let r3 = mk_rec(
+            3,
+            "lump",
+            vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Ref(-1),
+                Token::Ref(-1),
+                Token::Ref(2),
+            ],
+        );
+        let recs = vec![b0, r1, b2, r3];
+        let table = SubtypeTable::from_records(&recs);
+        let changes: Vec<AsmSlotChange> = recs
+            .iter()
+            .map(|r| AsmSlotChange::Upsert {
+                slot: i64::try_from(r.index).unwrap(),
+                record: SlotRecord::from_record(Arc::new(r.clone())),
+            })
+            .collect();
+
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+
+        let mut engine = AsmIncrementalEngine::new(F3D_FMT, None);
+        let out = engine
+            .apply_step(
+                &ctx,
+                &AsmStepInput {
+                    changes,
+                    bulletin_duplicates: Vec::new(),
+                    bytes: &bytes,
+                    header: None,
+                    token_table: &table,
+                    shared: None,
+                    stream: "dense-reach",
+                    subtype_defs_mutated: false,
+                    force_whole_decode: None,
+                },
+                1,
+            )
+            .expect("step succeeds");
+
+        let mut reach = WitnessReachState::new();
+        // Select nothing: keyed body#0 is unreached, unkeyed body#2 + region#3 are reached!
+        let s0 = reach.sync_and_reach(&ctx, &out, &[], false).unwrap();
+        assert!(reach.all_entities_unique());
+        assert_eq!(s0.gained_nodes.len(), 2);
+        assert!(s0.lost_nodes.is_empty());
+
+        // Select keyed body#0 -> gains body#0, body_native_key#0, and region#1.
+        assert_eq!(out.arenas().body_native_keys().len(), 1);
+        let body0 = out
+            .arenas()
+            .bodies()
+            .iter()
+            .next()
+            .expect("keyed body#0")
+            .1
+            .id
+            .clone();
+        let s1 = reach
+            .sync_and_reach(&ctx, &out, std::slice::from_ref(&body0), true)
+            .unwrap();
+        assert_eq!(s1.gained_nodes.len(), 3);
+        assert!(s1.lost_nodes.is_empty());
+
+        // Deselect body#0 -> loses body#0, body_native_key#0, and region#1 while unkeyed body#2 stays live.
+        let s2 = reach.sync_and_reach(&ctx, &out, &[], true).unwrap();
+        assert!(s2.gained_nodes.is_empty());
+        assert_eq!(s2.lost_nodes.len(), 3);
+
+        // Verify `SmallEdgeList` and `SmallRowList` round-trip across >4 entries.
+        let mut edges_buf = Vec::new();
+        for i in 0..6_usize {
+            let src = reach.graph.intern(&format!("edge:src#{i}")).unwrap();
+            let dst = reach.graph.intern(&format!("edge:dst#{i}")).unwrap();
+            edges_buf.push(reach.graph.add_edge(src, dst).unwrap());
+        }
+        let edge_list = SmallEdgeList::from_slice(&edges_buf);
+        assert_eq!(edge_list.as_slice(), edges_buf.as_slice());
+
+        let mut rows = SmallRowList::default();
+        let k0 = out.arenas().bodies().iter().next().unwrap().0;
+        for kind in [
+            ArenaKind::Bodies,
+            ArenaKind::BodyNativeKeys,
+            ArenaKind::Regions,
+        ] {
+            rows.push((kind, k0));
+        }
+        assert_eq!(rows.as_slice().len(), 3);
+        rows.remove_item((ArenaKind::BodyNativeKeys, k0));
+        rows.remove_item((ArenaKind::Regions, k0));
+        assert!(matches!(rows, SmallRowList::One((ArenaKind::Bodies, _))));
+        rows.remove_item((ArenaKind::Bodies, k0));
+        assert!(matches!(rows, SmallRowList::Empty));
     }
 }

@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use cadmpeg_core::graph::follow;
 
-use super::paged::{PagedMap, PagedSet};
+use super::paged::{dec_slot_u32, inc_slot_u32, SlotPagedMap, SlotPagedSet, SmallRevSet};
 use super::types::{AsmSlotChange, SlotRecord};
 use crate::brep::attributes::{attribute_next, attribute_owner};
 use crate::brep::dense::{
@@ -121,73 +121,82 @@ pub(crate) struct ShellWireSummary {
     pub(crate) watch_slots: Arc<[i64]>,
 }
 
-/// Persistent `Arc`-paged live slot graph + reverse adjacency maps + Subphase 0
-/// structural reachability state. `Clone` is `O(1)`.
+/// Persistent flat 2-level `CoW` live slot graph + inline reverse adjacency maps
+/// + Subphase 0 structural reachability state. `Clone` is `O(1)`.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct LiveSlotGraph {
-    pub(crate) records: PagedMap<i64, SlotRecord>,
-    pub(crate) kinds: PagedMap<i64, RecordKind>,
-    pub(crate) flags: PagedMap<i64, u8>,
+    pub(crate) records: SlotPagedMap<SlotRecord>,
+    pub(crate) kinds: SlotPagedMap<RecordKind>,
+    pub(crate) flags: SlotPagedMap<u8>,
 
     // Live kind indices (ordered by slot).
-    pub(crate) live_faces: PagedSet<i64>,
-    pub(crate) live_shells: PagedSet<i64>,
-    pub(crate) live_subshells: PagedSet<i64>,
-    pub(crate) live_regions: PagedSet<i64>,
-    pub(crate) live_bodies: PagedSet<i64>,
-    pub(crate) live_edges: PagedSet<i64>,
-    pub(crate) live_attribs: PagedSet<i64>,
+    pub(crate) live_faces: SlotPagedSet,
+    pub(crate) live_shells: SlotPagedSet,
+    pub(crate) live_subshells: SlotPagedSet,
+    pub(crate) live_regions: SlotPagedSet,
+    pub(crate) live_bodies: SlotPagedSet,
+    pub(crate) live_edges: SlotPagedSet,
+    pub(crate) live_attribs: SlotPagedSet,
 
     // Reverse adjacency maps (updated in `O(Δ)` per changed slot).
-    pub(crate) surface_faces: PagedMap<i64, PagedSet<i64>>,
-    pub(crate) face_loops_rev: PagedMap<i64, PagedSet<i64>>,
-    pub(crate) loop_coedges_rev: PagedMap<i64, PagedSet<i64>>,
-    pub(crate) edge_coedges_rev: PagedMap<i64, PagedSet<i64>>,
-    pub(crate) coedge_partner_rev: PagedMap<i64, PagedSet<i64>>,
-    pub(crate) pcurve_coedges_rev: PagedMap<i64, PagedSet<i64>>,
-    pub(crate) intcurve_pcurves_rev: PagedMap<i64, PagedSet<i64>>,
-    pub(crate) curve_edges_rev: PagedMap<i64, PagedSet<i64>>,
-    pub(crate) vertex_edges_rev: PagedMap<i64, PagedSet<i64>>,
-    pub(crate) point_vertices_rev: PagedMap<i64, PagedSet<i64>>,
-    pub(crate) transform_bodies_rev: PagedMap<i64, PagedSet<i64>>,
-    pub(crate) subshell_children_rev: PagedMap<i64, PagedSet<i64>>,
-    pub(crate) subshell_faces_rev: PagedMap<i64, PagedSet<i64>>,
-    pub(crate) region_shells_rev: PagedMap<i64, PagedSet<i64>>,
-    pub(crate) body_regions_rev: PagedMap<i64, PagedSet<i64>>,
-    pub(crate) attr_next_rev: PagedMap<i64, PagedSet<i64>>,
-    pub(crate) attr_owner_rev: PagedMap<i64, PagedSet<i64>>,
-    pub(crate) attr_first_rev: PagedMap<i64, PagedSet<i64>>,
-    pub(crate) wire_owner_rev: PagedMap<i64, PagedSet<i64>>,
-    pub(crate) shell_ref_faces_rev: PagedMap<i64, PagedSet<i64>>,
+    pub(crate) surface_faces: SlotPagedMap<SmallRevSet<i64>>,
+    pub(crate) face_loops_rev: SlotPagedMap<SmallRevSet<i64>>,
+    pub(crate) loop_coedges_rev: SlotPagedMap<SmallRevSet<i64>>,
+    pub(crate) edge_coedges_rev: SlotPagedMap<SmallRevSet<i64>>,
+    pub(crate) coedge_partner_rev: SlotPagedMap<SmallRevSet<i64>>,
+    pub(crate) pcurve_coedges_rev: SlotPagedMap<SmallRevSet<i64>>,
+    pub(crate) intcurve_pcurves_rev: SlotPagedMap<SmallRevSet<i64>>,
+    pub(crate) curve_edges_rev: SlotPagedMap<SmallRevSet<i64>>,
+    pub(crate) vertex_edges_rev: SlotPagedMap<SmallRevSet<i64>>,
+    pub(crate) point_vertices_rev: SlotPagedMap<SmallRevSet<i64>>,
+    pub(crate) transform_bodies_rev: SlotPagedMap<SmallRevSet<i64>>,
+    pub(crate) subshell_children_rev: SlotPagedMap<SmallRevSet<i64>>,
+    pub(crate) subshell_faces_rev: SlotPagedMap<SmallRevSet<i64>>,
+    pub(crate) region_shells_rev: SlotPagedMap<SmallRevSet<i64>>,
+    pub(crate) body_regions_rev: SlotPagedMap<SmallRevSet<i64>>,
+    pub(crate) attr_next_rev: SlotPagedMap<SmallRevSet<i64>>,
+    pub(crate) attr_owner_rev: SlotPagedMap<SmallRevSet<i64>>,
+    pub(crate) attr_first_rev: SlotPagedMap<SmallRevSet<i64>>,
+    pub(crate) wire_owner_rev: SlotPagedMap<SmallRevSet<i64>>,
+    pub(crate) shell_ref_faces_rev: SlotPagedMap<SmallRevSet<i64>>,
 
     // Subphase 0 reachability outputs.
-    pub(crate) subshell_ancestor_shells: PagedMap<i64, i64>,
-    pub(crate) face_walks: PagedMap<i64, Arc<FaceWalkSummary>>,
-    pub(crate) shell_wires: PagedMap<i64, Arc<ShellWireSummary>>,
-    pub(crate) shell_faces: PagedMap<i64, Arc<[i64]>>,
-    pub(crate) region_shells: PagedMap<i64, Arc<[i64]>>,
-    pub(crate) body_regions: PagedMap<i64, Arc<[i64]>>,
+    pub(crate) subshell_ancestor_shells: SlotPagedMap<i64>,
+    pub(crate) face_walks: SlotPagedMap<Arc<FaceWalkSummary>>,
+    pub(crate) shell_wires: SlotPagedMap<Arc<ShellWireSummary>>,
+    pub(crate) shell_faces: SlotPagedMap<Arc<[i64]>>,
+    pub(crate) region_shells: SlotPagedMap<Arc<[i64]>>,
+    pub(crate) body_regions: SlotPagedMap<Arc<[i64]>>,
 
     // Structural reference counts from face walks / saved edges / wire shells.
-    pub(crate) face_loop_counts: PagedMap<i64, u32>,
-    pub(crate) face_coedge_counts: PagedMap<i64, u32>,
-    pub(crate) face_edge_counts: PagedMap<i64, u32>,
-    pub(crate) face_surface_counts: PagedMap<i64, u32>,
-    pub(crate) walked_loop_faces_rev: PagedMap<i64, PagedSet<i64>>,
-    pub(crate) pcurve_walk_faces_rev: PagedMap<i64, PagedSet<i64>>,
-    pub(crate) edge_walk_faces_rev: PagedMap<i64, PagedSet<i64>>,
-    pub(crate) saved_free_edges: PagedSet<i64>,
-    pub(crate) shells_with_wire_roots: PagedSet<i64>,
-    pub(crate) shell_wire_root_counts: PagedMap<i64, u32>,
-    pub(crate) wire_edge_counts: PagedMap<i64, u32>,
-    pub(crate) wire_edge_shells_rev: PagedMap<i64, PagedSet<(i64, usize)>>,
-    pub(crate) free_vertex_counts: PagedMap<i64, u32>,
-    pub(crate) wire_watch_slots: PagedMap<i64, u32>,
-    pub(crate) pcurve_use_sites: PagedMap<i64, Arc<[PcurveUseSite]>>,
-    pub(crate) edge_face_uses: PagedMap<i64, Arc<[EdgeFaceUse]>>,
+    pub(crate) face_loop_counts: SlotPagedMap<u32>,
+    pub(crate) face_coedge_counts: SlotPagedMap<u32>,
+    pub(crate) face_edge_counts: SlotPagedMap<u32>,
+    pub(crate) face_surface_counts: SlotPagedMap<u32>,
+    pub(crate) walked_loop_faces_rev: SlotPagedMap<SmallRevSet<i64>>,
+    pub(crate) pcurve_walk_faces_rev: SlotPagedMap<SmallRevSet<i64>>,
+    pub(crate) edge_walk_faces_rev: SlotPagedMap<SmallRevSet<i64>>,
+    pub(crate) saved_free_edges: SlotPagedSet,
+    pub(crate) shells_with_wire_roots: SlotPagedSet,
+    pub(crate) shell_wire_root_counts: SlotPagedMap<u32>,
+    pub(crate) wire_edge_counts: SlotPagedMap<u32>,
+    pub(crate) wire_edge_shells_rev: SlotPagedMap<SmallRevSet<(i64, usize)>>,
+    pub(crate) free_vertex_counts: SlotPagedMap<u32>,
+    pub(crate) wire_watch_slots: SlotPagedMap<u32>,
+    pub(crate) pcurve_use_sites: SlotPagedMap<Arc<[PcurveUseSite]>>,
+    pub(crate) edge_face_uses: SlotPagedMap<Arc<[EdgeFaceUse]>>,
     /// Structural reach bits computed by Subphase 0 (`R_FACE`, `R_LOOP`,
     /// `R_COEDGE`, `R_EDGE`, `R_VERTEX`, `R_POINT`, `R_PCURVE_ENCOUNTERED`).
-    pub(crate) reach_bits: PagedMap<i64, u32>,
+    pub(crate) reach_bits: SlotPagedMap<u32>,
+}
+
+#[derive(Default)]
+struct FaceWalkAccum {
+    touched_edges_for_saved: BTreeSet<i64>,
+    touched_pcurves: BTreeSet<i64>,
+    touched_edges_for_uses: BTreeSet<i64>,
+    shared_loops: Vec<i64>,
+    shared_coedges: Vec<i64>,
 }
 
 #[derive(Default)]
@@ -218,7 +227,6 @@ pub(crate) struct Subphase0Delta {
     pub(crate) dirty_bodies: BTreeSet<i64>,
     pub(crate) dirty_saved_edges: BTreeSet<i64>,
     pub(crate) dirty_attribs: BTreeSet<i64>,
-    pub(crate) touched_shared_loop_or_coedge: bool,
     pub(crate) face_walk_missing_surface_removed: Vec<&'static str>,
     pub(crate) face_walk_missing_surface_added: Vec<&'static str>,
     pub(crate) face_walk_dangling_pcurves_delta: i64,
@@ -228,22 +236,22 @@ pub(crate) struct Subphase0Delta {
 impl LiveSlotGraph {
     #[inline]
     pub(crate) fn record(&self, slot: i64) -> Option<&Record> {
-        self.records.get(&slot).map(SlotRecord::as_record)
+        self.records.get(slot).map(SlotRecord::as_record)
     }
 
     #[inline]
     pub(crate) fn kind(&self, slot: i64) -> Option<RecordKind> {
-        self.kinds.get(&slot).copied()
+        self.kinds.get(slot).copied()
     }
 
     #[inline]
     pub(crate) fn flag(&self, slot: i64) -> u8 {
-        self.flags.get(&slot).copied().unwrap_or(0)
+        self.flags.get(slot).copied().unwrap_or(0)
     }
 
     #[inline]
     pub(crate) fn has_reach(&self, slot: i64, bit: u32) -> bool {
-        (self.reach_bits.get(&slot).copied().unwrap_or(0) & bit) != 0
+        (self.reach_bits.get(slot).copied().unwrap_or(0) & bit) != 0
     }
 
     #[inline]
@@ -263,51 +271,92 @@ impl LiveSlotGraph {
             return delta;
         }
 
-        // Coalesce changes by slot.
-        let mut coalesced = BTreeMap::<i64, Option<SlotRecord>>::new();
-        for change in changes {
-            match change {
-                AsmSlotChange::Upsert { slot, record } => {
-                    coalesced.insert(*slot, Some(record.clone()));
-                }
-                AsmSlotChange::Remove { slot } | AsmSlotChange::Unresolved { slot } => {
-                    coalesced.insert(*slot, None);
+        let was_empty = self.records.is_empty();
+        // Fast path for initial Head seeding: strictly ascending `Upsert`s on an empty graph
+        // skip `BTreeMap` coalescing, pre-change dependent scans, and `unlink_slot`.
+        let fast_sorted_upserts = was_empty && {
+            let mut prev: Option<i64> = None;
+            let mut ok = true;
+            for change in changes {
+                match change {
+                    AsmSlotChange::Upsert { slot, .. } => {
+                        if prev.is_some_and(|p| *slot <= p) {
+                            ok = false;
+                            break;
+                        }
+                        prev = Some(*slot);
+                    }
+                    AsmSlotChange::Remove { .. } | AsmSlotChange::Unresolved { .. } => {
+                        ok = false;
+                        break;
+                    }
                 }
             }
-        }
-        delta.changed_slots = coalesced.keys().copied().collect();
+            ok
+        };
 
         // Collect affected entities BEFORE unlinking old reverse edges.
         let mut affected = PreChangeAffected::default();
-
-        // Snapshot pre-change face-chain linkage `(ref3, owner_ref5, resolved_shell, kept)`
-        // for any changed Face slot so we ONLY re-walk a shell's face chain when
-        // chain links or kept status actually change!
         let mut face_chain_before =
             BTreeMap::<i64, (Option<i64>, Option<i64>, Option<i64>, bool)>::new();
-        for &slot in coalesced.keys() {
-            if self.kind(slot) == Some(RecordKind::Face) {
-                let ref3 = self.ref_at_slot(slot, 3);
-                let owner = self.ref_at_slot(slot, 5);
-                let shell =
-                    owner.map(|o| self.subshell_ancestor_shells.get(&o).copied().unwrap_or(o));
-                let kept = self.face_walks.get(&slot).is_some_and(|w| w.kept);
-                face_chain_before.insert(slot, (ref3, owner, shell, kept));
-            }
-            self.collect_pre_change_dependents(slot, &mut delta, &mut affected);
-        }
 
-        // Unlink old records and insert new records + reverse adjacency.
-        for (&slot, new_rec_opt) in &coalesced {
-            self.unlink_slot(slot);
-            if let Some(new_rec) = new_rec_opt {
-                self.link_slot(slot, new_rec.clone());
+        if fast_sorted_upserts {
+            delta.changed_slots.reserve(changes.len());
+            for change in changes {
+                if let AsmSlotChange::Upsert { slot, record } = change {
+                    delta.changed_slots.push(*slot);
+                    self.link_slot(*slot, record.clone());
+                }
             }
-        }
+            for change in changes {
+                self.collect_pre_change_dependents(change.slot(), &mut delta, &mut affected);
+            }
+        } else {
+            // Coalesce changes by slot.
+            let mut coalesced = BTreeMap::<i64, Option<SlotRecord>>::new();
+            for change in changes {
+                match change {
+                    AsmSlotChange::Upsert { slot, record } => {
+                        coalesced.insert(*slot, Some(record.clone()));
+                    }
+                    AsmSlotChange::Remove { slot } | AsmSlotChange::Unresolved { slot } => {
+                        coalesced.insert(*slot, None);
+                    }
+                }
+            }
+            delta.changed_slots = coalesced.keys().copied().collect();
 
-        // Collect affected entities AFTER linking new reverse edges.
-        for &slot in coalesced.keys() {
-            self.collect_pre_change_dependents(slot, &mut delta, &mut affected);
+            if !was_empty {
+                // Snapshot pre-change face-chain linkage `(ref3, owner_ref5, resolved_shell, kept)`
+                // for any changed Face slot so we ONLY re-walk a shell's face chain when
+                // chain links or kept status actually change!
+                for &slot in coalesced.keys() {
+                    if self.kind(slot) == Some(RecordKind::Face) {
+                        let ref3 = self.ref_at_slot(slot, 3);
+                        let owner = self.ref_at_slot(slot, 5);
+                        let shell = owner
+                            .map(|o| self.subshell_ancestor_shells.get(o).copied().unwrap_or(o));
+                        let kept = self.face_walks.get(slot).is_some_and(|w| w.kept);
+                        face_chain_before.insert(slot, (ref3, owner, shell, kept));
+                    }
+                    self.collect_pre_change_dependents(slot, &mut delta, &mut affected);
+                }
+            }
+
+            // Unlink old records and insert new records + reverse adjacency.
+            for (&slot, new_rec_opt) in &coalesced {
+                if !was_empty {
+                    self.unlink_slot(slot);
+                }
+                if let Some(new_rec) = new_rec_opt {
+                    self.link_slot(slot, new_rec.clone());
+                }
+            }
+
+            // Collect affected entities AFTER linking new reverse edges.
+            for &slot in coalesced.keys() {
+                self.collect_pre_change_dependents(slot, &mut delta, &mut affected);
+            }
         }
 
         let PreChangeAffected {
@@ -330,22 +379,20 @@ impl LiveSlotGraph {
         }
 
         // 2. Re-walk affected faces and update face-derived reach counts & use lists.
-        let mut touched_edges_for_saved = BTreeSet::<i64>::new();
-        let mut touched_pcurves = BTreeSet::<i64>::new();
-        let mut touched_edges_for_uses = BTreeSet::<i64>::new();
+        let mut accum = FaceWalkAccum::default();
         let mut surface_count_before = BTreeMap::<i64, u32>::new();
 
         for &face_slot in &affected_faces {
             delta.dirty_faces.insert(face_slot);
             let prior_chain = face_chain_before.get(&face_slot).copied().or_else(|| {
-                let old_walk = self.face_walks.get(&face_slot)?;
+                let old_walk = self.face_walks.get(face_slot)?;
                 let ref3 = self.ref_at_slot(face_slot, 3);
                 let owner = old_walk.owner_slot;
                 let shell =
-                    owner.map(|o| self.subshell_ancestor_shells.get(&o).copied().unwrap_or(o));
+                    owner.map(|o| self.subshell_ancestor_shells.get(o).copied().unwrap_or(o));
                 Some((ref3, owner, shell, old_walk.kept))
             });
-            if let Some(old_walk) = self.face_walks.get(&face_slot).cloned() {
+            if let Some(old_walk) = self.face_walks.get(face_slot).cloned() {
                 if let Some(missing) = old_walk.missing_surface_kind {
                     delta.face_walk_missing_surface_removed.push(missing);
                 }
@@ -353,17 +400,10 @@ impl LiveSlotGraph {
                     i64::try_from(old_walk.dangling_pcurve_count).unwrap_or(0);
                 if let Some(surf) = old_walk.surface_slot {
                     surface_count_before.entry(surf).or_insert_with(|| {
-                        self.face_surface_counts.get(&surf).copied().unwrap_or(0)
+                        self.face_surface_counts.get(surf).copied().unwrap_or(0)
                     });
                 }
-                self.unlink_face_walk(
-                    face_slot,
-                    &old_walk,
-                    &mut delta,
-                    &mut touched_edges_for_saved,
-                    &mut touched_pcurves,
-                    &mut touched_edges_for_uses,
-                );
+                self.unlink_face_walk(face_slot, &old_walk, &mut delta, &mut accum);
             }
             if self.kind(face_slot) == Some(RecordKind::Face) {
                 let new_walk = Arc::new(self.walk_face_structure(face_slot));
@@ -374,13 +414,13 @@ impl LiveSlotGraph {
                     i64::try_from(new_walk.dangling_pcurve_count).unwrap_or(0);
                 if let Some(surf) = new_walk.surface_slot {
                     surface_count_before.entry(surf).or_insert_with(|| {
-                        self.face_surface_counts.get(&surf).copied().unwrap_or(0)
+                        self.face_surface_counts.get(surf).copied().unwrap_or(0)
                     });
                 }
                 let new_ref3 = self.ref_at_slot(face_slot, 3);
                 let new_owner = new_walk.owner_slot;
                 let new_shell =
-                    new_owner.map(|o| self.subshell_ancestor_shells.get(&o).copied().unwrap_or(o));
+                    new_owner.map(|o| self.subshell_ancestor_shells.get(o).copied().unwrap_or(o));
                 let new_chain = (new_ref3, new_owner, new_shell, new_walk.kept);
                 if prior_chain != Some(new_chain) {
                     if let Some((_, _, Some(old_sh), _)) = prior_chain {
@@ -390,28 +430,85 @@ impl LiveSlotGraph {
                         affected_shells.insert(sh);
                     }
                 }
-                self.link_face_walk(
-                    face_slot,
-                    &new_walk,
-                    &mut delta,
-                    &mut touched_edges_for_saved,
-                    &mut touched_pcurves,
-                    &mut touched_edges_for_uses,
-                );
+                self.link_face_walk(face_slot, &new_walk, &mut delta, &mut accum);
                 self.face_walks.insert(face_slot, new_walk);
             } else {
                 if let Some((_, _, Some(old_sh), _)) = prior_chain {
                     affected_shells.insert(old_sh);
                 }
-                self.face_walks.remove(&face_slot);
+                self.face_walks.remove(face_slot);
                 self.clear_reach_bit(face_slot, R_FACE);
             }
         }
+
+        let FaceWalkAccum {
+            mut touched_edges_for_saved,
+            mut touched_pcurves,
+            mut touched_edges_for_uses,
+            shared_loops,
+            shared_coedges,
+        } = accum;
+
+        // Propagate dirtiness locally for any shared loop or coedge instead of
+        // expanding to a whole-table decode.
+        for lp in shared_loops {
+            delta.dirty_loops.insert(lp);
+            if let Some(owner_face) = self.ref_at_slot(lp, 5) {
+                delta.dirty_faces.insert(owner_face);
+            }
+            if let Some(faces) = self.walked_loop_faces_rev.get(lp) {
+                for f in faces.iter() {
+                    delta.dirty_faces.insert(f);
+                }
+            }
+            if let Some(coedges) = self.loop_coedges_rev.get(lp) {
+                for ce in coedges.iter() {
+                    delta.dirty_coedges.insert(ce);
+                }
+            }
+        }
+        for ce in shared_coedges {
+            delta.dirty_coedges.insert(ce);
+            if let Some(lp) = self.ref_at_slot(ce, 8) {
+                delta.dirty_loops.insert(lp);
+                if let Some(owner_face) = self.ref_at_slot(lp, 5) {
+                    delta.dirty_faces.insert(owner_face);
+                }
+                if let Some(faces) = self.walked_loop_faces_rev.get(lp) {
+                    for f in faces.iter() {
+                        delta.dirty_faces.insert(f);
+                    }
+                }
+            }
+            if let Some(e) = self.ref_at_slot(ce, 6) {
+                delta.dirty_edges.insert(e);
+                touched_edges_for_uses.insert(e);
+                touched_edges_for_saved.insert(e);
+                if let Some(cv) = self.ref_at_slot(e, 8) {
+                    delta.dirty_curves.insert(cv);
+                }
+                if let Some(faces) = self.edge_walk_faces_rev.get(e) {
+                    for f in faces.iter() {
+                        delta.dirty_faces.insert(f);
+                    }
+                }
+            }
+            if let Some(pc) = self.record(ce).and_then(coedge_pcurve_ref) {
+                touched_pcurves.insert(pc);
+                delta.dirty_pcurves.insert(pc);
+            }
+            if let Some(referrers) = self.coedge_partner_rev.get(ce) {
+                for r in referrers.iter() {
+                    delta.dirty_coedges.insert(r);
+                }
+            }
+        }
+
         // Only mark a surface dirty via face re-walk when its active face count
         // transitioned between `0` and `> 0` (newly reached or newly unreachable).
         // Also record exact per-surface face count deltas for incremental `Stats`.
         for (surf, before) in surface_count_before {
-            let after = self.face_surface_counts.get(&surf).copied().unwrap_or(0);
+            let after = self.face_surface_counts.get(surf).copied().unwrap_or(0);
             if before != after {
                 delta
                     .face_surface_count_deltas
@@ -422,10 +519,10 @@ impl LiveSlotGraph {
             }
         }
 
-        // Also mark edges directly changed in `coalesced` for saved-edge check and endpoint reach.
-        for &slot in coalesced.keys() {
+        // Also mark edges directly changed in `delta.changed_slots` for saved-edge check and endpoint reach.
+        for &slot in &delta.changed_slots {
             if self.kind(slot).is_some_and(RecordKind::is_edge)
-                || self.saved_free_edges.contains(&slot)
+                || self.saved_free_edges.contains(slot)
             {
                 touched_edges_for_saved.insert(slot);
                 delta.dirty_edges.insert(slot);
@@ -449,13 +546,13 @@ impl LiveSlotGraph {
         // 4. Evaluate `SavedEdgeUnit` eligibility (`(1..saved_entity_limit) && face_reached_coedge_count == 0`)
         //    BEFORE wire-shell walking.
         for &edge_slot in &touched_edges_for_saved {
-            let was_saved = self.saved_free_edges.contains(&edge_slot);
+            let was_saved = self.saved_free_edges.contains(edge_slot);
             let is_live_edge = self.kind(edge_slot).is_some_and(RecordKind::is_edge);
             let in_limit = saved_entity_limit.is_some_and(|limit| (1..limit).contains(&edge_slot));
-            let face_count = self.face_edge_counts.get(&edge_slot).copied().unwrap_or(0);
+            let face_count = self.face_edge_counts.get(edge_slot).copied().unwrap_or(0);
             let now_saved = is_live_edge && in_limit && face_count == 0;
             if was_saved && !now_saved {
-                self.saved_free_edges.remove(&edge_slot);
+                self.saved_free_edges.remove(edge_slot);
                 delta.dirty_saved_edges.insert(edge_slot);
                 delta.dirty_edges.insert(edge_slot);
                 self.update_edge_reach_and_ends(edge_slot, &mut delta);
@@ -474,7 +571,7 @@ impl LiveSlotGraph {
         // 5. Recompute wire shells ONLY if a wire, wire-bearing shell/subshell,
         //    or watched wire slot changed.
         if wire_dirty
-            || affected_shells.iter().any(|s| {
+            || affected_shells.iter().any(|&s| {
                 self.shells_with_wire_roots.contains(s) || self.shell_wires.contains_key(s)
             })
         {
@@ -491,7 +588,7 @@ impl LiveSlotGraph {
                     affected_regions.insert(region_slot);
                 }
             } else {
-                self.shell_faces.remove(&shell_slot);
+                self.shell_faces.remove(shell_slot);
             }
         }
 
@@ -505,7 +602,7 @@ impl LiveSlotGraph {
                     affected_bodies.insert(body_slot);
                 }
             } else {
-                self.region_shells.remove(&region_slot);
+                self.region_shells.remove(region_slot);
             }
         }
         for &body_slot in &affected_bodies {
@@ -514,7 +611,7 @@ impl LiveSlotGraph {
                 let regions = self.walk_body_region_chain(body_slot);
                 self.body_regions.insert(body_slot, Arc::from(regions));
             } else {
-                self.body_regions.remove(&body_slot);
+                self.body_regions.remove(body_slot);
             }
         }
 
@@ -531,7 +628,7 @@ impl LiveSlotGraph {
         //    all coedges whose `ref_at(5)` points to that coedge!
         let dirty_coedges_snapshot: Vec<i64> = delta.dirty_coedges.iter().copied().collect();
         for coedge_slot in dirty_coedges_snapshot {
-            if let Some(referrers) = self.coedge_partner_rev.get(&coedge_slot) {
+            if let Some(referrers) = self.coedge_partner_rev.get(coedge_slot) {
                 for referrer in referrers.iter() {
                     delta.dirty_coedges.insert(referrer);
                 }
@@ -547,7 +644,7 @@ impl LiveSlotGraph {
         delta: &mut Subphase0Delta,
         affected: &mut PreChangeAffected,
     ) {
-        if self.wire_watch_slots.contains_key(&slot) {
+        if self.wire_watch_slots.contains_key(slot) {
             affected.wire_dirty = true;
         }
         let kind = self.kind(slot);
@@ -561,7 +658,7 @@ impl LiveSlotGraph {
                     affected.faces.insert(face);
                 }
                 // Any face whose forward walk previously traversed this loop (`O(deg)`).
-                if let Some(faces) = self.walked_loop_faces_rev.get(&slot) {
+                if let Some(faces) = self.walked_loop_faces_rev.get(slot) {
                     for f in faces.iter() {
                         affected.faces.insert(f);
                     }
@@ -574,7 +671,7 @@ impl LiveSlotGraph {
                     if let Some(face) = self.ref_at_slot(lp, 5) {
                         affected.faces.insert(face);
                     }
-                    if let Some(faces) = self.walked_loop_faces_rev.get(&lp) {
+                    if let Some(faces) = self.walked_loop_faces_rev.get(lp) {
                         for f in faces.iter() {
                             affected.faces.insert(f);
                         }
@@ -588,7 +685,7 @@ impl LiveSlotGraph {
                     if let Some(cv) = self.ref_at_slot(e, 8) {
                         delta.dirty_curves.insert(cv);
                     }
-                    if let Some(faces) = self.edge_walk_faces_rev.get(&e) {
+                    if let Some(faces) = self.edge_walk_faces_rev.get(e) {
                         for f in faces.iter() {
                             affected.faces.insert(f);
                         }
@@ -599,7 +696,7 @@ impl LiveSlotGraph {
                         delta.dirty_pcurves.insert(pc);
                     }
                 }
-                if let Some(referrers) = self.coedge_partner_rev.get(&slot) {
+                if let Some(referrers) = self.coedge_partner_rev.get(slot) {
                     for r in referrers.iter() {
                         delta.dirty_coedges.insert(r);
                     }
@@ -610,12 +707,12 @@ impl LiveSlotGraph {
                 if let Some(cv) = self.ref_at_slot(slot, 8) {
                     delta.dirty_curves.insert(cv);
                 }
-                if let Some(faces) = self.edge_walk_faces_rev.get(&slot) {
+                if let Some(faces) = self.edge_walk_faces_rev.get(slot) {
                     for f in faces.iter() {
                         affected.faces.insert(f);
                     }
                 }
-                if let Some(coedges) = self.edge_coedges_rev.get(&slot) {
+                if let Some(coedges) = self.edge_coedges_rev.get(slot) {
                     for ce in coedges.iter() {
                         delta.dirty_coedges.insert(ce);
                         if let Some(rec) = self.record(ce) {
@@ -630,24 +727,24 @@ impl LiveSlotGraph {
                         }
                     }
                 }
-                if self.wire_edge_counts.contains_key(&slot) {
+                if self.wire_edge_counts.contains_key(slot) {
                     affected.wire_dirty = true;
                 }
             }
             Some(RecordKind::Vertex | RecordKind::TVertex) => {
                 delta.dirty_vertices.insert(slot);
-                if let Some(edges) = self.vertex_edges_rev.get(&slot) {
+                if let Some(edges) = self.vertex_edges_rev.get(slot) {
                     for e in edges.iter() {
                         delta.dirty_edges.insert(e);
                         if let Some(cv) = self.ref_at_slot(e, 8) {
                             delta.dirty_curves.insert(cv);
                         }
-                        if let Some(faces) = self.edge_walk_faces_rev.get(&e) {
+                        if let Some(faces) = self.edge_walk_faces_rev.get(e) {
                             for f in faces.iter() {
                                 affected.faces.insert(f);
                             }
                         }
-                        if let Some(coedges) = self.edge_coedges_rev.get(&e) {
+                        if let Some(coedges) = self.edge_coedges_rev.get(e) {
                             for ce in coedges.iter() {
                                 delta.dirty_coedges.insert(ce);
                                 if let Some(lp) = self.ref_at_slot(ce, 8) {
@@ -659,22 +756,22 @@ impl LiveSlotGraph {
                         }
                     }
                 }
-                if self.free_vertex_counts.contains_key(&slot) {
+                if self.free_vertex_counts.contains_key(slot) {
                     affected.wire_dirty = true;
                 }
             }
             Some(RecordKind::Point) => {
                 delta.dirty_points.insert(slot);
-                if let Some(verts) = self.point_vertices_rev.get(&slot) {
+                if let Some(verts) = self.point_vertices_rev.get(slot) {
                     for v in verts.iter() {
                         delta.dirty_vertices.insert(v);
-                        if let Some(edges) = self.vertex_edges_rev.get(&v) {
+                        if let Some(edges) = self.vertex_edges_rev.get(v) {
                             for e in edges.iter() {
                                 delta.dirty_edges.insert(e);
                                 if let Some(cv) = self.ref_at_slot(e, 8) {
                                     delta.dirty_curves.insert(cv);
                                 }
-                                if let Some(coedges) = self.edge_coedges_rev.get(&e) {
+                                if let Some(coedges) = self.edge_coedges_rev.get(e) {
                                     for ce in coedges.iter() {
                                         delta.dirty_coedges.insert(ce);
                                     }
@@ -693,11 +790,11 @@ impl LiveSlotGraph {
                 | RecordKind::MeshSurface,
             ) => {
                 delta.dirty_surfaces.insert(slot);
-                if let Some(faces) = self.surface_faces.get(&slot) {
+                if let Some(faces) = self.surface_faces.get(slot) {
                     for f in faces.iter() {
                         affected.faces.insert(f);
                         // Also mark pcurves & curves used by this face dirty (SupportChart / SSI!).
-                        if let Some(walk) = self.face_walks.get(&f) {
+                        if let Some(walk) = self.face_walks.get(f) {
                             for &(pc, _) in walk.pcurve_uses.iter() {
                                 delta.dirty_pcurves.insert(pc);
                             }
@@ -717,12 +814,12 @@ impl LiveSlotGraph {
                 | RecordKind::Intcurve,
             ) => {
                 delta.dirty_curves.insert(slot);
-                if let Some(edges) = self.curve_edges_rev.get(&slot) {
+                if let Some(edges) = self.curve_edges_rev.get(slot) {
                     for e in edges.iter() {
                         delta.dirty_edges.insert(e);
                     }
                 }
-                if let Some(pcurves) = self.intcurve_pcurves_rev.get(&slot) {
+                if let Some(pcurves) = self.intcurve_pcurves_rev.get(slot) {
                     for pc in pcurves.iter() {
                         delta.dirty_pcurves.insert(pc);
                     }
@@ -730,7 +827,7 @@ impl LiveSlotGraph {
             }
             Some(RecordKind::Pcurve) => {
                 delta.dirty_pcurves.insert(slot);
-                if let Some(coedges) = self.pcurve_coedges_rev.get(&slot) {
+                if let Some(coedges) = self.pcurve_coedges_rev.get(slot) {
                     for ce in coedges.iter() {
                         delta.dirty_coedges.insert(ce);
                         if let Some(e) = self.ref_at_slot(ce, 6) {
@@ -745,15 +842,15 @@ impl LiveSlotGraph {
                 affected.shells.insert(slot);
                 affected.subshell_roots.insert(slot);
                 if self.ref_at_slot(slot, 6).is_some()
-                    || self.shells_with_wire_roots.contains(&slot)
-                    || self.shell_wires.contains_key(&slot)
+                    || self.shells_with_wire_roots.contains(slot)
+                    || self.shell_wires.contains_key(slot)
                 {
                     affected.wire_dirty = true;
                 }
                 if let Some(reg) = self.ref_at_slot(slot, 7) {
                     affected.regions.insert(reg);
                 }
-                if let Some(faces) = self.subshell_faces_rev.get(&slot) {
+                if let Some(faces) = self.subshell_faces_rev.get(slot) {
                     for f in faces.iter() {
                         delta.dirty_faces.insert(f);
                     }
@@ -762,11 +859,11 @@ impl LiveSlotGraph {
             Some(RecordKind::Subshell) => {
                 affected.subshell_roots.insert(slot);
                 let has_wire_root = self.ref_at_slot(slot, 7).is_some();
-                if let Some(&old_shell) = self.subshell_ancestor_shells.get(&slot) {
+                if let Some(&old_shell) = self.subshell_ancestor_shells.get(slot) {
                     affected.shells.insert(old_shell);
                     if has_wire_root
-                        || self.shells_with_wire_roots.contains(&old_shell)
-                        || self.shell_wires.contains_key(&old_shell)
+                        || self.shells_with_wire_roots.contains(old_shell)
+                        || self.shell_wires.contains_key(old_shell)
                     {
                         affected.wire_dirty = true;
                     }
@@ -779,7 +876,7 @@ impl LiveSlotGraph {
                 if let Some(owner) = self.ref_at_slot(slot, 5) {
                     let shell = self
                         .subshell_ancestor_shells
-                        .get(&owner)
+                        .get(owner)
                         .copied()
                         .unwrap_or(owner);
                     affected.shells.insert(shell);
@@ -790,7 +887,7 @@ impl LiveSlotGraph {
                 if let Some(body) = self.ref_at_slot(slot, 5) {
                     affected.bodies.insert(body);
                 }
-                if let Some(shells) = self.region_shells_rev.get(&slot) {
+                if let Some(shells) = self.region_shells_rev.get(slot) {
                     for s in shells.iter() {
                         affected.shells.insert(s);
                     }
@@ -798,14 +895,14 @@ impl LiveSlotGraph {
             }
             Some(RecordKind::Body) => {
                 affected.bodies.insert(slot);
-                if let Some(regions) = self.body_regions_rev.get(&slot) {
+                if let Some(regions) = self.body_regions_rev.get(slot) {
                     for r in regions.iter() {
                         affected.regions.insert(r);
                     }
                 }
             }
             Some(RecordKind::Transform) => {
-                if let Some(bodies) = self.transform_bodies_rev.get(&slot) {
+                if let Some(bodies) = self.transform_bodies_rev.get(slot) {
                     for b in bodies.iter() {
                         affected.bodies.insert(b);
                     }
@@ -815,19 +912,19 @@ impl LiveSlotGraph {
         }
 
         // Any slot referenced by faces (e.g., a newly inserted/removed surface!)
-        if let Some(faces) = self.surface_faces.get(&slot) {
+        if let Some(faces) = self.surface_faces.get(slot) {
             for f in faces.iter() {
                 affected.faces.insert(f);
             }
         }
         // Any slot referenced by bodies as a transform (even if kind changed!).
-        if let Some(bodies) = self.transform_bodies_rev.get(&slot) {
+        if let Some(bodies) = self.transform_bodies_rev.get(slot) {
             for b in bodies.iter() {
                 affected.bodies.insert(b);
             }
         }
         // Any slot referenced as a face's shell/subshell owner.
-        if let Some(faces) = self.shell_ref_faces_rev.get(&slot) {
+        if let Some(faces) = self.shell_ref_faces_rev.get(slot) {
             for f in faces.iter() {
                 delta.dirty_faces.insert(f);
             }
@@ -836,9 +933,9 @@ impl LiveSlotGraph {
         // backward along `attr_next_rev`, `attr_owner_rev`, and `attr_first_rev`
         // to mark owning `Body`, `Face`, `Edge`, and dependent attributes dirty!
         if (self.flag(slot) & FLAG_ENDS_WITH_ATTRIB) != 0
-            || self.attr_first_rev.contains_key(&slot)
-            || self.attr_next_rev.contains_key(&slot)
-            || self.attr_owner_rev.contains_key(&slot)
+            || self.attr_first_rev.contains_key(slot)
+            || self.attr_next_rev.contains_key(slot)
+            || self.attr_owner_rev.contains_key(slot)
         {
             self.collect_attr_dependents(slot, delta, &mut affected.bodies);
         }
@@ -857,17 +954,17 @@ impl LiveSlotGraph {
                 continue;
             }
             delta.dirty_attribs.insert(cur);
-            if let Some(prev_attrs) = self.attr_next_rev.get(&cur) {
+            if let Some(prev_attrs) = self.attr_next_rev.get(cur) {
                 for prev in prev_attrs.iter() {
                     stack.push(prev);
                 }
             }
-            if let Some(child_attrs) = self.attr_owner_rev.get(&cur) {
+            if let Some(child_attrs) = self.attr_owner_rev.get(cur) {
                 for child in child_attrs.iter() {
                     stack.push(child);
                 }
             }
-            if let Some(hosts) = self.attr_first_rev.get(&cur) {
+            if let Some(hosts) = self.attr_first_rev.get(cur) {
                 for host in hosts.iter() {
                     match self.kind(host) {
                         Some(RecordKind::Body) => {
@@ -887,36 +984,26 @@ impl LiveSlotGraph {
         }
     }
 
-    fn add_rev(map: &mut PagedMap<i64, PagedSet<i64>>, target: i64, referrer: i64) {
-        let mut set = map.get(&target).cloned().unwrap_or_default();
-        if set.insert(referrer) {
-            map.insert(target, set);
-        }
+    #[inline]
+    fn add_rev(map: &mut SlotPagedMap<SmallRevSet<i64>>, target: i64, referrer: i64) {
+        map.insert_rev(target, referrer);
     }
 
-    fn remove_rev(map: &mut PagedMap<i64, PagedSet<i64>>, target: i64, referrer: i64) {
-        let Some(mut set) = map.get(&target).cloned() else {
-            return;
-        };
-        if set.remove(&referrer) {
-            if set.is_empty() {
-                map.remove(&target);
-            } else {
-                map.insert(target, set);
-            }
-        }
+    #[inline]
+    fn remove_rev(map: &mut SlotPagedMap<SmallRevSet<i64>>, target: i64, referrer: i64) {
+        map.remove_rev(target, &referrer);
     }
 
     fn unlink_slot(&mut self, slot: i64) {
-        let Some(old_slot_rec) = self.records.remove(&slot) else {
+        let Some(old_slot_rec) = self.records.remove(slot) else {
             return;
         };
         let rec = old_slot_rec.as_record();
-        let kind = self.kinds.remove(&slot).unwrap_or(RecordKind::Other);
-        let flags = self.flags.remove(&slot).unwrap_or(0);
+        let kind = self.kinds.remove(slot).unwrap_or(RecordKind::Other);
+        let flags = self.flags.remove(slot).unwrap_or(0);
 
         if (flags & FLAG_ENDS_WITH_ATTRIB) != 0 {
-            self.live_attribs.remove(&slot);
+            self.live_attribs.remove(slot);
             if let Some(next) = attribute_next(rec) {
                 Self::remove_rev(&mut self.attr_next_rev, next, slot);
             }
@@ -946,7 +1033,7 @@ impl LiveSlotGraph {
 
         match kind {
             RecordKind::Face => {
-                self.live_faces.remove(&slot);
+                self.live_faces.remove(slot);
                 if let Some(surf) = ref_at(flags, rec, 7) {
                     Self::remove_rev(&mut self.surface_faces, surf, slot);
                 }
@@ -975,7 +1062,7 @@ impl LiveSlotGraph {
                 }
             }
             RecordKind::Edge | RecordKind::TEdge => {
-                self.live_edges.remove(&slot);
+                self.live_edges.remove(slot);
                 if let Some(cv) = ref_at(flags, rec, 8) {
                     Self::remove_rev(&mut self.curve_edges_rev, cv, slot);
                 }
@@ -996,7 +1083,7 @@ impl LiveSlotGraph {
                 }
             }
             RecordKind::Shell => {
-                self.live_shells.remove(&slot);
+                self.live_shells.remove(slot);
                 if ref_at(flags, rec, 6).is_some() {
                     self.dec_shell_wire_root_count(slot);
                 }
@@ -1005,11 +1092,11 @@ impl LiveSlotGraph {
                 }
             }
             RecordKind::Subshell => {
-                self.live_subshells.remove(&slot);
+                self.live_subshells.remove(slot);
                 if let Some(parent) = ref_at(flags, rec, 3) {
                     Self::remove_rev(&mut self.subshell_children_rev, parent, slot);
                 }
-                if let Some(old_anc) = self.subshell_ancestor_shells.remove(&slot) {
+                if let Some(old_anc) = self.subshell_ancestor_shells.remove(slot) {
                     if ref_at(flags, rec, 7).is_some() {
                         self.dec_shell_wire_root_count(old_anc);
                     }
@@ -1021,13 +1108,13 @@ impl LiveSlotGraph {
                 }
             }
             RecordKind::RegionOrLump => {
-                self.live_regions.remove(&slot);
+                self.live_regions.remove(slot);
                 if let Some(body) = ref_at(flags, rec, 5) {
                     Self::remove_rev(&mut self.body_regions_rev, body, slot);
                 }
             }
             RecordKind::Body => {
-                self.live_bodies.remove(&slot);
+                self.live_bodies.remove(slot);
                 if let Some(tr) = ref_at(flags, rec, 5) {
                     Self::remove_rev(&mut self.transform_bodies_rev, tr, slot);
                 }
@@ -1179,7 +1266,7 @@ impl LiveSlotGraph {
             if self.kind(cur) == Some(RecordKind::Subshell) {
                 affected_subshells.insert(cur);
             }
-            if let Some(children) = self.subshell_children_rev.get(&cur) {
+            if let Some(children) = self.subshell_children_rev.get(cur) {
                 for ch in children.iter() {
                     stack.push(ch);
                 }
@@ -1187,7 +1274,7 @@ impl LiveSlotGraph {
         }
         let mut known = FastMap::default();
         for sub in affected_subshells {
-            let old_shell = self.subshell_ancestor_shells.get(&sub).copied();
+            let old_shell = self.subshell_ancestor_shells.get(sub).copied();
             let new_shell = follow(sub, &mut known, |s| {
                 let Some(owner) = self.ref_at_slot(s, 3) else {
                     return ControlFlow::Break(None);
@@ -1215,22 +1302,22 @@ impl LiveSlotGraph {
                 if let Some(ns) = new_shell {
                     self.subshell_ancestor_shells.insert(sub, ns);
                 } else {
-                    self.subshell_ancestor_shells.remove(&sub);
+                    self.subshell_ancestor_shells.remove(sub);
                 }
                 // Any face owned by `sub` needs its `Face.shell` updated in Subphase 3a!
-                if let Some(faces) = self.subshell_faces_rev.get(&sub) {
+                if let Some(faces) = self.subshell_faces_rev.get(sub) {
                     for f in faces.iter() {
                         delta.dirty_faces.insert(f);
                     }
                 }
                 if has_wire_root
                     || old_shell.is_some_and(|os| {
-                        self.shells_with_wire_roots.contains(&os)
-                            || self.shell_wires.contains_key(&os)
+                        self.shells_with_wire_roots.contains(os)
+                            || self.shell_wires.contains_key(os)
                     })
                     || new_shell.is_some_and(|ns| {
-                        self.shells_with_wire_roots.contains(&ns)
-                            || self.shell_wires.contains_key(&ns)
+                        self.shells_with_wire_roots.contains(ns)
+                            || self.shell_wires.contains_key(ns)
                     })
                 {
                     *wire_dirty = true;
@@ -1410,32 +1497,24 @@ impl LiveSlotGraph {
         }
     }
 
-    fn dec_count(map: &mut PagedMap<i64, u32>, key: i64) -> u32 {
-        let cur = map.get(&key).copied().unwrap_or(0);
-        if cur <= 1 {
-            map.remove(&key);
-            0
-        } else {
-            let next = cur - 1;
-            map.insert(key, next);
-            next
-        }
+    #[inline]
+    fn dec_count(map: &mut SlotPagedMap<u32>, key: i64) -> u32 {
+        dec_slot_u32(map, key)
+    }
+
+    #[inline]
+    fn inc_count(map: &mut SlotPagedMap<u32>, key: i64) -> u32 {
+        inc_slot_u32(map, key)
     }
 
     fn inc_shell_wire_root_count(&mut self, shell_slot: i64) {
-        let next = self
-            .shell_wire_root_counts
-            .get(&shell_slot)
-            .copied()
-            .unwrap_or(0)
-            + 1;
-        self.shell_wire_root_counts.insert(shell_slot, next);
+        Self::inc_count(&mut self.shell_wire_root_counts, shell_slot);
         self.shells_with_wire_roots.insert(shell_slot);
     }
 
     fn dec_shell_wire_root_count(&mut self, shell_slot: i64) {
         if Self::dec_count(&mut self.shell_wire_root_counts, shell_slot) == 0 {
-            self.shells_with_wire_roots.remove(&shell_slot);
+            self.shells_with_wire_roots.remove(shell_slot);
         }
     }
 
@@ -1444,9 +1523,7 @@ impl LiveSlotGraph {
         face_slot: i64,
         walk: &FaceWalkSummary,
         delta: &mut Subphase0Delta,
-        touched_edges_for_saved: &mut BTreeSet<i64>,
-        touched_pcurves: &mut BTreeSet<i64>,
-        touched_edges_for_uses: &mut BTreeSet<i64>,
+        accum: &mut FaceWalkAccum,
     ) {
         if !walk.kept {
             return;
@@ -1457,7 +1534,7 @@ impl LiveSlotGraph {
         for &lp in walk.loops.iter() {
             Self::remove_rev(&mut self.walked_loop_faces_rev, lp, face_slot);
             if Self::dec_count(&mut self.face_loop_counts, lp) > 0 {
-                delta.touched_shared_loop_or_coedge = true;
+                accum.shared_loops.push(lp);
             } else {
                 self.clear_reach_bit(lp, R_LOOP);
             }
@@ -1465,7 +1542,7 @@ impl LiveSlotGraph {
         }
         for &ce in walk.coedges.iter() {
             if Self::dec_count(&mut self.face_coedge_counts, ce) > 0 {
-                delta.touched_shared_loop_or_coedge = true;
+                accum.shared_coedges.push(ce);
             } else {
                 self.clear_reach_bit(ce, R_COEDGE);
             }
@@ -1474,13 +1551,13 @@ impl LiveSlotGraph {
         for &e in walk.edges.iter() {
             Self::remove_rev(&mut self.edge_walk_faces_rev, e, face_slot);
             Self::dec_count(&mut self.face_edge_counts, e);
-            touched_edges_for_saved.insert(e);
-            touched_edges_for_uses.insert(e);
+            accum.touched_edges_for_saved.insert(e);
+            accum.touched_edges_for_uses.insert(e);
             delta.dirty_edges.insert(e);
         }
         for &(pc, _) in walk.pcurve_uses.iter() {
             Self::remove_rev(&mut self.pcurve_walk_faces_rev, pc, face_slot);
-            touched_pcurves.insert(pc);
+            accum.touched_pcurves.insert(pc);
         }
         for &v in walk.vertices.iter() {
             delta.dirty_vertices.insert(v);
@@ -1495,47 +1572,39 @@ impl LiveSlotGraph {
         face_slot: i64,
         walk: &FaceWalkSummary,
         delta: &mut Subphase0Delta,
-        touched_edges_for_saved: &mut BTreeSet<i64>,
-        touched_pcurves: &mut BTreeSet<i64>,
-        touched_edges_for_uses: &mut BTreeSet<i64>,
+        accum: &mut FaceWalkAccum,
     ) {
         if !walk.kept {
             return;
         }
         if let Some(surf) = walk.surface_slot {
-            let next = self.face_surface_counts.get(&surf).copied().unwrap_or(0) + 1;
-            self.face_surface_counts.insert(surf, next);
+            Self::inc_count(&mut self.face_surface_counts, surf);
         }
         for &lp in walk.loops.iter() {
             Self::add_rev(&mut self.walked_loop_faces_rev, lp, face_slot);
-            let next = self.face_loop_counts.get(&lp).copied().unwrap_or(0) + 1;
-            if next > 1 {
-                delta.touched_shared_loop_or_coedge = true;
+            if Self::inc_count(&mut self.face_loop_counts, lp) > 1 {
+                accum.shared_loops.push(lp);
             }
-            self.face_loop_counts.insert(lp, next);
             self.set_reach_bit(lp, R_LOOP);
             delta.dirty_loops.insert(lp);
         }
         for &ce in walk.coedges.iter() {
-            let next = self.face_coedge_counts.get(&ce).copied().unwrap_or(0) + 1;
-            if next > 1 {
-                delta.touched_shared_loop_or_coedge = true;
+            if Self::inc_count(&mut self.face_coedge_counts, ce) > 1 {
+                accum.shared_coedges.push(ce);
             }
-            self.face_coedge_counts.insert(ce, next);
             self.set_reach_bit(ce, R_COEDGE);
             delta.dirty_coedges.insert(ce);
         }
         for &e in walk.edges.iter() {
             Self::add_rev(&mut self.edge_walk_faces_rev, e, face_slot);
-            let next = self.face_edge_counts.get(&e).copied().unwrap_or(0) + 1;
-            self.face_edge_counts.insert(e, next);
-            touched_edges_for_saved.insert(e);
-            touched_edges_for_uses.insert(e);
+            Self::inc_count(&mut self.face_edge_counts, e);
+            accum.touched_edges_for_saved.insert(e);
+            accum.touched_edges_for_uses.insert(e);
             delta.dirty_edges.insert(e);
         }
         for &(pc, _) in walk.pcurve_uses.iter() {
             Self::add_rev(&mut self.pcurve_walk_faces_rev, pc, face_slot);
-            touched_pcurves.insert(pc);
+            accum.touched_pcurves.insert(pc);
         }
         for &v in walk.vertices.iter() {
             delta.dirty_vertices.insert(v);
@@ -1546,27 +1615,42 @@ impl LiveSlotGraph {
     }
 
     fn set_reach_bit(&mut self, slot: i64, bit: u32) {
-        let cur = self.reach_bits.get(&slot).copied().unwrap_or(0);
-        if cur & bit == 0 {
+        if let Some(&cur) = self.reach_bits.get(slot) {
+            if (cur & bit) != 0 {
+                return;
+            }
+            if let Some(entry) = self.reach_bits.get_mut_dense(slot) {
+                *entry |= bit;
+                return;
+            }
             self.reach_bits.insert(slot, cur | bit);
+        } else {
+            self.reach_bits.insert(slot, bit);
         }
     }
 
     fn clear_reach_bit(&mut self, slot: i64, bit: u32) {
-        let cur = self.reach_bits.get(&slot).copied().unwrap_or(0);
+        let Some(&cur) = self.reach_bits.get(slot) else {
+            return;
+        };
         let next = cur & !bit;
+        if next == cur {
+            return;
+        }
         if next == 0 {
-            self.reach_bits.remove(&slot);
-        } else if next != cur {
+            self.reach_bits.remove(slot);
+        } else if let Some(entry) = self.reach_bits.get_mut_dense(slot) {
+            *entry = next;
+        } else {
             self.reach_bits.insert(slot, next);
         }
     }
 
     fn rebuild_pcurve_use_sites(&mut self, pc_slot: i64) {
         let mut sites = Vec::new();
-        if let Some(faces) = self.pcurve_walk_faces_rev.get(&pc_slot) {
+        if let Some(faces) = self.pcurve_walk_faces_rev.get(pc_slot) {
             for face in faces.iter() {
-                if let Some(walk) = self.face_walks.get(&face) {
+                if let Some(walk) = self.face_walks.get(face) {
                     for &(pc, site) in walk.pcurve_uses.iter() {
                         if pc == pc_slot {
                             sites.push(site);
@@ -1577,7 +1661,7 @@ impl LiveSlotGraph {
         }
         sites.sort_unstable();
         if sites.is_empty() {
-            self.pcurve_use_sites.remove(&pc_slot);
+            self.pcurve_use_sites.remove(pc_slot);
             self.clear_reach_bit(pc_slot, R_PCURVE_ENCOUNTERED);
         } else {
             self.pcurve_use_sites.insert(pc_slot, Arc::from(sites));
@@ -1587,9 +1671,9 @@ impl LiveSlotGraph {
 
     fn rebuild_edge_face_uses(&mut self, edge_slot: i64) {
         let mut uses = Vec::new();
-        if let Some(faces) = self.edge_walk_faces_rev.get(&edge_slot) {
+        if let Some(faces) = self.edge_walk_faces_rev.get(edge_slot) {
             for face in faces.iter() {
-                if let Some(walk) = self.face_walks.get(&face) {
+                if let Some(walk) = self.face_walks.get(face) {
                     for &(e, u) in walk.edge_uses.iter() {
                         if e == edge_slot {
                             uses.push(u);
@@ -1600,7 +1684,7 @@ impl LiveSlotGraph {
         }
         uses.sort_unstable();
         if uses.is_empty() {
-            self.edge_face_uses.remove(&edge_slot);
+            self.edge_face_uses.remove(edge_slot);
         } else {
             self.edge_face_uses.insert(edge_slot, Arc::from(uses));
         }
@@ -1609,9 +1693,9 @@ impl LiveSlotGraph {
     fn update_edge_reach_and_ends(&mut self, edge_slot: i64, delta: &mut Subphase0Delta) {
         let is_live_edge = self.kind(edge_slot).is_some_and(RecordKind::is_edge);
         let reached = is_live_edge
-            && (self.face_edge_counts.get(&edge_slot).copied().unwrap_or(0) > 0
-                || self.saved_free_edges.contains(&edge_slot)
-                || self.wire_edge_counts.get(&edge_slot).copied().unwrap_or(0) > 0);
+            && (self.face_edge_counts.get(edge_slot).copied().unwrap_or(0) > 0
+                || self.saved_free_edges.contains(edge_slot)
+                || self.wire_edge_counts.get(edge_slot).copied().unwrap_or(0) > 0);
         let was_reached = self.has_reach(edge_slot, R_EDGE);
         if reached {
             self.set_reach_bit(edge_slot, R_EDGE);
@@ -1647,7 +1731,7 @@ impl LiveSlotGraph {
         // in ascending `shell_slot` order (matching global `walked_coedges` at
         // `topology.rs:735`). Never iterates `live_shells`!
         let mut candidate_shells = BTreeSet::<i64>::new();
-        for (shell_slot, _) in self.shell_wires.iter() {
+        for (shell_slot, _) in &self.shell_wires {
             candidate_shells.insert(shell_slot);
         }
         for shell_slot in self.shells_with_wire_roots.iter() {
@@ -1659,7 +1743,7 @@ impl LiveSlotGraph {
 
         let mut walked_coedges = FastSet::default();
         for shell_slot in candidate_shells {
-            let old_summary = self.shell_wires.get(&shell_slot).cloned();
+            let old_summary = self.shell_wires.get(shell_slot).cloned();
             let new_summary = if self.kind(shell_slot) == Some(RecordKind::Shell) {
                 self.walk_single_shell_wires(shell_slot, &mut walked_coedges)
             } else {
@@ -1694,17 +1778,14 @@ impl LiveSlotGraph {
 
             // Add new shell summary incrementally.
             for (ord, &e) in new_summary.wire_edges.iter().enumerate() {
-                let next = self.wire_edge_counts.get(&e).copied().unwrap_or(0) + 1;
-                self.wire_edge_counts.insert(e, next);
+                Self::inc_count(&mut self.wire_edge_counts, e);
                 Self::add_wire_order(&mut self.wire_edge_shells_rev, e, (shell_slot, ord));
             }
             for &v in new_summary.free_vertices.iter() {
-                let next = self.free_vertex_counts.get(&v).copied().unwrap_or(0) + 1;
-                self.free_vertex_counts.insert(v, next);
+                Self::inc_count(&mut self.free_vertex_counts, v);
             }
             for &w in new_summary.watch_slots.iter() {
-                let next = self.wire_watch_slots.get(&w).copied().unwrap_or(0) + 1;
-                self.wire_watch_slots.insert(w, next);
+                Self::inc_count(&mut self.wire_watch_slots, w);
             }
 
             // Mark ONLY wire edges / free vertices whose membership or order changed!
@@ -1738,39 +1819,29 @@ impl LiveSlotGraph {
                 && new_summary.free_vertices.is_empty()
                 && new_summary.watch_slots.is_empty()
             {
-                self.shell_wires.remove(&shell_slot);
+                self.shell_wires.remove(shell_slot);
             } else {
                 self.shell_wires.insert(shell_slot, Arc::new(new_summary));
             }
         }
     }
 
+    #[inline]
     fn add_wire_order(
-        map: &mut PagedMap<i64, PagedSet<(i64, usize)>>,
+        map: &mut SlotPagedMap<SmallRevSet<(i64, usize)>>,
         edge: i64,
         pos: (i64, usize),
     ) {
-        let mut set = map.get(&edge).cloned().unwrap_or_default();
-        if set.insert(pos) {
-            map.insert(edge, set);
-        }
+        map.insert_rev(edge, pos);
     }
 
+    #[inline]
     fn remove_wire_order(
-        map: &mut PagedMap<i64, PagedSet<(i64, usize)>>,
+        map: &mut SlotPagedMap<SmallRevSet<(i64, usize)>>,
         edge: i64,
         pos: (i64, usize),
     ) {
-        let Some(mut set) = map.get(&edge).cloned() else {
-            return;
-        };
-        if set.remove(&pos) {
-            if set.is_empty() {
-                map.remove(&edge);
-            } else {
-                map.insert(edge, set);
-            }
-        }
+        map.remove_rev(edge, &pos);
     }
 
     fn walk_single_shell_wires(
@@ -1867,7 +1938,7 @@ impl LiveSlotGraph {
         let mut visited = FastSet::default();
         while let Some(index) = pending.pop() {
             if self.kind(index) != Some(RecordKind::Subshell)
-                || self.subshell_ancestor_shells.get(&index) != Some(&shell_slot)
+                || self.subshell_ancestor_shells.get(index) != Some(&shell_slot)
             {
                 break;
             }
@@ -1889,7 +1960,7 @@ impl LiveSlotGraph {
 
     #[inline]
     pub(crate) fn resolves_to_shell(&self, owner: i64, shell_slot: i64) -> bool {
-        owner == shell_slot || self.subshell_ancestor_shells.get(&owner) == Some(&shell_slot)
+        owner == shell_slot || self.subshell_ancestor_shells.get(owner) == Some(&shell_slot)
     }
 
     /// Exact forward-chain `shell_faces_dense` walk (`topology.rs:1257-1310`).
@@ -1950,7 +2021,7 @@ impl LiveSlotGraph {
             if !owned(index) {
                 break;
             }
-            if self.face_walks.get(&index).is_some_and(|w| w.kept) {
+            if self.face_walks.get(index).is_some_and(|w| w.kept) {
                 out.push(index);
             }
             cur = self.ref_at_slot(index, 3);
@@ -1995,7 +2066,7 @@ impl LiveSlotGraph {
     /// and points (and update `R_FACE` for dirty faces).
     fn recompute_vertex_point_reach(&mut self, delta: &mut Subphase0Delta) {
         for &face_slot in &delta.dirty_faces {
-            if self.face_walks.get(&face_slot).is_some_and(|w| w.kept) {
+            if self.face_walks.get(face_slot).is_some_and(|w| w.kept) {
                 self.set_reach_bit(face_slot, R_FACE);
             } else {
                 self.clear_reach_bit(face_slot, R_FACE);
@@ -2026,7 +2097,7 @@ impl LiveSlotGraph {
             let reached = self.record(p_slot).is_some()
                 && self
                     .point_vertices_rev
-                    .get(&p_slot)
+                    .get(p_slot)
                     .is_some_and(|verts| verts.iter().any(|v| self.has_reach(v, R_VERTEX)));
             if reached {
                 self.set_reach_bit(p_slot, R_POINT);
@@ -2042,12 +2113,12 @@ impl LiveSlotGraph {
         }
         if self
             .vertex_edges_rev
-            .get(&v_slot)
+            .get(v_slot)
             .is_some_and(|edges| edges.iter().any(|e| self.has_reach(e, R_EDGE)))
         {
             return true;
         }
-        self.free_vertex_counts.get(&v_slot).copied().unwrap_or(0) > 0
+        self.free_vertex_counts.get(v_slot).copied().unwrap_or(0) > 0
     }
 
     /// Walk a loop's coedge ring matching `ring_coedges_dense` (`topology.rs:1098-1135`).
