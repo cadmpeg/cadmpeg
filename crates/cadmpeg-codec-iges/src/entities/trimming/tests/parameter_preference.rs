@@ -324,8 +324,150 @@ fn degraded_type102_pcurve_with_reversed_child_pairs_with_clean_type102_model_cu
         OwnedTestEntity::new(110, 0, "P4", "00010500", "110,1,9,0,1,1,0;"),
         // D21: Degraded 2D Type 102 composite curve (still charges CompositeCarrierDegraded)
         OwnedTestEntity::new(102, 0, "PC", "00010500", "102,4,13,15,17,19;"),
-        // D23: Type 142 (PREF=1)
-        OwnedTestEntity::new(142, 0, "ONS", "00010000", "142,0,1,21,11,1;"),
+        // D23: Type 142 (PREF=0: both representations required)
+        OwnedTestEntity::new(142, 0, "ONS", "00010000", "142,0,1,21,11,0;"),
+        // D25: Type 144 trimmed surface
+        OwnedTestEntity::new(144, 0, "TRM", "00000000", "144,1,1,0,23;"),
+    ]);
+    let result = decode(bytes);
+    assert_eq!(
+        result.ir().geometry.faces.len(),
+        1,
+        "losses={:#?}",
+        result.report().losses
+    );
+    assert_eq!(
+        reported_count(result.report(), IgesLossCode::CompositeCarrierDegraded),
+        1
+    );
+    assert_eq!(
+        reported_count(result.report(), IgesLossCode::BoundaryPcurveDisagrees),
+        0
+    );
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate neutral model");
+    assert!(validation.is_ok(), "{:#?}", validation.findings);
+}
+
+#[test]
+fn linear_pcurve_with_scientific_notation_half_ulp_rounding_is_admitted_on_steep_surface() {
+    use crate::test_support::test_owned::{owned_test_file_with_global, OwnedTestEntity};
+
+    let global = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,308,15,308,15,7Hproduct,1.,2,2HMM,1,1.,13H260714.000000,1E-008,1000.,6Hauthor,3Horg,11,0,13H260714.000000;";
+    let build = |u_high: &str, use_type110: bool| {
+        let e1 = if use_type110 {
+            OwnedTestEntity::new(
+                110,
+                0,
+                "E1",
+                "00010500",
+                format!("110,{u_high},0,0,{u_high},1,0;"),
+            )
+        } else {
+            OwnedTestEntity::new(
+                126,
+                0,
+                "E1",
+                "00010500",
+                format!("126,1,1,1,0,1,0,0,0,1,1,1,1,{u_high},0,0,{u_high},1,0,0,1,0,0,1;"),
+            )
+        };
+        owned_test_file_with_global(
+            &[
+                // Steep surface: u in [5.80217568869196E-019, 2.28528839019192E-005] spans 1000 mm
+                // Tests both zero-endpoint coincidence against 5.8e-19 U_min and scientific half-ULP at U_max
+                OwnedTestEntity::new(
+                    128,
+                    0,
+                    "SURF",
+                    "00010000",
+                    "128,1,1,1,1,0,0,1,0,0,5.80217568869196E-019,5.80217568869196E-019,2.28528839019192E-005,2.28528839019192E-005,0,0,1,1,1,1,1,1,0,0,0,1000,0,0,0,100,0,1000,100,0,5.80217568869196E-019,2.28528839019192E-005,0,1;",
+                ),
+                e1,
+                OwnedTestEntity::new(
+                    126,
+                    0,
+                    "E2",
+                    "00010500",
+                    format!("126,1,1,1,0,1,0,0,0,1,1,1,1,{u_high},1,0,0,1,0,0,1,0,0,1;"),
+                ),
+                OwnedTestEntity::new(
+                    126,
+                    0,
+                    "E3",
+                    "00010500",
+                    "126,1,1,1,0,1,0,0,0,1,1,1,1,0,1,0,0,0,0,0,1,0,0,1;",
+                ),
+                OwnedTestEntity::new(
+                    126,
+                    0,
+                    "E4",
+                    "00010500",
+                    format!("126,1,1,1,0,1,0,0,0,1,1,1,1,0,0,0,{u_high},0,0,0,1,0,0,1;"),
+                ),
+                OwnedTestEntity::new(102, 0, "LOOP", "00010500", "102,4,3,5,7,9;"),
+                OwnedTestEntity::new(142, 0, "ONS", "00010000", "142,1,1,11,0,1;"),
+                OwnedTestEntity::new(144, 0, "TRM", "00000000", "144,1,1,0,13;"),
+            ],
+            global,
+        )
+    };
+    // 2.2853E-005 has power = -5 - 4 = -9 and 5 significant digits -> half-ULP 5e-10 >= excess 1.16e-10
+    for use_type110 in [false, true] {
+        let rounded = decode(build("2.2853E-005", use_type110));
+        assert_eq!(
+            rounded.ir().geometry.faces.len(),
+            1,
+            "use_type110={use_type110} losses={:#?}",
+            rounded.report().losses
+        );
+        assert_eq!(
+            reported_count(
+                rounded.report(),
+                IgesLossCode::BoundaryPcurveOutsideSupportDomain
+            ),
+            0
+        );
+    }
+    // 2.2854E-005 exceeds bound by 1.12e-9 > 5e-10 half-ULP -> refused
+    let beyond = decode(build("2.2854E-005", false));
+    assert!(beyond.ir().geometry.faces.is_empty());
+    assert!(
+        reported_count(
+            beyond.report(),
+            IgesLossCode::BoundaryPcurveOutsideSupportDomain
+        ) > 0
+    );
+}
+
+#[test]
+fn degraded_type102_model_curve_pairs_with_clean_type102_pcurve() {
+    use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
+
+    let bytes = owned_test_file(&[
+        // D1: Planar NURBS [0,10]x[0,10] -> (u, v, 0)
+        OwnedTestEntity::new(
+            128,
+            0,
+            "SURF",
+            "00010000",
+            "128,1,1,1,1,0,0,1,0,0,0,0,10,10,0,0,10,10,1,1,1,1,0,0,0,10,0,0,0,10,0,10,10,0,0,10,0,10;",
+        ),
+        // D3..D9: 3D segments with M3 serialized reversed (1,9)->(9,9), making Type 102 degraded
+        OwnedTestEntity::new(110, 0, "M1", "00010000", "110,1,1,0,9,1,0;"),
+        OwnedTestEntity::new(110, 0, "M2", "00010000", "110,9,1,0,9,9,0;"),
+        OwnedTestEntity::new(110, 0, "M3", "00010000", "110,1,9,0,9,9,0;"),
+        OwnedTestEntity::new(110, 0, "M4", "00010000", "110,1,9,0,1,1,0;"),
+        // D11: Degraded 3D Type 102 composite curve (charges CompositeCarrierDegraded)
+        OwnedTestEntity::new(102, 0, "MC", "00010000", "102,4,3,5,7,9;"),
+        // D13..D19: Clean head-to-tail 2D pcurve rectangle [1,9]x[1,9]
+        OwnedTestEntity::new(110, 0, "P1", "00010500", "110,1,1,0,9,1,0;"),
+        OwnedTestEntity::new(110, 0, "P2", "00010500", "110,9,1,0,9,9,0;"),
+        OwnedTestEntity::new(110, 0, "P3", "00010500", "110,9,9,0,1,9,0;"),
+        OwnedTestEntity::new(110, 0, "P4", "00010500", "110,1,9,0,1,1,0;"),
+        // D21: Clean (joined) 2D Type 102 composite curve
+        OwnedTestEntity::new(102, 0, "PC", "00010500", "102,4,13,15,17,19;"),
+        // D23: Type 142 (PREF=0: both representations required)
+        OwnedTestEntity::new(142, 0, "ONS", "00010000", "142,0,1,21,11,0;"),
         // D25: Type 144 trimmed surface
         OwnedTestEntity::new(144, 0, "TRM", "00000000", "144,1,1,0,23;"),
     ]);

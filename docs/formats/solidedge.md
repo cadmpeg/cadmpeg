@@ -114,6 +114,12 @@ Outer version fields remain open in
 The primary code is the document unit. A secondary or tertiary code of
 `345` selects no unit.
 
+The decoder states the two precision values as attributes of the root product
+definition, with the record name and the stored value. It charges
+`settings.not-transferred` for a secondary or tertiary code other than `345`,
+for a setting that is not a type-2 record, and for a setting that two sets with
+index `2` store with different values.
+
 The length unit codes are below. An option that has abbreviated and full
 display forms has one code for each form.
 
@@ -220,7 +226,9 @@ The decoder states the material and the density on each design body of the
 document (§12.1), and on the root product definition when no body has the
 design role. Properties 20 to 31 stay attributes of the material with their
 stored values, and `material.property-untyped` names those that are not empty
-or zero. The units of properties 24 to 31 are open in
+or zero. Property 20 names a face style of the style library (§16.2). When each
+design body is bound to the library style with that name, the appearance states
+property 20 and the loss does not name it. The units of properties 24 to 31 are open in
 [DR-4420](solidedge-open-items.md#dr-4420-units-of-the-material-properties).
 
 When the document stores one mass and one volume and their quotient differs
@@ -614,7 +622,7 @@ A `JMPartCopyFunction` reads as a linked stored body under the assumption in §6
 
 `SEDirectEditFeatureAssocFunc` and `JMBodyFeatureAssocFunc` read as stored base
 geometry (`StoredOrigin::Base`). The decoder links each feature to the body
-identifier whose `CLSID_JMPartOwner` `0x84` body record (§12.3) names the
+identifier whose `CLSID_JMPartOwner` body record (§12.3) names the
 feature object as creator. It retains the record kind and body key in
 `solidedge:body-kind` and `solidedge:body-key`. When no owner record matches,
 when the owner record lists additional features besides the creator (so the
@@ -1331,12 +1339,21 @@ and bit `0x80` of byte 11 is clear, bits `0x05` of byte 11 select horizontal
 Each unread profile member is counted by class and reason in
 `sketch.relations-unread`. Because all profiles of a `CLSID_JProfileSet` with
 equal frames share one sketch (§5.1), relations between sibling profiles of
-one set project as ordinary constraints in that sketch. A member whose operand
-is not a stated curve of the same sketch (including topology proxy operands
-and relations across separate sketches), or whose selector, axis mode or
-reference direction is outside the settled values, stays unread. A member
-whose layout and operands parse but whose stored value or geometry disagrees
-with the saved sketch state is reported by class and reason in
+one set project as ordinary constraints in that sketch. A
+`CLSID_JMTopologyProxy` referencing a `ReferencePlaneObject` stores header
+`C8 04 93 48 00` at offset `16` (or offset `20` when bit 31 of the `u32` flags
+at offset `8` is set) and duplicated `0x10 0x80000000` source-plane slot
+headers at `len - 176` and `len - 148`. When the referenced plane is a
+principal plane or an earlier listed datum plane perpendicular to the sketch
+plane, its intersection line resolves to `Operand::Frame(XAxis / YAxis)` when
+coincident with a sketch axis and to `Operand::Model` otherwise, projecting
+geometrically verified `CLSID_JColinear2d`, `CLSID_JPointOn2d`,
+`CLSID_JTangent2d`, and linear `CLSID_JDim` relations. Any other member whose
+operand is not a stated curve of the same sketch (including other topology
+proxy operands and relations across separate sketches), or whose selector,
+axis mode or reference direction is outside the settled values, stays unread.
+A member whose layout and operands parse but whose stored value or geometry
+disagrees with the saved sketch state is reported by class and reason in
 `sketch.relation-disagrees`.
 
 ## 6. Feature extents
@@ -1427,7 +1444,10 @@ with its body identifier and resolves to the stored body with that identifier.
 The decoder assumes that the extent ends where the profile sweep meets the
 body and charges `feature.limit-body-assumed`. An identifier without a stored
 body charges `feature.selection-unread`. All forms charge
-`feature.limit-planes-assumed` for the limit reading and the native pick.
+`feature.limit-planes-assumed` for the limit reading and the native pick, except
+for two limit planes that the final body confirms. The final body confirms them
+when it holds, for each plane, a planar face that lies on that plane and names
+the feature as its producer (§12.1).
 
 The side is a `Double Value Object`. Value `2` extends the feature along the
 profile normal `A` (§5.1), value `1` extends it against the normal, and
@@ -1754,8 +1774,25 @@ identifiers after the end of its function name:
 
 The decoder reads hole extent kind `14` as `Limit::Next`, with
 `feature.hole-extent-assumed`. This reading applies the extent enumeration
-in §6.2 to the hole slot at name-end + 208. It does not use the retained
-finite depth as a limit. Other unlisted extent kinds stay unresolved.
+in §6.2 to the hole slot at name-end + 208. A hole of kind `14` stores `0` in
+the slot at name-end + 264. Offset 72 of its `CLSID_JMHolePropData` object can
+keep a depth that is not the depth of the hole, and the decoder does not use it.
+Other unlisted extent kinds stay unresolved.
+
+The final body can confirm kind `14`, and the decoder then omits
+`feature.hole-extent-assumed`. The faces that name the hole as their producer
+(§12.1) supply its walls: the cylinders and cones about the axis through a hole
+position. The body confirms the extent when these conditions hold at each
+position:
+
+- Each edge between a wall and another face is a circle about the axis.
+- The walls start on the profile plane and end at one greater depth in the
+  drilling direction. At both ends, the edge joins a wall to a face that the
+  hole did not make.
+- Each other edge is between the two ends and joins two faces of the hole.
+
+A hole with a floor, and a hole that continues through a second wall, do not
+meet these conditions.
 
 The decoder reads the side values of a hole with the meanings of §6.2: side
 `3` drills to both sides of the profile plane. Extent kind `16` then runs
@@ -2350,11 +2387,19 @@ normal within `1e-6`, and records the display width and height in millimetres
 as `solidedge:plane-width` and `solidedge:plane-height` in `source_settings`.
 
 In the offset-441 layout, selector `11` with a first parent, no second parent,
-and a finite offset parameter records `parallel-offset` in
-`solidedge:plane-construction-method`; selector `12` with a first parent, no
-third parent, and a finite angle parameter (modulo half-turn) records `angle`.
-The parameter, side, and mode scalars stay in `solidedge:plane-construction-value`,
-`solidedge:plane-construction-side`, and `solidedge:plane-construction-option`.
+no third parent, a finite offset parameter, and side `1` or `2` records
+`parallel-offset` in `solidedge:plane-construction-method`; selector `12` with
+a first parent, no third parent, and a finite angle parameter (modulo
+half-turn) records `angle`. The parameter, side, and mode scalars stay in
+`solidedge:plane-construction-value`, `solidedge:plane-construction-side`, and
+`solidedge:plane-construction-option`. For selector `11`, when the first parent
+is an unlisted principal coordinate plane or an earlier listed
+`ReferencePlaneObject` datum feature, the child normal is parallel to the
+parent normal within `1e-6`, and the signed distance from the parent plane
+along the parent normal equals `+value` (side `2`) or `-value` (side `1`)
+within `1e-3` mm, the decoder emits a typed `Relation::Offset` construction
+input (adding `PostStep::Flip` when the stored child normal opposes the
+neutral reference normal) and omits `feature.plane-construction-assumed`.
 
 A listed `CLSID_JMCoordinateSystem` object stores the counted ASCII name
 `JMCoordinateSystemAssocFunction\0` at offset 204 (ending at 236). Relative to
@@ -2755,18 +2800,33 @@ and direction use the local coordinates of the referenced document. The sign
 of the stored direction does not state whether the two placed axes of a
 relation are aligned or opposed.
 
-For an active planar relation between two placed occurrences without free-offset
-flag bit `0x4`, the transformed planes are parallel with normal sense matching
-flag bit `0x2`, and their signed distance `(p2 - p1) · n1` along the first
-plane's normal equals the stored offset; the decoder emits a `Coincident` joint
-with `Alignment::Opposed` or `Alignment::Aligned` and `offset` set when the
-offset is non-zero. Planar relations with flag bit `0x4` (free offset) remain
-native records only. For an active zero-offset 56-byte or 64-byte axial
-relation between two placed occurrences, the transformed axes are collinear;
-the decoder emits a `Concentric` joint without an alignment sense. Each typed
-joint retains its native `assembly_relations` record. The relation list
-states no history, so the joints are the members of one unordered group. Each
-joint states that it is not suppressed.
+A `JAsmRefPlane` pick object stores `u32` `0x4101` at offset 8, a `u32`
+UTF-16LE code-unit count `n` at offset 12, and `n` UTF-16LE code units of the
+plane name without a NUL terminator. Immediately after the name follow the
+8-byte header `01 19 00 07 00 00 00 0E` (surface tag `14`), three `f64`
+coordinates of a point on the plane in metres, three `f64` components of the
+unit normal, and three `f64` components of an orthogonal unit local X-axis.
+When the occurrence reference is zero, the plane lies in the assembly frame;
+principal planes resolve to `PickTarget::Principal` (with `PostStep::Flip`
+when the stored normal opposes the neutral principal normal). A `JAsmRefPlane`
+whose plane geometry does not match this layout charges
+`assembly.ref-plane-pick-assumed`.
+
+For an active planar relation without free-offset flag bit `0x4` where at least
+one operand is a placed occurrence and any zero-reference operand carries a
+readable `JAsmRefPlane`, the transformed planes are parallel with normal sense
+matching flag bit `0x2`, and their signed distance `(p2 - p1) · n1` along the
+first plane's normal equals the stored offset; the decoder emits a `Coincident`
+joint with `Alignment::Opposed` or `Alignment::Aligned` and `offset` set when
+the offset is non-zero. Planar relations with flag bit `0x4` (free offset)
+remain native records only. For an active 56-byte or 64-byte axial relation
+between two placed occurrences, the transformed axes are parallel: a zero
+offset with collinear axes emits a `Concentric` joint without an alignment
+sense, and a positive parallel-axis offset matching the perpendicular distance
+between the placed axes emits a `Distance` joint. Each typed joint retains its
+native `assembly_relations` record. The relation list states no history, so the
+joints are the members of one unordered group. Each joint states that it is not
+suppressed.
 
 An object of class `CLSID_JAsmPlanarConstraint` or `JAsmPlanarConstraint` is 52 bytes long and continues:
 
@@ -3254,8 +3314,12 @@ role:
 - `STREAM<n>S<m>.P_B` holds a `Type93` simplified body state,
   `STREAM<n>FLAT<m>.P_B` holds a `Type87` flat-pattern body state,
   `REFERENCE.P_B` holds a `Type96` reference body, and `SVSKETCH.P_B` holds a
-  section-view sketch wire body. The decoder does not read them and names them
-  with their roles in `partition.other-unread`.
+  section-view sketch wire body. The decoder does not transfer their geometry
+  and names them with their roles in `partition.other-unread`.
+
+The bodies of these streams also state body identifiers (§12.1). A display cache
+(§16.3) can name one of them as its owner. The decoder reads the identifiers
+only to find such an owner.
 
 An assembly stores the bodies of its occurrences in the referenced documents
 (§9.3). Its own `PARASOLID` storage then holds no primary partition. An
@@ -3804,20 +3868,17 @@ object. The last block is the GUID `{92DD9660-37B4-11CE-AB4F-08003601C6EB}`. The
 `u32` body record count `c` is at offset `E + 16N + 399`, and the first body
 record starts at offset `E + 16N + 403`. The records follow one another; the
 `u32` value 15 follows the last record. Synchronous owner objects can also end
-with the `u32` value 31, and can follow the design body record with
-construction records (`kind` = 2) whose tail byte 8 is 2, followed by a `u32`
-byte count and that many ASCII bytes in place of the creator identifier. A
-record set with another record header, flag, or end value does not read.
+with the `u32` value 31. A record set with another record header, flag, or end
+value does not read.
 
-A record whose byte 3 is `0x84` starts with this header. All integers are
-little-endian.
+A record starts with this header. All integers are little-endian.
 
 | Offset | Field |
 | ---: | --- |
 | 0 | `u8` flags: bit `0x01` set while the body is displayed |
 | 1 | `u8` `0` |
 | 2 | `u8` kind: `1` design body, `2` construction body |
-| 3 | `u8` `0x84` |
+| 3 | `u8` marker: `0x84` and the optional bits `0x02`, `0x08` and `0x10` |
 | 4 | `u32` record form |
 
 When bit 31 of the record form is set, 8 zero bytes follow the header. When it
@@ -3832,7 +3893,29 @@ start of the tail.
 | 9 | `u32` identifier of the feature object |
 | 13 | `u32` feature count `m` |
 | 17 | `m` `u32` feature object identifiers |
-| 17 + 4m | `u32` tail value `x` |
+
+The bytes from tail offset 8 have two other forms. In a construction record, byte
+8 can be `2`. A `u32` byte count and that many ASCII bytes then replace the
+identifier at offset 9. Byte 8 can also be `7`. The `u32` at offset 9 is then the
+identifier of the source body of this body, and not of a feature object.
+
+The bits of the marker and of the record form add these fields:
+
+1. When marker bit `0x02` is set, a `u32` count and that many `u32` body
+   identifiers come before the feature count. These are the bodies that the
+   features of this body absorbed.
+2. The feature count and the feature object identifiers follow.
+3. When marker bit `0x08` is set, a `u32` byte count and that many ASCII bytes
+   follow. They are the name of an identifier function.
+4. When bit 0 of the record form is set, a `u32` count and that many UTF-16LE
+   code units without a NUL follow. They are the body name.
+5. The `u32` body ordinal follows.
+6. When marker bit `0x02` is set, a `u32` group count follows. Each group is a
+   `u32` feature object identifier, a `u32` count and that many `u32` body
+   identifiers. The feature of a group absorbed the bodies of the group.
+
+The bodies of all groups are the bodies of field 1. A record with a difference
+between the two does not read. Marker bit `0x10` adds no field.
 
 The feature object identifiers name the features of the body. In a document
 with one design body, the list of that body holds its protrusions, cutouts,
@@ -3841,9 +3924,7 @@ holes, rounds and chamfers. It does not hold a `CLSID_JMGroup` object.
 The low byte of the record form is `0x0c` for the first design body and for a
 closed construction body, `0x0d` for a design body added after the first,
 `0x14` for an open construction body, and `0x10` for the record of the base
-coordinate system. When bit 0 of the record form is clear, `x` is 1 and the
-record ends. When it is set, `x` is the length of the body name, and `x`
-UTF-16LE code units without a NUL follow, then a `u32` body ordinal.
+coordinate system.
 
 Bit `0x20` of the flags byte is set in the first record of a document with
 two or more design bodies. The display bit and bit `0x0800` of the flag word
@@ -3851,8 +3932,9 @@ of the §12.2 entry with the same body identifier hold the same state. The
 feature object is the object that created the body: of class
 `CLSID_JMConstruction` for kind 2 and of class `CLSID_JMPart` for kind 1. A
 document with `k` construction bodies holds `k` such objects. A sheet-metal
-body is a design body. The body ordinal of a named record equals the number
-in its default name.
+body is a design body. The body ordinal equals the number in the default
+name of the body: `Design Body_<ordinal>` for kind 1 and `Curve Body_<ordinal>`
+for kind 2. A record can store the ordinal without a name.
 
 A document with the older class `PartObject` (§4.2) has another form of the
 owner object. When an older owner stores body records, `N` and `E` are as above.
@@ -3892,7 +3974,7 @@ The root streams `Versions`, `DocVersion2`, and `BuildVersions` carry document
 version declarations. These declarations and the kernel schema token occupy
 separate streams. The kernel token declares the embedded node grammar.
 
-A navigator that lists items without feature data reports `feature.storage-unread`. Unknown or absent body roles retain design geometry and report `body.role-assumed`. A present, empty, or unreadable `PartsLiteData` stream reports `body.display-unread`. Each §12.2 entry stores an internal feature name and a separate body name; the body name changes when the body is renamed, while the feature name does not (§12.2). When `CLSID_JMPartOwner` stores no body name, the decoder assigns the `PartsLiteData` body name and reports `body.name-assumed` (DR-4065C).
+A navigator that lists items without feature data reports `feature.storage-unread`. Unknown or absent body roles retain design geometry and report `body.role-assumed`. A present, empty, or unreadable `PartsLiteData` stream reports `body.display-unread`. Each §12.2 entry stores an internal feature name and a separate body name; the body name changes when the body is renamed, while the feature name does not (§12.2). The decoder assigns the `PartsLiteData` body name. It reports `body.name-assumed` (DR-4065C) unless the body record of §12.3 states the same name, as text or as the ordinal of a default name.
 
 ## 14. Drawings
 
@@ -4380,7 +4462,10 @@ option of the rule and adds `sheet-metal.relief-unstated`.
 
 The bend method selects the variable that sets the flat length of a bend:
 method `0` the neutral factor, method `1` the bend deduction and method `2`
-the bend allowance. The three variables keep their values under every
+the bend allowance. In neutral-factor-only tables that store records `4` to
+`10` without bend deduction (`11`), bend allowance (`12`), or bend method
+(`13`), the neutral factor (`8`) supplies the rule's `KFactor` bend allowance.
+The three variables keep their values under every
 method. The bend method and the three values do not depend on a flange angle
 or the material thickness. The referenced object of the bend method stores the
 UTF-16 text `0=Neutral Factor; 1=Bend Deduction; 2=Bend Allowance`.
@@ -4845,8 +4930,16 @@ surface appearances.
 `u32 1`, `u32` model style key, and `u32` construction style key. When a body
 record of `CLSID_JMPartOwner` (§12.3) carries a non-zero style key that
 resolves in the library, the decoder binds that appearance to the body.
-Otherwise it binds the model or construction style from `DefaultStyles` and
-adds `display.body-style-assumed`. A document that places occurrences, leaves
+Otherwise it binds the model or construction style from `DefaultStyles`. It adds
+`display.body-style-assumed` unless all of these conditions hold:
+
+- The body record of the body holds the style `0`.
+- A display cache of the body (§16.3) reads, and none of its faces states an
+  inherited body style key.
+- For a design body, the material (§2.3) names no face style, or it names the
+  style that the decoder binds.
+
+A document that places occurrences, leaves
 a body without a style binding, or has no bodies and no style bindings retains
 `attributes.decode-pending`.
 
@@ -4914,8 +5007,15 @@ When every face of a cache states one `owner_id` that matches a decoded body
 identifier from `MONIKER/BODY_ID_ATTRIB` (§12.1), the cache is emitted as a
 body tessellation (`Meshed::Body`). Inside that body, each `face_num` binds to
 the transferred face whose Parasolid `FACE.node_id` equals `face_num`.
-Otherwise the cache is emitted as a display tessellation (`Meshed::Display`)
-and the decoder adds `display.mesh-face-unbound`. A document without a
+Otherwise the cache is emitted as a display tessellation (`Meshed::Display`).
+
+The `owner_id` of a cache can be the identifier of a body in a partition that
+the decoder does not transfer (§10): a planar region of `DESIGNREGIONS.P_B`, or
+the flat pattern of `STREAM<n>FLAT<m>.P_B`. When exactly one body of these
+partitions has the identifier, the decoder states the owner on the display
+tessellation with the attributes `owner-partition`, the stream path, and
+`owner-body-key`, the identifier. In all other cases it adds
+`display.mesh-face-unbound`. A document without a
 transferred B-rep body still emits its stored caches as display tessellations.
 
 A `style_word` of `0` carries no own face style and binds no appearance. A

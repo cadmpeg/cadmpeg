@@ -133,6 +133,9 @@ pub(crate) struct ExactProfiles {
     plane_face_refs: HashMap<String, HashMap<usize, Vec<usize>>>,
     end_specs: HashMap<String, Vec<crate::carchive::reader::WalkedEndSpec>>,
     thin_walls: HashMap<String, Vec<(usize, u32)>>,
+    /// The motions of the moves and copies of bodies that the walk of each lane
+    /// read.
+    body_moves: HashMap<String, Vec<crate::carchive::reader::WalkedBodyMove>>,
     turn_ends: HashMap<String, Vec<(usize, u32)>>,
     surface_turns: HashMap<String, Vec<(usize, u32)>>,
     reference_lists: HashMap<String, Vec<crate::carchive::references::ReferenceList>>,
@@ -226,6 +229,26 @@ impl ExactProfiles {
 
     pub(crate) fn measured_lengths(&self, lane: &str) -> &[super::setbacks::MeasuredLength] {
         self.measured_lengths.get(lane).map_or(&[], Vec::as_slice)
+    }
+
+    /// Keep the motions of the moves and copies of bodies of the lane `lane`.
+    pub(crate) fn insert_body_moves(
+        &mut self,
+        lane: &str,
+        moves: Vec<crate::carchive::reader::WalkedBodyMove>,
+    ) {
+        self.body_moves.insert(lane.to_owned(), moves);
+    }
+
+    /// The motion of the one move or copy of bodies in `span` of the lane `lane`.
+    pub(crate) fn body_motion(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> Option<&crate::carchive::reader::BodyMotion> {
+        let moves = self.body_moves.get(lane)?.iter();
+        let held = sole::sole(moves.filter(|held| span.contains(&held.at)))?;
+        Some(&held.motion)
     }
 
     pub(crate) fn insert_thin_walls(&mut self, lane: &str, walls: Vec<(usize, u32)>) {
