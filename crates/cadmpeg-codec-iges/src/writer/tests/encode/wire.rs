@@ -407,10 +407,10 @@ fn a_trimmed_constituent_stays_whole_for_a_free_composite() {
     }
 }
 
-/// IGES 4.0 has no composite of one curve, so the free composite is not
-/// written. The constituent that it shares with the body is whole all the same.
+/// IGES 4.0 has no composite of one curve, so the constituent stands for the
+/// free composite. It is whole, though the body uses only a part of it.
 #[test]
-fn a_trimmed_constituent_stays_whole_where_its_free_composite_is_not_written() {
+fn a_trimmed_constituent_stays_whole_where_it_stands_for_its_free_composite() {
     let (mut decoded, [start, middle, end]) = composite_with_a_trimmed_constituent();
     {
         let mut ir = decoded.ir_mut();
@@ -440,10 +440,10 @@ fn a_trimmed_constituent_stays_whole_where_its_free_composite_is_not_written() {
     }
     let generated =
         crate::writer::tests::synthesize(decoded.ir(), IgesVersion::V4_0).expect("synthesis");
-    assert!(generated.losses.iter().any(|loss| {
-        loss.code == IgesLossCode::WriterFreeGeometryOmitted.kind()
-            && loss.message.contains("test:model:curve#free")
-    }));
+    assert!(!generated
+        .losses
+        .iter()
+        .any(|loss| loss.code == IgesLossCode::WriterFreeGeometryOmitted.kind()));
     let segments = loose_segments(decode(generated.bytes).ir());
     // The composite of the body, the edge on the constituent, and the whole
     // constituent, of which `middle` halves the length.
