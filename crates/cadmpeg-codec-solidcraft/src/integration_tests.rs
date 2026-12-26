@@ -1662,6 +1662,8 @@ fn cached_intermediate_states_validate_and_respect_chain_depth_limit() {
 mod live_chain;
 mod operation_sizes;
 mod patterns;
+mod point_clouds;
+mod selections;
 mod sketch_constructs;
 mod sketch_points;
 pub(crate) mod sketch_writer;

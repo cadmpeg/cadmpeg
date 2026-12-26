@@ -23,7 +23,7 @@ fn decoded(bytes: &[u8], depth: DecodeDepth) -> DecodeResult {
 
 /// The classes that the retained record whose id ends with `name` is marked
 /// with.
-fn marks(result: &DecodeResult, name: &str) -> BTreeSet<ArenaClass> {
+pub(super) fn marks(result: &DecodeResult, name: &str) -> BTreeSet<ArenaClass> {
     result
         .source_fidelity()
         .retained_records()

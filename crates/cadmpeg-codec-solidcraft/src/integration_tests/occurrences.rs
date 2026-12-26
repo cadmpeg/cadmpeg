@@ -72,3 +72,31 @@ fn an_occurrence_whose_transform_does_not_read_states_no_placement() {
     assert_eq!(losses.len(), 1);
     assert!(losses[0].starts_with("3 occurrences"));
 }
+
+#[test]
+fn a_hidden_nested_occurrence_is_written_as_its_path() {
+    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
+
+    let ir = crate::test_support::design_ir(&json!({
+        "format": "solidcraft/87", "name": "Nested", "units": "mm", "params": [], "features": [],
+        "components": [{"id": 1, "name": "Sub", "parent": 0}, {"id": 2, "name": "Leaf", "parent": 1}],
+        "occurrences": [
+            {"id": 1, "component": 1, "parent": 0},
+            {"id": 2, "component": 1, "parent": 0},
+            {"id": 3, "component": 2, "parent": 1}
+        ],
+        "visibility": {"hidden_occurrences": [[1, 3], [2]]}
+    }));
+    let plan = crate::test_support::encoder()
+        .plan(
+            EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit("solidcraft:json-v87")),
+        )
+        .unwrap();
+    let mut bytes = Vec::new();
+    plan.write_to(&mut bytes).unwrap();
+    let document: serde_json::Value = cadmpeg_core::serde_erase::json::from_slice(&bytes).unwrap();
+    assert_eq!(
+        document["visibility"]["hidden_occurrences"],
+        json!([[1, 3], [2]])
+    );
+}

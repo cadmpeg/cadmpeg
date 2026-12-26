@@ -1,0 +1,184 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The faces and edges that a dress-up feature picks, by their stored names.
+
+use cadmpeg_core::json;
+use serde_json::Value;
+
+use super::{features, loss_codes};
+use crate::loss::SolidcraftLossCode;
+
+/// The operations of a design that extrudes a rectangle as feature 2 and then
+/// makes `records`, and the loss codes of its decode.
+fn dressed(records: &[Value]) -> (Vec<Value>, Vec<String>) {
+    let mut timeline = vec![
+        json!({"id": 1, "name": "Sketch1", "suppressed": false, "type": "sketch",
+            "plane": {"type": "origin", "name": "XY"},
+            "sketch": {"points": [
+                {"id": "p1", "pos": [0.0, 0.0]}, {"id": "p2", "pos": [20.0, 0.0]},
+                {"id": "p3", "pos": [20.0, 10.0]}, {"id": "p4", "pos": [0.0, 10.0]}],
+             "curves": [
+                {"id": "c1", "type": "line", "a": 0, "b": 1},
+                {"id": "c2", "type": "line", "a": 1, "b": 2},
+                {"id": "c3", "type": "line", "a": 2, "b": 3},
+                {"id": "c4", "type": "line", "a": 3, "b": 0}]}}),
+        json!({"id": 2, "name": "Extrude1", "suppressed": false, "type": "extrude", "sketch": 1,
+            "profiles": {"type": "all"},
+            "extent": {"type": "distance", "distance": "5 mm", "direction": "positive"},
+            "operation": "new_body"}),
+    ];
+    timeline.extend_from_slice(records);
+    let document = json!({"format": "solidcraft/87", "name": "Picks", "units": "mm",
+        "params": [], "features": timeline});
+    let validation =
+        cadmpeg_ir::validate::validate_neutral(&crate::test_support::design_ir(&document)).unwrap();
+    assert!(validation.is_ok(), "{:?}", validation.findings);
+    let bytes = serde_json::to_vec(&document).unwrap();
+    let operations = features(&bytes)
+        .into_iter()
+        .map(|feature| feature["definition"]["operation"].clone())
+        .collect();
+    (operations, loss_codes(&bytes))
+}
+
+fn unread_selections(codes: &[String]) -> usize {
+    let code = SolidcraftLossCode::SelectionUnread.kind().to_string();
+    codes.iter().filter(|found| **found == code).count()
+}
+
+#[test]
+fn a_picked_face_is_the_face_that_its_name_states() {
+    let top = json!([[10.0, 5.0, 5.0]]);
+    let (operations, codes) = dressed(&[
+        json!({"id": 3, "name": "Shell", "type": "shell", "faces": top, "face_names": ["F2:top"],
+            "thickness": "1 mm", "direction": "inside"}),
+        json!({"id": 4, "name": "Raise", "type": "offset_face", "faces": top,
+            "face_names": ["F2:top"], "distance": "1 mm"}),
+        json!({"id": 5, "name": "Drop", "type": "delete_face", "faces": top,
+            "face_names": ["F2:top"]}),
+        json!({"id": 6, "name": "Draft", "type": "draft", "faces": [[10.0, 0.0, 2.0]],
+            "face_names": ["F2:side:c1"], "neutral": "XY", "angle": "3 deg"}),
+        json!({"id": 7, "name": "Thread", "type": "thread", "face": [10.0, 0.0, 2.0],
+            "face_names": ["F2:side:c1"], "designation": "M6"}),
+    ]);
+    let at = |index: usize, path: &str| operations[index]["value"].pointer(path).unwrap().clone();
+    for (index, path, role) in [
+        (2, "/removed", "end"),
+        (3, "/sets/0/faces", "end"),
+        (4, "/faces", "end"),
+        (5, "/sets/0/faces", "side"),
+        (6, "/face", "side"),
+    ] {
+        let selection = at(index, path);
+        assert_eq!(selection["picks"]["kind"], "named", "{selection}");
+        let pick = &selection["picks"]["value"][0];
+        assert_eq!(pick["target"]["kind"], "entity");
+        let name = &pick["target"]["value"]["value"];
+        assert_eq!(name["feature"], "solidcraft:design:feature#2");
+        assert_eq!(name["role"], role);
+    }
+    assert_eq!(unread_selections(&codes), 0, "{codes:?}");
+}
+
+#[test]
+fn a_picked_edge_lies_between_the_two_faces_of_its_name() {
+    let edge = json!([[10.0, 0.0, 5.0]]);
+    let (operations, codes) = dressed(&[
+        json!({"id": 3, "name": "Fillet", "type": "fillet", "edges": edge,
+            "edge_names": ["F2:side:c1|F2:top"], "radius": "1 mm"}),
+        json!({"id": 4, "name": "Chamfer", "type": "chamfer", "edges": edge,
+            "edge_names": ["F2:side:c1|F2:top"], "distance": "1 mm"}),
+    ]);
+    for operation in &operations[2..] {
+        let pick = &operation["value"]["sets"][0]["edges"]["picks"]["value"][0];
+        let name = &pick["target"]["value"];
+        assert_eq!(name["kind"], "bounded", "{operation}");
+        let roles: Vec<_> = name["value"]["faces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|face| face["value"]["role"].as_str().unwrap())
+            .collect();
+        assert_eq!(roles, ["end", "side"]);
+        assert_eq!(pick["native"]["value"]["value"], "F2:side:c1|F2:top");
+    }
+    assert_eq!(unread_selections(&codes), 0, "{codes:?}");
+}
+
+#[test]
+fn a_pick_without_a_name_that_parses_keeps_its_text_and_is_reported() {
+    let (operations, codes) = dressed(&[
+        json!({"id": 3, "name": "Fillet", "type": "fillet", "edges": [[10.0, 0.0, 5.0]],
+            "edge_names": ["F9:top|F2:top"], "radius": "1 mm"}),
+        json!({"id": 4, "name": "Raise", "type": "offset_face", "faces": [[10.0, 5.0, 5.0]],
+            "distance": "1 mm"}),
+    ]);
+    let edges = &operations[2]["value"]["sets"][0]["edges"];
+    assert_eq!(edges["picks"]["kind"], "unread");
+    assert!(edges["native"][0]
+        .as_str()
+        .unwrap()
+        .contains("F9:top|F2:top"));
+    assert_eq!(
+        operations[3]["value"]["sets"][0]["faces"]["picks"]["kind"],
+        "unread"
+    );
+    assert_eq!(unread_selections(&codes), 1, "{codes:?}");
+}
+
+#[test]
+fn a_hole_reads_its_start_face_and_the_tip_below_its_recess() {
+    let hole = |id: u32, treatment: Value| {
+        json!({"id": id, "name": "Hole", "type": "hole", "position": [10, 5, 5],
+            "direction": [0.0, 0.0, -1.0], "diameter": "3 mm", "depth": "4 mm",
+            "hole": treatment, "face_names": ["F2:top"], "body": "Body1"})
+    };
+    let (operations, codes) = dressed(&[
+        hole(
+            3,
+            json!({"type": "counterbore", "cb_diameter": "6 mm", "cb_depth": "1 mm",
+            "tip_angle": "118 deg"}),
+        ),
+        hole(
+            4,
+            json!({"type": "countersink", "cs_diameter": "6 mm", "cs_angle": "90 deg"}),
+        ),
+    ]);
+    let tip = 118.0_f64.to_radians();
+    let first = &operations[2]["value"];
+    let angle = first["shape"]["bottom"]["value"]["angle"]["value"]
+        .as_f64()
+        .unwrap();
+    assert!((angle - tip).abs() < 1.0e-12);
+    let second = &operations[3]["value"];
+    assert_eq!(second["shape"]["head"]["kind"], "countersink");
+    assert_eq!(second["shape"]["head"]["value"]["diameter"]["value"], 6.0);
+    for hole in [first, second] {
+        let start = &hole["start"]["picks"]["value"][0];
+        assert_eq!(start["target"]["value"]["value"]["role"], "end");
+        assert_eq!(
+            hole["targets"]["value"]["picks"]["value"][0]["target"]["value"],
+            "solidcraft:design:feature#2"
+        );
+    }
+    assert_eq!(unread_selections(&codes), 0, "{codes:?}");
+}
+
+#[test]
+fn a_hole_with_a_field_that_no_neutral_field_states_stays_native() {
+    for (field, value) in [
+        ("thread", json!({"designation": "M6"})),
+        ("points", json!([[4, 5, 5], [16, 5, 5]])),
+        ("reference", json!({"sketch": 1})),
+    ] {
+        let mut hole = json!({"id": 3, "name": "Hole", "type": "hole", "position": [10, 5, 5],
+            "direction": [0.0, 0.0, -1.0], "diameter": "3 mm", "hole": {"type": "simple"}});
+        hole[field] = value;
+        let (operations, codes) = dressed(&[hole]);
+        assert_eq!(operations[2]["kind"], "native", "{field}");
+        assert!(operations[2]["value"]["native_options"]
+            .as_object()
+            .unwrap()
+            .contains_key(&format!("solidcraft:{field}")));
+        assert!(codes.contains(&SolidcraftLossCode::HistoryUndecoded.kind().to_string()));
+    }
+}

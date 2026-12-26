@@ -335,6 +335,10 @@ impl Tally {
 
 pub(crate) const PROFILE_ON_AXIS_MM: f64 = 1.0e-9;
 
+/// How far a sketch point may lie from the end or centre of the curve that it
+/// defines.
+pub(crate) const POINT_ROLE_AGREEMENT_MM: f64 = 1.0e-5;
+
 const FULL_TURN_ROUNDING: f64 = 1.0e-12;
 
 const TYPED: &[&str] = &[

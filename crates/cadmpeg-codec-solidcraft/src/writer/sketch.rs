@@ -4,6 +4,7 @@
 mod offset;
 mod pattern;
 
+use crate::history::POINT_ROLE_AGREEMENT_MM;
 use cadmpeg_core::{json, CodecError};
 use cadmpeg_ir::design::construction::{
     ConstructionInput, FrameValue, InputReference, InputRole, Relation, Subject,
@@ -1322,8 +1323,6 @@ fn constraint(
     }
     Ok(Some(record))
 }
-
-const POINT_ROLE_AGREEMENT_MM: f64 = 1.0e-5;
 
 const EMITTED_FRAME_AGREEMENT: f64 = 1.0e-6;
 

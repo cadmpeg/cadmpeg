@@ -3799,6 +3799,7 @@ mod tests {
     mod lowering;
     mod native_unlock;
     mod profile_correctness;
+    mod record_rules;
     mod split_face_pattern;
     mod stale_import;
     mod stored_base;

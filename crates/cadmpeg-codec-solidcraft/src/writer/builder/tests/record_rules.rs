@@ -1,0 +1,622 @@
+// SPDX-License-Identifier: Apache-2.0
+//! What the writer states of the bodies, patterns, joints, and looks that a
+//! `SolidCraft` document stated.
+
+use super::*;
+use crate::test_support::design_ir;
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceLimits};
+use cadmpeg_ir::codec::write::{ArenaCoverage, ArenaDisposition};
+use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_test_support::solidcraft::rectangle;
+
+fn plate() -> Vec<Value> {
+    vec![
+        rectangle(
+            1,
+            "Sketch",
+            &json!({"type": "origin", "name": "XY"}),
+            [[0.0, 0.0], [40.0, 0.0], [40.0, 30.0], [0.0, 30.0]],
+        ),
+        json!({"id": 2, "name": "Plate", "type": "extrude", "sketch": 1,
+            "profiles": {"type": "all"}, "operation": "new_body",
+            "extent": {"distance": "10 mm", "direction": "positive"}}),
+    ]
+}
+
+fn block(id: u64, operation: &str) -> Value {
+    json!({"id": id, "name": format!("Block{id}"), "type": "box", "corner": [100.0, 0.0, 0.0],
+        "length": "5 mm", "width": "5 mm", "height": "5 mm", "operation": operation})
+}
+
+fn split_top(plane: u64) -> [Value; 2] {
+    [
+        json!({"id": plane, "name": "Plane", "type": "construction_plane",
+            "plane": {"type": "offset", "base": {"type": "origin", "name": "XZ"}, "distance": "10 mm"}}),
+        json!({"id": plane + 1, "name": "Split", "type": "split_face", "body": "Body1",
+            "faces": [[20.0, 15.0, 10.0]], "face_names": ["F2:top"],
+            "plane": {"type": "construction", "feature": plane}}),
+    ]
+}
+
+fn read(features: Vec<Value>) -> CadIr {
+    design_ir(
+        &json!({"format": "solidcraft/87", "name": "Design", "units": "mm", "params": [],
+        "features": features}),
+    )
+}
+
+fn write(ir: &CadIr) -> Result<super::super::GeneratedDocument, CodecError> {
+    document(
+        ir,
+        Encoding::Json,
+        Some(super::super::super::import::test_step_exporter),
+    )
+}
+
+fn records(features: Vec<Value>) -> Value {
+    write(&read(features)).unwrap().0["features"].take()
+}
+
+fn codes(losses: &[LossNote], code: SolidcraftLossCode) -> usize {
+    losses
+        .iter()
+        .filter(|loss| loss.code == code.kind())
+        .count()
+}
+
+#[test]
+fn a_scaled_or_deleted_body_gives_no_face_to_a_later_feature() {
+    let scale = |suppressed| {
+        json!({"id": 3, "name": "Scale", "type": "scale", "bodies": ["Body1"],
+            "origin": [0.0, 0.0, 0.0], "factor": "2", "suppressed": suppressed})
+    };
+    let design = |change: Vec<Value>, plane| {
+        let mut features = plate();
+        features.extend(change);
+        features.extend(split_top(plane));
+        read(features)
+    };
+    assert!(write(&design(vec![scale(true)], 4)).is_ok());
+    let removed = json!({"id": 4, "name": "Remove", "type": "remove", "bodies": ["Body1"]});
+    for ir in [
+        design(vec![scale(false)], 4),
+        design(vec![block(3, "new_body"), removed], 5),
+    ] {
+        let reason = refusal(write(&ir));
+        assert!(reason.contains("lineage is unavailable"), "{reason}");
+    }
+}
+
+#[test]
+fn a_deleted_body_does_not_stop_a_feature_on_the_body_that_remains() {
+    let mut features = plate();
+    features.extend([
+        block(3, "new_body"),
+        json!({"id": 4, "name": "Remove", "type": "remove", "bodies": ["Body1"]}),
+        block(5, "cut"),
+    ]);
+    assert_eq!(records(features)[4]["operation"], "cut");
+}
+
+#[test]
+fn a_copied_body_takes_the_next_body_name() {
+    let design = |suppressed: bool| {
+        let mut features = plate();
+        features.extend([
+            json!({"id": 3, "name": "Copy", "type": "move", "bodies": ["Body1"], "copy": true,
+                "translate": ["50 mm", "0 mm", "0 mm"], "suppressed": suppressed}),
+            block(4, "new_body"),
+        ]);
+        read(features)
+    };
+    assert!(write(&design(true)).is_ok());
+    let reason = refusal(write(&design(false)));
+    assert!(reason.contains("body counter is unavailable"), "{reason}");
+}
+
+fn pin_pattern(layout: &Value) -> CadIr {
+    let path = rectangle(
+        1,
+        "Path",
+        &json!({"type": "origin", "name": "XY"}),
+        [[0.0, 0.0], [40.0, 0.0], [40.0, 30.0], [0.0, 30.0]],
+    );
+    read(vec![
+        path,
+        json!({"id": 2, "name": "Pin", "type": "cylinder", "base": [22.0, 0.0, 0.0],
+            "axis": [0.0, 0.0, 1.0], "radius": "3 mm", "height": "5 mm", "operation": "new_body"}),
+        json!({"id": 3, "name": "Pattern", "type": "pattern", "features": [2], "pattern": layout}),
+    ])
+}
+
+fn layout_of(ir: &CadIr) -> &cadmpeg_ir::design::ops::shared::PatternLayout {
+    ir.design
+        .features
+        .iter()
+        .find_map(|feature| match &feature.definition.operation {
+            FeatureOperation::Pattern(pattern) => Some(&pattern.layout),
+            _ => None,
+        })
+        .unwrap()
+}
+
+#[test]
+fn a_centred_pattern_and_a_path_pattern_read_back_as_they_were() {
+    use cadmpeg_ir::design::ops::shared::PatternLayout;
+    let axis = json!([0.0, 0.0, 1.0]);
+    for layout in [
+        json!({"type": "rectangular", "dir1": [1.0, 0.0, 0.0], "count1": "3", "spacing1": "8 mm",
+            "alignment": "center", "dir2": [0.0, 1.0, 0.0], "count2": "2", "spacing2": "9 mm",
+            "alignment2": "center"}),
+        json!({"type": "circular", "origin": [0.0, 0.0, 0.0], "axis": axis, "count": "4",
+            "angle": "90 deg", "alignment": "center"}),
+        json!({"type": "path", "path_sketch": 1, "path": ["c1", "c2"], "count": "3",
+            "spacing": "8 mm"}),
+        json!({"type": "path", "path_sketch": 1, "path": ["c1", "c2"], "count": "3",
+            "spacing": "20 mm", "extent": true}),
+    ] {
+        let first = pin_pattern(&layout);
+        let again = design_ir(&write(&first).unwrap().0);
+        match (layout_of(&first), layout_of(&again)) {
+            (
+                PatternLayout::Path { path, run, .. },
+                PatternLayout::Path {
+                    path: path_again,
+                    run: run_again,
+                    ..
+                },
+            ) => {
+                assert_eq!(run, run_again);
+                let picks = |path: &cadmpeg_ir::design::options::PathRef| match &path.picks {
+                    Picks::Named(picks) => picks.as_slice().len(),
+                    _ => panic!("named curves"),
+                };
+                assert_eq!(picks(path), 2);
+                assert_eq!(picks(path_again), 2);
+            }
+            (first, again) => assert_eq!(first, again),
+        }
+    }
+}
+
+#[test]
+fn a_body_pattern_whose_copies_stand_on_the_seed_is_refused() {
+    let circular = |angle: &str| {
+        json!({"type": "circular", "origin": [0.0, 0.0, 0.0], "axis": [0.0, 0.0, 1.0],
+            "count": "3", "angle": angle})
+    };
+    let linear = |count: &str, spacing: &str| {
+        json!({"type": "rectangular", "dir1": [1.0, 0.0, 0.0], "count1": count,
+            "spacing1": spacing})
+    };
+    for layout in [circular("360 deg"), circular("40 deg"), linear("1", "0 mm")] {
+        assert!(write(&pin_pattern(&layout)).is_ok(), "{layout}");
+    }
+    for layout in [
+        circular("0 deg"),
+        circular("400 deg"),
+        linear("3", "0 mm"),
+        linear("3", "1000000000 mm"),
+    ] {
+        let reason = refusal(write(&pin_pattern(&layout)));
+        assert!(reason.contains("pattern"), "{layout}: {reason}");
+    }
+}
+
+#[test]
+fn a_refused_body_operation_names_its_cause() {
+    use cadmpeg_ir::design::ops::body::{TransformBodies, TransformMode};
+    let mut features = plate();
+    features.push(
+        json!({"id": 3, "name": "Move", "type": "move", "bodies": ["Body1"], "copy": false,
+        "translate": ["5 mm", "0 mm", "0 mm"]}),
+    );
+    let moved = read(features);
+    let edits: [fn(&mut TransformBodies); 4] = [
+        |op| op.bodies.at = Anchor::Current,
+        |op| op.bodies.picks = Picks::Unread,
+        |op| {
+            op.mode = Some(TransformMode::Copy {
+                count: Some(Dimension::Literal(3)),
+                divisions: None,
+            });
+        },
+        |op| {
+            op.native_options.insert(
+                cadmpeg_ir::codec_name!("test:option"),
+                cadmpeg_ir::design::options::NativeOption::Bool(Dimension::Literal(true)),
+            );
+        },
+    ];
+    let reasons: BTreeSet<String> = edits
+        .into_iter()
+        .map(|edit| {
+            let mut ir = moved.clone();
+            let FeatureOperation::TransformBodies(op) =
+                &mut design_feature(&mut ir, "Move").definition.operation
+            else {
+                panic!("a move")
+            };
+            edit(op);
+            refusal(write(&ir))
+        })
+        .collect();
+    assert_eq!(reasons.len(), 4, "{reasons:?}");
+}
+
+fn design_feature<'a>(ir: &'a mut CadIr, name: &str) -> &'a mut Feature {
+    ir.design
+        .features
+        .iter_mut()
+        .find(|feature| feature.name.as_deref() == Some(name))
+        .unwrap()
+}
+
+#[test]
+fn a_combine_takes_bodies_as_every_body_operation_does() {
+    let mut features = plate();
+    features.extend([
+        block(3, "new_body"),
+        json!({"id": 4, "name": "Combine", "type": "combine", "target": "Body1",
+            "tools": ["Body2"], "operation": "join", "keep_tools": false}),
+    ]);
+    let ir = read(features.clone());
+    assert_eq!(write(&ir).unwrap().0["features"][3]["type"], "combine");
+    let mut current = ir;
+    let FeatureOperation::Combine(combine) =
+        &mut design_feature(&mut current, "Combine").definition.operation
+    else {
+        panic!("a combine")
+    };
+    combine.tools.at = Anchor::Current;
+    refusal(write(&current));
+}
+
+#[test]
+fn a_primitive_keeps_the_bodies_that_it_changes() {
+    let mut features = plate();
+    let mut cut = block(4, "cut");
+    cut["targets"] = json!(["Body1"]);
+    features.extend([block(3, "new_body"), cut]);
+    let records = records(features);
+    assert_eq!(records[3]["operation"], "cut");
+    assert_eq!(records[3]["targets"], json!(["Body1"]));
+}
+
+#[test]
+fn a_full_sphere_is_written_in_every_orientation() {
+    let mut ir = read(vec![
+        json!({"id": 1, "name": "Ball", "type": "sphere", "center": [1.0, 2.0, 3.0],
+            "radius": "4 mm", "operation": "new_body"}),
+    ]);
+    let FeatureOperation::Primitive(ball) =
+        &mut design_feature(&mut ir, "Ball").definition.operation
+    else {
+        panic!("a primitive")
+    };
+    let mut frame = design::frame(UnitVector3::X_AXIS);
+    frame.origin = point3(1.0, 2.0, 3.0);
+    ball.placement = Some(construction(Vec::new(), Some(frame)));
+    let records = write(&ir).unwrap().0;
+    assert_eq!(records["features"][0]["type"], "sphere");
+    assert_eq!(records["features"][0]["center"], json!([1.0, 2.0, 3.0]));
+}
+
+#[test]
+fn a_new_body_takes_its_name_from_the_feature_that_made_it() {
+    use cadmpeg_ir::design::names::NameEntry;
+    use cadmpeg_ir::design::ops::body::{DeleteBodies, Retention};
+    let mut ir = design::cube();
+    design::push_sketch(
+        &mut ir,
+        "Sketch",
+        design::frame(UnitVector3::Z_AXIS),
+        design::polygon(&[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]]),
+    );
+    design::push_extrusion(&mut ir, "Extrude", "Sketch", Boolean::NewBody, 10.0);
+    let unproduced = ir.geometry.bodies[0].clone();
+    let mut made = unproduced.clone();
+    made.id = "synthetic:test:body#made".try_into().unwrap();
+    let mut delta = StateDelta::default();
+    delta.names.insert(
+        EntityRef::Body(made.id.clone()),
+        Some(NameEntry {
+            name: Some(TopoName::Generated {
+                kind: NameKind::Body,
+                feature: design::feature_id("Extrude"),
+                role: Some(GenerationRole::Body),
+                generator: None,
+                index: Some(0),
+            }),
+            native: None,
+        }),
+    );
+    delta.records.bodies = vec![unproduced.clone(), made.clone()];
+    ir.design.evaluations.push(Evaluation {
+        id: "synthetic:test:evaluation#extrude".try_into().unwrap(),
+        scope: ir.design.scopes[0].definition.clone(),
+        configuration: None,
+        of: Evaluated::State(Position::After(Member::Feature(design::feature_id(
+            "Extrude",
+        )))),
+        status: EvaluationStatus::Current,
+        content: Some(StateContent {
+            base: StateBase::Empty,
+            delta,
+        }),
+        native_ref: None,
+    });
+    let delete = |id| {
+        let mut ir = ir.clone();
+        let mut pick = Picked::new(PickTarget::Native { within: None });
+        pick.resolved = Some(vec![EntityRef::Body(id)]);
+        let mut bodies = design::picked(PickTarget::Native { within: None });
+        bodies.picks = Picks::Named(Members::new(vec![pick]).unwrap());
+        design::push_feature(
+            &mut ir,
+            "Remove",
+            FeatureOperation::DeleteBodies(Box::new(DeleteBodies {
+                bodies,
+                retain: Some(Retention::DeleteSelected),
+                native_options: NativeOptions::new(),
+                source_settings: NativeOptions::new(),
+            })),
+        );
+        document(&ir, Encoding::Json, None)
+    };
+    let written = delete(made.id).unwrap().0;
+    assert_eq!(written["features"][2]["bodies"][0], "Body1");
+    refusal(delete(unproduced.id));
+}
+
+#[test]
+fn a_suppressed_import_takes_no_body_name() {
+    use cadmpeg_ir::design::feature::StoredOrigin;
+    let mut ir = design::cube();
+    let body = ir.geometry.bodies[0].id.clone();
+    design::push_feature(
+        &mut ir,
+        "Import",
+        FeatureOperation::Stored {
+            bodies: Some(vec![body]),
+            tessellations: Vec::new(),
+            origin: StoredOrigin::Base {},
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+        },
+    );
+    design::feature(&mut ir, "Import").suppressed = Some(Dimension::Literal(true));
+    ir.design.evaluations.push(Evaluation {
+        id: "synthetic:test:evaluation#import".try_into().unwrap(),
+        scope: ir.design.scopes[0].definition.clone(),
+        configuration: None,
+        of: Evaluated::State(Position::After(Member::Feature(design::feature_id(
+            "Import",
+        )))),
+        status: EvaluationStatus::Current,
+        content: Some(StateContent {
+            base: StateBase::Empty,
+            delta: StateDelta {
+                records: ir.geometry.clone(),
+                ..Default::default()
+            },
+        }),
+        native_ref: None,
+    });
+    let pad = [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]];
+    design::push_sketch(
+        &mut ir,
+        "Sketch",
+        design::frame(UnitVector3::Z_AXIS),
+        design::polygon(&pad),
+    );
+    design::push_extrusion(&mut ir, "Boss", "Sketch", Boolean::NewBody, 10.0);
+    cut_of(&mut ir, "Cut", "Sketch", "Boss", 2.0);
+    let written = write(&ir).unwrap().0;
+    assert_eq!(feature(&written, "Import")["suppressed"], true);
+    assert_eq!(feature(&written, "Cut")["targets"], json!(["Body1"]));
+}
+
+#[test]
+fn a_write_resolves_states_within_the_limits_of_its_caller() {
+    let ir = crate::integration_tests::sketch_writer::dependency_cut_ir();
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy {
+        limits: ResourceLimits {
+            max_state_chain_depth: 0,
+            ..ResourceLimits::default()
+        },
+    };
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let written = super::super::build_document(
+        &ctx,
+        &ir,
+        Encoding::Json,
+        Some(super::super::super::import::test_step_exporter),
+    );
+    assert!(matches!(written, Err(CodecError::ResourceLimit(_))));
+}
+
+#[test]
+fn each_feature_that_moves_the_cut_is_named() {
+    let mut ir = crate::integration_tests::sketch_writer::dependency_cut_ir();
+    ir.design.features[2].definition.operation = ir.design.features[0].definition.operation.clone();
+    let mut later = ir.design.evaluations[0].clone();
+    later.id = "synthetic:test:evaluation#later".try_into().unwrap();
+    later.of = Evaluated::State(Position::After(Member::Feature(
+        ir.design.features[2].id.clone(),
+    )));
+    ir.design.evaluations.push(later);
+    let (written, _, _, _, losses) = write(&ir).unwrap();
+    assert_eq!(written["features"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        codes(&losses, SolidcraftLossCode::WriterHistoryStepFallback),
+        2
+    );
+}
+
+#[test]
+fn a_joint_option_without_a_record_is_reported() {
+    let snap = json!({"type": "frame", "origin": [0, 0, 0], "x": [1, 0, 0], "z": [0, 0, 1]});
+    let mut ir = design_ir(&json!({
+        "format": "solidcraft/87", "name": "Pair", "units": "mm", "params": [], "features": [],
+        "components": [{"id": 1, "name": "Part", "parent": 0}],
+        "occurrences": [{"id": 1, "component": 1, "parent": 0}, {"id": 2, "component": 1, "parent": 0}],
+        "assembly": {"joints": [{"id": 1, "name": "Joint", "kind": "cylindrical", "values": [0.25, 7.0],
+            "a": {"occurrence": 1, "snap": snap}, "b": {"occurrence": 2, "snap": snap}}]}
+    }));
+    let options = |ir: &CadIr| {
+        codes(
+            &write(ir).unwrap().4,
+            SolidcraftLossCode::WriterJointOptionOmitted,
+        )
+    };
+    assert_eq!(options(&ir), 0);
+    let FeatureOperation::Joint(joint) = &mut design_feature(&mut ir, "Joint").definition.operation
+    else {
+        panic!("a joint")
+    };
+    joint
+        .native_options
+        .remove(&cadmpeg_ir::codec_name!("solidcraft:distance"));
+    assert_eq!(options(&ir), 1);
+}
+
+#[test]
+fn a_refused_joint_names_its_cause() {
+    use cadmpeg_ir::design::construction::FrameAxis;
+    use cadmpeg_ir::design::ops::shared::{Joint, JointKind, JointMotion};
+    let snap = json!({"type": "frame", "origin": [0, 0, 0], "x": [1, 0, 0], "z": [0, 0, 1]});
+    let ir = design_ir(&json!({
+        "format": "solidcraft/87", "name": "Pair", "units": "mm", "params": [], "features": [],
+        "components": [{"id": 1, "name": "Part", "parent": 0}],
+        "occurrences": [{"id": 1, "component": 1, "parent": 0}, {"id": 2, "component": 1, "parent": 0}],
+        "assembly": {"joints": [{"id": 1, "name": "Joint", "kind": "revolute",
+            "a": {"occurrence": 1, "snap": snap}, "b": {"occurrence": 2, "snap": snap}}]}
+    }));
+    let edits: [fn(&mut Joint); 3] = [
+        |joint| joint.kind = JointKind::Concentric,
+        |joint| {
+            let JointKind::Motion { motion, .. } = &mut joint.kind else {
+                panic!("a motion")
+            };
+            *motion = JointMotion::Revolute { axis: FrameAxis::X };
+        },
+        |joint| {
+            let JointKind::Motion { offset, .. } = &mut joint.kind else {
+                panic!("a motion")
+            };
+            offset.z = Some(Dimension::Parameter(
+                "synthetic:test:parameter#gap".try_into().unwrap(),
+            ));
+        },
+    ];
+    let reasons: BTreeSet<String> = edits
+        .into_iter()
+        .map(|edit| {
+            let mut ir = ir.clone();
+            let FeatureOperation::Joint(joint) =
+                &mut design_feature(&mut ir, "Joint").definition.operation
+            else {
+                panic!("a joint")
+            };
+            edit(joint);
+            refusal(write(&ir))
+        })
+        .collect();
+    assert_eq!(reasons.len(), 3, "{reasons:?}");
+}
+
+#[test]
+fn a_look_is_written_on_its_body_and_on_its_named_face() {
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+    use cadmpeg_ir::design::names::{NameEntry, NameTable};
+    let red = json!({"name": "Red", "color": [255, 0, 0], "opacity": 1.0});
+    let decoded = |faces: Value| {
+        let bytes = crate::test_support::cached_design_editing(|document| {
+            document["appearances"] = json!({"bodies": {"Body1": red}, "faces": faces});
+        });
+        let decoded = crate::SolidcraftCodec
+            .decode(
+                &mut Cursor::new(bytes),
+                &DecodeOptions {
+                    demand: cadmpeg_core::decode::DecodeDepth::Design.into(),
+                    ..DecodeOptions::default()
+                },
+            )
+            .unwrap();
+        cadmpeg_test_support::EditableDecodeResult::from(decoded)
+            .ir()
+            .clone()
+    };
+    let looks = |ir: &CadIr| {
+        let body = exported(
+            ir,
+            Encoding::Json,
+            super::super::super::import::test_step_exporter,
+        );
+        let document: Value = cadmpeg_core::serde_erase::json::from_slice(&body.bytes).unwrap();
+        let ArenaCoverage::Declared(coverage) = body.coverage else {
+            panic!("declared arenas")
+        };
+        assert_eq!(coverage.appearances, coverage.appearance_bindings);
+        let omitted = codes(&body.losses, SolidcraftLossCode::WriterFaceLookOmitted);
+        (
+            document["appearances"].clone(),
+            coverage.appearances,
+            omitted,
+        )
+    };
+
+    let (written, coverage, omitted) = looks(&decoded(json!([])));
+    assert_eq!(written["bodies"]["Body1"]["color"], json!([255, 0, 0]));
+    assert_eq!((coverage, omitted), (ArenaDisposition::Written, 0));
+
+    let mut ir = decoded(
+        json!([{"body": "Body1", "point": [10.0, 0.0, 2.0], "name": "F2:side",
+        "look": {"name": "Blue", "color": [0, 0, 255], "opacity": 0.5}}]),
+    );
+    let (written, coverage, omitted) = looks(&ir);
+    assert!(written.get("faces").is_none());
+    assert_eq!((coverage, omitted), (ArenaDisposition::Reported, 1));
+
+    let face = ir
+        .geometry
+        .faces
+        .iter()
+        .find(|face| cadmpeg_test_support::appearance::stated_color(&ir, &face.id).is_some())
+        .unwrap()
+        .id
+        .clone();
+    let extrude = ir
+        .design
+        .features
+        .iter()
+        .find(|feature| matches!(feature.definition.operation, FeatureOperation::Extrude(_)))
+        .unwrap()
+        .id
+        .clone();
+    let mut names = ir.design.names.entries().clone();
+    names.insert(
+        EntityRef::Face(face),
+        NameEntry {
+            name: Some(TopoName::Generated {
+                kind: NameKind::Face,
+                feature: extrude,
+                role: Some(GenerationRole::End),
+                generator: None,
+                index: None,
+            }),
+            native: None,
+        },
+    );
+    ir.design.names = NameTable::from(names);
+    let (written, coverage, omitted) = looks(&ir);
+    let [record] = written["faces"].as_array().unwrap().as_slice() else {
+        panic!("one face look")
+    };
+    assert_eq!(record["body"], "Body1");
+    assert_eq!(record["name"], "F2:top");
+    assert_eq!(record["look"]["color"], json!([0, 0, 255]));
+    assert_eq!((coverage, omitted), (ArenaDisposition::Written, 0));
+}

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The patterns that a document states.
 
-use super::{features, literal};
+use super::{bound, features, literal};
 use cadmpeg_core::json;
 
 #[test]
@@ -54,5 +54,35 @@ fn a_circular_pattern_spans_its_total_angle() {
         );
         assert_eq!(layout["axis"]["resolved"]["direction"]["z"], z);
         assert_eq!(&layout["angular"]["sides"], sides);
+    }
+}
+
+#[test]
+fn a_linear_run_that_states_its_extent_spans_it() {
+    let document = json!({
+        "format": "solidcraft/57", "name": "Row", "units": "mm",
+        "params": [{"name": "reach", "expr": "20 mm", "unit": "mm", "model": false}],
+        "features": [
+            {"id": 1, "name": "Pin1", "suppressed": false, "type": "cylinder",
+             "base": [0, 0, 0], "axis": [0.0, 0.0, 1.0], "radius": "3", "height": "5",
+             "operation": "new_body"},
+            {"id": 2, "name": "Row1", "suppressed": false, "type": "pattern", "features": [1],
+             "pattern": {"type": "rectangular", "dir1": [1.0, 0.0, 0.0], "count1": "3",
+                "spacing1": "0 mm", "distance1": "count_extent", "extent1": "reach",
+                "dir2": [0.0, 1.0, 0.0], "count2": "2", "spacing2": "7 mm",
+                "distance2": "count_extent", "extent2": "-12 mm"}},
+        ]
+    });
+    let features = features(&serde_json::to_vec(&document).unwrap());
+    let layout = &features[1]["definition"]["operation"]["value"]["layout"]["value"];
+    for (run, count, span, axis, direction) in [
+        ("first", 3, bound("reach"), "x", 1.0),
+        ("second", 2, literal(12.0), "y", -1.0),
+    ] {
+        assert_eq!(
+            layout[run]["run"]["spacing"],
+            json!({"kind": "span", "value": {"count": literal(count), "span": span}})
+        );
+        assert_eq!(layout[run]["direction"]["resolved"][axis], direction);
     }
 }

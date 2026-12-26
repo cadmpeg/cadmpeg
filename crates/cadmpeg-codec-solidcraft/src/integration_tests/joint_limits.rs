@@ -133,3 +133,20 @@ fn a_joint_limit_with_one_side_has_no_record() {
     limits.max = None;
     assert!(written(&ir).is_err());
 }
+
+#[test]
+fn a_relation_joint_is_written_as_it_was_read() {
+    for kind in ["parallel", "perpendicular", "angle"] {
+        for flip in [false, true] {
+            let ir = crate::test_support::design_ir(&pair(kind, flip, &json!([]), &json!([])));
+            let record = written(&ir).unwrap();
+            assert_eq!(record["kind"], kind);
+            assert_eq!(record["flip"], flip);
+            assert_eq!(record["a"]["occurrence"], 1);
+            assert_eq!(record["b"]["occurrence"], 2);
+            if kind == "angle" {
+                assert_eq!(record["angle"], 0.5);
+            }
+        }
+    }
+}

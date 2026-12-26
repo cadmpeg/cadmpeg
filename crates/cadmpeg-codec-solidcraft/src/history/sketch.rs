@@ -472,6 +472,7 @@ fn clamped_uniform(count: usize, degree: usize) -> Vec<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::history::POINT_ROLE_AGREEMENT_MM;
 
     fn sketch_points(positions: &[[f64; 2]]) -> Vec<Option<SketchPoint>> {
         positions
@@ -500,6 +501,20 @@ mod tests {
         assert_eq!(radius.get(), 2.0);
         let (start, end) = (start.get(), end.get());
         assert!((start - TAU / 4.0).abs() < 1e-12 && (end - TAU).abs() < 1e-12);
+    }
+
+    #[test]
+    fn an_arc_ends_on_its_circle() {
+        let arc = json!({"type": "arc", "c": 0, "a": 1, "b": 2});
+        for (end, reads) in [
+            ([0.0, 2.0], true),
+            ([0.0, 2.0 + POINT_ROLE_AGREEMENT_MM / 2.0], true),
+            ([0.0, 5.0], false),
+            ([0.0, 0.0], false),
+        ] {
+            let points = sketch_points(&[[0.0, 0.0], [2.0, 0.0], end]);
+            assert_eq!(curve_geometry(&arc, &points).is_some(), reads, "{end:?}");
+        }
     }
 
     #[test]
