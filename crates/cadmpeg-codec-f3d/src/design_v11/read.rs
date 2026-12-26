@@ -3106,18 +3106,22 @@ impl<'a> Read<'a> {
                 *self.index.profile_curves.get(&key)?
             })
             .collect::<Option<Vec<_>>>()?;
-        let owner = selections.first()?.owner_text.parse::<u32>().ok()?;
+        let first = selections.first()?;
+        let owner = first.owner_text.parse::<u32>().ok()?;
+        let sketch = first.sketch_scope_record_index;
         let placement = self.sketch_placement(scope, u64::from(owner))?;
-        selections
-            .iter()
-            .all(|selection| {
+        let scoped = self.index.sketch_placements_by_scope.get(&(stream, sketch));
+        let joined = match scoped {
+            Some(only) => only.is_some() && placement.scope_record_index == Some(sketch),
+            None => placement.scope_record_index.is_none(),
+        };
+        (joined
+            && selections.iter().all(|selection| {
                 selection.owner_text.parse::<u32>() == Ok(owner)
-                    && match placement.scope_record_index {
-                        Some(sketch) => selection.sketch_scope_record_index == sketch,
-                        None => selection.scope_sketch_containers.contains(&owner),
-                    }
-            })
-            .then_some(placement)
+                    && selection.sketch_scope_record_index == sketch
+                    && (scoped.is_some() || selection.scope_sketch_containers.contains(&owner))
+            }))
+        .then_some(placement)
     }
 
     pub(super) fn sketch_normal(

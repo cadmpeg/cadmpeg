@@ -146,12 +146,17 @@ fn selections_that_name_no_one_planar_sketch_give_no_plane() {
     }
 }
 
-#[test]
-fn a_chain_without_a_sketch_scope_names_the_container_of_its_sketch() {
+fn past_face_of_a_container() -> Document {
     let mut document = past_face(8.0, to_face(true), false);
     let records = &mut document.records;
     records.design_sketch_placements[0].scope_record_index = None;
     records.design_profile_curve_selections[0].scope_sketch_containers = vec![41, 42];
+    document
+}
+
+#[test]
+fn a_chain_without_a_sketch_scope_names_the_container_of_its_sketch() {
+    let document = past_face_of_a_container();
     let stated = document.stated();
     assert!(target(limits(&stated).1).1.is_some());
     assert_eq!(reversed(&stated), Some(false));
@@ -173,5 +178,43 @@ fn a_sketch_of_an_unplaced_component_keeps_the_charges() {
         );
         assert_eq!(reversed(&stated), Some(byte));
         assert!(stated.noted(TARGET) && stated.noted(DIRECTION), "{byte}");
+    }
+}
+
+fn other_sketch_of_the_scope(document: &mut Document) {
+    let placements = &mut document.records.design_sketch_placements;
+    let mut other = placements[0].clone();
+    other.id = format!("{STREAM}:design-sketch-placement#43");
+    other.entity_id = "0_43".to_owned().try_into().unwrap();
+    other.scope_record_index = Some(SKETCH);
+    placements.push(other);
+}
+
+#[test]
+fn a_chain_record_that_does_not_name_the_sketch_alone_gives_no_plane() {
+    let mut two_chains = past_face_of_a_container();
+    let second = second_member(&mut two_chains);
+    second.scope_sketch_containers = vec![41, 42];
+    second.sketch_scope_record_index = SKETCH + 1;
+
+    let mut other_scope = past_face_of_a_container();
+    other_sketch_of_the_scope(&mut other_scope);
+
+    let mut own_scope = past_face_of_a_container();
+    own_scope.records.design_sketch_placements[0].scope_record_index = Some(SKETCH + 1);
+
+    let mut shared_scope = past_face(8.0, to_face(true), false);
+    other_sketch_of_the_scope(&mut shared_scope);
+
+    for (case, document) in [
+        ("two chain records", two_chains),
+        ("the scope of another sketch", other_scope),
+        ("a sketch with a scope of its own", own_scope),
+        ("a scope of two sketches", shared_scope),
+    ] {
+        let stated = document.stated();
+        assert_eq!(target(limits(&stated).1).1, None, "{case}");
+        assert_eq!(reversed(&stated), Some(true), "{case}");
+        assert!(stated.noted(DIRECTION), "{case}");
     }
 }
