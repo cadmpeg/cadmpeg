@@ -1293,9 +1293,24 @@ fn inverse(surface: &AnalyticSurface, point: V3, guide: [f64; 2]) -> Option<[f64
         SurfaceKind::Cylinder | SurfaceKind::Cone => [u, dz],
         SurfaceKind::Sphere => [u, (side * dz).portable_atan2(radial)],
         SurfaceKind::Torus => {
-            let tube = 1.0_f64.copysign(param(1)?);
-            let (across, along) = (tube * (radial - param(0)?), tube * dz);
-            [u, branch(along.portable_atan2(across), guide[1])]
+            let (major, minor) = (param(0)?, param(1)?);
+            let tube = 1.0_f64.copysign(minor);
+            let around = |radial: f64| {
+                let (across, along) = (tube * (radial - major), tube * dz);
+                branch(along.portable_atan2(across), guide[1])
+            };
+            let outer = [u, around(radial)];
+            if minor.abs() <= major.abs() {
+                return Some(outer);
+            }
+            let across_axis = branch(u + std::f64::consts::PI, guide[0]);
+            let inner = [across_axis, around(-radial)];
+            let off = |uv: [f64; 2]| (uv[0] - guide[0]).portable_hypot(uv[1] - guide[1]);
+            if off(inner) < off(outer) {
+                inner
+            } else {
+                outer
+            }
         }
         SurfaceKind::Plane | SurfaceKind::Extrusion | SurfaceKind::Revolution => return None,
     })
