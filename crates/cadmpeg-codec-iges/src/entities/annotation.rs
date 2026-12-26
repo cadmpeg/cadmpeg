@@ -988,6 +988,8 @@ pub(super) fn project(
     Ok(ProjectionOutcome { decoded, losses })
 }
 
+mod callouts;
+mod frame;
 pub(crate) mod notes;
 
 #[cfg(test)]

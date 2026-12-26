@@ -3194,7 +3194,7 @@ pub(crate) fn project_geometry(
             .retain(|point| !locations.contains(&point.id) || vertex_points.contains(&point.id));
     }
 
-    super::presentation::project(
+    let (outcome, line_colors) = super::presentation::project(
         ir,
         directory,
         parameters,
@@ -3205,8 +3205,8 @@ pub(crate) fn project_geometry(
             sequences: &sequences,
             admitted: &decoded,
         },
-    )?
-    .merge_into(&mut decoded, &mut losses);
+    )?;
+    outcome.merge_into(&mut decoded, &mut losses);
 
     let mut drawings = Vec::new();
     super::drawing::project(
@@ -3230,6 +3230,8 @@ pub(crate) fn project_geometry(
             pending: &mut notes,
             decoded: &decoded,
             trailing_pointer_analysis,
+            line_colors: &line_colors,
+            drawings: &mut drawings,
         },
     )?;
     outcome.merge_into(&mut decoded, &mut losses);

@@ -250,6 +250,10 @@ pub(super) struct Earlier<'a> {
     pub(super) admitted: &'a BTreeSet<u32>,
 }
 
+/// The appearance of the Directory color of each admitted Type 106 line
+/// display that has one, by Directory sequence.
+pub(super) type LineColors = BTreeMap<u32, AppearanceId>;
+
 pub(super) fn project(
     ir: &mut CadIr,
     directory: &[DirectoryEntry],
@@ -258,7 +262,7 @@ pub(super) fn project(
     global: &ProjectedGlobal,
     ctx: &DecodeContext<'_>,
     earlier: &Earlier<'_>,
-) -> Result<ProjectionOutcome, CodecError> {
+) -> Result<(ProjectionOutcome, LineColors), CodecError> {
     let Earlier {
         sequences,
         admitted,
@@ -712,6 +716,17 @@ pub(super) fn project(
         }
     }
 
+    let mut line_colors = LineColors::new();
+    for entry in directory.iter().filter(|entry| {
+        entry.entity_type == 106
+            && super::copious::presentation_form(entry.form)
+            && admitted.contains(&entry.sequence)
+    }) {
+        if let Some((id, color)) = entry.color.map(resolve).transpose()?.flatten() {
+            colors.state(&mut ir.model, &id, None, color, ctx)?;
+            line_colors.insert(entry.sequence, id);
+        }
+    }
     carriers::state(
         ir,
         &carriers::Sources {
@@ -727,9 +742,9 @@ pub(super) fn project(
         &mut losses,
     )?;
 
-    Ok(ProjectionOutcome { decoded, losses })
+    Ok((ProjectionOutcome { decoded, losses }, line_colors))
 }
 
-mod carriers;
+pub(super) mod carriers;
 #[cfg(test)]
 mod tests;

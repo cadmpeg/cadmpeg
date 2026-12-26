@@ -52,7 +52,932 @@
       "occurrences": [],
       "physical_materials": [],
       "physics_scenes": [],
-      "pmi": [],
+      "pmi": [
+        {
+          "definition": {
+            "assets": [],
+            "curves": [],
+            "form": {
+              "kind": "leader",
+              "path": [
+                [
+                  0.0,
+                  0.0
+                ],
+                [
+                  5.0,
+                  0.0
+                ],
+                [
+                  5.0,
+                  4.0
+                ]
+              ]
+            },
+            "kind": "presentation",
+            "placement": {
+              "kind": "plane",
+              "value": {
+                "plane": [
+                  [
+                    1.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  [
+                    0.0,
+                    1.0,
+                    0.0,
+                    0.0
+                  ],
+                  [
+                    0.0,
+                    0.0,
+                    1.0,
+                    3.0
+                  ]
+                ]
+              }
+            },
+            "semantics": []
+          },
+          "id": "iges:model:pmi#D1",
+          "native_options": {
+            "iges:arrowhead_form": {
+              "kind": "integer",
+              "value": {
+                "kind": "literal",
+                "value": 1
+              }
+            },
+            "iges:arrowhead_height": {
+              "kind": "length",
+              "value": {
+                "kind": "literal",
+                "value": 2.0
+              }
+            },
+            "iges:arrowhead_width": {
+              "kind": "length",
+              "value": {
+                "kind": "literal",
+                "value": 1.0
+              }
+            }
+          },
+          "source_settings": {},
+          "targets": [],
+          "visible": true
+        },
+        {
+          "definition": {
+            "assets": [],
+            "curves": [],
+            "form": {
+              "kind": "leader",
+              "path": [
+                [
+                  0.0,
+                  0.0
+                ],
+                [
+                  5.0,
+                  0.0
+                ],
+                [
+                  5.0,
+                  4.0
+                ]
+              ]
+            },
+            "kind": "presentation",
+            "placement": {
+              "kind": "plane",
+              "value": {
+                "plane": [
+                  [
+                    1.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  [
+                    0.0,
+                    1.0,
+                    0.0,
+                    0.0
+                  ],
+                  [
+                    0.0,
+                    0.0,
+                    1.0,
+                    3.0
+                  ]
+                ]
+              }
+            },
+            "semantics": []
+          },
+          "id": "iges:model:pmi#D11",
+          "native_options": {
+            "iges:arrowhead_form": {
+              "kind": "integer",
+              "value": {
+                "kind": "literal",
+                "value": 6
+              }
+            },
+            "iges:arrowhead_height": {
+              "kind": "length",
+              "value": {
+                "kind": "literal",
+                "value": 2.0
+              }
+            },
+            "iges:arrowhead_width": {
+              "kind": "length",
+              "value": {
+                "kind": "literal",
+                "value": 2.0
+              }
+            }
+          },
+          "source_settings": {},
+          "targets": [],
+          "visible": true
+        },
+        {
+          "definition": {
+            "assets": [],
+            "curves": [],
+            "form": {
+              "kind": "leader",
+              "path": [
+                [
+                  0.0,
+                  0.0
+                ],
+                [
+                  5.0,
+                  0.0
+                ],
+                [
+                  5.0,
+                  4.0
+                ]
+              ]
+            },
+            "kind": "presentation",
+            "placement": {
+              "kind": "plane",
+              "value": {
+                "plane": [
+                  [
+                    1.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  [
+                    0.0,
+                    1.0,
+                    0.0,
+                    0.0
+                  ],
+                  [
+                    0.0,
+                    0.0,
+                    1.0,
+                    3.0
+                  ]
+                ]
+              }
+            },
+            "semantics": []
+          },
+          "id": "iges:model:pmi#D13",
+          "native_options": {
+            "iges:arrowhead_form": {
+              "kind": "integer",
+              "value": {
+                "kind": "literal",
+                "value": 7
+              }
+            },
+            "iges:arrowhead_height": {
+              "kind": "length",
+              "value": {
+                "kind": "literal",
+                "value": 2.0
+              }
+            },
+            "iges:arrowhead_width": {
+              "kind": "length",
+              "value": {
+                "kind": "literal",
+                "value": 1.0
+              }
+            }
+          },
+          "source_settings": {},
+          "targets": [],
+          "visible": true
+        },
+        {
+          "definition": {
+            "assets": [],
+            "curves": [],
+            "form": {
+              "kind": "leader",
+              "path": [
+                [
+                  0.0,
+                  0.0
+                ],
+                [
+                  5.0,
+                  0.0
+                ],
+                [
+                  5.0,
+                  4.0
+                ]
+              ]
+            },
+            "kind": "presentation",
+            "placement": {
+              "kind": "plane",
+              "value": {
+                "plane": [
+                  [
+                    1.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  [
+                    0.0,
+                    1.0,
+                    0.0,
+                    0.0
+                  ],
+                  [
+                    0.0,
+                    0.0,
+                    1.0,
+                    3.0
+                  ]
+                ]
+              }
+            },
+            "semantics": []
+          },
+          "id": "iges:model:pmi#D15",
+          "native_options": {
+            "iges:arrowhead_form": {
+              "kind": "integer",
+              "value": {
+                "kind": "literal",
+                "value": 8
+              }
+            },
+            "iges:arrowhead_height": {
+              "kind": "length",
+              "value": {
+                "kind": "literal",
+                "value": 2.0
+              }
+            },
+            "iges:arrowhead_width": {
+              "kind": "length",
+              "value": {
+                "kind": "literal",
+                "value": 1.0
+              }
+            }
+          },
+          "source_settings": {},
+          "targets": [],
+          "visible": true
+        },
+        {
+          "definition": {
+            "assets": [],
+            "curves": [],
+            "form": {
+              "kind": "leader",
+              "path": [
+                [
+                  0.0,
+                  0.0
+                ],
+                [
+                  5.0,
+                  0.0
+                ],
+                [
+                  5.0,
+                  4.0
+                ]
+              ]
+            },
+            "kind": "presentation",
+            "placement": {
+              "kind": "plane",
+              "value": {
+                "plane": [
+                  [
+                    1.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  [
+                    0.0,
+                    1.0,
+                    0.0,
+                    0.0
+                  ],
+                  [
+                    0.0,
+                    0.0,
+                    1.0,
+                    3.0
+                  ]
+                ]
+              }
+            },
+            "semantics": []
+          },
+          "id": "iges:model:pmi#D17",
+          "native_options": {
+            "iges:arrowhead_form": {
+              "kind": "integer",
+              "value": {
+                "kind": "literal",
+                "value": 9
+              }
+            },
+            "iges:arrowhead_height": {
+              "kind": "length",
+              "value": {
+                "kind": "literal",
+                "value": 2.0
+              }
+            },
+            "iges:arrowhead_width": {
+              "kind": "length",
+              "value": {
+                "kind": "literal",
+                "value": 1.0
+              }
+            }
+          },
+          "source_settings": {},
+          "targets": [],
+          "visible": true
+        },
+        {
+          "definition": {
+            "assets": [],
+            "curves": [],
+            "form": {
+              "kind": "leader",
+              "path": [
+                [
+                  0.0,
+                  0.0
+                ],
+                [
+                  5.0,
+                  0.0
+                ],
+                [
+                  5.0,
+                  4.0
+                ]
+              ]
+            },
+            "kind": "presentation",
+            "placement": {
+              "kind": "plane",
+              "value": {
+                "plane": [
+                  [
+                    1.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  [
+                    0.0,
+                    1.0,
+                    0.0,
+                    0.0
+                  ],
+                  [
+                    0.0,
+                    0.0,
+                    1.0,
+                    3.0
+                  ]
+                ]
+              }
+            },
+            "semantics": []
+          },
+          "id": "iges:model:pmi#D19",
+          "native_options": {
+            "iges:arrowhead_form": {
+              "kind": "integer",
+              "value": {
+                "kind": "literal",
+                "value": 10
+              }
+            },
+            "iges:arrowhead_height": {
+              "kind": "length",
+              "value": {
+                "kind": "literal",
+                "value": 2.0
+              }
+            },
+            "iges:arrowhead_width": {
+              "kind": "length",
+              "value": {
+                "kind": "literal",
+                "value": 1.0
+              }
+            }
+          },
+          "source_settings": {},
+          "targets": [],
+          "visible": true
+        },
+        {
+          "definition": {
+            "assets": [],
+            "curves": [],
+            "form": {
+              "kind": "leader",
+              "path": [
+                [
+                  0.0,
+                  0.0
+                ],
+                [
+                  5.0,
+                  0.0
+                ],
+                [
+                  5.0,
+                  4.0
+                ]
+              ]
+            },
+            "kind": "presentation",
+            "placement": {
+              "kind": "plane",
+              "value": {
+                "plane": [
+                  [
+                    1.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  [
+                    0.0,
+                    1.0,
+                    0.0,
+                    0.0
+                  ],
+                  [
+                    0.0,
+                    0.0,
+                    1.0,
+                    3.0
+                  ]
+                ]
+              }
+            },
+            "semantics": []
+          },
+          "id": "iges:model:pmi#D21",
+          "native_options": {
+            "iges:arrowhead_form": {
+              "kind": "integer",
+              "value": {
+                "kind": "literal",
+                "value": 11
+              }
+            },
+            "iges:arrowhead_height": {
+              "kind": "length",
+              "value": {
+                "kind": "literal",
+                "value": 2.0
+              }
+            },
+            "iges:arrowhead_width": {
+              "kind": "length",
+              "value": {
+                "kind": "literal",
+                "value": 1.0
+              }
+            }
+          },
+          "source_settings": {},
+          "targets": [],
+          "visible": true
+        },
+        {
+          "definition": {
+            "assets": [],
+            "curves": [],
+            "form": {
+              "kind": "leader",
+              "path": [
+                [
+                  0.0,
+                  0.0
+                ],
+                [
+                  5.0,
+                  0.0
+                ],
+                [
+                  5.0,
+                  4.0
+                ]
+              ]
+            },
+            "kind": "presentation",
+            "placement": {
+              "kind": "plane",
+              "value": {
+                "plane": [
+                  [
+                    1.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  [
+                    0.0,
+                    1.0,
+                    0.0,
+                    0.0
+                  ],
+                  [
+                    0.0,
+                    0.0,
+                    1.0,
+                    3.0
+                  ]
+                ]
+              }
+            },
+            "semantics": []
+          },
+          "id": "iges:model:pmi#D23",
+          "native_options": {
+            "iges:arrowhead_form": {
+              "kind": "integer",
+              "value": {
+                "kind": "literal",
+                "value": 12
+              }
+            },
+            "iges:arrowhead_height": {
+              "kind": "length",
+              "value": {
+                "kind": "literal",
+                "value": 2.0
+              }
+            },
+            "iges:arrowhead_width": {
+              "kind": "length",
+              "value": {
+                "kind": "literal",
+                "value": 2.0
+              }
+            }
+          },
+          "source_settings": {},
+          "targets": [],
+          "visible": true
+        },
+        {
+          "definition": {
+            "assets": [],
+            "curves": [],
+            "form": {
+              "kind": "leader",
+              "path": [
+                [
+                  0.0,
+                  0.0
+                ],
+                [
+                  5.0,
+                  0.0
+                ],
+                [
+                  5.0,
+                  4.0
+                ]
+              ]
+            },
+            "kind": "presentation",
+            "placement": {
+              "kind": "plane",
+              "value": {
+                "plane": [
+                  [
+                    1.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  [
+                    0.0,
+                    1.0,
+                    0.0,
+                    0.0
+                  ],
+                  [
+                    0.0,
+                    0.0,
+                    1.0,
+                    3.0
+                  ]
+                ]
+              }
+            },
+            "semantics": []
+          },
+          "id": "iges:model:pmi#D3",
+          "native_options": {
+            "iges:arrowhead_form": {
+              "kind": "integer",
+              "value": {
+                "kind": "literal",
+                "value": 2
+              }
+            },
+            "iges:arrowhead_height": {
+              "kind": "length",
+              "value": {
+                "kind": "literal",
+                "value": 2.0
+              }
+            },
+            "iges:arrowhead_width": {
+              "kind": "length",
+              "value": {
+                "kind": "literal",
+                "value": 1.0
+              }
+            }
+          },
+          "source_settings": {},
+          "targets": [],
+          "visible": true
+        },
+        {
+          "definition": {
+            "assets": [],
+            "curves": [],
+            "form": {
+              "kind": "leader",
+              "path": [
+                [
+                  0.0,
+                  0.0
+                ],
+                [
+                  5.0,
+                  0.0
+                ],
+                [
+                  5.0,
+                  4.0
+                ]
+              ]
+            },
+            "kind": "presentation",
+            "placement": {
+              "kind": "plane",
+              "value": {
+                "plane": [
+                  [
+                    1.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  [
+                    0.0,
+                    1.0,
+                    0.0,
+                    0.0
+                  ],
+                  [
+                    0.0,
+                    0.0,
+                    1.0,
+                    3.0
+                  ]
+                ]
+              }
+            },
+            "semantics": []
+          },
+          "id": "iges:model:pmi#D5",
+          "native_options": {
+            "iges:arrowhead_form": {
+              "kind": "integer",
+              "value": {
+                "kind": "literal",
+                "value": 3
+              }
+            },
+            "iges:arrowhead_height": {
+              "kind": "length",
+              "value": {
+                "kind": "literal",
+                "value": 2.0
+              }
+            },
+            "iges:arrowhead_width": {
+              "kind": "length",
+              "value": {
+                "kind": "literal",
+                "value": 1.0
+              }
+            }
+          },
+          "source_settings": {},
+          "targets": [],
+          "visible": true
+        },
+        {
+          "definition": {
+            "assets": [],
+            "curves": [],
+            "form": {
+              "kind": "leader",
+              "path": [
+                [
+                  0.0,
+                  0.0
+                ],
+                [
+                  5.0,
+                  0.0
+                ],
+                [
+                  5.0,
+                  4.0
+                ]
+              ]
+            },
+            "kind": "presentation",
+            "placement": {
+              "kind": "plane",
+              "value": {
+                "plane": [
+                  [
+                    1.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  [
+                    0.0,
+                    1.0,
+                    0.0,
+                    0.0
+                  ],
+                  [
+                    0.0,
+                    0.0,
+                    1.0,
+                    3.0
+                  ]
+                ]
+              }
+            },
+            "semantics": []
+          },
+          "id": "iges:model:pmi#D7",
+          "native_options": {
+            "iges:arrowhead_form": {
+              "kind": "integer",
+              "value": {
+                "kind": "literal",
+                "value": 4
+              }
+            },
+            "iges:arrowhead_height": {
+              "kind": "length",
+              "value": {
+                "kind": "literal",
+                "value": 0.0
+              }
+            },
+            "iges:arrowhead_width": {
+              "kind": "length",
+              "value": {
+                "kind": "literal",
+                "value": 0.0
+              }
+            }
+          },
+          "source_settings": {},
+          "targets": [],
+          "visible": true
+        },
+        {
+          "definition": {
+            "assets": [],
+            "curves": [],
+            "form": {
+              "kind": "leader",
+              "path": [
+                [
+                  0.0,
+                  0.0
+                ],
+                [
+                  5.0,
+                  0.0
+                ],
+                [
+                  5.0,
+                  4.0
+                ]
+              ]
+            },
+            "kind": "presentation",
+            "placement": {
+              "kind": "plane",
+              "value": {
+                "plane": [
+                  [
+                    1.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  [
+                    0.0,
+                    1.0,
+                    0.0,
+                    0.0
+                  ],
+                  [
+                    0.0,
+                    0.0,
+                    1.0,
+                    3.0
+                  ]
+                ]
+              }
+            },
+            "semantics": []
+          },
+          "id": "iges:model:pmi#D9",
+          "native_options": {
+            "iges:arrowhead_form": {
+              "kind": "integer",
+              "value": {
+                "kind": "literal",
+                "value": 5
+              }
+            },
+            "iges:arrowhead_height": {
+              "kind": "length",
+              "value": {
+                "kind": "literal",
+                "value": 2.0
+              }
+            },
+            "iges:arrowhead_width": {
+              "kind": "length",
+              "value": {
+                "kind": "literal",
+                "value": 2.0
+              }
+            }
+          },
+          "source_settings": {},
+          "targets": [],
+          "visible": true
+        }
+      ],
       "point_clouds": [],
       "presentation_layers": [],
       "product_definitions": [
