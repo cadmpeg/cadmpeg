@@ -148,7 +148,6 @@ writer = ["codec", "export"]
 [cadmpeg-codec-usd.backward]
 color = ["schema"]
 schema = ["brep"]
-stage = ["layers"]
 usdz = ["writer"]
 
 [cadmpeg-core.backward]
