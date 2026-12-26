@@ -40,7 +40,7 @@ pub(crate) const TEXT_DOT: Uuid = Uuid::from_canonical([
 const V2_TEXT_DOT: Uuid = Uuid::from_canonical([
     0x8b, 0xd9, 0x4e, 0x19, 0x59, 0xe1, 0x11, 0xd4, 0x80, 0x18, 0x00, 0x10, 0x83, 0x01, 0x22, 0xf0,
 ]);
-const V2_ANNOTATION_ARROW: Uuid = Uuid::from_canonical([
+pub(crate) const V2_ANNOTATION_ARROW: Uuid = Uuid::from_canonical([
     0x8b, 0xd9, 0x4e, 0x1a, 0x59, 0xe1, 0x11, 0xd4, 0x80, 0x18, 0x00, 0x10, 0x83, 0x01, 0x22, 0xf0,
 ]);
 const V5_TEXT_EXTRA: Uuid = Uuid::from_canonical([
@@ -1005,14 +1005,16 @@ pub(crate) fn install(
                 };
 
                 let (links, key, source_uuid) = record_identity(identity);
-                arrows.push(AnnotationArrowRecord {
+                let record = AnnotationArrowRecord {
                     id: format!("rhino:document:annotation_arrow#{key}"),
                     source_offset: cadmpeg_core::decode::u64_from_index(object.range.start),
                     source_uuid,
                     tail,
                     head,
                     links,
-                });
+                };
+                notes.push(source.arrow(&record)?);
+                arrows.push(record);
             }
         }
     }

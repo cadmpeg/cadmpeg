@@ -24,6 +24,7 @@ mod dense;
 pub mod emit;
 pub mod geometry;
 pub mod given_up;
+pub mod incremental;
 pub mod key_maps;
 mod line_pcurves;
 pub mod loss;

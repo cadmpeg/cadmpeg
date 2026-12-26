@@ -3409,6 +3409,10 @@ impl AsmHistory {
         self.materialized.tail_records.as_ref()
     }
 
+    pub fn set_tail_records(&mut self, tail: TailRecords) {
+        self.materialized.tail_records = Some(tail);
+    }
+
     pub fn release_record_archive(&mut self) {
         self.materialized.record_archive = OnceLock::new();
         self.materialized.tail_records = None;

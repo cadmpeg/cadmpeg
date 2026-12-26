@@ -91,7 +91,9 @@ fn pcurve_candidate_agrees_with_fixed_points(
         fixed_points.get(&vertex).is_none_or(|known| {
             finite_model_point(*known)
                 .zip(finite_model_point(point))
-                .is_some_and(|(known, point)| model_points_agree(known, point))
+                .is_some_and(|(known, point)| {
+                    model_points_agree_within(known, point, EPS_STORED_SAMPLE)
+                })
         })
     })
 }
@@ -101,7 +103,9 @@ fn pcurve_endpoint_is_ambiguous(candidates: &[[f64; 3]]) -> bool {
         candidates.iter().skip(1).any(|candidate| {
             !finite_model_point(*first)
                 .zip(finite_model_point(*candidate))
-                .is_some_and(|(first, candidate)| model_points_agree(first, candidate))
+                .is_some_and(|(first, candidate)| {
+                    model_points_agree_within(first, candidate, EPS_STORED_SAMPLE)
+                })
         })
     })
 }
