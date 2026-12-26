@@ -139,6 +139,153 @@ pub fn nurbs_surface_partials(
     )?)
 }
 
+/// Largest motion a first partial makes over its whole parameter domain, in
+/// millimetres, where that parameter has collapsed: the surface is one point
+/// along it, and the partial is rounding noise.
+const COLLAPSED_PARTIAL_MM: f64 = 1.0e-9;
+/// Share of the knot span next to a collapsed point that the normal there is
+/// read inward from it.
+const COLLAPSED_STEP_FRACTION: f64 = 1.0e-6;
+/// Largest distance between two unit normals beside a collapsed point that
+/// have the same limit there.
+const LIMIT_NORMAL_TOLERANCE: f64 = 1.0e-4;
+
+/// Which normal a foot at a collapsed point of a B-spline surface has.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CollapsedNormal {
+    /// The limit that every value of the collapsed parameter shares, and none
+    /// without one.
+    Shared,
+    /// The limit along the parameter line through the foot. A curve on the
+    /// surface can end at a point without a shared limit, as at the apex of a
+    /// cone. Only for a curve that is measured against the surface afterwards.
+    AlongFoot,
+}
+
+/// The distinct knot spans of a B-spline parameter's domain, in order.
+fn domain_spans(degree: u32, knots: &[f64], count: usize) -> Option<Vec<[f64; 2]>> {
+    let domain = knots.get(usize::try_from(degree).ok()?..=count)?;
+    let spans: Vec<[f64; 2]> = domain
+        .windows(2)
+        .filter(|pair| pair[0] < pair[1])
+        .map(|pair| [pair[0], pair[1]])
+        .collect();
+    (!spans.is_empty()).then_some(spans)
+}
+
+/// The unit normal of `nurbs` at `uv`, where its first partials are `du` and
+/// `dv`, or `None` where the surface has none.
+///
+/// Where one parameter has collapsed, `du × dv` has the direction of rounding
+/// noise. At an end of the other parameter's domain the normal is then the
+/// surface's own normal a short way inward along that parameter, its limit at
+/// the collapsed point. Where that limit changes along the collapsed parameter,
+/// as at the apex of a cone, `collapse` says whether the point has the one at
+/// `uv` or none. It has none between the ends or where the other parameter is
+/// periodic either: the two sides of the point can have different limits.
+///
+/// # Errors
+///
+/// Propagates the evaluator's resource refusal.
+fn nurbs_surface_normal(
+    ctx: &DecodeContext<'_>,
+    nurbs: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
+    uv: (f64, f64),
+    du: cadmpeg_ir::math::Vector3,
+    dv: cadmpeg_ir::math::Vector3,
+    collapse: CollapsedNormal,
+) -> Result<Option<cadmpeg_ir::math::Vector3>, CodecError> {
+    let unit = |normal: cadmpeg_ir::math::Vector3| {
+        let length = normal.norm();
+        (length > 0.0 && length.is_finite()).then(|| {
+            cadmpeg_ir::math::Vector3::new(normal.x / length, normal.y / length, normal.z / length)
+        })
+    };
+    let (Some(u_spans), Some(v_spans)) = (
+        domain_spans(
+            nurbs.u_degree(),
+            nurbs.u_knots().as_slice(),
+            nurbs.u_count(),
+        ),
+        domain_spans(
+            nurbs.v_degree(),
+            nurbs.v_knots().as_slice(),
+            nurbs.v_count(),
+        ),
+    ) else {
+        return Ok(None);
+    };
+    let collapsed = |partial: cadmpeg_ir::math::Vector3, spans: &[[f64; 2]]| {
+        let length = spans[spans.len() - 1][1] - spans[0][0];
+        partial.norm() * length <= COLLAPSED_PARTIAL_MM
+    };
+    // The step stays in the knot span at that end: the next span is another
+    // polynomial piece, with a normal of its own.
+    let inward = |periodic: bool, value: f64, spans: &[[f64; 2]]| {
+        let ([start, next], [previous, end]) = (spans[0], spans[spans.len() - 1]);
+        let (first, last) = (
+            (next - start) * COLLAPSED_STEP_FRACTION,
+            (end - previous) * COLLAPSED_STEP_FRACTION,
+        );
+        if periodic {
+            None
+        } else if value - start <= first {
+            Some(start + first)
+        } else if end - value <= last {
+            Some(end - last)
+        } else {
+            None
+        }
+    };
+    let (inner, along_u) = match (collapsed(du, &u_spans), collapsed(dv, &v_spans)) {
+        (false, false) => return Ok(unit(du.cross(dv))),
+        (true, false) => (inward(nurbs.v_periodic(), uv.1, &v_spans), true),
+        (false, true) => (inward(nurbs.u_periodic(), uv.0, &u_spans), false),
+        (true, true) => (None, false),
+    };
+    let Some(inner) = inner else {
+        return Ok(None);
+    };
+    let normal_at = |along: f64| -> Result<Option<cadmpeg_ir::math::Vector3>, CodecError> {
+        let (u, v) = if along_u {
+            (along, inner)
+        } else {
+            (inner, along)
+        };
+        let Some(partials) = nurbs_surface_partials(ctx, nurbs, u, v)? else {
+            return Ok(None);
+        };
+        let (du, dv) = (partials.du.get(), partials.dv.get());
+        if collapsed(du, &u_spans) || collapsed(dv, &v_spans) {
+            return Ok(None);
+        }
+        Ok(unit(du.cross(dv)))
+    };
+    let (at, degree, spans) = if along_u {
+        (uv.0, nurbs.u_degree(), &u_spans)
+    } else {
+        (uv.1, nurbs.v_degree(), &v_spans)
+    };
+    let Some(normal) = normal_at(at)? else {
+        return Ok(None);
+    };
+    if collapse == CollapsedNormal::AlongFoot {
+        return Ok(Some(normal));
+    }
+    for [start, end] in spans {
+        for step in 0..=degree {
+            let along = start + (end - start) * f64::from(step) / f64::from(degree.max(1));
+            // A position that has no normal states no other limit.
+            if normal_at(along)?
+                .is_some_and(|other| (other - normal).norm() > LIMIT_NORMAL_TOLERANCE)
+            {
+                return Ok(None);
+            }
+        }
+    }
+    Ok(Some(normal))
+}
+
 // resource-cap: MAX_LOCAL_FOOT_STEPS = 4
 const MAX_LOCAL_FOOT_STEPS: usize = 16;
 const LOCAL_FOOT_STEP_TOLERANCE_MM: f64 = 1.0e-13;
@@ -154,6 +301,7 @@ pub(super) fn local_nurbs_surface_foot(
     seed: cadmpeg_ir::math::Point2,
     span_hint: &mut Option<[usize; 2]>,
     start_with_hessian: bool,
+    collapse: CollapsedNormal,
 ) -> Result<
     Option<(
         cadmpeg_ir::math::Point3,
@@ -380,20 +528,9 @@ pub(super) fn local_nurbs_surface_foot(
         let move_norm = (move_x * move_x + move_y * move_y + move_z * move_z).sqrt();
         let next = project_uv(uv.0 + step_u, uv.1 + step_v);
         if move_norm <= LOCAL_FOOT_STEP_TOLERANCE_MM || (next.0 == uv.0 && next.1 == uv.1) {
-            let normal = du.cross(dv);
-            let length = normal.norm();
-            if !(length > 0.0 && length.is_finite()) {
-                return Ok(None);
-            }
-            return Ok(Some((
-                p,
-                cadmpeg_ir::math::Vector3::new(
-                    normal.x / length,
-                    normal.y / length,
-                    normal.z / length,
-                ),
-                cadmpeg_ir::math::Point2::new(uv.0, uv.1),
-            )));
+            let uv_point = cadmpeg_ir::math::Point2::new(uv.0, uv.1);
+            return Ok(nurbs_surface_normal(ctx, nurbs, uv, du, dv, collapse)?
+                .map(|normal| (p, normal, uv_point)));
         }
         prev_move_norm = move_norm;
         prev_uv = Some(uv);
@@ -409,6 +546,7 @@ pub(crate) fn nurbs_surface_foot_seeded_hinted(
     point: cadmpeg_ir::math::Point3,
     seed: Option<cadmpeg_ir::math::Point2>,
     span_hint: &mut Option<[usize; 2]>,
+    collapse: CollapsedNormal,
 ) -> Result<
     Option<(
         cadmpeg_ir::math::Point3,
@@ -417,7 +555,7 @@ pub(crate) fn nurbs_surface_foot_seeded_hinted(
     )>,
     CodecError,
 > {
-    nurbs_surface_foot_seeded_hinted_mode(ctx, surface, point, seed, span_hint, false)
+    nurbs_surface_foot_seeded_hinted_mode(ctx, surface, point, seed, span_hint, false, collapse)
 }
 
 /// [`nurbs_surface_foot_seeded_hinted`] selecting whether to start with
@@ -429,6 +567,7 @@ pub(crate) fn nurbs_surface_foot_seeded_hinted_mode(
     seed: Option<cadmpeg_ir::math::Point2>,
     span_hint: &mut Option<[usize; 2]>,
     start_with_hessian: bool,
+    collapse: CollapsedNormal,
 ) -> Result<
     Option<(
         cadmpeg_ir::math::Point3,
@@ -454,24 +593,26 @@ pub(crate) fn nurbs_surface_foot_seeded_hinted_mode(
         let Some(partials) = nurbs_surface_partials(ctx, nurbs, uv.u, uv.v)? else {
             return Ok(None);
         };
-        let normal = partials.du.get().cross(partials.dv.get());
-        let length = normal.norm();
-        Ok((length > 0.0 && length.is_finite()).then(|| {
-            (
-                partials.point.get(),
-                cadmpeg_ir::math::Vector3::new(
-                    normal.x / length,
-                    normal.y / length,
-                    normal.z / length,
-                ),
-                uv,
-            )
-        }))
+        let normal = nurbs_surface_normal(
+            ctx,
+            nurbs,
+            (uv.u, uv.v),
+            partials.du.get(),
+            partials.dv.get(),
+            collapse,
+        )?;
+        Ok(normal.map(|normal| (partials.point.get(), normal, uv)))
     };
     if let Some(seed) = seed {
-        if let Some(found) =
-            local_nurbs_surface_foot(ctx, nurbs, point, seed, span_hint, start_with_hessian)?
-        {
+        if let Some(found) = local_nurbs_surface_foot(
+            ctx,
+            nurbs,
+            point,
+            seed,
+            span_hint,
+            start_with_hessian,
+            collapse,
+        )? {
             return Ok(Some(found));
         }
         if let Some(uv) =

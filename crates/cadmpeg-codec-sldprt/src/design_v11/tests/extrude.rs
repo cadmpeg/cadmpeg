@@ -315,7 +315,9 @@ fn an_extrude_ends_at_the_body_that_its_end_names() {
     for (producer, known) in [(8, true), (999, false)] {
         let body = Termination::Body {
             condition: FaceCondition::ToFace,
-            list: vec![74, producer, 7, 0, 1],
+            body: Box::new(crate::carchive::reader::WalkedEntity::Body(Some(vec![
+                74, producer, 7, 0, 1,
+            ]))),
         };
         let boss = ended(&[], Some(body));
         let (_, Limit::ToGeometry { target, .. }) = ends(&boss) else {
@@ -334,7 +336,9 @@ fn an_extrude_ends_at_the_body_that_its_end_names() {
 fn an_end_at_a_body_keeps_the_depth_that_it_does_not_use() {
     let body = Termination::Body {
         condition: FaceCondition::ToFace,
-        list: vec![74, 8, 7, 0, 1],
+        body: Box::new(crate::carchive::reader::WalkedEntity::Body(Some(vec![
+            74, 8, 7, 0, 1,
+        ]))),
     };
     let boss = ended(&[("D1", "10")], Some(body));
     let (_, Limit::ToGeometry { offset: None, .. }) = ends(&boss) else {
