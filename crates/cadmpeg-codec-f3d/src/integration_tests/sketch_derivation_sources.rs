@@ -11,6 +11,7 @@ use cadmpeg_ir::{Codec, DecodeOptions, DecodeResult, Exactness};
 
 use super::configuration_wire::replaced;
 use crate::loss::F3dLossCode;
+use crate::test_support::assembly_fixture::f3z_archive;
 use crate::test_support::native_fixture::f3d_native;
 use crate::test_support::zip_fixture::with_scan;
 use crate::F3dCodec;
@@ -130,6 +131,12 @@ fn a_recipe_that_names_no_single_face_takes_the_face_that_gives_the_solved_curve
         vec![(Some(face), Some(Exactness::Inferred)); 4]
     );
     assert_eq!(assumed(&open), 1);
+    let archived = decode(&f3z_archive(
+        "root.f3d",
+        &[("root.f3d", &replaced(CONTROLLER, BULK_STREAM, &stream))],
+    ));
+    assert_eq!(sources(&archived, &curves), sources(&open, &curves));
+    assert_eq!(assumed(&archived), 1);
 
     let token = position(&stream, header, b"\x01\0\0\x001\0\0\0\0\x01\0\0\0\xc2\x01") + 4;
     stream[token] = b'8';
