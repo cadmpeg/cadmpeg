@@ -12,7 +12,9 @@ use cadmpeg_parasolid::deltas::replay::{MainLineError, MarkLine};
 use cadmpeg_parasolid::records::DeltasRecords;
 
 use crate::carchive::reader::MarkOwner;
-use crate::container::{contains_ascii_case_insensitive, section_payload, ContainerScan};
+use crate::container::{
+    contains_ascii_case_insensitive, section_payload, section_stem, ContainerScan,
+};
 use crate::layout::pmark_record_head as head;
 use crate::loss::SldprtLossCode;
 use crate::records::FeatureInputLane;
@@ -293,7 +295,7 @@ fn site_marks<'s>(
     chain: &MarkChain,
     owners: &MarkOwners,
 ) -> Result<Result<SiteMarks<'s>, Unread>, CodecError> {
-    let Some(configuration) = configuration_stream(partition) else {
+    let Some(configuration) = section_stem(partition, PARTITION_SUFFIX) else {
         return Ok(Err(Unread::NoFeatureStreams));
     };
     let (Some(config), Some(resolved)) = (
@@ -343,13 +345,6 @@ pub(crate) fn mark_class_inferred(configuration: &str) -> LossNote {
         "The {MARK_CLASS} class of {configuration} is the class token whose records name the \
          most main-line marks; the configuration's class map gives no such index."
     ))
-}
-
-fn configuration_stream(partition: &str) -> Option<String> {
-    let normalized = partition.replace('\\', "/");
-    let stem = normalized.len().checked_sub(PARTITION_SUFFIX.len())?;
-    (normalized.is_char_boundary(stem) && normalized[stem..].eq_ignore_ascii_case(PARTITION_SUFFIX))
-        .then(|| normalized[..stem].to_owned())
 }
 
 fn mark_chain(records: &DeltasRecords<'_>) -> Option<MarkChain> {

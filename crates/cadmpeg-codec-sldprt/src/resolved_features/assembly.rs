@@ -7,7 +7,7 @@ use super::scalars::named_scalars;
 use super::walked_patterns::WalkedPatterns;
 use super::{LEGACY_EXTENDED_SKETCH_MARKER, LEGACY_SKETCH_MARKER, SKETCH_MARKER};
 use crate::carchive::rules::feature::FILLET_ZERO_BLOCK_UNTIL;
-use crate::container::{section_payload, walk_version, ContainerScan};
+use crate::container::{section_payload, section_stem, walk_version, ContainerScan};
 use crate::loss::SldprtLossCode;
 use crate::records::{ArchiveParameterClass, FeatureInputClassRole, FeatureInputLane};
 use cadmpeg_core::collections::insert_consistent;
@@ -184,7 +184,7 @@ pub(crate) fn lanes(
             sheet_allowances.extend(allowances);
             let mut scales = super::scale_tail::lane_scales(tails.scales, &lane, losses);
             let mut lengths = super::setbacks::measured_lengths(source.payload());
-            if let Some(config_name) = configuration_name(section) {
+            if let Some(config_name) = section_stem(section, RESOLVED_FEATURES_SUFFIX) {
                 if let Some(config) = section_payload(scan, &config_name) {
                     lengths.extend(super::setbacks::measured_lengths(config));
                     if config.windows(9).any(|window| window == b"moScale_c") {
@@ -253,7 +253,7 @@ pub(crate) fn lanes(
                 losses.push(note);
             }
             mark_spans.insert(lane.id.clone(), edge_mark_spans(&marks, stopped_in));
-            if let Some(name) = configuration_name(section) {
+            if let Some(name) = section_stem(section, RESOLVED_FEATURES_SUFFIX) {
                 mark_owners.insert(
                     name.to_ascii_lowercase(),
                     crate::rollback::HeldMarks {
@@ -306,7 +306,7 @@ fn type_scalars_from_archive(
     exact: &mut super::profiles::ExactProfiles,
     losses: &mut Vec<LossNote>,
 ) -> Result<ArchiveReadings, cadmpeg_core::CodecError> {
-    let Some(config_name) = configuration_name(section) else {
+    let Some(config_name) = section_stem(section, RESOLVED_FEATURES_SUFFIX) else {
         return Ok((
             Vec::new(),
             None,
@@ -721,18 +721,6 @@ fn empty_unfinished_marks(marks: &mut [crate::carchive::reader::MarkOwner], stop
     for mark in marks.iter_mut().filter(|mark| mark.at >= stopped_at) {
         mark.end = mark.at;
     }
-}
-
-fn configuration_name(section: &str) -> Option<String> {
-    let normalized = section.replace('\\', "/");
-    normalized
-        .len()
-        .checked_sub(RESOLVED_FEATURES_SUFFIX.len())
-        .filter(|&length| {
-            normalized.is_char_boundary(length)
-                && normalized[length..].eq_ignore_ascii_case(RESOLVED_FEATURES_SUFFIX)
-        })
-        .map(|length| normalized[..length].to_owned())
 }
 
 fn scalar_archive_object_ids(walk: &crate::carchive::Walk) -> HashMap<u64, u32> {

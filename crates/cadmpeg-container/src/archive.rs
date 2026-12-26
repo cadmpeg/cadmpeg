@@ -557,6 +557,11 @@ impl<'a> ArchiveSnapshot<'a> {
         &self.entries
     }
 
+    /// The member that stands first in the bytes.
+    pub fn first_member(&self) -> Option<&EntryRecord> {
+        self.entries.iter().min_by_key(|entry| entry.header_start)
+    }
+
     /// Detection probe for bytes that do not start at a local header: whether
     /// they end in a ZIP directory that lists a member `matches`. A directory
     /// that does not parse answers `false`.

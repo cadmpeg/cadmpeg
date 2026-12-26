@@ -68,7 +68,7 @@ pub(crate) fn detect_whole(
     root: View<'_>,
 ) -> Result<Confidence, CodecError> {
     let bytes = root.window();
-    if ArchiveSnapshot::starts_with_member(bytes) || ArchiveSnapshot::has_footer(bytes) {
+    if ArchiveSnapshot::is_archive(bytes, |_| false) {
         let snapshot = match ArchiveSnapshot::new(ctx, root) {
             Ok(snapshot) => snapshot,
             Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => return Err(error),
@@ -101,7 +101,7 @@ pub(crate) fn open<'a>(
     root: View<'a>,
 ) -> Result<OpenedContainer<'a>, CodecError> {
     let bytes = root.window();
-    if !ArchiveSnapshot::starts_with_member(bytes) && !ArchiveSnapshot::has_footer(bytes) {
+    if !ArchiveSnapshot::is_archive(bytes, |_| false) {
         if xml::detect_standalone_xml(bytes) != Confidence::No {
             return Ok(OpenedContainer {
                 source: OpenedSource::StandaloneXml { view: root },

@@ -1460,7 +1460,7 @@ mod tests {
             matches!(
                 &error,
                 cadmpeg_core::CodecError::Malformed(detail)
-                    if detail.contains("zlib member does not exhaust its declared input")
+                    if detail.contains("member does not exhaust its declared input")
             ),
             "{error:?}"
         );

@@ -20,7 +20,6 @@ cadmpeg-container.workspace = true
 cadmpeg-core.workspace = true
 cadmpeg-ir.workspace = true
 crc32fast.workspace = true
-flate2.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -29,6 +28,7 @@ zip.workspace = true
 
 [dev-dependencies]
 cadmpeg-test-features.workspace = true
+flate2.workspace = true
 # Test-only golden harness and round-trip helpers.
 cadmpeg-test-support = { workspace = true }
 # Measured round-trip assertions on written documents.

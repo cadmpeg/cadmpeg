@@ -90,9 +90,8 @@ impl CodecBackend for UsdCodec {
         prefix: View<'_>,
     ) -> Result<Confidence, CodecError> {
         Ok(match usdz::detect(ctx, prefix.window())? {
-            PackageEvidence::Signed => Confidence::High,
-            PackageEvidence::Named | PackageEvidence::Listed => Confidence::Medium,
             PackageEvidence::Zip | PackageEvidence::None => detect::confidence(prefix.window()),
+            named => named.confidence(),
         })
     }
 

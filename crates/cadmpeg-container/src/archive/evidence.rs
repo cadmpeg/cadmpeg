@@ -93,9 +93,7 @@ impl PackageEvidence {
             Err(error @ CodecError::ResourceLimit(_)) => Err(error),
             Ok(archive)
                 if archive
-                    .entries()
-                    .iter()
-                    .min_by_key(|entry| entry.header_start)
+                    .first_member()
                     .is_some_and(|entry| is_member(&entry.name)) =>
             {
                 Ok(Self::Listed)

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-use cadmpeg_container::compression::inflate_zlib_exact_capped;
+use cadmpeg_container::compression::inflate_exact_into;
+use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::serde_erase::json;
 
 use base64::Engine;
@@ -155,7 +156,11 @@ pub(crate) fn resolved(query: &Value) -> Reading<Value> {
         let bytes = base64::engine::general_purpose::STANDARD
             .decode(data)
             .map_err(|_| refused())?;
-        let expanded = inflate_zlib_exact_capped(&bytes, BYTES).map_err(|_| refused())?;
+        let mut expanded = Vec::new();
+        inflate_exact_into(&bytes, true, u64_from_index(BYTES), |chunk| {
+            expanded.extend_from_slice(chunk);
+        })
+        .map_err(|_| refused())?;
         if expanded.len() != size {
             return Err("the compressed query length does not match its data".into());
         }

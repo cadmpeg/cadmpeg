@@ -40,9 +40,7 @@ pub(crate) fn open<'a>(
 ) -> Result<Package<'a>, CodecError> {
     let snapshot = ArchiveSnapshot::new(ctx, archive)?;
     let first = snapshot
-        .entries()
-        .iter()
-        .min_by_key(|entry| entry.header_start)
+        .first_member()
         .ok_or_else(|| CodecError::malformed("the USDZ package has no member"))?;
     if !is_layer_name(&first.name) {
         return Err(CodecError::WrongFormat(format!(

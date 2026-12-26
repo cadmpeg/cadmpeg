@@ -155,7 +155,6 @@ dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
  "crc32fast",
- "flate2",
  "roxmltree",
  "serde",
  "serde_json",

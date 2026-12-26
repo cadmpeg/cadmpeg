@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Versioned FCStd-native records.
 
-pub(crate) mod deflate;
 pub(crate) mod element_map;
 pub(crate) mod entry_read;
 pub(crate) mod frame;
@@ -9,6 +8,7 @@ pub(crate) mod joint;
 pub(crate) mod object_identity;
 
 use crate::attachment::MapModeIndex;
+use cadmpeg_container::compression::inflate_exact_into;
 use cadmpeg_container::MemberPath;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::units::FiniteVector;
@@ -2490,7 +2490,10 @@ impl StoredEntry {
         match self.encoding {
             EntryEncoding::Raw => digest.update(&self.data),
             EntryEncoding::Deflate => {
-                deflate::expand(&self.data, self.byte_len, |chunk| digest.update(chunk)).ok()?;
+                inflate_exact_into(&self.data, false, self.byte_len, |chunk| {
+                    digest.update(chunk);
+                })
+                .ok()?;
             }
         }
         digest.matches(self.byte_len, &self.sha256)
@@ -2506,10 +2509,11 @@ impl StoredEntry {
             EntryEncoding::Deflate => {
                 let mut expanded = Vec::new();
                 let mut digest = ExpandedDigest::default();
-                deflate::expand(&self.data, self.byte_len, |chunk| {
+                inflate_exact_into(&self.data, false, self.byte_len, |chunk| {
                     digest.update(chunk);
                     expanded.extend_from_slice(chunk);
-                })?;
+                })
+                .map_err(|error| CodecError::from(error).to_string())?;
                 digest
                     .matches(self.byte_len, &self.sha256)
                     .ok_or_else(disagrees)?;

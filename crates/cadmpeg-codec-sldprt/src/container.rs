@@ -2003,6 +2003,22 @@ pub(crate) fn walk_version(scan: &ContainerScan<'_>, config: &[u8]) -> Option<u3
     crate::carchive::walk_version(declared_sw_version(scan), config, storage_sw_version(scan))
 }
 
+/// Whether `name` names the `Contents/Config-<N>` stream of a configuration.
+pub(crate) fn is_configuration(name: &str) -> bool {
+    name.replace('\\', "/")
+        .to_ascii_lowercase()
+        .strip_prefix("contents/config-")
+        .is_some_and(|index| !index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
+/// The section name `name` with `/` separators and without `suffix`, which can
+/// have another case.
+pub(crate) fn section_stem(name: &str, suffix: &str) -> Option<String> {
+    let name = name.replace('\\', "/");
+    let (stem, end) = name.split_at_checked(name.len().checked_sub(suffix.len())?)?;
+    end.eq_ignore_ascii_case(suffix).then(|| stem.to_owned())
+}
+
 /// The payload of the first section named `wanted`, without regard to case,
 /// separator or compression suffix.
 pub(crate) fn section_payload<'a>(scan: &'a ContainerScan<'_>, wanted: &str) -> Option<&'a [u8]> {
