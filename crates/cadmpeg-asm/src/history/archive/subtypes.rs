@@ -205,6 +205,12 @@ impl BoundedSubtypeLeaseCache {
     pub fn is_empty(&self) -> Option<bool> {
         self.len().map(|len| len == 0)
     }
+
+    /// Bytes currently reserved by cached definitions, when no reader holds the cache.
+    #[must_use]
+    pub fn cached_bytes(&self) -> Option<u64> {
+        self.inner.try_lock().ok().map(|inner| inner.bytes)
+    }
 }
 
 /// Byte-backed subtype definition index of one state's record table.
@@ -298,6 +304,42 @@ fn record_extent(meta: &RevisionMeta) -> Option<(usize, usize)> {
         start,
         start.checked_add(usize::try_from(meta.byte_len()).ok()?)?,
     ))
+}
+
+/// Pre-scan `start..end` without allocating payload strings or tokens to
+/// compute `token_count * size_of::<Token>() + string_bytes` before reserving
+/// in `MemoryLedger` and `BoundedSubtypeLeaseCache`.
+fn estimate_span_bytes(bytes: &[u8], width: RefWidth, start: u64, end: u64) -> Option<u64> {
+    let start = usize::try_from(start).ok()?;
+    let end = usize::try_from(end).ok()?;
+    let slice = bytes.get(..end)?;
+    let mut pos = start;
+    let mut tokens = 0_u64;
+    let mut string_bytes = 0_u64;
+    while pos < end {
+        let (lexed, next) = lex(slice, pos, width).ok()?;
+        pos = next;
+        match lexed {
+            Lexed::Terminator => break,
+            Lexed::Str(value) => {
+                string_bytes = string_bytes.saturating_add(u64_from_index(value.len()));
+                tokens += 1;
+            }
+            Lexed::Ident(raw) | Lexed::SubIdent(raw) => {
+                let text = raw.text().ok()?;
+                string_bytes = string_bytes.saturating_add(u64_from_index(text.len()));
+                tokens += 1;
+            }
+            Lexed::Value(_) => {
+                tokens += 1;
+            }
+        }
+    }
+    Some(
+        tokens
+            .saturating_mul(u64_from_index(std::mem::size_of::<Token>()))
+            .saturating_add(string_bytes),
+    )
 }
 
 struct Counter(usize);
@@ -683,6 +725,9 @@ impl ByteSubtypeTable {
     /// nearest checkpoint through `lease`.
     #[must_use]
     pub fn def(&self, lease: &ArchiveLease<'_>, ordinal: usize) -> Option<ByteSubtypeDef> {
+        if lease.archive().key() != self.revisions.archive() {
+            return None;
+        }
         let ordinal_u32 = u32::try_from(ordinal).ok()?;
         match &self.storage {
             SubtypeIndexStorage::Dense(defs) => defs.get(ordinal).copied(),
@@ -692,7 +737,7 @@ impl ByteSubtypeTable {
                 total_defs,
                 ..
             } => {
-                if ordinal >= *total_defs || lease.archive().key() != self.revisions.archive() {
+                if ordinal >= *total_defs {
                     return None;
                 }
                 if let Some(def) = oversized_spans.get(&ordinal_u32) {
@@ -806,8 +851,12 @@ impl ByteSubtypeTable {
         if let Some((tokens, _)) = inner.entries.get(&def.ordinal) {
             return Some(SubtypeTokens::Leased(Arc::clone(tokens)));
         }
-        let count = cursor.clone().count();
-        let bytes = u64_from_index(count.saturating_mul(std::mem::size_of::<Token>()));
+        let bytes = estimate_span_bytes(
+            lease.bytes(),
+            lease.archive().width(),
+            def.byte_start,
+            def.byte_end,
+        )?;
         if bytes > self.cache.max_bytes {
             return Some(SubtypeTokens::Streaming(cursor));
         }
@@ -817,10 +866,8 @@ impl ByteSubtypeTable {
             let Some(oldest) = inner.order.pop_front() else {
                 break;
             };
-            if let Some((tokens, _)) = inner.entries.remove(&oldest) {
-                inner.bytes = inner
-                    .bytes
-                    .saturating_sub(u64_from_index(tokens.len() * std::mem::size_of::<Token>()));
+            if let Some((_, evicted)) = inner.entries.remove(&oldest) {
+                inner.bytes = inner.bytes.saturating_sub(evicted.bytes());
             }
         }
         let Some(reservation) = ledger.try_reserve(bytes) else {

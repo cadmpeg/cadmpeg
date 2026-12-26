@@ -1074,3 +1074,241 @@ fn t4_integer_tags_negative_refs_attributes_raw_token8_and_dual_subtypes() {
         assert_eq!(mat.as_record().tokens, dense_rec.tokens);
     }
 }
+
+#[test]
+fn review_dense_subtype_table_rejects_foreign_archive_lease() {
+    let width = RefWidth::Eight;
+    let make_subtype_stream = |ident: &str| {
+        let mut bytes = Vec::new();
+        put_history_header(&mut bytes, width);
+        put_plain(&mut bytes, width, "asmheader", &[]);
+        put_name(&mut bytes, "spline-surface");
+        bytes.push(0x0f);
+        put_raw_ident(&mut bytes, 0x0d, ident);
+        bytes.push(0x10);
+        bytes.push(0x11);
+        put_history_preamble(&mut bytes);
+        put_state(&mut bytes, width, (2, -1, -1, 0), &[(-1, 1)]);
+        put_end_data(&mut bytes);
+        bytes
+    };
+    let bytes_a = make_subtype_stream("nubs");
+    let bytes_b = make_subtype_stream("cone");
+    let archive_a = build_archive(&bytes_a, width, 501);
+    let archive_b = build_archive(&bytes_b, width, 502);
+    let lease_a = archive_a.lease(&bytes_a).unwrap();
+    let lease_b = archive_b.lease(&bytes_b).unwrap();
+    let batch_a = archive_a.validate_batch(&[0, 1]).unwrap();
+    let bound_a = lease_a.bind(&batch_a).unwrap();
+    let ledger = MemoryLedger::unlimited();
+
+    let dense_a = ByteSubtypeTable::build(
+        &bound_a,
+        &ledger,
+        SubtypeIndexOptions {
+            storage: StoragePreference::Dense,
+            ..SubtypeIndexOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(dense_a.def(&lease_a, 0).is_some());
+    assert!(dense_a.def(&lease_b, 0).is_none());
+    assert!(dense_a.span_tokens(&lease_b, 0, &ledger).is_none());
+    assert_eq!(dense_a.cache().is_empty(), Some(true));
+    let mut reach = ReferenceReach::new(&dense_a, &ledger, 64);
+    assert_eq!(reach.of(&dense_a, &lease_b, 0), 0);
+}
+
+#[test]
+fn review_discarded_boundary_records_do_not_leak_unmapped_refs() {
+    let width = RefWidth::Eight;
+    // Case A: archived history whose End-of-ASM-data boundary row carries an unmapped Ref(999).
+    let mut bytes_a = Vec::new();
+    put_history_header(&mut bytes_a, width);
+    put_plain(&mut bytes_a, width, "asmheader", &[]);
+    put_plain(&mut bytes_a, width, "point", &[(REF, -1)]);
+    put_history_preamble(&mut bytes_a);
+    put_state(&mut bytes_a, width, (2, -1, -1, 0), &[(2, 1)]);
+    put_plain(&mut bytes_a, width, "point", &[(REF, -1)]);
+    put_plain(&mut bytes_a, width, ACTIVE_DATA_END, &[(REF, 999)]);
+    let archive_a = build_archive(&bytes_a, width, 510);
+    assert_eq!(archive_a.revision_count(), 3);
+
+    // Case B: insert-only history whose End-of-ASM-History-Section row carries an unmapped Ref(999).
+    let mut bytes_b = Vec::new();
+    put_history_header(&mut bytes_b, width);
+    put_plain(&mut bytes_b, width, "asmheader", &[]);
+    put_plain(&mut bytes_b, width, "point", &[(REF, -1)]);
+    put_history_preamble(&mut bytes_b);
+    put_state(&mut bytes_b, width, (2, -1, -1, 0), &[(-1, 1)]);
+    put_plain(&mut bytes_b, width, HISTORY_SECTION_END, &[(REF, 999)]);
+    let archive_b = build_archive(&bytes_b, width, 511);
+    assert_eq!(archive_b.revision_count(), 2);
+}
+
+#[test]
+fn review_open_boundary_snapshot_ending_in_byte_0x11_materializes() {
+    let width = RefWidth::Eight;
+    let mut bytes = Vec::new();
+    put_history_header(&mut bytes, width);
+    put_plain(&mut bytes, width, "asmheader", &[]);
+    put_plain(&mut bytes, width, "point", &[(REF, -1)]);
+    put_history_preamble(&mut bytes);
+    put_state(&mut bytes, width, (2, -1, -1, 0), &[(2, 1)]);
+    // Unterminated final snapshot record ending in Token::Char(0x11) = [0x02, 0x11].
+    put_name(&mut bytes, "point");
+    put_int(&mut bytes, width, REF, -1);
+    bytes.extend_from_slice(&[0x02, 0x11]);
+
+    let archive = build_archive(&bytes, width, 520);
+    let lease = archive.lease(&bytes).unwrap();
+    let ledger = MemoryLedger::unlimited();
+    let key = archive.record_key(2).unwrap();
+    let rec = lease.materialize(key, &ledger).unwrap();
+    assert_eq!(rec.as_record().index, 1);
+    assert_eq!(
+        rec.as_record().tokens.as_slice(),
+        &[Token::Ref(-1), Token::Char(0x11)]
+    );
+}
+
+#[test]
+fn review_large_tvertex_tedge_and_single_ident_hyphenated_attrib() {
+    let width = RefWidth::Four;
+    let mut bytes = Vec::new();
+    put_history_header(&mut bytes, width);
+    put_plain(&mut bytes, width, "asmheader", &[]);
+
+    // Slot 1: tvertex with > 4_096 trailing tokens (< 1 MiB) and invalid tolerance 0.0 at chunk 8.
+    put_name(&mut bytes, "tvertex");
+    for _ in 0..4 {
+        put_int(&mut bytes, width, REF, -1);
+    }
+    put_int(&mut bytes, width, INT, 0); // chunk 4 = Long -> tolerance at chunk 8
+    for _ in 5..8 {
+        put_int(&mut bytes, width, REF, -1);
+    }
+    put_double(&mut bytes, 0.0); // chunk 8 = invalid tol 0.0
+    bytes.resize(bytes.len() + 5_000, 0x0a);
+    bytes.push(0x11);
+
+    // Slot 2: tedge with > 4_096 trailing tokens (< 1 MiB) and invalid tolerance 0.0 at chunk 11.
+    put_name(&mut bytes, "tedge");
+    for _ in 0..11 {
+        put_int(&mut bytes, width, REF, -1);
+    }
+    put_double(&mut bytes, 0.0); // chunk 11 = invalid tol 0.0 (chunk 10 is Ref)
+    bytes.resize(bytes.len() + 5_000, 0x0a);
+    bytes.push(0x11);
+
+    // Slot 3: single-Ident hyphenated attribute `0x0d "custom-attrib"`.
+    put_raw_ident(&mut bytes, 0x0d, "custom-attrib");
+    put_int(&mut bytes, width, REF, 1);
+    put_int(&mut bytes, width, INT, 7);
+    bytes.push(0x11);
+
+    put_history_preamble(&mut bytes);
+    put_state(
+        &mut bytes,
+        width,
+        (2, -1, -1, 0),
+        &[(-1, 1), (-1, 2), (-1, 3)],
+    );
+    put_end_data(&mut bytes);
+
+    let archive = build_archive(&bytes, width, 530);
+    let m1 = archive.meta(archive.record_key(1).unwrap()).unwrap();
+    assert!(m1.has(RevisionMeta::INVALID_TVERTEX_TOL));
+    assert!(m1.has(RevisionMeta::SUMMARIZED));
+    assert!(!m1.has(RevisionMeta::OVERSIZED_STREAMING));
+
+    let m2 = archive.meta(archive.record_key(2).unwrap()).unwrap();
+    assert!(m2.has(RevisionMeta::INVALID_TEDGE_TOL));
+    assert!(m2.has(RevisionMeta::SUMMARIZED));
+    assert!(!m2.has(RevisionMeta::OVERSIZED_STREAMING));
+
+    let k3 = archive.record_key(3).unwrap();
+    let m3 = archive.meta(k3).unwrap();
+    assert!(m3.has(RevisionMeta::IS_ATTRIBUTE));
+    assert!(m3.has(RevisionMeta::SUMMARIZED));
+    assert_eq!(
+        archive.attr_layout(k3).unwrap(),
+        Some(AttributeBase::Compact)
+    );
+    assert_eq!(archive.attr_next(k3).unwrap().map(SlotId::get), Some(1));
+}
+
+#[test]
+fn review_subtype_lease_cache_budgets_owned_strings_and_evicts_exact_bytes() {
+    let width = RefWidth::Four;
+    let payload_len = 16_384_usize;
+    let payload = vec![b'a'; payload_len];
+    let push_big_str = |out: &mut Vec<u8>| {
+        out.push(0x08);
+        out.extend_from_slice(&u16::try_from(payload_len).unwrap().to_le_bytes());
+        out.extend_from_slice(&payload);
+    };
+
+    let mut bytes = Vec::new();
+    put_history_header(&mut bytes, width);
+    put_plain(&mut bytes, width, "asmheader", &[]);
+    put_name(&mut bytes, "spline-surface");
+    for ident in ["nubs", "cone"] {
+        bytes.push(0x0f);
+        put_raw_ident(&mut bytes, 0x0d, ident);
+        push_big_str(&mut bytes);
+        bytes.push(0x10);
+    }
+    bytes.push(0x11);
+    put_history_preamble(&mut bytes);
+    put_state(&mut bytes, width, (2, -1, -1, 0), &[(-1, 1)]);
+    put_end_data(&mut bytes);
+
+    let archive = build_archive(&bytes, width, 540);
+    let lease = archive.lease(&bytes).unwrap();
+    let batch = archive.validate_batch(&[0, 1]).unwrap();
+    let bound = lease.bind(&batch).unwrap();
+
+    // Cache cap = 24 KiB: fits one 16 KiB string definition, not two!
+    let ledger = MemoryLedger::with_budget(24 << 10);
+    let table = ByteSubtypeTable::build(
+        &bound,
+        &ledger,
+        SubtypeIndexOptions {
+            storage: StoragePreference::Dense,
+            cache_entries: 16,
+            cache_bytes: 24 << 10,
+            max_cached_span_bytes: 64 << 10,
+            ..SubtypeIndexOptions::default()
+        },
+    )
+    .unwrap();
+    let base_live = ledger.live_bytes();
+
+    // Leasing def 0 must account for the 16 KiB string bytes in both cache and ledger.
+    assert!(matches!(
+        table.span_tokens(&lease, 0, &ledger),
+        Some(SubtypeTokens::Leased(_))
+    ));
+    let cached0 = table.cache().cached_bytes().unwrap();
+    assert!(cached0 >= u64::try_from(payload_len).unwrap());
+    assert_eq!(ledger.live_bytes(), base_live + cached0);
+
+    // Leasing def 1 must evict def 0 using exact reservation bytes (never leaving phantom bytes).
+    assert!(matches!(
+        table.span_tokens(&lease, 1, &ledger),
+        Some(SubtypeTokens::Leased(_))
+    ));
+    assert_eq!(table.cache().len(), Some(1));
+    let cached1 = table.cache().cached_bytes().unwrap();
+    assert_eq!(cached1, cached0);
+    assert_eq!(ledger.live_bytes(), base_live + cached1);
+
+    // Tight ledger (4 KiB) denies reservation BEFORE collecting tokens and falls back to Streaming.
+    let tiny_ledger = MemoryLedger::with_budget(4 << 10);
+    assert!(matches!(
+        table.span_tokens(&lease, 0, &tiny_ledger),
+        Some(SubtypeTokens::Streaming(_))
+    ));
+    assert_eq!(tiny_ledger.live_bytes(), 0);
+}

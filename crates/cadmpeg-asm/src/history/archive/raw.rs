@@ -27,7 +27,8 @@ use crate::history::{
     StateRecordView, ACTIVE_DATA_END, HISTORY_SECTION_END,
 };
 use crate::kernel_header::RefWidth;
-use crate::sab::{Record, RecordScan, RecordScanner, RecordSink, ScanToken, Token, TokenSlice};
+use crate::nurbs::reader::LEN_TO_MM;
+use crate::sab::{RecordScan, RecordScanner, RecordSink, ScanToken, Token};
 use crate::stream_error::StreamFailure;
 use cadmpeg_core::decode::{u64_from_index, DecodeArena, DecodeContext, DecodeTrace, DepthGuard};
 use cadmpeg_core::CodecError;
@@ -36,10 +37,6 @@ use cadmpeg_ir::index::FastBuildHasher;
 /// Byte length above which a revision keeps no chunk descriptors; structural
 /// queries on it stream through an [`ArchiveLease`] instead.
 pub const MAX_RECORD_DESCRIPTOR_BYTES: u64 = 1 << 20;
-
-/// Token count up to which a tolerant vertex or edge is lexed into scratch to
-/// evaluate its tolerance.
-const TOLERANCE_SCRATCH_TOKENS: u64 = 4_096;
 
 /// Record heads whose reference and integer chunks the archive summarizes.
 const SUMMARY_HEADS: [&str; 13] = [
@@ -680,6 +677,28 @@ impl Tables {
         self.kinds.insert(Box::from(name), tag);
         Some(RecordKindTag(tag))
     }
+
+    fn checkpoint(&self) -> [usize; 5] {
+        [
+            self.chunks.len(),
+            self.refs.len(),
+            self.geometry.len(),
+            self.binder_defs.len(),
+            self.binder_refs.len(),
+        ]
+    }
+
+    fn rollback(&mut self, mark: [usize; 5]) {
+        self.chunks.truncate(mark[0]);
+        self.refs.truncate(mark[1]);
+        self.geometry.truncate(mark[2]);
+        self.binder_defs.truncate(mark[3]);
+        self.binder_refs.truncate(mark[4]);
+    }
+
+    fn clear_entries(&mut self) {
+        self.rollback([0; 5]);
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -689,18 +708,12 @@ enum EmbeddedNameState {
     AwaitingTail,
 }
 
-#[derive(Clone, Copy)]
-enum ScratchState {
-    Unused,
-    Active,
-    Overflowed,
-}
-
 const IDX_COLLECT_CHUNKS: u8 = 1 << 0;
 const IDX_KEYED: u8 = 1 << 1;
 const IDX_RAW8_NEGATIVE: u8 = 1 << 2;
 const IDX_SUBTYPE_OPEN: u8 = 1 << 3;
 const IDX_OVERFLOW: u8 = 1 << 4;
+const IDX_CHUNK4_LONG: u8 = 1 << 5;
 
 /// The streaming per-record index sink, and the framing nesting guards of the
 /// span it frames.
@@ -709,13 +722,14 @@ struct RecordIndexer<'t, 'g, 'c, 'a> {
     guards: &'g mut Vec<DepthGuard<'c>>,
     tables: Option<&'t mut Tables>,
     embedded: EmbeddedNameState,
-    scratch: Vec<Token>,
-    scratch_state: ScratchState,
     token_count: u64,
     string_bytes: u64,
     chunk_index: u64,
     head: [ChunkClass; 5],
     head_refs: [Option<i64>; 5],
+    /// Scalar double values at chunks `[5, 8, 10, 11]` for exact zero-alloc
+    /// `tvertex` / `tedge` tolerance classification at any record size.
+    tol_doubles: [Option<f64>; 4],
     state_bits: u8,
     geometry: GeometryRefState,
     binder: BinderRefState,
@@ -728,27 +742,18 @@ impl<'t, 'g, 'c, 'a> RecordIndexer<'t, 'g, 'c, 'a> {
         guards: &'g mut Vec<DepthGuard<'c>>,
         tables: Option<&'t mut Tables>,
     ) -> Self {
-        let starts = tables.as_deref().map_or([0; 5], |tables| {
-            [
-                tables.chunks.len(),
-                tables.refs.len(),
-                tables.geometry.len(),
-                tables.binder_defs.len(),
-                tables.binder_refs.len(),
-            ]
-        });
+        let starts = tables.as_deref().map_or([0; 5], Tables::checkpoint);
         Self {
             ctx,
             guards,
             tables,
             embedded: EmbeddedNameState::Inactive,
-            scratch: Vec::new(),
-            scratch_state: ScratchState::Unused,
             token_count: 0,
             string_bytes: 0,
             chunk_index: 0,
             head: [ChunkClass::Absent; 5],
             head_refs: [None; 5],
+            tol_doubles: [None; 4],
             state_bits: 0,
             geometry: GeometryRefState::Idle,
             binder: BinderRefState::Idle,
@@ -759,14 +764,11 @@ impl<'t, 'g, 'c, 'a> RecordIndexer<'t, 'g, 'c, 'a> {
     fn classify_name_part(&mut self, part: &str, terminal: bool) {
         if matches!(self.embedded, EmbeddedNameState::AwaitingHead) {
             self.embedded = EmbeddedNameState::AwaitingTail;
-            if SUMMARY_HEADS.contains(&part) {
+            if SUMMARY_HEADS.contains(&record_head(part)) {
                 self.state_bits |= IDX_COLLECT_CHUNKS;
             }
-            if matches!(part, "tvertex" | "tedge") {
-                self.scratch_state = ScratchState::Active;
-            }
         }
-        if terminal && part == "attrib" {
+        if terminal && is_attribute_name(part) {
             self.state_bits |= IDX_COLLECT_CHUNKS;
         }
     }
@@ -866,25 +868,24 @@ impl<'t, 'g, 'c, 'a> RecordIndexer<'t, 'g, 'c, 'a> {
         } else if summarized {
             flags |= RevisionMeta::SUMMARIZED;
         }
-        if matches!(head, "tvertex" | "tedge") {
-            match self.scratch_state {
-                ScratchState::Active => {
-                    let record = Record {
-                        index: 0,
-                        name: name.to_owned(),
-                        tokens: TokenSlice::from_vec(self.scratch),
-                        offset: byte_start,
-                        len: byte_end - byte_start,
-                    };
-                    if head == "tvertex" && crate::brep::emit::tvertex_tolerance_invalid(&record) {
-                        flags |= RevisionMeta::INVALID_TVERTEX_TOL;
-                    }
-                    if head == "tedge" && crate::brep::emit::tedge_tolerance_invalid(&record) {
-                        flags |= RevisionMeta::INVALID_TEDGE_TOL;
-                    }
-                }
-                ScratchState::Overflowed => flags |= RevisionMeta::OVERSIZED_STREAMING,
-                ScratchState::Unused => {}
+        if head == "tvertex" {
+            let tol = if self.state_bits & IDX_CHUNK4_LONG != 0 {
+                self.tol_doubles[1]
+            } else {
+                self.tol_doubles[0]
+            };
+            if tol.is_some_and(|value| {
+                value != -1.0
+                    && cadmpeg_ir::scalar::PositiveLength::new(value * LEN_TO_MM).is_none()
+            }) {
+                flags |= RevisionMeta::INVALID_TVERTEX_TOL;
+            }
+        } else if head == "tedge" {
+            let tol = self.tol_doubles[2].or(self.tol_doubles[3]);
+            if tol.is_some_and(|value| {
+                cadmpeg_ir::scalar::PositiveLength::new(value * LEN_TO_MM).is_none()
+            }) {
+                flags |= RevisionMeta::INVALID_TEDGE_TOL;
             }
         }
         let layout = attribute
@@ -936,12 +937,10 @@ impl<'b> RecordSink<'b> for RecordIndexer<'_, '_, '_, '_> {
             self.embedded = EmbeddedNameState::AwaitingHead;
             return;
         }
-        let head = parts.first().copied().unwrap_or_default();
-        if SUMMARY_HEADS.contains(&head) || parts.last().copied() == Some("attrib") {
+        let head = parts.first().map_or("", |part| record_head(part));
+        if SUMMARY_HEADS.contains(&head) || parts.last().is_some_and(|part| is_attribute_name(part))
+        {
             self.state_bits |= IDX_COLLECT_CHUNKS;
-        }
-        if matches!(head, "tvertex" | "tedge") {
-            self.scratch_state = ScratchState::Active;
         }
     }
 
@@ -993,6 +992,18 @@ impl<'b> RecordSink<'b> for RecordIndexer<'_, '_, '_, '_> {
             if index == 1 && matches!(value, Some(Token::Long(key)) if *key >= 0) {
                 self.state_bits |= IDX_KEYED;
             }
+            if index == 4 && matches!(value, Some(Token::Long(_))) {
+                self.state_bits |= IDX_CHUNK4_LONG;
+            }
+            if let Some(Token::Double(tol)) = value {
+                match index {
+                    5 => self.tol_doubles[0] = Some(*tol),
+                    8 => self.tol_doubles[1] = Some(*tol),
+                    10 => self.tol_doubles[2] = Some(*tol),
+                    11 => self.tol_doubles[3] = Some(*tol),
+                    _ => {}
+                }
+            }
             if let Some(tables) = self.tables.as_deref_mut() {
                 if let Some(Token::Ref(reference)) = value {
                     if *reference >= 0 {
@@ -1011,14 +1022,6 @@ impl<'b> RecordSink<'b> for RecordIndexer<'_, '_, '_, '_> {
                         }
                     }
                 }
-            }
-        }
-        if matches!(self.scratch_state, ScratchState::Active) {
-            if self.token_count > TOLERANCE_SCRATCH_TOKENS {
-                self.scratch.clear();
-                self.scratch_state = ScratchState::Overflowed;
-            } else {
-                self.scratch.push(token.into_token());
             }
         }
     }
@@ -1124,11 +1127,14 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
     }
 
     /// Frame `start..limit` as `frame_history` does, indexing each record.
+    /// `each` returns whether the record's indexed table entries are kept;
+    /// returning `false` rolls back `self.tables` so discarded boundary records
+    /// never leak references into revision resolution.
     fn frame_span(
         &mut self,
         start: usize,
         limit: usize,
-        mut each: impl FnMut(&mut Tables, &str, usize, usize, Option<RevisionMeta>),
+        mut each: impl FnMut(&mut Tables, &str, usize, usize, Option<RevisionMeta>) -> bool,
     ) -> Result<(), StreamFailure> {
         let ctx = self.ctx;
         let mut scanner = RecordScanner::new(self.bytes, limit, self.width, true)?;
@@ -1137,13 +1143,16 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
         let mut pos = start;
         let mut index = 0_usize;
         while pos < limit {
+            let mark = self.tables.checkpoint();
             let mut sink = RecordIndexer::new(ctx, &mut guards, Some(&mut self.tables));
             let RecordScan::Record { end } = scanner.scan(pos, &mut sink)? else {
                 break;
             };
             let meta = sink.finish(scanner.name(), pos, end);
             self.charge(index + 1, &mut admitted)?;
-            each(&mut self.tables, scanner.name(), pos, end, meta);
+            if !each(&mut self.tables, scanner.name(), pos, end, meta) {
+                self.tables.rollback(mark);
+            }
             index += 1;
             pos = end;
         }
@@ -1187,7 +1196,8 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
                 .map_or(bytes.len(), |next| next + 1);
             if start < limit {
                 self.frame_span(start, limit, |tables, name, row_start, row_end, meta| {
-                    let snapshot = (name != ACTIVE_DATA_END).then(|| {
+                    let keep = name != ACTIVE_DATA_END;
+                    let snapshot = keep.then(|| {
                         let terminated = bytes.get(row_end.wrapping_sub(1)) == Some(&0x11);
                         snapshots.push((meta, terminated));
                         snapshots.len() - 1
@@ -1200,6 +1210,7 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
                         kind: tables.intern(name).unwrap_or(RecordKindTag(u32::MAX)),
                         snapshot,
                     });
+                    keep
                 })?;
             }
             let (Some(change_span), Some(row_span)) = (
@@ -1226,6 +1237,9 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
             None => None,
         };
         let archived = ids.as_ref().map_or(0, |_| snapshots.len());
+        if archived == 0 {
+            self.tables.clear_entries();
+        }
         let Some((prefix, prefix_count)) = self.frame_prefix(active)? else {
             return Ok(None);
         };

@@ -4226,19 +4226,6 @@ fn invalid_vertex_tolerance(record: &Record) -> bool {
     })
 }
 
-/// Whether a `tvertex` record states a tolerance that is neither the unset
-/// `-1` nor a positive length; such a record is retained as unknown.
-pub(crate) fn tvertex_tolerance_invalid(record: &Record) -> bool {
-    invalid_vertex_tolerance(record)
-}
-
-/// Whether a `tedge` record states a tolerance that is not a positive length;
-/// such a record is retained as unknown.
-pub(crate) fn tedge_tolerance_invalid(record: &Record) -> bool {
-    edge_tolerance(record)
-        .is_some_and(|value| cadmpeg_ir::scalar::PositiveLength::new(value * LEN_TO_MM).is_none())
-}
-
 pub(super) fn emit_vertices_dense(
     out: &mut AsmBrep,
     records: &[impl AsRef<Record>],
@@ -5376,8 +5363,11 @@ pub(super) fn emit_passthrough_unknowns_dense(
         let i = view.indices[pos];
         let keep = reach.has(canon, R_UNDECODED_CARRIER)
             || reach.cached_unknown_procedural_surfaces.contains_key(&i)
-            || (view.kinds[pos] == RecordKind::TVertex && tvertex_tolerance_invalid(r))
-            || (view.kinds[pos] == RecordKind::TEdge && tedge_tolerance_invalid(r))
+            || (view.kinds[pos] == RecordKind::TVertex && invalid_vertex_tolerance(r))
+            || (view.kinds[pos] == RecordKind::TEdge
+                && edge_tolerance(r).is_some_and(|value| {
+                    cadmpeg_ir::scalar::PositiveLength::new(value * LEN_TO_MM).is_none()
+                }))
             || (view.flags[pos] & FLAG_EMPTY_HEAD) != 0;
         if keep {
             retain_record_dense(ctx, out, r, canon, reach, bytes, format)?;

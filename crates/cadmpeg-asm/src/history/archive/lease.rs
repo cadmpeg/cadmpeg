@@ -209,7 +209,7 @@ impl<'a> ArchiveLease<'a> {
         let mut sink = CollectTokens {
             tokens: Vec::with_capacity(capacity),
         };
-        let mut scanner = RecordScanner::new(self.bytes, end, self.archive.width, false)
+        let mut scanner = RecordScanner::new(self.bytes, end, self.archive.width, true)
             .map_err(|error| MaterializeError::Malformed(CodecError::malformed(error)))?;
         match scanner.scan(start, &mut sink) {
             Ok(RecordScan::Record { end: framed }) if framed == end => {}
