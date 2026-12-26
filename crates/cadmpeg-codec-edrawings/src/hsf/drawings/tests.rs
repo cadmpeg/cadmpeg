@@ -1244,6 +1244,42 @@ fn sheared_large_scale_nested_transform_rejects_circle_as_non_uniform() {
 }
 
 #[test]
+fn a_curve_below_an_overflowing_2d_matrix_product_is_dropped_and_reported() {
+    let line = |s: &mut Vec<u8>| {
+        s.push(b'l');
+        push_pt(s, 0.0, 0.0, 0.0);
+        push_pt(s, 0.0, 1.0, 0.0);
+    };
+    let mut s = Vec::new();
+    push_open(&mut s, "sheet0");
+    push_open(&mut s, "view0");
+    push_open(&mut s, "2dmodel");
+    line(&mut s);
+    for i in 0..9 {
+        push_open(&mut s, &format!("s{i}"));
+        push_matrix(
+            &mut s,
+            [
+                1.0e38, 0.0, 0.0, 0.0, 1.0e38, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0,
+            ],
+        );
+    }
+    line(&mut s);
+    for _ in 0..12 {
+        push_close(&mut s);
+    }
+    s.push(b'z');
+
+    let (ir, losses, _) = decode_synthetic(&s);
+    let curves = ir.model.drawings.iter().find_map(|d| match &d.definition {
+        DrawingDefinition::View(v) => Some(v.curves.len()),
+        _ => None,
+    });
+    assert_eq!(curves, Some(1));
+    assert!(has_loss(&losses, EdrawingsLossCode::DrawingsItemDropped));
+}
+
+#[test]
 fn nested_2d_drawing_transforms_preserve_canceling_terms() {
     let big = 32_768.0_f32 * 32_768.0;
     let big_sq = big * big;

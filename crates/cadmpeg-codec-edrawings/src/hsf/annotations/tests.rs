@@ -1140,6 +1140,50 @@ fn uses_first_matrix_per_segment_and_reports_extra_in_dim_annot() {
     );
 }
 
+#[test]
+fn a_text_matrix_whose_product_overflows_is_ignored_and_reported() {
+    let mut far = IDENTITY;
+    far[9] = 3.0e38;
+    let mut s = Stream::new();
+    s.header(2)
+        .user_option("length=3,angle=0")
+        .open("dim_annot")
+        .open("dim1")
+        .user_option("entitytype=0:,annotdimcategory=2:")
+        .open("flip1")
+        .modelling_matrix(&far)
+        .open("textseg0")
+        .modelling_matrix(&far)
+        .v_text()
+        .close()
+        .slot()
+        .close()
+        .close()
+        .close()
+        .separator();
+    side_text_at(&mut s, 0, [0.001, 0.0, 0.0], "10.00");
+    s.separator().trailer_and_end();
+
+    let (ir, losses) = run_annotations(s, true);
+    let x = ir
+        .model
+        .pmi
+        .iter()
+        .find_map(|ann| match &ann.definition {
+            PmiDefinition::Presentation(p) => match &p.placement {
+                Some(Placement::Plane { plane, .. }) => Some(plane.rows()[0][3]),
+                Some(Placement::Point(point)) => Some(point.get().x),
+                _ => None,
+            },
+            _ => None,
+        })
+        .expect("the text keeps the placement of the outer matrix");
+    assert!((x / 3.0e41 - 1.0).abs() < 1.0e-6, "got {x}");
+    assert!(losses
+        .iter()
+        .any(|l| l.code == EdrawingsLossCode::StructurePlacementIgnored.kind()));
+}
+
 /// The row-vector turn by 30 degrees about X after 45 degrees about Z, with
 /// its rows times `scale`, in single precision.
 fn turned_matrix(scale: f64) -> [f32; 12] {

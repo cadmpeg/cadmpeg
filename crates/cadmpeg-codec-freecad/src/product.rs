@@ -2092,16 +2092,6 @@ pub(crate) fn external_document_reference(
     }
 }
 
-pub(crate) fn multiply(left: [[f64; 4]; 4], right: [[f64; 4]; 4]) -> [[f64; 4]; 4] {
-    std::array::from_fn(|row| {
-        std::array::from_fn(|column| {
-            (0..4)
-                .map(|index| left[row][index] * right[index][column])
-                .sum()
-        })
-    })
-}
-
 fn parse_placement_list(
     property: &PropertyRecord,
     entries: &BTreeMap<String, View<'_>>,

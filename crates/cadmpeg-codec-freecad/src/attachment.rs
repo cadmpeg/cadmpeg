@@ -178,18 +178,6 @@ pub(crate) fn transfer(
     Ok(records)
 }
 
-pub(crate) fn effective_frame(
-    placement: Option<[[f64; 4]; 4]>,
-    offset: Option<[[f64; 4]; 4]>,
-) -> [[f64; 4]; 4] {
-    match (placement, offset) {
-        (Some(placement), Some(offset)) => crate::product::multiply(placement, offset),
-        (Some(placement), None) => placement,
-        (None, Some(offset)) => offset,
-        (None, None) => IDENTITY,
-    }
-}
-
 fn support_links(property: &PropertyRecord) -> Result<Vec<Option<LinkTarget>>, CodecError> {
     let [_, former] = SUPPORT_NAMES;
     let (list, item) = match property.type_name.as_str() {
@@ -255,13 +243,6 @@ fn map_mode_value(property: &PropertyRecord) -> Result<MapModeIndex, CodecError>
         CodecError::malformed(format_args!("attachment property {}: {error}", property.id))
     })
 }
-
-const IDENTITY: [[f64; 4]; 4] = [
-    [1.0, 0.0, 0.0, 0.0],
-    [0.0, 1.0, 0.0, 0.0],
-    [0.0, 0.0, 1.0, 0.0],
-    [0.0, 0.0, 0.0, 1.0],
-];
 
 #[cfg(test)]
 mod tests;
