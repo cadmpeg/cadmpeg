@@ -1660,6 +1660,224 @@ pub fn frame_history(
     .map(|framed| framed.records)
 }
 
+/// One payload token as [`RecordScanner`] reads it. Values are typed; strings
+/// and identifiers stay borrowed from the stream so an index pass allocates
+/// nothing per token.
+pub(crate) enum ScanToken<'b> {
+    /// A typed value token, subtype delimiters included.
+    Value(Token),
+    /// A payload string.
+    Str(Cow<'b, str>),
+    /// A `0x0d` payload identifier.
+    Ident(&'b str),
+    /// A `0x0e` payload sub-identifier.
+    SubIdent(&'b str),
+}
+
+impl ScanToken<'_> {
+    /// The token that [`frame`] stores for this payload token.
+    pub(crate) fn into_token(self) -> Token {
+        match self {
+            Self::Value(token) => token,
+            Self::Str(value) => Token::Str(value.into_owned()),
+            Self::Ident(name) => Token::Ident(SymStr::intern(name)),
+            Self::SubIdent(name) => Token::SubIdent(SymStr::intern(name)),
+        }
+    }
+}
+
+/// Receiver of the payload of one record that [`RecordScanner`] reads.
+///
+/// The scanner is the single-record state machine that [`frame`] and
+/// [`frame_history`] apply: an index pass counts and classifies tokens without
+/// storing them, and a lazy materialization collects them.
+pub(crate) trait RecordSink<'b> {
+    /// The first payload token follows; `parts` is the name chain read so far.
+    fn begin_payload(&mut self, parts: &[&'b str]);
+    /// One payload token, in stream order.
+    fn token(&mut self, token: ScanToken<'b>);
+    /// The record opened subtype scope `depth`; framing holds one nesting
+    /// level per depth for the rest of the framed span.
+    fn subtype_depth(&mut self, depth: usize) -> Result<(), StreamFailure>;
+}
+
+/// What [`RecordScanner::scan`] read at its start offset.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RecordScan {
+    /// A record that ends at `end`; [`RecordScanner::name`] is its name.
+    Record {
+        /// Offset after the record.
+        end: usize,
+    },
+    /// The record names a `delta_state`: the span ends before it.
+    HistoryBoundary,
+}
+
+/// The record framing state machine of [`frame`] (exact extent) and
+/// [`frame_history`] (open extent) applied to one record at a time, without
+/// interned names.
+pub(crate) struct RecordScanner<'b> {
+    bytes: &'b [u8],
+    limit: usize,
+    ref_width: RefWidth,
+    open_end: bool,
+    parts: Vec<&'b str>,
+    embedded: Vec<&'b str>,
+    name: String,
+}
+
+impl<'b> RecordScanner<'b> {
+    /// A scanner over `bytes[..limit]`. `open_end` lets the final record end
+    /// at `limit` without a terminator, as [`frame_history`] does.
+    pub(crate) fn new(
+        bytes: &'b [u8],
+        limit: usize,
+        ref_width: RefWidth,
+        open_end: bool,
+    ) -> Result<Self, StreamError> {
+        let Some(bytes) = bytes.get(..limit) else {
+            return Err(StreamError {
+                format: StreamFormat::Binary,
+                offset: limit,
+                reason: format!(
+                    "record stream declares its end at byte {limit}, but the stream holds {} bytes",
+                    bytes.len()
+                ),
+            });
+        };
+        Ok(Self {
+            bytes,
+            limit,
+            ref_width,
+            open_end,
+            parts: Vec::new(),
+            embedded: Vec::new(),
+            name: String::new(),
+        })
+    }
+
+    /// The name of the record that the last [`Self::scan`] read.
+    pub(crate) fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Read the record at `start`, giving its payload to `sink`.
+    pub(crate) fn scan<S: RecordSink<'b>>(
+        &mut self,
+        start: usize,
+        sink: &mut S,
+    ) -> Result<RecordScan, StreamFailure> {
+        let bytes = self.bytes;
+        self.parts.clear();
+        self.embedded.clear();
+        self.name.clear();
+        let mut pos = start;
+        let mut depth = 0usize;
+        let mut name_done = false;
+        let mut payload_start = true;
+        let mut began = false;
+        let mut embedded_len = None;
+        loop {
+            if self.open_end && pos == self.limit && depth == 0 && !self.parts.is_empty() {
+                break;
+            }
+            let token_offset = pos;
+            let (lexed, next) = lex(bytes, pos, self.ref_width)?;
+            pos = next;
+            let token = match lexed {
+                Lexed::Terminator if depth == 0 => break,
+                Lexed::Terminator => {
+                    return Err(StreamError {
+                        format: StreamFormat::Binary,
+                        offset: token_offset,
+                        reason: "record terminates inside a subtype scope".to_string(),
+                    }
+                    .into());
+                }
+                Lexed::SubIdent(raw) if !name_done => {
+                    self.parts.push(raw.text()?);
+                    continue;
+                }
+                Lexed::Ident(raw) if !name_done => {
+                    self.parts.push(raw.text()?);
+                    name_done = true;
+                    if self.parts.first() == Some(&"delta_state") {
+                        return Ok(RecordScan::HistoryBoundary);
+                    }
+                    continue;
+                }
+                Lexed::Ident(raw) => {
+                    let identifier = raw.text()?;
+                    if payload_start && history_section_chain(&self.parts) {
+                        self.embedded.push(identifier);
+                        embedded_len = Some(self.embedded.len());
+                    }
+                    payload_start = false;
+                    ScanToken::Ident(identifier)
+                }
+                Lexed::SubIdent(raw) => {
+                    let identifier = raw.text()?;
+                    if payload_start && history_section_chain(&self.parts) {
+                        self.embedded.push(identifier);
+                    } else {
+                        payload_start = false;
+                    }
+                    ScanToken::SubIdent(identifier)
+                }
+                Lexed::Str(value) => {
+                    payload_start = false;
+                    name_done = true;
+                    ScanToken::Str(value)
+                }
+                Lexed::Value(Token::SubtypeOpen) => {
+                    payload_start = false;
+                    depth += 1;
+                    sink.subtype_depth(depth)?;
+                    name_done = true;
+                    ScanToken::Value(Token::SubtypeOpen)
+                }
+                Lexed::Value(Token::SubtypeClose) => {
+                    payload_start = false;
+                    let Some(next_depth) = depth.checked_sub(1) else {
+                        return Err(StreamError {
+                            format: StreamFormat::Binary,
+                            offset: token_offset,
+                            reason: "record closes an unopened subtype scope".to_string(),
+                        }
+                        .into());
+                    };
+                    depth = next_depth;
+                    ScanToken::Value(Token::SubtypeClose)
+                }
+                Lexed::Value(value) => {
+                    payload_start = false;
+                    name_done = true;
+                    ScanToken::Value(value)
+                }
+            };
+            if !began {
+                began = true;
+                sink.begin_payload(&self.parts);
+            }
+            sink.token(token);
+        }
+        match embedded_len {
+            Some(len) => join_parts(&mut self.name, self.embedded.get(..len).unwrap_or_default()),
+            None => join_parts(&mut self.name, &self.parts),
+        }
+        Ok(RecordScan::Record { end: pos })
+    }
+}
+
+fn join_parts(out: &mut String, parts: &[&str]) {
+    for (index, part) in parts.iter().enumerate() {
+        if index > 0 {
+            out.push('-');
+        }
+        out.push_str(part);
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Extent {
     /// At the limit, which follows the `0x11` terminator of the last record.

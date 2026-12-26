@@ -8,6 +8,7 @@ use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_ir::topology_arenas;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
+use std::hash::BuildHasher;
 
 use cadmpeg_ir::design::evaluation::StateDelta;
 use cadmpeg_ir::design::refs::RecordRef;
@@ -449,12 +450,18 @@ impl Sink for Stepper<'_, '_> {
             return None;
         }
         let head_want = self.targets.first().and_then(Option::as_ref);
+        // A want that two physical states of the wave store has no one walk
+        // position: a worker steps from the physical state just before each,
+        // while the steps may take either. No worker step crosses it.
         let mut walk_pos = FastMap::with_capacity_and_hasher(
             walk_wants.len(),
             std::hash::BuildHasherDefault::default(),
         );
+        let mut repeated = FastSet::default();
         for (pos, &want) in walk_wants.iter().enumerate() {
-            walk_pos.insert(want, pos);
+            if walk_pos.insert(want, pos).is_some() {
+                repeated.insert(want);
+            }
         }
         let taken = |want: &Want| {
             Some(want) == head_want
@@ -482,6 +489,8 @@ impl Sink for Stepper<'_, '_> {
                 if prev_matches
                     && Some(prev) != head_want
                     && Some(curr) != head_want
+                    && !repeated.contains(prev)
+                    && !repeated.contains(curr)
                     && self.uses.get(prev).copied().unwrap_or(0) >= 1
                 {
                     compactable.insert((prev, curr));
@@ -1053,6 +1062,100 @@ struct HeadMatch {
     diff: usize,
 }
 
+#[derive(Clone, Copy)]
+struct ArenaIdEntry {
+    hash: u64,
+    first: usize,
+    last: usize,
+}
+
+#[derive(Default)]
+struct ArenaIdIndex {
+    slots: Vec<usize>,
+    entries: Vec<ArenaIdEntry>,
+    hasher: cadmpeg_ir::index::FastBuildHasher,
+}
+
+impl ArenaIdIndex {
+    fn new<R: ArenaRecord>(arena: &[R]) -> Self {
+        if arena.is_empty() {
+            return Self::default();
+        }
+        let cap = arena
+            .len()
+            .checked_mul(2)
+            .and_then(usize::checked_next_power_of_two)
+            .map_or(16, |n| n.max(16));
+        let mut slots = vec![0_usize; cap];
+        let mut entries = Vec::with_capacity(arena.len());
+        let mask = cap - 1;
+        let hasher = cadmpeg_ir::index::FastBuildHasher::default();
+        for (at, record) in arena.iter().enumerate() {
+            let id = record.record_identity();
+            let hash = hasher.hash_one(id.as_bytes());
+            let Some(mut slot) = Self::slot_index(hash, mask) else {
+                continue;
+            };
+            loop {
+                let stored = slots[slot];
+                if stored == 0 {
+                    let entry_idx = entries.len();
+                    entries.push(ArenaIdEntry {
+                        hash,
+                        first: at,
+                        last: at,
+                    });
+                    slots[slot] = entry_idx + 1;
+                    break;
+                }
+                let entry = &mut entries[stored - 1];
+                if entry.hash == hash && arena[entry.first].record_identity() == id {
+                    entry.last = at;
+                    break;
+                }
+                slot = (slot + 1) & mask;
+            }
+        }
+        Self {
+            slots,
+            entries,
+            hasher,
+        }
+    }
+
+    fn slot_index(hash: u64, mask: usize) -> Option<usize> {
+        let masked = hash & u64::try_from(mask).ok()?;
+        usize::try_from(masked).ok()
+    }
+
+    fn get<R: ArenaRecord>(&self, arena: &[R], key: &str) -> Option<ArenaIdEntry> {
+        let mask = self.slots.len().checked_sub(1)?;
+        let hash = self.hasher.hash_one(key.as_bytes());
+        let mut slot = Self::slot_index(hash, mask)?;
+        loop {
+            let stored = self.slots[slot];
+            if stored == 0 {
+                return None;
+            }
+            let entry = self.entries[stored - 1];
+            if entry.hash == hash && arena[entry.first].record_identity() == key {
+                return Some(entry);
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+
+    fn first<'a, R: ArenaRecord>(&self, arena: &'a [R], key: &str) -> Option<(&'a str, usize)> {
+        let entry = self.get(arena, key)?;
+        Some((arena[entry.first].record_identity(), entry.first))
+    }
+
+    fn last<'a, R: ArenaRecord>(&self, arena: &'a [R], key: &str) -> Option<&'a R> {
+        let entry = self.get(arena, key)?;
+        Some(&arena[entry.last])
+    }
+}
+
 macro_rules! versions {
     ($($field:ident $arm:ident),*) => {
         #[derive(Default)]
@@ -1060,9 +1163,70 @@ macro_rules! versions {
             $($field: FastMap<&'c str, HeadMatch>,)*
         }
 
+        #[derive(Clone, Copy)]
+        enum ArenaKind {
+            $($arm,)*
+        }
+
+        #[derive(Clone, Copy)]
+        struct SortedRecordRef {
+            arena: ArenaKind,
+            index: usize,
+        }
+
+        impl SortedRecordRef {
+            fn id(self, records: &Topology) -> &str {
+                match self.arena {
+                    $(ArenaKind::$arm => records.$field[self.index].record_identity(),)*
+                }
+            }
+        }
+
         #[derive(Default)]
-        struct Firsts<'c> {
-            $($field: FastMap<&'c str, usize>,)*
+        struct ArenaIndices {
+            $($field: ArenaIdIndex,)*
+        }
+
+        /// Immutable, `'static` current-geometry index shared across Pass 1,
+        /// Pass 2, and all owned-state retries of one scope.
+        ///
+        /// Tracks both `first` (for `version()`) and `last` (for `O(1)`
+        /// `stated()`) matches per arena in a single pass, plus a lazily
+        /// initialized sorted ID table.
+        pub(crate) struct CurrentIndex {
+            arenas: ArenaIndices,
+            sorted: std::sync::OnceLock<Vec<SortedRecordRef>>,
+        }
+
+        impl CurrentIndex {
+            pub(crate) fn new(records: &Topology) -> Self {
+                Self {
+                    arenas: ArenaIndices {
+                        $($field: ArenaIdIndex::new(&records.$field),)*
+                    },
+                    sorted: std::sync::OnceLock::new(),
+                }
+            }
+
+            fn sorted(&self, records: &Topology) -> &[SortedRecordRef] {
+                self.sorted.get_or_init(|| {
+                    let total = 0_usize $(+ self.arenas.$field.entries.len())*;
+                    let mut refs = Vec::with_capacity(total);
+                    $(
+                        for entry in &self.arenas.$field.entries {
+                            refs.push(SortedRecordRef {
+                                arena: ArenaKind::$arm,
+                                index: entry.first,
+                            });
+                        }
+                    )*
+                    refs.sort_unstable_by(|left, right| {
+                        left.id(records).cmp(right.id(records))
+                    });
+                    refs.dedup_by(|left, right| left.id(records) == right.id(records));
+                    refs
+                })
+            }
         }
 
         impl<'c> Versions<'c> {
@@ -1074,14 +1238,17 @@ macro_rules! versions {
             pub(super) fn new_sparse(head: &Topology, current: &Current<'c>) -> (Self, Topology) {
                 let mut versions = Self::default();
                 let mut sparse = Topology::default();
+                let index = current.index();
                 $(
                     for record in &head.$field {
-                        if let Some((id, found)) =
-                            current.firsts.$field.get_key_value(record.record_identity())
+                        if let Some((id, found)) = index
+                            .arenas
+                            .$field
+                            .first(&current.records.$field, record.record_identity())
                         {
-                            let entry = versions.$field.entry(*id);
+                            let entry = versions.$field.entry(id);
                             if matches!(entry, std::collections::hash_map::Entry::Vacant(_)) {
-                                let diff = if current.records.$field[*found] == *record {
+                                let diff = if current.records.$field[found] == *record {
                                     usize::MAX
                                 } else {
                                     let idx = sparse.$field.len();
@@ -1089,7 +1256,7 @@ macro_rules! versions {
                                     idx
                                 };
                                 entry.or_insert(HeadMatch {
-                                    current: *found,
+                                    current: found,
                                     diff,
                                 });
                             }
@@ -1102,46 +1269,78 @@ macro_rules! versions {
 
         impl<'c> Current<'c> {
             pub(crate) fn new(records: &'c Topology) -> Self {
-                let mut firsts = Firsts::default();
-                $(
-                    for (at, record) in records.$field.iter().enumerate() {
-                        firsts.$field.entry(record.record_identity()).or_insert(at);
-                    }
-                )*
                 Self {
                     records,
-                    firsts,
-                    sorted: std::sync::OnceLock::new(),
+                    index: CurrentIndexRef::Owned(Box::new(CurrentIndex::new(records))),
                 }
             }
 
-            fn sorted(&self) -> &[&'c str] {
-                self.sorted.get_or_init(|| {
-                    let mut ids = Vec::new();
-                    $(ids.extend(self.firsts.$field.keys().copied());)*
-                    ids.sort_unstable();
-                    ids.dedup();
-                    ids
-                })
+            pub(crate) fn from_index(records: &'c Topology, index: &'c CurrentIndex) -> Self {
+                Self {
+                    records,
+                    index: CurrentIndexRef::Borrowed(index),
+                }
+            }
+
+            /// Returns each record identity in `delta` that is present in `noted`
+            /// and differs from the **last** matching record in `self` (`Current::lasts`).
+            pub(crate) fn stated<'t>(
+                &self,
+                delta: &'t Topology,
+                noted: &HashSet<&str>,
+            ) -> HashSet<&'t str> {
+                let mut out = HashSet::new();
+                let index = self.index();
+                $(
+                    for record in &delta.$field {
+                        let id = record.record_identity();
+                        if noted.contains(id)
+                            && index.arenas.$field.last(&self.records.$field, id) != Some(record)
+                        {
+                            out.insert(id);
+                        }
+                    }
+                )*
+                out
+            }
+
+            fn sorted(&self) -> &[SortedRecordRef] {
+                self.index().sorted(self.records)
             }
         }
     };
 }
 topology_arenas!(versions);
 
+enum CurrentIndexRef<'c> {
+    Owned(Box<CurrentIndex>),
+    Borrowed(&'c CurrentIndex),
+}
+
 pub(crate) struct Current<'c> {
     pub(super) records: &'c Topology,
-    firsts: Firsts<'c>,
-    sorted: std::sync::OnceLock<Vec<&'c str>>,
+    index: CurrentIndexRef<'c>,
 }
 
 impl<'c> Current<'c> {
+    fn index(&self) -> &CurrentIndex {
+        match &self.index {
+            CurrentIndexRef::Owned(index) => index,
+            CurrentIndexRef::Borrowed(index) => index,
+        }
+    }
+
+    pub(crate) fn sorted_ids(&self) -> impl Iterator<Item = &'c str> + '_ {
+        self.sorted().iter().map(|entry| entry.id(self.records))
+    }
+
     fn ids_in<'s>(&'s self, space: &'s str) -> impl Iterator<Item = &'c str> + 's {
         let sorted = self.sorted();
-        sorted[sorted.partition_point(|id| *id < space)..]
+        let start = sorted.partition_point(|entry| entry.id(self.records) < space);
+        sorted[start..]
             .iter()
+            .map(|entry| entry.id(self.records))
             .take_while(move |id| id.starts_with(space))
-            .copied()
     }
 }
 
