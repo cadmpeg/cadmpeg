@@ -120,7 +120,7 @@ pub(crate) fn build_vwx_legacy84(
     out
 }
 
-/// Builds a single body record framed with a `u64` LE total length prefix.
+/// Builds a single body record framed with a `u32` (V146) or `u64` LE total length prefix.
 pub(crate) fn build_record(
     layout: RecordHeaderLayout,
     rec_type: u8,
@@ -133,15 +133,28 @@ pub(crate) fn build_record(
     let hdr_len = layout.header_len();
     let total_len = hdr_len + payload.len();
     let mut out = vec![0_u8; hdr_len];
-    out[0x00..0x08].copy_from_slice(&u64::try_from(total_len).unwrap().to_le_bytes());
-    out[0x08..0x10].copy_from_slice(&0x0579_2ca4_u64.to_le_bytes());
-    out[0x19] = rec_type;
-    out[0x1a..0x1e].copy_from_slice(&ref_num.to_le_bytes());
-    out[0x1f] = 0x40;
-    out[0x20..0x24].copy_from_slice(&class_num.to_le_bytes());
-    out[0x26..0x2e].copy_from_slice(&parent_addr.to_le_bytes());
-    out[0x2e..0x30].copy_from_slice(&0x0011_u16.to_le_bytes());
-    out[0x38..0x48].copy_from_slice(&uuid);
+    if layout.is_u32_framed() {
+        out[0x00..0x04].copy_from_slice(&u32::try_from(total_len).unwrap().to_le_bytes());
+        out[0x04..0x08].copy_from_slice(&0x0579_2ca4_u32.to_le_bytes());
+        out[0x0d] = rec_type;
+        out[0x0e..0x12].copy_from_slice(&ref_num.to_le_bytes());
+        out[0x13] = 0x40;
+        out[0x14..0x18].copy_from_slice(&class_num.to_le_bytes());
+        out[0x1a..0x1e].copy_from_slice(&u32::try_from(parent_addr).unwrap().to_le_bytes());
+        out[0x1e..0x20].copy_from_slice(&0x0011_u16.to_le_bytes());
+    } else {
+        out[0x00..0x08].copy_from_slice(&u64::try_from(total_len).unwrap().to_le_bytes());
+        out[0x08..0x10].copy_from_slice(&0x0579_2ca4_u64.to_le_bytes());
+        out[0x19] = rec_type;
+        out[0x1a..0x1e].copy_from_slice(&ref_num.to_le_bytes());
+        out[0x1f] = 0x40;
+        out[0x20..0x24].copy_from_slice(&class_num.to_le_bytes());
+        out[0x26..0x2e].copy_from_slice(&parent_addr.to_le_bytes());
+        out[0x2e..0x30].copy_from_slice(&0x0011_u16.to_le_bytes());
+        if layout.has_uuid() {
+            out[0x38..0x48].copy_from_slice(&uuid);
+        }
+    }
     out.extend_from_slice(payload);
     out
 }
@@ -201,10 +214,71 @@ pub(crate) fn build_ref_table(
     };
     let mut payload = declared.to_le_bytes().to_vec();
     for &(addr, extra) in slots {
-        payload.extend_from_slice(&addr.to_le_bytes());
-        payload.extend_from_slice(&extra.to_le_bytes());
+        match format_version {
+            146 => payload.extend_from_slice(&u32::try_from(addr).unwrap().to_le_bytes()),
+            153 | 162 | 176 => {
+                payload.extend_from_slice(&u32::try_from(addr).unwrap().to_le_bytes());
+                payload.extend_from_slice(&extra.to_le_bytes());
+            }
+            _ => {
+                payload.extend_from_slice(&addr.to_le_bytes());
+                payload.extend_from_slice(&extra.to_le_bytes());
+            }
+        }
     }
     build_record(layout, kind::REF_TABLE, 0, 0, 0x1000, [0; 16], &payload)
+}
+
+/// Builds a legacy fixed-68-byte Pascal-string name list record (type 55, versions 146..=186).
+pub(crate) fn build_name_list_legacy(
+    layout: RecordHeaderLayout,
+    format_version: u32,
+    entries: &[(u32, &str)],
+) -> Vec<u8> {
+    let (count_off, table_off) = if format_version == 146 {
+        (0_usize, 0x48_usize)
+    } else {
+        (8_usize, 0x50_usize)
+    };
+    let mut payload = vec![0_u8; table_off];
+    if format_version != 146 {
+        payload[0..4].copy_from_slice(&1_u32.to_le_bytes());
+    }
+    payload[count_off..count_off + 4]
+        .copy_from_slice(&u32::try_from(entries.len()).unwrap().to_le_bytes());
+    for &(ref_num, name) in entries {
+        let mut slot = [0_u8; 68];
+        slot[0..4].copy_from_slice(&ref_num.to_le_bytes());
+        let bytes = name.as_bytes();
+        assert!(bytes.len() <= 63);
+        slot[4] = u8::try_from(bytes.len()).unwrap();
+        slot[5..5 + bytes.len()].copy_from_slice(bytes);
+        payload.extend_from_slice(&slot);
+    }
+    build_record(layout, kind::NAME_LIST, 0, 0, 0x1000, [0; 16], &payload)
+}
+
+/// Builds a legacy Pascal-string document header (`0x858`, `0x874`, `0x880`, or `0x8a8`).
+pub(crate) fn build_legacy_doc_header(
+    doc_len: usize,
+    pri_name_off: usize,
+    sec_name_off: usize,
+    units_per_inch: f64,
+    name: &str,
+    angle_raw: u16,
+) -> Vec<u8> {
+    let mut out = vec![0_u8; doc_len];
+    out[0..4].copy_from_slice(&u32::try_from(doc_len).unwrap().to_le_bytes());
+    out[pri_name_off - 0x1c..pri_name_off - 0x1a].copy_from_slice(&angle_raw.to_le_bytes());
+    out[pri_name_off - 0x1a..pri_name_off - 0x12].copy_from_slice(&units_per_inch.to_le_bytes());
+    let name_bytes = name.as_bytes();
+    out[pri_name_off] = u8::try_from(name_bytes.len()).unwrap();
+    out[pri_name_off + 1..pri_name_off + 1 + name_bytes.len()].copy_from_slice(name_bytes);
+    out[sec_name_off - 0x1a..sec_name_off - 0x12].copy_from_slice(&25.4_f64.to_le_bytes());
+    let sec = b"Millimeters";
+    out[sec_name_off] = u8::try_from(sec.len()).unwrap();
+    out[sec_name_off + 1..sec_name_off + 1 + sec.len()].copy_from_slice(sec);
+    out
 }
 
 /// Builds an interleaved name list record (type 55, format versions 203..=214).
@@ -266,14 +340,62 @@ pub(crate) fn build_class_record(
     flags_50: u8,
     vis_byte: u8,
 ) -> Vec<u8> {
-    let mut payload = vec![0_u8; 108];
-    payload[0] = flags_50;
-    payload[0x04..0x06].copy_from_slice(&256_u16.to_le_bytes());
-    payload[0x06..0x08].copy_from_slice(&257_u16.to_le_bytes());
-    payload[0x0a..0x0e].copy_from_slice(&2_i32.to_le_bytes());
-    payload[0x0e..0x10].copy_from_slice(&4_u16.to_le_bytes());
-    payload[0x10..0x14].copy_from_slice(&1_i32.to_le_bytes());
-    payload[0x66] = vis_byte;
+    build_class_record_for_version(
+        layout,
+        210,
+        ref_num,
+        parent_addr,
+        flags_50,
+        i16::from(vis_byte),
+    )
+}
+
+/// Builds a class record (type 94) matching `format_version`.
+pub(crate) fn build_class_record_for_version(
+    layout: RecordHeaderLayout,
+    format_version: u32,
+    ref_num: u32,
+    parent_addr: u64,
+    flags_50: u8,
+    vis: i16,
+) -> Vec<u8> {
+    let payload = match format_version {
+        146 | 153 | 162 => {
+            let mut buf = vec![0_u8; 68];
+            buf[0] = flags_50;
+            buf[0x04..0x06].copy_from_slice(&256_u16.to_le_bytes());
+            buf[0x06..0x08].copy_from_slice(&257_u16.to_le_bytes());
+            buf[0x0a] = 2;
+            buf[0x0b] = 4;
+            buf[0x0c] = 1;
+            if format_version == 146 {
+                buf[0x42..0x44].copy_from_slice(&vis.to_le_bytes());
+            }
+            buf
+        }
+        176 | 182 | 186 => {
+            let plen = if format_version == 176 { 72 } else { 76 };
+            let mut buf = vec![0_u8; plen];
+            buf[0] = flags_50;
+            buf[0x04..0x06].copy_from_slice(&256_u16.to_le_bytes());
+            buf[0x06..0x08].copy_from_slice(&257_u16.to_le_bytes());
+            buf[0x0a..0x0e].copy_from_slice(&2_i32.to_le_bytes());
+            buf[0x0e..0x10].copy_from_slice(&4_u16.to_le_bytes());
+            buf[0x10..0x14].copy_from_slice(&1_i32.to_le_bytes());
+            buf
+        }
+        _ => {
+            let mut buf = vec![0_u8; 108];
+            buf[0] = flags_50;
+            buf[0x04..0x06].copy_from_slice(&256_u16.to_le_bytes());
+            buf[0x06..0x08].copy_from_slice(&257_u16.to_le_bytes());
+            buf[0x0a..0x0e].copy_from_slice(&2_i32.to_le_bytes());
+            buf[0x0e..0x10].copy_from_slice(&4_u16.to_le_bytes());
+            buf[0x10..0x14].copy_from_slice(&1_i32.to_le_bytes());
+            buf[0x66] = u8::try_from(vis & 0xff).unwrap();
+            buf
+        }
+    };
     build_record(
         layout,
         kind::CLASS,
@@ -300,6 +422,34 @@ pub(crate) fn build_layer_record(
     title: &str,
     level: &str,
 ) -> Vec<u8> {
+    if format_version <= 186 {
+        let (name_off, vis_off, scale_off, elev_off, type_off, plen) = match format_version {
+            146 => (0x6c, 0xac, 0xcc, Some(0x1d0), 0x206, 588),
+            153 | 162 => (0x6c, 0xac, 0xcc, None, 0x206, 652),
+            176 => (0x74, 0xb4, 0xd4, None, 0x20e, 724),
+            _ => (0x7c, 0xbc, 0xdc, None, 0x216, 732),
+        };
+        let mut payload = vec![0_u8; plen];
+        let name_bytes = name.as_bytes();
+        assert!(name_bytes.len() <= 63);
+        payload[name_off] = u8::try_from(name_bytes.len()).unwrap();
+        payload[name_off + 1..name_off + 1 + name_bytes.len()].copy_from_slice(name_bytes);
+        payload[vis_off..vis_off + 2].copy_from_slice(&visibility.to_le_bytes());
+        payload[scale_off..scale_off + 8].copy_from_slice(&scale.to_le_bytes());
+        if let Some(off) = elev_off {
+            payload[off..off + 8].copy_from_slice(&elevation_mm.to_le_bytes());
+        }
+        payload[type_off] = layer_type;
+        return build_record(
+            layout,
+            kind::LAYER,
+            ref_num,
+            0,
+            parent_addr,
+            [0; 16],
+            &payload,
+        );
+    }
     let (vis_off, scale_off, elev_off, type_off, text_off) = match format_version {
         195 | 199 | 203 => (0x84, 0xa4, 0x1ba, 0x1e8, 0x23e),
         210..=220 => (0x88, 0xa8, 0x1be, 0x1ec, 0x242),
