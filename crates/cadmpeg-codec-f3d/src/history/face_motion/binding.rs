@@ -322,6 +322,7 @@ fn selection_among(
     if !carried.is_empty() && carried.len() == distinct_members {
         return Some(carried);
     }
+    let with_cones = (!moved.is_empty() && moved.len() == distinct_members).then_some(moved);
     for extra in [
         slid.clone(),
         vanished.clone(),
@@ -331,13 +332,16 @@ fn selection_among(
             && !extra.is_empty()
             && carried.len() + extra.len() == distinct_members
         {
+            if with_cones.is_some() {
+                return None;
+            }
             let mut selected = carried.clone();
             selected.extend(extra);
             selected.sort_unstable();
             return Some(selected);
         }
     }
-    (!moved.is_empty() && moved.len() == distinct_members).then_some(moved)
+    with_cones
 }
 
 fn shared_surface_selection(

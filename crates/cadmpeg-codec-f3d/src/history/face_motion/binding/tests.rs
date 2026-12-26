@@ -269,7 +269,7 @@ fn cone_output(apex_z: f64, half_angle: f64) -> AsmHistoricalTopology {
     }
 }
 #[test]
-fn a_cone_and_an_unchanged_cylinder_leave_the_plane_and_the_cylinder_selected() {
+fn the_members_decide_between_a_moved_cone_and_an_unchanged_cylinder() {
     let mut before = cone_input();
     before.faces.push(30);
     before.face_surfaces.push(binding(30, 300));
@@ -280,14 +280,20 @@ fn a_cone_and_an_unchanged_cylinder_leave_the_plane_and_the_cylinder_selected() 
     after.surface_cylinders = vec![cylinder_at(310, CYLINDER_ORIGIN, NORMAL_Z, 2.0)].into();
     let updated: BTreeSet<i64> = [10, 30, 50].into_iter().collect();
     let motion = translate(0.0, 0.0, 2.0);
-    assert_eq!(
-        moved_face_selection(&[1, 2], &motion, &updated, &before, &after),
-        Some(vec![10, 30])
-    );
-    assert_eq!(
-        moved_face_selection(&[1, 2, 3], &motion, &updated, &before, &after),
-        None
-    );
+    let counted =
+        |members: &[u32]| moved_face_selection(members, &motion, &updated, &before, &after);
+    assert_eq!(counted(&[1]), Some(vec![10]));
+    assert_eq!(counted(&[1, 2]), None);
+    assert_eq!(counted(&[1, 2, 3]), None);
+    for second in [30, 50] {
+        let plane = member(1, "bounded_face", &[10]);
+        let other = member(2, "bounded_face", &[second]);
+        let recipes = recipe_face_selection(&[1, 2], &[&plane, &other], &before);
+        assert_eq!(
+            group_selection(counted(&[1, 2]), recipes, || None),
+            Some(vec![10, second])
+        );
+    }
 }
 fn changes(updated: &[i64], deleted: &[i64], inserted: &[i64]) -> FaceChanges {
     let set = |faces: &[i64]| faces.iter().copied().collect::<BTreeSet<i64>>();
