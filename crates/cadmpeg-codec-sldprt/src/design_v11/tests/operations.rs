@@ -31,6 +31,7 @@ use crate::resolved_features::terminations::CombineSelection;
 mod body_moves;
 mod class_operations;
 mod deleted_faces;
+mod drafts;
 mod extensions;
 mod fillet_sizes;
 mod helix;

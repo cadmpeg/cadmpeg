@@ -65,6 +65,7 @@ pub(crate) enum FreecadLossCode {
     FeatureRemovalWithoutBase,
     FeaturePrimitivePlacementUnresolved,
     FeatureLinkPlacementUnresolved,
+    FeatureLinkContentUnresolved,
     FeatureJointUnresolved,
     FeatureJointDistanceUnresolved,
     FeatureJointDistanceFormAssumed,
@@ -167,6 +168,7 @@ impl FreecadLossCode {
             Self::FeatureCyclicHistory => "feature.cyclic-history",
             Self::FeaturePrimitivePlacementUnresolved => "feature.primitive-placement-unresolved",
             Self::FeatureLinkPlacementUnresolved => "feature.link-placement-unresolved",
+            Self::FeatureLinkContentUnresolved => "feature.link-content-unresolved",
             Self::FeatureJointUnresolved => "feature.joint-unresolved",
             Self::FeatureJointDistanceUnresolved => "feature.joint-distance-unresolved",
             Self::FeatureJointDistanceFormAssumed => "feature.joint-distance-form-assumed",
@@ -317,6 +319,7 @@ impl FreecadLossCode {
             | Self::ParameterBindingUnheld
             | Self::ParameterExpressionDisagrees
             | Self::FeatureLinkPlacementUnresolved
+            | Self::FeatureLinkContentUnresolved
             | Self::FeatureJointUnresolved
             | Self::FeatureJointDistanceUnresolved
             | Self::FeatureJointDistanceFormAssumed
@@ -414,6 +417,7 @@ impl FreecadLossCode {
             | Self::FeatureRemovalWithoutBase
             | Self::FeaturePrimitivePlacementUnresolved
             | Self::FeatureLinkPlacementUnresolved
+            | Self::FeatureLinkContentUnresolved
             | Self::FeatureJointUnresolved
             | Self::FeatureJointDistanceUnresolved
             | Self::FeatureJointDistanceFormAssumed
@@ -572,6 +576,7 @@ mod tests {
                 "feature.removal-without-base",
                 "feature.primitive-placement-unresolved",
                 "feature.link-placement-unresolved",
+                "feature.link-content-unresolved",
                 "feature.joint-unresolved",
                 "feature.joint-distance-unresolved",
                 "feature.joint-distance-form-assumed",

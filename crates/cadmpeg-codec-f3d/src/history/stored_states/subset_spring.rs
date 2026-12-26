@@ -776,6 +776,9 @@ pub(crate) struct RetentionAdmissionState {
 
     // Spring cache keyed per ProceduralCurveId, retaining the exact SpringEvalKey + DecodeTrace.
     spring_cache: FastMap<ProceduralCurveId, SpringCacheEntry>,
+    dirty_springs: FastSet<ProceduralCurveId>,
+    spring_watch_to_springs: FastMap<Box<str>, FastSet<ProceduralCurveId>>,
+    spring_watched_ids: FastMap<ProceduralCurveId, Vec<Box<str>>>,
 
     // Stable retained emission orders for edges and procedural curves (`O(log N)` insert/remove).
     edge_order: OrderedIdSet<EdgeId>,
@@ -829,6 +832,9 @@ impl RetentionAdmissionState {
             procs_with_support_notes: BTreeMap::new(),
             cache_first_springs: BTreeMap::new(),
             spring_cache: FastMap::default(),
+            dirty_springs: FastSet::default(),
+            spring_watch_to_springs: FastMap::default(),
+            spring_watched_ids: FastMap::default(),
             edge_order: OrderedIdSet::default(),
             proc_curve_order: OrderedIdSet::default(),
             writebacks: AdmittedWritebacks::default(),
@@ -878,11 +884,13 @@ impl RetentionAdmissionState {
         }
         self.raw_points.insert(id.clone(), point);
         self.invalidate_edges_for_point(&id);
+        self.notify_spring_watchers(id.as_str());
     }
 
     pub(crate) fn remove_point(&mut self, id: &PointId) {
         if self.raw_points.remove(id).is_some() {
             self.invalidate_edges_for_point(id);
+            self.notify_spring_watchers(id.as_str());
         }
     }
 
@@ -959,6 +967,7 @@ impl RetentionAdmissionState {
             }
         }
         self.invalidate_edges_for_curve(&id);
+        self.notify_spring_watchers(id.as_str());
     }
 
     pub(crate) fn remove_curve(&mut self, id: &CurveId) {
@@ -966,6 +975,7 @@ impl RetentionAdmissionState {
         if let Some(old) = self.localized_curves.remove(id) {
             self.unlink_curve_construction(id, &old);
             self.invalidate_edges_for_curve(id);
+            self.notify_spring_watchers(id.as_str());
         }
     }
 
@@ -1001,12 +1011,16 @@ impl RetentionAdmissionState {
         }
         if let Some(old) = self.raw_edges.get(&id).cloned() {
             self.unlink_edge_deps(&id, &old);
+            if let Some(old_curve) = old.curve() {
+                self.notify_spring_watchers(old_curve.as_str());
+            }
         }
         if let Some(curve_id) = edge.curve() {
             self.curve_to_edges
                 .entry(curve_id.clone())
                 .or_default()
                 .insert(id.clone());
+            self.notify_spring_watchers(curve_id.as_str());
         }
         if let Some(ends) = edge.ends.as_ref() {
             self.vertex_to_edges
@@ -1035,6 +1049,9 @@ impl RetentionAdmissionState {
     pub(crate) fn remove_edge(&mut self, id: &EdgeId) {
         if let Some(old) = self.raw_edges.remove(id) {
             self.unlink_edge_deps(id, &old);
+            if let Some(old_curve) = old.curve() {
+                self.notify_spring_watchers(old_curve.as_str());
+            }
             self.localized_edges.remove(id);
             self.admitted_edges.remove(id);
             if let Some(proj) = self.edge_projections.remove(id) {
@@ -1063,12 +1080,14 @@ impl RetentionAdmissionState {
         }
         if let Some(old) = self.raw_coedges.get(&id) {
             if let Some(old_use) = old.use_curve.as_ref() {
-                if let Some(set) = self.curve_to_coedges.get_mut(&old_use.curve) {
+                let old_curve = old_use.curve.clone();
+                if let Some(set) = self.curve_to_coedges.get_mut(&old_curve) {
                     set.remove(&id);
                     if set.is_empty() {
-                        self.curve_to_coedges.remove(&old_use.curve);
+                        self.curve_to_coedges.remove(&old_curve);
                     }
                 }
+                self.notify_spring_watchers(old_curve.as_str());
             }
         }
         let use_curve_id = coedge.use_curve.as_ref().map(|u| u.curve.clone());
@@ -1077,6 +1096,7 @@ impl RetentionAdmissionState {
                 .entry(curve_id.clone())
                 .or_default()
                 .insert(id.clone());
+            self.notify_spring_watchers(curve_id.as_str());
         }
         self.raw_coedges.insert(id.clone(), Arc::clone(&coedge));
         if let Some(curve_id) = use_curve_id {
@@ -1097,6 +1117,7 @@ impl RetentionAdmissionState {
                         self.curve_to_coedges.remove(&old_use.curve);
                     }
                 }
+                self.notify_spring_watchers(old_use.curve.as_str());
             }
             self.localized_coedges.remove(id);
         }
@@ -1131,7 +1152,8 @@ impl RetentionAdmissionState {
         }
         self.attached_surfaces
             .insert(id.clone(), Arc::clone(&surface));
-        self.raw_surfaces.insert(id, surface);
+        self.raw_surfaces.insert(id.clone(), surface);
+        self.notify_spring_watchers(id.as_str());
     }
 
     pub(crate) fn remove_surface(&mut self, id: &SurfaceId) {
@@ -1139,6 +1161,7 @@ impl RetentionAdmissionState {
         let raw = self.raw_surfaces.remove(id);
         if let Some(old_carrier) = attached.or(raw) {
             self.admits_tracker.remove_surface_carrier(&old_carrier);
+            self.notify_spring_watchers(id.as_str());
         }
     }
 
@@ -1151,11 +1174,14 @@ impl RetentionAdmissionState {
         {
             return;
         }
-        self.raw_pcurves.insert(id, pcurve);
+        self.raw_pcurves.insert(id.clone(), pcurve);
+        self.notify_spring_watchers(id.as_str());
     }
 
     pub(crate) fn remove_pcurve(&mut self, id: &PcurveId) {
-        self.raw_pcurves.remove(id);
+        if self.raw_pcurves.remove(id).is_some() {
+            self.notify_spring_watchers(id.as_str());
+        }
     }
 
     #[cfg(test)]
@@ -1186,6 +1212,7 @@ impl RetentionAdmissionState {
                         self.owner_to_proc_surfaces.remove(&old_owner);
                     }
                 }
+                self.notify_spring_watchers(old_owner.as_str());
             }
         }
         if let Some(owner_ref) = owner.as_ref() {
@@ -1196,32 +1223,39 @@ impl RetentionAdmissionState {
                 .or_default()
                 .insert(id.clone());
             self.dirty_attach_proc_surfaces.insert(id.clone());
+            self.notify_spring_watchers(owner_ref.as_str());
         }
-        self.raw_proc_surfaces.insert(id, (owner, procedural));
+        self.raw_proc_surfaces
+            .insert(id.clone(), (owner, procedural));
+        self.notify_spring_watchers(id.as_str());
     }
 
     pub(crate) fn remove_procedural_surface(&mut self, id: &ProceduralSurfaceId) {
         self.dirty_attach_proc_surfaces.remove(id);
-        if let Some((Some(owner_ref), old)) = self.raw_proc_surfaces.remove(id) {
-            self.admits_tracker
-                .remove_procedural_surface(&owner_ref, &old);
-            if let Some(set) = self.owner_to_proc_surfaces.get_mut(&owner_ref) {
-                set.remove(id);
-                if set.is_empty() {
-                    self.owner_to_proc_surfaces.remove(&owner_ref);
-                }
-            }
-            if let Some(raw_surface) = self.raw_surfaces.get(&owner_ref).cloned() {
-                if let Some(prev) = self
-                    .attached_surfaces
-                    .insert(owner_ref.clone(), Arc::clone(&raw_surface))
-                {
-                    if !arc_eq(&prev, &raw_surface) {
-                        self.admits_tracker.remove_surface_carrier(&prev);
-                        self.admits_tracker.add_surface_carrier(&raw_surface);
-                        self.writebacks.surfaces.push(owner_ref);
+        if let Some((owner_opt, old)) = self.raw_proc_surfaces.remove(id) {
+            self.notify_spring_watchers(id.as_str());
+            if let Some(owner_ref) = owner_opt {
+                self.admits_tracker
+                    .remove_procedural_surface(&owner_ref, &old);
+                if let Some(set) = self.owner_to_proc_surfaces.get_mut(&owner_ref) {
+                    set.remove(id);
+                    if set.is_empty() {
+                        self.owner_to_proc_surfaces.remove(&owner_ref);
                     }
                 }
+                if let Some(raw_surface) = self.raw_surfaces.get(&owner_ref).cloned() {
+                    if let Some(prev) = self
+                        .attached_surfaces
+                        .insert(owner_ref.clone(), Arc::clone(&raw_surface))
+                    {
+                        if !arc_eq(&prev, &raw_surface) {
+                            self.admits_tracker.remove_surface_carrier(&prev);
+                            self.admits_tracker.add_surface_carrier(&raw_surface);
+                            self.writebacks.surfaces.push(owner_ref.clone());
+                        }
+                    }
+                }
+                self.notify_spring_watchers(owner_ref.as_str());
             }
         }
     }
@@ -1284,6 +1318,7 @@ impl RetentionAdmissionState {
                 if subset_shift(&existing.raw).is_some() {
                     self.unregister_owner_subset(old_owner, &id);
                 }
+                self.notify_spring_watchers(old_owner.as_str());
             }
             self.procs_with_support_notes.remove(&new_slot);
             self.cache_first_springs.remove(&new_slot);
@@ -1300,10 +1335,16 @@ impl RetentionAdmissionState {
                 self.register_owner_subset(owner_ref, &id, shift.to_bits());
             }
             self.dirty_attach_proc_curves.insert(id.clone());
+            self.notify_spring_watchers(owner_ref.as_str());
         }
 
         if geometry_admission::cache_first(&raw_procedural) {
             self.cache_first_springs.insert(new_slot, id.clone());
+            self.dirty_springs.insert(id.clone());
+        } else {
+            self.spring_cache.remove(&id);
+            self.dirty_springs.remove(&id);
+            self.clear_spring_watches(&id);
         }
         self.proc_curves.insert(
             id.clone(),
@@ -1315,12 +1356,14 @@ impl RetentionAdmissionState {
                 spring_replaced: false,
             },
         );
+        self.notify_spring_watchers(id.as_str());
         self.dirty_support_curves.insert(id);
     }
 
     pub(crate) fn remove_procedural_curve(&mut self, id: &ProceduralCurveId) {
         self.dirty_attach_proc_curves.remove(id);
         if let Some(old) = self.proc_curves.remove(id) {
+            self.notify_spring_watchers(id.as_str());
             if let Some(old_owner) = old.owner.as_ref() {
                 self.admits_tracker
                     .remove_procedural_curve(old_owner, &old.raw);
@@ -1345,9 +1388,12 @@ impl RetentionAdmissionState {
                         }
                     }
                 }
+                self.notify_spring_watchers(old_owner.as_str());
             }
             self.dirty_support_curves.remove(id);
             self.spring_cache.remove(id);
+            self.dirty_springs.remove(id);
+            self.clear_spring_watches(id);
             if let Some(slot) = self.proc_curve_order.remove(id) {
                 self.procs_with_support_notes.remove(&slot);
                 self.cache_first_springs.remove(&slot);
@@ -1477,6 +1523,7 @@ impl RetentionAdmissionState {
                     }
                 }
             }
+            self.notify_spring_watchers(owner.as_str());
             self.dirty_subset_owners.remove(&owner);
         }
         Ok(())
@@ -1557,10 +1604,14 @@ impl RetentionAdmissionState {
                     self.edges_with_notes.insert(slot, edge_id.clone());
                 }
             }
+            let admitted_curve = admitted.curve().cloned();
             self.admitted_edges.insert(edge_id.clone(), admitted);
             self.edge_projections.insert(edge_id.clone(), projection);
             self.writebacks.edges.push(edge_id.clone());
             self.dirty_edges.remove(&edge_id);
+            if let Some(curve_id) = admitted_curve {
+                self.notify_spring_watchers(curve_id.as_str());
+            }
         }
         if projecting_all {
             self.all_edges_dirty = false;
@@ -1587,15 +1638,42 @@ impl RetentionAdmissionState {
 
         // Sub-stage 3: `spring_supports` evaluated strictly from RAW spring definition,
         // iterating ONLY `cache_first_springs` in exact `OrderSlot` order!
+        // Clean springs whose watched dependencies are unchanged skip `build_spring_key`
+        // completely and replay their cached `DecodeTrace` in `O(1)`.
         let mut replaced_springs = Vec::new();
         let spring_order: Vec<ProceduralCurveId> =
             self.cache_first_springs.values().cloned().collect();
         for pc_id in &spring_order {
+            if !self.dirty_springs.contains(pc_id) {
+                if let Some(cached) = self
+                    .spring_cache
+                    .get(pc_id)
+                    .filter(|cached| !cached.trace.is_refused())
+                {
+                    if ctx.accept_trace(&cached.trace) {
+                        self.counters.spring_cache_hits += 1;
+                        if self
+                            .proc_curves
+                            .get(pc_id)
+                            .is_some_and(|e| e.spring_replaced)
+                        {
+                            replaced_springs.push(pc_id.clone());
+                        }
+                        continue;
+                    }
+                } else if self.spring_watched_ids.contains_key(pc_id) {
+                    // Clean spring previously confirmed ownerless / missing owner curve.
+                    continue;
+                }
+            }
+
             let Some(raw_arc) = self.proc_curves.get(pc_id).map(|e| Arc::clone(&e.raw)) else {
+                self.dirty_springs.remove(pc_id);
                 continue;
             };
 
             let Some(owner_id) = self.unique_owner_for_construction(pc_id) else {
+                self.spring_cache.remove(pc_id);
                 if let Some(entry) = self.proc_curves.get_mut(pc_id) {
                     if entry.spring_replaced {
                         entry.admitted = Arc::clone(&entry.raw);
@@ -1603,15 +1681,31 @@ impl RetentionAdmissionState {
                         self.writebacks.proc_curves.push(pc_id.clone());
                     }
                 }
+                self.set_spring_watches(pc_id, vec![pc_id.as_str().into()]);
+                self.dirty_springs.remove(pc_id);
                 continue;
             };
             let Some(owner_curve) = self.localized_curves.get(&owner_id).cloned() else {
+                self.spring_cache.remove(pc_id);
+                if let Some(entry) = self.proc_curves.get_mut(pc_id) {
+                    if entry.spring_replaced {
+                        entry.admitted = Arc::clone(&entry.raw);
+                        entry.spring_replaced = false;
+                        self.writebacks.proc_curves.push(pc_id.clone());
+                    }
+                }
+                self.set_spring_watches(
+                    pc_id,
+                    vec![pc_id.as_str().into(), owner_id.as_str().into()],
+                );
+                self.dirty_springs.remove(pc_id);
                 continue;
             };
 
             let hull = self.curve_use_hull(&owner_id);
-            let key =
+            let (key, watched) =
                 self.build_spring_key(owner_id.clone(), Arc::clone(&raw_arc), owner_curve, hull)?;
+            self.set_spring_watches(pc_id, watched);
 
             let replacement = if let Some(cached) = self
                 .spring_cache
@@ -1649,6 +1743,7 @@ impl RetentionAdmissionState {
                     }
                 }
             }
+            self.dirty_springs.remove(pc_id);
         }
 
         // Emit notes strictly in baseline order:
@@ -1781,6 +1876,39 @@ impl RetentionAdmissionState {
 
     // --- Internal helpers ---
 
+    #[inline]
+    fn notify_spring_watchers(&mut self, id: &str) {
+        if let Some(springs) = self.spring_watch_to_springs.get(id) {
+            for pc_id in springs {
+                self.dirty_springs.insert(pc_id.clone());
+            }
+        }
+    }
+
+    fn clear_spring_watches(&mut self, pc_id: &ProceduralCurveId) {
+        if let Some(prev) = self.spring_watched_ids.remove(pc_id) {
+            for id in prev {
+                if let Some(set) = self.spring_watch_to_springs.get_mut(id.as_ref()) {
+                    set.remove(pc_id);
+                    if set.is_empty() {
+                        self.spring_watch_to_springs.remove(id.as_ref());
+                    }
+                }
+            }
+        }
+    }
+
+    fn set_spring_watches(&mut self, pc_id: &ProceduralCurveId, watched: Vec<Box<str>>) {
+        self.clear_spring_watches(pc_id);
+        for id in &watched {
+            self.spring_watch_to_springs
+                .entry(id.clone())
+                .or_default()
+                .insert(pc_id.clone());
+        }
+        self.spring_watched_ids.insert(pc_id.clone(), watched);
+    }
+
     fn link_curve_construction(&mut self, id: &CurveId, curve: &Curve) {
         self.admits_tracker.add_curve_carrier(curve);
         if let Some(new_c) = curve.geometry.procedural_construction() {
@@ -1788,6 +1916,7 @@ impl RetentionAdmissionState {
                 .entry(new_c.clone())
                 .or_default()
                 .insert(id.clone());
+            self.notify_spring_watchers(new_c.as_str());
         }
     }
 
@@ -1800,6 +1929,7 @@ impl RetentionAdmissionState {
                     self.construction_to_curves.remove(old_c);
                 }
             }
+            self.notify_spring_watchers(old_c.as_str());
         }
     }
 
@@ -1881,6 +2011,7 @@ impl RetentionAdmissionState {
                     self.attached_surfaces
                         .insert(owner_id.clone(), Arc::new(attached));
                     self.writebacks.surfaces.push(owner_id.clone());
+                    self.notify_spring_watchers(owner_id.as_str());
                 }
             }
             self.dirty_attach_proc_surfaces.remove(&ps_id);
@@ -1921,12 +2052,14 @@ impl RetentionAdmissionState {
                     self.localized_curves
                         .insert(owner_id.clone(), Arc::new(attached));
                     self.writebacks.curves.push(owner_id.clone());
+                    self.notify_spring_watchers(owner_id.as_str());
                 }
             }
             self.construction_to_curves
                 .entry(pc_id.clone())
                 .or_default()
                 .insert(owner_id);
+            self.notify_spring_watchers(pc_id.as_str());
             self.dirty_attach_proc_curves.remove(&pc_id);
         }
         Ok(())
@@ -1966,6 +2099,7 @@ impl RetentionAdmissionState {
                     self.admits_tracker.add_surface_carrier(&attached);
                     self.raw_surfaces
                         .insert(owner_id.clone(), Arc::new(attached));
+                    self.notify_spring_watchers(owner_id.as_str());
                 }
             }
             self.owner_to_proc_surfaces
@@ -2008,12 +2142,14 @@ impl RetentionAdmissionState {
                     self.link_curve_construction(&owner_id, &attached);
                     self.localized_curves
                         .insert(owner_id.clone(), Arc::new(attached));
+                    self.notify_spring_watchers(owner_id.as_str());
                 }
             }
             self.construction_to_curves
-                .entry(pc_id)
+                .entry(pc_id.clone())
                 .or_default()
                 .insert(owner_id);
+            self.notify_spring_watchers(pc_id.as_str());
         }
         Ok(())
     }
@@ -2112,7 +2248,25 @@ impl RetentionAdmissionState {
         raw_procedural: Arc<ProceduralCurve>,
         owner_curve: Arc<Curve>,
         hull: Option<[f64; 2]>,
-    ) -> Result<SpringEvalKey, CodecError> {
+    ) -> Result<(SpringEvalKey, Vec<Box<str>>), CodecError> {
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum SupportArenaProbe {
+            Surface,
+            ProcSurface,
+            Curve,
+            ProcCurve,
+            Point,
+            Pcurve,
+        }
+        const BASELINE_PROBES: [SupportArenaProbe; 6] = [
+            SupportArenaProbe::Surface,
+            SupportArenaProbe::ProcSurface,
+            SupportArenaProbe::Curve,
+            SupportArenaProbe::ProcCurve,
+            SupportArenaProbe::Point,
+            SupportArenaProbe::Pcurve,
+        ];
+
         let mut worklist: Vec<String> = Vec::new();
         let mut seen: BTreeSet<String> = BTreeSet::new();
 
@@ -2148,72 +2302,119 @@ impl RetentionAdmissionState {
         };
 
         while let Some(id_str) = worklist.pop() {
-            if let Ok(sid) = SurfaceId::try_from(id_str.clone()) {
-                if let Some(surface) = self
-                    .attached_surfaces
-                    .get(&sid)
-                    .or_else(|| self.raw_surfaces.get(&sid))
-                {
-                    support_surfaces.push((sid.clone(), Arc::clone(surface)));
-                    if let Some(ps_ids) = self.owner_to_proc_surfaces.get(&sid) {
-                        for ps_id in ps_ids {
-                            enqueue(ps_id.as_str(), &mut seen, &mut worklist);
+            // Probe the kind-hinted arena first to avoid 5 redundant `try_from` + hash
+            // probes on standard IDs, then fall back through the remaining arenas in exact
+            // baseline priority order (support entities can reuse their parent kind prefix).
+            let hint = match id_str
+                .rsplit_once('#')
+                .and_then(|(prefix, _)| prefix.rsplit([':', '/']).next())
+            {
+                Some("surface") => Some(SupportArenaProbe::Surface),
+                Some("procedural_surface") => Some(SupportArenaProbe::ProcSurface),
+                Some("curve") => Some(SupportArenaProbe::Curve),
+                Some("procedural_curve") => Some(SupportArenaProbe::ProcCurve),
+                Some("point") => Some(SupportArenaProbe::Point),
+                Some("pcurve") => Some(SupportArenaProbe::Pcurve),
+                _ => None,
+            };
+
+            let mut probe_order = [SupportArenaProbe::Surface; 6];
+            let mut probe_len = 0_usize;
+            if let Some(h) = hint {
+                probe_order[probe_len] = h;
+                probe_len += 1;
+            }
+            for arena in BASELINE_PROBES {
+                if Some(arena) != hint {
+                    probe_order[probe_len] = arena;
+                    probe_len += 1;
+                }
+            }
+
+            for arena in &probe_order[..probe_len] {
+                match arena {
+                    SupportArenaProbe::Surface => {
+                        if let Ok(sid) = SurfaceId::try_from(id_str.clone()) {
+                            if let Some(surface) = self
+                                .attached_surfaces
+                                .get(&sid)
+                                .or_else(|| self.raw_surfaces.get(&sid))
+                            {
+                                support_surfaces.push((sid.clone(), Arc::clone(surface)));
+                                if let Some(ps_ids) = self.owner_to_proc_surfaces.get(&sid) {
+                                    for ps_id in ps_ids {
+                                        enqueue(ps_id.as_str(), &mut seen, &mut worklist);
+                                    }
+                                }
+                                if let Some(ps_id) = surface.geometry.procedural_construction() {
+                                    enqueue(ps_id.as_str(), &mut seen, &mut worklist);
+                                }
+                                surface.visit_identity_references(&scratch_ctx, &mut |target| {
+                                    enqueue(target, &mut seen, &mut worklist);
+                                    Ok(())
+                                })?;
+                                break;
+                            }
                         }
                     }
-                    if let Some(ps_id) = surface.geometry.procedural_construction() {
-                        enqueue(ps_id.as_str(), &mut seen, &mut worklist);
+                    SupportArenaProbe::ProcSurface => {
+                        if let Ok(ps_id) = ProceduralSurfaceId::try_from(id_str.clone()) {
+                            if let Some((_, ps)) = self.raw_proc_surfaces.get(&ps_id) {
+                                support_proc_surfaces.push((ps_id, Arc::clone(ps)));
+                                ps.visit_identity_references(&scratch_ctx, &mut |target| {
+                                    enqueue(target, &mut seen, &mut worklist);
+                                    Ok(())
+                                })?;
+                                break;
+                            }
+                        }
                     }
-                    surface.visit_identity_references(&scratch_ctx, &mut |target| {
-                        enqueue(target, &mut seen, &mut worklist);
-                        Ok(())
-                    })?;
-                    continue;
-                }
-            }
-            if let Ok(ps_id) = ProceduralSurfaceId::try_from(id_str.clone()) {
-                if let Some((_, ps)) = self.raw_proc_surfaces.get(&ps_id) {
-                    support_proc_surfaces.push((ps_id, Arc::clone(ps)));
-                    ps.visit_identity_references(&scratch_ctx, &mut |target| {
-                        enqueue(target, &mut seen, &mut worklist);
-                        Ok(())
-                    })?;
-                    continue;
-                }
-            }
-            if let Ok(cid) = CurveId::try_from(id_str.clone()) {
-                if let Some(curve) = self.localized_curves.get(&cid) {
-                    support_curves.push((cid, Arc::clone(curve)));
-                    if let Some(pc_id) = curve.geometry.procedural_construction() {
-                        enqueue(pc_id.as_str(), &mut seen, &mut worklist);
+                    SupportArenaProbe::Curve => {
+                        if let Ok(cid) = CurveId::try_from(id_str.clone()) {
+                            if let Some(curve) = self.localized_curves.get(&cid) {
+                                support_curves.push((cid, Arc::clone(curve)));
+                                if let Some(pc_id) = curve.geometry.procedural_construction() {
+                                    enqueue(pc_id.as_str(), &mut seen, &mut worklist);
+                                }
+                                curve.visit_identity_references(&scratch_ctx, &mut |target| {
+                                    enqueue(target, &mut seen, &mut worklist);
+                                    Ok(())
+                                })?;
+                                break;
+                            }
+                        }
                     }
-                    curve.visit_identity_references(&scratch_ctx, &mut |target| {
-                        enqueue(target, &mut seen, &mut worklist);
-                        Ok(())
-                    })?;
-                    continue;
-                }
-            }
-            if let Ok(pc_id) = ProceduralCurveId::try_from(id_str.clone()) {
-                if let Some(entry) = self.proc_curves.get(&pc_id) {
-                    support_proc_curves.push((pc_id, Arc::clone(&entry.raw)));
-                    entry
-                        .raw
-                        .visit_identity_references(&scratch_ctx, &mut |target| {
-                            enqueue(target, &mut seen, &mut worklist);
-                            Ok(())
-                        })?;
-                    continue;
-                }
-            }
-            if let Ok(pt_id) = PointId::try_from(id_str.clone()) {
-                if let Some(pt) = self.raw_points.get(&pt_id) {
-                    support_points.push((pt_id, Arc::clone(pt)));
-                    continue;
-                }
-            }
-            if let Ok(pcv_id) = PcurveId::try_from(id_str) {
-                if let Some(pcv) = self.raw_pcurves.get(&pcv_id) {
-                    support_pcurves.push((pcv_id, Arc::clone(pcv)));
+                    SupportArenaProbe::ProcCurve => {
+                        if let Ok(pc_id) = ProceduralCurveId::try_from(id_str.clone()) {
+                            if let Some(entry) = self.proc_curves.get(&pc_id) {
+                                support_proc_curves.push((pc_id, Arc::clone(&entry.raw)));
+                                entry.raw.visit_identity_references(
+                                    &scratch_ctx,
+                                    &mut |target| {
+                                        enqueue(target, &mut seen, &mut worklist);
+                                        Ok(())
+                                    },
+                                )?;
+                                break;
+                            }
+                        }
+                    }
+                    SupportArenaProbe::Point => {
+                        if let Ok(pt_id) = PointId::try_from(id_str.clone()) {
+                            if let Some(pt) = self.raw_points.get(&pt_id) {
+                                support_points.push((pt_id, Arc::clone(pt)));
+                                break;
+                            }
+                        }
+                    }
+                    SupportArenaProbe::Pcurve => {
+                        if let Ok(pcv_id) = PcurveId::try_from(id_str.clone()) {
+                            if let Some(pcv) = self.raw_pcurves.get(&pcv_id) {
+                                support_pcurves.push((pcv_id, Arc::clone(pcv)));
+                                break;
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -2225,19 +2426,27 @@ impl RetentionAdmissionState {
         support_points.sort_by(|(a, _), (b, _)| a.cmp(b));
         support_pcurves.sort_by(|(a, _), (b, _)| a.cmp(b));
 
-        Ok(SpringEvalKey {
-            owner,
-            raw_procedural,
-            owner_curve,
-            curve_use_hull: hull.map(|[a, b]| [a.to_bits(), b.to_bits()]),
-            linear_tol_bits: self.tolerances.linear.get().to_bits(),
-            support_surfaces,
-            support_proc_surfaces,
-            support_curves,
-            support_proc_curves,
-            support_points,
-            support_pcurves,
-        })
+        // Watch the spring itself, its owner curve, and every visited support ID.
+        seen.insert(raw_procedural.id.as_str().to_owned());
+        seen.insert(owner.as_str().to_owned());
+        let watched: Vec<Box<str>> = seen.into_iter().map(String::into_boxed_str).collect();
+
+        Ok((
+            SpringEvalKey {
+                owner,
+                raw_procedural,
+                owner_curve,
+                curve_use_hull: hull.map(|[a, b]| [a.to_bits(), b.to_bits()]),
+                linear_tol_bits: self.tolerances.linear.get().to_bits(),
+                support_surfaces,
+                support_proc_surfaces,
+                support_curves,
+                support_proc_curves,
+                support_points,
+                support_pcurves,
+            },
+            watched,
+        ))
     }
 
     fn evaluate_spring_live(
@@ -3486,5 +3695,100 @@ mod tests {
         state2.upsert_curve(attached_curve);
         state2.localize_dirty_subsets().unwrap();
         assert_eq!(state2.admits_tracker().validate(), Ok(()));
+    }
+
+    #[test]
+    fn spring_support_surface_with_procedural_curve_prefix_is_included_and_evaluated() {
+        crate::test_support::with_decode_context(|ctx| {
+            let (curve, mut surface, proc_curve) = make_spring_fixture();
+            let curve_id = curve.id.clone();
+            let proc_id = proc_curve.id.clone();
+
+            // Production ASM emits support surfaces with the parent's `procedural_curve` kind prefix.
+            let support_surf_id = SurfaceId::mint("f3d:brep:procedural_curve#42:support0").unwrap();
+            surface.id = support_surf_id.clone();
+            let mut proc_json = json::to_value(&proc_curve).unwrap();
+            proc_json["definition"]["layout"]["context"]["sides"][0]["surface"] =
+                cadmpeg_core::json!(support_surf_id.as_str());
+            let proc_curve: ProceduralCurve = json::from_value(proc_json).unwrap();
+
+            let mut state = RetentionAdmissionState::new(Tolerances::default());
+            state.upsert_surface(surface);
+            state.upsert_curve(curve);
+            state.upsert_procedural_curve(Some(curve_id.clone()), proc_curve);
+            state.upsert_edge(Edge {
+                id: EdgeId::mint("f3d:brep:edge#support-prefix").unwrap(),
+                carrier: EdgeCarrier::new(Some(curve_id), Some([0.0, 10.0])).unwrap(),
+                ends: None,
+                tolerance: None,
+            });
+
+            // With the support surface resolved, endpoint t=10 misses by 40mm and strips the pcurve!
+            let out = state.admit(ctx).unwrap();
+            assert_eq!(out.replaced_springs, vec![proc_id.clone()]);
+            assert_eq!(
+                out.notes,
+                vec![Note::SpringPcurve {
+                    curve: proc_id.as_str().to_owned(),
+                }]
+            );
+            let ProceduralCurveDefinition::Spring(admitted) = state
+                .admitted_procedural_curve(&proc_id)
+                .unwrap()
+                .definition()
+            else {
+                panic!("expected spring definition");
+            };
+            assert!(admitted.support_context().sides()[0].pcurve.is_none());
+        });
+    }
+
+    #[test]
+    fn ownerless_clean_spring_does_not_replay_stale_cache_trace() {
+        crate::test_support::with_decode_context(|ctx| {
+            let (curve, surface, proc_curve) = make_spring_fixture();
+            let curve_id = curve.id.clone();
+            let proc_id = proc_curve.id.clone();
+
+            let mut state = RetentionAdmissionState::new(Tolerances::default());
+            state.upsert_surface(surface);
+            state.upsert_curve(curve);
+            state.upsert_procedural_curve(Some(curve_id.clone()), proc_curve.clone());
+            state.upsert_edge(Edge {
+                id: EdgeId::mint("f3d:brep:edge#ownerless").unwrap(),
+                carrier: EdgeCarrier::new(Some(curve_id.clone()), Some([0.0, 5.0])).unwrap(),
+                ends: None,
+                tolerance: None,
+            });
+
+            // Step 1: evaluate live and populate `spring_cache`.
+            let _ = state.admit(ctx).unwrap();
+            assert_eq!(state.counters().spring_evals, 1);
+
+            // Step 2: remove owner curve -> spring becomes ownerless and clears `spring_cache`.
+            state.remove_curve(&curve_id);
+            let out2 = state.admit(ctx).unwrap();
+            assert!(out2.replaced_springs.is_empty());
+
+            // Step 3: clean re-admit of ownerless spring MUST NOT replay stale trace charges!
+            let hits_before = state.counters().spring_cache_hits;
+            let usage_before = ctx.usage();
+            let out3 = state.admit(ctx).unwrap();
+            let usage_after = ctx.usage();
+            assert!(out3.replaced_springs.is_empty());
+            assert_eq!(state.counters().spring_cache_hits, hits_before);
+            assert_eq!(usage_after.entities, usage_before.entities);
+            assert_eq!(usage_after.retained, usage_before.retained);
+
+            // Also test transitioning to `owner: None` directly.
+            state.upsert_procedural_curve(None, proc_curve);
+            let _ = state.admit(ctx).unwrap();
+            let usage_before2 = ctx.usage();
+            let _ = state.admit(ctx).unwrap();
+            let usage_after2 = ctx.usage();
+            assert_eq!(usage_after2.entities, usage_before2.entities);
+            assert_eq!(usage_after2.retained, usage_before2.retained);
+            assert!(state.admitted_procedural_curve(&proc_id).is_some());
+        });
     }
 }

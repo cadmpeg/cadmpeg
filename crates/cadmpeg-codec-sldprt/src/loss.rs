@@ -505,6 +505,9 @@ pub(crate) enum SldprtLossCode {
     /// Split lines whose projection the decoder takes to run both ways or one way
     /// along the normal of the sketch, by one byte.
     DesignSplitLineDirectionAssumed,
+    /// Drafts whose pull the decoder takes to run along the normal of the plane
+    /// or the face that gives it.
+    DesignDraftPullSenseAssumed,
     DesignScaleCenterAssumed,
     DesignExtrudeSketchEmpty,
     DesignExtrudeProfileUnchecked,
@@ -985,6 +988,7 @@ impl SldprtLossCode {
             Self::DesignExtensionMethodAssumed => "design.extension-method-assumed",
             Self::DesignFilletDistanceSideAssumed => "design.fillet-distance-side-assumed",
             Self::DesignSplitLineDirectionAssumed => "design.split-line-direction-assumed",
+            Self::DesignDraftPullSenseAssumed => "design.draft-pull-sense-assumed",
             Self::DesignScaleCenterAssumed => "design.scale-center-assumed",
             Self::DesignExtrudeSketchEmpty => "design.extrude-sketch-empty",
             Self::DesignExtrudeProfileUnchecked => "design.extrude-profile-unchecked",
@@ -1376,6 +1380,7 @@ impl SldprtLossCode {
             | Self::DesignExtensionMethodAssumed
             | Self::DesignFilletDistanceSideAssumed
             | Self::DesignSplitLineDirectionAssumed
+            | Self::DesignDraftPullSenseAssumed
             | Self::DesignScaleCenterAssumed
             | Self::DesignFeatureUnresolved
             | Self::DesignNativeValueOmitted
@@ -1620,6 +1625,7 @@ impl SldprtLossCode {
             | Self::DesignExtensionMethodAssumed
             | Self::DesignFilletDistanceSideAssumed
             | Self::DesignSplitLineDirectionAssumed
+            | Self::DesignDraftPullSenseAssumed
             | Self::DesignScaleCenterAssumed
             | Self::DesignExtrudeSketchEmpty
             | Self::DesignExtrudeProfileUnchecked
@@ -2291,6 +2297,7 @@ mod tests {
                 "design.extension-method-assumed",
                 "design.fillet-distance-side-assumed",
                 "design.split-line-direction-assumed",
+                "design.draft-pull-sense-assumed",
                 "design.scale-center-assumed",
                 "design.extrude-sketch-empty",
                 "design.extrude-profile-unchecked",
