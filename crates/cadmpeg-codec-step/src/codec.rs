@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! STEP codec backend and encoder.
 
-use cadmpeg_container::{compression, ArchiveSnapshot};
+use cadmpeg_container::{compression, PackageEvidence};
 use cadmpeg_core::container::{ContainerRole, EntryStorage, VerbatimLabel};
 
 use std::collections::{btree_map::Entry, BTreeMap};
@@ -70,26 +70,24 @@ impl CodecBackend for StepCodec {
         if starts_with_step_magic(&compression::gzip_start(prefix)) {
             return Ok(Confidence::Medium);
         }
-        if ArchiveSnapshot::footer_lists(ctx, prefix, archive::names_root)? {
-            return Ok(Confidence::Medium);
-        }
-
         if is_part26_hdf5(prefix) {
             return Ok(Confidence::Medium);
         }
         if is_part28_xml(prefix) {
             return Ok(Confidence::Medium);
         }
-
         if is_ap242_bo_model_xml(prefix) || is_ap242_domain_model_xml(prefix) {
             return Ok(Confidence::Medium);
         }
 
-        Ok(if ArchiveSnapshot::starts_with_member(prefix) {
-            Confidence::Low
-        } else {
-            Confidence::No
-        })
+        Ok(
+            match PackageEvidence::read(ctx, prefix, archive::names_root, starts_with_step_magic)? {
+                PackageEvidence::Signed => Confidence::High,
+                PackageEvidence::Named | PackageEvidence::Listed => Confidence::Medium,
+                PackageEvidence::Zip => Confidence::Low,
+                PackageEvidence::None => Confidence::No,
+            },
+        )
     }
 
     fn is_package(members: &[&str]) -> bool {

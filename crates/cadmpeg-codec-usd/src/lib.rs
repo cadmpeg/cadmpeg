@@ -37,6 +37,7 @@ mod writer;
 #[doc(hidden)]
 pub mod fuzz;
 
+use cadmpeg_container::PackageEvidence;
 use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth, NativeDemand, Product, View};
 use cadmpeg_core::target::TargetDescriptor;
 use cadmpeg_core::CodecError;
@@ -88,10 +89,11 @@ impl CodecBackend for UsdCodec {
         ctx: &DecodeContext<'_>,
         prefix: View<'_>,
     ) -> Result<Confidence, CodecError> {
-        if usdz::detect(ctx, prefix.window())? {
-            return Ok(Confidence::High);
-        }
-        Ok(detect::confidence(prefix.window()))
+        Ok(match usdz::detect(ctx, prefix.window())? {
+            PackageEvidence::Signed => Confidence::High,
+            PackageEvidence::Named | PackageEvidence::Listed => Confidence::Medium,
+            PackageEvidence::Zip | PackageEvidence::None => detect::confidence(prefix.window()),
+        })
     }
 
     fn is_package(members: &[&str]) -> bool {

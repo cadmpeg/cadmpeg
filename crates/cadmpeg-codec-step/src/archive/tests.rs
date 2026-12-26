@@ -258,6 +258,19 @@ fn zip_root_detection_uses_structured_entry_names() {
 }
 
 #[test]
+fn step_zip_prefix_without_footer_detects_at_high_confidence() {
+    let mut root = include_bytes!("../../tests/fixtures/ap242_minimal.p21").to_vec();
+    root.resize(140 * 1024, b' ');
+    let bytes = step_zip(&[(ROOT_NAME, &root, CompressionMethod::Stored)]);
+    let prefix = &bytes[..64 * 1024];
+    let codec = StepCodec::default();
+    assert_eq!(
+        cadmpeg_test_support::detection::confidence(&codec, prefix),
+        Confidence::High
+    );
+}
+
+#[test]
 fn codec_decodes_step_zip_root_and_reports_archive_members() {
     let root = include_bytes!("../../tests/fixtures/ap242_minimal.p21");
     let bytes = step_zip(&[
@@ -269,7 +282,7 @@ fn codec_decodes_step_zip_root_and_reports_archive_members() {
 
     assert_eq!(
         cadmpeg_test_support::detection::confidence(&codec, &bytes),
-        Confidence::Medium
+        Confidence::High
     );
     let summary = codec
         .inspect(&mut Cursor::new(&bytes), &InspectOptions::default())

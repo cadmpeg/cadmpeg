@@ -2,7 +2,7 @@
 //! USDZ packages (spec §1): a ZIP archive whose first member is the root
 //! layer.
 
-use cadmpeg_container::ArchiveSnapshot;
+use cadmpeg_container::{ArchiveSnapshot, PackageEvidence};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
@@ -59,19 +59,16 @@ pub(crate) fn open<'a>(
     })
 }
 
-pub(crate) fn detect(ctx: &DecodeContext<'_>, prefix: &[u8]) -> Result<bool, CodecError> {
-    if !is_archive(prefix) {
-        return Ok(false);
+pub(crate) fn detect(
+    ctx: &DecodeContext<'_>,
+    prefix: &[u8],
+) -> Result<PackageEvidence, CodecError> {
+    if crate::detect::header(prefix).is_some() {
+        return Ok(PackageEvidence::None);
     }
-    match ArchiveSnapshot::new(ctx, View::over_retained(prefix)) {
-        Ok(snapshot) => Ok(snapshot
-            .entries()
-            .iter()
-            .min_by_key(|entry| entry.header_start)
-            .is_some_and(|entry| is_layer_name(&entry.name))),
-        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
-        Err(_) => Ok(false),
-    }
+    PackageEvidence::read_first(ctx, prefix, is_layer_name, |head| {
+        crate::detect::header(head).is_some()
+    })
 }
 
 pub(crate) fn member_name(root_name: &str, asset: &str) -> Option<String> {
