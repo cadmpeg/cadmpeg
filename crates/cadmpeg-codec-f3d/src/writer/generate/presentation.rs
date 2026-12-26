@@ -74,6 +74,10 @@ pub(in crate::writer::generate) struct GeneratedDesignType {
 }
 
 impl GeneratedDesignType {
+    pub(in crate::writer::generate) fn is_type(&self, guid: &str) -> bool {
+        self.type_guid.as_str().eq_ignore_ascii_case(guid)
+    }
+
     pub(super) fn listing(&self, written: &BTreeSet<u64>) -> Self {
         Self {
             type_guid: self.type_guid.clone(),
