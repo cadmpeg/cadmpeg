@@ -2,7 +2,7 @@
 
 use cadmpeg_test_support::design::bare_feature;
 use cadmpeg_test_support::ids::mint;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::json;
@@ -14,10 +14,11 @@ use cadmpeg_ir::design::evaluation::{
 };
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::EvaluationId;
-use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
+use cadmpeg_ir::design::ids::{ConfigurationId, ContainerId, FeatureId};
 use cadmpeg_ir::design::names::{NameEntry, NativeNameValue};
 use cadmpeg_ir::design::ops::sheet_metal::{CornerBreak, SheetMetalKind};
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
+use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
 use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
@@ -715,7 +716,7 @@ fn picks_whose_state_another_configuration_stores_do_not_resolve() {
             delta: StateDelta::default(),
         })
     };
-    let kept = |stored: Evaluation| {
+    let kept = |stored: Evaluation, inputs: &HashSet<FeatureId>| {
         let mut between = Between {
             resolved: vec![Resolved {
                 feature: mint::<FeatureId>("sldprt:model:feature#b"),
@@ -726,16 +727,70 @@ fn picks_whose_state_another_configuration_stores_do_not_resolve() {
             }],
             ..Between::default()
         };
-        between.settle(None, &[stored]);
+        between.settle(None, &[stored], inputs);
         (
             between.resolved.len(),
             between.annotations.exactness().len(),
         )
     };
     let other = mint::<ConfigurationId>("sldprt:model:configuration#other");
-    assert_eq!(kept(stored(None, content())), (1, 1));
-    assert_eq!(kept(stored(Some(&other), None)), (1, 1));
-    assert_eq!(kept(stored(Some(&other), content())), (0, 0));
+    let none = HashSet::new();
+    assert_eq!(kept(stored(None, content()), &none), (1, 1));
+    assert_eq!(kept(stored(Some(&other), None), &none), (1, 1));
+    assert_eq!(kept(stored(Some(&other), content()), &none), (0, 0));
+    // The input state of the feature stands elsewhere in the other configuration.
+    let inputs = HashSet::from([mint::<FeatureId>("sldprt:model:feature#b")]);
+    assert_eq!(kept(stored(None, content()), &inputs), (0, 0));
+
+    // The regions of a profile come from the state after the feature.
+    let b = mint::<FeatureId>("sldprt:model:feature#b");
+    let settled = |at: &Feature| {
+        let regions = super::super::Regions {
+            feature: b.clone(),
+            picks: Selection {
+                at: Anchor::Input,
+                picks: Picks::Unread,
+                native: None,
+            },
+            at: after(at),
+        };
+        let starts = super::super::HoleStartCarriers {
+            feature: b.clone(),
+            faces: Vec::new(),
+            at: after(at),
+        };
+        let mut between = Between {
+            regions: vec![regions],
+            hole_start_carriers: vec![starts],
+            ..Between::default()
+        };
+        between.settle(None, &[stored(Some(&other), content())], &inputs);
+        assert!(between.hole_start_carriers.is_empty());
+        assert_eq!(between.stored_elsewhere, inputs);
+        between.regions.len()
+    };
+    let c = feature("c", dome(&[1]));
+    assert_eq!([settled(&a), settled(&c)], [0, 1]);
+}
+
+/// A suppressed feature changes no state, so a later feature takes its input from before it.
+#[test]
+fn the_input_state_of_a_feature_leaves_out_the_stateless_ones() {
+    let timeline = mint::<ContainerId>("sldprt:model:container#timeline");
+    let ids = ["a", "b", "c", "d"].map(|key| feature(key, dome(&[1])).id);
+    let [a, b, c, d] = &ids;
+    let state =
+        |feature: &FeatureId| Evaluated::State(Position::After(Member::Feature(feature.clone())));
+    let inputs = |suppressed: bool, stored: &Evaluated| {
+        let features = [(a, false), (b, suppressed), (c, suppressed), (d, false)];
+        let states = HashSet::from([stored]);
+        super::super::stored_inputs(&timeline, &features, &states).collect::<Vec<_>>()
+    };
+    assert_eq!(inputs(false, &state(a)), [b]);
+    assert_eq!(inputs(true, &state(a)), [b, c, d]);
+    assert!(inputs(true, &state(c)).is_empty());
+    let start = Evaluated::State(Position::Start(timeline.clone()));
+    assert_eq!(inputs(true, &start), [a]);
 }
 
 fn configuration_state(
@@ -888,6 +943,7 @@ fn shared_configuration_states_keep_the_active_blend_witness() {
             between.settle(
                 Some(&active),
                 &[configuration_state(&other, &features[0], inactive)],
+                &HashSet::new(),
             );
             let [kept] = between.resolved.as_slice() else {
                 panic!("the active configuration's edge geometry must survive settlement")
@@ -1040,6 +1096,7 @@ fn shared_states_keep_the_active_failure_reason() {
     between.settle(
         None,
         &[configuration_state(&other, &features[0], &larger_cube())],
+        &HashSet::new(),
     );
     let [entry] = between.blend_unavailable.as_slice() else {
         panic!("the active failure must survive settlement")
@@ -1067,7 +1124,7 @@ fn one_configuration_keeps_the_resolved_operation_byte_for_byte() {
         resolved: found,
         ..Between::default()
     };
-    between.settle(None, &[]);
+    between.settle(None, &[], &HashSet::new());
     assert_eq!(
         json::to_value(&between.resolved[0].operation)
             .unwrap()
@@ -1275,7 +1332,7 @@ fn settled_from(
     }
     let current = current.map(carriers);
     between.prove_corners(&stated, current.as_deref(), &[]);
-    between.settle(None, &[]);
+    between.settle(None, &[], &HashSet::new());
     let operation = between.resolved.first().map(|resolved| {
         assert_eq!(resolved.derived.len(), 2);
         json::to_value(&resolved.operation).unwrap()["value"]["kind"]["value"].clone()
