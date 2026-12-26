@@ -690,7 +690,10 @@ impl AffineNurbsPlane {
                     origin.y + du.y * gu + dv.y * gv,
                     origin.z + du.z * gu + dv.z * gv,
                 );
-                if !(pole.distance(expected) <= eps) {
+                if !matches!(
+                    pole.distance(expected).partial_cmp(&eps),
+                    Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
+                ) {
                     return None;
                 }
             }
@@ -904,7 +907,10 @@ fn invert_model_points_on_solved(
                         return Ok(None);
                     }
                     let (uv, distance) = affine.foot(point);
-                    if !(distance <= fit_tolerance) {
+                    if !matches!(
+                        distance.partial_cmp(&fit_tolerance),
+                        Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
+                    ) {
                         return Ok(None);
                     }
                     apart = apart.max(distance);
