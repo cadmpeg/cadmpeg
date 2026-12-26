@@ -228,7 +228,7 @@ fn states_zero<T>(
         }
 }
 
-fn literal_zero(parameter: &DesignParameter) -> bool {
+pub(super) fn literal_zero(parameter: &DesignParameter) -> bool {
     matches!(&parameter.value, Some(ParameterValue::Number(value)) if value.get() == 0.0)
         && matches!(
             &parameter.definition,

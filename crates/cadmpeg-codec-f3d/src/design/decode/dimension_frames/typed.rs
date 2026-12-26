@@ -48,11 +48,16 @@ const FRAME_TYPES: [(&str, &str); 4] = [
     ("8EDAC24D-35D4-4591-B8E7-B3EA081C9DF0", "Radial Dimension"),
 ];
 
+/// The frame type of a tangent dimension. No typed-reference frame of this
+/// type has a settled layout.
+const TANGENT_FRAME_TYPE_GUID: &str = "A9E23439-6F4F-4ED3-A610-319F0AFABEED";
+
 /// Whether `type_guid` is the frame type of a sketch dimension.
 pub(super) fn is_dimension_frame_type(type_guid: &str) -> bool {
-    FRAME_TYPES
-        .iter()
-        .any(|(frame_type, _)| frame_type.eq_ignore_ascii_case(type_guid))
+    TANGENT_FRAME_TYPE_GUID.eq_ignore_ascii_case(type_guid)
+        || FRAME_TYPES
+            .iter()
+            .any(|(frame_type, _)| frame_type.eq_ignore_ascii_case(type_guid))
 }
 
 fn is_source_kind_instance(source_kind: &str, kind: &str) -> bool {

@@ -53,6 +53,7 @@ mod names;
 mod operands;
 mod operations;
 mod parameters;
+mod pattern_runs;
 pub(crate) mod placements;
 pub(crate) mod producers;
 mod selections;
