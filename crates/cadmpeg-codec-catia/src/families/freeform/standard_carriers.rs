@@ -2705,10 +2705,7 @@ pub(in crate::families) fn unique_5f_carriers<'a>(
             rejected_tags.insert(face_tag);
             continue;
         };
-        carriers
-            .entry(face_tag)
-            .and_modify(|slot| *slot = None)
-            .or_insert(Some((face_index, carrier)));
+        cadmpeg_core::decode::insert_unique(&mut carriers, face_tag, (face_index, carrier));
     }
     Unique5fCarriers {
         carriers,

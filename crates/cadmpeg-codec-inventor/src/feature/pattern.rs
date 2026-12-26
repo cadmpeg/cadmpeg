@@ -134,11 +134,7 @@ impl Operands {
             let key = (record.token.as_str().to_owned(), record.ordinal);
             operands.lengths.insert(key.clone(), record.payload_len());
             let type_id = hex_type(&record.type_id);
-            operands
-                .raw
-                .entry(key)
-                .and_modify(|value| *value = None)
-                .or_insert(type_id);
+            cadmpeg_core::decode::insert_unique_option(&mut operands.raw, key, type_id);
         }
         for record in records {
             let key = (
@@ -153,11 +149,7 @@ impl Operands {
             } else {
                 None
             };
-            operands
-                .records
-                .entry(key)
-                .and_modify(|value| *value = None)
-                .or_insert(value);
+            cadmpeg_core::decode::insert_unique_option(&mut operands.records, key, value);
         }
         operands
     }
@@ -172,10 +164,7 @@ impl Operands {
     }
 
     pub(super) fn note_record(&mut self, token: &str, ordinal: u32, type_id: [u8; 16]) {
-        self.raw
-            .entry((token.to_owned(), ordinal))
-            .and_modify(|value| *value = None)
-            .or_insert(Some(type_id));
+        cadmpeg_core::decode::insert_unique(&mut self.raw, (token.to_owned(), ordinal), type_id);
     }
 
     fn resolves(&self, token: &str, reference: crate::pmdc::PmDcReference) -> bool {
@@ -208,14 +197,11 @@ impl Operands {
         };
         ctx.charge_entities(1, "admit Inventor pattern count binding")?;
         let parameter = parameter.record_ordinal().map(|_| parameter);
-        match self.count_bindings.entry((token.to_owned(), ordinal)) {
-            std::collections::hash_map::Entry::Vacant(entry) => {
-                entry.insert(parameter);
-            }
-            std::collections::hash_map::Entry::Occupied(mut entry) => {
-                entry.insert(None);
-            }
-        }
+        cadmpeg_core::decode::insert_unique_option(
+            &mut self.count_bindings,
+            (token.to_owned(), ordinal),
+            parameter,
+        );
         Ok(())
     }
 
@@ -241,14 +227,11 @@ impl Operands {
             cadmpeg_core::decode::u64_from_index(source.window().len()),
         );
         ctx.charge_entities(1, "admit Inventor rectangular-pattern operand")?;
-        match self.records.entry((token.to_owned(), ordinal)) {
-            std::collections::hash_map::Entry::Vacant(entry) => {
-                entry.insert(Some(operand));
-            }
-            std::collections::hash_map::Entry::Occupied(mut entry) => {
-                entry.insert(None);
-            }
-        }
+        cadmpeg_core::decode::insert_unique(
+            &mut self.records,
+            (token.to_owned(), ordinal),
+            operand,
+        );
         Ok(())
     }
 

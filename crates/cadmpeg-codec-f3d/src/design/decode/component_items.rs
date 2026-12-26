@@ -77,11 +77,7 @@ fn created<'a>(records: impl Iterator<Item = Record<'a>>, pcb: &HashSet<u64>) ->
             created.unread |= names_any(record.bytes, pcb);
             continue;
         };
-        created
-            .items
-            .entry(collection)
-            .and_modify(|found| *found = None)
-            .or_insert(Some(item));
+        cadmpeg_core::decode::insert_unique(&mut created.items, collection, item);
     }
     created
 }

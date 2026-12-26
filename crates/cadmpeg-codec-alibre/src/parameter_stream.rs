@@ -80,10 +80,11 @@ pub(crate) fn is_carried(stream: View<'_>, parameters: &[DesignParameter]) -> bo
     let mut named = std::collections::BTreeMap::new();
     for parameter in parameters {
         if let Some(name) = &parameter.name {
-            named
-                .entry(name.as_str().to_ascii_uppercase())
-                .and_modify(|slot| *slot = None)
-                .or_insert(Some(parameter));
+            cadmpeg_core::decode::insert_unique_btree(
+                &mut named,
+                name.as_str().to_ascii_uppercase(),
+                parameter,
+            );
         }
     }
     entries.iter().all(|entry| {

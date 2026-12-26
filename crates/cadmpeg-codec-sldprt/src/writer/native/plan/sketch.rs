@@ -247,10 +247,7 @@ impl<'a> Geometry<'a> {
                 DefiningRole::Center => CENTRE,
                 _ => continue,
             };
-            self.roles
-                .entry((&role.of, key))
-                .and_modify(|point| *point = None)
-                .or_insert(Some(index));
+            cadmpeg_core::decode::insert_unique_btree(&mut self.roles, (&role.of, key), index);
         }
     }
 

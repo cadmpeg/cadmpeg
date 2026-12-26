@@ -82,10 +82,11 @@ pub(super) fn renamed_documents<'a>(
             for column in &table.columns {
                 let owner = columns.records.parameter(&column.target);
                 owners.insert((Some(table.position), column.id.as_str()), owner);
-                owners
-                    .entry((None, column.id.as_str()))
-                    .and_modify(|owner| *owner = None)
-                    .or_insert(owner);
+                cadmpeg_core::decode::insert_unique_btree_option(
+                    &mut owners,
+                    (None, column.id.as_str()),
+                    owner,
+                );
             }
         }
         let mut payload = document.payload().clone();

@@ -887,10 +887,7 @@ pub(super) fn pair_standard_vertex_rosters(
     }
     let mut unique_by_len = HashMap::<usize, Option<Vec<u32>>>::new();
     for roster in matched {
-        unique_by_len
-            .entry(roster.len())
-            .and_modify(|slot| *slot = None)
-            .or_insert(Some(roster));
+        cadmpeg_core::decode::insert_unique(&mut unique_by_len, roster.len(), roster);
     }
     counts
         .iter()

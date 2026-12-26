@@ -874,17 +874,15 @@ pub(crate) fn affected_ids(
     for table in entity_tables {
         if let [entry] = table.entries.as_slice() {
             if table.table_class_id == 64 && entry.class_id() == 0 {
-                generated
-                    .entry(table.feature_id)
-                    .and_modify(|value| *value = None)
-                    .or_insert(Some(entry.entity_id));
+                cadmpeg_core::decode::insert_unique_btree(
+                    &mut generated,
+                    table.feature_id,
+                    entry.entity_id,
+                );
             }
         }
         if let Some(datum) = table.single_generated_datum() {
-            datums
-                .entry(table.feature_id)
-                .and_modify(|value| *value = None)
-                .or_insert(Some(datum));
+            cadmpeg_core::decode::insert_unique_btree(&mut datums, table.feature_id, datum);
         }
     }
     let mut parent_offsets = BTreeMap::<u32, Vec<usize>>::new();

@@ -187,10 +187,7 @@ fn list_facts(
         HashMap::with_capacity_and_hasher(facts.instances.len(), FastBuildHasher::default());
     let mut unclassified_owners: HashSet<u32, FastBuildHasher> = HashSet::default();
     for instance in &facts.instances {
-        by_xmt
-            .entry(u32::from(instance.xmt))
-            .and_modify(|slot| *slot = None)
-            .or_insert(Some(instance));
+        cadmpeg_core::decode::insert_unique(&mut by_xmt, u32::from(instance.xmt), instance);
         if instance.class_index.is_none() {
             unclassified_owners.insert(instance.owner_xmt);
         }

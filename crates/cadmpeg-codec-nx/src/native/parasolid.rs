@@ -2443,16 +2443,7 @@ pub(super) fn parasolid_entity_value_records_with_parsed(
 fn unique_by_identity<T: Copy>(
     entries: impl IntoIterator<Item = ((u32, u32), T)>,
 ) -> BTreeMap<(u32, u32), Option<T>> {
-    let mut values = BTreeMap::new();
-    for (key, value) in entries {
-        match values.entry(key) {
-            std::collections::btree_map::Entry::Occupied(mut entry) => *entry.get_mut() = None,
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert(Some(value));
-            }
-        }
-    }
-    values
+    cadmpeg_core::decode::unique_btree_index(entries)
 }
 
 struct Entity51ValueUse<'a, K> {
@@ -2640,17 +2631,11 @@ pub(super) fn parasolid_topology_attribute_class_uses(
             members.push(record);
         }
     }
-    let mut class_uses_by_entity = BTreeMap::<&str, Option<&ParasolidAttributeClassUse>>::new();
-    for class_use in class_uses {
-        let class_key = class_use.entity_51_record.as_str();
-
-        match class_uses_by_entity.entry(class_key) {
-            std::collections::btree_map::Entry::Occupied(mut entry) => *entry.get_mut() = None,
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert(Some(class_use));
-            }
-        }
-    }
+    let class_uses_by_entity = cadmpeg_core::decode::unique_index(
+        class_uses
+            .iter()
+            .map(|class_use| (class_use.entity_51_record.as_str(), class_use)),
+    );
     let mut uses = Vec::new();
     for reference in topology_references {
         let Some(entity_id) = reference.attribute_list_record.as_deref() else {

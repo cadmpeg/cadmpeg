@@ -25,10 +25,7 @@ impl Builder<'_> {
                     AttributeTarget::Point(id) => id.as_str(),
                     _ => continue,
                 };
-                names
-                    .entry(key)
-                    .and_modify(|slot| *slot = None)
-                    .or_insert(Some(index));
+                cadmpeg_core::decode::insert_unique(&mut names, key, index);
             }
             names
         });

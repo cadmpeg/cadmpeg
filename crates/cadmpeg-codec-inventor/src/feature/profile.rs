@@ -412,10 +412,11 @@ impl<'a> ProfileIndex<'a> {
     ) -> Self {
         let mut body_index = HashMap::new();
         for body in bodies {
-            body_index
-                .entry((body.segment_token.as_str(), body.record_ordinal))
-                .and_modify(|slot| *slot = None)
-                .or_insert(Some(body));
+            cadmpeg_core::decode::insert_unique(
+                &mut body_index,
+                (body.segment_token.as_str(), body.record_ordinal),
+                body,
+            );
         }
         let raw = raw_entities
             .iter()
@@ -432,10 +433,7 @@ impl<'a> ProfileIndex<'a> {
         let mut curves = HashMap::new();
         let mut name = |key, id: Option<String>| {
             if let Some(id) = id {
-                curves
-                    .entry(key)
-                    .and_modify(|slot| *slot = None)
-                    .or_insert(Some(id));
+                cadmpeg_core::decode::insert_unique(&mut curves, key, id);
             }
         };
         let resolve_link = |link: &'a crate::feature::PmDcEntityStyleLink| {
@@ -460,10 +458,11 @@ impl<'a> ProfileIndex<'a> {
             let Some(id) = crate::sketch::entity_id(entity) else {
                 continue;
             };
-            selected_curves
-                .entry((token, link.identity.record_ordinal))
-                .and_modify(|slot| *slot = None)
-                .or_insert(Some((sketch, id.as_str().to_owned())));
+            cadmpeg_core::decode::insert_unique(
+                &mut selected_curves,
+                (token, link.identity.record_ordinal),
+                (sketch, id.as_str().to_owned()),
+            );
         }
         let mut owner_associative_ids = HashMap::new();
         let mut max_sketch_associative_ids = HashMap::<_, i64>::new();

@@ -166,14 +166,12 @@ impl<'a> NodeMatcher<'a> {
         let mut unique_segment: HashMap<&'a str, Option<usize>> =
             HashMap::with_capacity(structure.nodes.len());
         for (index, node) in structure.nodes.iter().enumerate() {
-            by_child
-                .entry((node.includes_parent, node.segment.as_str()))
-                .and_modify(|slot| *slot = None)
-                .or_insert(Some(index));
-            unique_segment
-                .entry(node.segment.as_str())
-                .and_modify(|slot| *slot = None)
-                .or_insert(Some(index));
+            cadmpeg_core::decode::insert_unique(
+                &mut by_child,
+                (node.includes_parent, node.segment.as_str()),
+                index,
+            );
+            cadmpeg_core::decode::insert_unique(&mut unique_segment, node.segment.as_str(), index);
         }
         Self {
             by_child,

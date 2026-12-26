@@ -195,10 +195,7 @@ pub(crate) fn spring_supports(
     let mut owners = FastMap::default();
     for curve in &ir.geometry.curves {
         if let Some(construction) = curve.geometry.procedural_construction() {
-            owners
-                .entry(construction)
-                .and_modify(|owner| *owner = None)
-                .or_insert(Some(curve));
+            cadmpeg_core::decode::insert_unique(&mut owners, construction, curve);
         }
     }
     let mut candidates = Vec::new();

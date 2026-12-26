@@ -115,10 +115,7 @@ impl<'a> ParameterIndex<'a> {
                 lengths.insert(&parameter.id);
             }
             if let Some(name) = parameter.name.as_ref().map(NonBlankString::as_str) {
-                by_name
-                    .entry(name)
-                    .and_modify(|existing| *existing = None)
-                    .or_insert(Some(parameter));
+                cadmpeg_core::decode::insert_unique_btree(&mut by_name, name, parameter);
             }
         }
         Self { lengths, by_name }

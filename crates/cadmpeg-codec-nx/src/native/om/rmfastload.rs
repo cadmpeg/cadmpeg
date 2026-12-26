@@ -2,14 +2,10 @@
 //! Semantic tests for `RMFastLoad` membership identities.
 
 use super::RmFastLoadObjectId;
-use std::collections::HashMap;
 
 fn assign_with_counts(entries: &mut [RmFastLoadObjectId]) {
-    let mut counts = HashMap::<u32, usize>::new();
-    for entry in entries.iter() {
-        *counts.entry(entry.value).or_default() += 1;
-    }
-    super::assign_rmfastload_object_id_identities(entries, &counts);
+    let unique = cadmpeg_core::decode::unique_index(entries.iter().map(|entry| (entry.value, ())));
+    super::assign_rmfastload_object_id_identities(entries, &unique);
 }
 
 #[test]

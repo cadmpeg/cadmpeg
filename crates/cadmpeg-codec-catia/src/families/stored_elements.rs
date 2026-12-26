@@ -239,10 +239,7 @@ impl<'s> Store<'s> {
         let mut positions = HashMap::default();
         for (position, record) in records.iter().enumerate() {
             if let Some(name) = record.name {
-                positions
-                    .entry(name)
-                    .and_modify(|stored| *stored = None)
-                    .or_insert(Some(position));
+                cadmpeg_core::decode::insert_unique(&mut positions, name, position);
             }
         }
         Self {

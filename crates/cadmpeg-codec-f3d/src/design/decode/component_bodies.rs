@@ -142,10 +142,11 @@ fn owner_rosters(
         else {
             return BTreeMap::new();
         };
-        roster_by_component
-            .entry(links.component())
-            .and_modify(|entry| *entry = None)
-            .or_insert(Some(frame.entity_id));
+        cadmpeg_core::decode::insert_unique_btree(
+            &mut roster_by_component,
+            links.component(),
+            frame.entity_id,
+        );
         rosters.push((frame.entity_id, links));
     }
     if rosters.len() != registered {
@@ -170,10 +171,7 @@ fn owner_rosters(
                 .contains(&links.component())
                 .then(|| links.proof(*roster, ordinal))
                 .flatten();
-            owners
-                .entry(*owner)
-                .and_modify(|entry| *entry = None)
-                .or_insert(proof);
+            cadmpeg_core::decode::insert_unique_btree_option(&mut owners, *owner, proof);
         }
     }
     owners
@@ -203,10 +201,7 @@ fn join_rosters(
     let mut joined: BTreeMap<u64, Option<&SegmentTypeData>> = BTreeMap::new();
     for data in meta.types.iter().filter(|data| roster_type(data)) {
         for entity in data.entities.values() {
-            joined
-                .entry(*entity)
-                .and_modify(|entry| *entry = None)
-                .or_insert(Some(data));
+            cadmpeg_core::decode::insert_unique_btree(&mut joined, *entity, data);
         }
     }
     let lookup = |entity| {
@@ -397,10 +392,7 @@ fn owners_with_frames(
                     "Fusion component ownership type index",
                 )?;
             }
-            registered
-                .entry(*entity)
-                .and_modify(|entry| *entry = None)
-                .or_insert(Some(data));
+            cadmpeg_core::decode::insert_unique_btree(&mut registered, *entity, data);
         }
     }
     let lookup = |entity| registered.get(&entity).copied().flatten();
@@ -411,10 +403,7 @@ fn owners_with_frames(
             continue;
         }
         let record = &bytes[frame.start..frame.end];
-        container_frames
-            .entry(frame.entity_id)
-            .and_modify(|entry| *entry = None)
-            .or_insert(Some(record));
+        cadmpeg_core::decode::insert_unique_btree(&mut container_frames, frame.entity_id, record);
         let Some(start) = terminal_membership_for_bodies(record, |body| {
             lookup(body).is_some_and(|data| {
                 data.type_guid.as_str().eq_ignore_ascii_case(

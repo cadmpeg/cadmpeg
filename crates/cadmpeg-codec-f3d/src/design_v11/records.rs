@@ -515,9 +515,7 @@ impl Records {
         let by_id = self.histories.iter().enumerate().fold(
             FastMap::<&str, Option<usize>>::default(),
             |mut map, (idx, history)| {
-                map.entry(history.id.as_str())
-                    .and_modify(|slot| *slot = None)
-                    .or_insert(Some(idx));
+                cadmpeg_core::decode::insert_unique(&mut map, history.id.as_str(), idx);
                 map
             },
         );

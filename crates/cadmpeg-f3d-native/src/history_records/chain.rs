@@ -2481,10 +2481,11 @@ impl AsmHistory {
             let mut positions = ChainPositions::default();
             positions.reserve(order.len());
             for (position, &index) in order.iter().enumerate() {
-                positions
-                    .entry(self.states[index].state_id)
-                    .and_modify(|held| *held = None)
-                    .or_insert(Some(position));
+                cadmpeg_core::decode::insert_unique(
+                    &mut positions,
+                    self.states[index].state_id,
+                    position,
+                );
             }
             positions
         });

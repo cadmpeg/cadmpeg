@@ -979,24 +979,18 @@ pub(crate) fn project_assembly_joints_with_paths(
     paths: &super::components::paths::LocalOccurrencePaths,
     naming_spaces: &[DesignComponentNamingSpace],
 ) -> AssemblyJointProjection {
-    let mut occurrences = BTreeMap::new();
-    for occurrence in native_occurrences {
-        let Some(stream) = native_stream(&occurrence.id) else {
-            continue;
-        };
-        let key = (
-            stream,
-            occurrence.occurrence_guid.as_str().to_ascii_lowercase(),
-        );
-        match occurrences.entry(key) {
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert(Some(occurrence));
-            }
-            std::collections::btree_map::Entry::Occupied(mut entry) => {
-                *entry.get_mut() = None;
-            }
-        }
-    }
+    let occurrences = cadmpeg_core::decode::unique_btree_index(
+        native_occurrences.iter().filter_map(|occurrence| {
+            let stream = native_stream(&occurrence.id)?;
+            Some((
+                (
+                    stream,
+                    occurrence.occurrence_guid.as_str().to_ascii_lowercase(),
+                ),
+                occurrence,
+            ))
+        }),
+    );
     let mut joints = BTreeMap::<String, ScopeJoint>::new();
     let mut unprojected = 0_usize;
     let mut partial_alignments = 0_usize;

@@ -296,12 +296,7 @@ fn bind_consolidated_revolution_faces_and_seams(
         let Some(owner) = ir.geometry.procedural_curve_owner(&procedure.id) else {
             continue;
         };
-        if let Some(stored) = procedural_bindings.get_mut(owner) {
-            *stored = None;
-        } else {
-            let id = owner.clone();
-            procedural_bindings.insert(id, Some(binding));
-        }
+        cadmpeg_core::decode::insert_unique(&mut procedural_bindings, owner.clone(), binding);
     }
     let mut curve_edge_counts = HashMap::<CurveId, usize>::new();
     for curve in ir.geometry.edges.iter().filter_map(|edge| edge.curve()) {
@@ -695,16 +690,9 @@ fn refine_consolidated_analytic_surfaces(
         candidates: impl Iterator<Item = T>,
         key: impl Fn(&T) -> Option<K>,
     ) -> HashMap<K, Option<T>> {
-        let mut unique = HashMap::new();
-        for candidate in candidates {
-            if let Some(key) = key(&candidate) {
-                unique
-                    .entry(key)
-                    .and_modify(|slot: &mut Option<T>| *slot = None)
-                    .or_insert(Some(candidate));
-            }
-        }
-        unique
+        cadmpeg_core::decode::unique_index(
+            candidates.filter_map(|candidate| Some((key(&candidate)?, candidate))),
+        )
     }
     fn exactly_one<'a, K: Eq + std::hash::Hash, T>(
         unique: &'a HashMap<K, Option<T>>,
@@ -1361,23 +1349,13 @@ fn associate_standard_freeform_e5_swept_surfaces(
         return Ok(HashMap::new());
     }
     let swept = crate::families::e5::sweeps::e5_swept_surfaces(ctx, data, refusal)?;
-    let mut by_id = HashMap::<u32, Option<crate::families::e5::records::E5Procedure>>::new();
-    for surface in swept {
-        let Some(procedure) = surface.procedure else {
-            continue;
-        };
-        if procedure.offset_base.is_some() {
-            continue;
-        }
-        match by_id.entry(surface.record_id) {
-            std::collections::hash_map::Entry::Occupied(mut entry) => {
-                entry.insert(None);
-            }
-            std::collections::hash_map::Entry::Vacant(entry) => {
-                entry.insert(Some(procedure));
-            }
-        }
-    }
+    let by_id = cadmpeg_core::decode::unique_index(swept.into_iter().filter_map(|surface| {
+        let procedure = surface.procedure?;
+        procedure
+            .offset_base
+            .is_none()
+            .then_some((surface.record_id, procedure))
+    }));
     let mut associated = HashMap::new();
     for tag in unresolved_tags {
         let Some(&carrier_id) = carrier_ids.get(&tag) else {
@@ -5793,18 +5771,18 @@ pub(super) fn standard_native_support_edge_ids(
     supports: &[crate::families::standard::records::StandardCurveSupport],
     native_support_ids: &HashSet<u32>,
 ) -> Vec<Option<u32>> {
-    let mut exact_row_counts = HashMap::<u32, usize>::new();
-    for support in supports {
-        if native_support_ids.contains(&support.tag) {
-            *exact_row_counts.entry(support.tag).or_default() += 1;
-        }
-    }
+    let exact_rows = cadmpeg_core::decode::unique_index(
+        supports
+            .iter()
+            .filter(|support| native_support_ids.contains(&support.tag))
+            .map(|support| (support.tag, ())),
+    );
 
     let mut ids = Vec::new();
 
     ids.extend(supports.iter().map(|support| {
         (native_support_ids.contains(&support.tag)
-            && exact_row_counts.get(&support.tag) == Some(&1))
+            && exact_rows.get(&support.tag) == Some(&Some(())))
         .then_some(support.tag)
     }));
     ids

@@ -2,7 +2,6 @@
 //! Checked identity namespaces used by the Creo decoder, and the row
 //! uniqueness a namespace identity depends on.
 
-use std::collections::BTreeMap;
 use std::fmt::Display;
 
 use cadmpeg_core::text::NonBlankString;
@@ -80,12 +79,9 @@ pub(crate) fn source_object_id_checked(value: impl Display) -> Result<NonBlankSt
 }
 
 pub(crate) fn uniquely_identified_rows<T>(rows: &[T], id: impl Fn(&T) -> u32) -> Vec<&T> {
-    let mut counts = BTreeMap::<u32, usize>::new();
-    for row in rows {
-        *counts.entry(id(row)).or_default() += 1;
-    }
+    let unique = cadmpeg_core::decode::unique_index(rows.iter().map(|row| (id(row), ())));
     rows.iter()
-        .filter(|row| counts.get(&id(row)) == Some(&1))
+        .filter(|row| unique.get(&id(row)) == Some(&Some(())))
         .collect()
 }
 

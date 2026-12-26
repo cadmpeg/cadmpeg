@@ -285,10 +285,11 @@ pub(super) fn prepare_sketch_derivation_sources<'r>(
     let mut results_by_record: HashMap<(&str, u32), Option<ResultGeometry<'_>>> = HashMap::new();
     let mut store_result = |id, record, geometry| {
         if let Some(stream) = native_stream(id) {
-            results_by_record
-                .entry((stream, record))
-                .and_modify(|slot| *slot = None)
-                .or_insert(geometry);
+            cadmpeg_core::decode::insert_unique_option(
+                &mut results_by_record,
+                (stream, record),
+                geometry,
+            );
         }
     };
     for point in inputs.sketch_points {
@@ -324,10 +325,7 @@ pub(super) fn prepare_sketch_derivation_sources<'r>(
         ) else {
             continue;
         };
-        points_by_owner_pid
-            .entry((stream, owner, pid))
-            .and_modify(|slot| *slot = None)
-            .or_insert(Some(point));
+        cadmpeg_core::decode::insert_unique(&mut points_by_owner_pid, (stream, owner, pid), point);
     }
     let mut curves_by_owner_id: HashMap<(&str, u32, u64, u64), Option<&SketchCurveIdentity>> =
         HashMap::new();
@@ -337,14 +335,16 @@ pub(super) fn prepare_sketch_derivation_sources<'r>(
         let (Some(stream), Some(owner)) = (native_stream(&curve.id), curve.owner_reference) else {
             continue;
         };
-        curves_by_owner_id
-            .entry((stream, owner, curve.primary_id.get(), curve.secondary_id))
-            .and_modify(|slot| *slot = None)
-            .or_insert(Some(curve));
-        curves_by_owner_record
-            .entry((stream, owner, curve.record_index))
-            .and_modify(|slot| *slot = None)
-            .or_insert(Some(curve));
+        cadmpeg_core::decode::insert_unique(
+            &mut curves_by_owner_id,
+            (stream, owner, curve.primary_id.get(), curve.secondary_id),
+            curve,
+        );
+        cadmpeg_core::decode::insert_unique(
+            &mut curves_by_owner_record,
+            (stream, owner, curve.record_index),
+            curve,
+        );
     }
 
     let mut offsets_cache: HashMap<&str, Option<Arc<IndexedRecordOffsets>>> = HashMap::new();

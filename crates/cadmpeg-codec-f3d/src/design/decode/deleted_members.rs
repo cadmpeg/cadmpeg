@@ -67,16 +67,12 @@ pub(crate) fn mark_deleted_members(
                 None => records.insert(scan.design_record_offsets(&stream_entry.name)?),
             };
             let owner_tables = owner_tables.get_or_insert_with(|| {
-                let mut tables = std::collections::HashMap::<u32, Option<TimestampTable>>::new();
-                for &raw in records.headers() {
-                    if let Some((owner, table)) = raw_timestamp_table(bytes, raw) {
-                        tables
-                            .entry(owner)
-                            .and_modify(|slot| *slot = None)
-                            .or_insert(Some(table));
-                    }
-                }
-                tables
+                cadmpeg_core::decode::unique_index(
+                    records
+                        .headers()
+                        .iter()
+                        .filter_map(|&raw| raw_timestamp_table(bytes, raw)),
+                )
             });
             let (Ok(start), Ok(end)) = (
                 usize::try_from(scope.byte_offset()),
@@ -240,19 +236,13 @@ fn owner_timestamp_table(bytes: &[u8], owner: u32) -> Option<TimestampTable> {
 pub(in crate::design::decode) fn timestamp_table_spans_by_owner(
     bytes: &[u8],
 ) -> std::collections::HashMap<u32, Option<std::ops::Range<usize>>> {
-    let mut spans = std::collections::HashMap::new();
-    for at in memchr::memmem::find_iter(bytes, &[3, 0, 0, 0]) {
-        let Some(raw) = crate::metastream::raw_indexed_record_header_at(bytes, at) else {
-            continue;
-        };
-        if let Some((owner, table)) = raw_timestamp_table(bytes, raw) {
-            spans
-                .entry(owner)
-                .and_modify(|span| *span = None)
-                .or_insert(Some(table.offset..table.end));
-        }
-    }
-    spans
+    cadmpeg_core::decode::unique_index(memchr::memmem::find_iter(bytes, &[3, 0, 0, 0]).filter_map(
+        |at| {
+            let raw = crate::metastream::raw_indexed_record_header_at(bytes, at)?;
+            let (owner, table) = raw_timestamp_table(bytes, raw)?;
+            Some((owner, table.offset..table.end))
+        },
+    ))
 }
 
 #[cfg(test)]

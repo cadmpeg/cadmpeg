@@ -110,10 +110,7 @@ fn dictionary_entries(
             return Err(Fault::Unterminated.reason());
         }
         let name = text(name, left)?;
-        names
-            .entry(id)
-            .and_modify(|stated: &mut Option<String>| *stated = None)
-            .or_insert(Some(name));
+        cadmpeg_core::decode::insert_unique_btree(names, id, name);
     }
     Ok(())
 }

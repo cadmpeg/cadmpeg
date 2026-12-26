@@ -647,15 +647,8 @@ pub(crate) fn resolve_owner_chart_support_aliases(
     packets: &mut [CatiaConsolidatedOwnerPacket],
     aliases: &[CatiaAliasRow],
 ) {
-    let mut unique_by_tag = HashMap::<u32, Option<&CatiaAliasRow>>::new();
-    for row in aliases {
-        let key = row.tag();
-        if let Some(stored) = unique_by_tag.get_mut(&key) {
-            *stored = None;
-        } else {
-            unique_by_tag.insert(key, Some(row));
-        }
-    }
+    let unique_by_tag =
+        cadmpeg_core::decode::unique_index(aliases.iter().map(|row| (row.tag(), row)));
     let resolve = |reference: &mut CatiaOwnerChartBridgeReference| {
         if let CatiaOwnerChartAddress::WidthCoded { alias } = &mut reference.address {
             *alias = if let Some(row) = unique_by_tag.get(&reference.value).copied().flatten() {

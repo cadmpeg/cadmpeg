@@ -8194,13 +8194,11 @@ pub(crate) fn two_chart_pcurve_samples_from_section(
         }
     }
     result.as_mut_slice().sort_by_key(|left| left.offset);
-    let mut counts = BTreeMap::new();
-    for record in &result {
-        *counts.entry(record.curve_id).or_insert(0usize) += 1;
-    }
-    result.retain(|record| counts.get(&record.curve_id) == Some(&1));
-    angular_ids.retain(|id| counts.get(id) == Some(&1));
-    legacy_compatible_ids.retain(|id| counts.get(id) == Some(&1));
+    let unique =
+        cadmpeg_core::decode::unique_index(result.iter().map(|record| (record.curve_id, ())));
+    result.retain(|record| unique.get(&record.curve_id) == Some(&Some(())));
+    angular_ids.retain(|id| unique.get(id) == Some(&Some(())));
+    legacy_compatible_ids.retain(|id| unique.get(id) == Some(&Some(())));
     Ok((result, angular_ids, legacy_compatible_ids))
 }
 

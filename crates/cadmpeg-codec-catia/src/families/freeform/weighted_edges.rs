@@ -993,21 +993,13 @@ impl EdgeNodes {
             if let Some(node) =
                 b2_edge_nodes_from_records(data, std::slice::from_ref(record)).next()
             {
-                nodes
-                    .full
-                    .entry(tag)
-                    .and_modify(|entry| *entry = None)
-                    .or_insert(Some((index, node)));
+                cadmpeg_core::decode::insert_unique(&mut nodes.full, tag, (index, node));
             } else if let Some(endpoints) = record
                 .payload()
                 .and_then(|range| data.get(range))
                 .and_then(parse_four_ref_edge_node)
             {
-                nodes
-                    .four_ref
-                    .entry(tag)
-                    .and_modify(|entry| *entry = None)
-                    .or_insert(Some((index, endpoints)));
+                cadmpeg_core::decode::insert_unique(&mut nodes.four_ref, tag, (index, endpoints));
             }
         }
         nodes

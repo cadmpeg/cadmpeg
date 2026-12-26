@@ -2123,10 +2123,7 @@ fn owners_of_compact<'t, P: ArenaRecord + Clone, R: ArenaRecord + Clone>(
     let mut owners = FastMap::<&str, Option<&'t Arc<R>>>::default();
     for record in after.values() {
         if let Some(c) = construction(record.as_ref()) {
-            owners
-                .entry(c)
-                .and_modify(|owner| *owner = None)
-                .or_insert(Some(record));
+            cadmpeg_core::decode::insert_unique(&mut owners, c, record);
         }
     }
     let ids = held

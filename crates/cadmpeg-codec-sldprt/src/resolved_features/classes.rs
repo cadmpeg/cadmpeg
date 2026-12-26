@@ -523,10 +523,7 @@ fn legacy_repeated_hole_wizard_classes<'h, 'a>(
         history_start += history.features.len();
         for feature in &history.features {
             if !feature.name.is_empty() {
-                by_name
-                    .entry(&feature.name)
-                    .and_modify(|candidate| *candidate = None)
-                    .or_insert(Some(feature));
+                cadmpeg_core::decode::insert_unique(&mut by_name, &feature.name, feature);
             }
         }
         for (records, classes) in history.features.windows(3).zip(history_classes.windows(3)) {

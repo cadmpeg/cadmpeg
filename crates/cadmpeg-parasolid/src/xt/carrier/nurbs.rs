@@ -591,16 +591,6 @@ fn carrier_payloads<'a>(
 
 type RecordIndex<T> = BTreeMap<u32, Option<T>>;
 
-fn insert_if_vacant<T>(records: &mut RecordIndex<T>, reference: u32, value: Option<T>) -> bool {
-    match records.entry(reference) {
-        std::collections::btree_map::Entry::Vacant(entry) => {
-            entry.insert(value);
-            true
-        }
-        std::collections::btree_map::Entry::Occupied(_) => false,
-    }
-}
-
 struct Arrays<'bytes> {
     u16s: RecordIndex<ArrayValues<'bytes>>,
     f64s: RecordIndex<ArrayValues<'bytes>>,
@@ -620,11 +610,7 @@ fn arrays(bytes: &[u8]) -> Arrays<'_> {
                 ArrayValues::U16(_) => &mut u16s,
                 ArrayValues::F64(_) => &mut f64s,
             };
-            if !insert_if_vacant(index, record.reference, Some(record.values)) {
-                if let Some(value) = index.get_mut(&record.reference) {
-                    *value = None;
-                }
-            }
+            cadmpeg_core::decode::insert_unique_btree(index, record.reference, record.values);
         }
     }
     Arrays { u16s, f64s }
@@ -752,7 +738,7 @@ fn surface_descriptors<'a>(
                 }
             };
         } else {
-            insert_if_vacant(&mut index, xmt, Some(descriptor));
+            index.insert(xmt, Some(descriptor));
         }
     }
     (index, inline_payloads)
@@ -958,7 +944,7 @@ fn curve_descriptors(nurbs: &NurbsLayout, bytes: &[u8]) -> RecordIndex<CurveDesc
                 None
             };
         } else {
-            insert_if_vacant(&mut index, xmt, Some(descriptor));
+            index.insert(xmt, Some(descriptor));
         }
     }
     index
@@ -1051,15 +1037,7 @@ fn curve_descriptor_at(
 }
 
 fn unique_records<T>(records: impl IntoIterator<Item = Option<(u32, T)>>) -> RecordIndex<T> {
-    let mut index = RecordIndex::new();
-    for (xmt, record) in records.into_iter().flatten() {
-        if !insert_if_vacant(&mut index, xmt, Some(record)) {
-            if let Some(value) = index.get_mut(&xmt) {
-                *value = None;
-            }
-        }
-    }
-    index
+    cadmpeg_core::decode::unique_btree_index(records.into_iter().flatten())
 }
 
 fn read_enveloped_xmt(bytes: &[u8], at: usize) -> Option<(u32, usize)> {

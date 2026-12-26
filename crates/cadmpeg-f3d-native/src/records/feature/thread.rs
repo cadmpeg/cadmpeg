@@ -146,10 +146,11 @@ impl DesignThreadForm {
                     if crate::ids::native_stream(owner.id()) == crate::ids::native_stream(&scope.id)
                         && owner.scope_record_index() == scope.record_index
                     {
-                        locals
-                            .entry(owner.record_index())
-                            .and_modify(|slot| *slot = None)
-                            .or_insert(Some(owner.local_ordinal()));
+                        cadmpeg_core::decode::insert_unique(
+                            &mut locals,
+                            owner.record_index(),
+                            owner.local_ordinal(),
+                        );
                     }
                 }
                 let ordinal_of = |local_ordinal: u32| {

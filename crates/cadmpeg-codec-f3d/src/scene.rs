@@ -249,10 +249,7 @@ pub(crate) fn sources(
     for (stream, components) in &components {
         let index = owners.entry(stream).or_default();
         for (record, definition) in &components.roots {
-            index
-                .entry(definition.root_entity)
-                .and_modify(|value| *value = None)
-                .or_insert(Some(*record));
+            cadmpeg_core::decode::insert_unique_btree(index, definition.root_entity, *record);
         }
     }
     let owner = |stream: &str, entity| owners.get(stream)?.get(&entity).copied().flatten();
@@ -373,10 +370,7 @@ pub(crate) fn bind(
             if unread_definitions.contains(occurrence.prototype.as_str()) {
                 unread_paths.insert(path.clone());
             }
-            paths
-                .entry(path)
-                .and_modify(|id| *id = None)
-                .or_insert_with(|| Some(target.clone()));
+            cadmpeg_core::decode::insert_unique_btree_with(&mut paths, path, || target.clone());
         }
     }
     let mut unbound = 0;

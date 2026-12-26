@@ -1295,10 +1295,7 @@ fn attach_feature_operations(
     );
     let mut body_id_labels = BTreeMap::new();
     for label in labels {
-        body_id_labels
-            .entry(label.id.as_str())
-            .and_modify(|value| *value = None)
-            .or_insert(Some(label));
+        cadmpeg_core::decode::insert_unique_btree(&mut body_id_labels, label.id.as_str(), label);
     }
     let mut body_id_candidates = BTreeMap::new();
 

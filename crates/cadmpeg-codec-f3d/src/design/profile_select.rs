@@ -158,10 +158,11 @@ impl<'a> ExtrudeFastIndex<'a> {
         > = FastMap::default();
         for group in inputs.curve_resolution.groups {
             if let Some(stream) = native_stream(&group.id) {
-                entity_groups_by_key
-                    .entry((stream, group.scope_record_index, group.id.as_str()))
-                    .and_modify(|existing| *existing = None)
-                    .or_insert(Some(group));
+                cadmpeg_core::decode::insert_unique(
+                    &mut entity_groups_by_key,
+                    (stream, group.scope_record_index, group.id.as_str()),
+                    group,
+                );
             }
         }
         let mut sketches_by_id: FastMap<&'a str, &'a crate::design::sketches::Sketch> =
@@ -178,10 +179,11 @@ impl<'a> ExtrudeFastIndex<'a> {
         > = FastMap::default();
         let mut entities_count_by_sketch: FastMap<&'a str, usize> = FastMap::default();
         for entity in inputs.curve_resolution.sketch_entities {
-            entities_by_sketch_id
-                .entry((&entity.sketch, entity.id()))
-                .and_modify(|existing| *existing = None)
-                .or_insert(Some(entity));
+            cadmpeg_core::decode::insert_unique(
+                &mut entities_by_sketch_id,
+                (&entity.sketch, entity.id()),
+                entity,
+            );
             *entities_count_by_sketch
                 .entry(entity.sketch.as_str())
                 .or_default() += 1;
@@ -5099,17 +5101,12 @@ fn historical_selection_regions(
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<ResolvedProfileSelection>, CodecError> {
     let tolerance = linear_tolerance;
-    let mut states = HashMap::new();
-    for (history, state) in histories
-        .iter()
-        .flat_map(|history| history.states().iter().map(move |state| (history, state)))
-    {
-        if let Some(previous) = states.get_mut(&state.state_id) {
-            *previous = None;
-        } else {
-            states.insert(state.state_id, Some((history, state)));
-        }
-    }
+    let states = cadmpeg_core::decode::unique_index(histories.iter().flat_map(|history| {
+        history
+            .states()
+            .iter()
+            .map(move |state| (state.state_id, (history, state)))
+    }));
     let Some(first_member) = members.first() else {
         return Ok(None);
     };
@@ -6333,10 +6330,11 @@ fn profile_curve_selection_names(
             && selection.scope_record_index == group.scope_record_index
             && selection.group_record_index == group.record_index
     }) {
-        by_member
-            .entry((selection.group_member_ordinal, selection.record_index))
-            .and_modify(|entry| *entry = None)
-            .or_insert(Some(selection));
+        cadmpeg_core::decode::insert_unique(
+            &mut by_member,
+            (selection.group_member_ordinal, selection.record_index),
+            selection,
+        );
     }
     for (ordinal, record_index) in group
         .members()

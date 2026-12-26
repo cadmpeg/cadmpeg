@@ -701,10 +701,7 @@ pub(super) fn combine_recipe_family_tool_slots(
         recipe.kind == cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::Body
             && cadmpeg_f3d_native::ids::native_stream(&recipe.id) == Some(stream)
     }) {
-        recipes_by_id
-            .entry(recipe.id.as_str())
-            .and_modify(|entry| *entry = None)
-            .or_insert(Some(recipe));
+        cadmpeg_core::decode::insert_unique(&mut recipes_by_id, recipe.id.as_str(), recipe);
     }
     let mut families = BTreeMap::<FamilyKey<'_>, Vec<FamilyMember<'_>>>::new();
     for record_index in tool_record_indices {

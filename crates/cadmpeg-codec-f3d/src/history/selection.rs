@@ -980,10 +980,11 @@ pub(crate) fn bind_selection_history(
     let mut states = FastMap::default();
     for (history_index, history) in histories.iter().enumerate() {
         for (state_index, state) in history.states().iter().enumerate() {
-            states
-                .entry(state.state_id)
-                .and_modify(|value| *value = None)
-                .or_insert(Some((history_index, state_index)));
+            cadmpeg_core::decode::insert_unique(
+                &mut states,
+                state.state_id,
+                (history_index, state_index),
+            );
         }
     }
     let operand_targets = operands
@@ -2566,10 +2567,7 @@ pub(super) fn prepare_edge_identity_history<'a>(
     let multi_history = histories.len() > 1;
     let mut history_indices = FastMap::default();
     for (index, history) in histories.iter().enumerate() {
-        history_indices
-            .entry(history.id.as_str())
-            .and_modify(|slot| *slot = None)
-            .or_insert(Some(index));
+        cadmpeg_core::decode::insert_unique(&mut history_indices, history.id.as_str(), index);
     }
     let mut pre_entries = Vec::with_capacity(operands.len());
     let mut distinct_histories = FastSet::default();
@@ -3011,10 +3009,7 @@ pub(crate) fn bind_edge_identity_bounded_face_rules(
             face.class_tag.as_str(),
             u64::from(face.recipe_record_index()),
         );
-        bounded
-            .entry(key)
-            .and_modify(|value| *value = None)
-            .or_insert(Some(face));
+        cadmpeg_core::decode::insert_unique(&mut bounded, key, face);
     }
     for operand in operands {
         operand.resolved_edge_slots.clear();

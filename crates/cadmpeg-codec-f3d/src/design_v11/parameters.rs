@@ -80,10 +80,7 @@ pub(crate) fn owner_places(
         let Some(stream) = native_stream(owner.id()) else {
             continue;
         };
-        by_index
-            .entry((stream, owner.record_index()))
-            .and_modify(|found| *found = None)
-            .or_insert(Some(owner));
+        cadmpeg_core::decode::insert_unique(&mut by_index, (stream, owner.record_index()), owner);
     }
     parameters
         .iter()

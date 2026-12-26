@@ -235,15 +235,17 @@ pub(super) fn read<'a>(
                 continue;
             }
             own_bodies.push(body.id.clone());
-            single_bodies
-                .entry(eid.to_owned())
-                .and_modify(|body| *body = None)
-                .or_insert_with(|| Some(body.id.clone()));
+            cadmpeg_core::decode::insert_unique_btree_with(
+                &mut single_bodies,
+                eid.to_owned(),
+                || body.id.clone(),
+            );
             if !eid.starts_with("external/") {
-                bodies
-                    .entry((eid.to_owned(), body.name.clone().unwrap_or_default()))
-                    .and_modify(|value| *value = None)
-                    .or_insert_with(|| Some(body.id.clone()));
+                cadmpeg_core::decode::insert_unique_btree_with(
+                    &mut bodies,
+                    (eid.to_owned(), body.name.clone().unwrap_or_default()),
+                    || body.id.clone(),
+                );
             }
         }
         let existing_definitions: BTreeSet<ProductDefinitionId> = model

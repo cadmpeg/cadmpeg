@@ -241,18 +241,12 @@ fn disabled_ids(
     }
     let mut statuses = BTreeMap::new();
     for row in relations.skamps() {
-        statuses
-            .entry(row.id)
-            .and_modify(|status| *status = None)
-            .or_insert(Some(row.status));
+        cadmpeg_core::decode::insert_unique_btree(&mut statuses, row.id, row.status);
     }
     let mut joins = BTreeMap::new();
     for triple in relations.triples() {
         if let (Some(id), Some(skamp)) = (key(triple), triple.skamp_id) {
-            joins
-                .entry(id)
-                .and_modify(|joined| *joined = None)
-                .or_insert(Some(skamp));
+            cadmpeg_core::decode::insert_unique_btree(&mut joins, id, skamp);
         }
     }
     joins

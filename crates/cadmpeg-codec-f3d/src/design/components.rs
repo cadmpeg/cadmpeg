@@ -649,22 +649,19 @@ fn closing_run(path: &DesignComponentPath) -> Option<cadmpeg_core::decode::View<
 
 impl<'a> Projector<'a> {
     fn new(sources: &'a LocalComponentSources<'a>) -> Self {
-        let mut native_by_guid = BTreeMap::new();
-        for occurrence in sources.occurrences {
-            match native_by_guid.entry((
-                cadmpeg_f3d_native::ids::native_stream(&occurrence.id)
-                    .unwrap_or_default()
-                    .to_owned(),
-                occurrence.occurrence_guid.as_str().to_ascii_lowercase(),
-            )) {
-                std::collections::btree_map::Entry::Vacant(entry) => {
-                    entry.insert(Some(occurrence));
-                }
-                std::collections::btree_map::Entry::Occupied(mut entry) => {
-                    *entry.get_mut() = None;
-                }
-            }
-        }
+        let native_by_guid = cadmpeg_core::decode::unique_btree_index(
+            sources.occurrences.iter().map(|occurrence| {
+                (
+                    (
+                        cadmpeg_f3d_native::ids::native_stream(&occurrence.id)
+                            .unwrap_or_default()
+                            .to_owned(),
+                        occurrence.occurrence_guid.as_str().to_ascii_lowercase(),
+                    ),
+                    occurrence,
+                )
+            }),
+        );
         let mut guid_stream_counts = BTreeMap::new();
         for (_, key) in native_by_guid.keys() {
             *guid_stream_counts.entry(key.clone()).or_default() += 1;

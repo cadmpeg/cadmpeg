@@ -206,14 +206,11 @@ pub(crate) fn read(
                 .map(|owner| crate::record_ids::neutral_component_id(&owner.context_uuid));
             collection_owners.insert(frame.entity_id, definition.clone());
             for member in collection.members {
-                match entities.entry(member) {
-                    std::collections::btree_map::Entry::Vacant(entry) => {
-                        entry.insert(definition.clone());
-                    }
-                    std::collections::btree_map::Entry::Occupied(mut entry) => {
-                        entry.insert(None);
-                    }
-                }
+                cadmpeg_core::decode::insert_unique_btree_option(
+                    &mut entities,
+                    member,
+                    definition.clone(),
+                );
             }
         }
         for member in root_members {

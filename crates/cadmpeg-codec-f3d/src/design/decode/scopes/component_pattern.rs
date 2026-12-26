@@ -163,10 +163,9 @@ fn joined(
         .iter()
         .filter(|occurrence| native_stream(&occurrence.id) == Some(stream))
     {
-        carriers
-            .entry(occurrence.record_index)
-            .and_modify(|key| *key = None)
-            .or_insert_with(|| Some(occurrence.occurrence_guid.identity_key()));
+        cadmpeg_core::decode::insert_unique_with(&mut carriers, occurrence.record_index, || {
+            occurrence.occurrence_guid.identity_key()
+        });
     }
     let mut placed = HashMap::<IdentityKey, u32>::new();
     let mut unlisted_steps = Vec::new();

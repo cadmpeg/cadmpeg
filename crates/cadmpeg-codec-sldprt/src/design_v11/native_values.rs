@@ -77,10 +77,7 @@ pub(super) fn project(
     }
     let mut records = BTreeMap::new();
     for record in histories.iter().flat_map(|history| &history.features) {
-        records
-            .entry(record.id.as_str())
-            .and_modify(|entry| *entry = None)
-            .or_insert(Some(record));
+        cadmpeg_core::decode::insert_unique_btree(&mut records, record.id.as_str(), record);
     }
     let parameters = parameters
         .iter()
@@ -92,10 +89,11 @@ pub(super) fn project(
         .flat_map(|history| &history.features)
         .filter(|record| crate::history::classify::is_thin_revolve(record))
     {
-        parameter_records
-            .entry(record.id.as_str())
-            .and_modify(|entry| *entry = None)
-            .or_insert(Some(record));
+        cadmpeg_core::decode::insert_unique_btree(
+            &mut parameter_records,
+            record.id.as_str(),
+            record,
+        );
     }
     let mut retained = Vec::new();
     for feature in features {

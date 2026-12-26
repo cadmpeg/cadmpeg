@@ -347,11 +347,11 @@ impl<'a> Catalog<'a> {
             names.sort();
             names.dedup();
             for name in names {
-                catalog
-                    .named
-                    .entry((object_id, name))
-                    .and_modify(|found| *found = None)
-                    .or_insert(Some(&parameter.id));
+                cadmpeg_core::decode::insert_unique(
+                    &mut catalog.named,
+                    (object_id, name),
+                    &parameter.id,
+                );
             }
         }
         catalog

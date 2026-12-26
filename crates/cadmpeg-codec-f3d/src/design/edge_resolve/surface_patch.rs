@@ -27,10 +27,7 @@ pub(super) fn surface_patch_grouped_recipe_edges(
     }
     let mut boundaries = HashMap::new();
     for boundary in face_boundaries {
-        boundaries
-            .entry(boundary.id.as_str())
-            .and_modify(|found| *found = None)
-            .or_insert(Some(boundary));
+        cadmpeg_core::decode::insert_unique(&mut boundaries, boundary.id.as_str(), boundary);
     }
     let mut edges = Vec::new();
     let mut distinct = HashSet::new();

@@ -153,12 +153,13 @@ pub(super) fn bind_circular_profile_by_dimension(
             }
         }
     }
-    let mut feature_counts = HashMap::<usize, usize>::new();
-    for &(_, feature_index) in &proposals {
-        *feature_counts.entry(feature_index).or_default() += 1;
-    }
+    let unique_features = cadmpeg_core::decode::unique_index(
+        proposals
+            .iter()
+            .map(|&(_, feature_index)| (feature_index, ())),
+    );
     for (sketch_index, feature_index) in proposals {
-        if feature_counts.get(&feature_index) != Some(&1) {
+        if unique_features.get(&feature_index) != Some(&Some(())) {
             continue;
         }
         let sketch_id = sketches[sketch_index].id.clone();
@@ -642,10 +643,7 @@ fn owned_driving_scalars<'a>(
     for lane in lanes {
         let mut scalars = HashMap::new();
         for scalar in &lane.scalars {
-            scalars
-                .entry(scalar.id.as_str())
-                .and_modify(|unique| *unique = None)
-                .or_insert(Some(scalar));
+            cadmpeg_core::decode::insert_unique(&mut scalars, scalar.id.as_str(), scalar);
         }
         for relation in &lane.relation_instances {
             let Some(Some(parameter)) = ownership.get(&relation.id) else {

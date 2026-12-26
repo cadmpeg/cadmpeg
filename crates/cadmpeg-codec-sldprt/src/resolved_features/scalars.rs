@@ -540,19 +540,14 @@ impl<'a> FeatureObjectNames<'a> {
                             });
                     })
                     .or_insert(Some(name));
-                by_source
-                    .entry(source)
-                    .and_modify(|value| *value = None)
-                    .or_insert(Some(name));
-                by_both
-                    .entry((source, name.value.as_str()))
-                    .and_modify(|value| *value = None)
-                    .or_insert(Some(name));
+                cadmpeg_core::decode::insert_unique(&mut by_source, source, name);
+                cadmpeg_core::decode::insert_unique(
+                    &mut by_both,
+                    (source, name.value.as_str()),
+                    name,
+                );
             }
-            by_value
-                .entry(name.value.as_str())
-                .and_modify(|value| *value = None)
-                .or_insert(Some(name));
+            cadmpeg_core::decode::insert_unique(&mut by_value, name.value.as_str(), name);
         }
         let last_repeat = repeats
             .into_iter()

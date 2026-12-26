@@ -933,10 +933,7 @@ impl<'a> MeshOperationRecords<'a> {
         let mut registrations = HashMap::new();
         for (ordinal, row) in meta.types.iter().enumerate() {
             for &entity in row.entities.values() {
-                registrations
-                    .entry(entity)
-                    .and_modify(|entry| *entry = None)
-                    .or_insert(Some(ordinal));
+                cadmpeg_core::decode::insert_unique(&mut registrations, entity, ordinal);
             }
         }
         Self {

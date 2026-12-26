@@ -952,11 +952,14 @@ fn filter_unambiguous_design_primary_frames<'a>(
     mut frames: Vec<DesignPrimaryFrame<'a>>,
     meta: &crate::metastream::MetaStream,
 ) -> Vec<DesignPrimaryFrame<'a>> {
-    let mut registered = FastMap::<u64, usize>::default();
-    for entity_id in meta.types.iter().flat_map(|row| row.entities.values()) {
-        *registered.entry(*entity_id).or_default() += 1;
-    }
-    frames.retain(|frame| registered.get(&frame.entity_id) == Some(&1));
+    let mut registered = FastMap::<u64, Option<()>>::default();
+    cadmpeg_core::decode::extend_unique(
+        &mut registered,
+        meta.types
+            .iter()
+            .flat_map(|row| row.entities.values().map(|&entity_id| (entity_id, ()))),
+    );
+    frames.retain(|frame| registered.get(&frame.entity_id) == Some(&Some(())));
     frames
 }
 

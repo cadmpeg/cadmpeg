@@ -235,10 +235,11 @@ pub(crate) fn bind_source_outputs(
                     std::hash::BuildHasherDefault::default(),
                 );
             for (state_id, outputs) in output_bodies(&mut history, output_states, history_workers) {
-                state_outputs
-                    .entry((*history_index, state_id))
-                    .and_modify(|outputs| *outputs = None)
-                    .or_insert_with(|| Some(outputs));
+                cadmpeg_core::decode::insert_unique_with(
+                    &mut state_outputs,
+                    (*history_index, state_id),
+                    || outputs,
+                );
             }
             state_outputs
         })

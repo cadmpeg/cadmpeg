@@ -1286,10 +1286,7 @@ impl Graph {
                 continue;
             };
 
-            candidates
-                .entry((role, node.xmt()))
-                .and_modify(|candidate| *candidate = None)
-                .or_insert(Some(node));
+            cadmpeg_core::decode::insert_unique_btree(&mut candidates, (role, node.xmt()), node);
         }
         let mut required = BTreeSet::new();
         for target in self
@@ -1377,10 +1374,11 @@ impl Graph {
                 .and_then(Node::edge_fields)
                 .and_then(|edge| edge.curve)
             {
-                self.edge_by_curve
-                    .entry(u32::from(curve))
-                    .and_modify(|edge| *edge = None)
-                    .or_insert(Some(key.1));
+                cadmpeg_core::decode::insert_unique(
+                    &mut self.edge_by_curve,
+                    u32::from(curve),
+                    key.1,
+                );
             }
         }
         self.vertex_xmts.clear();
@@ -1629,17 +1627,11 @@ impl Graph {
     }
 
     fn select_unique_candidates(mut candidates: Vec<NodeCandidate>) -> Vec<NodeCandidate> {
-        let mut by_key = BTreeMap::<(NodeKind, u32), Option<NodeCandidate>>::new();
-        for &node in &candidates {
-            match by_key.entry((node.kind, node.xmt())) {
-                std::collections::btree_map::Entry::Vacant(entry) => {
-                    entry.insert(Some(node));
-                }
-                std::collections::btree_map::Entry::Occupied(mut entry) => {
-                    entry.insert(None);
-                }
-            }
-        }
+        let by_key = cadmpeg_core::decode::unique_btree_index(
+            candidates
+                .iter()
+                .map(|&node| ((node.kind, node.xmt()), node)),
+        );
         let mut selected = 0;
         for candidate in by_key.into_values().flatten() {
             candidates[selected] = candidate;

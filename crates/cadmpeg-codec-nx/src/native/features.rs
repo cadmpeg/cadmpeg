@@ -3739,14 +3739,11 @@ fn operation_header_block_identities(
     let mut identities = BTreeMap::<u32, Option<String>>::new();
     for block in data_blocks(container)? {
         if block.role == DataBlockRole::Column {
-            match identities.entry(block.block_ordinal) {
-                std::collections::btree_map::Entry::Vacant(entry) => {
-                    entry.insert(block.stable_identity);
-                }
-                std::collections::btree_map::Entry::Occupied(mut entry) => {
-                    entry.insert(None);
-                }
-            }
+            cadmpeg_core::decode::insert_unique_btree_option(
+                &mut identities,
+                block.block_ordinal,
+                block.stable_identity,
+            );
         }
     }
     Ok(identities)
@@ -3782,14 +3779,12 @@ fn assign_operation_header_identities(
         .iter()
         .map(|label| operation_header_identity_key(label.objects.values(), block_identities))
         .collect::<Vec<_>>();
-    let mut counts = BTreeMap::<&str, usize>::new();
-    for key in keys.iter().flatten() {
-        *counts.entry(key.as_str()).or_default() += 1;
-    }
+    let unique =
+        cadmpeg_core::decode::unique_index(keys.iter().flatten().map(|key| (key.as_str(), ())));
     for (label, key) in labels.iter_mut().zip(&keys) {
         label.stable_identity = key
             .as_ref()
-            .filter(|key| counts.get(key.as_str()) == Some(&1))
+            .filter(|key| unique.get(key.as_str()) == Some(&Some(())))
             .cloned();
     }
 }
@@ -3954,7 +3949,7 @@ pub(super) fn feature_operation_records(
     container: &Container,
 ) -> Result<Vec<FeatureOperationRecord>, cadmpeg_core::CodecError> {
     let block_identities = operation_header_block_identities(container)?;
-    let mut identity_counts = BTreeMap::<String, usize>::new();
+    let mut unique_identities = std::collections::HashMap::<String, Option<()>>::new();
     let mut records = Vec::new();
     try_visit_feature_history_operation_records(
         container,
@@ -3981,7 +3976,7 @@ pub(super) fn feature_operation_records(
                 return Ok(());
             };
             if let Some(key) = &stable_identity {
-                *identity_counts.entry(key.clone()).or_default() += 1;
+                cadmpeg_core::decode::insert_unique(&mut unique_identities, key.clone(), ());
             }
             let ordinal = u32::try_from(operation_ordinal)
                 .map_err(|_| CodecError::malformed("NX operation record ordinal exceeds u32"))?;
@@ -4021,7 +4016,7 @@ pub(super) fn feature_operation_records(
         if record
             .stable_identity
             .as_ref()
-            .is_some_and(|key| identity_counts.get(key.as_str()) != Some(&1))
+            .is_some_and(|key| unique_identities.get(key.as_str()) != Some(&Some(())))
         {
             record.stable_identity = None;
         }
@@ -4999,10 +4994,11 @@ pub(super) fn feature_body_data_block_uses(
     let mut by_ordinal = BTreeMap::new();
     for block in blocks {
         section_by_id.insert(&block.id, block.section_ordinal);
-        by_ordinal
-            .entry((block.section_ordinal, block.block_ordinal))
-            .and_modify(|slot| *slot = None)
-            .or_insert(Some(block));
+        cadmpeg_core::decode::insert_unique_btree(
+            &mut by_ordinal,
+            (block.section_ordinal, block.block_ordinal),
+            block,
+        );
     }
     let mut sections = BTreeMap::new();
     for input in inputs {
@@ -5151,10 +5147,7 @@ fn column_slots_by_block<'a>(
             .chain(table.rows.target_rows().iter().map(String::as_str))
             .chain(table.rows.linked_rows().iter().map(String::as_str))
         {
-            row_tables
-                .entry(row)
-                .and_modify(|table| *table = None)
-                .or_insert(Some(table.id.as_str()));
+            cadmpeg_core::decode::insert_unique_btree(&mut row_tables, row, table.id.as_str());
         }
     }
     let mut slots = BTreeMap::<&str, Vec<_>>::new();
@@ -5313,9 +5306,7 @@ fn sole_by_key<'a, T, K: Ord>(
 ) -> BTreeMap<K, Option<&'a T>> {
     let mut sole = BTreeMap::new();
     for record in records {
-        sole.entry(key(record))
-            .and_modify(|existing| *existing = None)
-            .or_insert(Some(record));
+        cadmpeg_core::decode::insert_unique_btree(&mut sole, key(record), record);
     }
     sole
 }

@@ -589,10 +589,7 @@ pub(super) fn project(
     let mut absent_limits = BTreeMap::new();
     let mut by_id = HashMap::new();
     for scope in scopes {
-        by_id
-            .entry(scope.id.as_str())
-            .and_modify(|entry| *entry = None)
-            .or_insert(Some(scope));
+        cadmpeg_core::decode::insert_unique(&mut by_id, scope.id.as_str(), scope);
     }
     for feature in features {
         if !matches!(

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Complete assembly placement frames from the bounded part payload.
 
-use std::collections::{btree_map::Entry, BTreeMap};
+use std::collections::BTreeMap;
 use std::fmt::Write;
 
 use cadmpeg_core::decode::{u64_from_index, View};
@@ -302,18 +302,11 @@ pub(in crate::native) fn assembly_placements(
 }
 
 fn record_starts(records: &[ObjectRecord]) -> BTreeMap<(&str, u64), Option<&ObjectRecord>> {
-    let mut starts = BTreeMap::new();
-    for record in records {
-        match starts.entry((record.source_entry.as_str(), record.source_offset)) {
-            Entry::Vacant(entry) => {
-                entry.insert(Some(record));
-            }
-            Entry::Occupied(mut entry) => {
-                entry.insert(None);
-            }
-        }
-    }
-    starts
+    cadmpeg_core::decode::unique_btree_index(
+        records
+            .iter()
+            .map(|record| ((record.source_entry.as_str(), record.source_offset), record)),
+    )
 }
 
 fn placement_record<'a>(

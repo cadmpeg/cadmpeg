@@ -2851,15 +2851,11 @@ pub(super) fn external_reference_indexed_records(
     container: &Container,
     decoded: &[ExternalReferenceRecord],
 ) -> Vec<ExternalReferenceIndexedRecord> {
-    let mut decoded_by_key = BTreeMap::<(&str, u32), Option<&ExternalReferenceRecord>>::new();
-    for record in decoded {
-        let key = (record.source_entry.as_str(), record.record_id);
-        if let Some(value) = decoded_by_key.get_mut(&key) {
-            *value = None;
-        } else {
-            decoded_by_key.insert(key, Some(record));
-        }
-    }
+    let decoded_by_key = cadmpeg_core::decode::unique_index(
+        decoded
+            .iter()
+            .map(|record| ((record.source_entry.as_str(), record.record_id), record)),
+    );
     let parsed = container.external_reference_indexed_records();
     let mut output = Vec::new();
     for (entry, record) in parsed {
@@ -2981,15 +2977,13 @@ pub(super) fn external_reference_record_string_uses(
     records: &[ExternalReferenceRecord],
     references: &[ExternalReference],
 ) -> Result<Vec<ExternalReferenceRecordStringUse>, CodecError> {
-    let mut references_by_key = BTreeMap::<(&str, u32), Option<&ExternalReference>>::new();
-    for reference in references {
-        let key = (reference.source_entry.as_str(), reference.ordinal);
-        if let Some(value) = references_by_key.get_mut(&key) {
-            *value = None;
-        } else {
-            references_by_key.insert(key, Some(reference));
-        }
-    }
+    let references_by_key =
+        cadmpeg_core::decode::unique_index(references.iter().map(|reference| {
+            (
+                (reference.source_entry.as_str(), reference.ordinal),
+                reference,
+            )
+        }));
     let mut output = Vec::new();
     for record in records {
         if record
@@ -3043,14 +3037,11 @@ pub(super) fn external_reference_record_children(
     references: &[ExternalReference],
     uses: &[ExternalReferenceRecordStringUse],
 ) -> Vec<ExternalReferenceRecordChild> {
-    let mut references_by_id = BTreeMap::<&str, Option<&ExternalReference>>::new();
-    for reference in references {
-        if let Some(value) = references_by_id.get_mut(reference.id.as_str()) {
-            *value = None;
-        } else {
-            references_by_id.insert(reference.id.as_str(), Some(reference));
-        }
-    }
+    let references_by_id = cadmpeg_core::decode::unique_index(
+        references
+            .iter()
+            .map(|reference| (reference.id.as_str(), reference)),
+    );
     let mut output = Vec::new();
     for record in records {
         let mut record_uses: [Option<&ExternalReferenceRecordStringUse>; 4] = [None; 4];
@@ -3578,24 +3569,20 @@ pub(super) fn object_records(
         }
     }
 
-    let mut identity_counts = BTreeMap::<(&str, &str), usize>::new();
-    for record in &output {
-        let Some(identity) = record.stable_identity.as_deref() else {
-            continue;
-        };
-        *identity_counts
-            .entry((record.source_entry.as_str(), identity))
-            .or_default() += 1;
-    }
+    let unique_identities =
+        cadmpeg_core::decode::unique_index(output.iter().filter_map(|record| {
+            let identity = record.stable_identity.as_deref()?;
+            Some(((record.source_entry.as_str(), identity), ()))
+        }));
     let unique_flags = output
         .iter()
         .map(|record| {
             record.stable_identity.as_deref().is_some_and(|identity| {
-                identity_counts.get(&(record.source_entry.as_str(), identity)) == Some(&1)
+                unique_identities.get(&(record.source_entry.as_str(), identity)) == Some(&Some(()))
             })
         })
         .collect::<Vec<_>>();
-    drop(identity_counts);
+    drop(unique_identities);
     for (record, unique) in output.iter_mut().zip(unique_flags) {
         if !unique {
             record.stable_identity = None;
@@ -3619,10 +3606,7 @@ pub(super) fn rmfastload_object_id_table(
     let count = values.len();
     let count_u64 = u64::try_from(count)
         .map_err(|_| CodecError::NotImplemented("FastLoad object ID count exceeds u64".into()))?;
-    let mut counts = HashMap::<u32, usize>::new();
-    for value in values {
-        *counts.entry(*value).or_default() += 1;
-    }
+    let unique = cadmpeg_core::decode::unique_index(values.iter().map(|&value| (value, ())));
     ctx.charge_entities(count_u64 + 1, "admit NX FastLoad native entities")?;
     let table_id = "nx:rmfastload:object-id-table#0".to_owned();
     let mut object_ids = Vec::new();
@@ -3647,7 +3631,7 @@ pub(super) fn rmfastload_object_id_table(
             source_offset,
         });
     }
-    assign_rmfastload_object_id_identities(&mut object_ids, &counts);
+    assign_rmfastload_object_id_identities(&mut object_ids, &unique);
     let member_ids = object_ids
         .iter()
         .map(|object_id| object_id.id.clone())
@@ -3677,10 +3661,10 @@ pub(super) fn rmfastload_object_id_table(
 
 fn assign_rmfastload_object_id_identities(
     entries: &mut [RmFastLoadObjectId],
-    counts: &HashMap<u32, usize>,
+    unique: &HashMap<u32, Option<()>>,
 ) {
     for entry in entries {
-        entry.stable_identity = (counts.get(&entry.value) == Some(&1))
+        entry.stable_identity = (unique.get(&entry.value) == Some(&Some(())))
             .then(|| format!("{}:value#{}", entry.table, entry.value));
     }
 }
@@ -3690,7 +3674,7 @@ pub(super) fn data_blocks(
 ) -> Result<Vec<DataBlock>, cadmpeg_core::CodecError> {
     let sections = container.indexed_om_sections();
     let mut digests = Vec::new();
-    let mut identity_counts = BTreeMap::<[u8; 32], usize>::new();
+    let mut unique_identities = HashMap::<[u8; 32], Option<()>>::new();
     for (entry, section) in &sections {
         let Some((control, _, records)) = section.as_offset_only() else {
             continue;
@@ -3700,7 +3684,7 @@ pub(super) fn data_blocks(
         {
             let digest = data_block_digest(&entry.name, role, block.bytes);
             digests.push(digest);
-            *identity_counts.entry(digest).or_default() += 1;
+            cadmpeg_core::decode::insert_unique(&mut unique_identities, digest, ());
         }
     }
 
@@ -3718,7 +3702,7 @@ pub(super) fn data_blocks(
             .enumerate()
         {
             let stable_digest = digests[output.len()];
-            let stable_identity = (identity_counts.get(&stable_digest) == Some(&1))
+            let stable_identity = (unique_identities.get(&stable_digest) == Some(&Some(())))
                 .then(|| data_block_hex(&stable_digest, "nx:om:data-block:"));
 
             let sha256 = cadmpeg_ir::hash::digest::Sha256Digest::digest(block.bytes);
@@ -4120,21 +4104,20 @@ pub(super) fn data_block_references(
     object_records: &[ObjectRecord],
     expression_declarations: &[ExpressionDeclaration],
 ) -> Result<Vec<DataBlockReference>, cadmpeg_core::CodecError> {
-    let mut target_records = BTreeMap::<(&str, u32), Vec<&str>>::new();
-    for record in object_records {
+    let target_records = cadmpeg_core::decode::unique_index(object_records.iter().map(|record| {
         let (object_id, _) = record.object_id;
-        target_records
-            .entry((record.source_entry.as_str(), object_id))
-            .or_default()
-            .push(record.id.as_str());
-    }
-    let mut declarations = BTreeMap::<(&str, u32), Vec<&str>>::new();
-    for declaration in expression_declarations {
-        declarations
-            .entry((declaration.source_entry.as_str(), declaration.object_id))
-            .or_default()
-            .push(declaration.id.as_str());
-    }
+        (
+            (record.source_entry.as_str(), object_id),
+            record.id.as_str(),
+        )
+    }));
+    let declarations =
+        cadmpeg_core::decode::unique_index(expression_declarations.iter().map(|declaration| {
+            (
+                (declaration.source_entry.as_str(), declaration.object_id),
+                declaration.id.as_str(),
+            )
+        }));
     let mut output = Vec::new();
     for (section_ordinal, (entry, section)) in
         container.indexed_om_sections().into_iter().enumerate()
@@ -4152,9 +4135,8 @@ pub(super) fn data_block_references(
                     CodecError::malformed("NX data block reference ordinal overflows u32")
                 })?;
                 let key = (entry.name.as_str(), reference.object_index.value());
-                let unique = |candidates: Option<&Vec<&str>>| match candidates.map(Vec::as_slice) {
-                    Some([target]) => Some((*target).to_owned()),
-                    _ => None,
+                let unique = |candidate: Option<&Option<&str>>| {
+                    candidate.copied().flatten().map(str::to_owned)
                 };
                 let source_offset = entry_offset
                     .checked_add(cadmpeg_core::decode::u64_from_index(block.offset))

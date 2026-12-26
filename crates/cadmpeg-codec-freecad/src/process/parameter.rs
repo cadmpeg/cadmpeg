@@ -244,10 +244,9 @@ impl<'a> Parameters<'a> {
                 .map(|name| (owner.to_owned(), name))
                 .chain(stage);
             for key in keys {
-                design
-                    .entry(key)
-                    .and_modify(|found| *found = None)
-                    .or_insert_with(|| Some((parameter.id.clone(), parameter.kind.clone())));
+                cadmpeg_core::decode::insert_unique_with(&mut design, key, || {
+                    (parameter.id.clone(), parameter.kind.clone())
+                });
             }
         }
         Self {

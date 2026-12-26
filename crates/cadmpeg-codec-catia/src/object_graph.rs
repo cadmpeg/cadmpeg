@@ -656,15 +656,13 @@ pub(crate) fn canonical_surface_tags<'a>(
     rows: impl Iterator<Item = (AliasLead, Option<&'a AliasGroupMembership>, u32)> + Clone,
 ) -> Vec<Option<u32>> {
     let key = |group: &AliasGroupMembership| (group.prototype, group.group_id);
-    let mut stored_by_group = HashMap::<(u32, u32), Option<u32>>::new();
-    for (lead, group, tag) in rows.clone() {
-        if let (AliasLead::SurfaceSupportStorage, Some(group)) = (lead, group) {
-            stored_by_group
-                .entry(key(group))
-                .and_modify(|stored| *stored = None)
-                .or_insert(Some(tag));
-        }
-    }
+    let stored_by_group =
+        cadmpeg_core::decode::unique_index(rows.clone().filter_map(|(lead, group, tag)| {
+            match (lead, group) {
+                (AliasLead::SurfaceSupportStorage, Some(group)) => Some((key(group), tag)),
+                _ => None,
+            }
+        }));
     rows.map(|(lead, group, tag)| match lead {
         AliasLead::SurfaceSupportStorage => Some(tag),
         AliasLead::NonSurfaceAlias => {
@@ -715,9 +713,7 @@ pub(crate) fn surface_alias_tag_map(
     );
     let mut tags = HashMap::<u32, Option<u32>>::new();
     for (row, canonical) in rows.iter().zip(canonical) {
-        tags.entry(row.tag())
-            .and_modify(|stored| *stored = None)
-            .or_insert(canonical);
+        cadmpeg_core::decode::insert_unique_option(&mut tags, row.tag(), canonical);
     }
     tags
 }

@@ -436,10 +436,11 @@ fn named(
     let mut targets = BTreeMap::<String, Option<&ParameterId>>::new();
     for dependency in dependencies {
         if let Some(target) = parameters.get(dependency) {
-            targets
-                .entry(target.name.to_ascii_lowercase())
-                .and_modify(|target| *target = None)
-                .or_insert(Some(dependency));
+            cadmpeg_core::decode::insert_unique_btree(
+                &mut targets,
+                target.name.to_ascii_lowercase(),
+                dependency,
+            );
         }
     }
     let mut named = Vec::new();

@@ -879,14 +879,15 @@ fn retain_value(
     family: ValueFamily,
     value: AttributeFieldValue,
 ) {
-    families
-        .entry(u32::from(xmt))
-        .and_modify(|entry| *entry = None)
-        .or_insert(Some(IndexedValue {
+    cadmpeg_core::decode::insert_unique_btree(
+        families,
+        u32::from(xmt),
+        IndexedValue {
             offset,
             family,
             value,
-        }));
+        },
+    );
 }
 
 #[cfg(test)]

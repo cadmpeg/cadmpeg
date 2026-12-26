@@ -126,10 +126,7 @@ pub(crate) fn project(
     let mut by_key: HashMap<RecordKey, Option<usize>> = HashMap::new();
     for (at, record) in records.iter().enumerate() {
         if let Some(key) = record.key {
-            by_key
-                .entry(key)
-                .and_modify(|only| *only = None)
-                .or_insert(Some(at));
+            cadmpeg_core::decode::insert_unique(&mut by_key, key, at);
         }
     }
     let settled = project_layer(ctx, &codec_id!("ironcad"), ir, losses, |ir, losses| {

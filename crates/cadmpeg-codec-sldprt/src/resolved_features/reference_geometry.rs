@@ -1475,10 +1475,11 @@ pub(crate) fn enrich_history_sketch_block_references(
                 else {
                     continue;
                 };
-                definitions_by_local_id
-                    .entry(local_id)
-                    .and_modify(|entry| *entry = None)
-                    .or_insert(Some(definition_source));
+                cadmpeg_core::decode::insert_unique(
+                    &mut definitions_by_local_id,
+                    local_id,
+                    definition_source,
+                );
             }
             for (position, (name, instance_index)) in instance_names.iter().enumerate() {
                 let end = instance_names

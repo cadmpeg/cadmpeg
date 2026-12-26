@@ -276,10 +276,7 @@ pub(super) fn producers(records: &[HistoryRecord]) -> HashMap<&Uuid, Option<usiz
     let mut producers = HashMap::new();
     for (index, record) in records.iter().enumerate() {
         for descendant in distinct(&record.descendants) {
-            producers
-                .entry(descendant)
-                .and_modify(|producer| *producer = None)
-                .or_insert(Some(index));
+            cadmpeg_core::decode::insert_unique(&mut producers, descendant, index);
         }
     }
     producers

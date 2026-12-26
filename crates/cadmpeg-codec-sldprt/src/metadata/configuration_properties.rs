@@ -50,10 +50,7 @@ fn carriers<'a>(scan: &'a ContainerScan<'_>) -> BTreeMap<u32, Option<Section<'a>
     let mut carriers = BTreeMap::new();
     for section in scan.sections() {
         if let Some(index) = namespace_index(section) {
-            carriers
-                .entry(index)
-                .and_modify(|carrier| *carrier = None)
-                .or_insert(Some(section));
+            cadmpeg_core::decode::insert_unique_btree(&mut carriers, index, section);
         }
     }
     carriers

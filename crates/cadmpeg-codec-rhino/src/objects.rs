@@ -1865,12 +1865,7 @@ pub(crate) fn resolve_identities(
 }
 
 struct LayerLookup<'a> {
-    entries: HashMap<i32, LayerEntry<'a>>,
-}
-
-enum LayerEntry<'a> {
-    Unique(&'a crate::settings::LayerRecord),
-    Ambiguous,
+    entries: HashMap<i32, Option<&'a crate::settings::LayerRecord>>,
 }
 
 enum LayerMatch<'a> {
@@ -1887,21 +1882,14 @@ impl<'a> LayerLookup<'a> {
     }
 
     fn insert(&mut self, layer: &'a crate::settings::LayerRecord) {
-        match self.entries.entry(layer.index) {
-            std::collections::hash_map::Entry::Vacant(entry) => {
-                entry.insert(LayerEntry::Unique(layer));
-            }
-            std::collections::hash_map::Entry::Occupied(mut entry) => {
-                entry.insert(LayerEntry::Ambiguous);
-            }
-        }
+        cadmpeg_core::decode::insert_unique(&mut self.entries, layer.index, layer);
     }
 
     fn resolve(&self, index: i32) -> LayerMatch<'a> {
         match self.entries.get(&index) {
             None => LayerMatch::Missing,
-            Some(LayerEntry::Unique(layer)) => LayerMatch::Unique(layer),
-            Some(LayerEntry::Ambiguous) => LayerMatch::Ambiguous,
+            Some(Some(layer)) => LayerMatch::Unique(layer),
+            Some(None) => LayerMatch::Ambiguous,
         }
     }
 }

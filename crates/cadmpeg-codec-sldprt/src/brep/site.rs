@@ -265,25 +265,14 @@ pub(crate) fn bind_body_facts(
     extras: &mut HostExtras,
     entity_facts: &mut entity::Facts,
 ) {
-    let mut body_ids_by_attr = HashMap::<u32, Option<&BodyId>>::new();
-    for body in bodies {
-        let Some(attr) = body
+    let body_ids_by_attr = cadmpeg_core::decode::unique_index(bodies.iter().filter_map(|body| {
+        let attr = body
             .id
             .as_str()
             .strip_prefix("sldprt:brep:body#")
-            .and_then(|value| value.parse::<u32>().ok())
-        else {
-            continue;
-        };
-        match body_ids_by_attr.entry(attr) {
-            std::collections::hash_map::Entry::Vacant(entry) => {
-                entry.insert(Some(&body.id));
-            }
-            std::collections::hash_map::Entry::Occupied(mut entry) => {
-                *entry.get_mut() = None;
-            }
-        }
-    }
+            .and_then(|value| value.parse::<u32>().ok())?;
+        Some((attr, &body.id))
+    }));
     for (owner, values) in attrib::unique_payloads(std::mem::take(&mut entity_facts.body_payloads))
     {
         if let Some(Some(id)) = body_ids_by_attr.get(&owner) {

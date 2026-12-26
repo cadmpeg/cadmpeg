@@ -190,10 +190,9 @@ impl ConfigurationBindings {
         let mut names_by_index = BTreeMap::new();
         for (name, index) in &resolved {
             if let Some(index) = index {
-                names_by_index
-                    .entry(*index)
-                    .and_modify(|value| *value = None)
-                    .or_insert_with(|| Some(name.clone()));
+                cadmpeg_core::decode::insert_unique_btree_with(&mut names_by_index, *index, || {
+                    name.clone()
+                });
             }
         }
         self.resolved = resolved;

@@ -221,13 +221,13 @@ pub(super) fn feature_result_edge_ids_by_feature(
     rows: &[crate::curve::CurveTopologyRow],
 ) -> BTreeMap<u32, Vec<u32>> {
     let mut feature_ids = BTreeSet::new();
-    let mut counts = BTreeMap::<u32, usize>::new();
+    let mut unique = std::collections::HashMap::<u32, Option<()>>::new();
     for row in rows {
         feature_ids.insert(row.feature_id);
-        *counts.entry(row.id).or_default() += 1;
+        cadmpeg_core::decode::insert_unique(&mut unique, row.id, ());
     }
     for row in rows {
-        if counts.get(&row.id) != Some(&1) {
+        if unique.get(&row.id) != Some(&Some(())) {
             feature_ids.remove(&row.feature_id);
         }
     }

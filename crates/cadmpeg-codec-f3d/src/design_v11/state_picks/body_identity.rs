@@ -37,10 +37,7 @@ pub(super) fn collect(
     let current = StoredBodies::new(records, head_consumed);
     let mut recipes = BTreeMap::new();
     for recipe in &records.construction_recipes {
-        recipes
-            .entry(recipe.id.as_str())
-            .and_modify(|held| *held = None)
-            .or_insert(Some(recipe));
+        cadmpeg_core::decode::insert_unique_btree(&mut recipes, recipe.id.as_str(), recipe);
     }
     let mut bodies = Bodies::new();
     let mut rejected = BTreeSet::new();
@@ -66,10 +63,7 @@ pub(super) fn collect(
         } else {
             None
         };
-        bodies
-            .entry(key)
-            .and_modify(|held| *held = None)
-            .or_insert(candidate);
+        cadmpeg_core::decode::insert_unique_btree_option(&mut bodies, key, candidate);
     }
     for operand in &records.design_body_recipe_operands {
         let Some(stream) = native_stream(&operand.id) else {
@@ -152,10 +146,11 @@ pub(super) fn creators(
     let mut scopes = BTreeMap::new();
     for scope in &records.design_parameter_scopes {
         if let Some(stream) = native_stream(&scope.id) {
-            scopes
-                .entry((stream, scope.record_index))
-                .and_modify(|held| *held = None)
-                .or_insert(Some(scope));
+            cadmpeg_core::decode::insert_unique_btree(
+                &mut scopes,
+                (stream, scope.record_index),
+                scope,
+            );
         }
     }
     let mut result = Creators::new();

@@ -52,13 +52,14 @@ pub(super) fn scope_index(
 ) -> FastMap<(Option<&str>, u32), Option<&DesignParameterScope>> {
     let mut index = FastMap::default();
     for scope in scopes {
-        index
-            .entry((
+        cadmpeg_core::decode::insert_unique(
+            &mut index,
+            (
                 cadmpeg_f3d_native::ids::native_stream(&scope.id),
                 scope.record_index,
-            ))
-            .and_modify(|value| *value = None)
-            .or_insert(Some(scope));
+            ),
+            scope,
+        );
     }
     index
 }

@@ -569,17 +569,11 @@ fn bind_names(parameters: &mut [Parameter], feature_order: &HashMap<FeatureId, u
         let name = parameter.name.as_str();
         match &parameter.owner {
             Owner::Feature(feature) => {
-                local
-                    .entry((stream, feature, name))
-                    .and_modify(|found| *found = None)
-                    .or_insert(Some(index));
+                cadmpeg_core::decode::insert_unique(&mut local, (stream, feature, name), index);
                 owned.entry((stream, name)).or_default().push(index);
             }
             Owner::Document => {
-                document
-                    .entry((stream, name))
-                    .and_modify(|found| *found = None)
-                    .or_insert(Some(index));
+                cadmpeg_core::decode::insert_unique(&mut document, (stream, name), index);
             }
             Owner::Unresolved(_) => {}
         }

@@ -1149,10 +1149,7 @@ impl<'a> StateTailsIndex<'a> {
                     .and_then(|stored| stored.form.hole_reference())
                 {
                     let key = (stream, hole_ref.value.get());
-                    threads_by_hole
-                        .entry(key)
-                        .and_modify(|slot| *slot = None)
-                        .or_insert(Some(scope));
+                    cadmpeg_core::decode::insert_unique(&mut threads_by_hole, key, scope);
                 }
             }
         }

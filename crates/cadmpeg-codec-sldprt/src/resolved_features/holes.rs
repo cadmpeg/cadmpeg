@@ -1095,10 +1095,7 @@ impl<'a> HolePositionSketches<'a> {
                 }
             }
             for &source in &sources {
-                by_source
-                    .entry(source)
-                    .and_modify(|sketch| *sketch = None)
-                    .or_insert(Some(candidate));
+                cadmpeg_core::decode::insert_unique(&mut by_source, source, candidate);
             }
         }
         Self { lanes, by_source }

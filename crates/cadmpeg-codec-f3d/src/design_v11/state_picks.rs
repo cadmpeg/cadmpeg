@@ -768,19 +768,21 @@ fn resolve_sketch_derivation_picks(
         for entity in &*design.planar {
             if let Some(native_ref) = entity.native_ref.as_ref() {
                 let entry = (entity.id.clone(), entity.sketch.as_str().to_owned());
-                planar_by_native
-                    .entry(native_ref.as_str().to_owned())
-                    .and_modify(|slot| *slot = None)
-                    .or_insert(Some(entry));
+                cadmpeg_core::decode::insert_unique(
+                    &mut planar_by_native,
+                    native_ref.as_str().to_owned(),
+                    entry,
+                );
             }
         }
         for entity in &*design.spatial {
             if let Some(native_ref) = entity.native_ref.as_ref() {
                 let entry = (entity.id.clone(), entity.sketch.as_str().to_owned());
-                spatial_by_native
-                    .entry(native_ref.as_str().to_owned())
-                    .and_modify(|slot| *slot = None)
-                    .or_insert(Some(entry));
+                cadmpeg_core::decode::insert_unique(
+                    &mut spatial_by_native,
+                    native_ref.as_str().to_owned(),
+                    entry,
+                );
             }
         }
         super::read::FeatureOrder::new(design.containers)
@@ -1330,15 +1332,15 @@ impl<'a> DerivationSources<'a> {
                 );
             }
             if let Some(source) = &derivation.assumed_source {
-                sources
-                    .assumed
-                    .entry(key(derivation.source_reference))
-                    .and_modify(|slot| *slot = None)
-                    .or_insert(Some(AssumedDerivationSlot {
+                cadmpeg_core::decode::insert_unique(
+                    &mut sources.assumed,
+                    key(derivation.source_reference),
+                    AssumedDerivationSlot {
                         derivation: &derivation.id,
                         slot: DerivationSlot::new(&derivation.id, &source.source),
                         occurrences: &source.occurrence_records,
-                    }));
+                    },
+                );
             }
             if let Some(first) = derivation.sibling_candidates.first() {
                 sources.candidates.insert(
@@ -1611,10 +1613,7 @@ impl<'a> OperandSlots<'a> {
                     inferred: selected.inferred,
                 });
                 if selects_together(selected) {
-                    joint_groups
-                        .entry(scope_key)
-                        .and_modify(|held| *held = None)
-                        .or_insert(Some(first.value));
+                    cadmpeg_core::decode::insert_unique(&mut joint_groups, scope_key, first.value);
                 }
             }
             for (ordinal, (member, slot)) in group

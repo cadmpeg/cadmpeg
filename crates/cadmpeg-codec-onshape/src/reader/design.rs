@@ -1057,10 +1057,9 @@ fn name_bodies(ir: &mut CadIr, sources: &Sources<'_>, current: usize) {
         })
     {
         for body in &source.outputs {
-            producers
-                .entry(body.clone())
-                .and_modify(|producer: &mut Option<_>| *producer = None)
-                .or_insert_with(|| Some(feature.id.clone()));
+            cadmpeg_core::decode::insert_unique_btree_with(&mut producers, body.clone(), || {
+                feature.id.clone()
+            });
         }
     }
     let mut entries = ir.design.names.entries().clone();

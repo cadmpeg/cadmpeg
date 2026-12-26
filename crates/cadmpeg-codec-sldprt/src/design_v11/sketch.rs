@@ -342,17 +342,16 @@ pub(super) fn project(
         }
         preceding.insert(feature.id.clone());
     }
-    let mut enclosed = HashMap::new();
-    for feature in features.iter() {
-        if let Some(record) = enclosed_profile(feature, context.records) {
-            *enclosed.entry(&record.id).or_insert(0usize) += 1;
-        }
-    }
+    let enclosed = cadmpeg_core::decode::unique_index(
+        features
+            .iter()
+            .filter_map(|feature| Some((&enclosed_profile(feature, context.records)?.id, ()))),
+    );
     for feature in features.iter() {
         let Some(record) = enclosed_profile(feature, context.records) else {
             continue;
         };
-        if enclosed.get(&record.id) == Some(&1)
+        if enclosed.get(&record.id) == Some(&Some(()))
             && !out.records.iter().any(|sketch| sketch.id == record.id)
         {
             restate(

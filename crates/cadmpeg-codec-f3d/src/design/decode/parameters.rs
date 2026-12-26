@@ -1667,13 +1667,12 @@ fn standalone_scalar_owners(
     let Ok(frames) = super::meta::scan_design_primary_frames(scan, entry_name, &meta) else {
         return Ok(Vec::new());
     };
-    let mut registrations = HashMap::<u64, usize>::new();
-    for data in &meta.types {
-        for id in data.entities.values() {
-            *registrations.entry(*id).or_default() += 1;
-        }
-    }
-    let unique = |id: u64| registrations.get(&id) == Some(&1);
+    let registrations = cadmpeg_core::decode::unique_index(
+        meta.types
+            .iter()
+            .flat_map(|data| data.entities.values().map(|&id| (id, ()))),
+    );
+    let unique = |id: u64| registrations.get(&id) == Some(&Some(()));
     let mut scope_frames = HashMap::<u64, (usize, bool)>::new();
     for frame in frames
         .iter()

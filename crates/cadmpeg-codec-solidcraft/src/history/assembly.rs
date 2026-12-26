@@ -71,10 +71,11 @@ impl ResolvedAxes {
     ) {
         self.by_id.insert(feature_id, (component, line));
         if let Some(name) = name.filter(|name| !name.is_empty()) {
-            self.by_name
-                .entry((component, name.to_owned()))
-                .and_modify(|existing| *existing = None)
-                .or_insert(Some(line));
+            cadmpeg_core::decode::insert_unique_btree(
+                &mut self.by_name,
+                (component, name.to_owned()),
+                line,
+            );
         }
     }
 

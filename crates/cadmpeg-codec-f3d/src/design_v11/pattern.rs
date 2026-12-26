@@ -45,10 +45,7 @@ pub(crate) fn type_counts<'a>(
 ) {
     let mut by_id = HashMap::new();
     for scope in scopes {
-        by_id
-            .entry(scope.id.as_str())
-            .and_modify(|found| *found = None)
-            .or_insert(Some(scope));
+        cadmpeg_core::decode::insert_unique(&mut by_id, scope.id.as_str(), scope);
     }
     for feature in features {
         let Some(Some(scope)) = feature

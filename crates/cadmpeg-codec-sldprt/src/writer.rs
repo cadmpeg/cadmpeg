@@ -2891,10 +2891,7 @@ pub(crate) fn validate_feature_graph(
             if !tagged_sources.insert((feature.xml_tag.as_str(), id)) {
                 return Err(CodecError::Malformed("duplicate feature source id".into()));
             }
-            by_source
-                .entry(id)
-                .and_modify(|unique: &mut Option<&crate::records::Feature>| *unique = None)
-                .or_insert(Some(feature));
+            cadmpeg_core::decode::insert_unique(&mut by_source, id, feature);
         }
     }
     let mut by_record = HashMap::new();

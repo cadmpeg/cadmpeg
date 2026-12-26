@@ -356,10 +356,11 @@ impl<'a> Index<'a> {
         let mut by_record = HashMap::<_, Option<&SketchCurveIdentity>>::new();
         for curve in &records.sketch_curve_identities {
             if let Some(stream) = native_stream(&curve.id) {
-                by_record
-                    .entry((stream, curve.record_index))
-                    .and_modify(|held| *held = None)
-                    .or_insert(Some(curve));
+                cadmpeg_core::decode::insert_unique(
+                    &mut by_record,
+                    (stream, curve.record_index),
+                    curve,
+                );
                 if let Some(owner) = curve.owner_reference {
                     by_owner
                         .entry((stream, owner, curve.primary_id.get()))

@@ -93,10 +93,11 @@ pub(super) fn declarations<'a>(
             .and_then(|range| bytes.get(range))
             .and_then(|name| PrintableString::from_bytes(name).ok())
             .map(|name| (node.range().start, name));
-        identifiers
-            .entry(node.index())
-            .and_modify(|entry| *entry = None)
-            .or_insert(identifier);
+        cadmpeg_core::decode::insert_unique_btree_option(
+            &mut identifiers,
+            node.index(),
+            identifier,
+        );
     }
     unique_nodes(primary, ATTRIB_DEF)
         .filter_map(|node| {

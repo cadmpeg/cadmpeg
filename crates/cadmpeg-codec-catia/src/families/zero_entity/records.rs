@@ -912,14 +912,11 @@ fn bind_face_support_occurrences(
     let Some(face_loops) = face.loops.as_mut() else {
         return;
     };
-    let mut supports_by_slot = HashMap::<u32, Option<u32>>::new();
-    for support in supports {
-        if let Some(record) = supports_by_slot.get_mut(&support.face_local_slot) {
-            *record = None;
-        } else {
-            supports_by_slot.insert(support.face_local_slot, Some(support.record_ordinal));
-        }
-    }
+    let supports_by_slot = cadmpeg_core::decode::unique_index(
+        supports
+            .iter()
+            .map(|support| (support.face_local_slot, support.record_ordinal)),
+    );
     let mut bindings = Vec::new();
 
     for loop_record in face_loops.iter() {

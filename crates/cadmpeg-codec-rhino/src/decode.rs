@@ -5967,13 +5967,12 @@ fn full_source_attributes(
     if let Some(url) = &settings.model_url {
         text_attribute!("model_url", url);
     }
-    let mut layer_index_counts = BTreeMap::<i32, usize>::new();
-    for layer in &scan.metadata.layers {
-        *layer_index_counts.entry(layer.index).or_default() += 1;
-    }
+    let unique_layer_indices = cadmpeg_core::decode::unique_index(
+        scan.metadata.layers.iter().map(|layer| (layer.index, ())),
+    );
     let mut layer_index_occurrences = BTreeMap::<i32, usize>::new();
     for layer in &scan.metadata.layers {
-        let duplicate = if layer_index_counts.get(&layer.index) == Some(&1) {
+        let duplicate = if unique_layer_indices.get(&layer.index) == Some(&Some(())) {
             None
         } else {
             let occurrence = layer_index_occurrences.entry(layer.index).or_default();

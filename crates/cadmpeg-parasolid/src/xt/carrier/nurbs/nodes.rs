@@ -15,13 +15,11 @@ use crate::xt::lane::{finite_f64_bytes, ArrayValues, Payload};
 use std::collections::BTreeMap;
 
 pub(super) fn lanes<'a>(bytes: &'a [u8], primary: &PrimaryRecords<'_>) -> Lanes<'a> {
-    let mut by_index = BTreeMap::<(u16, u32), Option<Node<'_>>>::new();
-    for node in primary.nodes() {
-        by_index
-            .entry((node.kind(), node.index()))
-            .and_modify(|entry| *entry = None)
-            .or_insert(Some(node));
-    }
+    let by_index = cadmpeg_core::decode::unique_btree_index(
+        primary
+            .nodes()
+            .map(|node| ((node.kind(), node.index()), node)),
+    );
     let node = |kind: u16, index: u32| by_index.get(&(kind, index)).copied().flatten();
     let reals = |node: &Node<'_>, name: &str| {
         let raw = bytes.get(node.numeric_lane_range(name, DataType::Real)?)?;
@@ -65,10 +63,7 @@ pub(super) fn lanes<'a>(bytes: &'a [u8], primary: &PrimaryRecords<'_>) -> Lanes<
             KNOT_SET => (&mut f64s, reals(&node, "knots").map(ArrayValues::F64)),
             _ => continue,
         };
-        index
-            .entry(node.index())
-            .and_modify(|entry| *entry = None)
-            .or_insert(values);
+        cadmpeg_core::decode::insert_unique_btree_option(index, node.index(), values);
     }
     Lanes {
         arrays: Arrays { u16s, f64s },

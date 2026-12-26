@@ -518,14 +518,7 @@ fn hole_sections(
         if !classes::is_sketch(sketch.class()) {
             continue;
         }
-        match candidates.entry(profile) {
-            Entry::Vacant(entry) => {
-                entry.insert(Some(entity_id));
-            }
-            Entry::Occupied(mut entry) => {
-                entry.insert(None);
-            }
-        }
+        cadmpeg_core::decode::insert_unique(&mut candidates, profile, entity_id);
     }
     let mut sections = candidates
         .into_iter()

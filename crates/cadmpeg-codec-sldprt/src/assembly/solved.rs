@@ -2,7 +2,6 @@
 //! Component placements that an assembly solves for its flexible instances,
 //! read from the display data (`docs/formats/sldprt.md` §11.6).
 
-use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -41,14 +40,7 @@ impl DisplayPlacements {
                 continue;
             };
             ctx.charge_entities(1, "read SolidWorks display instance placement")?;
-            match records.entry(path) {
-                Entry::Vacant(entry) => {
-                    entry.insert(Some(pose));
-                }
-                Entry::Occupied(mut entry) => {
-                    entry.insert(None);
-                }
-            }
+            cadmpeg_core::decode::insert_unique_btree(&mut records, path, pose);
         }
         Ok(Self { records })
     }

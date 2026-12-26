@@ -70,14 +70,15 @@ pub(crate) fn bind_combine_tools(
     }
     let mut positions = FastMap::default();
     for (position, operand) in operands.iter().enumerate() {
-        positions
-            .entry((
+        cadmpeg_core::decode::insert_unique(
+            &mut positions,
+            (
                 cadmpeg_f3d_native::ids::native_stream(&operand.id),
                 operand.scope_record_index,
                 operand.record_index(),
-            ))
-            .and_modify(|held| *held = None)
-            .or_insert(Some(position));
+            ),
+            position,
+        );
     }
     let recipes = recipes_by_id(recipes);
     let links = std::cell::OnceCell::new();

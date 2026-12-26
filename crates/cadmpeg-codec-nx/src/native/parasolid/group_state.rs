@@ -5,28 +5,18 @@ use cadmpeg_parasolid::records::group::{MembershipKind, MembershipRecord};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) struct GroupState {
-    records: BTreeMap<u32, Entry>,
-}
-
-enum Entry {
-    Record(MembershipKind),
-    Ambiguous,
+    records: BTreeMap<u32, Option<MembershipKind>>,
 }
 
 impl GroupState {
     pub(super) fn from_records(records: &[MembershipRecord]) -> Self {
-        let mut state = Self {
-            records: BTreeMap::new(),
-        };
-        for record in records {
-            let xmt = u32::from(record.xmt);
-            if let Some(existing) = state.records.get_mut(&xmt) {
-                *existing = Entry::Ambiguous;
-            } else {
-                state.records.insert(xmt, Entry::Record(record.kind));
-            }
+        Self {
+            records: cadmpeg_core::decode::unique_btree_index(
+                records
+                    .iter()
+                    .map(|record| (u32::from(record.xmt), record.kind)),
+            ),
         }
-        state
     }
 
     pub(super) fn append_members(
@@ -34,30 +24,20 @@ impl GroupState {
         stream_ordinal: u32,
         members: &mut Vec<ParasolidGroupMember>,
     ) {
-        let unique_record = |xmt| match self.records.get(&xmt) {
-            Some(Entry::Record(kind)) => Some(*kind),
-            Some(Entry::Ambiguous) | None => None,
-        };
-        let mut groups_by_node = BTreeMap::<
-            u32,
-            Option<(u32, u32, cadmpeg_parasolid::records::group::GroupSelector)>,
-        >::new();
-
-        for (&xmt, kind) in &self.records {
-            let Entry::Record(MembershipKind::Group {
-                node_id,
-                selector,
-                first_member,
-            }) = kind
-            else {
-                continue;
-            };
-            if let Some(unique) = groups_by_node.get_mut(node_id) {
-                *unique = None;
-            } else {
-                groups_by_node.insert(*node_id, Some((xmt, *first_member, *selector)));
-            }
-        }
+        let unique_record = |xmt| self.records.get(&xmt).copied().flatten();
+        let groups_by_node = cadmpeg_core::decode::unique_btree_index(
+            self.records.iter().filter_map(|(&xmt, kind)| {
+                let Some(MembershipKind::Group {
+                    node_id,
+                    selector,
+                    first_member,
+                }) = kind
+                else {
+                    return None;
+                };
+                Some((*node_id, (xmt, *first_member, *selector)))
+            }),
+        );
         for (&group_node_id, unique) in &groups_by_node {
             let Some((group_xmt, head, selector)) = *unique else {
                 continue;

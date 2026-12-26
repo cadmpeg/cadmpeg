@@ -92,10 +92,11 @@ impl Layouts {
     fn index_pages(&mut self) {
         self.viewports.clear();
         for (index, page) in self.pages.iter().enumerate() {
-            self.viewports
-                .entry(page.viewport.clone())
-                .and_modify(|page| *page = None)
-                .or_insert(Some(index));
+            cadmpeg_core::decode::insert_unique_btree(
+                &mut self.viewports,
+                page.viewport.clone(),
+                index,
+            );
         }
     }
 

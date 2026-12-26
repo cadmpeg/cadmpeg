@@ -414,10 +414,11 @@ fn build_design_link_index(topology: &AsmHistoricalTopology) -> DesignLinkIndex<
         if topology.bodies.binary_search(&link.body).is_err() {
             continue;
         }
-        index
-            .entry((link.design_id.as_str(), link.design_reference))
-            .and_modify(|body| *body = None)
-            .or_insert(Some((link.body, link.length_assumed)));
+        cadmpeg_core::decode::insert_unique(
+            &mut index,
+            (link.design_id.as_str(), link.design_reference),
+            (link.body, link.length_assumed),
+        );
     }
     index
 }

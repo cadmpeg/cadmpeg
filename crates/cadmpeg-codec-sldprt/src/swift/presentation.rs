@@ -349,10 +349,7 @@ fn named_objects(archive: &[u8]) -> (Vec<NamedObject>, HashMap<u32, Option<Strin
             .checked_add(named_header::OBJECT_ID)
             .and_then(|at| View::u32_le_at(archive, at));
         if let Some(id) = id.filter(|id| *id != NO_OBJECT_ID) {
-            names
-                .entry(id)
-                .and_modify(|name| *name = None)
-                .or_insert_with(|| Some(text.value.clone()));
+            cadmpeg_core::decode::insert_unique_with(&mut names, id, || text.value.clone());
         }
         objects.push(NamedObject {
             offset,

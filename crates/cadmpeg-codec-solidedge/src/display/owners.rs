@@ -87,10 +87,7 @@ fn partition_bodies<'s>(
             Ok(brep::body_identifiers(&brep::index_nodes(&records)?))
         })?;
         for identifier in identifiers.unwrap_or_default() {
-            found
-                .entry(identifier)
-                .and_modify(|owner| *owner = None)
-                .or_insert(Some(path));
+            cadmpeg_core::decode::insert_unique_btree(&mut found, identifier, path);
         }
     }
     Ok(found)

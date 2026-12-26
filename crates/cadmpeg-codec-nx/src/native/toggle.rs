@@ -5,7 +5,6 @@ use cadmpeg_ir::native::bytes::NativeBytes;
 use serde::{Deserialize, Serialize};
 
 use cadmpeg_core::decode::View;
-use std::collections::BTreeMap;
 
 use super::hex::ToggleId;
 use crate::container::{Container, EntryContent};
@@ -419,12 +418,11 @@ fn parse_saved_toggle_stream(bytes: &[u8], source_offset: u64) -> Option<ParsedT
 }
 
 fn assign_stable_toggle_identities(entries: &mut [SavedToggleEntry]) {
-    let mut counts = BTreeMap::<ToggleId, usize>::new();
-    for entry in entries.iter() {
-        *counts.entry(entry.toggle_id.clone()).or_default() += 1;
-    }
+    let unique = cadmpeg_core::decode::unique_btree_index(
+        entries.iter().map(|entry| (entry.toggle_id.clone(), ())),
+    );
     for entry in entries.iter_mut() {
-        if counts.get(&entry.toggle_id) == Some(&1) {
+        if unique.get(&entry.toggle_id) == Some(&Some(())) {
             entry.stable_identity = Some(format!(
                 "nx:saved-toggle:identity#{}",
                 entry.toggle_id.as_str()
