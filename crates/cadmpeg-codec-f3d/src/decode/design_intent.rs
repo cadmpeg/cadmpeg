@@ -3289,6 +3289,7 @@ fn extend_related_design_records(
         &design.design_parameter_scopes,
         crate::design::decode::operands::datum_inputs::DatumInputRecords {
             headers: &design.design_record_headers,
+            groups: &design.design_construction_operand_groups,
             recipes: &prereqs.construction_recipes,
             sketch_points,
             types: &prereqs.design_types,

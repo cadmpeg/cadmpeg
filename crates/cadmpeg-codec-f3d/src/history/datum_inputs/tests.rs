@@ -13,10 +13,14 @@ use cadmpeg_f3d_native::history_records::{
 use cadmpeg_f3d_native::records::feature::datum_input::{
     DesignDatumEntity, DesignDatumEntityKind, DesignDatumInput,
 };
-use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::feature::extrude::{DesignExtrudeExtent, DesignExtrudeStart};
+use cadmpeg_f3d_native::records::feature::scope::{
+    DesignExtrudeScope, DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
+};
 use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;
 use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::units::FinitePoint3;
 use std::collections::HashMap;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
@@ -212,6 +216,7 @@ fn entity(kind: DesignDatumEntityKind, slot: i64, ranked: bool) -> Vec<DesignDat
             ranked,
         }),
         point_native_id: None,
+        position: None,
     }]
 }
 
@@ -307,5 +312,109 @@ fn a_datum_selects_in_the_history_of_the_feature_before_it() {
             panic!("one input");
         };
         assert_eq!(input.entity.is_some(), selected);
+    }
+}
+
+fn point_limit(bound: Option<&str>, tokens: &[&str], reference: i64) -> DesignDatumInput {
+    let mut extrude = DesignParameterScope::try_empty(
+        &format!("{STREAM}:design-parameter-scope#1"),
+        DesignFeatureKind::Extrude,
+        1,
+    )
+    .unwrap();
+    let DesignScopePayloadMut::Extrude(payload) = extrude.payload_mut() else {
+        panic!("an Extrude scope")
+    };
+    *payload = Some(DesignExtrudeScope {
+        extrude_prologue: Some(crate::test_support::extrusion::prologue(
+            DesignExtrudeExtent::OneSidedToFace,
+            DesignExtrudeStart::ProfilePlane,
+        )),
+        ..DesignExtrudeScope::default()
+    });
+    extrude
+        .try_edit(|draft| {
+            draft.history_state_id = Some(5);
+            draft.previous_history_state_id = Some(4);
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    let scope_histories = bound
+        .map(|history| (extrude.id.clone(), history.to_owned()))
+        .into_iter()
+        .collect::<HashMap<_, _>>();
+    let mut before = state();
+    let mut tags = before.persistent_subentity_tags.to_vec();
+    for tag in &mut tags {
+        tag.design_references = vec![reference].into();
+    }
+    before.persistent_subentity_tags = tags.into();
+    let states = |id: &str, before: AsmHistoricalTopology| {
+        let result = AsmDeltaState {
+            next_ref: Some(4),
+            ..delta_state(format!("{id}:state#5"), id, 5)
+        };
+        let input = delta_state(format!("{id}:state#4"), id, 4);
+        let states = vec![
+            (result, Some(AsmHistoricalTopology::default()), Vec::new()),
+            (input, Some(before), Vec::new()),
+        ];
+        history(id.to_owned(), 0, None, false, states)
+    };
+    let histories = [
+        states("f3d:own", before.clone()),
+        states("f3d:other", before),
+    ];
+    let mut scopes = vec![extrude];
+    bind(
+        &mut scopes,
+        vec![DatumInputPick {
+            scope: 0,
+            record_index: RECORD,
+            name: DatumInputName::Recipe(DatumRecipe {
+                kind: ConstructionRecipeKind::Vertex,
+                references: tokens
+                    .iter()
+                    .map(|token| unlocated_recipe_reference(1, token, reference, &[]))
+                    .collect(),
+                locus: DatumLocus::Unplaced,
+            }),
+        }],
+        &[authored_timeline(STREAM, &[1])],
+        &histories,
+        &scope_histories,
+    )
+    .unwrap();
+    let [input]: [DesignDatumInput; 1] = scopes.remove(0).datum_inputs.try_into().unwrap();
+    input
+}
+
+#[test]
+fn a_point_limit_is_the_common_vertex_of_its_names_before_the_extrude() {
+    for reference in [301, -5] {
+        let input = point_limit(Some("f3d:own"), &["6", "2", "5"], reference);
+        let [vertex]: [DesignDatumInput; 1] = entity(DesignDatumEntityKind::Vertex, 40, false)
+            .try_into()
+            .unwrap();
+        assert_eq!(
+            input,
+            DesignDatumInput {
+                position: FinitePoint3::new(CORNER),
+                ..vertex
+            }
+        );
+    }
+}
+
+#[test]
+fn a_point_limit_without_one_common_vertex_in_its_own_history_is_unresolved() {
+    for (bound, tokens) in [
+        (Some("f3d:own"), &["6", "5"][..]),
+        (Some("f3d:own"), &["6", "2", "9"]),
+        (None, &["6", "2", "5"]),
+    ] {
+        let input = point_limit(bound, tokens, 301);
+        assert_eq!(input.record_index, RECORD);
+        assert_eq!((input.entity, input.position), (None, None), "{tokens:?}");
     }
 }

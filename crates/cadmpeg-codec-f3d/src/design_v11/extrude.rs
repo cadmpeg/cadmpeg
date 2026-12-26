@@ -4,6 +4,7 @@
 pub(super) mod absent_limit;
 mod at_target;
 pub(super) mod chain;
+mod limit_point;
 mod opposed_normal;
 mod other_component;
 pub(super) mod profile_place;
@@ -193,7 +194,7 @@ pub(super) fn extrude(
     if let Some(Span::Between { start, end }) = &span {
         if [start, end]
             .iter()
-            .any(|limit| matches!(***limit, Limit::ToGeometry { .. }))
+            .any(|limit| matches!(***limit, Limit::ToGeometry { .. } | Limit::ToPoint(_)))
         {
             match extent_word(prologue) {
                 Some(word) => {
@@ -903,6 +904,12 @@ fn to_group(
         }
         return Limit::ToPlane(plane);
     }
+    if let Some(point) = limit_point::read(group, source) {
+        if let Some(offset) = offset {
+            keep_offset(side, offset, native_options, source);
+        }
+        return Limit::ToPoint(point.construction());
+    }
     let mut target = source.members(Some(group), TARGET);
     let limited = other_component::FaceLimit::Side(side);
     other_component::state(group, limited, &mut target, native_options, source);
@@ -1057,6 +1064,11 @@ fn origin(
                 }
             }
             return Some(ExtrudeOrigin::Plane(plane));
+        }
+        if stored.is_none() {
+            if let Some(point) = limit_point::read(group, source) {
+                return Some(ExtrudeOrigin::Point(point.construction()));
+            }
         }
     }
     let cosine = match faces.start[..] {

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The entities that the inputs of datum features name in their input states.
+//! The entities that the inputs of datum features and the point limits of
+//! Extrudes name in their input states.
 
 #[cfg(test)]
 use super::binding_histories::visit_histories_with_topology;
@@ -8,9 +9,9 @@ use super::brep_source::historical_brep_source;
 use super::face_operand_history::bind_historical_recipe_reference_candidates;
 use super::feature_states::{last_states, FeatureStates, StateIndex};
 use super::recipe_index::RecipeTopologyCache;
-use super::topology_cache::{endpoint_index, BoundaryEdges, EdgeEndpoints};
+use super::topology_cache::{endpoint_index, BoundaryEdges, EdgeEndpoints, TopologyQueryCache};
 use super::topology_rows::{plane_of_surface, surface_of_face};
-use super::vertex_recipes::unique_historical_vertex_position;
+use super::vertex_recipes::{common_recipe_vertex, input_state, unique_historical_vertex_position};
 use crate::design::decode::operands::datum_inputs::{
     DatumInputName, DatumInputPick, DatumLocus, DatumRecipe,
 };
@@ -26,7 +27,7 @@ use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;
 use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 const EPS_DATUM_INPUT_MM: f64 = 1.0e-6;
@@ -39,6 +40,7 @@ pub(super) struct Found {
     pick: usize,
     history: usize,
     entity: DesignDatumEntity,
+    position: Option<FinitePoint3>,
 }
 
 pub(super) struct DatumInputJob<'a> {
@@ -62,8 +64,14 @@ pub(super) fn prepare_datum_inputs<'a>(
             continue;
         };
         let states = states.entry(pick.scope).or_insert_with(|| {
-            let scope = scopes.get(pick.scope);
-            scope.map_or_else(Vec::new, |scope| last_states(features.before(scope)))
+            let Some(scope) = scopes.get(pick.scope) else {
+                return Vec::new();
+            };
+            if scope.extrude_prologue().is_some() {
+                let input = input_state(scope, histories, scope_histories);
+                return input.into_iter().map(|(index, _)| index).collect();
+            }
+            last_states(features.before(scope))
         });
         for &(history, state) in &*states {
             jobs.push((
@@ -93,6 +101,34 @@ pub(super) fn visit_datum_input_group<'a>(
     else {
         return;
     };
+    let mut queries = TopologyQueryCache::default();
+    let (limits, jobs): (Vec<_>, Vec<_>) = jobs
+        .iter()
+        .partition(|job| job.recipe.locus == DatumLocus::Unplaced);
+    for job in limits {
+        let mut names = job.recipe.references.clone();
+        match common_recipe_vertex(&mut names, topology, recipe_topologies, &mut queries) {
+            Ok(vertex) => out.extend(vertex.and_then(|slot| {
+                let position = unique_historical_vertex_position(slot, topology)?;
+                Some(Ok(Found {
+                    pick: job.pick,
+                    history: history_index,
+                    entity: DesignDatumEntity {
+                        state_id: state.state_id,
+                        kind: DesignDatumEntityKind::Vertex,
+                        slot,
+                        brep_source: historical_brep_source(&held.id).map(str::to_owned),
+                        ranked: false,
+                    },
+                    position: Some(FinitePoint3::new(position)?),
+                }))
+            })),
+            Err(error) => out.push(Err(error)),
+        }
+    }
+    if jobs.is_empty() {
+        return;
+    }
     let surroundings = Surroundings::new(topology);
     for job in jobs {
         match surroundings.select(job.recipe, recipe_topologies) {
@@ -106,6 +142,7 @@ pub(super) fn visit_datum_input_group<'a>(
                     brep_source: historical_brep_source(&held.id).map(str::to_owned),
                     ranked,
                 },
+                position: None,
             })),
             Ok(None) => {}
             Err(error) => out.push(Err(error)),
@@ -118,20 +155,26 @@ pub(super) fn finish_datum_inputs(
     results: impl IntoIterator<Item = Result<Found, CodecError>>,
     scopes: &mut [DesignParameterScope],
 ) -> Result<(), CodecError> {
-    let mut found = BTreeMap::<usize, BTreeMap<usize, DesignDatumEntity>>::new();
+    let mut found = BTreeMap::<usize, BTreeMap<usize, _>>::new();
     for result in results {
         let Found {
             pick,
             history,
             entity,
+            position,
         } = result?;
-        found.entry(pick).or_default().insert(history, entity);
+        let entities = found.entry(pick).or_default();
+        entities.insert(history, (entity, position));
     }
     for (position, pick) in picks.into_iter().enumerate() {
         let entity = found
             .remove(&position)
             .filter(|entities| entities.len() == 1)
             .and_then(|entities| entities.into_values().next());
+        let (entity, position) = match entity {
+            Some((entity, position)) => (Some(entity), position),
+            None => (None, None),
+        };
         let point_native_id = match pick.name {
             DatumInputName::SketchPoint(id) => Some(id),
             DatumInputName::Unread | DatumInputName::Recipe(_) => None,
@@ -143,11 +186,13 @@ pub(super) fn finish_datum_inputs(
             scope.kind(),
             DesignFeatureKind::JointOrigin | DesignFeatureKind::CoordinateSystem
         );
-        if frame || entity.is_some() || point_native_id.is_some() {
+        let limit = scope.extrude_prologue().is_some();
+        if frame || limit || entity.is_some() || point_native_id.is_some() {
             scope.datum_inputs.push(DesignDatumInput {
                 record_index: pick.record_index,
                 entity,
                 point_native_id,
+                position,
             });
         }
     }
@@ -397,6 +442,7 @@ impl<'a> Surroundings<'a> {
             DatumLocus::Axis(point, direction) => {
                 normal_to(point, direction) || on_line(point, direction)
             }
+            DatumLocus::Unplaced => false,
         }
     }
 
@@ -412,7 +458,7 @@ impl<'a> Surroundings<'a> {
             DatumLocus::Line(point, direction) | DatumLocus::Axis(point, direction) => {
                 straight.is_some_and(|line| same_line(line, (point, direction)))
             }
-            DatumLocus::Normal(..) => false,
+            DatumLocus::Normal(..) | DatumLocus::Unplaced => false,
         }
     }
 

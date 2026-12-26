@@ -24,16 +24,19 @@ use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::ids::native_stream;
-use cadmpeg_f3d_native::records::feature::datum_input::{DesignDatumEntity, DesignDatumEntityKind};
+use cadmpeg_f3d_native::records::feature::datum_input::{
+    DesignDatumEntity, DesignDatumEntityKind, DesignDatumInput,
+};
 use cadmpeg_f3d_native::records::feature::hole::StartFaceEvidence;
 use cadmpeg_f3d_native::records::feature::input_state::DesignInputEntity;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::topology::construction::{
     DesignConstructionOperandGroup, DesignGroupEntity, DesignMemberEvidence,
     DesignUnresolvedMember, DesignUnresolvedMemberReason,
 };
 use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
 use cadmpeg_ir::design::anchored::AnchoredStates;
-use cadmpeg_ir::design::construction::{Construction, ConstructionKind, InputReference};
+use cadmpeg_ir::design::construction::{kinds, Construction, ConstructionKind, InputReference};
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::evaluation::StateBase;
 use cadmpeg_ir::design::feature::{FeatureOperation, StoredOrigin};
@@ -1211,6 +1214,11 @@ impl EntityKind {
     }
 }
 
+fn extrude_point_limits(scope: &DesignParameterScope) -> impl Iterator<Item = &DesignDatumInput> {
+    let extrude = scope.extrude_prologue().is_some();
+    scope.datum_inputs.iter().filter(move |_| extrude)
+}
+
 type OperandKey<'a> = (&'a str, u32, u32);
 
 struct GroupSelected<'a> {
@@ -1799,6 +1807,14 @@ impl<'a> OperandSlots<'a> {
             let Some(stream) = native_stream(&scope.id) else {
                 continue;
             };
+            for input in extrude_point_limits(scope) {
+                if let Some(vertex) = &input.entity {
+                    vertex_entries.push((
+                        (stream, scope.record_index, input.record_index),
+                        (vec![vertex.slot], false),
+                    ));
+                }
+            }
             if let Some(construction) = scope.work_plane_construction() {
                 for recipe in construction.inputs() {
                     if let Some(resolution) = recipe.resolution {
@@ -1839,6 +1855,13 @@ impl<'a> OperandSlots<'a> {
                     operand.recipe.record_index(),
                 ))
             })
+            .chain(records.design_parameter_scopes.iter().flat_map(|scope| {
+                let stream = native_stream(&scope.id);
+                extrude_point_limits(scope).filter_map(move |input| {
+                    let read = input.entity.is_some() || input.point_native_id.is_some();
+                    (!read).then_some((stream?, scope.record_index, input.record_index))
+                })
+            }))
             .collect();
 
         let edge_operands =
@@ -4461,6 +4484,19 @@ impl FeatureWalker<'_, '_> {
         }
     }
 
+    fn unresolved_point(&mut self, role: &str, point: &Construction<kinds::Point>) {
+        for input in &point.inputs {
+            if let Some(InputReference::Picks(picks)) = &input.reference {
+                self.unresolved_picks(
+                    F3dLossCode::FeatureExtrudeLimitFaceUnresolved,
+                    role,
+                    ExpectedKind::Any,
+                    picks,
+                );
+            }
+        }
+    }
+
     fn solid_output(&mut self, at: &str, output: &mut SolidOutput) {
         if let Some(boolean) = &mut output.boolean {
             self.boolean(&format!("{at}.boolean"), boolean);
@@ -4494,6 +4530,9 @@ impl FeatureWalker<'_, '_> {
                 target,
                 ExpectedKind::FaceOrBody,
             );
+        }
+        if let Limit::ToPoint(point) = limit {
+            self.construction(&format!("{at}.value"), point, ExpectedKind::Any);
         }
     }
 
@@ -4727,8 +4766,14 @@ impl FeatureWalker<'_, '_> {
                         faces,
                     );
                 }
+                if let Some(ExtrudeOrigin::Point(point)) = &extrude.origin {
+                    self.unresolved_point("start point", point);
+                }
                 if let Some(Span::Between { start, end }) = &mut extrude.span {
                     for (name, limit) in [("span start", start), ("span end", end)] {
+                        if let Limit::ToPoint(point) = &**limit {
+                            self.unresolved_point(name, point);
+                        }
                         if let Limit::ToGeometry { target, .. } = &mut **limit {
                             self.unresolved_picks(
                                 F3dLossCode::FeatureExtrudeLimitFaceUnresolved,

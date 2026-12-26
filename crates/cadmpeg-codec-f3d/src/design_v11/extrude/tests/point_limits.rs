@@ -1,0 +1,195 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Extrudes that start or end at a point.
+
+use cadmpeg_ir::design::construction::InputReference;
+use cadmpeg_ir::design::ids::{SpatialSketchEntityId, SpatialSketchId};
+use cadmpeg_ir::design::ops::sketch::{Spatial, SpatialCurve};
+
+use super::*;
+use cadmpeg_f3d_native::records::feature::datum_input::{
+    DesignDatumEntity, DesignDatumEntityKind, DesignDatumInput,
+};
+
+const DIRECTION: F3dLossCode = F3dLossCode::FeatureExtrudeTargetDirectionAssumed;
+const SKETCH_POINT: &str = "f3d:Design/BulkStream.dat:sketch-point#7";
+
+fn at(z: f64) -> FinitePoint3 {
+    FinitePoint3::new(Point3::new(30.0, -20.0, z)).unwrap()
+}
+
+fn vertex(record_index: u32, z: f64) -> DesignDatumInput {
+    DesignDatumInput {
+        record_index,
+        entity: Some(DesignDatumEntity {
+            state_id: 4,
+            kind: DesignDatumEntityKind::Vertex,
+            slot: 40,
+            brep_source: None,
+            ranked: false,
+        }),
+        point_native_id: None,
+        position: Some(at(z)),
+    }
+}
+
+fn limited(form: Form, inputs: Vec<DesignDatumInput>) -> Document {
+    let mut document = over_face(form, UP, false);
+    document.records.design_parameter_scopes[0].datum_inputs = inputs;
+    document
+}
+
+fn to_point(reversed: bool) -> Form {
+    Form {
+        reversed,
+        ..to(DesignExtrudeExtent::OneSidedToFace)
+    }
+}
+
+#[track_caller]
+fn assert_point(point: &Construction<kinds::Point>, record: i64, z: f64) {
+    assert_eq!(point.resolved, Some(at(z)));
+    let [ConstructionInput {
+        reference: Some(InputReference::Picks(selection)),
+        ..
+    }] = point.inputs.as_slice()
+    else {
+        panic!("one picked point: {point:?}")
+    };
+    assert_eq!(names(selection), [record]);
+}
+
+#[test]
+fn a_vertex_ends_the_travel_at_its_height_above_the_profile() {
+    for (z, stored, expected) in [
+        (8.0, false, false),
+        (8.0, true, false),
+        (-8.0, false, true),
+        (-8.0, true, true),
+    ] {
+        let stated = limited(to_point(stored), vec![vertex(131, z)])
+            .groups([end(1, 130, 131)])
+            .stated();
+        assert!(stated.complete(), "{:?}", stated.losses);
+        assert_eq!(reversed(&stated), Some(expected), "{z} {stored}");
+        assert!(!stated.noted(DIRECTION), "{z} {stored}");
+        let Limit::ToPoint(point) = limits(&stated).1 else {
+            panic!("a point: {:?}", limits(&stated).1)
+        };
+        assert_point(point, 131, z);
+    }
+}
+
+#[test]
+fn a_vertex_in_the_start_plane_leaves_the_direction_to_the_stored_reversal() {
+    for stored in [false, true] {
+        let stated = limited(to_point(stored), vec![vertex(131, 0.0)])
+            .groups([end(1, 130, 131)])
+            .stated();
+        assert_eq!(reversed(&stated), Some(stored));
+        assert!(stated.noted(DIRECTION));
+    }
+}
+
+#[test]
+fn an_offset_from_a_vertex_is_a_native_option_and_gives_no_direction() {
+    let document = limited(to_point(false), vec![vertex(131, -8.0)]).groups([end(1, 130, 131)]);
+    let stated = length(document, "Side1Offset", 2.0).stated();
+    assert!(matches!(limits(&stated).1, Limit::ToPoint(_)));
+    let options = &extrude(&stated).native_options;
+    assert!(options.contains_key(&cadmpeg_ir::codec_name!("f3d:Side1Offset")));
+    assert!(stated.lost("the side of a target offset"));
+    assert_eq!(reversed(&stated), Some(false));
+    assert!(stated.noted(DIRECTION));
+}
+
+#[test]
+fn two_vertices_end_the_two_sides() {
+    let form = to(DesignExtrudeExtent::TwoSidedToFaces);
+    let stated = limited(form, vec![vertex(131, -8.0), vertex(141, 5.0)])
+        .groups([end(1, 130, 131), end(2, 140, 141)])
+        .stated();
+    assert_eq!(reversed(&stated), Some(true));
+    assert!(!stated.noted(DIRECTION));
+    let (Limit::ToPoint(second), Limit::ToPoint(first)) = limits(&stated) else {
+        panic!("two points: {:?}", limits(&stated))
+    };
+    assert_point(first, 131, -8.0);
+    assert_point(second, 141, 5.0);
+}
+
+#[test]
+fn a_vertex_starts_the_travel_without_a_start_offset() {
+    let form = Form {
+        start: DesignExtrudeStart::FromFace,
+        ..to_point(false)
+    };
+    for (offset, starts_at_point) in [(0.0, true), (2.0, false)] {
+        let document = limited(form, vec![vertex(131, 5.0), vertex(141, 3.0)]).groups([
+            faces(1, 130, 131, DesignExtrudeFaceRole::Start),
+            end(2, 140, 141),
+        ]);
+        let stated = length(document, "ProfileOffset", offset).stated();
+        assert_eq!(reversed(&stated), Some(starts_at_point), "{offset}");
+        match &extrude(&stated).origin {
+            Some(ExtrudeOrigin::Point(point)) if starts_at_point => assert_point(point, 131, 5.0),
+            Some(ExtrudeOrigin::Faces {
+                offset: Some(held), ..
+            }) if !starts_at_point => assert_eq!(*held, parameter(0)),
+            origin => panic!("{offset}: {origin:?}"),
+        }
+    }
+}
+
+#[test]
+fn a_sketch_point_ends_the_travel_as_a_pick_of_its_sketch() {
+    let entity = SpatialSketchEntityId::mint("f3d:model:spatial-sketch-entity#1").unwrap();
+    let input = DesignDatumInput {
+        record_index: 131,
+        entity: None,
+        point_native_id: Some(SKETCH_POINT.to_owned()),
+        position: None,
+    };
+    let mut document = limited(to_point(false), vec![input]).groups([end(1, 130, 131)]);
+    let held = SketchEntity::<Spatial> {
+        id: entity.clone(),
+        sketch: SpatialSketchId::mint("f3d:model:spatial-sketch#1").unwrap(),
+        definition: EntityDefinition::Free(SpatialCurve::Point(at(-8.0))),
+        roles: Vec::new(),
+        construction: None,
+        centerline: None,
+        native: None,
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+        native_ref: cadmpeg_ir::native::native_record_id(SKETCH_POINT.to_owned()),
+    };
+    document.sketches.spatial_entities = vec![held];
+    let stated = document.stated();
+    assert_eq!(reversed(&stated), Some(true));
+    let Limit::ToPoint(point) = limits(&stated).1 else {
+        panic!("a point: {:?}", limits(&stated).1)
+    };
+    assert_point(point, 131, -8.0);
+    let Some(InputReference::Picks(selection)) = &point.inputs[0].reference else {
+        panic!("a pick")
+    };
+    assert_eq!(
+        picks(selection)[0].target,
+        PickTarget::SpatialSketchEntity(entity)
+    );
+}
+
+#[test]
+fn a_target_without_a_read_point_stays_a_pick_of_geometry() {
+    let unresolved = DesignDatumInput {
+        entity: None,
+        position: None,
+        ..vertex(131, 0.0)
+    };
+    for inputs in [Vec::new(), vec![unresolved], vec![vertex(132, 8.0)]] {
+        let stated = limited(to_point(false), inputs)
+            .groups([end(1, 130, 131)])
+            .stated();
+        assert_eq!(names(target(limits(&stated).1).0), [131]);
+        assert!(stated.noted(DIRECTION));
+    }
+}
