@@ -1362,16 +1362,13 @@ fn linked(source: &Source<'_>) -> Reading<FeatureOperation> {
         let mut bindings = Vec::with_capacity(captured.bodies.len());
         for body in &captured.bodies {
             let picked = Picked {
-                target: match &body.ref_topo_name {
-                    Some(topo_name) => PickTarget::Entity(topo_name.clone()),
-                    None => PickTarget::Native { within: None },
-                },
                 context: Some(PickContext::Definition(def_ref.clone())),
                 native: body.ref_native_name.clone(),
-                domain: None,
-                witness: None,
                 resolved: Some(vec![EntityRef::Body(body.ref_body_id.clone())]),
-                resolution: None,
+                ..Picked::new(match &body.ref_topo_name {
+                    Some(topo_name) => PickTarget::Entity(topo_name.clone()),
+                    None => PickTarget::Native { within: None },
+                })
             };
             let selection =
                 SetSelection {

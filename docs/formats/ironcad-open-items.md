@@ -102,7 +102,7 @@
 
 **Known.** `ironcad.md` §1.1 identifies scenes both with `Brep Data` and without `Brep Data` (where `Shape Contents` version `0x88` points to ACIS SAT bodies embedded in `Shape Data`). Legacy scenes can also carry empty `Facet Data` and `Contents` streams, and a VBA project (`ironcad.md` §1.8). The decoder reads a project without macro source. It leaves two host parts unread:
 
-- Record `0x01CC` of `VBA Project Data` holds a `u32` that differs between scenes. Several scenes with different project identifiers, names, and paths hold the same value.
+- Record `0x01CC` of `VBA Project Data` holds a `u32` that differs between scenes. Several scenes with different project identifiers, names, and paths hold the same value; stored values group by legacy `Shape Contents` version (`0x85f1ee4b` with version `0x9d`, and `0x83f4b303` or `0xb1fc96ca` with version `0x9c`).
 - `Host Project Items` holds the record `0x01F4` = `1` and then seven records, each after a 10-byte prefix: a `u16`, the `u32` `1`, and a `u32`. The records are `0x0208` (the UTF-16LE name `ThisDocument`), `0x021C` (`u32` `1`), `0x021E` (the class `{3DE05005-922D-11CF-AC2E-00A024581E5C}`), `0x0220` (the class `{3DE03008-922D-11CF-AC2E-00A024581E5C}`), `0x0222` (`u16` `3`), `0x0224` (`u16` `0`), and `0x0226` (`u32` `0`). The first word of a prefix has one value for each record. The last word differs between scenes and between records, and is a multiple of 16. The decoder validates the fixed tags, counts, and seven records and admits the stream without loss when no extra host item is present, ignoring the 16-byte-aligned prefix words.
 
 Each stream that is not empty and not read is reported as `ironcad/scene.decode-pending`.

@@ -284,7 +284,7 @@ pub(crate) fn feature_assignments(scan: &ContainerScan) -> Vec<FeatureAppearance
             };
             let Some(feature_timestamp) =
                 View::u32_le_at(record, feature_visual::FEATURE_TIMESTAMP)
-                    .filter(|value| *value != 0 && *value != u32::MAX)
+                    .filter(|value| FeatureSourceId::try_from(*value).is_ok())
             else {
                 continue;
             };

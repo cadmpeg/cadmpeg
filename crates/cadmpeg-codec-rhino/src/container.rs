@@ -147,7 +147,8 @@ pub(crate) fn commit_given_up(
     ir: &mut CadIr,
     fidelity: &mut cadmpeg_ir::SourceFidelity,
     mut given_up: Vec<GivenUpPart>,
-) -> Result<Vec<LossNote>, CodecError> {
+    losses: &mut Vec<LossNote>,
+) -> Result<(), CodecError> {
     let mut coverage = std::collections::BTreeMap::new();
     let mut cover = |stream: &str, start: u64, end: u64, insert: bool| {
         let spans = coverage
@@ -203,7 +204,7 @@ pub(crate) fn commit_given_up(
             cover(part.retained().stream(), start, end, true);
         }
     }
-    GivenUpPart::commit_all(given_up, ctx, ir, fidelity)
+    GivenUpPart::commit_all(given_up, ctx, ir, fidelity, losses)
 }
 
 pub(crate) fn give_up_object_record(
@@ -1095,10 +1096,7 @@ fn scan_with_record_limit<'a>(
                     &mut warnings,
                 ) {
                     Ok(descriptor) => descriptor,
-                    Err(FramingError::Resource(limit)) => {
-                        return Err(CodecError::ResourceLimit(limit));
-                    }
-                    Err(error) => degraded_object_record(&record, &error),
+                    Err(error) => degraded_object_record(&record, &error.unless_limit()?),
                 };
                 let typecode = descriptor.framed().map_or(0, |object| object.object_type);
                 count_object_typecode(&mut object_typecodes, typecode);

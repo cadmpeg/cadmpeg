@@ -56,6 +56,8 @@ fn code_strings_are_pinned() {
             "export.vertex-precision",
             "export.face-not-written",
             "export.mesh-coarse",
+            "export.mesh-fallback-normals",
+            "export.mesh-sense-reversed",
             "export.curve-not-written",
             "export.curve-range-not-written",
             "export.channel-not-written",

@@ -7,15 +7,7 @@ use crate::test_support::sketch_curves::open_cubic_entities;
 pub(super) fn index(
     entities: &[PmDcSketchEntity],
 ) -> HashMap<(&str, u32), Option<&PmDcSketchEntity>> {
-    cadmpeg_core::decode::unique_index(entities.iter().map(|entity| {
-        (
-            (
-                entity.identity.segment_token.as_str(),
-                entity.identity.record_ordinal,
-            ),
-            entity,
-        )
-    }))
+    crate::record_identity::record_index(entities)
 }
 
 pub(super) fn mutate_spline(

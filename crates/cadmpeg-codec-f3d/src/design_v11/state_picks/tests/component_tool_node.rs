@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: Apache-2.0
+//! `Combine` tools that take the body of another component from a body browser
+//! node.
+
+use std::collections::{BTreeSet, HashMap};
+
+use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
+use cadmpeg_ir::design::refs::EntityRef;
+use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::Exactness;
+
+use super::tail_bodies::{held_topology, scope_feature, CREATOR};
+use super::{base_ir, body_recipe, resolve, Inputs};
+use crate::design_v11::body::tests::{picks, scope_at, SCOPE};
+use crate::design_v11::records::Records;
+use crate::loss::F3dLossCode;
+use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+use cadmpeg_f3d_native::records::topology::body_recipe::DesignComponentBody;
+
+const TARGET: &str = "f3d:brep/a.smbh/brep:entity#1";
+const TOOL: &str = "f3d:brep/b.smbh/brep:entity#5";
+
+fn combine() -> FeatureOperation {
+    let operand = |record: u32| {
+        cadmpeg_core::json!({
+            "at": {"kind": "input"},
+            "picks": {"kind": "named", "value": [{
+                "target": {"kind": "native", "value": {}},
+                "native": {"codec": "f3d", "value": {"kind": "integers", "value": [record]}}
+            }]}
+        })
+    };
+    json::from_value(cadmpeg_core::json!({
+        "kind": "combine",
+        "value": {
+            "target": operand(101),
+            "tools": operand(102),
+            "op": {"kind": "cut"},
+            "tools_after": "kept",
+            "native_options": {},
+            "source_settings": {}
+        }
+    }))
+    .unwrap()
+}
+
+/// The body of the tool, its exactness, and whether the assumption is charged.
+fn tool(named_by_node: bool, held: &[&str]) -> (Option<Vec<EntityRef>>, Option<Exactness>, bool) {
+    let creator = scope_at(DesignFeatureKind::Extrude, CREATOR);
+    let consumer = scope_at(DesignFeatureKind::Combine, SCOPE);
+    let features = vec![
+        scope_feature(
+            &creator,
+            FeatureOperation::unresolved(OperationFamily::Extrude),
+        ),
+        scope_feature(&consumer, combine()),
+    ];
+    let after = features[0].id.clone();
+    let (mut ir, scope_definition) = base_ir(features, Some((&after, held_topology(held))));
+    let mut operand = body_recipe(102, 1, None);
+    operand.component_body = Some(DesignComponentBody {
+        brep_source: "b.smbh".into(),
+        slot: 5,
+        named_by_node,
+    });
+    let mut records = Records::default();
+    records.design_parameter_scopes.extend([creator, consumer]);
+    records.design_body_recipe_operands.push(operand);
+    let (mut marks, mut losses) = (Vec::new(), Vec::new());
+    resolve(
+        &mut ir,
+        &records,
+        &scope_definition,
+        &Inputs {
+            scope_histories: &HashMap::new(),
+            body_tails: &[],
+            bound_move_faces: &BTreeSet::new(),
+        },
+        &mut marks,
+        &mut losses,
+    )
+    .unwrap();
+    let FeatureOperation::Combine(combine) =
+        &ir.design.features.last().unwrap().definition.operation
+    else {
+        panic!("expected Combine");
+    };
+    let exactness = marks
+        .iter()
+        .find(|mark| mark.field.ends_with(".resolved"))
+        .map(|mark| mark.exactness);
+    let charged = losses
+        .iter()
+        .any(|loss| loss.code == F3dLossCode::FeatureBodyDesignLinkAssumed.kind());
+    (
+        picks(&combine.tools)[0].resolved.clone(),
+        exactness,
+        charged,
+    )
+}
+
+#[test]
+fn a_tool_named_by_its_node_is_charged_where_the_input_state_holds_the_body() {
+    let body = Some(vec![EntityRef::Body(BodyId::mint(TOOL).unwrap())]);
+    assert_eq!(
+        tool(true, &[TARGET, TOOL]),
+        (body.clone(), Some(Exactness::Inferred), true)
+    );
+    assert_eq!(
+        tool(false, &[TARGET, TOOL]),
+        (body, Some(Exactness::Derived), false)
+    );
+    assert_eq!(tool(true, &[TARGET]), (None, None, false));
+}

@@ -6,7 +6,6 @@ use cadmpeg_ir::design::selection::{Members, PickTarget, Picked, SetSelection, W
 
 use super::*;
 use crate::design_v11::body::tests::{scope, state};
-use crate::design_v11::selections::picked;
 use cadmpeg_f3d_native::records::feature::input_state::DesignInputEntity;
 
 type Bound = (Witness, Option<Vec<EntityRef>>);
@@ -23,7 +22,7 @@ fn chained_shell(heights: &[f64]) -> FeatureOperation {
         .iter()
         .map(|&z| Picked {
             witness: Some(witness(z)),
-            ..picked(PickTarget::Native { within: None })
+            ..Picked::new(PickTarget::Native { within: None })
         })
         .collect();
     FeatureOperation::Shell(Box::new(ShellFeature::new(SetSelection {

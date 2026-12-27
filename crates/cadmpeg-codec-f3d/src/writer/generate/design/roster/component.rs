@@ -8,6 +8,7 @@
 use cadmpeg_core::CodecError;
 
 use super::super::frames::{Bind, DesignRecords};
+use super::super::sketch::OriginPlane;
 use super::segment::SegmentKind;
 use super::{
     count, Context, ACT_COMPONENT, AGGREGATE, ASSET_MANAGER, ASSET_SETTINGS, CONTEXT, DESIGN_OWNER,
@@ -204,10 +205,7 @@ fn aggregate(
             ),
         ],
     )?;
-    for unit in name.encode_utf16() {
-        out.raw(&unit.to_le_bytes());
-    }
-    out.byte(0).reference(ROOT_INSTANCE);
+    out.code_units(name).byte(0).reference(ROOT_INSTANCE);
     Ok(())
 }
 
@@ -266,30 +264,29 @@ fn origin(ctx: &Context<'_>, out: &mut DesignRecords) -> Result<(), CodecError> 
             ],
         )?;
     }
-    let planes = [
-        ("XY", [1.0, 0.0, -0.0], [-0.0, 1.0, 0.0]),
-        ("XZ", [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
-        ("YZ", [-0.0, 1.0, 0.0], [0.0, -0.0, 1.0]),
-    ];
-    for (index, (name, u, v)) in (29..).zip(&planes) {
+    for (index, plane) in (29..).zip([OriginPlane::Xy, OriginPlane::Xz, OriginPlane::Yz]) {
+        let [origin, u, v] = plane.entity_frame();
         ctx.templated(
             out,
             index,
             &layout::base_feature_origin_plane::TEMPLATE,
             &layout::base_feature_origin_plane::UNSTATED,
             &[
-                (layout::base_feature_origin_plane::ORIGIN, Bind::F64s(&zero)),
+                (
+                    layout::base_feature_origin_plane::ORIGIN,
+                    Bind::F64s(&origin),
+                ),
                 (
                     layout::base_feature_origin_plane::U_DIRECTION,
-                    Bind::F64s(u),
+                    Bind::F64s(&u),
                 ),
                 (
                     layout::base_feature_origin_plane::V_DIRECTION,
-                    Bind::F64s(v),
+                    Bind::F64s(&v),
                 ),
                 (
                     layout::base_feature_origin_plane::NAME_CODE_UNITS,
-                    Bind::Units(name),
+                    Bind::Units(plane.name()),
                 ),
                 (
                     layout::base_feature_origin_plane::ASSET_SETTINGS,

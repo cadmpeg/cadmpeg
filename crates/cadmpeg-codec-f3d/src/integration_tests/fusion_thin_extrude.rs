@@ -31,7 +31,7 @@ fn decoded(bytes: &[u8]) -> Value {
 }
 
 fn validated_wire(ir: &cadmpeg_ir::CadIr) -> Value {
-    let validation = cadmpeg_ir::validate_neutral(ir).unwrap();
+    let validation = cadmpeg_check::validate::validate_neutral(ir).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     wire(ir)
 }

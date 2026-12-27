@@ -461,13 +461,13 @@ fn spooled_canonical_json_multi_arena_document_parity_1_vs_8_workers() {
         ir.design.names.entries_mut().insert(
             EntityRef::Face(face_id),
             NameEntry {
-                name: None,
                 native: Some(NativeName {
                     codec: codec.clone(),
                     value: NativeNameValue::Text(
                         NonBlankString::new(format!("face-{i}")).expect("text"),
                     ),
                 }),
+                ..NameEntry::new()
             },
         );
     }
@@ -491,27 +491,27 @@ fn spooled_canonical_json_multi_arena_document_parity_1_vs_8_workers() {
             delta.names.insert(
                 EntityRef::Face(fid),
                 Some(NameEntry {
-                    name: None,
                     native: Some(NativeName {
                         codec: codec.clone(),
                         value: NativeNameValue::Text(
                             NonBlankString::new(format!("eval-{e}-face-{i}")).expect("text"),
                         ),
                     }),
+                    ..NameEntry::new()
                 }),
             );
         }
         ir.design.evaluations.push(Evaluation {
-            id: EvaluationId::mint(format!("f3d:root:eval#{e:04}")).expect("eval id"),
-            scope: scope.clone(),
-            configuration: None,
-            of: Evaluated::State(Position::Start(container.clone())),
-            status: EvaluationStatus::Current,
             content: Some(StateContent {
                 base: StateBase::Empty,
                 delta,
             }),
-            native_ref: None,
+            ..Evaluation::new(
+                EvaluationId::mint(format!("f3d:root:eval#{e:04}")).expect("eval id"),
+                scope.clone(),
+                Evaluated::State(Position::Start(container.clone())),
+                EvaluationStatus::Current,
+            )
         });
     }
 

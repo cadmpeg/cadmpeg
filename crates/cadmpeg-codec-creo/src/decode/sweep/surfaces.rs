@@ -973,12 +973,7 @@ fn circle_agrees(left: &CurveGeometry, right: &CurveGeometry) -> bool {
 
 fn owner_is_protrusion(scan: &ContainerScan, curve_id: u32) -> bool {
     let classes = crate::decode::sketch_transfer::recipe::FeatureSchemaClasses::new(scan);
-    let mut rows = scan
-        .curves
-        .topology_rows
-        .iter()
-        .filter(|row| row.id == curve_id);
-    let (Some(row), None) = (rows.next(), rows.next()) else {
+    let Some(row) = scan.curves.topology_row(curve_id) else {
         return false;
     };
     classes.get(row.feature_id) == Some(crate::feature::schema::SchemaClass::Protrusion)
@@ -1062,12 +1057,7 @@ fn angular_endpoints_agree_with_topology(
     surfaces: &[Surface],
     source_carriers: &SourceUnitCarriers,
 ) -> Result<bool, CodecError> {
-    let mut rows = scan
-        .curves
-        .topology_rows
-        .iter()
-        .filter(|row| row.id == record.curve_id);
-    let (Some(row), None) = (rows.next(), rows.next()) else {
+    let Some(row) = scan.curves.topology_row(record.curve_id) else {
         return Ok(false);
     };
     let Some(points) = paired_points(ctx, record, surfaces, source_carriers)? else {
@@ -1111,7 +1101,7 @@ pub(in crate::decode) fn admit_angular_constraints(
     source_carriers: &SourceUnitCarriers,
     mut losses: Option<&mut Vec<cadmpeg_ir::report::loss::LossNote>>,
 ) -> Result<bool, CodecError> {
-    let unresolved = unresolved_plane_chart_ids(scan);
+    let unresolved = unresolved_plane_chart_ids(scan, source_carriers);
     if !admit_angular_chart_pair(
         ctx,
         record,
@@ -1500,12 +1490,7 @@ pub(in crate::decode) fn sampled_hole_circle_range(
     let Some(record) = records.first() else {
         return Ok(SampledCircleRange::Unrelated);
     };
-    let mut rows = scan
-        .curves
-        .topology_rows
-        .iter()
-        .filter(|row| row.id == record.curve_id);
-    let (Some(row), None) = (rows.next(), rows.next()) else {
+    let Some(row) = scan.curves.topology_row(record.curve_id) else {
         return Ok(SampledCircleRange::Unrelated);
     };
     let classes = crate::decode::sketch_transfer::recipe::FeatureSchemaClasses::new(scan);
@@ -1576,7 +1561,7 @@ pub(in crate::decode) fn sampled_hole_circle_range(
         } else {
             false
         };
-        let unresolved = unresolved_plane_chart_ids(scan);
+        let unresolved = unresolved_plane_chart_ids(scan, source_carriers);
         if !bounded_owner
             || record.faces.iter().any(|face| unresolved.contains(face))
             || sampled_carrier(ctx, record, surfaces, source_carriers)?.is_none()
@@ -1697,14 +1682,7 @@ pub(in crate::decode) fn transfer_hole_generators(
     let mut candidates =
         ctx.alloc_filled(rows.clone().count(), None, "stage Creo hole generators")?;
     for (row, candidate) in rows.zip(&mut candidates) {
-        if crate::uniqueness::exactly_one(
-            scan.curves
-                .topology_rows
-                .iter()
-                .filter(|other| other.id == row.id),
-        )
-        .is_none()
-        {
+        if scan.curves.topology_row(row.id).is_none() {
             continue;
         }
         let id =

@@ -17,10 +17,7 @@ pub(super) fn valid_work_point_construction(
     let native = ctx.native;
     if construction.point_record_byte_offset >= construction.position_offset
         || construction.position_offset >= construction.reference_type_offset
-        || !scope
-            .reference_members()
-            .values()
-            .any(|value| value == &construction.point_record_index)
+        || !scope.names_record(construction.point_record_index)
         || ctx
             .records_by_index
             .get(&(native_stream, construction.point_record_index))
@@ -40,10 +37,7 @@ pub(super) fn valid_work_point_construction(
             let header = ctx
                 .records_by_index
                 .get(&(native_stream, input.record_index()));
-            Ok(scope
-                .reference_members()
-                .values()
-                .any(|value| value == &input.record_index())
+            Ok(scope.names_record(input.record_index())
                 && input.reference_offset > construction.reference_type_offset
                 && header.is_some() && match input.carrier() {
                 None => true,
@@ -362,12 +356,10 @@ fn valid_three_point_plane(
         return false;
     };
     let transform_offset = frame.work_plane_transform_offset;
-    let Some(owner) = ctx.native.design_parameter_owners.iter().find(|owner| {
-        design_stream(owner.id()) == native_stream
-            && owner.record_index() == *extra_offset
-            && owner.scope_record_index() == scope.record_index
-            && owner.evaluated_value().get() == 0.0
-    }) else {
+    let Some(owner) = scope
+        .owners_at(*extra_offset, &ctx.native.design_parameter_owners)
+        .find(|owner| owner.evaluated_value().get() == 0.0)
+    else {
         return false;
     };
 

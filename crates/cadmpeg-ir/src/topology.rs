@@ -1640,7 +1640,7 @@ impl From<IncreasingParameterInterval> for [f64; 2] {
 }
 
 /// An edge carrier and its admitted parameter endpoints.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(with = "EdgeCarrierWire"))]
 #[serde(try_from = "EdgeCarrierWire", into = "EdgeCarrierWire")]
@@ -1745,6 +1745,15 @@ impl EdgeCarrier {
         match self {
             Self::Free | Self::Endpoints(_) => {}
             Self::Curve(curve) | Self::Bounded(curve, _) => *curve = map(curve),
+        }
+    }
+}
+
+impl From<EdgeCarrier> for EdgeCarrierWire {
+    fn from(carrier: EdgeCarrier) -> Self {
+        Self {
+            curve: carrier.curve().cloned(),
+            param_range: carrier.param_range().map(crate::units::FiniteVector::get),
         }
     }
 }
@@ -2291,11 +2300,10 @@ mod tests {
         let first = super::CoedgeId::mint("test:model:coedge#prefix-long").unwrap();
         let second = super::CoedgeId::mint("test:model:coedge#prefix").unwrap();
         let third = super::CoedgeId::mint("test:model:coedge#alpha").unwrap();
-        let vertex_uses = vec![AnchoredVertexUse {
-            vertex: "test:model:vertex#0".try_into().unwrap(),
-            after: second.clone(),
-            pcurves: vec![],
-        }];
+        let vertex_uses = vec![AnchoredVertexUse::new(
+            "test:model:vertex#0".try_into().unwrap(),
+            second.clone(),
+        )];
         let ring = LoopRing::new(
             vec![first.clone(), second.clone(), third.clone()],
             vertex_uses.clone(),
@@ -2315,11 +2323,10 @@ mod tests {
         let foreign = super::CoedgeId::mint("test:model:coedge#prefix-longer").unwrap();
         let invalid = LoopRing::new(
             ring.coedges().to_vec(),
-            vec![AnchoredVertexUse {
-                vertex: "test:model:vertex#0".try_into().unwrap(),
-                after: foreign,
-                pcurves: vec![],
-            }],
+            vec![AnchoredVertexUse::new(
+                "test:model:vertex#0".try_into().unwrap(),
+                foreign,
+            )],
         )
         .unwrap_err();
         assert_eq!(
@@ -2358,11 +2365,10 @@ mod tests {
         assert!(loop_
             .replace_ring(
                 vec![coedge],
-                vec![AnchoredVertexUse {
-                    vertex: "test:model:vertex#0".try_into().unwrap(),
-                    after: "test:model:coedge#foreign".try_into().unwrap(),
-                    pcurves: Vec::new(),
-                }]
+                vec![AnchoredVertexUse::new(
+                    "test:model:vertex#0".try_into().unwrap(),
+                    "test:model:coedge#foreign".try_into().unwrap()
+                )]
             )
             .is_err());
         assert_eq!(loop_, before);
@@ -2779,5 +2785,3 @@ pub mod reversal;
 pub mod shell_components;
 pub mod shell_volume;
 pub mod wire_body;
-
-mod serialization;

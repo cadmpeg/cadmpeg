@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sampled curves and polygonal surfaces with checked sample layouts.
 
+use super::edit_atomically;
 use crate::math::Point3;
 use crate::scalar::{FiniteReal, NonNegativeReal, PositiveReal};
 use crate::units::FinitePoint3;
@@ -329,6 +330,21 @@ impl<R, P> PolylineSamples<R, P> {
     }
 }
 
+impl<R, P> PolylineSamples<R, P> {
+    /// The sample points in order.
+    fn points_mut(&mut self) -> impl Iterator<Item = &mut P> {
+        let (points, vertices) = match self {
+            Self::Unparameterized { points } => (Some(points.iter_mut()), None),
+            Self::Parameterized { vertices } => (None, Some(vertices.iter_mut())),
+        };
+        let vertices = vertices.into_iter().flatten();
+        points
+            .into_iter()
+            .flatten()
+            .chain(vertices.map(|vertex| &mut vertex.point))
+    }
+}
+
 impl<R: Copy, P: Copy> PolylineSamples<R, P> {
     /// Ordered model-space samples.
     pub fn points(&self) -> impl Iterator<Item = P> + '_ {
@@ -360,23 +376,9 @@ impl PolylineSamples {
     /// The closure states its own refusal, which discards the whole edit.
     pub fn edit_points(
         &mut self,
-        mut edit: impl FnMut(&mut Point3) -> Result<(), GeometryLayoutError>,
+        edit: impl FnMut(&mut Point3) -> Result<(), GeometryLayoutError>,
     ) -> Result<(), GeometryLayoutError> {
-        let mut candidate = self.clone();
-        match &mut candidate {
-            Self::Unparameterized { points } => {
-                for point in points.iter_mut() {
-                    edit(point)?;
-                }
-            }
-            Self::Parameterized { vertices } => {
-                for vertex in vertices.iter_mut() {
-                    edit(&mut vertex.point)?;
-                }
-            }
-        }
-        *self = candidate;
-        Ok(())
+        edit_atomically(self, |samples| samples.points_mut().try_for_each(edit))
     }
 }
 
@@ -409,16 +411,12 @@ impl PolylineSamples<FiniteReal, FinitePoint3> {
         &mut self,
         mut edit: impl FnMut(FinitePoint3) -> Result<FinitePoint3, E>,
     ) -> Result<(), E> {
-        match self {
-            Self::Unparameterized { points } => edit_sample_rows(points, |point| {
+        edit_atomically(self, |samples| {
+            samples.points_mut().try_for_each(|point| {
                 *point = edit(*point)?;
                 Ok(())
-            }),
-            Self::Parameterized { vertices } => edit_sample_rows(vertices, |vertex| {
-                vertex.point = edit(vertex.point)?;
-                Ok(())
-            }),
-        }
+            })
+        })
     }
 
     /// The samples with raw parameters and points.
@@ -436,19 +434,6 @@ impl PolylineSamples<FiniteReal, FinitePoint3> {
             },
         }
     }
-}
-
-fn edit_sample_rows<T: Copy, E>(
-    rows: &mut [T],
-    mut edit: impl FnMut(&mut T) -> Result<(), E>,
-) -> Result<(), E> {
-    let mut candidate = rows.to_vec();
-    for row in &mut candidate {
-        edit(row)?;
-    }
-
-    rows.copy_from_slice(&candidate);
-    Ok(())
 }
 
 impl PolylineCurve {
@@ -721,16 +706,7 @@ impl PolygonalSurface {
 
 impl PolylineCurve {
     pub(crate) fn scale_points(&mut self, scale: PositiveReal) -> Result<(), GeometryLayoutError> {
-        match &mut self.samples {
-            PolylineSamples::Unparameterized { points } => {
-                scale_admitted_points(points.iter_mut(), scale, "points must be finite")
-            }
-            PolylineSamples::Parameterized { vertices } => scale_admitted_points(
-                vertices.iter_mut().map(|vertex| &mut vertex.point),
-                scale,
-                "points must be finite",
-            ),
-        }?;
+        scale_admitted_points(self.samples.points_mut(), scale, "points must be finite")?;
         scale_admitted_deflection(&mut self.chordal_deflection, scale)
     }
 }

@@ -31,6 +31,7 @@
 use super::basis::{bspline_span_counting, bspline_span_hinted};
 use super::decode::INLINE_SUPPORT;
 use crate::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, WeightedPole3};
+use crate::math::sum::two_sum;
 use crate::scalar::FiniteReal;
 use crate::units::FinitePoint3;
 use cadmpeg_core::convert::f64_from_index;
@@ -1802,18 +1803,17 @@ pub(super) fn surface_point_only_hinted(
 }
 
 #[inline]
-pub(super) fn surface_point_lanes_hinted(
+pub(super) fn surface_point_lanes(
     surface: &NurbsSurface,
     at: [f64; 2],
-    span_hints: Option<[usize; 2]>,
     charged: bool,
 ) -> Option<SurfacePointLanes> {
     if surface.u_degree() <= 3 && surface.v_degree() <= 3 {
-        surface_point_with_support::<CUBIC_SUPPORT, 2, true>(surface, at, span_hints, charged)
+        surface_point_with_support::<CUBIC_SUPPORT, 2, true>(surface, at, None, charged)
     } else if surface.u_degree() <= 5 && surface.v_degree() <= 5 {
-        surface_point_with_support::<QUINTIC_SUPPORT, 2, true>(surface, at, span_hints, charged)
+        surface_point_with_support::<QUINTIC_SUPPORT, 2, true>(surface, at, None, charged)
     } else {
-        surface_point_with_support::<INLINE_SUPPORT, 2, true>(surface, at, span_hints, charged)
+        surface_point_with_support::<INLINE_SUPPORT, 2, true>(surface, at, None, charged)
     }
 }
 
@@ -2435,14 +2435,6 @@ impl<const S: usize> Partials<S> {
         }
         Some(vectors)
     }
-}
-
-#[inline]
-fn two_sum(left: f64, right: f64) -> (f64, f64) {
-    let sum = left + right;
-    let virtual_right = sum - left;
-    let err = (left - (sum - virtual_right)) + (right - virtual_right);
-    (sum, err)
 }
 
 #[inline]
