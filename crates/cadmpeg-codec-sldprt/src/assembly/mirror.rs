@@ -202,9 +202,7 @@ fn plane_at(bytes: &[u8], at: usize) -> Option<PlaneValue> {
 }
 
 fn only_plane(bytes: &[u8]) -> Option<PlaneValue> {
-    let mut planes = (0..bytes.len()).filter_map(|at| plane_at(bytes, at));
-    let plane = planes.next()?;
-    planes.next().is_none().then_some(plane)
+    sole((0..bytes.len()).filter_map(|at| plane_at(bytes, at)))
 }
 
 fn record(bytes: &[u8]) -> Option<Record> {

@@ -220,18 +220,14 @@ pub(super) fn resolve_two_center_semicircle_profile(
         if pairs.next().is_some() {
             continue;
         }
-        let mut linked_records = records.iter().copied().filter(|record| {
+        let Some(record) = sole(records.iter().copied().filter(|record| {
             record
                 .links()
                 .iter()
                 .any(|link| link.entity_ref.as_str() == center_ref.as_str())
-        });
-        let Some(record) = linked_records.next() else {
+        })) else {
             continue;
         };
-        if linked_records.next().is_some() {
-            continue;
-        }
         centers.push((
             record.id(),
             center_ref.as_str(),
@@ -693,15 +689,11 @@ pub(super) fn resolve_slot_marker_arcs(
     else {
         return;
     };
-    let mut remaining = centers.into_iter().filter(|center| {
+    let Some(center) = sole(centers.into_iter().filter(|center| {
         !same_dimension_length(center.u, used.u) || !same_dimension_length(center.v, used.v)
-    });
-    let Some(center) = remaining.next() else {
+    })) else {
         return;
     };
-    if remaining.next().is_some() {
-        return;
-    }
     let Some(geometry) = minor_arc_geometry(start, end, center, tolerance) else {
         return;
     };
@@ -1772,12 +1764,12 @@ pub(super) fn indexed_rectangle_from_line_cycle(
                 ];
                 let mut occupied = [false; 4];
                 for (_, [point_u, point_v]) in known {
-                    let mut matches = products.iter().enumerate().filter(|(_, product)| {
+                    let matches = products.iter().enumerate().filter(|(_, product)| {
                         same_dimension_length(product.u, *point_u)
                             && same_dimension_length(product.v, *point_v)
                     });
-                    let (index, _) = matches.next()?;
-                    if matches.next().is_some() || occupied[index] {
+                    let (index, _) = sole(matches)?;
+                    if occupied[index] {
                         return None;
                     }
                     occupied[index] = true;
@@ -2142,16 +2134,14 @@ pub(super) fn compact_line_region_addresses(
     payload: &[u8],
 ) -> Result<Option<Vec<u16>>, CodecError> {
     const NAME: &[u8] = b"moSketchRegion_c";
-    let mut matches = payload
-        .windows(NAME.len())
-        .enumerate()
-        .filter_map(|(offset, bytes)| (bytes == NAME).then_some(offset));
-    let Some(offset) = matches.next() else {
+    let Some(offset) = sole(
+        payload
+            .windows(NAME.len())
+            .enumerate()
+            .filter_map(|(offset, bytes)| (bytes == NAME).then_some(offset)),
+    ) else {
         return Ok(None);
     };
-    if matches.next().is_some() {
-        return Ok(None);
-    }
     let Some(header) = offset.checked_add(NAME.len()) else {
         return Ok(None);
     };

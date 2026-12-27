@@ -19,7 +19,7 @@ use crate::records::{
     ArchiveParameterClass, FeatureInputClass, FeatureInputLane, FeatureInputScalar,
     FeatureInputScalarRole,
 };
-use crate::sole::unanimous;
+use crate::sole::{sole, unanimous};
 use crate::stored::finite_f64;
 
 /// The bytes of a class declaration before its name: the `ff ff 01 00`
@@ -607,16 +607,14 @@ pub(super) fn only_assignments(
         .iter()
         .zip(&backward)
         .map(|(forward, backward)| {
-            let mut both = forward
-                .iter()
-                .zip(backward)
-                .enumerate()
-                .filter(|&(_, (&forward, &backward))| forward && backward)
-                .map(|(declaration, _)| declaration);
-            match (both.next(), both.next()) {
-                (Some(declaration), None) => Some(declaration),
-                _ => None,
-            }
+            sole(
+                forward
+                    .iter()
+                    .zip(backward)
+                    .enumerate()
+                    .filter(|&(_, (&forward, &backward))| forward && backward)
+                    .map(|(declaration, _)| declaration),
+            )
         })
         .collect()
 }

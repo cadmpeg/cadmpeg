@@ -1,5 +1,6 @@
 //! Tests for the `scalars` module.
 
+use crate::sole::sole;
 use crate::test_support::history::bare_feature;
 use crate::test_support::history::history;
 use crate::test_support::records::feature_lane;
@@ -67,9 +68,7 @@ fn indexed_feature_objects_match_the_linear_scans() {
                 return named.next().is_none().then_some(found);
             }
         }
-        let mut matches = lane.names.iter().filter(|name| name.value == feature.name);
-        let first = matches.next()?;
-        matches.next().is_none().then_some(first)
+        sole(lane.names.iter().filter(|name| name.value == feature.name))
     }
 
     const PAYLOAD_LEN: usize = 2_100;

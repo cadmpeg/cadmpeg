@@ -20,7 +20,7 @@ use crate::layout::draft_addressed_normal_frame as addressed_frame;
 use crate::layout::draft_aligned_direction_frame as aligned_dir;
 use crate::layout::draft_extended_direction_frame as extended_dir;
 use crate::layout::draft_plane_reference_prefix as draft_plane;
-use crate::sole::{unanimous, unanimous_by};
+use crate::sole::{sole, unanimous, unanimous_by};
 
 const EPS_DRAFTS_SAME_DRAFT_OPERANDS_E12: f64 = 1.0e-12;
 
@@ -357,14 +357,12 @@ fn compact_parting_line_draft_operands(
             records.push((marker, role, paths, selection_end));
         }
     }
-    let mut parting_records = records
-        .iter()
-        .enumerate()
-        .filter(|(_, (_, role, _, _))| *role == CompactDraftSelectionRole::PartingTool);
-    let (parting_index, parting_record) = parting_records.next()?;
-    if parting_records.next().is_some() {
-        return None;
-    }
+    let (parting_index, parting_record) = sole(
+        records
+            .iter()
+            .enumerate()
+            .filter(|(_, (_, role, _, _))| *role == CompactDraftSelectionRole::PartingTool),
+    )?;
     let first_face = records.iter().find(|(marker, role, _, _)| {
         *role == CompactDraftSelectionRole::DraftedFace && *marker > parting_record.0
     })?;

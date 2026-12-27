@@ -37,12 +37,12 @@ pub(crate) fn walked_circular(
     name: &str,
     listed: impl Fn(&str) -> bool,
 ) -> Option<WalkedCircular> {
-    let mut matching = walked
+    let named = walked
         .get(lane)?
         .iter()
         .filter(|pattern| pattern.pattern.as_deref() == Some(name));
-    let pattern = matching.next()?;
-    if matching.next().is_some() || (pattern.other_sources && pattern.body_sources.is_none()) {
+    let pattern = sole(named)?;
+    if pattern.other_sources && pattern.body_sources.is_none() {
         return None;
     }
     let seeds = pattern

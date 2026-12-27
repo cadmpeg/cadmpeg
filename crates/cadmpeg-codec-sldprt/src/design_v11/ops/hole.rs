@@ -155,11 +155,11 @@ impl<'a> Reader<'a> {
             profile = self.geometry_hole_profiles.get(&hole.id).copied();
         }
         if profile.is_none() {
-            let mut drawn = children
+            let drawn = children
                 .iter()
                 .filter(|child| position.is_none_or(|position| position.id != child.id))
                 .filter(|child| drawn(child));
-            profile = drawn.next().copied().filter(|_| drawn.next().is_none());
+            profile = sole(drawn).copied();
         }
         let named = position
             .filter(|named| drawn(named) && profile.is_none_or(|profile| profile.id == named.id))
@@ -173,8 +173,8 @@ impl<'a> Reader<'a> {
             position = None;
         }
         if let (None, Some(profile)) = (position, profile) {
-            let mut others = children.iter().filter(|child| child.id != profile.id);
-            position = others.next().copied().filter(|_| others.next().is_none());
+            let others = children.iter().filter(|child| child.id != profile.id);
+            position = sole(others).copied();
             if children.len() < 2 && position.is_none() {
                 let before = || read.before(hole, profile).filter(|sketch| !drawn(sketch));
                 position = if named.is_some() {
@@ -608,17 +608,13 @@ fn plane_start(
     let context = reader.context;
     let sketch = reader.sketch_of(&position.id)?;
     let frame = context.stored.get(&sketch)?.frame?;
-    let mut on_plane = context.faces.iter().filter(|face| {
+    let face = sole(context.faces.iter().filter(|face| {
         context
             .surfaces
             .iter()
             .find(|surface| surface.id == face.surface)
             .is_some_and(|surface| on_sketch_plane(surface, frame))
-    });
-    let face = on_plane.next()?;
-    if on_plane.next().is_some() {
-        return None;
-    }
+    }))?;
     let id = face.id.clone();
     if !made_before(context, &id, &reader.feature.id) {
         return None;
@@ -663,7 +659,7 @@ fn point_start(
     if points.is_empty() {
         return None;
     }
-    let mut holding = context.faces.iter().filter(|face| {
+    let face = sole(context.faces.iter().filter(|face| {
         context
             .surfaces
             .iter()
@@ -671,11 +667,7 @@ fn point_start(
             .and_then(|surface| surface.geometry.solved())
             .filter(|geometry| matches!(geometry, SolvedSurfaceGeometry::Plane(_)))
             .is_some_and(|geometry| points.iter().all(|at| holds(geometry, *at)))
-    });
-    let face = holding.next()?;
-    if holding.next().is_some() {
-        return None;
-    }
+    }))?;
     let id = face.id.clone();
     if !made_before(context, &id, &reader.feature.id) {
         return None;

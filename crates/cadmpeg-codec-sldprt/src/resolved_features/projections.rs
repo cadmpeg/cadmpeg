@@ -1064,12 +1064,13 @@ pub(crate) fn variable_fillet_radius_groups<'a>(
             continue;
         };
         for super::selections::VariableFilletControl(name, references) in controls {
-            let mut vertices = references
-                .iter()
-                .flat_map(|reference| reference.iter())
-                .filter(|component| component.instance == Some(0x8083));
-            match (vertices.next(), vertices.next()) {
-                (Some(vertex), None) => {
+            match sole(
+                references
+                    .iter()
+                    .flat_map(|reference| reference.iter())
+                    .filter(|component| component.instance == Some(0x8083)),
+            ) {
+                Some(vertex) => {
                     if control_names.contains(&name) {
                         return None;
                     }
@@ -1381,18 +1382,15 @@ fn roster_endpoints<'a>(
         return None;
     }
     let retaining = |omitted| {
-        let mut matching = controls.iter().enumerate().filter(|(_, (_, references))| {
+        sole(controls.iter().enumerate().filter(|(_, (_, references))| {
             references.len() + 1 == selected.len()
                 && unique(references)
                 && !references.contains(omitted)
                 && references
                     .iter()
                     .all(|reference| selected.contains(reference))
-        });
-        match (matching.next(), matching.next()) {
-            (Some((index, _)), None) => Some(index),
-            _ => None,
-        }
+        }))
+        .map(|(index, _)| index)
     };
     Some(([retaining(second)?, retaining(first)?], [first, second]))
 }

@@ -35,6 +35,7 @@ use cadmpeg_ir::units::reference::ReferenceRule;
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use crate::carchive::reader::V;
+use crate::sole::sole;
 
 use super::mates::sides::MateSide;
 use super::mates::{MateAlignment, MateRecord};
@@ -139,12 +140,12 @@ impl Tree {
                 .cmp(names.iter().copied())
                 .is_lt()
         });
-        let mut found = self.by_name[first..]
-            .iter()
-            .map(|&index| &self.paths[index])
-            .take_while(|path| path.names == names);
-        let first = found.next()?;
-        found.next().is_none().then_some(first)
+        sole(
+            self.by_name[first..]
+                .iter()
+                .map(|&index| &self.paths[index])
+                .take_while(|path| path.names == names),
+        )
     }
 
     fn placed(&self, frame: &[f64]) -> Option<&Placed> {
@@ -164,17 +165,17 @@ impl Tree {
         let first = self
             .by_x
             .partition_point(|(x, _)| x - tx < -EPS_FRAME_TRANSLATION);
-        let mut found = self.by_x[first..]
-            .iter()
-            .take_while(|(x, _)| x - tx <= EPS_FRAME_TRANSLATION)
-            .map(|&(_, index)| &self.paths[index])
-            .filter(|path| {
-                path.world.is_some_and(|world| {
-                    world.agrees_with(stated, EPS_FRAME_TRANSLATION, EPS_FRAME_ROTATION)
-                })
-            });
-        let first = found.next()?;
-        found.next().is_none().then_some(first)
+        sole(
+            self.by_x[first..]
+                .iter()
+                .take_while(|(x, _)| x - tx <= EPS_FRAME_TRANSLATION)
+                .map(|&(_, index)| &self.paths[index])
+                .filter(|path| {
+                    path.world.is_some_and(|world| {
+                        world.agrees_with(stated, EPS_FRAME_TRANSLATION, EPS_FRAME_ROTATION)
+                    })
+                }),
+        )
     }
 
     fn root_occurrence(&self, occurrence: &OccurrenceId) -> Option<&Placed> {
@@ -884,13 +885,13 @@ fn concentric_third(form: &Form, operands: &[Operand<'_>]) -> Option<usize> {
     if !form.concentric() || operands.len() != 3 {
         return None;
     }
-    let mut other = operands
-        .iter()
-        .enumerate()
-        .filter(|(_, operand)| !operand.kind.axial())
-        .map(|(index, _)| index);
-    let third = other.next()?;
-    other.next().is_none().then_some(third)
+    sole(
+        operands
+            .iter()
+            .enumerate()
+            .filter(|(_, operand)| !operand.kind.axial())
+            .map(|(index, _)| index),
+    )
 }
 
 fn native_kind(class: &str) -> JointKind {

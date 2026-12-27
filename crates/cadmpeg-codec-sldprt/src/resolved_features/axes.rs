@@ -285,15 +285,11 @@ pub(super) fn linear_pattern_display_directions(
         .zip(expected_spacing_m)
         .filter_map(|(dimension_name, expected)| {
             let expected = expected?;
-            let mut records = names.iter().filter(|name| {
+            let name = sole(names.iter().filter(|name| {
                 name.object_id == Some(ObjectId::Absent)
                     && name.value == dimension_name
                     && (u64_from_index(object_start)..u64_from_index(end)).contains(&name.offset)
-            });
-            let name = records.next()?;
-            if records.next().is_some() {
-                return None;
-            }
+            }))?;
             let offset = usize::try_from(name.offset).ok()?;
             let value_offset = offset.checked_add(VALUE_OFFSET)?;
             let direction_offset = offset.checked_add(DIRECTION_OFFSET)?;

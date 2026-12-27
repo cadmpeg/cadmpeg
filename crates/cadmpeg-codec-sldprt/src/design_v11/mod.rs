@@ -1409,14 +1409,13 @@ fn stated(features: &[Feature], reading: Reading) -> Result<(usize, Option<Unrea
     };
     let index = |name: String| {
         let found = {
-            let mut named = features
-                .iter()
-                .enumerate()
-                .filter(|(_, feature)| feature.name.as_deref() == Some(name.as_str()));
-            match (named.next(), named.next()) {
-                (Some((index, _)), None) => Some(index),
-                _ => None,
-            }
+            sole(
+                features
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, feature)| feature.name.as_deref() == Some(name.as_str())),
+            )
+            .map(|(index, _)| index)
         };
         found.ok_or(Unread::FeatureUnresolved { name })
     };

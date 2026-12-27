@@ -32,6 +32,7 @@ use super::picks;
 use super::sizes::{ANGLE, LENGTH, REAL};
 use super::Reader;
 use crate::classification::{classify, FeatureClass};
+use crate::sole::sole;
 
 const CONTACT_AT_EDGE: u32 = 0x10;
 
@@ -403,13 +404,13 @@ fn helix_pitch_name(reader: &Reader<'_>) -> Option<String> {
     if record.parameters.contains_key("D4") {
         return Some("D4".to_owned());
     }
-    let mut renamed = record
+    let renamed = record
         .parameters
         .keys()
         .map(cadmpeg_core::text::NonBlankString::as_str)
         .filter(|name| !crate::history::parameters::numbered_dimension(name));
-    let name = renamed.next()?;
-    (renamed.next().is_none() && helix_sizes_agree(reader, name)).then(|| name.to_owned())
+    let name = sole(renamed)?;
+    helix_sizes_agree(reader, name).then(|| name.to_owned())
 }
 
 const EPS_HELIX_HEIGHT: f64 = 1.0e-9;
@@ -540,16 +541,15 @@ fn defining_circle(reader: &mut Reader<'_>) -> Option<OrderedSelection> {
     let Some(sketch) = reader.sketch_of(&record) else {
         return reader.profile_feature();
     };
-    let mut circles = reader.context.entities.iter().filter(|entity| {
+    let target = match sole(reader.context.entities.iter().filter(|entity| {
         entity.sketch == sketch
             && entity.construction != Some(true)
             && matches!(
                 entity.definition,
                 EntityDefinition::Free(PlanarCurve::Circle { .. })
             )
-    });
-    let target = match (circles.next(), circles.next()) {
-        (Some(circle), None) => PickTarget::SketchEntity(circle.id.clone()),
+    })) {
+        Some(circle) => PickTarget::SketchEntity(circle.id.clone()),
         _ => PickTarget::Sketch(sketch),
     };
     Some(Reader::picked(target))

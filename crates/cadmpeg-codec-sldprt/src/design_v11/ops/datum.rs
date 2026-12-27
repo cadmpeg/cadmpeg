@@ -39,6 +39,7 @@ use crate::resolved_features::datums::{
     PlaneFaceIdentity, PlaneFrame,
 };
 use crate::resolved_features::terminations::WalkedFace;
+use crate::stored::NATIVE_TO_IR;
 
 type Named = (FeatureId, Option<String>);
 
@@ -254,7 +255,7 @@ fn point_input(reader: &mut Reader<'_>) -> Option<ConstructionInput> {
 /// The `stored` distance of a point along a curve, in metres, by its dimension
 /// `D1` where that holds it.
 fn curve_distance(reader: &mut Reader<'_>, stored: f64) -> Option<Dimension<Length>> {
-    let distance = Length::new(stored * 1000.0)?;
+    let distance = Length::new(stored * NATIVE_TO_IR)?;
     let shown = reader.value("D1", &LENGTH, Length::new);
     let shown = shown.and_then(|shown| shown.0);
     if shown.is_some_and(|shown| (shown.get() - distance.get()).abs() <= EPS_POINT_DISTANCE) {

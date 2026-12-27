@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 
 use crate::classification::PrincipalPlane;
+use crate::sole::sole;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::{SketchId, SpatialSketchId};
@@ -320,15 +321,16 @@ impl Lookup<'_> {
         if let Some(source) = feature.properties.get("Profile") {
             return self.record(source);
         }
-        let mut children = feature
-            .properties
-            .get("DissectableChildren")
-            .into_iter()
-            .flat_map(|children| children.split(','))
-            .map(str::trim)
-            .filter(|source| !source.is_empty());
-        match (children.next(), children.next()) {
-            (Some(source), None) => self.record(source),
+        match sole(
+            feature
+                .properties
+                .get("DissectableChildren")
+                .into_iter()
+                .flat_map(|children| children.split(','))
+                .map(str::trim)
+                .filter(|source| !source.is_empty()),
+        ) {
+            Some(source) => self.record(source),
             _ => Profile::Unread,
         }
     }

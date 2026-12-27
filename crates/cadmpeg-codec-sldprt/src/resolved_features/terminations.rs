@@ -2110,11 +2110,7 @@ fn stored_vertex(payload: &[u8], start: usize, end: usize) -> Option<[f64; 3]> {
     ];
     const LEAD: [u8; 8] = [1, 0, 0, 0, 0, 0, 0, 0];
     let window = payload.get(start..end)?;
-    let mut handles = memchr::memmem::find_iter(window, &HANDLE).map(|at| start + at);
-    let handle = handles.next()?;
-    if handles.next().is_some() {
-        return None;
-    }
+    let handle = sole(memchr::memmem::find_iter(window, &HANDLE).map(|at| start + at))?;
     if payload.get(handle + 12..handle + 16) != Some(&[0; 4]) {
         return None;
     }

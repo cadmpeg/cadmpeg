@@ -2495,15 +2495,13 @@ pub(super) fn unique_linked_endpoint_locus(
     let Some(first) = groups.first() else {
         return Ok(None);
     };
-    let mut shared = first
-        .keys()
-        .filter(|point| groups[1..].iter().all(|group| group.contains_key(point)));
-    let Some(point) = shared.next() else {
+    let Some(point) = sole(
+        first
+            .keys()
+            .filter(|point| groups[1..].iter().all(|group| group.contains_key(point))),
+    ) else {
         return Ok(None);
     };
-    if shared.next().is_some() {
-        return Ok(None);
-    }
     let selected = groups
         .iter()
         .filter_map(|group| group.get(point))

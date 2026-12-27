@@ -1234,6 +1234,7 @@ use crate::layout::flange_edge_zeros as edge_zeros;
 use crate::layout::flat_pattern_tail_block as flat_tail;
 use crate::layout::linear_edge_geometry as edge_geometry;
 use crate::layout::revolution_end_spec as rev_end;
+use crate::sole::sole;
 use axis::axistail;
 use dimension::{
     display_object_at, display_object_within, display_within, displays, next_display_object,
@@ -1553,10 +1554,10 @@ pub(crate) fn block_inputs(reader: &mut Reader<'_>, class: &str) -> Res<(u16, Ve
         .last()
         .filter(|(class, _)| PROFILE_OWNERS.contains(&class.as_ref()))
     {
-        let mut profiles = kids
-            .iter()
-            .filter(|kid| kid.class() == Some("moProfileFeature_c"));
-        if let (Some(kid), None) = (profiles.next(), profiles.next()) {
+        if let Some(kid) = sole(
+            kids.iter()
+                .filter(|kid| kid.class() == Some("moProfileFeature_c")),
+        ) {
             let profile = match kid {
                 Ptr::Ref { index, .. } => reader
                     .positions
@@ -6877,8 +6878,7 @@ pub(crate) fn surfacesweep(r: &mut Reader<'_>) -> Res<V> {
     };
     let (before, after) = parts.split_at(contact);
     let curve = |part: &&&Ptr| is(part, "moGeneralCurveRef_w");
-    let mut sections = before.iter().filter(curve);
-    let section = sections.next().filter(|_| sections.next().is_none());
+    let section = sole(before.iter().filter(curve));
     let Some(path) = after.iter().find(curve) else {
         return Ok(n);
     };

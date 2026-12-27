@@ -325,18 +325,14 @@ fn spatial_relation_point_line_entities(
         line_markers.push(candidate);
     }
     line_markers.sort_unstable_by_key(|(left, _)| left.offset());
-    let mut line_matches = line_markers.chunks_exact(2).filter_map(|pair| {
+    let line_matches = line_markers.chunks_exact(2).filter_map(|pair| {
         let ((first_marker, first), (second_marker, second)) = (pair[0], pair[1]);
         (first != second
             && spatial_point_line_distance(point, first, second)
                 .is_some_and(|distance| same_dimension_length(distance, expected)))
         .then_some((first_marker, first, second_marker, second))
     });
-    let (Some((start_marker, start, end_marker, end)), None) =
-        (line_matches.next(), line_matches.next())
-    else {
-        return None;
-    };
+    let (start_marker, start, end_marker, end) = sole(line_matches)?;
 
     let (start_id, start_point) = spatial_relation_point(entities, sketch, start_marker, start)?;
     let (end_id, end_point) = spatial_relation_point(entities, sketch, end_marker, end)?;

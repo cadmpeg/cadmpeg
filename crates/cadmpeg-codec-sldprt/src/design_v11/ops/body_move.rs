@@ -15,6 +15,7 @@ use super::picks;
 use super::sizes::LENGTH;
 use super::Reader;
 use crate::carchive::reader::BodyMotion;
+use crate::stored::{millimetres, NATIVE_TO_IR};
 
 /// How far a stored transform can lie from the one that its angles and its
 /// translation compose, in its rotation and in metres.
@@ -22,7 +23,6 @@ const EPS_MOTION: f64 = 1.0e-6;
 /// How far a dimension of a move can lie from the distance that the block
 /// stores, in millimetres.
 const EPS_DISTANCE_MM: f64 = 1.0e-6;
-const NATIVE_TO_IR: f64 = 1000.0;
 
 type Rows = [[f64; 3]; 3];
 
@@ -104,8 +104,7 @@ fn turn(
     direction: UnitVector3,
     angle: f64,
 ) -> TransformStep {
-    let origin = center.map(|value| value * NATIVE_TO_IR);
-    let origin = FinitePoint3::new(Point3::new(origin[0], origin[1], origin[2]));
+    let origin = millimetres(center);
     let resolved = origin.map(|origin| AxisValue { origin, direction });
     let mut inputs = Vec::new();
     let named = |pick: Picked| picks::named(std::iter::once(Some(pick)));

@@ -18,7 +18,7 @@ use crate::records::{
     FeatureInputOperandKind, FeatureInputRelationFamily, FeatureInputRelationInstance,
     FeatureInputScalar, FeatureInputScalarRole,
 };
-use crate::sole::unanimous;
+use crate::sole::{sole, unanimous};
 use crate::stored::NATIVE_TO_IR;
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::CodecError;
@@ -526,13 +526,9 @@ impl<'l> TokenRelations<'l> {
             Statement::Parameter(stated) => stated.class(),
             Statement::Assumed(_) | Statement::Contested => return None,
         };
-        let mut declared = lane.classes.iter().filter(|declared| {
+        let parameter = sole(lane.classes.iter().filter(|declared| {
             ArchiveParameterClass::from_class_name(&declared.name) == Some(class)
-        });
-        let parameter = declared.next()?;
-        if declared.next().is_some() {
-            return None;
-        }
+        }))?;
         let payload = lane.native_payload.as_slice();
         let relation = lane.classes.iter().find(|relation| {
             declaration_end(relation).is_some_and(|end| {

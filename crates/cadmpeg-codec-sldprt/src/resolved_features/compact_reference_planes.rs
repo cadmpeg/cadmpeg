@@ -9,7 +9,7 @@ use crate::layout::compact_offset_front_plane_component as offset_front;
 use crate::layout::compact_principal_plane_component as principal_component;
 use crate::layout::compact_principal_plane_component_second_rotation as principal_second_rotation;
 use crate::layout::compact_principal_plane_component_second_translation as principal_second_translation;
-use crate::sole::unanimous;
+use crate::sole::{sole, unanimous};
 use crate::stored::NATIVE_TO_IR;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::{write_separated, NamedCount};
@@ -74,14 +74,12 @@ impl PlaneSource {
         match self {
             Self::Feature(feature) => Some(feature),
             Self::Padded { plane, before } => {
-                let mut named = plane_frames
-                    .iter()
-                    .filter(|(_, frame)| frame.principal == Some(plane))
-                    .map(|(feature, _)| *feature);
-                let feature = named.next()?;
-                if named.next().is_some() {
-                    return None;
-                }
+                let feature = sole(
+                    plane_frames
+                        .iter()
+                        .filter(|(_, frame)| frame.principal == Some(plane))
+                        .map(|(feature, _)| *feature),
+                )?;
                 let contradicted = before
                     .is_some_and(|before| before != feature && plane_frames.contains_key(&before));
                 (!contradicted).then_some(feature)

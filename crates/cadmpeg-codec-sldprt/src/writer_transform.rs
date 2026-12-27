@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bake IR body placements into SLDPRT model-space geometry.
 
+use crate::sole::sole;
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -192,11 +193,7 @@ pub(crate) fn bake(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<Restated, 
             .iter()
             .map(|body| (body.id.clone(), body.transform.unwrap_or_default()))
             .collect::<HashMap<_, _>>();
-        let mut values = transforms.values();
-        let sole_transform = match (values.next(), values.next()) {
-            (Some(transform), None) => Some(*transform),
-            _ => None,
-        };
+        let sole_transform = sole(transforms.values()).copied();
         let placed = |mesh: Tessellation| {
             if matches!(mesh.of, Meshed::Presentation { .. }) {
                 return Ok(mesh);

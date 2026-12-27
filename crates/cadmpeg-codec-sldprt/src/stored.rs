@@ -7,6 +7,8 @@ use cadmpeg_ir::units::FinitePoint3;
 
 /// The millimetres in a stored metre.
 pub(crate) const NATIVE_TO_IR: f64 = 1000.0;
+/// The factor from the millimetres of the model to stored metres.
+pub(crate) const IR_TO_NATIVE: f64 = 0.001;
 
 pub(crate) fn finite_f64(bytes: &[u8], at: usize) -> Option<f64> {
     View::f64_le_at(bytes, at).filter(|value| value.is_finite())

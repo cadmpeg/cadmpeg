@@ -37,6 +37,7 @@ use crate::history::project::modify::variable_fillet;
 use crate::resolved_features::drafts::{DraftAnchor, DraftOperands};
 use crate::resolved_features::projections::RadiusStation;
 use crate::sole;
+use crate::stored::NATIVE_TO_IR;
 
 pub(super) fn fillet(mut reader: Reader<'_>) -> FeatureOperation {
     let context = reader.context;
@@ -709,7 +710,7 @@ fn wrap_effect(reader: &mut Reader<'_>, walked: &WalkedWrap) -> Option<EmbossEff
         return Some(EmbossEffect::Scribe);
     }
     // The record of a wrap can list the dimensions of its sketch in place of its own.
-    let depth = PositiveLength::new(walked.depth_m * 1000.0)?;
+    let depth = PositiveLength::new(walked.depth_m * NATIVE_TO_IR)?;
     let own = reader.value("D1", &LENGTH, PositiveLength::new);
     let own = own.and_then(|Value(own)| own);
     let own = own.is_some_and(|own| (own.get() - depth.get()).abs() < EPS_WRAP_DEPTH);
@@ -920,7 +921,7 @@ fn measured_side(reader: &Reader<'_>, setback: &str, hops: &[Vec<u32>]) -> Optio
                 let surface = context.surfaces.iter().find(|row| row.id == face.surface)?;
                 let geometry = surface.geometry.solved()?;
                 let near = |point: [f64; 3]| {
-                    let point = Point3::from(point.map(|metres| metres * 1000.0));
+                    let point = Point3::from(point.map(|metres| metres * NATIVE_TO_IR));
                     Some(geometry.signed_distance(point)?.abs() <= EPS_SETBACK)
                 };
                 near(end)?.then(|| near(start)).flatten()
@@ -1056,11 +1057,12 @@ fn selected_sides<'a>(
 
 fn shared_face<'a>(bounds: &[[&'a Vec<u32>; 2]]) -> Option<&'a Vec<u32>> {
     let (first, others) = bounds.split_first()?;
-    let mut shared = first
-        .iter()
-        .filter(|face| others.iter().all(|edge| edge.contains(face)));
-    let face = shared.next()?;
-    shared.next().is_none().then_some(*face)
+    sole::sole(
+        first
+            .iter()
+            .filter(|face| others.iter().all(|edge| edge.contains(face))),
+    )
+    .copied()
 }
 
 fn selected_faces<'a>(

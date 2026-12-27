@@ -180,27 +180,25 @@ fn axis_aligned_sketch_frame_marker_transform(
     ];
     let origin = [origin.x, origin.y, origin.z];
     let axis = |vector: [f64; 3]| {
-        let mut matches = vector
-            .iter()
-            .enumerate()
-            .filter(|(_, value)| {
-                (value.abs() - 1.0).abs()
-                    <= EPS_TRANSFORMS_AXIS_ALIGNED_SKETCH_FRAME_MARKER_TRANSFORM_E8
-            })
-            .map(|(index, value)| {
-                (
-                    index,
-                    if *value < 0.0 {
-                        Sign::Negative
-                    } else {
-                        Sign::Positive
-                    },
-                )
-            });
-        let (index, sign) = matches.next()?;
-        if matches.next().is_some() {
-            return None;
-        }
+        let (index, sign) = sole(
+            vector
+                .iter()
+                .enumerate()
+                .filter(|(_, value)| {
+                    (value.abs() - 1.0).abs()
+                        <= EPS_TRANSFORMS_AXIS_ALIGNED_SKETCH_FRAME_MARKER_TRANSFORM_E8
+                })
+                .map(|(index, value)| {
+                    (
+                        index,
+                        if *value < 0.0 {
+                            Sign::Negative
+                        } else {
+                            Sign::Positive
+                        },
+                    )
+                }),
+        )?;
         vector
             .iter()
             .enumerate()

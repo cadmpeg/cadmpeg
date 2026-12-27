@@ -39,6 +39,7 @@ use crate::design_read::configurations::Configuration;
 use crate::design_read::nodes::Role;
 use crate::design_read::DesignRead;
 use crate::loss::SldprtLossCode;
+use crate::sole::sole;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
@@ -4976,12 +4977,9 @@ pub(crate) fn active_configuration_position(
     let active_name = attribute("sw_configuration_name").map(String::as_str);
     let active_index = attribute("active_parasolid_block")
         .and_then(|section| crate::container::configuration_index(section));
-    let unique = |matches: &mut dyn Iterator<Item = usize>| {
-        matches.next().filter(|_| matches.next().is_none())
-    };
     if let Some(name) = active_name {
-        return unique(
-            &mut configurations
+        return sole(
+            configurations
                 .iter()
                 .enumerate()
                 .filter(|(_, (candidate, _))| {
@@ -4997,8 +4995,8 @@ pub(crate) fn active_configuration_position(
     }
     if let Some(index) = active_index {
         let index = u32::try_from(index).ok()?;
-        return unique(
-            &mut configurations
+        return sole(
+            configurations
                 .iter()
                 .enumerate()
                 .filter(|(_, (_, candidate))| *candidate == Some(index))

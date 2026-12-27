@@ -22,7 +22,7 @@ use super::sketch_lists::{
     curve_form, kind_offset, point_coordinates, shorter_head_marker, spatial_form, CurveForm,
     FramedCurve, ListedRecord, SketchRecordLists, SpatialForm, SPATIAL_POINT_MASKS,
 };
-use crate::sole::sole;
+use crate::sole::{sole, unanimous_by};
 use crate::stored::{self, triple};
 
 use super::{
@@ -331,10 +331,7 @@ pub(crate) fn spatial_sketches(
                 candidates.push((lane, vertices));
             }
         }
-        let agreeing = candidates.first().filter(|(_, first)| {
-            let mut others = candidates.iter().map(|(_, vertices)| vertices);
-            others.all(|vertices| vertices == first)
-        });
+        let agreeing = unanimous_by(&candidates, |(_, left), (_, right)| left == right);
         if let Some((lane, vertices)) = agreeing {
             if vertices
                 .chunks_exact(2)
@@ -2281,17 +2278,15 @@ fn opposite_corner_inline_arc_coordinates(
             FiniteVector::from([start_components[0], end_components[1]]),
         ),
     ];
-    let mut centers = candidates
-        .into_iter()
-        .filter_map(|(candidate_corner, center)| {
-            (same_dimension_length(candidate_corner[0], corner[0])
-                && same_dimension_length(candidate_corner[1], corner[1]))
-            .then_some(center)
-        });
-    let center = centers.next()?;
-    if centers.next().is_some() {
-        return None;
-    }
+    let center = sole(
+        candidates
+            .into_iter()
+            .filter_map(|(candidate_corner, center)| {
+                (same_dimension_length(candidate_corner[0], corner[0])
+                    && same_dimension_length(candidate_corner[1], corner[1]))
+                .then_some(center)
+            }),
+    )?;
     validated_inline_arc_coordinates(center, start, end)
 }
 

@@ -1695,7 +1695,7 @@ pub(crate) fn sketch_block_identity_normalization_origin(
     let bytes = payload.get(start..end)?;
     let record_len = CLASS_MARKER.len() + 2 + CLASS.len();
     let class_len = u16::try_from(CLASS.len()).ok()?.to_le_bytes();
-    let mut records = bytes
+    let records = bytes
         .windows(record_len)
         .enumerate()
         .filter_map(|(relative, record)| {
@@ -1704,9 +1704,8 @@ pub(crate) fn sketch_block_identity_normalization_origin(
                 && record.get(CLASS_MARKER.len() + 2..) == Some(CLASS))
             .then_some(start + relative + record_len)
         });
-    let body = records.next()?;
-    if records.next().is_some()
-        || body.checked_add(192)? > end
+    let body = sole(records)?;
+    if body.checked_add(192)? > end
         || View::u32_le_at(payload, body) != Some(0)
         || View::u32_le_at(payload, body + 4) != Some(source)
         || payload.get(body + 8..body + 10) != Some(&[0xff, 0xff])

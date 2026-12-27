@@ -26,7 +26,7 @@ use crate::records::{
     FeatureInputLane, FeatureInputOperandKind, FeatureInputScalarRole, SketchInputEntity,
     SketchInputKind,
 };
-use crate::sole::{sole, unanimous_by};
+use crate::sole::{sole, sole_in, unanimous_by};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Point2;
@@ -1556,18 +1556,14 @@ fn compact_legacy_embedded_coordinate_roster<'a>(
         }
         let mut roster = Vec::new();
         for (_, coordinates) in raw {
-            let mut matches = owned.iter().copied().filter(|marker| {
+            let marker = sole(owned.iter().copied().filter(|marker| {
                 !usize::try_from(marker.offset())
                     .is_ok_and(|offset| shorter_head_helper_point(payload, offset))
                     && marker.coordinates_m.is_some_and(|candidate| {
                         same_dimension_length(candidate[0], coordinates[0])
                             && same_dimension_length(candidate[1], coordinates[1])
                     })
-            });
-            let marker = matches.next()?;
-            if matches.next().is_some() {
-                return None;
-            }
+            }))?;
             roster.push(marker);
         }
         Some(roster)
@@ -2022,7 +2018,7 @@ pub(super) fn extended_declared_inline_line_endpoints(
         return None;
     }
     let index = u32::from(View::u16_le_at(cell, 2)?);
-    let mut candidates = markers.iter().copied().filter(|marker| {
+    let external = match sole(markers.iter().copied().filter(|marker| {
         marker.feature_ref == curve.feature_ref
             && marker.object_index() == Some(index)
             && marker.coordinates_m.is_some()
@@ -2030,9 +2026,8 @@ pub(super) fn extended_declared_inline_line_endpoints(
                 marker.kind(),
                 SketchInputKind::Point | SketchInputKind::ConstrainedPoint
             )
-    });
-    let external = match (candidates.next(), candidates.next()) {
-        (Some(external), None) => external.coordinates_m?,
+    })) {
+        Some(external) => external.coordinates_m?,
         _ => return None,
     };
     Some([external, finite_coordinate_pair(payload, offset + 58)?])
@@ -2070,7 +2065,7 @@ pub(super) fn extended_linked_inline_line_endpoints(
         (None, Some(position)) => record.references[1 - position],
         _ => return None,
     };
-    let mut candidates = markers.iter().copied().filter(|marker| {
+    let external = match sole(markers.iter().copied().filter(|marker| {
         marker.feature_ref == curve.feature_ref
             && marker.object_index() == Some(external_index)
             && marker.coordinates_m.is_some()
@@ -2078,9 +2073,8 @@ pub(super) fn extended_linked_inline_line_endpoints(
                 marker.kind(),
                 SketchInputKind::Point | SketchInputKind::ConstrainedPoint
             )
-    });
-    let external = match (candidates.next(), candidates.next()) {
-        (Some(external), None) => external.coordinates_m?,
+    })) {
+        Some(external) => external.coordinates_m?,
         _ => return None,
     };
     Some([external, record.inline])
@@ -2846,13 +2840,10 @@ pub(super) fn compact_legacy_profile_full_circle(
     let radial_offset = (feature_start..=offset)
         .filter(|candidate| sketch_marker_prefix_at(payload, *candidate))
         .nth(radial_index)?;
-    let mut radial_candidates = points
-        .iter()
-        .filter(|marker| usize::try_from(marker.offset()).ok() == Some(radial_offset));
-    let radial = radial_candidates.next()?.coordinates_m?.get();
-    if radial_candidates.next().is_some() {
-        return None;
-    }
+    let radial = sole_in(&points, |marker| {
+        usize::try_from(marker.offset()).ok() == Some(radial_offset)
+    })?;
+    let radial = radial.coordinates_m?.get();
     let radius = (radial[0] - center[0]).hypot(radial[1] - center[1]);
     (radius.is_finite() && radius > 0.0).then_some((center, radius))
 }

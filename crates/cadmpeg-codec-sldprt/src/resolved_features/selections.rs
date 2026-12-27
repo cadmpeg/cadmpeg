@@ -91,12 +91,11 @@ pub(crate) fn compact_body_selections(
         let selection = if kind == NativeClassKind::DeleteBody {
             compact_body_selection_vector(&lane.native_payload[start..end], start, next_token)
         } else if kind == NativeClassKind::Operation(FeatureClass::MoveBody) {
-            let mut data_classes = lane.classes.iter().filter(|class| {
+            match sole(lane.classes.iter().filter(|class| {
                 class.name == "moMoveCopyBodyData_c"
                     && (u64_from_index(start)..u64_from_index(end)).contains(&class.offset)
-            });
-            match (data_classes.next(), data_classes.next()) {
-                (Some(class), None) => super::direct_edits::move_body_translation_record(
+            })) {
+                Some(class) => super::direct_edits::move_body_translation_record(
                     &lane.native_payload,
                     start,
                     end,
@@ -140,14 +139,11 @@ pub(crate) fn compact_body_selections(
 }
 
 fn compact_body_state_token(lane: &FeatureInputLane) -> Option<u16> {
-    let mut classes = lane
-        .classes
-        .iter()
-        .filter(|class| class.name == "moDeleteBodyData_c");
-    let class = classes.next()?;
-    if classes.next().is_some() {
-        return None;
-    }
+    let class = sole(
+        lane.classes
+            .iter()
+            .filter(|class| class.name == "moDeleteBodyData_c"),
+    )?;
     let offset = usize::try_from(class.offset).ok()?;
     View::u16_le_at(&lane.native_payload, offset + 8 + class.name.len())
 }
@@ -2161,19 +2157,16 @@ pub(super) fn variable_fillet_control_references(
     let mut result = Vec::new();
     let mut start = control_start;
     for (marker, references) in controls {
-        let mut names = lane
-            .names
-            .iter()
-            .filter(|name| {
-                name.offset > u64_from_index(start) && name.offset < u64_from_index(marker)
-            })
-            .filter(|name| {
-                variable_fillet_dimension_index_for_feature(feature, &name.value).is_some()
-            });
-        let name = names.next()?;
-        if names.next().is_some() {
-            return None;
-        }
+        let name = sole(
+            lane.names
+                .iter()
+                .filter(|name| {
+                    name.offset > u64_from_index(start) && name.offset < u64_from_index(marker)
+                })
+                .filter(|name| {
+                    variable_fillet_dimension_index_for_feature(feature, &name.value).is_some()
+                }),
+        )?;
         result.push(VariableFilletControl(name.value.clone(), references));
         start = marker;
     }
