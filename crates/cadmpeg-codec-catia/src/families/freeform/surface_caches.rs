@@ -34,6 +34,7 @@ use super::owned_patch::surface_fit;
 use super::standard_carriers::rolling_ball_form;
 use crate::families::a5a8::records::EPS_OWNED_ROLLING_BALL;
 use crate::loss::CatiaLossCode;
+use crate::math::value_bits;
 use crate::places::first_by_id;
 use crate::support::Support;
 
@@ -330,7 +331,7 @@ fn boundary_points(
         let set = seen.entry(surface.clone()).or_default();
         let mut kept = Vec::with_capacity(list.len());
         for &pt in list.iter() {
-            if set.insert([pt.x.to_bits(), pt.y.to_bits(), pt.z.to_bits()]) {
+            if set.insert(value_bits(pt)) {
                 kept.push(pt);
             }
         }
@@ -362,7 +363,7 @@ fn boundary_points(
             if !budget.charge() {
                 break;
             }
-            if set.insert([pt.x.to_bits(), pt.y.to_bits(), pt.z.to_bits()]) {
+            if set.insert(value_bits(pt)) {
                 target.push(pt);
                 forwarded.push(pt);
             }

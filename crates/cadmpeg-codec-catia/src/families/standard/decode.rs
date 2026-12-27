@@ -36,7 +36,9 @@ use stored_boundaries::{BoundaryAssumptions, StoredBoundaries};
 
 use crate::boundary_roles::{outer_boundary, OuterBoundary};
 use crate::families::standard::fbb::EdgeTableForm;
-use crate::families::standard::records::{AnalyticSurfaceKind, StandardSurfaceRecord};
+use crate::families::standard::records::{
+    axis_from_xy, AnalyticSurfaceKind, StandardSurfaceRecord,
+};
 use crate::families::standard::topology::StandardTopology;
 use crate::nurbs::LaneRefusals;
 use cadmpeg_core::decode::{BudgetExhausted, DecodeContext, WorkBudget};
@@ -98,7 +100,7 @@ use crate::families::scan::FamilyScan;
 use crate::families::standard::fbb;
 use crate::families::FamilyOutput;
 use crate::loss::CatiaLossCode;
-use crate::math::unit_vector;
+use crate::math::{unit_vector, value_bits};
 use crate::nurbs::nurbs_surface_parameter_domain;
 use crate::places::Places;
 use crate::surface_distance::on_nurbs_surface;
@@ -662,33 +664,26 @@ fn refine_consolidated_analytic_surfaces(
         unique.get(key)?.as_ref()
     }
 
-    let bits = |vector: Vector3| [vector.x.to_bits(), vector.y.to_bits(), vector.z.to_bits()];
-    let point_bits = |point: Point3| [point.x.to_bits(), point.y.to_bits(), point.z.to_bits()];
     let quantized = |value: f64| f32_from_f64(value).map(|value| f64::from(value).to_bits());
-    let quantized_point = |stored: [f64; 3]| {
-        Some([
-            quantized(stored[0])?,
-            quantized(stored[1])?,
-            quantized(stored[2])?,
-        ])
+    let quantized_point = |stored: Point3| {
+        let narrowed = |value| f32_from_f64(value).map(f64::from);
+        Some(value_bits([
+            narrowed(stored.x)?,
+            narrowed(stored.y)?,
+            narrowed(stored.z)?,
+        ]))
     };
-    let quantized_axis = |stored: [f64; 3]| {
-        let x = f32_from_f64(stored[0])?;
-        let y = f32_from_f64(stored[1])?;
-        let z = (1.0 - f64::from(x * x + y * y))
-            .max(0.0)
-            .sqrt()
-            .copysign(stored[2]);
-        unit_vector(Vector3::new(f64::from(x), f64::from(y), z))
-            .map(|reconstructed| bits(*reconstructed.as_raw()))
+    let quantized_axis = |stored: Vector3| {
+        let axis = axis_from_xy(f32_from_f64(stored.x)?, f32_from_f64(stored.y)?, stored.z)?;
+        Some(value_bits(*axis.as_raw()))
     };
     let cylinders = unique_by_key(
         crate::families::b2::records::b2_cylinders_from_records(bytes, records),
         |cylinder| {
             let surface = cylinder.carrier.surface;
             Some((
-                quantized_point(surface.origin().get().into())?,
-                quantized_axis((*surface.frame().axis().as_raw()).into())?,
+                quantized_point(surface.origin().get())?,
+                quantized_axis(*surface.frame().axis().as_raw())?,
                 quantized(surface.radius().get())?,
             ))
         },
@@ -698,8 +693,8 @@ fn refine_consolidated_analytic_surfaces(
         |cone| {
             let surface = cone.surface_from_apex()?;
             Some((
-                quantized_point(surface.origin().get().into())?,
-                quantized_axis(cone.frame.axis().get())?,
+                quantized_point(surface.origin().get())?,
+                quantized_axis(cone.frame.axis().get().into())?,
                 quantized(surface.half_angle().get())?,
             ))
         },
@@ -708,7 +703,7 @@ fn refine_consolidated_analytic_surfaces(
         crate::families::b2::records::b2_spheres_from_records(bytes, records),
         |sphere| {
             Some((
-                quantized_point(sphere.center.get().into())?,
+                quantized_point(sphere.center.get())?,
                 quantized(sphere.radius.get())?,
             ))
         },
@@ -717,8 +712,8 @@ fn refine_consolidated_analytic_surfaces(
         crate::families::b2::records::b2_tori_from_records(bytes, records),
         |torus| {
             Some((
-                quantized_point(torus.center.get().into())?,
-                quantized_axis(torus.frame.axis().get())?,
+                quantized_point(torus.center.get())?,
+                quantized_axis(torus.frame.axis().get().into())?,
                 quantized(torus.major_radius.get())?,
                 quantized(torus.minor_radius.get())?,
             ))
@@ -729,8 +724,8 @@ fn refine_consolidated_analytic_surfaces(
         let replacement = match surface.as_ref() {
             Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface))) => {
                 let key = (
-                    point_bits(cylinder_surface.origin().get()),
-                    bits(*cylinder_surface.frame().axis().as_raw()),
+                    value_bits(cylinder_surface.origin().get()),
+                    value_bits(*cylinder_surface.frame().axis().as_raw()),
                     cylinder_surface.radius().get().to_bits(),
                 );
                 exactly_one(&cylinders, &key)
@@ -744,8 +739,8 @@ fn refine_consolidated_analytic_surfaces(
                 } =>
             {
                 let key = (
-                    point_bits(cone_surface.origin().get()),
-                    bits(*cone_surface.frame().axis().as_raw()),
+                    value_bits(cone_surface.origin().get()),
+                    value_bits(*cone_surface.frame().axis().as_raw()),
                     cone_surface.half_angle().get().to_bits(),
                 );
                 exactly_one(&cones, &key)
@@ -759,7 +754,7 @@ fn refine_consolidated_analytic_surfaces(
             }
             Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere_surface))) => {
                 let key = (
-                    point_bits(sphere_surface.center().get()),
+                    value_bits(sphere_surface.center().get()),
                     sphere_surface.radius().get().to_bits(),
                 );
                 exactly_one(&spheres, &key).map(|sphere| {
@@ -771,8 +766,8 @@ fn refine_consolidated_analytic_surfaces(
             }
             Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus_surface))) => {
                 let key = (
-                    point_bits(torus_surface.center().get()),
-                    bits(*torus_surface.frame().axis().as_raw()),
+                    value_bits(torus_surface.center().get()),
+                    value_bits(*torus_surface.frame().axis().as_raw()),
                     torus_surface.major_radius().get().to_bits(),
                     torus_surface.minor_radius().get().to_bits(),
                 );
@@ -867,6 +862,64 @@ mod consolidated_analytic_refinement_tests {
             &mut ambiguous,
         )
         .is_empty());
+    }
+
+    #[test]
+    fn a_cylinder_is_refined_whatever_the_direction_of_its_axis() {
+        let turn = std::f64::consts::TAU * 2.0;
+        let (sine, cosine) = 0.35_f64.sin_cos();
+        let across_19 = Vector3::new(0.0, 0.0, 1.0);
+        let across_0e = Vector3::new(1.0, 0.0, 0.0);
+        // The zero mask of the record, the scalars that it does not omit, and a
+        // direction across the axis for the standard surface.
+        for (mask, frame, across) in [
+            (0x19, [1.0, 0.0, 1.0], across_19),
+            (0x19, [-1.0, 0.0, 1.0], across_19),
+            (0x19, [cosine, sine, 1.0], across_19),
+            (0x0e, [-1.0, 0.0, 1.0], across_0e),
+            (0x0e, [-1.0, sine, cosine], across_0e),
+            (0x0e, [1.0, -sine, cosine], across_0e),
+        ] {
+            let mut scalars = frame.to_vec();
+            scalars.extend([2.0, 0.0, turn, -4.0, 5.0]);
+            let bytes = crate::test_support::test_b2::b2_cylinder_record(
+                [1.0, 2.0, 3.0],
+                mask,
+                &scalars,
+                &[0x07],
+            );
+            let records = crate::wire::records::consolidated_records(&bytes);
+            let exact = crate::families::b2::records::b2_cylinders_from_records(&bytes, &records)
+                .next()
+                .expect("one cylinder record")
+                .carrier
+                .surface;
+            let axis = *exact.frame().axis().as_raw();
+            let narrow =
+                |value| cadmpeg_core::convert::f32_from_f64(value).expect("fixture value fits f32");
+            // The standard record states the axis by two binary32 components and
+            // a sign.
+            let coarse = super::axis_from_xy(narrow(axis.x), narrow(axis.y), axis.z)
+                .expect("the standard axis");
+            let mut surfaces = [Some(cylinder_surface(
+                Point3::new(1.0, 2.0, 3.0),
+                // A stored zero is a positive zero.
+                Vector3::from(<[f64; 3]>::from(*coarse.as_raw()).map(|value| value + 0.0)),
+                across,
+                2.0,
+            ))];
+            assert_eq!(
+                refine_consolidated_analytic_surfaces(&bytes, &records, &mut surfaces),
+                [(0, 0)].into(),
+                "zero mask {mask:#04x} with {frame:?}"
+            );
+            assert_eq!(
+                surfaces,
+                [Some(SurfaceGeometry::Solved(
+                    SolvedSurfaceGeometry::Cylinder(exact)
+                ))]
+            );
+        }
     }
 
     #[test]

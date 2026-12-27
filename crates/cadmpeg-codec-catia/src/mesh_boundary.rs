@@ -8,6 +8,7 @@ use cadmpeg_core::decode::{index_from_u32, insert_unique};
 use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::math::Point3;
 
+use crate::math::value_bits;
 use crate::mesh_index::{corner_reach, MeshIndex};
 
 type Side = (u32, u32);
@@ -20,21 +21,17 @@ pub(crate) struct Welded {
     vertices: HashMap<[u64; 3], u32>,
 }
 
-fn key(point: Point3) -> [u64; 3] {
-    [point.x, point.y, point.z].map(|value| (value + 0.0).to_bits())
-}
-
 impl Welded {
     pub(crate) fn vertex(&mut self, point: Point3) -> Option<u32> {
         let next = u32::try_from(self.points.len()).ok()?;
-        Some(*self.vertices.entry(key(point)).or_insert_with(|| {
+        Some(*self.vertices.entry(value_bits(point)).or_insert_with(|| {
             self.points.push(point);
             next
         }))
     }
 
     pub(crate) fn find(&self, point: Point3) -> Option<u32> {
-        self.vertices.get(&key(point)).copied()
+        self.vertices.get(&value_bits(point)).copied()
     }
 
     pub(crate) fn into_index(self) -> MeshIndex<'static> {

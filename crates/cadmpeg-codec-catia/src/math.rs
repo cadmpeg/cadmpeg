@@ -11,6 +11,11 @@ where
     UnitVector3::normalized_by_largest_component(Vector3::from(value.into()))
 }
 
+/// The bits of three components, which are the same for both signs of zero.
+pub(crate) fn value_bits<V: Into<[f64; 3]>>(value: V) -> [u64; 3] {
+    value.into().map(|component| (component + 0.0).to_bits())
+}
+
 pub(crate) fn distance<P: Into<[f64; 3]>>(left: P, right: P) -> f64 {
     let left = left.into();
     let right = right.into();

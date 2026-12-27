@@ -644,7 +644,12 @@ pub(crate) fn b2_circle_stream() -> Vec<u8> {
 
 /// A `B2 03 28` cylinder record: `origin`, the axis `control` byte, `scalars`,
 /// then `tail`.
-fn b2_cylinder_record(origin: [f64; 3], control: u8, scalars: &[f64], tail: &[u8]) -> Vec<u8> {
+pub(crate) fn b2_cylinder_record(
+    origin: [f64; 3],
+    control: u8,
+    scalars: &[f64],
+    tail: &[u8],
+) -> Vec<u8> {
     let mut payload = Vec::new();
     for value in origin {
         payload.extend_from_slice(&le_f64(value));
