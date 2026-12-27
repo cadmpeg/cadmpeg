@@ -937,10 +937,10 @@ impl<'t, 'g, 'c, 'a> RecordIndexer<'t, 'g, 'c, 'a> {
             if vertex_tolerance(long_fifth, stored).is_some_and(is_invalid_vertex_tolerance) {
                 flags |= RevisionMeta::INVALID_TVERTEX_TOL;
             }
-        } else if head == "tedge" {
-            if edge_tolerance(stored).is_some_and(|value| tolerance_length(value).is_none()) {
-                flags |= RevisionMeta::INVALID_TEDGE_TOL;
-            }
+        } else if head == "tedge"
+            && edge_tolerance(stored).is_some_and(|value| tolerance_length(value).is_none())
+        {
+            flags |= RevisionMeta::INVALID_TEDGE_TOL;
         }
         let layout = attribute
             .then(|| AttributeBase::classify(self.head))
