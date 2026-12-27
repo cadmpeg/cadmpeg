@@ -14,6 +14,7 @@ pub(crate) mod operation_pose;
 
 use crate::loss::F3dLossCode;
 use cadmpeg_core::container::ContainerRole;
+use cadmpeg_core::error::readable;
 
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -506,10 +507,8 @@ pub(crate) fn docstruct(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
 ) -> Result<Option<Docstruct>, CodecError> {
-    let bytes = match scan.entry_bytes(PROPERTIES_ENTRY) {
-        Ok(bytes) => bytes,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => return Ok(None),
+    let Some(bytes) = readable(scan.entry_bytes(PROPERTIES_ENTRY))? else {
+        return Ok(None);
     };
     let mut view = View::over_retained(bytes);
     let Some(count) = view.u32_le().and_then(|count| usize::try_from(count).ok()) else {
@@ -522,10 +521,8 @@ pub(crate) fn docstruct(
     let Ok(text) = std::str::from_utf8(payload) else {
         return Ok(None);
     };
-    let value = match ctx.parse_json_value(text, "parse F3D properties JSON") {
-        Ok(value) => value,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => return Ok(None),
+    let Some(value) = readable(ctx.parse_json_value(text, "parse F3D properties JSON"))? else {
+        return Ok(None);
     };
     let Some(docstruct) = value.get("docstruct") else {
         return Ok(None);

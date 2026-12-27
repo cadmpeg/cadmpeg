@@ -10,6 +10,7 @@ use cadmpeg_asm::history::{
 };
 use cadmpeg_asm::sab::{Record, Token};
 use cadmpeg_core::decode::{work_units, WorkBudget};
+use cadmpeg_core::error::readable;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_f3d_native::history_records::archive::HistoricalRecordArchive;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
@@ -2396,10 +2397,8 @@ fn decode_record_refs(
     subtypes: &cadmpeg_asm::nurbs::toks::SubtypeTable,
 ) -> Result<Option<AsmHistoricalTopology>, cadmpeg_core::CodecError> {
     let result = crate::brep::decode_history_with_subtypes(ctx, records, bytes, header, subtypes);
-    let decoded = match result {
-        Ok(decoded) => decoded,
-        Err(error @ cadmpeg_core::CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => return Ok(None),
+    let Some(decoded) = readable(result)? else {
+        return Ok(None);
     };
     Ok(historical_topology_with_tags(&decoded)?.filter(IndexedTopology::ordered))
 }
@@ -3306,10 +3305,8 @@ fn decode_record_list(
         }
     };
     let result = crate::brep::decode_history_with_subtypes(ctx, records, bytes, header, subtypes);
-    let decoded = match result {
-        Ok(decoded) => decoded,
-        Err(error @ cadmpeg_core::CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => return Ok(None),
+    let Some(decoded) = readable(result)? else {
+        return Ok(None);
     };
     Ok(historical_topology_with_tags(&decoded)?.filter(IndexedTopology::ordered))
 }
