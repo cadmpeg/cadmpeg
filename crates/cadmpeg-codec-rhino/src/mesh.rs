@@ -2537,4 +2537,109 @@ mod tests {
         );
         assert_eq!(quad_face_count(&[[0, 1, 2, 3], [0, 1, 2, 2]]), 1);
     }
+
+    #[test]
+    fn ngon_rejects_index_equal_to_count() {
+        let mut ngon = 1_i32.to_le_bytes().to_vec();
+        ngon.extend(0_i32.to_le_bytes());
+        ngon.extend(1_u32.to_le_bytes());
+        ngon.extend(3_u32.to_le_bytes());
+        ngon.extend([0_u32, 1, 3].into_iter().flat_map(u32::to_le_bytes));
+        ngon.extend(0_u32.to_le_bytes());
+        let bytes = chunk(&ngon);
+        let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("reader");
+        let mut warnings = Diagnostics::new();
+        assert_eq!(
+            read_ngons(&mut reader, ArchiveVersion::V8, 3, 1, &mut warnings).expect("bounded"),
+            None
+        );
+        assert!(!warnings.is_empty());
+    }
+
+    #[test]
+    fn degenerate_mesh_face_is_reported_when_dropped() {
+        let mut bytes = vec![0x30];
+        bytes.extend(1_i32.to_le_bytes());
+        bytes.extend(3_i32.to_le_bytes());
+        bytes.extend(2_i32.to_le_bytes());
+        bytes.extend([0_u8; 4]);
+        bytes.extend(1_u32.to_le_bytes());
+        bytes.extend([0_u8, 1, 2, 2, 0, 0, 1, 1]);
+        bytes.extend(0_u8);
+        bytes.extend(0_u8);
+        for point in [[0.0_f32, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]] {
+            for coord in point {
+                bytes.extend(coord.to_le_bytes());
+            }
+        }
+        bytes.extend([0_u8; 3]);
+        bytes.push(0);
+        let decoded = decode_record(
+            &bytes,
+            bytes.len(),
+            ArchiveVersion::V5,
+            "synthetic:test:tessellation#degenerate-face",
+            &[],
+        )
+        .expect("mesh decodes");
+        assert_eq!(decoded.tessellation.mesh.triangles().len(), 1);
+        assert!(
+            decoded
+                .warnings
+                .iter()
+                .any(|w| w.message.contains("degenerate")),
+            "{:?}",
+            decoded.warnings
+        );
+    }
+
+    #[test]
+    fn unsynced_body_double_vertices_report_redundant_field_repaired() {
+        let mut bytes = vec![0x37];
+        bytes.extend(1_i32.to_le_bytes());
+        bytes.extend(3_i32.to_le_bytes());
+        bytes.extend(1_i32.to_le_bytes());
+        bytes.extend([0_u8; 4]);
+        bytes.extend(1_u32.to_le_bytes());
+        bytes.extend([0_u8, 1, 2, 2]);
+        bytes.extend([0_u8; 2]);
+        for point in [[0.0_f32, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]] {
+            for coord in point {
+                bytes.extend(coord.to_le_bytes());
+            }
+        }
+        bytes.extend([0_u8; 4]);
+        // post-2006 fields for major 3 minor 7 (no writer_version => ArchiveVersion::V6)
+        bytes.push(0); // mapping tag absent
+        bytes.push(0); // ngons absent
+        bytes.push(1); // double vertices present
+        let mut doubles = Vec::new();
+        for point in [[100.0_f64, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]] {
+            for coord in point {
+                doubles.extend(coord.to_le_bytes());
+            }
+        }
+        let mut dbl_body = Vec::new();
+        dbl_body.extend(1_i32.to_le_bytes());
+        dbl_body.extend(0_i32.to_le_bytes());
+        dbl_body.extend(3_i32.to_le_bytes());
+        dbl_body.extend(buffer(&doubles, 0));
+        bytes.extend(chunk(&dbl_body));
+        let decoded = decode_record(
+            &bytes,
+            bytes.len(),
+            ArchiveVersion::V6,
+            "synthetic:test:tessellation#unsynced-doubles",
+            &[],
+        )
+        .expect("mesh decodes with float vertices");
+        assert!(
+            decoded
+                .warnings
+                .iter()
+                .any(|w| w.code == Some(crate::loss::RhinoLossCode::RedundantFieldRepaired)),
+            "{:?}",
+            decoded.warnings
+        );
+    }
 }

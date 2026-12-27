@@ -1766,4 +1766,59 @@ pub(crate) mod tests {
         let meshes = read_cache_userdata(&slots).expect("the V5 cache survives a damaged slot");
         assert_eq!(meshes.len(), 1);
     }
+
+    #[test]
+    fn polycurve_extrusion_keeps_child_curve_warnings() {
+        // ON_ArcCurve with dimension 4 (normalized with warning) inside a polycurve profile.
+        let mut arc = vec![0x10];
+        push_i32(&mut arc, 4);
+        push_f64(&mut arc, 0.0);
+        push_f64(&mut arc, std::f64::consts::TAU);
+        push_f64(&mut arc, 0.0);
+        push_f64(&mut arc, std::f64::consts::TAU);
+        // ON_Circle plane + radius
+        for value in [
+            0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0,
+        ] {
+            push_f64(&mut arc, value);
+        }
+        let arc_uuid = [
+            0xeb, 0xd4, 0xd7, 0x4e, 0x47, 0xe9, 0xd3, 0x11, 0xbf, 0xe5, 0x00, 0x10, 0x83, 0x01,
+            0x22, 0xf0,
+        ];
+        let mut arc_class = crc_chunk(CHUNKS, 0x0002_fffb, &arc_uuid);
+        arc_class.extend(crc_chunk(CHUNKS, 0x0002_fffc, &arc));
+        arc_class.extend(0x8002_7fff_u32.to_le_bytes());
+        arc_class.extend(0_i64.to_le_bytes());
+        let arc_wrapper = long_chunk(CHUNKS, 0x0002_7ffa, &arc_class);
+
+        let mut poly_payload = vec![0x10];
+        push_i32(&mut poly_payload, 1);
+        push_i32(&mut poly_payload, 0);
+        push_i32(&mut poly_payload, 0);
+        poly_payload.extend([0_u8; 48]);
+        push_i32(&mut poly_payload, 2);
+        for value in [0.0, std::f64::consts::TAU] {
+            push_f64(&mut poly_payload, value);
+        }
+        poly_payload.extend(arc_wrapper);
+        let poly_uuid = [
+            0xe0, 0xd4, 0xd7, 0x4e, 0x47, 0xe9, 0xd3, 0x11, 0xbf, 0xe5, 0x00, 0x10, 0x83, 0x01,
+            0x22, 0xf0,
+        ];
+        let mut poly_class = crc_chunk(CHUNKS, 0x0002_fffb, &poly_uuid);
+        poly_class.extend(crc_chunk(CHUNKS, 0x0002_fffc, &poly_payload));
+        poly_class.extend(0x8002_7fff_u32.to_le_bytes());
+        poly_class.extend(0_i64.to_le_bytes());
+        let poly_wrapper = long_chunk(CHUNKS, 0x0002_7ffa, &poly_class);
+
+        let bytes = payload_with_profile(3, [false, false], None, poly_wrapper);
+        let decoded = decode_v5_whole(&bytes, &mut crate::mesh::MeshBudget::new())
+            .expect("polycurve extrusion decodes");
+        assert!(
+            !decoded.warnings.is_empty()
+                || !decoded.boundaries[0].start_curve.warnings().is_empty(),
+            "expected child arc dimension warning to be preserved"
+        );
+    }
 }

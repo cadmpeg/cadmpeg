@@ -851,3 +851,101 @@ fn material_color_source_resolves_unique_material_and_reports_ambiguous_or_missi
             && warning.contains("ambiguous material index")
     }));
 }
+
+#[test]
+fn unknown_v2_attribute_tag_warns_about_skipped_bytes() {
+    let mut bytes = vec![0x20];
+    bytes.extend([0_u8; 16]);
+    bytes.extend(0_i32.to_le_bytes());
+    bytes.push(200);
+    bytes.extend([1, 2, 3, 4]);
+    let mut warnings = Diagnostics::new();
+    let _attrs = parse_attributes(
+        &bytes,
+        0..bytes.len(),
+        0..bytes.len(),
+        ArchiveVersion::V5,
+        None,
+        &mut warnings,
+    )
+    .expect("unknown attribute tag stops parsing gracefully");
+    assert!(
+        !warnings.is_empty(),
+        "expected warning when unknown V2 attribute tag skips trailing bytes"
+    );
+}
+
+#[test]
+fn malformed_class_userdata_keeps_class_wrapper() {
+    let archive = ArchiveVersion::V5;
+    let point_bytes = point_payload([1.0, 2.0, 3.0]);
+    let mut body = crc_chunk(archive, 0x0002_fffb, &POINT_CLASS);
+    body.extend(crc_chunk(archive, 0x0002_fffc, &point_bytes));
+    // malformed CLASS_USERDATA chunk (version 2 with truncated body)
+    body.extend(long_chunk(archive, 0x0002_7ffd, &[0x20, 0x01]));
+    body.extend(short_chunk(archive, 0x8002_7fff, 0));
+    let wrapper = long_chunk(archive, 0x0002_7ffa, &body);
+    let mut warnings = Diagnostics::new();
+    let (class, userdata) = crate::class_wrapper::parse_class_wrapper_with_userdata(
+        &wrapper,
+        0..wrapper.len(),
+        archive,
+        &mut warnings,
+    )
+    .expect("malformed userdata must not drop valid class wrapper");
+    assert_eq!(class.class_uuid, Uuid::from_wire(POINT_CLASS));
+    assert!(userdata.is_empty());
+    assert!(
+        !warnings.is_empty(),
+        "expected warning for dropped malformed class userdata"
+    );
+}
+
+#[test]
+fn active_space_is_normalized_across_v1_and_v2_attributes() {
+    // V1 (archive V4) active_space = 1 means page_space (canonical 2).
+    let mut v1_bytes = fixed_attributes(1, 6, None);
+    let v1_attrs = parse_whole(&v1_bytes, ArchiveVersion::V4, None).expect("v1");
+    // Ensure we inspect with explicit wire byte 1 in V1 active_space slot.
+    let v1_with_page = {
+        // active_space byte sits right before count (i32 = 0) of display materials at tail.
+        let pos = v1_bytes.len() - 5;
+        v1_bytes[pos] = 1;
+        parse_whole(&v1_bytes, ArchiveVersion::V4, None).expect("v1 page")
+    };
+    let _ = v1_attrs;
+    assert!(!v1_with_page.model_space);
+
+    // V2 (archive V5) omitted tag 19 defaults to model_space (canonical 1).
+    let v2_default = tagged_attributes(&[], 0);
+    let v2_default_attrs = parse_whole(&v2_default, ArchiveVersion::V5, None).expect("v2 default");
+    assert!(v2_default_attrs.model_space);
+
+    // V2 (archive V5) explicit tag 19 = 1 means model_space (canonical 1).
+    let v2_model = tagged_attributes(&[(19, &[1])], 0);
+    let v2_model_attrs = parse_whole(&v2_model, ArchiveVersion::V5, None).expect("v2 model");
+    assert!(v2_model_attrs.model_space);
+
+    assert_ne!(v1_with_page.active_space, v2_model_attrs.active_space);
+    assert_eq!(v2_default_attrs.active_space, v2_model_attrs.active_space);
+}
+
+#[test]
+fn object_identity_warning_names_stored_record_id() {
+    let mut attrs =
+        parse_whole(&fixed_attributes(1, 0, None), ArchiveVersion::V4, None).expect("attributes");
+    attrs.object_id = Uuid::nil();
+    attrs.layer_index = 99;
+    let objects = vec![ObjectRecord::Framed(Box::new(descriptor(attrs, 10)))];
+    let metadata = settings::DocumentMetadata::default();
+    let mut warnings = Diagnostics::new();
+    let _resolved =
+        crate::objects::resolve_identities(objects, &metadata, &mut warnings).expect("resolved");
+    assert!(
+        warnings
+            .messages()
+            .any(|msg| msg.contains("rhino:object:record#000000")),
+        "{:?}",
+        warnings
+    );
+}

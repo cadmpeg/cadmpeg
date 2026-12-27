@@ -281,6 +281,40 @@ fn an_object_is_on_the_layer_its_attributes_name() {
 }
 
 #[test]
+fn a_two_segment_legacy_curve_produces_one_wire_body() {
+    let mut curve = vec![3, 0];
+    curve.extend(2_u16.to_le_bytes());
+    curve.extend([0_u8; 48]);
+    let seg = |from: [f64; 3], to: [f64; 3]| {
+        let mut spline = vec![3_u8, 0, 2];
+        spline.extend(2_u16.to_le_bytes());
+        spline.extend([0, 0]);
+        for value in from.iter().chain(&to) {
+            spline.extend(value.to_le_bytes());
+        }
+        spline.extend(0.0_f64.to_le_bytes());
+        spline.extend(1.0_f64.to_le_bytes());
+        for point in [from, to] {
+            for value in point {
+                spline.extend(value.to_le_bytes());
+            }
+        }
+        legacy_chunk(
+            super::super::TCODE_LEGACY_SPL,
+            &legacy_chunk(super::super::TCODE_LEGACY_SPLSTUFF, &spline),
+        )
+    };
+    curve.extend(seg([0.0, 0.0, 0.0], [1.0, 0.0, 0.0]));
+    curve.extend(seg([1.0, 0.0, 0.0], [1.0, 1.0, 0.0]));
+    let record = legacy_chunk(
+        super::super::TCODE_LEGACY_CRV,
+        &legacy_chunk(super::super::TCODE_LEGACY_CRVSTUFF, &curve),
+    );
+    let result = decoded(&[record]);
+    assert_eq!(result.ir().geometry.bodies.len(), 1);
+}
+
+#[test]
 fn an_object_with_unreadable_attributes_is_transferred_with_a_note() {
     let mut point = f64s(&[1.0, 2.0, 3.0]);
     point.extend([0xde, 0xad]);
