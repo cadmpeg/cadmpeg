@@ -90,6 +90,7 @@ pub(super) struct RootWalk {
     pub(super) history_owners:
         std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
     pub(super) body_slots: crate::design_v11::records::BodySlotIndex,
+    pub(super) removed_occurrences: crate::design::decode::removed_occurrences::RemovalTargets,
     pub(super) body_tails: Vec<crate::design::decode::body_reference_tails::TailBodyNodes>,
 }
 
@@ -710,6 +711,9 @@ impl<'a> F3zSession<'a> {
                         scope_histories: std::mem::take(&mut decoded.scope_histories),
                         history_owners: std::mem::take(&mut decoded.history_owners),
                         body_slots: std::mem::take(&mut decoded.records.body_slots),
+                        removed_occurrences: std::mem::take(
+                            &mut decoded.records.removed_occurrences,
+                        ),
                         body_tails: decoded.tail_nodes.take().unwrap_or_default(),
                     };
                     Ok((decoded.into_decoded(), poses, sources, joints, walk))

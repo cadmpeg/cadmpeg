@@ -342,6 +342,7 @@ macro_rules! declare_records {
             pub(super) design_configurations: Vec<DesignConfiguration>,
             pub(super) histories: Vec<AsmHistory>,
             pub(crate) body_slots: BodySlotIndex,
+            pub(crate) removed_occurrences: crate::design::decode::removed_occurrences::RemovalTargets,
             pub(super) stored_histories: bool,
             pub(crate) body_states: BTreeSet<String>,
             pub(crate) component_paths: Vec<cadmpeg_f3d_native::records::component_path::DesignComponentPath>,
@@ -389,6 +390,7 @@ macro_rules! declare_records {
                     component_paths: Vec::new(),
                     histories,
                     body_slots: BodySlotIndex::default(),
+                    removed_occurrences: Default::default(),
                 };
                 records.compact_histories(&[], None);
                 Ok(records)
@@ -418,6 +420,7 @@ macro_rules! declare_records {
                     component_paths: native.design_component_paths,
                     histories: native.asm_histories,
                     body_slots: BodySlotIndex::default(),
+                    removed_occurrences: Default::default(),
                 }
             }
         }

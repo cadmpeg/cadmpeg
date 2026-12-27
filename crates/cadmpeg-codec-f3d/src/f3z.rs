@@ -453,6 +453,13 @@ fn finalize_result(
         .into_iter()
         .map(|(prefix, tolerance)| (members.map_prefix(&prefix).unwrap_or(prefix), tolerance))
         .collect();
+    let mut removed_occurrences =
+        crate::design::decode::removed_occurrences::RemovalTargets::default();
+    if let Some((_, walk)) = root {
+        removed_occurrences.extend_mapped(&walk.removed_occurrences, |id| {
+            members.map(id).unwrap_or_else(|| id.to_owned())
+        })?;
+    }
     let mut member_scope_histories = std::collections::HashMap::new();
     for (prefix, (_, member)) in &histories {
         let Some(key) = prefix.strip_suffix('@') else {
@@ -462,6 +469,7 @@ fn finalize_result(
             let scoped = merge::rescope(id, key).unwrap_or_else(|| id.to_owned());
             members.map(&scoped).unwrap_or(scoped)
         };
+        removed_occurrences.extend_mapped(&member.removed_occurrences, &map)?;
         member_scope_histories.extend(
             member
                 .scope_histories
@@ -490,6 +498,7 @@ fn finalize_result(
                         retain_member_scopes: true,
                         member_scope_histories: Some(&member_scope_histories),
                         root_body_slots: root.map(|(_, walk)| &walk.body_slots),
+                        removed_occurrences: Some(&removed_occurrences),
                         root_body_tails: root
                             .map_or(&[][..], |(_, walk)| walk.body_tails.as_slice()),
                         pre_compact: None,

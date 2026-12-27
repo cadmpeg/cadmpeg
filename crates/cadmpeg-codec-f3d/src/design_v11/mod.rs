@@ -66,6 +66,7 @@ mod primitive;
 mod profile_operands;
 mod read;
 pub(crate) mod records;
+mod removed_occurrences;
 mod revolve;
 mod rib;
 mod selections;
@@ -152,6 +153,8 @@ pub(crate) struct Reads<'a> {
     pub(crate) walk: Option<&'a Walk<'a>>,
     pub(crate) member_scope_histories: Option<&'a HashMap<String, String>>,
     pub(crate) root_body_slots: Option<&'a records::BodySlotIndex>,
+    pub(crate) removed_occurrences:
+        Option<&'a crate::design::decode::removed_occurrences::RemovalTargets>,
     pub(crate) root_body_tails: &'a [crate::design::decode::body_reference_tails::TailBodyNodes],
     pub(crate) retain_member_scopes: bool,
     pub(crate) pre_compact:
@@ -228,6 +231,7 @@ pub(crate) fn project_with_states(
         retain_member_scopes,
         member_scope_histories,
         root_body_slots,
+        removed_occurrences,
         root_body_tails,
         pre_compact,
         pre_compact_annotations,
@@ -257,6 +261,11 @@ pub(crate) fn project_with_states(
         (Some(records), _) => records,
         (None, Some(namespace)) => {
             let mut loaded = Records::load(ctx, namespace)?;
+            if let Some(targets) = removed_occurrences {
+                loaded
+                    .removed_occurrences
+                    .extend_mapped(targets, str::to_owned)?;
+            }
             if let Some(slots) = root_body_slots {
                 loaded.body_slots.merge_mapped(slots, str::to_owned);
             }
@@ -378,12 +387,16 @@ pub(crate) fn project_with_states(
             losses,
         );
     }
+    let removal_options = removed_occurrences::options(ir, &records.removed_occurrences);
     let mut documents = timeline::project(
         ctx,
         &stored,
         scope_records,
         timelines,
-        &records.design_types,
+        timeline::ItemRecords {
+            types: &records.design_types,
+            removals: Some(&removal_options),
+        },
         &records.design_timeline_groups,
         losses,
     )?;

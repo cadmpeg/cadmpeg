@@ -2681,6 +2681,8 @@ impl<'a> F3dDecodeSession<'a> {
             FinalizePath::Geometry(_) => self.report.losses.extend(unstated.losses()),
             FinalizePath::Bodyless(inputs) => inputs.occurrence_losses = unstated.losses(),
         }
+        let mut removed_occurrences =
+            crate::design::decode::removed_occurrences::RemovalTargets::default();
         self.report
             .losses
             .extend(crate::design::decode::removed_occurrences::apply_removals(
@@ -2697,6 +2699,7 @@ impl<'a> F3dDecodeSession<'a> {
                     prereqs.feature_timelines().unwrap_or_default(),
                 )?,
                 &local_components,
+                &mut removed_occurrences,
             ));
         self.report.losses.extend(local.losses);
         if matches!(finalize_path, FinalizePath::Geometry(_)) {
@@ -3083,7 +3086,11 @@ impl<'a> F3dDecodeSession<'a> {
                 sketches: self.sketches,
                 tail_nodes: self.tail_nodes,
                 joints: self.joints,
-                records: self.native.into(),
+                records: {
+                    let mut records = crate::design_v11::records::Records::from(self.native);
+                    records.removed_occurrences = removed_occurrences;
+                    records
+                },
                 native_compact: self.native_compact,
             },
             &mut admitted_entities,

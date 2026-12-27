@@ -103,10 +103,9 @@ impl std::fmt::Display for RemoveRecord {
     }
 }
 
-/// An applied Remove and the placement carrier of the occurrence that it takes
-/// out.
+/// A Remove and the placement carrier of its selected occurrences.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct AppliedRemove {
+struct ResolvedRemove {
     record: RemoveRecord,
     /// Native scope of the Design stream.
     stream: String,
@@ -184,12 +183,34 @@ impl CappedNotes {
 /// The standalone Removes of a design.
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct Removals {
-    applied: Vec<AppliedRemove>,
+    applied: Vec<ResolvedRemove>,
+    inactive: Vec<ResolvedRemove>,
     /// The `RemoveInstance` records that suppress no occurrence and whose
     /// state is not read as inactive or contradicts their timeline.
     native: CappedNotes,
     /// The assumptions under which an item tail is read.
     assumed: CappedNotes,
+}
+
+/// The declared occurrences selected by each Remove item, by stream and record.
+#[derive(Debug, Default)]
+pub(crate) struct RemovalTargets(pub(crate) BTreeMap<(String, u64), Vec<OccurrenceId>>);
+
+impl RemovalTargets {
+    pub(crate) fn extend_mapped(
+        &mut self,
+        other: &Self,
+        map: impl Fn(&str) -> String,
+    ) -> Result<(), CodecError> {
+        for ((stream, record), occurrences) in &other.0 {
+            let occurrences = occurrences
+                .iter()
+                .map(|id| OccurrenceId::new(map(id.as_str())).map_err(CodecError::malformed))
+                .collect::<Result<_, _>>()?;
+            self.0.insert((map(stream), *record), occurrences);
+        }
+        Ok(())
+    }
 }
 
 /// Read each standalone Remove of the Design streams.
@@ -480,7 +501,27 @@ impl<'a> StreamRemovals<'a> {
                     moved.push(record);
                     continue;
                 }
-                Removal::Inactive(state) => (state, None),
+                Removal::Inactive {
+                    state,
+                    relation,
+                    form,
+                } => {
+                    if let Some(target) = relation
+                        .map(|relation| carrier(ctx, &records, relation, form, stored.owner))
+                        .transpose()?
+                        .flatten()
+                    {
+                        out.inactive.push(ResolvedRemove {
+                            record: record.clone(),
+                            stream: self.scope.to_owned(),
+                            target,
+                            timeline_unread: false,
+                            form_assumed,
+                            prefix_assumed: false,
+                        });
+                    }
+                    (state, None)
+                }
                 Removal::Applied {
                     relation,
                     form,
@@ -518,7 +559,7 @@ impl<'a> StreamRemovals<'a> {
                 }
                 continue;
             };
-            out.applied.push(AppliedRemove {
+            out.applied.push(ResolvedRemove {
                 record,
                 stream: self.scope.to_owned(),
                 target,
@@ -637,7 +678,11 @@ enum Removal {
     /// The removal half of a `CutPaste`: its occurrence key is not null.
     Moved,
     /// A Remove that is suppressed or stands after the rollback marker.
-    Inactive(DesignScopeTailFlags),
+    Inactive {
+        state: DesignScopeTailFlags,
+        relation: Option<u64>,
+        form: ItemForm,
+    },
     /// A Remove of the occurrence that the relation names.
     Applied {
         relation: u64,
@@ -675,9 +720,6 @@ fn read_removal(record: &[u8], form: Option<ItemForm>) -> Option<Removal> {
     }
     let form = form?;
     let state = item_tail_flags(record, kind_end, record.len(), form)?;
-    if state.suppressed() || state.rolled_back {
-        return Some(Removal::Inactive(state));
-    }
     let ending_at_key = |width: usize| {
         let start = key_at.checked_sub(width)?;
         let mut at = start;
@@ -687,11 +729,19 @@ fn read_removal(record: &[u8], form: Option<ItemForm>) -> Option<Removal> {
                 .is_none_or(|guid| guid.eq_ignore_ascii_case(DERIVED_INSTANCE_RELATION_TYPE_GUID)))
         .then_some((relation, start))
     };
-    let (relation, start) = ending_at_key(PLAIN_REFERENCE_LEN).or_else(|| {
+    let relation = ending_at_key(PLAIN_REFERENCE_LEN).or_else(|| {
         (form == ItemForm::Unslotted)
             .then(|| ending_at_key(TYPED_LOCAL_REFERENCE_LEN))
             .flatten()
-    })?;
+    });
+    if state.suppressed() || state.rolled_back {
+        return Some(Removal::Inactive {
+            state,
+            relation: relation.map(|(relation, _)| relation),
+            form,
+        });
+    }
+    let (relation, start) = relation?;
     Some(Removal::Applied {
         relation,
         form,
@@ -727,13 +777,15 @@ pub(crate) fn apply_removals(
     references: &[XrefReference],
     removals: Removals,
     components: &BTreeMap<String, super::components::StreamComponents>,
+    targets: &mut RemovalTargets,
 ) -> Vec<LossNote> {
     let Removals {
         applied,
+        inactive,
         mut native,
         assumed,
     } = removals;
-    if applied.is_empty() {
+    if applied.is_empty() && inactive.is_empty() {
         return [assumed, native]
             .into_iter()
             .flat_map(CappedNotes::into_losses)
@@ -741,6 +793,7 @@ pub(crate) fn apply_removals(
     }
     let removed = applied
         .iter()
+        .chain(&inactive)
         .map(|entry| (entry.stream.as_str(), entry.target))
         .collect::<BTreeSet<_>>();
     let paths = removed
@@ -777,6 +830,22 @@ pub(crate) fn apply_removals(
         },
     );
     let mut placed = removed.into_iter().zip(placed).collect::<BTreeMap<_, _>>();
+    for remove in applied.iter().chain(&inactive) {
+        if let Some(removed) = placed.get(&(remove.stream.as_str(), remove.target)) {
+            let occurrences = removed
+                .positions
+                .iter()
+                .filter_map(|position| {
+                    occurrences
+                        .get(*position)
+                        .map(|occurrence| occurrence.id.clone())
+                })
+                .collect::<Vec<_>>();
+            targets
+                .0
+                .insert((remove.stream.clone(), remove.record.entity), occurrences);
+        }
+    }
     let mut suppressed = CappedNotes::default();
     for remove in &applied {
         let target = remove.target;
@@ -846,8 +915,14 @@ pub(crate) fn apply_removals(
             stated_before: own != count,
         });
     }
-    for position in placed.values().flat_map(|removed| &removed.positions) {
-        occurrences[*position].suppressed = Some(true);
+    for remove in &applied {
+        if let Some(removed) = placed.get(&(remove.stream.as_str(), remove.target)) {
+            for position in &removed.positions {
+                if let Some(occurrence) = occurrences.get_mut(*position) {
+                    occurrence.suppressed = Some(true);
+                }
+            }
+        }
     }
     [assumed, suppressed, native]
         .into_iter()
