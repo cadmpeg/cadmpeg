@@ -282,7 +282,7 @@ fn of_operand(
                 })
                 .collect::<Vec<_>>();
             let (held, whole) = current_curves(named.iter().map(|(curve, _)| *curve), resolution);
-            if first {
+            if first && (whole || !ring.hole) {
                 for (curve, reversed) in &named {
                     if let Some(curve) = curve.filter(|curve| held.contains(*curve)) {
                         stored.take_side(ring.hole, curve, *reversed);
@@ -451,7 +451,7 @@ fn of_open_group(
                         .by_ref()
                         .take(stored_loop.entries.len())
                         .collect::<Vec<_>>();
-                    let (current, _) = current_curves(
+                    let (current, whole) = current_curves(
                         named.iter().flat_map(|curves| {
                             curves
                                 .iter()
@@ -470,7 +470,7 @@ fn of_open_group(
                         if let ([direction @ (0 | 1), piece, pieces], [curve]) =
                             (entry.entry_fields, curves.as_slice())
                         {
-                            if first {
+                            if first && (whole || stored_loop.outer) {
                                 stored.take_side(!stored_loop.outer, curve, direction == 1);
                             }
                             ring.push((
@@ -835,8 +835,15 @@ fn own_regions(
                 bounded
                     .get(around)
                     .is_some_and(|rings| !in_rings(point, rings))
-                    && (beside_hole[index]
-                        || !curves.iter().any(|curve| stored.holes.contains(*curve)))
+                    && (!curves.iter().any(|curve| stored.holes.contains(*curve))
+                        || beside_hole[index]
+                            && !in_stored_hole(
+                                point,
+                                &regions[around],
+                                &rings[around],
+                                stored,
+                                sketch,
+                            ))
                     && !in_other_part
             }
         }
@@ -852,6 +859,22 @@ fn own_regions(
         .zip(own)
         .filter_map(|(region, own)| own.then_some(region))
         .collect())
+}
+
+/// Whether `point` lies in a hole of `region` that stored hole rings alone
+/// bound. `polygons` are the rings of the region.
+fn in_stored_hole(
+    point: Point2,
+    region: &SketchProfileRegion,
+    polygons: &[Vec<Point2>],
+    stored: &Stored,
+    sketch: &Sketch,
+) -> bool {
+    let rings = region.rings(sketch).into_iter().flatten();
+    rings.zip(polygons).skip(1).any(|(ring, polygon)| {
+        encloses(polygon.iter().copied(), point)
+            && ring.curves().all(|curve| stored.holes.contains(curve))
+    })
 }
 
 /// Whether each region of `shown` is a part of `area` beside its outline: it
@@ -1008,8 +1031,9 @@ fn left_by_edits(
         })
 }
 
-/// Whether `outline` holds every other curve of `ring`, and shows at one joint
-/// of two of them, `x` and `y`, that `curve` left the ring there. Either the
+/// Whether every other curve of `ring` is on `outline`, which shows at one joint
+/// of two of them, `x` and `y`, that `curve` left the ring there. A curve on
+/// the line or circle of an outline curve is not on `outline`. Either the
 /// ring names the whole outline, `x` and `y` meet at the joint, and `curve`
 /// meets both, so that one of them now cuts `curve` off; or curves that no
 /// stored ring names join `x` and `y`, and `curve` no longer meets both.
@@ -1023,7 +1047,7 @@ fn closes_without(
     let is_held = ring
         .iter()
         .filter(|other| *other != curve)
-        .all(|other| lies_on(other, outline.iter(), resolution));
+        .all(|other| outline.contains(other));
     let first = outline.iter().position(|other| ring.contains(other));
     let (true, Some(first)) = (is_held, first) else {
         return false;

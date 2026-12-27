@@ -1136,6 +1136,20 @@ fn a_ring_curve_that_a_lengthened_curve_of_the_ring_cuts_off_is_no_part_of_the_o
     }
 }
 
+/// The ring also names a line on from `UNLISTED` past the top side. It is on
+/// the line of an outline curve, and off the outline.
+#[test]
+fn two_ring_curves_off_the_outline_keep_the_native_pick() {
+    const BEYOND: u64 = 124;
+    let mut ring = RING_OVER_CORNER.to_vec();
+    ring.push((BEYOND, [1, 1]));
+    let further = [CUT_CORNER, (BEYOND, (12.0, 10.0), (12.0, 14.0))];
+    for form in [Form::Counted, Form::Group] {
+        let bound = cut_beside(form, &further, &[(0, false, &ring)]);
+        assert!(!bound.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed));
+    }
+}
+
 #[test]
 fn a_ring_curve_off_the_outline_without_a_sign_of_an_edit_keeps_the_native_pick() {
     let beside: Segment = (FORMER, (12.0, 6.0), (20.0, 6.0));
@@ -1255,6 +1269,9 @@ fn the_parts_around_a_stored_hole_that_touch_it_are_regions_of_the_profile() {
 fn changed_parts_inside_a_stored_hole_keep_the_native_pick() {
     for form in [Form::Counted, Form::Group] {
         assert!(is_native(&cut_around(form, &FRAME[1..5])));
+        let mut open = HOLE.to_vec();
+        open.push((LOST, (0.0, 0.0), (0.0, 0.0)));
+        assert!(is_native(&cut_around(form, &open)));
     }
 }
 
