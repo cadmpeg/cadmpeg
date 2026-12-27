@@ -1074,7 +1074,7 @@ Unstated regions:
 Spec §9.1 · layout: byte offsets · size: 20 B
 
 Parsed by:
-- `crates/cadmpeg-codec-solidedge/src/assembly/collection.rs`
+- `crates/cadmpeg-codec-solidedge/src/collection.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -3901,7 +3901,7 @@ Parsed by:
 Spec §4.2 · layout: byte offsets · size: 48 B
 
 Parsed by:
-- `crates/cadmpeg-codec-solidedge/src/features/part_groups.rs`
+- `crates/cadmpeg-codec-solidedge/src/part_groups.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -3919,7 +3919,7 @@ Unstated regions:
 Spec §4.2 · layout: byte offsets · size: 104 B
 
 Parsed by:
-- `crates/cadmpeg-codec-solidedge/src/features/part_groups.rs`
+- `crates/cadmpeg-codec-solidedge/src/part_groups.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -4513,6 +4513,34 @@ Parsed by:
 Unstated regions:
 
 - `0..408` (408 B): Unstated fields.
+
+## `older_body_box_long`
+
+Spec §6.7 · layout: byte offsets · size: 84 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/extents/open_join.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 12 | `prefix` | `bytes[12]` | little | spec | 12 bytes `00 00 00 00 88 00 00 0b 00 00 00 00` · value `[0, 0, 0, 0, 136, 0, 0, 11, 0, 0, 0, 0]` |
+| 12 | 24 | `low` | `f64[3]` | little | spec | three `f64`: least x, y and z |
+| 36 | 24 | `high` | `f64[3]` | little | spec | three `f64`: greatest x, y and z |
+| 60 | 24 | `suffix` | `bytes[24]` | little | spec | 24 zero bytes follow the box · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+
+## `older_body_box_short`
+
+Spec §6.7 · layout: byte offsets · size: 64 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/extents/open_join.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 12 | `prefix` | `bytes[12]` | little | spec | 12 zero bytes come before the box · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+| 12 | 24 | `low` | `f64[3]` | little | spec | three `f64`: least x, y and z |
+| 36 | 24 | `high` | `f64[3]` | little | spec | three `f64`: greatest x, y and z |
+| 60 | 4 | `suffix` | `bytes[4]` | little | spec | four zero bytes follow it · value `[0, 0, 0, 0]` |
 
 ## Not tabulated
 

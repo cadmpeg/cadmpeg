@@ -223,7 +223,11 @@ fn partial_and_full_turns_use_their_end_face_counts() {
 fn both_box_forms_are_read_independently_of_closure() {
     for long in [true, false] {
         for readable_list in [true, false] {
-            let mut tail = if readable_list { faces(3, 3) } else { Vec::new() };
+            let mut tail = if readable_list {
+                faces(3, 3)
+            } else {
+                Vec::new()
+            };
             tail.extend(body_box(long, CORNERS_M));
             let result = decode(extent(PROTRUSION, &line(), &tail));
             assert_box(&result, true);

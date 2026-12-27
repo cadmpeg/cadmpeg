@@ -11,7 +11,8 @@ use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::{FinitePoint3, Tolerances, UnitVector3};
 
 use super::node::{Node, NodeKind};
-use super::{PmDcFeatureLabel, PmDcFeatureProperty, PmDcFeaturePropertyKind};
+use super::{PmDcFeatureProperty, PmDcFeaturePropertyKind};
+use crate::label::PmDcFeatureLabel;
 
 const CENTIMETRE_TO_MILLIMETRE: f64 = 10.0;
 

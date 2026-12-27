@@ -1021,7 +1021,31 @@ separate membership-table admission.
 
 The `RMFastLoad` record area carries creation-display relations selected by the section-local class registry entry named `UGS::RM_creation_display_data`. A relation uses one complete self-framed index, linked-index, or target-index row. The selecting class ordinal is the fourth post-flag index of an index row or the third post-marker index of a linked-index or target-index row. The relation retains the registered class definition, row form, ordered decoded indices, exact compact-index tokens, flags, modes, discriminators, and absolute token offsets. In linked-index and target-index rows, the target index is the zero-based ordinal of a member in the section's counted object-ID table; an in-range target retains that member identity. The leading index retains its serialized role only. This framing does not assign a topology kind, display value, color-table index, or inheritance rule.
 
-A `UGS::COLOR_table` offset store carries one counted name roster followed by the part palette. The name roster begins `02 80 d9 01` and contains 217 consecutive frames. Each frame is `byte_len:u8, printable_name[byte_len-2], 00`, where `byte_len >= 2`; entry zero names the background and entries 1 through 216 name the corresponding NX color indices. The palette preamble is `02 14 ff 06 00 f0 02 80 9d 80 c7 00 c0 13 0a c6 01 80 d9 80 c8`, followed by the three background component atoms. Each color record is `05, index_token, 01 80 c8, red, green, blue`. Indices 1 through 127 use the one-byte token equal to the index; indices 128 through 216 use `80, index-1`. A component atom is `00` for zero, `01` for one, a shifted binary32 scalar, or a shifted binary64 scalar. Binary scalar values are divided by four and must produce a finite normalized component in `[0,1]`. The complete table retains all names, normalized components, exact index tokens, exact component atoms, and absolute offsets. A missing name, index discontinuity, changed marker, malformed scalar, component outside `[0,1]`, or truncated record rejects the table atomically.
+The part palette is one list of 217 entries. It is in the model OM section, or
+in an offset store with a `UGS::COLOR_table` class:
+
+```text
+00 c0 13 0a c6 01 80 d9
+217 x (class:token  red  green  blue  name  01)
+```
+
+`class` is a registry token (§3.3). It is equal in all entries of one palette,
+and its value differs between parts. Entry zero is the background, with the
+name `Background`. Entries 1 through 216 are the colors with those NX color
+indices.
+
+A `name` has one of two forms. `03, byte_len:u8, printable_name[byte_len-2], 00`
+states the name in the entry. `05, roster_index:token` refers to a name roster
+that precedes the palette in the same section or store. The value of the token
+is the ordinal of the entry plus one. The roster is `02 80 d9 01` and 217 consecutive frames
+`byte_len:u8, printable_name[byte_len-2], 00`. In both forms `byte_len >= 2`.
+
+A component atom is `00` for zero, `01` for one, or an eight-byte or four-byte
+matrix atom (§2.3 "Atoms `00`, `01`, `80`, and `81` encode"), in `[0,1]`. The
+complete table retains all names, normalized components, exact component atoms,
+and absolute offsets. A missing name, a changed class token, a roster reference to
+another ordinal, another component atom, or a truncated entry rejects the table
+atomically.
 
 An `RMFastLoad` linked-index or target-index row has an explicit display-color assignment when a canonical color-index token occurs immediately before its row opener and immediately after the preceding row's exact `01 c0 44 04 00` suffix. The linked opener is `02 0b`; the target-index opener is `02 01 01 01 16`. Indices 1 through 127 use the one-byte token equal to the index. Indices 128 through 216 use `80, index`. The assignment retains its complete row encoding, resolved part color definition, exact compact-index and color tokens, and absolute token and row offsets. The linked encoding retains the unresolved leading object identity, discriminator, target index, three post-marker indices, flag, and mode. The target encoding retains its target index, three post-marker indices, and mode. The target index is the zero-based ordinal of a member in the section's counted object-ID table; an in-range target retains that member identity. The other row indices retain serialized roles only. Index zero, an index greater than 216, a changed preceding suffix, a missing unique part color definition, or intervening bytes reject the assignment atomically.
 
@@ -1160,19 +1184,19 @@ Inside `model`-section objects:
   - `POINT` (reference at payload offset 7 after `<control:u8> 00 00 01 00 00 00` and before `00 ff*9`) resolves to a `UGS::POINT` object (`FinitePoint3`).
 - **Feature construction operands.** Cross-section `ExtLinkTable` joins into `model` and `expressions` project typed operands onto core feature definitions while retaining unprojected selections as `Unread` (scaling raw OM coordinate triples from part length units to millimetres when all declared length expressions use inches):
   - **`UGS::ModlUtils::BooleanComponent`** (`e0 7f ff ff ff 01 ... <mode:u8> 01 00 00 01 00 (00|01) 01 00`) maps mode `01` (without target marker) to `NewBody` and modes `02`, `03`, `04` (with target marker `01 01 02` or `00 01 02`) to `Join`, `Cut`, and `Intersect`.
-  - **`EXTRUDE`** decodes limits at payload offset 21 (`00 03 00, limits_cls:u8`), handling `UGS::LIMITS_SYMMETRIC` (single `UGS::SNAP_TO_distance` expression before `00 00 (01|02)`, mapped to symmetric total span) and `UGS::LIMITS_NON_SYMMETRIC` (start side `01` and end side `00` items of `UGS::SNAP_TO_distance`, `UGS::SNAP_TO_thru_all`, or `UGS::SNAP_TO_thru_next` before `00 00 (01|02)` or a repeated limits block), an extrusion direction `UGS::DIRR` anchored at `a0 3c 01 <dir_ref>` (falling back to a unique `UGS::DIRR` in the payload), Boolean mode, and owning sketch profile.
+  - **`EXTRUDE`** decodes limits at payload offset 21 (`00 03 00, limits_cls:u8`), handling `UGS::LIMITS_SYMMETRIC` (single `UGS::SNAP_TO_distance` expression before `00 00 (01|02)`, mapped to symmetric total span) and `UGS::LIMITS_NON_SYMMETRIC` (start side `01` and end side `00` items of `UGS::SNAP_TO_distance`, `UGS::SNAP_TO_thru_all`, `UGS::SNAP_TO_thru_next`, or `UGS::SNAP_TO_selected` before `00 00 (01|02)` or a repeated limits block), an extrusion direction `UGS::DIRR` anchored at `a0 3c 01 <dir_ref>` (falling back to a unique `UGS::DIRR` in the payload), Boolean mode, and owning sketch profile. `UGS::SNAP_TO_selected` uses either `<cls> 03 03 00 <side> 00 (ff | <offset_exp_ref>) <compact_u15>` or `<cls> 01 06 (00|01) 00 00 ff <compact_u15>`, mapping to `Limit::ToGeometry` with an unread target and no offset (because the stored offset reference does not distinguish a normal offset from a translation along the extrusion direction).
   - **`SWP104`** distinguishes revolved features (`(01|81) 00 00 00, start_angle_ref, end_angle_ref, ff ff ff, axis_ref` resolving to a `UGS::AXIS` and angle expressions, plus Boolean mode and owning sketch profile, emitted as `Revolve`) from tube features (`UGS::SWEEP_cable_parms` carrying outer and optional inner diameter expressions plus Boolean mode, emitted as `Sweep` with a generated circular section).
   - **`BLEND`** decodes a unique constant rolling-ball radius expression preceding `ff 01 01 00 00 00 00 00` and a shifted binary64 tolerance, or in the legacy edge-blend form `00 00 01 02 <collector_ref> 01 02 <rad_ref> 00 ff ff 00 01 02 <cls> ff ff 00 01 01 01 00 00 ff 01 03 01 02`.
-  - **`CHAMFER`** decodes the three nullable expression slots after `<cls> 00 00 01 00 <tol:8> 01 02 <collector> 01 02 <chain_cls>` or the legacy `<cls> 00 00 01 00 <tol:8> 00*15 <d1> <d2> <angle> ff` form as symmetric, asymmetric, or offset-and-angle.
+  - **`CHAMFER`** decodes the three nullable expression slots after `<cls> 00 00 01 00 <tol:8> 01 02 <collector> 01 02 <chain_cls>` or the legacy `<cls> 00 00 01 00 <tol:8> <15 om_scalars> <d1> <d2> <angle> ff` form as symmetric, asymmetric, or offset-and-angle.
   - **`SHELL`** decodes the wall-thickness expression following `<cls> 00 00 01 00 <tol:8>` and six OM scalars before `ff ff`.
   - **`DRAFT`** decodes a unique slope-angle expression, `UGS::DIRR` pull direction, and `DatumPlane` neutral plane.
-  - **`Mirror Feature`** decodes a unique `DatumPlane` mirror plane.
+  - **`Mirror Feature`** decodes a unique `DatumPlane` mirror plane, or falls back to the inline 3×4 Householder reflection matrix `[M | t]` encoded as twelve OM scalars between `ff 06 ff ff ff ff 01 ff 00 00 01 02 <matrix_cls>` and `00 00 00 01 01 03 02 01 01 00 00 ff`. The normal `n` is extracted from the largest-norm row of `M - I` and verified to satisfy `M = I - 2 n n^T`, `det(M) = -1`, and `t = 2 (n · p0) n`, giving a plane origin `0.5 * (t · n) * n` scaled from part length units to millimetres and an arbitrary orthonormal in-plane `x_axis`.
   - **`CYLINDER`** decodes eight consecutive expression references (six unnamed constant scalars for origin and unit axis, plus named diameter and height expressions).
   - **`SPHERE`** decodes `<cls> 00 00 01 00 01 00 00 01 01 00 00 <cx> <cy> <cz> <diameter_exp> ff` as center point and diameter expression.
   - **`BLOCK`** decodes the 18-expression layout `<cls> 00 00 01 00 00 <origin:3> <size:3> <corners:6> <x_axis:3> <y_axis:3>` as orthonormal `FrameValue` placement and three length expressions.
   - **`THICKEN_SHEET`** decodes the first and second offset expressions after `00 00 01 00 <om_scalar>`; when one offset is zero and the other is nonzero, the nonzero offset states one-side wall thickness (`Outside` when positive, `Inside` with negated dimension when negative).
-  - **`SIMPLE HOLE`**, **`HOLE PACKAGE`**, **`CBORE_HOLE`**, and **`CSUNK_HOLE`** anchor at `ff (01|02) 02 <ext_code: 01..06> 01 00 00 01 00` followed by six nullable placement/direction constant-scalar slots (or `UGS::POINT` objects referenced before the anchor in a `HOLE PACKAGE` header) and dimension expressions: blind holes (`ext_code = 1`) carry three references `(diameter, depth, tip_angle)` for simple bores or five references `(diameter, head_diameter, depth, head_second, tip_angle)` for counterbored/countersunk bores; non-blind holes (`ext_code = 3|4` through, `ext_code = 2` until-selected) replace depth with a compact tag. The quantity of `head_second` disambiguates counterbore depth (length) from countersink included angle (angle), and blind tip angle maps `0` to `HoleBottom::Flat` and `(0, π)` to `HoleBottom::DrillPoint`.
-  - **`Pattern Feature`** and **`Pattern Geometry`** decode linear patterns (two `<cls> <count_exp> ff 00 [ff] (01|02) <pitch_exp> <span_exp>` runs followed by `ff <cls> <angle_exp> <ref_dir> ff 00 00 01 <dir1> (<dir2>|ff)`) into `PatternLayout::Linear` and circular patterns (`<cls> <count_exp> ff 00 ff (01|02) <pitch_angle_exp> <rad_aux> <span_angle_exp> 01`, radial run, and `ff <cls> <offset_angle> <ref_dir> ff 00 00 <axis_ref>`) into `PatternLayout::Circular`, reading integer counts from `UGS::EXP_expression` scalars and binding pitch expressions with `PatternSeeds::Features` or `PatternSeeds::Bodies`.
+  - **`SIMPLE HOLE`**, **`HOLE PACKAGE`**, **`CBORE_HOLE`**, and **`CSUNK_HOLE`** anchor at `ff (01|02) 02 <ext_code: 01..06> 01 00 00 01 00` followed by six nullable placement/direction constant-scalar slots (or `UGS::POINT` objects referenced before the anchor in a `HOLE PACKAGE` header) and dimension expressions: blind holes (`ext_code = 1`) carry three references `(diameter, depth, tip_angle)` for simple bores or five references `(diameter, head_diameter, depth, head_second, tip_angle)` for counterbored/countersunk bores; non-blind holes (`ext_code = 3|4` through, mapped to `Limit::ThroughAll`; `ext_code = 2` until-selected, mapped to `Limit::ToGeometry` with an unread target and no offset) replace depth with a compact tag. The quantity of `head_second` disambiguates counterbore depth (length) from countersink included angle (angle), and blind tip angle maps `0` to `HoleBottom::Flat` and `(0, π)` to `HoleBottom::DrillPoint`.
+  - **`Pattern Feature`** and **`Pattern Geometry`** decode linear patterns (two `<cls> <count_exp> ff 00 [ff] (01|02) <pitch_exp> <span_exp>` runs followed by `ff <cls> <angle_exp> <ref_dir> ff 00 00 01 <dir1> (<dir2>|ff)`) into `PatternLayout::Linear` and circular patterns (`<cls> <count_exp> ff 00 [ff] (01|02) <pitch_angle_exp> <rad_aux> <span_angle_exp> 01`, radial run, and `ff <cls> <offset_angle> <ref_dir> ff 00 [00] <axis_ref>`) into `PatternLayout::Circular`, reading integer counts from `UGS::EXP_expression` scalars and binding pitch expressions with `PatternSeeds::Features` or `PatternSeeds::Bodies`.
 
 A complete sketch construction-input record requires exactly one joined sketch operation record, a consistent declared count, contiguous reference ordinals, exactly `max(declared_count-1, 0)` leading member references, one final terminal reference, and unique data-block resolution for every reference. It retains the leading member lane and separated terminal reference as distinct ordered fields. Any missing, duplicated, inconsistent, noncontiguous, multiply terminal, or unresolved field is rejected atomically.
 
@@ -1810,7 +1834,7 @@ block. A missing, repeated, or ambiguous primary-body field or store relation
 leaves the source selection unresolved. This source relation is independent of
 the operation's output bodies.
 
-An `EXTRACT_STRING` operation with four null operation-label object-index fields, no body output, no body-reference field, no body operand, no payload-string frame, one operation record, one terminal frame, and no common frame is a non-modeling history node. Its operation label, operation record, terminal frame, and bounded bytes remain retained. It assigns no string value, body relation, or feature output. A record that does not satisfy every condition remains a native operation.
+An `EXTRACT_STRING` operation with four null operation-label object-index fields, no body output, no body-reference field, no body operand, no payload-string frame, one operation record, one terminal frame, and no common frame — or only common frames whose legacy-inactive, Parasolid-mutation, split-tracking, and group-count fields are all false or zero — is a non-modeling history node. Its operation label, operation record, terminal frame, any inert common frame, and bounded bytes remain retained. It assigns no string value, body relation, or feature output. A record that does not satisfy every condition remains a native operation.
 
 The `THRU_CURVE` operation label identifies a loft-family construction. The `SKIN` operation label is shared by swept (`UGS::FF_SWEPT_PARMS`), ruled-surface (`UGS::FF_RULED_PARMS`), and bounded-plane (`UGS::FF_BOUNDED_PLANE_PARMS`) constructions. The payload's leading one-based parameter-class selector before `00 00 01 00` identifies the class in the owning OM section when that class name is declared once in that section; an unresolved or unknown class keeps the operation native.
 
@@ -2319,6 +2343,25 @@ decisive set selects the current bodies, and `RMFastLoad` membership and
 feature lineage are not considered. A selection that uses an assumed reading
 charges `history.body-record-state-assumed`. Without a decisive set, the rules
 below select the bodies.
+
+The model OM section holds one face record for a face of a body image:
+
+```text
+47 03 04 01 c0 44 04
+blank:u8  color  disposition:token  body_name:token  face_name:token
+93 8c
+```
+
+`body_name` is the segment ID of the body image plus one, and `face_name` is
+the `node_id` of the FACE plus one.
+
+A `color` token holds an index of 1 through 216 into the part palette (§7.1), plus
+one. In a face record, the three bytes `c0 7f ff` replace the token when the face
+has the color of its body. The body record gives the color of the body, and a face
+record with a token gives a color of the face alone. These colors take precedence
+over the color attributes of the Parasolid stream. A record whose color is not
+decoded, or whose own color belongs to no FACE of the stream, charges
+`attribute.display-color-unresolved`.
 
 `/Root/part/attrs` is a versioned XML attribute table. Each `Attr` element
 contains its owner token, UTF-8 title and value, schema type, PDM-ownership flag,

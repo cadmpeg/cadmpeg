@@ -112,7 +112,7 @@ fn an_edge_member_with_a_separate_marker_reads_its_recipe_at_the_second_record()
                 &scope,
                 (0, &header()),
                 recipes,
-                None,
+                (None, false),
             )
             .map(|operand| operand.expect("recipe allocation admitted"))
         })
@@ -313,7 +313,7 @@ fn a_curve_member_with_a_separate_status_record_takes_no_later_recipe() {
                 &scope(DesignFeatureKind::Fillet),
                 (0, &header()),
                 std::slice::from_ref(&recipe),
-                Some(u64_from_index(bytes.len())),
+                (Some(u64_from_index(bytes.len())), true),
             )
             .map(|operand| operand.expect("recipe allocation admitted"))
         });

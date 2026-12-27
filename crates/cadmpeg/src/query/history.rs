@@ -16,17 +16,16 @@ use anyhow::Result;
 use cadmpeg_core::decode::ResourceLimits;
 use cadmpeg_ir::design::edit::DesignDependencies;
 use cadmpeg_ir::design::evaluation::{CurrentState, Evaluation, StateBase, StateContent};
-use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
+use cadmpeg_ir::design::ids::ConfigurationId;
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::CadIr;
 use cadmpeg_registry::InputCatalog;
 use clap::Args;
 
-use super::features::status_text;
 use super::semantic::{self, scope_choices, Cell, ScopeChoice, Table};
 use crate::application::refusal::ApplicationError;
-use crate::design_projection::DesignIndex;
+use crate::design_projection::{position_text, DesignIndex};
 
 const HEADER: &[&str] = &[
     "scope",
@@ -168,10 +167,6 @@ fn evaluation_row(
     stored: &StoredCounts,
 ) -> Placed {
     let position = evaluated_text(&evaluation.of);
-    let feature = match &evaluation.of {
-        Evaluated::Tool(id) => Some(id),
-        Evaluated::State(position) => position_feature(position),
-    };
     let row = vec![
         Cell::text(evaluation.scope.as_str()),
         Cell::optional(
@@ -182,9 +177,14 @@ fn evaluation_row(
         ),
         Cell::text("evaluation"),
         Cell::text(evaluation.id.as_str()),
-        Cell::optional(feature.and_then(|id| index.feature_name(id))),
+        Cell::optional(
+            evaluation
+                .of
+                .feature()
+                .and_then(|id| index.feature_name(id)),
+        ),
         Cell::text(position),
-        Cell::text(status_text(evaluation.status)),
+        Cell::text(evaluation.status.as_str()),
         Cell::optional(base_text(evaluation.content.as_ref())),
         stored.bodies.map_or_else(Cell::null, Cell::count),
         stored
@@ -218,9 +218,9 @@ fn current_row(
         Cell::optional(choice.active.as_ref().map(ConfigurationId::as_str)),
         Cell::text("current_state"),
         Cell::text(position.clone()),
-        Cell::optional(position_feature(&current.at).and_then(|id| index.feature_name(id))),
+        Cell::optional(current.at.feature().and_then(|id| index.feature_name(id))),
         Cell::text(position.clone()),
-        Cell::text(status_text(current.status)),
+        Cell::text(current.status.as_str()),
         Cell::null(),
         Cell::count(current.bodies.len()),
         Cell::count(0),
@@ -242,31 +242,10 @@ fn base_text(content: Option<&StateContent>) -> Option<String> {
     })
 }
 
-pub(super) fn position_text(position: &Position) -> String {
-    match position {
-        Position::Start(id) => format!("start:{}", id.as_str()),
-        Position::After(member) => format!("after:{}", member_text(member)),
-    }
-}
-
-fn member_text(member: &Member) -> &str {
-    match member {
-        Member::Feature(id) => id.as_str(),
-        Member::Container(id) => id.as_str(),
-    }
-}
-
 fn evaluated_text(of: &Evaluated) -> String {
     match of {
         Evaluated::State(position) => position_text(position),
         Evaluated::Tool(id) => format!("tool:{}", id.as_str()),
-    }
-}
-
-fn position_feature(position: &Position) -> Option<&FeatureId> {
-    match position {
-        Position::After(Member::Feature(id)) => Some(id),
-        Position::After(Member::Container(_)) | Position::Start(_) => None,
     }
 }
 

@@ -24,14 +24,14 @@ use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::units::Tolerances;
 
 use super::geometry::projection_mode;
-use super::record::{ConstraintRecord, SketchRecord};
 use super::SketchRecords;
+use crate::classes::SKETCH_SUPPORTS;
 use crate::design_feature::DesignFeatureTransfer;
-use crate::design_v11::classes::SKETCH_SUPPORTS;
-use crate::design_v11::dimensions::degrees_to_radians;
 use crate::ids::neutral_history_id;
+use crate::math::degrees_to_radians;
 use crate::native::feature_tree::NamedFields;
 use crate::native::named_records::{NamedRecord, NamedRecords};
+use crate::sketch_record::{ConstraintRecord, SketchRecord};
 use crate::wire::stored_identity::StoredIdentity;
 
 const FIXED: u32 = 32;

@@ -881,7 +881,7 @@ pub(super) fn write(
     out: &mut Sink,
     profile: &EmitterProfile<'_>,
     xmt: u32,
-    owner: u32,
+    owner: super::Attachment,
     plan: &IntersectionPlan,
     supports: [u32; 2],
 ) -> Result<(), CodecError> {
@@ -895,10 +895,7 @@ pub(super) fn write(
     node(out, kind::INTERSECTION, xmt, |f| {
         f.u32(xmt);
         f.ptr(1)?;
-        f.ptr(owner)?;
-        f.ptr(1)?;
-        f.ptr(1)?;
-        f.ptr(1)?;
+        f.carrier(owner)?;
         f.byte(b'+');
         f.ptr(supports[0])?;
         f.ptr(supports[1])?;

@@ -6,11 +6,11 @@ use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::units::FinitePoint3;
 
-use super::{
-    vec3_at, Angle, Dimension, Length, Limit, Object, Point3, ProfileRun, Span, EPS_FULL_TURN, MM_PER_M,
-};
+use super::{Angle, Dimension, Length, Limit, Object, Point3, ProfileRun, Span, EPS_FULL_TURN};
 use crate::layout::{older_body_box_long as long, older_body_box_short as short};
 use crate::loss::SolidEdgeLossCode;
+use crate::slots::vec3_at;
+use crate::units::MM_PER_M;
 
 pub(super) fn extrusion_ends(span: Option<&Span<Length>>) -> Option<usize> {
     amount(span?).map(|_| 2)

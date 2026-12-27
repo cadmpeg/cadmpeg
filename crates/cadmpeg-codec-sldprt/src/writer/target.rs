@@ -3,17 +3,14 @@
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::{
-    edit_dropped_note,
-    edits::dropped_records,
-    target::{ResolvedWrite, WrittenRow},
-    EncodeInput, ExportBody, WritePath,
-};
+use cadmpeg_ir::codec::write::target::{ResolvedWrite, WrittenRow};
+use cadmpeg_ir::codec::write::{edit_dropped_note, EncodeInput, ExportBody, WritePath};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::export::SynthesisCause;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::EntityKind;
+use cadmpeg_lower::edits::dropped_records;
 
 use crate::loss::SldprtLossCode;
 use crate::writer::SourceInput;

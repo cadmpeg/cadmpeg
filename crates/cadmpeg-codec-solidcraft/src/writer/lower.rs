@@ -7,7 +7,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::{u64_from_index, ResourceLimits};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::taken_names::TakenNames;
-use cadmpeg_ir::codec::write::parameter_table::{parameter_table, NoExpression};
 use cadmpeg_ir::codec::write::{dependency_cycle_broken, parameter_flattened, parameter_renamed};
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::dimension::Dimension;
@@ -22,6 +21,7 @@ use cadmpeg_ir::design::timeline::Timelines;
 use cadmpeg_ir::design::units::{UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
+use cadmpeg_lower::parameter_table::{parameter_table, NoExpression};
 
 use super::expr::{self, Names, Rendered};
 
@@ -608,14 +608,14 @@ pub(super) fn identity_state(
     scope: &ProductDefinitionId,
     configuration: Option<&ConfigurationId>,
     position: &Position,
+    limits: &ResourceLimits,
 ) -> Option<ResolvedState> {
     let evaluation = ir.design.evaluations.iter().find(|e| {
         &e.scope == scope
             && e.configuration.as_ref() == configuration
             && e.of == Evaluated::State(position.clone())
     })?;
-    ir.resolved_evaluation_state(&evaluation.id, &ResourceLimits::default())
-        .ok()
+    ir.resolved_evaluation_state(&evaluation.id, limits).ok()
 }
 
 #[cfg(test)]

@@ -355,7 +355,7 @@ fn read_legacy_shapes(
 
     let mut index = 0_usize;
     let outcome = db.scan_table("Shapes", |row| {
-        let shape_id = crate::bodies::shape_key(&row, index);
+        let shape_id = crate::ids::shape_key(&row, index);
         checked_inc(&mut index)?;
         let raw_shape_id = row.get_text("ShapeID");
         let name = if has_name {
@@ -659,22 +659,12 @@ pub(crate) fn apply_to_ir(
     let mut unresolved_placements = items.unresolved_placements;
     let mut unrecognized_unresolved = 0_usize;
 
-    let unique_import_items: HashMap<i64, &BodyItem> = {
-        let mut counts: HashMap<i64, usize> = HashMap::new();
-        for item in items.body_items_by_partition.values() {
-            if let Some(imp_id) = item.import_body_id {
-                *counts.entry(imp_id).or_insert(0) += 1;
-            }
-        }
+    let unique_import_items: HashMap<i64, &BodyItem> = cadmpeg_core::decode::unique_entries(
         items
             .body_items_by_partition
             .values()
-            .filter_map(|item| {
-                let imp_id = item.import_body_id?;
-                (counts.get(&imp_id) == Some(&1)).then_some((imp_id, item))
-            })
-            .collect()
-    };
+            .filter_map(|item| Some((item.import_body_id?, item))),
+    );
 
     for source in sources {
         let Some(&b_idx) = body_pos.get(source.body_id.as_str()) else {
@@ -821,7 +811,7 @@ pub(crate) fn apply_to_ir(
             )));
         }
     } else if !ir.geometry.bodies.is_empty() || !ir.model.presentation_layers.is_empty() {
-        let root_id = crate::decode::root_definition_id();
+        let root_id = crate::ids::root_definition_id();
         let mut root = ProductDefinition::root(root_id, ExternalDocument::default());
         root.bodies = ir.geometry.bodies.iter().map(|b| b.id.clone()).collect();
         if let Some(unit) = items.units {

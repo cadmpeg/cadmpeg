@@ -403,7 +403,11 @@ fn center_roles<'a>(
             continue;
         };
         let (
-            Some(PlanarCurve::Circle { center, .. } | PlanarCurve::Arc { center, .. }),
+            Some(
+                PlanarCurve::Circle { center, .. }
+                | PlanarCurve::Arc { center, .. }
+                | PlanarCurve::Ellipse { center, .. },
+            ),
             Some(PlanarCurve::Point(point)),
         ) = (
             planar.get(&binding.curve).copied(),

@@ -158,7 +158,7 @@ pub(super) fn section_point_locus(
                     .flatten()
                 }),
         );
-    let (external_id, kind) = crate::decode::uniqueness::exactly_one(candidates)?;
+    let (external_id, kind) = crate::uniqueness::exactly_one(candidates)?;
     let entity = super::super::sketch_ids::sketch_entity_id(sketch, external_id)?;
     Some(match kind {
         PointLocusKind::Entity => SketchLocus::Entity(entity),
@@ -1007,11 +1007,9 @@ pub(in super::super) fn section_skamp_line_midpoint_sources(
         section_skamp_incidence_point(definition, item)
     };
     let candidate =
-        crate::decode::uniqueness::exactly_one(
-            [(first, second), (second, first)].into_iter().filter_map(
-                |(target_item, point_item)| Some((target(target_item)?, point(point_item)?)),
-            ),
-        )?;
+        crate::uniqueness::exactly_one([(first, second), (second, first)].into_iter().filter_map(
+            |(target_item, point_item)| Some((target(target_item)?, point(point_item)?)),
+        ))?;
     Some(candidate)
 }
 
@@ -1023,17 +1021,16 @@ pub(in super::super) fn section_skamp_arc_midpoint_source(
     let (35, [first, second]) = (skamp.kind, skamp.items.as_slice()) else {
         return None;
     };
-    let candidate = crate::decode::uniqueness::exactly_one(
-        [(first, second), (second, first)]
-            .into_iter()
-            .filter_map(|(target, point)| {
+    let candidate =
+        crate::uniqueness::exactly_one([(first, second), (second, first)].into_iter().filter_map(
+            |(target, point)| {
                 (target.sense == 0 && section_skamp_is_arc(definition, target)).then_some(())?;
                 Some((
                     section_skamp_incidence_point(definition, point)?,
                     section_skamp_arc_midpoint(definition, target, coordinates)?,
                 ))
-            }),
-    )?;
+            },
+        ))?;
     Some(candidate)
 }
 
