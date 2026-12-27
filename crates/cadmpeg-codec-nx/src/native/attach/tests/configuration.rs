@@ -423,45 +423,56 @@ fn nx_native_feature_parameters_require_unique_resolved_names() {
 fn extrusion_is_new_body_only_for_one_first_written_surface_or_solid_output() {
     use cadmpeg_ir::topology::BodyKind;
 
+    let body = mint::<cadmpeg_ir::ids::BodyId>("nx:s0:body#1");
+    let other_body = mint::<cadmpeg_ir::ids::BodyId>("nx:s0:body#2");
+    let one = std::slice::from_ref(&body);
+    let two = [body.clone(), other_body];
+
     ({
         let history = BodyWriterHistory::default();
         assert!(extrude_makes_new_body(
             &history,
             Some(7),
             None,
+            one,
             &[BodyKind::Solid]
         ));
         assert!(!extrude_makes_new_body(
             &BodyWriterHistory::default(),
             None,
             None,
+            one,
             &[BodyKind::Solid],
         ));
         assert!(extrude_makes_new_body(
             &history,
             Some(7),
             None,
+            one,
             &[BodyKind::Sheet]
         ));
         assert!(!extrude_makes_new_body(
             &history,
             Some(7),
             None,
+            one,
             &[BodyKind::Wire]
         ));
         assert!(!extrude_makes_new_body(
             &history,
             Some(7),
             None,
+            one,
             &[BodyKind::General]
         ));
         assert!(!extrude_makes_new_body(
             &history,
             Some(7),
             None,
+            &two,
             &[BodyKind::Solid, BodyKind::Solid],
         ));
-        assert!(!extrude_makes_new_body(&history, Some(7), None, &[]));
+        assert!(!extrude_makes_new_body(&history, Some(7), None, &[], &[]));
 
         let prior = mint::<cadmpeg_ir::design::ids::FeatureId>("nx:test:feature#prior");
         let offset_body = "store:block#7";
@@ -471,12 +482,24 @@ fn extrusion_is_new_body_only_for_one_first_written_surface_or_solid_output() {
             &offset_history,
             None,
             Some(offset_body),
+            one,
             &[BodyKind::Solid]
         ));
         assert!(extrude_makes_new_body(
             &offset_history,
             None,
             Some("store:block#8"),
+            one,
+            &[BodyKind::Solid],
+        ));
+
+        let mut output_history = BodyWriterHistory::default();
+        output_history.record_writer(None, None, one, &prior);
+        assert!(!extrude_makes_new_body(
+            &output_history,
+            Some(9),
+            None,
+            one,
             &[BodyKind::Solid],
         ));
     });

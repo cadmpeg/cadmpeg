@@ -169,15 +169,12 @@ impl AsmEditSet {
         let start = header
             .record_stream_start(bytes)
             .ok_or_else(|| CodecError::Malformed("active BREP has no SAB record stream".into()))?;
-        let limit = header.solved_record_limit(bytes).unwrap_or(bytes.len());
-        let ref_width = header.width;
-        let records =
-            sab::frame(&ctx, bytes, start, limit, ref_width, None).map_err(|failure| {
-                failure.into_codec_error(&ctx, |error| {
-                    CodecError::malformed(format_args!("cannot frame active BREP: {error}"))
-                })
-            })?;
-        Ok(Self::from_framed(records, ref_width))
+        let solved = sab::frame_solved(&ctx, bytes, start, &header).map_err(|failure| {
+            failure.into_codec_error(&ctx, |error| {
+                CodecError::malformed(format_args!("cannot frame active BREP: {error}"))
+            })
+        })?;
+        Ok(Self::from_framed(solved.records, header.width))
     }
 
     /// Build a context from an already framed record partition.

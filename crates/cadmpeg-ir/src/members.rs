@@ -174,15 +174,43 @@ impl<T> DistinctMembers<T> {
     }
 }
 
-impl<T: PartialEq> Extend<T> for DistinctMembers<T> {
+impl<T: Eq + Hash> Extend<T> for DistinctMembers<T> {
     fn extend<I: IntoIterator<Item = T>>(&mut self, iter: I) {
-        for member in iter {
+        let mut iter = iter.into_iter();
+        while self.0.len() < PAIRWISE_DISTINCT_MAX {
+            let Some(member) = iter.next() else {
+                return;
+            };
             insert(&mut self.0, member);
         }
+        let Some(next) = iter.next() else {
+            return;
+        };
+        let (lower, _) = iter.size_hint();
+        let capacity = self.0.len().checked_add(lower).unwrap_or(self.0.len());
+        let mut seen: std::collections::HashMap<T, usize, crate::identity_hash::FastBuildHasher> =
+            std::collections::HashMap::with_capacity_and_hasher(
+                capacity,
+                crate::identity_hash::FastBuildHasher::default(),
+            );
+        for member in self.0.drain(..) {
+            let order = seen.len();
+            seen.entry(member).or_insert(order);
+        }
+        for member in std::iter::once(next).chain(iter) {
+            let order = seen.len();
+            seen.entry(member).or_insert(order);
+        }
+        let mut ordered = Vec::with_capacity(seen.len());
+        ordered.resize_with(seen.len(), || None);
+        for (member, order) in seen {
+            ordered[order] = Some(member);
+        }
+        self.0.extend(ordered.into_iter().flatten());
     }
 }
 
-impl<T: PartialEq> FromIterator<T> for DistinctMembers<T> {
+impl<T: Eq + Hash> FromIterator<T> for DistinctMembers<T> {
     fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> Self {
         let mut members = Self::default();
         members.extend(iter);

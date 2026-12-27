@@ -612,11 +612,11 @@ declare_records! {
     body_visibilities: BodyVisibility, load_body_visibilities, |record| record.id();
 }
 
-struct ByDocument<'a, T>(HashMap<&'a str, Vec<&'a [T]>>);
+pub(crate) struct ByDocument<'a, T>(BTreeMap<&'a str, Vec<&'a [T]>>);
 
 impl<'a, T: Clone> ByDocument<'a, T> {
-    fn new(records: &'a [T], id: impl Fn(&T) -> &str) -> Self {
-        let mut runs = HashMap::<_, Vec<_>>::new();
+    pub(crate) fn new(records: &'a [T], id: impl Fn(&T) -> &str) -> Self {
+        let mut runs = BTreeMap::<_, Vec<_>>::new();
         for run in
             records.chunk_by(|left, right| document_prefix(id(left)) == document_prefix(id(right)))
         {
@@ -627,12 +627,24 @@ impl<'a, T: Clone> ByDocument<'a, T> {
         Self(runs)
     }
 
-    fn of(&self, document: &str) -> Cow<'a, [T]> {
+    pub(crate) fn of(&self, document: &str) -> Cow<'a, [T]> {
         match self.0.get(document).map(Vec::as_slice) {
             None => Cow::Borrowed(&[]),
             Some([run]) => Cow::Borrowed(run),
             Some(runs) => Cow::Owned(runs.concat()),
         }
+    }
+
+    pub(crate) fn keys(&self) -> impl Iterator<Item = &&'a str> {
+        self.0.keys()
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (&&'a str, &Vec<&'a [T]>)> {
+        self.0.iter()
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.0.len()
     }
 }
 
@@ -826,7 +838,7 @@ impl Records {
         let recipe_records =
             ByDocument::new(&self.design_dimension_recipe_records, |record| &record.id);
         let mut out = Sketches::default();
-        for &document in placements.0.keys().collect::<BTreeSet<_>>() {
+        for &document in placements.keys() {
             let read = crate::design::sketches::read(
                 ctx,
                 &Sources {

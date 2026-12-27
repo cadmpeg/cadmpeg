@@ -258,14 +258,7 @@ pub(crate) fn release_contested_roster_owners(
                 owner.component_for(binding.entity_suffix)?,
             ))
         });
-        components
-            .entry(body)
-            .and_modify(|entry| {
-                if *entry != component {
-                    *entry = None;
-                }
-            })
-            .or_insert(component);
+        cadmpeg_core::collections::insert_consistent_option(&mut components, body, component);
     }
     let contested = bindings
         .iter()
