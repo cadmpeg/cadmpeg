@@ -219,6 +219,9 @@ fn a_prism_and_a_shape_of_no_known_surface_stay_plane() {
         .chain([[0.0, 10.0]])
         .collect();
     let (ir, _) = recognized(&turned(&bowl, 32));
+    for s in surfaces(&ir) {
+        eprintln!("DBG S {s:.3?}");
+    }
     assert!(surfaces(&ir)
         .iter()
         .all(|surface| matches!(surface, SolvedSurfaceGeometry::Cone(_))));

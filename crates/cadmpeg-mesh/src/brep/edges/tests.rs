@@ -41,7 +41,12 @@ fn an_edge_that_leaves_a_surface_has_no_curve() {
     let chain = [[10.0, 0.0, 0.0], [0.0, 9.0, 0.0], [-10.0, 0.0, 0.0]];
     assert!(UPRIGHT.distance(chain[1]).abs() > FIT_TOLERANCE_MM);
     assert!(fit(&chain, [&UPRIGHT, &flat]).is_none());
-    let chain = [[10.0, 0.0, 0.0], [0.0, 10.0, 0.0], [-10.0, 0.0, 0.0]];
+    let chain: Vec<[f64; 3]> = (0..=6)
+        .map(|k| {
+            let (sin, cos) = (f64::from(k) * std::f64::consts::FRAC_PI_6).sin_cos();
+            [10.0 * cos, 10.0 * sin, 0.0]
+        })
+        .collect();
     assert!(matches!(
         fit(&chain, [&UPRIGHT, &flat]),
         Some(EdgeCurve::Arc { radius, .. }) if (radius - 10.0).abs() < 1.0e-9

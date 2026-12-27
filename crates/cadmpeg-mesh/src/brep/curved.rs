@@ -9,7 +9,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_ir::math::array::{cross, dot, norm, sub};
+use cadmpeg_ir::math::array::{cross, dot, norm, scale, sub};
 
 use super::geom::{to_u32, to_usize, Slot, NONE, V3};
 use super::mesh::Mesh;
@@ -30,11 +30,13 @@ const SMOOTH_COS: f64 = 0.898_8;
 /// Cosine of the greatest angle between a triangle and the surface.
 const NORMAL_COS: f64 = 0.93;
 
-/// Greatest angle between a facet and the surface at its middle, as a share of
-/// the turn of the surface within the facet.
-const FACET_TURN: f64 = 0.75;
+/// Greatest difference between the turn from facet to facet and the turn of
+/// the surface, as a share of the first.
+const MAX_TURN_ERROR: f64 = 0.6;
 
-const MIN_TURN: f64 = 1.0e-3;
+/// Cosine of the greatest angle between a facet and the surface at one of its
+/// vertices (30 degrees).
+const VERTEX_COS: f64 = 0.866;
 
 /// Farthest vertex from an exact shape as a multiple of the noise.
 const EXACT_NOISE: f64 = 2.0;
@@ -72,6 +74,7 @@ struct Facet {
     smooth: Vec<usize>,
     /// Angle that noise can turn the normal by.
     slack: f64,
+    area: f64,
 }
 
 struct Patch {
@@ -123,6 +126,7 @@ impl<'a> Curved<'a> {
                 triangles: Vec::new(),
                 smooth: Vec::new(),
                 slack: 0.0,
+                area: 0.0,
             })
             .collect();
         for (t, &region) in regions.region_of.iter().enumerate() {
@@ -146,6 +150,7 @@ impl<'a> Curved<'a> {
                     }
                 }
             }
+            facet.area = weight;
             if weight > 0.0 {
                 facet.middle = sum.map(|c| c / weight);
                 let mut reach = 0.0_f64;
@@ -203,33 +208,43 @@ impl<'a> Curved<'a> {
                 usize::try_from(v)
                     .ok()
                     .and_then(|v| self.mesh.pos.get(v))
-                    .is_some_and(|&p| shape.distance(p).abs() <= FIT_TOLERANCE_MM)
+                    .is_some_and(|&p| {
+                        shape.distance(p).abs() <= FIT_TOLERANCE_MM
+                            && shape.normal(p).is_none_or(|normal| {
+                                side * dot(normal, self.facets[facet].normal) > VERTEX_COS
+                            })
+                    })
             })
     }
 
-    /// Whether most of `members` lie along `shape` as well as triangles
-    /// between points of it do: the normal is a normal of the surface within
-    /// the facet. Vertices alone also fit surfaces that cross the triangles.
+    /// Whether neighbours of `members` turn against each other as much as
+    /// `shape` turns between them. Vertices alone also fit surfaces that cross
+    /// the triangles.
     fn follows(&self, shape: &Shape, members: &BTreeSet<usize>) -> bool {
-        let along = members
-            .iter()
-            .filter(|&&facet| {
-                let facet = &self.facets[facet];
-                let Some(middle) = shape.normal(facet.middle) else {
-                    return true;
+        let (mut wrong, mut whole) = (0.0, 0.0);
+        for &index in members {
+            let facet = &self.facets[index];
+            let Some(here) = shape.normal(facet.middle) else {
+                continue;
+            };
+            let side = dot(here, facet.normal).signum();
+            for &other in &facet.smooth {
+                if other < index || !members.contains(&other) {
+                    continue;
+                }
+                let other = &self.facets[other];
+                let Some(there) = shape.normal(other.middle) else {
+                    continue;
                 };
-                let turn = |normal: V3| norm(cross(middle, normal)).min(1.0).asin();
-                let reach = facet
-                    .vertices
-                    .iter()
-                    .filter_map(|&v| self.mesh.pos.get(usize::try_from(v).ok()?))
-                    .filter_map(|&p| shape.normal(p))
-                    .map(turn)
-                    .fold(0.0, f64::max);
-                turn(facet.normal) <= FACET_TURN * reach + facet.slack + MIN_TURN
-            })
-            .count();
-        10 * along >= 6 * members.len()
+                let turn = sub(other.normal, facet.normal);
+                let expected = scale(sub(there, here), side);
+                let weight = facet.area.min(other.area);
+                let slack = facet.slack + other.slack;
+                wrong += weight * (norm(sub(turn, expected)) - slack).max(0.0);
+                whole += weight * norm(turn);
+            }
+        }
+        wrong <= MAX_TURN_ERROR * whole
     }
 
     /// Whether the vertices of `members` lie on `shape` much more closely than
