@@ -18,7 +18,7 @@ use crate::parameter::{
     connect_node_layout, pointer_owners, signal_string_layout, text_node_layout, trailing_groups,
     ParameterRecord, ResolvedGroups, TokenValue, TrailingPointerAnalysis,
 };
-use crate::profile::{assembly_item_type, dimension_type, solid_instance_target_type};
+use crate::profile::{assembly_item_type, dimension_type, group_type, solid_instance_target_type};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::graph::keyed_cycles;
 use cadmpeg_core::CodecError;
@@ -163,7 +163,7 @@ pub(crate) fn array_base_type(entity_type: i64, form: i64) -> bool {
             | 308
             | 412
             | 414
-    ) || (entity_type == 402 && matches!(form, 1 | 7 | 14 | 15))
+    ) || group_type(entity_type, form)
 }
 
 pub(crate) fn signal_string_geometry_target(entity_type: i64, form: i64) -> bool {
@@ -256,8 +256,7 @@ fn flow_connection_target_valid(
     }
     target.entity_type == 132
         || (!matches!(global_table, GlobalTable::V4_0)
-            && target.entity_type == 402
-            && matches!(target.form, 1 | 7 | 14 | 15))
+            && group_type(target.entity_type, target.form))
 }
 
 fn flow_display_target_valid(
@@ -2298,9 +2297,9 @@ pub(super) fn project(
             23 => {
                 !owners.is_empty()
                     && owners.iter().all(|owner| {
-                        entries.get(owner).is_some_and(|owner| {
-                            owner.entity_type == 402 && matches!(owner.form, 1 | 7 | 14 | 15)
-                        })
+                        entries
+                            .get(owner)
+                            .is_some_and(|owner| group_type(owner.entity_type, owner.form))
                     })
             }
             26 => {
@@ -2691,7 +2690,7 @@ pub(super) fn project(
 
     for entry in directory
         .iter()
-        .filter(|entry| entry.entity_type == 402 && matches!(entry.form, 1 | 7 | 14 | 15))
+        .filter(|entry| group_type(entry.entity_type, entry.form))
     {
         let Some(record) = records.get(&entry.sequence).copied() else {
             super::push_entity_finding(
