@@ -83,7 +83,7 @@ mod thread;
 mod timeline;
 mod treatment;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::{DecodeContext, DecodeDepth, Product};
 use cadmpeg_core::CodecError;
@@ -493,11 +493,6 @@ pub(crate) fn project_with_states(
         &mut spans,
         &mut placement_losses,
     );
-    let held = ir.geometry.bodies.iter().map(|body| &body.id);
-    let held = held.collect::<HashSet<_>>();
-    for span in spans.values_mut() {
-        span.bodies.retain(|body| held.contains(body));
-    }
     let places =
         parameters::owner_places(&records.design_parameter_owners, &records.design_parameters);
     let stated = parameters::with_item_owners(
