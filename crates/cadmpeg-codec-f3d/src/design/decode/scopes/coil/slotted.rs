@@ -13,7 +13,7 @@ use cadmpeg_f3d_native::records::feature::coil::{
 };
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
-use cadmpeg_f3d_native::records::identity::{MaybeRecordedValue, RecordedValue};
+use cadmpeg_f3d_native::records::identity::{Located, MaybeRecordedValue, RecordedValue};
 
 const PLAIN_REFERENCE_LEN: usize = 11;
 /// Bytes of a row-major f64 4x4 matrix.
@@ -52,11 +52,8 @@ impl Slots<'_> {
     }
 
     fn word(&mut self) -> Option<RecordedValue<u32>> {
-        let offset = u64_from_index(self.view.position());
-        Some(RecordedValue {
-            value: self.view.u32_le()?,
-            offset,
-        })
+        let Located { value, offset } = Located::read(&mut self.view, View::u32_le)?;
+        Some(RecordedValue { value, offset })
     }
 }
 

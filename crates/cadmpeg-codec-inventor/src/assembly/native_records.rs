@@ -59,6 +59,7 @@ impl ComponentInstanceRecord {
             header_id: instance.header_id,
             component_reference: instance.component_reference,
             reference_index: instance.reference_index,
+            transform: instance.transform,
             occurrence_id: instance.occurrence_id,
             occurrence_key: instance.occurrence_key,
             instance_number: instance.instance_number,

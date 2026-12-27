@@ -252,15 +252,22 @@ pub(super) fn check_annotations(
         let paths = note.fields().keys();
         let matches = match candidate {
             Candidate::Model(matches) => matches,
-            Candidate::Native(NativeEntity::Product(product)) => {
-                let fields = product.fields()?;
+            Candidate::Native(entity) => {
+                let mut fields = match entity {
+                    NativeEntity::Product(product) => product.fields()?,
+                    NativeEntity::Source(source) => {
+                        let links = source.links();
+                        let stated =
+                            (!links.is_empty()).then(|| ("links".to_owned(), links.into()));
+                        serde_json::Map::from_iter(stated)
+                    }
+                };
+                fields.insert("id".to_owned(), id.into());
+                let record = fields.into();
                 paths
-                    .map(|path| native_field_path_resolves(&fields, path.as_str()))
+                    .map(|path| field_path_resolves(&record, path.as_str()))
                     .collect()
             }
-            Candidate::Native(NativeEntity::Source(source)) => paths
-                .map(|path| source_field_path_resolves(source, path.as_str()))
-                .collect(),
         };
         for (path, resolves) in note.fields().keys().zip(matches) {
             if !resolves {
@@ -278,60 +285,6 @@ pub(super) fn check_annotations(
         }
     }
     Ok(())
-}
-
-fn native_field_path_resolves(
-    fields: &serde_json::Map<String, serde_json::Value>,
-    path: &str,
-) -> bool {
-    let mut components = path.split('.');
-    let Some(first) = components.next() else {
-        return false;
-    };
-    if first == "id" {
-        return components.next().is_none();
-    }
-
-    let Some(mut value) = fields.get(first) else {
-        return false;
-    };
-    for component in components {
-        value = match value {
-            serde_json::Value::Object(object) => {
-                let Some(child) = object.get(component) else {
-                    return false;
-                };
-                child
-            }
-            serde_json::Value::Array(array) => {
-                let Some(child) = component
-                    .parse::<usize>()
-                    .ok()
-                    .and_then(|index| array.get(index))
-                else {
-                    return false;
-                };
-                child
-            }
-            _ => return false,
-        };
-    }
-    true
-}
-
-fn source_field_path_resolves(record: &crate::unknown::UnknownRecord, path: &str) -> bool {
-    if path == "id" {
-        return true;
-    }
-    if record.links().is_empty() {
-        return false;
-    }
-    if path == "links" {
-        return true;
-    }
-    path.strip_prefix("links.")
-        .and_then(|index| index.parse::<usize>().ok())
-        .is_some_and(|index| index < record.links().len())
 }
 
 fn field_path_resolves(mut value: &serde_json::Value, path: &str) -> bool {

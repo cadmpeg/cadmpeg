@@ -126,15 +126,7 @@ fn native_loss_notes(
             PmDcSketchEntityKind::Spline { .. } | PmDcSketchEntityKind::MemberCurve { .. }
         )
     }) {
-        cadmpeg_core::decode::unique_index(entities.iter().map(|entity| {
-            (
-                (
-                    entity.identity.segment_token.as_str(),
-                    entity.identity.record_ordinal,
-                ),
-                entity,
-            )
-        }))
+        crate::record_identity::record_index(entities)
     } else {
         HashMap::new()
     };
@@ -289,11 +281,13 @@ pub(super) fn member_loss_counts<'a>(
         ))
     }));
     let missing = unresolved.iter().filter(|key| !seen.contains(*key)).count();
-    if missing != 0 {
-        losses.push(InventorLossCode::SketchMemberNative.note(format!(
+    losses.extend(
+        InventorLossCode::SketchMemberNative.counted(missing, |missing| {
+            format!(
             "Retained {missing} Inventor sketch member reference(s) whose source record is absent."
-        )));
-    }
+        )
+        }),
+    );
     losses
 }
 
@@ -336,15 +330,7 @@ pub(crate) fn relation_losses(inventory: &SketchInventory) -> Vec<LossNote> {
     }) {
         return Vec::new();
     }
-    let sources = cadmpeg_core::decode::unique_index(inventory.entities.iter().map(|source| {
-        (
-            (
-                source.identity.segment_token.as_str(),
-                source.identity.record_ordinal,
-            ),
-            source,
-        )
-    }));
+    let sources = crate::record_identity::record_index(&inventory.entities);
     let mut losses = Vec::new();
     let mut native_count = 0usize;
     for constraint in &inventory.constraints {
@@ -363,11 +349,9 @@ pub(crate) fn relation_losses(inventory: &SketchInventory) -> Vec<LossNote> {
             native_count += 1;
         }
     }
-    if native_count != 0 {
-        losses.push(InventorLossCode::SketchMidpointCurveNative.note(format!(
+    losses.extend(InventorLossCode::SketchMidpointCurveNative.counted(native_count, |native_count| format!(
             "Retained {native_count} Inventor midpoint relation(s): control values or curve locus semantics remain unresolved."
         )));
-    }
     losses
 }
 

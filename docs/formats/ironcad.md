@@ -31,8 +31,9 @@ with this CLSID and these streams is an IronCAD scene. Legacy scenes without
 | `Image Data` | frame or raw | Embedded scene and texture images (§1.6). |
 | `Document Data` | raw | Scene path and unit names (§4). |
 | `Preview` | raw | Windows bitmap file, starting with `BM`. |
-| `HSF` | raw | HOOPS Stream File. |
-| `View`, `MetaInfo` | raw | |
+| `HSF` | raw | 12-byte prefix `(u32 11, u32 payload_len, u32 0)` followed by a `;; HSF V21.00` HOOPS Stream File. |
+| `View` | raw | 82-byte legacy (header `u16` `0x0501` or `0x0601`) or 98-byte modern (header `u16` `0x0b01`) record storing display flags and `f64` view parameters. |
+| `MetaInfo` | raw | 20-byte header of five little-endian `u32` words `(46, u32, 2, 0|1, u32)`. |
 | `Animation` | raw | Empty default animation container (§1.9). |
 | `PMIDraftDb` | raw | PMI draft database header and records (§1.5). |
 | `HSF_LIB`, `Public Access Cache` | raw | Empty. |
@@ -176,9 +177,11 @@ undecoded with `ironcad/scene.decode-pending`.
 
 ### 1.7 Presentation layers (`Shared Objects`)
 
-The `Shared Objects` stream is framed (§2) or raw. Alongside line-type, hatch,
-dimension, text, and table style objects, it stores presentation layer objects
-tagged with class GUID `{3DE2D03F-922D-11CF-AC2E-00A024581E5C}`:
+The `Shared Objects` stream is framed (§2) or raw. Alongside line-style
+(`0x3de2d029`), hatch-pattern (`0x3de00023`), dimension-style (`0x3de2d02b`),
+text-style (`0x3de2d001`), and table-style (`0x3de30032`) objects, it stores
+presentation layer objects tagged with class GUID
+`{3DE2D03F-922D-11CF-AC2E-00A024581E5C}`:
 
 - **Modern form:** a 12-byte header `(u32, 0, 0)` followed by the layer name
   and description in the UTF-16LE record-name form (§5), then `u32 4`,
@@ -864,7 +867,11 @@ conditions hold:
   face of the body. The vertices and the arcs of the two are the same.
 - The placement of the shape puts faces of the sweep on faces of the part
   result, with opposite normals where the shape removes material. The planes
-  must have two directions, or one face must be curved.
+  must have two directions, or one face must be curved. Free-form NURBS face
+  carriers (including under proper-rigid placement wrappers) are evaluated via
+  their nearest-point foot distance and oriented unit normal (`du × dv`,
+  negated when `normal_reversed` is set), and count as curved only when at
+  least two matched face samples have non-parallel normals.
 - An end through all of the part has no vertex of the part result past it.
 - The first shape of a part adds material. The one shape of a part has all of
   the faces of the part result and no others.
