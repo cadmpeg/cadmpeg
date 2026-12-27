@@ -24,29 +24,13 @@ fn id(name: &str) -> FeatureId {
 
 fn step(name: &str, operation: FeatureOperation) -> Feature {
     Feature {
-        id: id(name),
-        name: None,
         suppressed: Some(Dimension::Literal(false)),
-        definition: FeatureDefinition {
-            operation,
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        unstated: None,
-        native_ref: None,
+        ..Feature::new(id(name), FeatureDefinition::new(operation))
     }
 }
 
 fn unread<O: MemberOrder>() -> Selection<O> {
-    Selection {
-        at: Anchor::Input,
-        picks: Picks::Unread,
-        native: None,
-    }
+    Selection::new(Anchor::Input, Picks::Unread)
 }
 
 fn picked<O: MemberOrder>(targets: impl IntoIterator<Item = PickTarget>) -> Selection<O> {
@@ -65,23 +49,14 @@ fn apply(op: BooleanOp) -> Boolean {
 }
 
 fn extrude(body: BodyForm, boolean: Boolean, profile: ProfileRef) -> FeatureOperation {
-    FeatureOperation::Extrude(Box::new(Extrude {
+    FeatureOperation::Extrude(Box::new(Extrude::new(
         profile,
-        loops: None,
-        direction: None,
-        origin: None,
-        span: None,
-        draft: None,
-        fit: None,
-        outside: None,
-        sheet_cut: None,
-        output: SolidOutput {
+        SolidOutput {
             body: Some(body),
             boolean: Some(boolean),
+            ..SolidOutput::new()
         },
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    }))
+    )))
 }
 
 fn base() -> Feature {
@@ -125,38 +100,22 @@ fn family(name: &str, family: OperationFamily) -> Feature {
 }
 
 fn shell() -> Feature {
-    let operation = FeatureOperation::Shell(Box::new(ShellFeature {
-        bodies: None,
-        removed: unread(),
-        thickness: None,
-        faces: Vec::new(),
-        join: None,
-        face_meeting: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    }));
+    let operation = FeatureOperation::Shell(Box::new(ShellFeature::new(unread())));
     step("shell", operation)
 }
 
 fn delete_bodies() -> Feature {
-    let operation = FeatureOperation::DeleteBodies(Box::new(DeleteBodies {
-        bodies: unread(),
-        retain: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    }));
+    let operation = FeatureOperation::DeleteBodies(Box::new(DeleteBodies::new(unread())));
     step("delete", operation)
 }
 
 fn pattern(name: &str, seeds: PatternSeeds) -> Feature {
     let layout = PatternLayout::Native(cadmpeg_core::nonblank_literal!("synthetic:pattern"));
-    let operation = FeatureOperation::Pattern(Box::new(Pattern {
+    let operation = FeatureOperation::Pattern(Box::new(Pattern::new(
         seeds,
         layout,
-        instances: PatternInstances::Implicit(Vec::new()),
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    }));
+        PatternInstances::Implicit(Vec::new()),
+    )));
     step(name, operation)
 }
 
@@ -352,12 +311,7 @@ fn sheet_metal_steps_on_existing_walls_keep_the_solid() {
             BodyEffect::Unknown,
         ),
     ] {
-        let operation = FeatureOperation::SheetMetal(Box::new(SheetMetal {
-            kind,
-            allowance: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-        }));
+        let operation = FeatureOperation::SheetMetal(Box::new(SheetMetal::new(kind)));
         assert_eq!(effect(operation), expected);
     }
 }
