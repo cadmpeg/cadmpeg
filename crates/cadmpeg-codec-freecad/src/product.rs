@@ -1437,7 +1437,7 @@ fn project(
             title: None,
             bom_properties,
             bodies: selections
-                .get(*object)
+                .get(object)
                 .and_then(Option::as_ref)
                 .map_or(definition_bodies, |content| content.bodies.clone()),
             native_ref: native_record_id((*object).to_owned()),
