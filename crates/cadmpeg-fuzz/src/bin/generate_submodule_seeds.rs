@@ -430,6 +430,7 @@ fn generate_inventor_submodule_seeds() -> Result<(), SeedError> {
     )?;
     write_seed("seeds/dgn_codec", "minimal_v7", &synthetic_dgn_v7_seed())?;
     write_seed("seeds/dgn_codec", "minimal_v8", &synthetic_dgn_v8_seed()?)?;
+    write_seed("seeds/catiav4_codec", "minimal", &synthetic_catiav4_seed())?;
     write_seed("seeds/compound_snapshot", "minimal", &cfb)?;
     write_seed(
         "seeds/inventor_database",
@@ -1190,6 +1191,44 @@ fn synthetic_dgn_v8_seed() -> std::io::Result<Vec<u8>> {
             (3, "Dgn-Md", NO_SECTOR, NO_SECTOR),
         ],
     )
+}
+
+fn synthetic_catiav4_seed() -> Vec<u8> {
+    // Minimal valid 80-byte-framed CATIA V4 .model container with control, empty data, and terminator records.
+    const REC: usize = 80;
+    const SPACE: u8 = 0x40;
+    let mut out = Vec::with_capacity(REC * 9);
+    // Record 0: EBCDIC space-padded model name ("MIN")
+    let mut rec0 = [SPACE; REC];
+    rec0[0..3].copy_from_slice(&[0xD4, 0xC9, 0xD5]);
+    out.extend_from_slice(&rec0);
+    // Record 1: ASCII "CATIA   " + header version 7
+    let mut rec1 = [0_u8; REC];
+    rec1[0..8].copy_from_slice(b"CATIA   ");
+    rec1[0x20..0x24].copy_from_slice(&7_u32.to_be_bytes());
+    out.extend_from_slice(&rec1);
+    // Record 2: EBCDIC "ASCI" charset tag + platform code 120
+    let mut rec2 = [0_u8; REC];
+    rec2[48..52].copy_from_slice(&[0xC1, 0xE2, 0xC3, 0xC9]);
+    rec2[52..56].copy_from_slice(&120_u32.to_be_bytes());
+    out.extend_from_slice(&rec2);
+    // Chunk 0: 0xB0-byte (176B) control header padded to 240B
+    let ctrl_len: u32 = 0xB0;
+    let mut hdr0 = [SPACE; REC];
+    hdr0[0..4].copy_from_slice(&ctrl_len.to_be_bytes());
+    out.extend_from_slice(&hdr0);
+    let mut ctrl = vec![0_u8; 0xB0];
+    ctrl[0..4].copy_from_slice(&ctrl_len.to_be_bytes());
+    ctrl[0x50..0x58].copy_from_slice(&1.0_f64.to_be_bytes());
+    out.extend_from_slice(&ctrl);
+    out.resize(out.len() + (REC - (ctrl.len() % REC)), SPACE);
+    // Terminator records
+    for _ in 0..2 {
+        let mut sent = [SPACE; REC];
+        sent[0..4].copy_from_slice(&0xFFFF_FFFF_u32.to_be_bytes());
+        out.extend_from_slice(&sent);
+    }
+    out
 }
 
 fn synthetic_registry_seed() -> Vec<u8> {

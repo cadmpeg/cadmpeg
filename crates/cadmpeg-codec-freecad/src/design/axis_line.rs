@@ -17,10 +17,10 @@ use cadmpeg_ir::units::UnitVector3;
 use super::operand::{ReadLinePick, ReadSelection};
 use super::sketch_curve::SketchCurve;
 use super::{DesignReferenceGraph, PropertyRecord};
+use crate::brep::topology_transfer::TopologyOccurrence;
 use crate::brep::ShapePayloadMeta;
 use crate::native::ObjectRecord;
 use crate::product::ParentMap;
-use crate::topology_transfer::TopologyOccurrence;
 
 const LINE_CARRIERS: [&str; 7] = [
     "Axis",
@@ -266,7 +266,7 @@ fn selected(
             }
         }
         Selector::Edge(number) => {
-            let shape = required!(super::property(owned, "Shape"));
+            let shape = required!(crate::native::property(owned, "Shape"));
             let edges = if sketch.is_some() {
                 Edges::Lines
             } else {
@@ -365,7 +365,7 @@ fn sketch_lines(
     let frame = required!(super::sketch_frame(owned));
     let normal = required!(UnitVector3::normalized(frame.normal));
     let v_axis = frame.normal.cross(frame.u_axis);
-    let geometry = required!(super::property(owned, "Geometry"));
+    let geometry = required!(crate::native::property(owned, "Geometry"));
     let xml = ctx.parse_xml(geometry.xml.text(), "FreeCAD XML tree")?;
     let records =
         super::direct_counted_records(xml.tree(), "GeometryList", "Geometry", &geometry.id)?;

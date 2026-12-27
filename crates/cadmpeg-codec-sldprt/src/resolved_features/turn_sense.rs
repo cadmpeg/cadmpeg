@@ -1,7 +1,7 @@
 //! The turn sense a revolution object stores (sldprt.md §2.3).
 
 use super::{is_class_token, DeclaredEnd, CLASS_MARKER};
-use crate::carchive::declaration::declaration_at;
+use crate::declaration::declaration_at;
 use crate::layout::revolution_turn_block as turn;
 use crate::sole::sole;
 use cadmpeg_core::decode::View;

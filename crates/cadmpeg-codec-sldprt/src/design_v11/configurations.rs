@@ -58,7 +58,7 @@ pub(super) fn configurations(
             )
         })
         .collect::<Vec<_>>();
-    let Some(active) = crate::decode::active_configuration_position(source, &selectors) else {
+    let Some(active) = crate::container::active_configuration_position(source, &selectors) else {
         let mut named = NamedCount::default();
         for configuration in &native {
             named.push(neutral_configuration_id(&configuration.id)?.as_str());
@@ -179,6 +179,6 @@ pub(super) fn native_with_active<'a>(
             )
         })
         .collect::<Vec<_>>();
-    let active = crate::decode::active_configuration_position(source, &selectors)?;
+    let active = crate::container::active_configuration_position(source, &selectors)?;
     Some((native, active))
 }
