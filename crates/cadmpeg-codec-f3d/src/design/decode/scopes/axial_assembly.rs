@@ -50,10 +50,8 @@ pub(super) fn bind_joint_origin_frames_from_assemblies(
                     None,
                 ));
             }
-        }
-        if let Some((joint_origin, frame)) = exact_single_joint_origin_frame(bytes, scope) {
+        } else if let Some((joint_origin, frame)) = exact_single_joint_origin_frame(bytes, scope) {
             envelopes.push((scope.record_index, joint_origin, frame.transform));
-
             candidates.push((
                 joint_origin,
                 frame.transform,
@@ -117,7 +115,7 @@ pub(super) fn bind_joint_origin_frames_from_assemblies(
         else {
             continue;
         };
-        let divergent = origin_transform != transform;
+        let divergent = !origin_transform.agrees_with(transform);
         if divergent && !has_direct_frame {
             continue;
         }
@@ -363,7 +361,7 @@ fn exact_assembly_axial_component_operand_at(
     let construction_paired_class_tag =
         exact_indexed_header_at(bytes, paired_at, frame.reference_record_index)?;
     let construction_transform_at = start.checked_add(axial_carrier::OPERAND_TRANSFORM)?;
-    if rigid_transform_at(bytes, construction_transform_at)? != frame.transform {
+    if !rigid_transform_at(bytes, construction_transform_at)?.agrees_with(frame.transform) {
         return None;
     }
     let (first_axis_record_index, first_axis_record_index_offset) =
