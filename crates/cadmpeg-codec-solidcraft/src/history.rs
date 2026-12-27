@@ -1396,16 +1396,16 @@ fn decode_profile(
                         .outer
                         .iter()
                         .map(|usage| BoundaryUse {
-                            entity: usage.entity.clone(),
                             fragment: usage.fragment,
                             reversed: Some(usage.reversed),
+                            ..BoundaryUse::new(usage.entity.clone())
                         })
                         .collect();
                     targets.push(PickTarget::SketchRegion {
                         sketch: sketch_id.clone(),
                         region: SketchRegion {
                             outer,
-                            holes: Vec::new(),
+                            ..SketchRegion::new()
                         },
                     });
                 }

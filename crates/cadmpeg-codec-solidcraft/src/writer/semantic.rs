@@ -240,7 +240,7 @@ pub(super) fn patch(
             .flatten()
             .filter_map(|record| record.get("name").and_then(Value::as_str))
             .collect::<Vec<_>>();
-        let (edits, mut dropped) = if let (true, Some(object), Some((_, version))) = (
+        let (edits, dropped) = if let (true, Some(object), Some((_, version))) = (
             non_design_unchanged,
             source.document.as_object(),
             source
@@ -251,6 +251,7 @@ pub(super) fn patch(
         ) {
             let mut baseline = CadIr::empty();
             baseline.source = ir.source.clone();
+            // discarded-value: only baseline.design parameters are read by edits()
             let _ = crate::history::decode(
                 ctx,
                 object,
@@ -273,7 +274,6 @@ pub(super) fn patch(
             dropped.extend(edited_elsewhere(ctx, ir, baseline.ir())?);
             (edits, dropped)
         };
-        let _ = &mut dropped;
         let mut losses = Vec::new();
         let written = if edits.is_empty() {
             None
