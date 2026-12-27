@@ -40,6 +40,7 @@ mod flexes;
 mod helix;
 mod patches;
 mod projected_curves;
+mod sized_edges;
 mod split_lines;
 mod sweep_paths;
 mod thin_cuts;
