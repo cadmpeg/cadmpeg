@@ -6,7 +6,8 @@ use std::collections::HashMap;
 use cadmpeg_core::convert::truncate_f64_to_i64;
 
 use super::portable::Portable;
-use crate::index::FastBuildHasher;
+use crate::disjoint_set;
+use crate::identity_hash::FastBuildHasher;
 
 const MIN_CELL: f64 = 1.0e-6;
 
@@ -81,6 +82,18 @@ impl<P: Copy + Into<[f64; N]>, const N: usize> PointGrid<P, N> {
     /// is none.
     pub fn weld(&mut self, point: P) -> usize {
         self.first_near(point).unwrap_or_else(|| self.push(point))
+    }
+
+    /// For each point the lowest number of a point that a chain of near points
+    /// joins it to.
+    pub fn joints(&self) -> Vec<usize> {
+        let mut parents = (0..self.points.len()).collect::<Vec<_>>();
+        for (number, point) in self.points.iter().enumerate() {
+            for (other, _) in self.nearby(*point).filter(|(other, _)| *other < number) {
+                disjoint_set::union_to_least(&mut parents, other, number);
+            }
+        }
+        disjoint_set::roots(parents)
     }
 
     /// The number and the distance of each point near `point`, in no order.

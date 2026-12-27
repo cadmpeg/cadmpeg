@@ -2,7 +2,6 @@
 //! Model-space frames resolved from feature-section datum references.
 
 use crate::datum::DatumPlaneRecord;
-use crate::decode::uniqueness::exactly_one;
 use crate::feature::definitions::ReferencePlanes;
 use crate::feature::definitions::{
     placement_instructions, BinaryFlag, FeatureDefinition, FeatureParameterFrameKind,
@@ -14,6 +13,7 @@ use crate::surface::{
     sole_held_axis, unique_surface_row, OutlinePlane, PlaneEnvelopeRecord, PlaneLocalSystem,
     SurfaceKind, SurfaceParameterRecord, SurfaceRow,
 };
+use crate::uniqueness::{all_equal, exactly_one};
 use crate::vecmath::{add, dot, local_system_lanes, normalize, scale, unit_length};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::units::UnitVector3;
@@ -680,9 +680,7 @@ fn unique_carrier_reference_id(
     if let Some(id) = section.reference_plane_datum_geometry_id {
         return Some(id);
     }
-    let mut ids = unqualified_surface_reference_ids(section);
-    let id = ids.next()?;
-    ids.all(|candidate| candidate == id).then_some(id)
+    all_equal(unqualified_surface_reference_ids(section))
 }
 
 /// Turn an unoriented section frame as the stored orientation flags say.

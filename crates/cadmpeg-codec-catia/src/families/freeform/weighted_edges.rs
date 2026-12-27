@@ -23,7 +23,9 @@ use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::topology::{ParameterInterval, PcurveUse, Sense};
 use cadmpeg_ir::AnnotationBuilder;
 
-use super::{ConsolidatedCarrierChart, FamilyEntityAdmission};
+use super::ConsolidatedCarrierChart;
+use crate::admission::FamilyEntityAdmission;
+use crate::analytic::ChartMap;
 use crate::families::b2::records::{
     b2_cone_geometry, b2_cones_from_records, b2_cylinders_from_records, b2_edge_nodes_from_records,
     b2_sphere_geometry, b2_spheres_from_records, b2_tori_from_records, b2_torus_geometry,
@@ -365,7 +367,7 @@ fn resolve_support_surface_and_chart<'a>(
     support_ref: Option<AllocationReference>,
     face_surface: Option<(&'a cadmpeg_ir::ids::SurfaceId, &'a SolvedSurfaceGeometry)>,
     refusal: &mut crate::nurbs::LaneRefusals,
-) -> Option<(SolvedSurfaceGeometry, ConsolidatedCarrierChart<'a>, bool)> {
+) -> Option<(SolvedSurfaceGeometry, ConsolidatedCarrierChart, bool)> {
     if let Some(sref) = support_ref {
         if let Some(raw_support) = env.journal.resolve_reference(rep_index, sref) {
             let support_rec = env
@@ -452,9 +454,10 @@ fn resolve_support_surface_and_chart<'a>(
                         {
                             return Some((
                                 SolvedSurfaceGeometry::Cylinder(cyl),
-                                ConsolidatedCarrierChart::Cylinder {
-                                    radius: cyl.radius().get(),
-                                },
+                                ConsolidatedCarrierChart::Scaled(ChartMap::arc_lengths(
+                                    1.0,
+                                    [cyl.radius().get(), 1.0],
+                                )),
                                 false,
                             ));
                         }
@@ -463,7 +466,11 @@ fn resolve_support_surface_and_chart<'a>(
                 (ConsolidatedFamily::B, 0x29) => {
                     if let Some(cone) = env.cones.get(&support_rec.byte_offset()) {
                         if let SurfaceGeometry::Solved(solved) = b2_cone_geometry(cone) {
-                            return Some((solved, ConsolidatedCarrierChart::Cone { cone }, false));
+                            return Some((
+                                solved,
+                                ConsolidatedCarrierChart::Scaled(cone.chart()),
+                                false,
+                            ));
                         }
                     }
                 }
@@ -472,7 +479,7 @@ fn resolve_support_surface_and_chart<'a>(
                         if let SurfaceGeometry::Solved(solved) = b2_sphere_geometry(sphere) {
                             return Some((
                                 solved,
-                                ConsolidatedCarrierChart::Sphere { sphere },
+                                ConsolidatedCarrierChart::Scaled(sphere.chart()),
                                 false,
                             ));
                         }
@@ -483,7 +490,7 @@ fn resolve_support_surface_and_chart<'a>(
                         if let SurfaceGeometry::Solved(solved) = b2_torus_geometry(torus) {
                             return Some((
                                 solved,
-                                ConsolidatedCarrierChart::Torus { torus },
+                                ConsolidatedCarrierChart::Scaled(torus.chart()),
                                 false,
                             ));
                         }
@@ -993,21 +1000,13 @@ impl EdgeNodes {
             if let Some(node) =
                 b2_edge_nodes_from_records(data, std::slice::from_ref(record)).next()
             {
-                nodes
-                    .full
-                    .entry(tag)
-                    .and_modify(|entry| *entry = None)
-                    .or_insert(Some((index, node)));
+                cadmpeg_core::decode::insert_unique(&mut nodes.full, tag, (index, node));
             } else if let Some(endpoints) = record
                 .payload()
                 .and_then(|range| data.get(range))
                 .and_then(parse_four_ref_edge_node)
             {
-                nodes
-                    .four_ref
-                    .entry(tag)
-                    .and_modify(|entry| *entry = None)
-                    .or_insert(Some((index, endpoints)));
+                cadmpeg_core::decode::insert_unique(&mut nodes.four_ref, tag, (index, endpoints));
             }
         }
         nodes
@@ -1879,7 +1878,7 @@ pub(in crate::families) fn attach_with_journal(
         };
         procedure.replace_definition(ProceduralCurveDefinition::Intersection {
             context,
-            asm: *asm,
+            asm: asm.clone(),
             cache: *cache,
         });
         annotations.derived(&procedure.id, "definition")?;
@@ -2158,11 +2157,13 @@ mod tests {
         let coedge_id = CoedgeId::mint("catia:test:coedge#0").expect("ceid");
 
         ir.geometry.surfaces.push(Surface {
-            id: surface_id.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
             source_object: Some(
                 crate::assemble::cgm_source_key("carrier", format_args!("{:06x}", 5)).expect("key"),
             ),
+            ..Surface::new(
+                surface_id.clone(),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
+            )
         });
         let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
         let mut refusal = crate::nurbs::LaneRefusals::new();
@@ -2198,28 +2199,17 @@ mod tests {
             cadmpeg_ir::units::FinitePoint3::new(end_pt).expect("finite p1"),
             None,
         ));
-        ir.geometry.vertices.push(Vertex {
-            id: v0_id.clone(),
-            point: p0_id,
-            tolerance: None,
-        });
-        ir.geometry.vertices.push(Vertex {
-            id: v1_id.clone(),
-            point: p1_id,
-            tolerance: None,
-        });
-        ir.geometry.faces.push(Face {
-            id: face_id.clone(),
-            shell: ShellId::mint("catia:test:shell#0").expect("shid"),
-            surface: surface_id.clone(),
-            sense: Sense::Forward,
-            loops: FaceLoops::Unspecified {
+        ir.geometry.vertices.push(Vertex::new(v0_id.clone(), p0_id));
+        ir.geometry.vertices.push(Vertex::new(v1_id.clone(), p1_id));
+        ir.geometry.faces.push(Face::new(
+            face_id.clone(),
+            ShellId::mint("catia:test:shell#0").expect("shid"),
+            surface_id.clone(),
+            Sense::Forward,
+            FaceLoops::Unspecified {
                 loops: vec![loop_id.clone()],
             },
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+        ));
         ir.geometry.loops.push(Loop {
             id: loop_id.clone(),
             face: face_id,
@@ -2231,7 +2221,7 @@ mod tests {
                 context: IntcurveSupportContext::without_discontinuities(
                     std::array::from_fn(|_| IntcurveSupportSide {
                         surface: Some(surface_id.clone()),
-                        pcurve: None,
+                        ..IntcurveSupportSide::new()
                     }),
                     [0.0, 1.0],
                 )
@@ -2240,30 +2230,27 @@ mod tests {
                 cache: None,
             },
         ));
-        ir.geometry.curves.push(Curve {
-            id: curve_id,
-            geometry: CurveGeometry::Procedural {
+        ir.geometry.curves.push(Curve::new(
+            curve_id,
+            CurveGeometry::Procedural {
                 construction: proc_id,
                 cache: None,
             },
-            parameter_range: None,
-            source_object: None,
-        });
+        ));
         ir.geometry.edges.push(Edge {
-            id: edge_id.clone(),
-            carrier: EdgeCarrier::unbounded(Some(ir.geometry.curves[0].id.clone())),
             ends: Some(EdgeEnds::new(v0_id.clone(), v1_id.clone())),
-            tolerance: None,
+            ..Edge::new(
+                edge_id.clone(),
+                EdgeCarrier::unbounded(Some(ir.geometry.curves[0].id.clone())),
+            )
         });
-        ir.geometry.coedges.push(Coedge {
-            id: coedge_id.clone(),
-            owner_loop: loop_id,
-            edge: edge_id.clone(),
-            radial_next: coedge_id,
-            sense: Sense::Forward,
-            pcurves: Vec::new(),
-            use_curve: None,
-        });
+        ir.geometry.coedges.push(Coedge::new(
+            coedge_id.clone(),
+            loop_id,
+            edge_id.clone(),
+            coedge_id,
+            Sense::Forward,
+        ));
 
         let rev_map = super::super::standard_carriers::resolve_b2_revolutions(
             &ctx,

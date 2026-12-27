@@ -73,14 +73,10 @@ fn generated_nurbs_translations_define_a_blind_extrusion() {
         ]);
         let mut ir = CadIr::empty();
         ir.geometry.surfaces.extend([
-            Surface {
-                id: SurfaceId::mint("creo:visibgeom:surface#31".to_string())
-                    .expect("identity grammar"),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
-                    translated_surface(2.0),
-                )),
-                source_object: None,
-            },
+            Surface::new(
+                SurfaceId::mint("creo:visibgeom:surface#31".to_string()).expect("identity grammar"),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(translated_surface(2.0))),
+            ),
             model_surface(
                 32,
                 plane_geometry([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
@@ -89,18 +85,14 @@ fn generated_nurbs_translations_define_a_blind_extrusion() {
                 33,
                 plane_geometry([0.0, 0.0, 2.0], [0.0, 0.0, -1.0], [1.0, 0.0, 0.0]),
             ),
-            Surface {
-                id: SurfaceId::mint("creo:visibgeom:surface#34".to_string())
-                    .expect("identity grammar"),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
-                source_object: None,
-            },
-            Surface {
-                id: SurfaceId::mint("creo:visibgeom:surface#35".to_string())
-                    .expect("identity grammar"),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
-                source_object: None,
-            },
+            Surface::new(
+                SurfaceId::mint("creo:visibgeom:surface#34".to_string()).expect("identity grammar"),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
+            ),
+            Surface::new(
+                SurfaceId::mint("creo:visibgeom:surface#35".to_string()).expect("identity grammar"),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
+            ),
         ]);
         assert_eq!(
             generated_nurbs_translation_extent(

@@ -23,6 +23,7 @@ use crate::layout::{
 use crate::records::{FeatureHistory, FeatureInputLane};
 use crate::resolved_features::hops;
 use crate::resolved_features::scalars::FeatureObjects;
+use crate::sole::sole;
 
 /// The most own words an identity class writes (`sldprt.md` §2.3).
 const IDENTITY_OWN_WORDS: usize = 3;
@@ -324,8 +325,7 @@ fn appearance_face(
             })
             .unwrap_or_default(),
     };
-    let mut named = named.into_iter();
-    let (Some(face), None) = (named.next(), named.next()) else {
+    let Some(face) = sole(named) else {
         return FaceScope::Unresolved(identity, "the identity object names no single current face");
     };
     match inputs
@@ -387,15 +387,12 @@ fn feature_faces(inputs: &Inputs<'_>, source: u32, timestamp: u32) -> Option<Fea
     let [feature] = candidates.as_slice() else {
         return None;
     };
-    let mut nodes = inputs
+    let nodes = inputs
         .read
         .nodes
         .iter()
         .filter(|node| node.native_ref == feature.id);
-    nodes.next()?;
-    if nodes.next().is_some() {
-        return None;
-    }
+    sole(nodes)?;
     let mut objects = Vec::new();
     for lane in inputs.lanes {
         if let Some(span) = FeatureObjects::new(inputs.histories, lane).span(feature) {
@@ -421,15 +418,8 @@ fn feature_faces(inputs: &Inputs<'_>, source: u32, timestamp: u32) -> Option<Fea
     {
         let part = &object[..class.content.end()];
         let mut paths = 0;
-        let Some(last_marker) = class.content.end().checked_sub(15) else {
-            continue;
-        };
-        for at in class.content.start()..last_marker {
-            if part.get(at..at + 16)
-                != Some(&crate::resolved_features::selections::COMPACT_EDGE_VECTOR_MARKER)
-            {
-                continue;
-            }
+        let content = class.content.start()..class.content.end();
+        for at in crate::resolved_features::selections::component_vector_markers(part, content) {
             if let Some(components) =
                 crate::resolved_features::selections::component_vector_path_at(part, at)
             {

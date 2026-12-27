@@ -9,7 +9,6 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
-use cadmpeg_ir::codec::write::point_uses::uses_stay_at_point;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::geometry::pcurve::Pcurve;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
@@ -20,6 +19,7 @@ use cadmpeg_ir::topology::{
     AnchoredVertexUse, Coedge, Edge, Loop, LoopBoundary, LoopRing, PcurveUse, Sense,
 };
 use cadmpeg_ir::CadIr;
+use cadmpeg_lower::point_uses::uses_stay_at_point;
 
 use super::records::TopologyIndex;
 use super::{effective_topology_tolerance, topology_edge_explicit_tolerance};
@@ -63,9 +63,8 @@ fn with_vertex_uses(
     for id in tail.iter().chain(head) {
         if let Some((vertex, pcurves)) = poles.get(id) {
             vertex_uses.push(AnchoredVertexUse {
-                vertex: (*vertex).clone(),
-                after: after.clone(),
                 pcurves: pcurves.clone(),
+                ..AnchoredVertexUse::new((*vertex).clone(), after.clone())
             });
         } else {
             after = id;

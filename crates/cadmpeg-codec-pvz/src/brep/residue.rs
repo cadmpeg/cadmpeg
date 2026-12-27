@@ -6,7 +6,7 @@
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::ids::{BodyId, FaceId};
+use cadmpeg_ir::ids::{BodyId, FaceId, Identity};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::{Cause, GivenUpRecord};
 
@@ -14,6 +14,7 @@ use super::model::{
     ExactModel, Face, LeftOutFace, LoopDefect, RecordKind, SurfaceGeometry, UnknownBits,
 };
 use super::topology::Topology;
+use crate::ids::member_scope;
 use crate::loss::PvzLossCode;
 
 const RETAIN_RECORD_LIST: &str = "pvz_exact_record_list";
@@ -71,7 +72,7 @@ pub(super) fn unread_records(
                 ),
             };
             let loss = GivenUpRecord::new(
-                crate::ids::exact_record(member, record.kind, record.index),
+                exact_record(member, record.kind, record.index),
                 record.cause,
                 format_args!(
                     "geometry member {member:?}: the {what} {} {}, of type {}, at offset {} does \
@@ -85,7 +86,7 @@ pub(super) fn unread_records(
             )
             .costing(cost)
             .loss()
-            .with_entity(crate::ids::exact_record(member, record.kind, record.index).to_string());
+            .with_entity(exact_record(member, record.kind, record.index).to_string());
             charged(ctx, loss)
         })
         .collect()
@@ -242,4 +243,19 @@ pub(super) fn left_out_faces(
             charged(ctx, loss)
         })
         .collect()
+}
+
+fn exact_record(member: &str, kind: RecordKind, index: usize) -> Identity {
+    let namespace = match kind {
+        RecordKind::Surface | RecordKind::EmbeddedSurface => {
+            cadmpeg_ir::identity_namespace!("pvz", "model", "exact-surface-record")
+        }
+        RecordKind::EdgeCurve => {
+            cadmpeg_ir::identity_namespace!("pvz", "model", "exact-edge-record")
+        }
+        RecordKind::Pcurve => {
+            cadmpeg_ir::identity_namespace!("pvz", "model", "exact-pcurve-record")
+        }
+    };
+    Identity::compose(&namespace, member_scope(member).colon(index))
 }

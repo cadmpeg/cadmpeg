@@ -18,8 +18,8 @@ use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{MemberOrder, Members, PickTarget, Picked, Picks, Selection};
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface};
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{BodyId, FaceId, SurfaceId};
-use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::owners::BodyOwners;
 use cadmpeg_ir::topology::{Face, Region, Shell};
@@ -53,9 +53,12 @@ pub(super) fn start_carriers(
     (!carriers.is_empty()).then(|| carriers.into_iter().cloned().collect())
 }
 
+/// Gives the holes the faces at which they start. A hole of `elsewhere` starts in a state that
+/// another configuration stores too, so no one face serves both.
 pub(super) fn apply_plane_starts(
     features: &mut [Feature],
     starts: &[StateCarriers<'_>],
+    elsewhere: &HashSet<FeatureId>,
     current: &CurrentFaces<'_>,
     sketches: &[Sketch],
     entities: &[SketchEntity<Planar>],
@@ -66,6 +69,9 @@ pub(super) fn apply_plane_starts(
         let FeatureOperation::Hole(hole) = &mut feature.definition.operation else {
             continue;
         };
+        if elsewhere.contains(&feature.id) {
+            continue;
+        }
         let recorded = starts
             .iter()
             .find(|start| start.feature == &feature.id)
@@ -333,11 +339,7 @@ fn placement_frame<'a>(
 }
 
 fn on_sketch(plane: &PlaneSurface, frame: &FrameValue) -> bool {
-    let plane = FacePlane {
-        origin: plane.origin().get(),
-        normal: *plane.frame().axis().as_raw(),
-    };
-    plane.holds(frame.origin.get(), *frame.z_axis.as_raw())
+    FacePlane::of(plane).holds(frame.origin.get(), *frame.z_axis.as_raw())
 }
 
 fn set_resolved<O: MemberOrder>(selection: &mut Selection<O>, face: &FaceId) -> bool {
@@ -388,11 +390,10 @@ mod tests {
     }
 
     fn surface(name: &str, plane: PlaneSurface) -> Surface {
-        Surface {
-            id: SurfaceId::mint(format!("synthetic:body:surface#{name}")).unwrap(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)),
-            source_object: None,
-        }
+        Surface::new(
+            SurfaceId::mint(format!("synthetic:body:surface#{name}")).unwrap(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)),
+        )
     }
 
     fn face(name: &str, surface: &SurfaceId) -> Face {
@@ -400,16 +401,13 @@ mod tests {
     }
 
     fn face_in(name: &str, surface: &SurfaceId, body: &str) -> Face {
-        Face {
-            id: FaceId::mint(format!("synthetic:body:face#{name}")).unwrap(),
-            shell: ShellId::mint(format!("synthetic:body:shell#{body}")).unwrap(),
-            surface: surface.clone(),
-            sense: Sense::Forward,
-            loops: FaceLoops::Unspecified { loops: vec![] },
-            name: None,
-            color: None,
-            tolerance: None,
-        }
+        Face::new(
+            FaceId::mint(format!("synthetic:body:face#{name}")).unwrap(),
+            ShellId::mint(format!("synthetic:body:shell#{body}")).unwrap(),
+            surface.clone(),
+            Sense::Forward,
+            FaceLoops::Unspecified { loops: vec![] },
+        )
     }
 
     fn placed(faces: &[Face]) -> (Vec<Shell>, Vec<Region>) {
@@ -572,6 +570,7 @@ mod tests {
         surfaces: &'a [Surface],
         makers: &'a [usize],
         recorded: Option<&'a [FaceId]>,
+        elsewhere: bool,
         sketches: &'a [Sketch],
         entities: &'a [SketchEntity<Planar>],
     }
@@ -603,7 +602,11 @@ mod tests {
                     faces,
                 })
                 .collect();
-            apply_plane_starts(features, &carriers, &current, self.sketches, self.entities)
+            let elsewhere = self.elsewhere.then(|| id.clone()).into_iter().collect();
+            let (sketches, entities) = (self.sketches, self.entities);
+            apply_plane_starts(
+                features, &carriers, &elsewhere, &current, sketches, entities,
+            )
         }
     }
 
@@ -625,6 +628,28 @@ mod tests {
         .run(&mut features);
         assert_eq!(resolved_of(&features[1]), None);
         assert!(notes.is_empty());
+    }
+
+    /// Another configuration stores the state in which the hole starts.
+    #[test]
+    fn a_start_in_a_state_stored_twice_names_no_face() {
+        let shared = surface("shared", plane(0.0, 1.0));
+        let faces = [face("a", &shared.id)];
+        let surfaces = vec![shared];
+        for (elsewhere, resolved) in [(false, true), (true, false)] {
+            let mut features = vec![early("early"), hole(&sketch_positions(), None)];
+            let notes = Pass {
+                faces: &faces,
+                surfaces: &surfaces,
+                makers: &[0],
+                sketches: &[sketch(0.0, 1.0)],
+                elsewhere,
+                ..Pass::default()
+            }
+            .run(&mut features);
+            assert_eq!(resolved_of(&features[1]).is_some(), resolved);
+            assert_eq!(notes.is_empty(), !resolved);
+        }
     }
 
     #[test]

@@ -245,6 +245,58 @@ class CodecDependencyTests(TempSourceCase):
             self.assertEqual(policy._codec_format("cadmpeg-f3d-native"), "f3d")
 
 
+class ModuleLayersTests(TempSourceCase):
+    def crate(self, layers: str = "", **modules: str) -> list[policy.Finding]:
+        root = "".join(f"mod {name};\n" for name in modules)
+        self.write("crates/cadmpeg-ir/src/lib.rs", modules.pop("lib", "") + root)
+        for name, text in modules.items():
+            self.write(f"crates/cadmpeg-ir/src/{name}.rs", text)
+        if layers:
+            self.write("docs/module-layers.toml", layers)
+        return self.findings("module_layers")
+
+    def test_one_direction_passes(self) -> None:
+        self.assertEqual(self.crate(low="pub(crate) fn f() {}\n", high="use crate::low::f;\n"), [])
+
+    def test_a_cycle_fails_at_the_smaller_side(self) -> None:
+        found = self.crate(low="use crate::high::g;\n", high="use crate::low::{a, b};\nfn h() { crate::low::a() }\n")
+        self.assertEqual([(item.path, item.line) for item in found], [("crates/cadmpeg-ir/src/low.rs", 1)])
+        self.assertIn("high -> low -> high", found[0].message)
+
+    def test_each_spelling_of_a_reference_counts(self) -> None:
+        for text in ("use super::high::g;\n", "fn f() { crate::high::g() }\n", "use cadmpeg_ir::high::g;\n",
+                     "use crate::{high::g};\n", "use crate::G;\n", "macro_rules! m { () => { $crate::high::g() } }\n"):
+            with self.subTest(text):
+                found = self.crate(lib="pub use high::G;\n", low=text, high="use crate::low::f;\n")
+                self.assertEqual(len(found), 1)
+
+    def test_comments_strings_and_tests_do_not_count(self) -> None:
+        low = '// crate::high::g\nconst S: &str = "crate::high::g";\n#[cfg(test)]\nmod tests { use crate::high::g; }\n'
+        self.assertEqual(self.crate(low=low, high="use crate::low::f;\n"), [])
+
+    def test_a_longer_cycle_fails(self) -> None:
+        found = self.crate(a="use crate::b::x;\n", b="use crate::c::x;\n", c="use crate::a::x;\n")
+        self.assertIn("a -> b -> c -> a", found[0].message)
+
+    def test_a_listed_reference_passes_until_it_is_not_needed(self) -> None:
+        layers = '[cadmpeg-ir.backward]\nlow = ["high"]\n'
+        self.assertEqual(self.crate(layers, low="use crate::high::g;\n", high="use crate::low::f;\n"), [])
+        gone = self.crate(layers, low="\n", high="use crate::low::f;\n")
+        self.assertEqual([item.path for item in gone], ["docs/module-layers.toml"])
+        one_way = self.crate(layers, low="use crate::high::g;\n", high="\n")
+        self.assertIn("no longer closes a cycle", one_way[0].message)
+
+    def test_the_stated_order_rejects_an_upward_reference_without_a_cycle(self) -> None:
+        layers = '[cadmpeg-ir]\norder = [["low"], ["high"]]\n'
+        found = self.crate(layers, low="use crate::high::g;\n", high="\n")
+        self.assertEqual([(item.path, item.line) for item in found], [("crates/cadmpeg-ir/src/low.rs", 1)])
+        self.assertEqual(self.crate(layers, low="\n", high="use crate::low::f;\n"), [])
+
+    def test_a_table_for_a_missing_crate_or_module_fails(self) -> None:
+        self.assertEqual(len(self.crate('[cadmpeg-gone]\norder = []\n', low="\n")), 1)
+        self.assertEqual(len(self.crate('[cadmpeg-ir]\norder = [["gone"]]\n', low="\n")), 1)
+
+
 class ForeignNativeNamespaceTests(TempSourceCase):
     src = "crates/cadmpeg-codec-step/src"
 
@@ -1748,6 +1800,36 @@ class JsonSecondSerializerTests(TempSourceCase):
         self.write("crates/cadmpeg-derive/tests/name.rs",
                    "use serde_json::json;\nfn f() { serde_json::to_value(1); }\n")
         self.assertEqual(self.findings("json_second_serializer"), [])
+
+
+class RecordLiteralTest(unittest.TestCase):
+    FULL = """fn f() -> Vertex {
+    Vertex {
+        id,
+        point,
+        tolerance: None,
+    }
+}
+"""
+
+    def scan(self, crate: str, source: str) -> list:
+        path = policy.ROOT / "crates" / crate / "src/example.rs"
+        return policy.scan_record_literals({path: source})
+
+    def test_a_literal_that_names_every_field_fails(self) -> None:
+        (finding,) = self.scan("cadmpeg-codec-step", self.FULL)
+        self.assertEqual((finding.rule, finding.line), ("record_literals", 2))
+        self.assertIn("names every field of Vertex", finding.message)
+
+    def test_a_literal_over_its_constructor_passes(self) -> None:
+        source = "fn f() -> Vertex { Vertex { tolerance, ..Vertex::new(id, point) } }"
+        self.assertEqual(self.scan("cadmpeg-codec-step", source), [])
+
+    def test_an_unfinished_crate_is_left_alone(self) -> None:
+        literals = policy._RECORD_LITERALS
+        crate = min(literals.UNFINISHED, default=None)
+        if crate is not None:
+            self.assertEqual(self.scan(crate, self.FULL), [])
 
 
 if __name__ == "__main__":

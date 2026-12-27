@@ -16,9 +16,10 @@ use crate::layout::{
 };
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_f3d_native::bytes::{local_reference_target, TYPED_LOCAL_REFERENCE_LEN};
+use cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID;
 use cadmpeg_f3d_native::records::entity_header::SegmentType;
 use cadmpeg_f3d_native::records::feature::occurrence_transfer::{
-    DesignPasteOwner, COMPONENT_TYPE, CONTEXT_TYPE, OWNER_TYPE,
+    DesignPasteOwner, CONTEXT_TYPE, OWNER_TYPE,
 };
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 
@@ -27,6 +28,16 @@ const COLLECTION_VERSION: u32 = 0;
 const PLAIN_REFERENCE_LEN: usize = 11;
 
 pub(super) fn paired_owner(bytes: &[u8], paired: usize, index: u32) -> Option<u64> {
+    Some(paired_owner_reference(bytes, paired, index)?.0)
+}
+
+/// The target of [`paired_owner`], with the type that an inline-typed reference
+/// states.
+pub(in crate::design::decode) fn paired_owner_reference(
+    bytes: &[u8],
+    paired: usize,
+    index: u32,
+) -> Option<(u64, Option<&str>)> {
     (View::u32_le_at(bytes, paired.checked_add(7)?)? == index).then_some(())?;
     let mut view = View::over_retained(bytes);
     view.seek(paired.checked_add(indexed_header::LEN)?)?;
@@ -34,10 +45,7 @@ pub(super) fn paired_owner(bytes: &[u8], paired: usize, index: u32) -> Option<u6
         return None;
     }
     let mut cursor = 0;
-    let value = cadmpeg_f3d_native::bytes::take_reference(view.unread(), &mut cursor)?
-        .into_local()?
-        .0;
-    Some(value)
+    cadmpeg_f3d_native::bytes::take_reference(view.unread(), &mut cursor)?.into_local()
 }
 
 pub(super) fn context_owner(
@@ -73,7 +81,7 @@ pub(super) fn context_owner(
         is(collection, OWNER_TYPE).then_some((collection, tail))
     })?;
     let component = u32::try_from(paired_owner(bytes, paired, context)?).ok()?;
-    (is(component, COMPONENT_TYPE)
+    (is(component, COMPONENT_GUID)
         && records.offsets(collection).first().copied() == paired.checked_add(tail))
     .then_some(DesignPasteOwner {
         collection,

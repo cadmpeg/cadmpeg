@@ -98,12 +98,16 @@ impl Lane {
 }
 
 fn chain_and_arc() -> (Lane, [usize; 3]) {
+    chain_and_arc_with(LINE_TAG)
+}
+
+fn chain_and_arc_with(line_tag: u16) -> (Lane, [usize; 3]) {
     let mut lane = Lane::default();
     lane.payload.resize(64, 0);
-    lane.point(Some(7), 0.0, 0.0, &[(LINE_TAG, 0)]);
-    lane.point(None, 0.01, 0.0, &[(LINE_TAG, 0), (LINE_TAG, 1)]);
-    lane.point(None, 0.01, 0.01, &[(LINE_TAG, 1), (LINE_TAG, 2)]);
-    lane.point(None, 0.0, 0.01, &[(LINE_TAG, 2)]);
+    lane.point(Some(7), 0.0, 0.0, &[(line_tag, 0)]);
+    lane.point(None, 0.01, 0.0, &[(line_tag, 0), (line_tag, 1)]);
+    lane.point(None, 0.01, 0.01, &[(line_tag, 1), (line_tag, 2)]);
+    lane.point(None, 0.0, 0.01, &[(line_tag, 2)]);
     lane.point(None, 0.03, 0.0, &[(ARC_TAG, 0)]);
     lane.point(None, 0.02, 0.01, &[(ARC_TAG, 0)]);
     lane.point(None, 0.02, 0.0, &[]);
@@ -112,10 +116,106 @@ fn chain_and_arc() -> (Lane, [usize; 3]) {
     lane.line(None, 2, 3);
     lane.arc(Some(1), 4, 5, 6);
     lane.payload.resize(lane.payload.len() + 30, 0);
-    let horizontal = lane.row(4, 0, &[(LINE_TAG, 0)]);
-    let tangent = lane.row(6, 1, &[(ARC_TAG, 0), (LINE_TAG, 2)]);
+    let horizontal = lane.row(4, 0, &[(line_tag, 0)]);
+    let tangent = lane.row(6, 1, &[(ARC_TAG, 0), (line_tag, 2)]);
     let coincident = lane.row(9, 0, &[(POINT_TAG, 0), (POINT_TAG, 5)]);
     (lane, [horizontal, tangent, coincident])
+}
+
+#[test]
+fn a_scalar_operand_takes_the_record_of_the_array_that_its_lane_gives_the_tag() {
+    use crate::records::operand_tag::NativeOperandTag;
+    use crate::records::{FeatureInputOperand, FeatureInputOperandKind, SketchInputKind};
+    use crate::resolved_features::operands::resolve_scalar_operand_markers;
+
+    let (lane, _) = chain_and_arc();
+    let sketch = &lane_tables(&lane.payload)[0];
+    let marker = |kind, slot: usize, record: usize| {
+        let index = u32::try_from(slot).unwrap();
+        SketchInputEntity::new(
+            format!("{kind:?}-{slot}"),
+            "lane",
+            index,
+            u64::try_from(record).unwrap(),
+            kind,
+        )
+        .with_test_identity(Some(index), None)
+    };
+    let markers = [
+        (SketchInputKind::Point, &sketch.points),
+        (SketchInputKind::LineOrCircle, &sketch.lines),
+        (SketchInputKind::Arc, &sketch.arcs),
+    ]
+    .into_iter()
+    .flat_map(|(kind, records)| {
+        records
+            .iter()
+            .enumerate()
+            .map(move |(slot, &record)| marker(kind, slot, record))
+    })
+    .collect::<Vec<_>>();
+    let operand = |tag: u16, slot| FeatureInputOperand {
+        kind: FeatureInputOperandKind::Native(NativeOperandTag::try_from(tag).unwrap()),
+        entity_index: slot,
+        offset: 0,
+        reference_ref: "reference".into(),
+        entity_ref: None,
+    };
+    let operands = [operand(LINE_TAG, 1), operand(ARC_TAG, 0)];
+    let named = |handles: &LaneHandles| {
+        resolve_scalar_operand_markers(&markers, &operands, handles)
+            .into_iter()
+            .map(|marker| marker.map(SketchInputEntity::id))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        named(&LaneHandles::new(&lane.payload)),
+        [Some("LineOrCircle-1"), Some("Arc-0")]
+    );
+    assert_ne!(
+        named(&LaneHandles::default()),
+        [Some("LineOrCircle-1"), Some("Arc-0")]
+    );
+}
+
+/// The fixed reading knows tag `e1 80` as a line tag too, by object index.
+#[test]
+fn a_line_operand_takes_its_slot_where_the_fixed_reading_agrees_on_the_array() {
+    use crate::records::{FeatureInputOperand, FeatureInputOperandKind, SketchInputKind};
+    use crate::resolved_features::operands::resolve_scalar_operand_markers;
+
+    let (mut lane, _) = chain_and_arc_with(0x80e1);
+    let unplaced = lane_tables(&lane.payload)[0].points[6];
+    lane.payload[unplaced + 64..unplaced + 66].copy_from_slice(&[0x12, 0x00]);
+    let sketch = &lane_tables(&lane.payload)[0];
+    let markers = sketch
+        .lines
+        .iter()
+        .zip(1u32..)
+        .map(|(&record, index)| {
+            SketchInputEntity::new(
+                format!("line-{}", index - 1),
+                "lane",
+                index,
+                u64::try_from(record).unwrap(),
+                SketchInputKind::LineOrCircle,
+            )
+            .with_test_identity(Some(index), None)
+        })
+        .collect::<Vec<_>>();
+    let named = |slot| {
+        let operand = FeatureInputOperand {
+            kind: FeatureInputOperandKind::E1,
+            entity_index: slot,
+            offset: 0,
+            reference_ref: "reference".into(),
+            entity_ref: None,
+        };
+        resolve_scalar_operand_markers(&markers, &[operand], &LaneHandles::new(&lane.payload))[0]
+            .map(SketchInputEntity::id)
+    };
+    assert_eq!(named(1), Some("line-1"));
+    assert_eq!(named(3), None);
 }
 
 mod projection {
@@ -309,6 +409,30 @@ mod projection {
         assert!(matches!(
             by_row(&constraints, fixture.rows[0]).definition.kind(),
             SketchConstraintDefinitionInput::Native { .. }
+        ));
+    }
+
+    #[test]
+    fn two_sketches_with_equal_marker_counts_leave_the_choice_to_the_bound_sketch() {
+        let mut fixture = fixture();
+        for marker in &mut fixture.lane.sketch_entities {
+            if matches!(marker.kind(), SketchInputKind::Arc) {
+                marker.feature_ref = None;
+            }
+        }
+        let other = mint::<SketchId>("sldprt:model:sketch#test:2");
+        for entity in &mut fixture.entities {
+            if (0..5).any(|slot| entity.id().as_str().ends_with(&format!(":p{slot}"))) {
+                entity.sketch = other.clone();
+            }
+        }
+        let mut constraints = Vec::new();
+        project(&fixture, &mut constraints);
+        let horizontal = by_row(&constraints, fixture.rows[0]);
+        assert_eq!(horizontal.sketch, fixture.sketch);
+        assert!(matches!(
+            horizontal.definition.kind(),
+            SketchConstraintDefinitionInput::Horizontal { .. }
         ));
     }
 }

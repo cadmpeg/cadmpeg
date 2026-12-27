@@ -29,7 +29,8 @@ use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::units::{binding_allowance, COINCIDENCE_TOLERANCE};
 
-use super::{AsmBrep, FastMap};
+use super::AsmBrep;
+use crate::fast_hash::FastMap;
 
 pub(super) const EPS_KNOT_SPAN: f64 = 1.0e-9;
 /// Share of the largest coordinate that binary64 evaluation can leave on a
@@ -48,7 +49,7 @@ pub(super) fn restate_line_pcurves(
     ctx: &DecodeContext<'_>,
     out: &mut AsmBrep,
     stated: &[(CoedgeId, [f64; 2])],
-    resabs: Option<f64>,
+    resabs: Option<PositiveLength>,
 ) -> Result<(), CodecError> {
     let candidates = candidates(out, stated);
     if candidates.is_empty() {
@@ -58,7 +59,6 @@ pub(super) fn restate_line_pcurves(
         return Ok(());
     };
     let linear = resabs
-        .and_then(|value| PositiveLength::new(value * 10.0))
         .filter(|linear| linear.get() > COINCIDENCE_TOLERANCE)
         .unwrap_or(floor);
     let mut accepted = BTreeMap::new();

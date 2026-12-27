@@ -27,7 +27,7 @@ use super::super::tree::Plane;
 use super::{resolve, METRES_PER_MILLIMETRE};
 use crate::design_v11::profile_check;
 use crate::records::SketchRelationKind;
-use crate::resolved_features::write_prepare::GENERATED_NAME;
+use crate::writer::write_prepare::GENERATED_NAME;
 
 /// Largest sine of the angle between a sketch normal and the normal of its
 /// default plane.
@@ -247,10 +247,7 @@ impl<'a> Geometry<'a> {
                 DefiningRole::Center => CENTRE,
                 _ => continue,
             };
-            self.roles
-                .entry((&role.of, key))
-                .and_modify(|point| *point = None)
-                .or_insert(Some(index));
+            cadmpeg_core::decode::insert_unique(&mut self.roles, (&role.of, key), index);
         }
     }
 

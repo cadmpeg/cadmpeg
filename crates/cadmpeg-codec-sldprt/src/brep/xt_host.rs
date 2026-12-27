@@ -6,9 +6,9 @@
 //! scope, and binds the `SolidWorks` attribute families and node sequences
 //! the rest of the codec reads.
 
-use cadmpeg_ir::geometry::carrier_use::{drop_unused_carriers, CarrierArena};
 use cadmpeg_ir::geometry::torus_sheet::state_spindle_sheets;
 use cadmpeg_ir::ids::ProceduralSurfaceId;
+use cadmpeg_ir::queries::carrier_use::{drop_unused_carriers, CarrierArena};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -19,6 +19,7 @@ use cadmpeg_ir::document::{CadIr, SourceMeta};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{AnnotationBuilder, StreamName};
+use cadmpeg_parasolid::stream::{description_kind, DescriptionKind};
 use cadmpeg_parasolid::xt::attribute::{
     attribute_facts_with_primary, entity_51_records, entity_51_records_in,
 };
@@ -30,7 +31,6 @@ use cadmpeg_parasolid::xt::identity::{
 };
 use cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout;
 use cadmpeg_parasolid::xt::node_kind::NodeKind;
-use cadmpeg_parasolid::xt::stream::{description_kind, DescriptionKind};
 use cadmpeg_parasolid::xt::transfer::attribute::{
     attach_attributes, stream_attributes, StreamAttributes,
 };
@@ -187,7 +187,7 @@ pub(crate) fn decode_bodies_for_sketch(
             Ok(prefix) => prefix,
             Err(brep) => return Ok(brep),
         };
-        if crate::resolved_features::sketch_projection::kernel_snapshot_kind(
+        if crate::brep::xt_host::kernel_snapshot_kind(
             body.header,
             &prefix.decode.ir.geometry.bodies,
             prefix.extras.stats.synthetic_body_grouping,
@@ -757,7 +757,7 @@ impl XtHostHooks for SldprtXtHost {
 
     fn skip_lane_completion_for_bodies(&self, bodies: &[cadmpeg_ir::topology::Body]) -> bool {
         self.sketch_header.as_ref().is_some_and(|header| {
-            crate::resolved_features::sketch_projection::kernel_snapshot_kind(
+            crate::brep::xt_host::kernel_snapshot_kind(
                 header,
                 bodies,
                 self.extras.stats.synthetic_body_grouping,
@@ -837,11 +837,12 @@ impl XtHostHooks for SldprtXtHost {
 }
 
 fn release_retained_streams(decode: &mut cadmpeg_parasolid::xt::XtDecode) {
-    let retained: std::collections::HashSet<&str, cadmpeg_ir::index::FastBuildHasher> = decode
-        .unknowns
-        .iter()
-        .map(|record| record.id().as_str())
-        .collect();
+    let retained: std::collections::HashSet<&str, cadmpeg_ir::identity_hash::FastBuildHasher> =
+        decode
+            .unknowns
+            .iter()
+            .map(|record| record.id().as_str())
+            .collect();
     for surface in &mut decode.ir.geometry.surfaces {
         if let Some(record) = super::site::surface_opaque_record(&mut surface.geometry) {
             *record = None;
@@ -1009,16 +1010,17 @@ fn chart_approximations(
     use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
     use cadmpeg_ir::geometry::CurveGeometry;
     use cadmpeg_parasolid::xt::emitted::project::ApproximationEvent;
-    let charted: std::collections::HashSet<&str, cadmpeg_ir::index::FastBuildHasher> = curves
-        .iter()
-        .filter_map(|curve| match &curve.geometry {
-            CurveGeometry::Procedural {
-                construction,
-                cache: Some(_),
-            } => Some(construction.as_str()),
-            _ => None,
-        })
-        .collect();
+    let charted: std::collections::HashSet<&str, cadmpeg_ir::identity_hash::FastBuildHasher> =
+        curves
+            .iter()
+            .filter_map(|curve| match &curve.geometry {
+                CurveGeometry::Procedural {
+                    construction,
+                    cache: Some(_),
+                } => Some(construction.as_str()),
+                _ => None,
+            })
+            .collect();
     procedural_curves
         .iter()
         .filter(|procedural| charted.contains(procedural.id.as_str()))
@@ -1050,6 +1052,40 @@ fn blend_cache_loss(
         BlendCacheIssue::Unsolved { .. } => crate::loss::SldprtLossCode::GeometryBlendCacheUnsolved,
     };
     code.note(issue.to_string())
+}
+
+pub(crate) fn kernel_snapshot_kind(
+    header: &crate::parasolid::StreamHeader,
+    bodies: &[cadmpeg_ir::topology::Body],
+    synthetic_body_grouping: bool,
+) -> Option<cadmpeg_ir::topology::BodyKind> {
+    if !is_kernel_transmit_header(&header.description) || synthetic_body_grouping {
+        return None;
+    }
+    if bodies
+        .iter()
+        .any(|body| body.kind == cadmpeg_ir::topology::BodyKind::Solid)
+    {
+        Some(cadmpeg_ir::topology::BodyKind::Solid)
+    } else if is_numeric_kernel_schema(header.schema.value())
+        && bodies
+            .iter()
+            .any(|body| body.kind == cadmpeg_ir::topology::BodyKind::Sheet)
+    {
+        Some(cadmpeg_ir::topology::BodyKind::Sheet)
+    } else {
+        None
+    }
+}
+
+pub(crate) fn is_kernel_transmit_header(description: &str) -> bool {
+    description.starts_with(": TRANSMIT FILE")
+}
+
+fn is_numeric_kernel_schema(schema: &str) -> bool {
+    schema
+        .strip_prefix("SCH_")
+        .is_some_and(|rest| rest.as_bytes().first().is_some_and(u8::is_ascii_digit))
 }
 
 #[cfg(test)]

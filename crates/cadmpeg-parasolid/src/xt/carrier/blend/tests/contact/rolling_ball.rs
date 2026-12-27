@@ -40,9 +40,9 @@ fn rolling_ball_blend_parameters_invert_the_canal_surface_law() {
         let second =
             SurfaceId::mint("test:model:entity#synthetic:second-plane").expect("identity grammar");
         ir.geometry.surfaces.extend([
-            Surface {
-                id: first.clone(),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            Surface::new(
+                first.clone(),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                     cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
                         cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
                         Vector3::new(1.0, 0.0, 0.0),
@@ -50,11 +50,10 @@ fn rolling_ball_blend_parameters_invert_the_canal_surface_law() {
                     )
                     .unwrap(),
                 )),
-                source_object: None,
-            },
-            Surface {
-                id: second.clone(),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            ),
+            Surface::new(
+                second.clone(),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                     cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
                         cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
                         Vector3::new(0.0, 1.0, 0.0),
@@ -62,17 +61,16 @@ fn rolling_ball_blend_parameters_invert_the_canal_surface_law() {
                     )
                     .unwrap(),
                 )),
-                source_object: None,
-            },
+            ),
         ]);
         let first_spine_side = SurfaceId::mint("test:model:entity#synthetic:first-spine-side")
             .expect("identity grammar");
         let second_spine_side = SurfaceId::mint("test:model:entity#synthetic:second-spine-side")
             .expect("identity grammar");
         ir.geometry.surfaces.extend([
-            Surface {
-                id: first_spine_side.clone(),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            Surface::new(
+                first_spine_side.clone(),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                     cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
                         cadmpeg_ir::math::Point3::new(2.0, 0.0, 0.0),
                         Vector3::new(1.0, 0.0, 0.0),
@@ -80,11 +78,10 @@ fn rolling_ball_blend_parameters_invert_the_canal_surface_law() {
                     )
                     .unwrap(),
                 )),
-                source_object: None,
-            },
-            Surface {
-                id: second_spine_side.clone(),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            ),
+            Surface::new(
+                second_spine_side.clone(),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                     cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
                         cadmpeg_ir::math::Point3::new(0.0, 2.0, 0.0),
                         Vector3::new(0.0, 1.0, 0.0),
@@ -92,35 +89,31 @@ fn rolling_ball_blend_parameters_invert_the_canal_surface_law() {
                     )
                     .unwrap(),
                 )),
-                source_object: None,
-            },
+            ),
         ]);
         let spine = CurveId::mint("test:model:entity#synthetic:spine").expect("identity grammar");
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: spine.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+        ir.geometry.curves.push(Curve::new(
+            spine.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(
                 cadmpeg_ir::geometry::analytic::LineCurve::try_new(
                     cadmpeg_ir::math::Point3::new(2.0, 2.0, 0.0),
                     Vector3::new(0.0, 0.0, 1.0),
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        });
+        ));
         let surface =
             SurfaceId::mint("test:model:entity#synthetic:blend").expect("identity grammar");
         let construction =
             ProceduralSurfaceId::mint("test:model:entity#synthetic:blend-construction")
                 .expect("identity grammar");
-        ir.geometry.surfaces.push(Surface {
-            id: surface.clone(),
-            geometry: SurfaceGeometry::Procedural {
+        ir.geometry.surfaces.push(Surface::new(
+            surface.clone(),
+            SurfaceGeometry::Procedural {
                 construction: construction.clone(),
                 cache: None,
             },
-            source_object: None,
-        });
+        ));
         ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
             construction,
             ProceduralSurfaceDefinition::Blend(
@@ -185,6 +178,7 @@ fn rolling_ball_blend_parameters_invert_the_canal_surface_law() {
                                 )
                                 .into(),
                             ),
+                            ..IntcurveSupportSide::new()
                         },
                         IntcurveSupportSide {
                             surface: Some(second_spine_side),
@@ -198,6 +192,7 @@ fn rolling_ball_blend_parameters_invert_the_canal_surface_law() {
                                 )
                                 .into(),
                             ),
+                            ..IntcurveSupportSide::new()
                         },
                     ],
                     [0.0, 10.0],
@@ -478,12 +473,10 @@ fn rolling_ball_blend_parameters_invert_the_canal_surface_law() {
 
         let boundary_curve = CurveId::mint("test:model:entity#synthetic:blend-boundary-curve")
             .expect("identity grammar");
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: boundary_curve.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
-            source_object: None,
-        });
+        ir.geometry.curves.push(Curve::new(
+            boundary_curve.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
+        ));
         let _attached = ir.geometry.add_procedural_curve(
             &boundary_curve,
             ProceduralCurve::new(
@@ -504,10 +497,11 @@ fn rolling_ball_blend_parameters_invert_the_canal_surface_law() {
                                     )
                                     .into(),
                                 ),
+                                ..IntcurveSupportSide::new()
                             },
                             IntcurveSupportSide {
                                 surface: Some(surface.clone()),
-                                pcurve: None,
+                                ..IntcurveSupportSide::new()
                             },
                         ],
                         [0.0, 1.0],
@@ -520,10 +514,6 @@ fn rolling_ball_blend_parameters_invert_the_canal_surface_law() {
             ),
         );
         ir.geometry.edges.push(Edge {
-            id: EdgeId::mint("test:model:entity#synthetic:blend-boundary-edge")
-                .expect("identity grammar"),
-            carrier: cadmpeg_ir::topology::EdgeCarrier::new(Some(boundary_curve), Some([0.0, 1.0]))
-                .unwrap(),
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                 VertexId::mint("test:model:entity#synthetic:blend-boundary-start")
                     .expect("identity grammar"),
@@ -534,6 +524,12 @@ fn rolling_ball_blend_parameters_invert_the_canal_surface_law() {
                 cadmpeg_ir::scalar::PositiveLength::new(EPS_TOPOLOGY_TOLERANCE)
                     .expect("positive finite tolerance"),
             ),
+            ..Edge::new(
+                EdgeId::mint("test:model:entity#synthetic:blend-boundary-edge")
+                    .expect("identity grammar"),
+                cadmpeg_ir::topology::EdgeCarrier::new(Some(boundary_curve), Some([0.0, 1.0]))
+                    .unwrap(),
+            )
         });
         crate::xt::carrier::pcurves::complete_intersection_pcurves_from_opposite_charts(
             geometry_ctx,
@@ -692,9 +688,9 @@ fn rolling_ball_blend_parameters_invert_the_canal_surface_law() {
 
         let third =
             SurfaceId::mint("test:model:entity#synthetic:third-plane").expect("identity grammar");
-        ir.geometry.surfaces.push(Surface {
-            id: third.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        ir.geometry.surfaces.push(Surface::new(
+            third.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                 cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
                     cadmpeg_ir::math::Point3::new(0.0, 8.0, 0.0),
                     Vector3::new(0.0, 1.0, 0.0),
@@ -702,35 +698,31 @@ fn rolling_ball_blend_parameters_invert_the_canal_surface_law() {
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        });
+        ));
         let outer_spine =
             CurveId::mint("test:model:entity#synthetic:outer-spine").expect("identity grammar");
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: outer_spine.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+        ir.geometry.curves.push(Curve::new(
+            outer_spine.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(
                 cadmpeg_ir::geometry::analytic::LineCurve::try_new(
                     cadmpeg_ir::math::Point3::new(4.0, 6.0, 0.0),
                     Vector3::new(0.0, 0.0, 1.0),
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        });
+        ));
         let outer =
             SurfaceId::mint("test:model:entity#synthetic:outer-blend").expect("identity grammar");
         let outer_construction =
             ProceduralSurfaceId::mint("test:model:entity#synthetic:outer-blend-construction")
                 .expect("identity grammar");
-        ir.geometry.surfaces.push(Surface {
-            id: outer.clone(),
-            geometry: SurfaceGeometry::Procedural {
+        ir.geometry.surfaces.push(Surface::new(
+            outer.clone(),
+            SurfaceGeometry::Procedural {
                 construction: outer_construction.clone(),
                 cache: None,
             },
-            source_object: None,
-        });
+        ));
         ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
             outer_construction,
             ProceduralSurfaceDefinition::Blend(
@@ -963,47 +955,45 @@ fn two_plane_blend(
     use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId, SurfaceId};
 
     let mut ir = cadmpeg_ir::document::CadIr::empty();
-    let plane = |name: &str, normal: Vector3| Surface {
-        id: SurfaceId::mint(format!("test:model:entity#synthetic:{name}"))
-            .expect("identity grammar"),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                normal,
-                Vector3::new(0.0, 0.0, 1.0),
-            )
-            .unwrap(),
-        )),
-        source_object: None,
+    let plane = |name: &str, normal: Vector3| {
+        Surface::new(
+            SurfaceId::mint(format!("test:model:entity#synthetic:{name}"))
+                .expect("identity grammar"),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                    Point3::new(0.0, 0.0, 0.0),
+                    normal,
+                    Vector3::new(0.0, 0.0, 1.0),
+                )
+                .unwrap(),
+            )),
+        )
     };
     let first = plane("first-plane", Vector3::new(1.0, 0.0, 0.0));
     let second = plane("second-plane", Vector3::new(0.0, 1.0, 0.0));
     let supports = [first.id.clone(), second.id.clone()];
     ir.geometry.surfaces.extend([first, second]);
     let spine = CurveId::mint("test:model:entity#synthetic:spine").expect("identity grammar");
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: spine.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+    ir.geometry.curves.push(Curve::new(
+        spine.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
             cadmpeg_ir::geometry::analytic::LineCurve::try_new(
                 Point3::new(2.0, 2.0, 0.0),
                 spine_direction,
             )
             .unwrap(),
         )),
-        source_object: None,
-    });
+    ));
     let surface = SurfaceId::mint("test:model:entity#synthetic:blend").expect("identity grammar");
     let construction = ProceduralSurfaceId::mint("test:model:entity#synthetic:blend-construction")
         .expect("identity grammar");
-    ir.geometry.surfaces.push(Surface {
-        id: surface.clone(),
-        geometry: SurfaceGeometry::Procedural {
+    ir.geometry.surfaces.push(Surface::new(
+        surface.clone(),
+        SurfaceGeometry::Procedural {
             construction: construction.clone(),
             cache: None,
         },
-        source_object: None,
-    });
+    ));
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
         construction,
         ProceduralSurfaceDefinition::Blend(
@@ -1063,11 +1053,12 @@ fn support_ir(
     let mut ir = cadmpeg_ir::document::CadIr::empty();
     let support = cadmpeg_ir::ids::SurfaceId::mint("test:model:entity#synthetic:support")
         .expect("identity grammar");
-    ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
-        id: support.clone(),
-        geometry: SurfaceGeometry::Solved(geometry),
-        source_object: None,
-    });
+    ir.geometry
+        .surfaces
+        .push(cadmpeg_ir::geometry::Surface::new(
+            support.clone(),
+            SurfaceGeometry::Solved(geometry),
+        ));
     (ir, support)
 }
 
@@ -1215,5 +1206,429 @@ fn rolling_ball_contact_on_a_flat_cone_lies_on_the_generator_of_the_centre() {
             "{contact:?}"
         );
         assert!((Point3::distance(contact, center) - RADIUS).abs() <= CONTACT_TOLERANCE);
+    });
+}
+
+fn periodic_nurbs_ring(radius: f64, z: f64) -> (Vec<f64>, Vec<Point3>, Vec<f64>) {
+    let q = std::f64::consts::FRAC_PI_2;
+    let tau = std::f64::consts::TAU;
+    let w = std::f64::consts::FRAC_1_SQRT_2;
+    let knots = vec![
+        0.0,
+        0.0,
+        0.0,
+        q,
+        q,
+        2.0 * q,
+        2.0 * q,
+        3.0 * q,
+        3.0 * q,
+        tau,
+        tau,
+        tau,
+    ];
+    let ring = [
+        (radius, 0.0, 1.0),
+        (radius, radius, w),
+        (0.0, radius, 1.0),
+        (-radius, radius, w),
+        (-radius, 0.0, 1.0),
+        (-radius, -radius, w),
+        (0.0, -radius, 1.0),
+        (radius, -radius, w),
+        (radius, 0.0, 1.0),
+    ];
+    let points = ring.iter().map(|&(x, y, _)| Point3::new(x, y, z)).collect();
+    let weights = ring.iter().map(|&(_, _, wt)| wt).collect();
+    (knots, points, weights)
+}
+
+#[test]
+fn exact_rolling_ball_contact_wraps_periodic_nurbs_seam_and_slides_on_corner() {
+    use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
+
+    const RADIUS: f64 = 2.0;
+    crate::test_support::with_decode_context(|ctx| {
+        let (knots, ring, weights) = periodic_nurbs_ring(4.0, 0.0);
+        let rows = ring
+            .iter()
+            .map(|p| vec![Point3::new(p.x, p.y, 0.0), Point3::new(p.x, p.y, 10.0)])
+            .collect();
+        let w_rows = weights.iter().map(|&w| vec![w, w]).collect();
+        let periodic = NurbsSurface::from_lanes(
+            NurbsSurfaceAxis::new(2, knots, true),
+            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 10.0, 10.0], false),
+            NurbsSurfaceLanes::new(rows, Some(w_rows)),
+            false,
+        )
+        .unwrap();
+        let (ir, support) = support_ir(SolvedSurfaceGeometry::Nurbs(periodic));
+        let angle = -0.15_f64;
+        let center = Point3::new(6.0 * angle.cos(), 6.0 * angle.sin(), 5.0);
+        let expected = Point3::new(4.0 * angle.cos(), 4.0 * angle.sin(), 5.0);
+        let contact =
+            exact_contact_from_seed(ctx, &ir, &support, center, RADIUS, Point2::new(0.1, 5.0))
+                .expect("contact should wrap across periodic seam");
+        assert!(
+            Point3::distance(contact, expected) <= 1.0e-6,
+            "contact={contact:?} expected={expected:?}"
+        );
+    });
+}
+
+/// A ball of radius 2 between a plane and a cylinder, along a whole turn.
+fn ring_blend(periodic: bool) -> (cadmpeg_ir::document::CadIr, cadmpeg_ir::ids::SurfaceId) {
+    use cadmpeg_ir::geometry::blends::BlendSupport;
+    use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+    use cadmpeg_ir::geometry::{Curve, ProceduralSurface, Surface};
+    use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId, SurfaceId};
+
+    let mut ir = cadmpeg_ir::document::CadIr::empty();
+    let first =
+        SurfaceId::mint("test:model:entity#synthetic:seam-plane").expect("identity grammar");
+    let second = SurfaceId::mint("test:model:entity#synthetic:seam-cyl").expect("identity grammar");
+    ir.geometry.surfaces.extend([
+        Surface::new(
+            first.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                    Point3::new(0.0, 0.0, 0.0),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                )
+                .unwrap(),
+            )),
+        ),
+        Surface::new(
+            second.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+                cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+                    Point3::new(0.0, 0.0, 0.0),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                    10.0,
+                )
+                .unwrap(),
+            )),
+        ),
+    ]);
+    let (knots, points, weights) = periodic_nurbs_ring(8.0, 2.0);
+    let spine = CurveId::mint("test:model:entity#synthetic:seam-spine").expect("identity grammar");
+    ir.geometry.curves.push(Curve::new(
+        spine.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+            NurbsCurve::from_lanes(2, knots, points, Some(weights), periodic).unwrap(),
+        )),
+    ));
+    let surface =
+        SurfaceId::mint("test:model:entity#synthetic:seam-blend").expect("identity grammar");
+    let construction = ProceduralSurfaceId::mint("test:model:entity#synthetic:seam-blend-proc")
+        .expect("identity grammar");
+    ir.geometry.surfaces.push(Surface::new(
+        surface.clone(),
+        SurfaceGeometry::Procedural {
+            construction: construction.clone(),
+            cache: None,
+        },
+    ));
+    ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
+        construction,
+        ProceduralSurfaceDefinition::Blend(
+            cadmpeg_ir::geometry::surface_payloads::BlendSurfacePayload::try_new(
+                [
+                    Some(BlendSupport {
+                        surface: first,
+                        reversed: false,
+                    }),
+                    Some(BlendSupport {
+                        surface: second,
+                        reversed: false,
+                    }),
+                ],
+                Some(spine),
+                BlendRadiusLaw::constant(2.0).unwrap(),
+                BlendCrossSection::Circular,
+                None,
+            )
+            .unwrap(),
+        ),
+        None,
+    ));
+    (ir, surface)
+}
+
+#[test]
+fn a_grid_place_across_a_seam_does_not_hide_the_place_beside_the_point() {
+    use crate::xt::carrier::blend::{
+        blend_surface_parameter_grid_with_index_and_budget,
+        blend_surface_parameters_from_grid_for_fit_and_budget, BlendSectionDomain,
+    };
+    use crate::xt::carrier::geometry_work::{GeometryWorkBudget, MAX_ADAPTIVE_GEOMETRY_WORK};
+
+    crate::test_support::with_decode_context(|ctx| {
+        let (ir, surface) = ring_blend(false);
+        let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+        let budget = GeometryWorkBudget::from_context(ctx, MAX_ADAPTIVE_GEOMETRY_WORK);
+        let grid = blend_surface_parameter_grid_with_index_and_budget(&index, &surface, 0, &budget)
+            .unwrap()
+            .unwrap();
+        for turn in [0.1, std::f64::consts::TAU - 0.1] {
+            let target = blend_surface_point(ctx, &ir, &surface, turn, 0.5)
+                .unwrap()
+                .unwrap();
+            let found = blend_surface_parameters_from_grid_for_fit_and_budget(
+                &index,
+                &surface,
+                target,
+                1.0e-7,
+                &grid,
+                BlendSectionDomain::Canonical,
+                &budget,
+            )
+            .unwrap()
+            .expect("one of the nearest places leads to the point");
+            assert!((found.u - turn).abs() < 1.0e-6, "{found:?}");
+        }
+    });
+}
+
+#[test]
+fn a_grid_place_within_a_wide_tolerance_is_not_the_answer() {
+    use crate::xt::carrier::blend::{
+        blend_surface_parameter_grid_with_index_and_budget,
+        blend_surface_parameters_from_grid_for_fit_and_budget, BlendSectionDomain,
+    };
+    use crate::xt::carrier::geometry_work::{GeometryWorkBudget, MAX_ADAPTIVE_GEOMETRY_WORK};
+
+    crate::test_support::with_decode_context(|ctx| {
+        let (ir, surface) = ring_blend(false);
+        let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+        let budget = GeometryWorkBudget::from_context(ctx, MAX_ADAPTIVE_GEOMETRY_WORK);
+        let grid = blend_surface_parameter_grid_with_index_and_budget(&index, &surface, 0, &budget)
+            .unwrap()
+            .unwrap();
+        for turn in [0.9, 2.5] {
+            let target = blend_surface_point(ctx, &ir, &surface, turn, 0.5)
+                .unwrap()
+                .unwrap();
+            let found = blend_surface_parameters_from_grid_for_fit_and_budget(
+                &index,
+                &surface,
+                target,
+                10.0,
+                &grid,
+                BlendSectionDomain::Canonical,
+                &budget,
+            )
+            .unwrap()
+            .expect("the point is on the surface");
+            assert!((found.u - turn).abs() < 1.0e-6, "{found:?}");
+        }
+    });
+}
+
+#[test]
+fn a_search_from_the_same_starts_finds_the_known_feet_at_any_tolerance() {
+    use crate::xt::carrier::blend::{
+        blend_surface_parameter_grid_with_index_and_budget,
+        blend_surface_parameters_from_grid_for_fit_and_budget, BlendSectionDomain,
+    };
+    use crate::xt::carrier::geometry_work::GeometryWorkBudget;
+    use cadmpeg_core::decode::test_support::work_charged;
+
+    const GAP: f64 = 0.25;
+
+    crate::test_support::with_decode_context(|ctx| {
+        let (ir, surface) = ring_blend(false);
+        let place = blend_surface_point(ctx, &ir, &surface, 1.1, 0.5)
+            .unwrap()
+            .unwrap();
+        let point = Point3::new(place.x, place.y, place.z - GAP);
+        let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+        let known = GeometryWorkBudget::from_context(ctx, usize::MAX);
+        let grid = blend_surface_parameter_grid_with_index_and_budget(&index, &surface, 0, &known)
+            .unwrap()
+            .unwrap();
+        let find = |tolerance: f64, budget: &GeometryWorkBudget<'_>| {
+            work_charged(|| {
+                blend_surface_parameters_from_grid_for_fit_and_budget(
+                    &index,
+                    &surface,
+                    point,
+                    tolerance,
+                    &grid,
+                    BlendSectionDomain::Canonical,
+                    budget,
+                )
+                .unwrap()
+            })
+        };
+        let (narrow, searched) = find(1.0e-7, &known);
+        assert_eq!(narrow, None);
+        assert!(searched > 0);
+        let (wide, again) = find(2.0 * GAP, &known);
+        assert_eq!(again, 0);
+        let fresh = GeometryWorkBudget::from_context(ctx, usize::MAX);
+        assert!(wide.is_some());
+        assert_eq!(wide, find(2.0 * GAP, &fresh).0);
+
+        let work = fresh.consumed();
+        assert!(work > 32);
+        for part in 0..32 {
+            let short = GeometryWorkBudget::from_context(ctx, work * part / 32);
+            let (stopped, _) = find(2.0 * GAP, &short);
+            assert!(
+                stopped.is_none() || stopped == wide,
+                "{part}: {stopped:?} is where the work ran out"
+            );
+        }
+    });
+}
+
+#[test]
+fn a_chart_point_searches_the_blend_grid_once_for_all_its_seeds() {
+    use crate::xt::carrier::blend::{
+        blend_surface_parameter_grid_with_index_and_budget,
+        blend_surface_parameters_from_grid_for_fit_and_budget, BlendSectionDomain,
+    };
+    use crate::xt::carrier::geometry_work::GeometryWorkBudget;
+    use crate::xt::carrier::intersection::chart_samples::ChartSamples;
+    use crate::xt::carrier::support_uv::{
+        complete_support_uv_with_budget_and_endpoint_witnesses, CompletionLedger,
+        SerializedSupportUv, SupportUvCompletionScope, SupportUvLaneWork,
+    };
+    use cadmpeg_core::decode::test_support::work_charged;
+    use cadmpeg_core::decode::WorkBudget;
+    use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
+    use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+    use cadmpeg_ir::geometry::{Curve, ProceduralCurve};
+    use cadmpeg_ir::ids::{CurveId, ProceduralCurveId};
+
+    const FIT_TOLERANCE: f64 = 1.0e-7;
+
+    crate::test_support::with_decode_context(|ctx| {
+        let (mut ir, surface) = ring_blend(false);
+        let off_surface = [1.1, 1.2].map(|turn| {
+            let place = blend_surface_point(ctx, &ir, &surface, turn, 0.5)
+                .unwrap()
+                .unwrap();
+            Point3::new(place.x, place.y, place.z - 0.25)
+        });
+        let grid_work = {
+            let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+            let budget = GeometryWorkBudget::from_context(ctx, usize::MAX);
+            let grid =
+                blend_surface_parameter_grid_with_index_and_budget(&index, &surface, 0, &budget)
+                    .unwrap()
+                    .unwrap();
+            let (found, work) = work_charged(|| {
+                blend_surface_parameters_from_grid_for_fit_and_budget(
+                    &index,
+                    &surface,
+                    off_surface[0],
+                    FIT_TOLERANCE,
+                    &grid,
+                    BlendSectionDomain::Canonical,
+                    &budget,
+                )
+            });
+            assert_eq!(found.unwrap(), None);
+            work
+        };
+        let curve = CurveId::mint("test:model:entity#synthetic:off-blend").unwrap();
+        let procedural = ProceduralCurveId::mint("test:model:entity#synthetic:off-blend-proc")
+            .expect("identity grammar");
+        ir.geometry.curves.push(Curve::new(
+            curve.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(
+                cadmpeg_ir::geometry::analytic::LineCurve::try_new(
+                    off_surface[0],
+                    Vector3::new(1.0, 0.0, 0.0),
+                )
+                .unwrap(),
+            )),
+        ));
+        let side = |surface| IntcurveSupportSide {
+            surface,
+            ..IntcurveSupportSide::new()
+        };
+        let context = IntcurveSupportContext::try_new(
+            [side(Some(surface)), side(None)],
+            [0.0, 1.0],
+            [Vec::new(), Vec::new(), Vec::new()],
+        )
+        .unwrap();
+        let _attached = ir.geometry.add_procedural_curve(
+            &curve,
+            ProceduralCurve::new(
+                procedural.clone(),
+                ProceduralCurveDefinition::Intersection {
+                    context,
+                    asm: None,
+                    cache: None,
+                },
+            ),
+        );
+        let lane_work = |serialized: SerializedSupportUv| {
+            let pending = [(
+                procedural.clone(),
+                ChartSamples::from_test_values(off_surface.to_vec(), vec![0.0, 1.0]).unwrap(),
+                FIT_TOLERANCE,
+                serialized,
+            )];
+            let budget = || GeometryWorkBudget::from_context(ctx, usize::MAX);
+            let samples = || WorkBudget::new(usize::MAX);
+            let (done, work) = work_charged(|| {
+                complete_support_uv_with_budget_and_endpoint_witnesses(
+                    &mut ir.clone(),
+                    &pending,
+                    (&samples(), &budget()),
+                    (&samples(), &budget()),
+                    SupportUvCompletionScope {
+                        raises: &CompletionLedger::default(),
+                        endpoint_witnesses: &mut std::collections::BTreeMap::new(),
+                        lane_work: SupportUvLaneWork::default(),
+                        workers: 1,
+                    },
+                )
+            });
+            done.unwrap();
+            work
+        };
+        let unseeded = lane_work(SerializedSupportUv::default());
+        let seeds = Some(vec![[1.1, 0.5], [1.2, 0.5]]);
+        let seeded = lane_work(SerializedSupportUv::from_values([seeds.clone(), seeds]));
+        assert!(unseeded > grid_work, "{unseeded} {grid_work}");
+        assert!(
+            seeded < unseeded + grid_work,
+            "{seeded} {unseeded} {grid_work}"
+        );
+    });
+}
+
+#[test]
+fn refine_blend_surface_parameters_wraps_periodic_nurbs_spine_seam() {
+    crate::test_support::with_decode_context(|ctx| {
+        let (ir, surface) = ring_blend(true);
+        let target_u = std::f64::consts::TAU - 0.1;
+        let target = blend_surface_point(ctx, &ir, &surface, target_u, 0.5)
+            .unwrap()
+            .unwrap();
+        let refined =
+            refine_blend_surface_parameters(ctx, &ir, &surface, target, Point2::new(0.05, 0.5), 0)
+                .unwrap()
+                .expect("refined parameters across periodic spine seam");
+        let reached = blend_surface_point(ctx, &ir, &surface, refined.u, refined.v)
+            .unwrap()
+            .unwrap();
+        assert!(
+            Point3::distance(reached, target) < 1.0e-7,
+            "refined={refined:?} reached={reached:?} target={target:?}"
+        );
+        assert!(
+            refined.u > std::f64::consts::PI,
+            "expected wrapped spine u near TAU - 0.1, got {}",
+            refined.u
+        );
     });
 }

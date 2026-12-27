@@ -3,7 +3,7 @@
 
 use super::body_closures::stable_ref;
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
-use cadmpeg_f3d_native::history_records::keyed_rows::{sized_unique_rows, KeyedRows};
+use cadmpeg_f3d_native::history_records::keyed_rows::KeyedRows;
 use cadmpeg_f3d_native::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalEdge,
     AsmHistoricalOptionalCarrierBinding, AsmHistoricalPlane, AsmHistoricalPoint,
@@ -13,7 +13,7 @@ use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::Point3;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const EPS_CONE_SLOPE: f64 = 1.0e-9;
 
@@ -44,18 +44,6 @@ pub(super) fn plane_of_face(
     face: i64,
 ) -> Option<&AsmHistoricalPlane> {
     plane_of_surface(topology, surface_of_face(topology, face)?)
-}
-
-pub(super) fn sole_owners(
-    relations: &cadmpeg_f3d_native::history_records::SharedVec<AsmHistoricalRelation>,
-) -> FastMap<i64, Option<i64>> {
-    let members = relations.iter().flat_map(|relation| {
-        relation
-            .member_refs
-            .iter()
-            .map(|member| (*member, relation.owner_ref))
-    });
-    sized_unique_rows(relations.len(), members)
 }
 
 pub(super) struct ShellRanks {
@@ -384,6 +372,7 @@ pub(super) fn historical_topology(
             .collect(),
         pcurves: topology_some!(refs(brep.pcurves.iter().map(|entity| entity.id.as_str()))).into(),
         persistent_subentity_tags: cadmpeg_f3d_native::history_records::SharedVec::default(),
+        pick_tags: cadmpeg_f3d_native::history_records::SharedVec::default(),
         body_regions: topology_some!(relations(brep.bodies.iter().map(|body| {
             (
                 body.id.as_str(),
@@ -607,7 +596,46 @@ pub(crate) fn historical_topology_with_tags(
     topology
         .persistent_subentity_tags
         .sort_by_key(|tag| tag.entity_ref);
+    topology.pick_tags = pick_tags(&brep.asm).into();
     Ok(Some(topology))
+}
+
+/// The Design picks that the attributes of each face and edge of `brep` store,
+/// in entity order.
+fn pick_tags(
+    brep: &cadmpeg_asm::brep::AsmBrep,
+) -> Vec<cadmpeg_f3d_native::history_records::AsmHistoricalPickTags> {
+    use cadmpeg_ir::attributes::AttributeTarget;
+
+    let mut tagged = BTreeMap::<i64, (AsmHistoricalEntityKind, BTreeSet<u32>)>::new();
+    for attribute in &brep.attributes {
+        let (entity_kind, entity_ref) = match &attribute.target.entity {
+            AttributeTarget::Face(face) => {
+                (AsmHistoricalEntityKind::Face, stable_ref(face.as_str()))
+            }
+            AttributeTarget::Edge(edge) => {
+                (AsmHistoricalEntityKind::Edge, stable_ref(edge.as_str()))
+            }
+            _ => continue,
+        };
+        if let Some((entity_ref, pick)) = entity_ref.zip(crate::brep::tracked_pick(attribute)) {
+            tagged
+                .entry(entity_ref)
+                .or_insert_with(|| (entity_kind, BTreeSet::new()))
+                .1
+                .insert(pick);
+        }
+    }
+    tagged
+        .into_iter()
+        .map(|(entity_ref, (entity_kind, picks))| {
+            cadmpeg_f3d_native::history_records::AsmHistoricalPickTags {
+                entity_ref,
+                entity_kind,
+                picks: picks.into_iter().collect(),
+            }
+        })
+        .collect()
 }
 
 pub(super) fn body_design_links(

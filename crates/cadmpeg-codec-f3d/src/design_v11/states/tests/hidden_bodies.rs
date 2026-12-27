@@ -335,11 +335,6 @@ fn a_hidden_body_that_no_stated_state_holds_charges_a_loss() {
     ]);
     head.read.head_unnamed = BTreeSet::from([body("loose", None).id]);
     let evaluation = Evaluation {
-        id: evaluation_id(STREAM, 10).expect("an evaluation id"),
-        scope: definition.clone(),
-        configuration: None,
-        of: after("a"),
-        status: EvaluationStatus::Current,
         content: Some(StateContent {
             base: StateBase::Current(Position::After(Member::Feature(feature_id("a")))),
             delta: StateDelta {
@@ -350,7 +345,12 @@ fn a_hidden_body_that_no_stated_state_holds_charges_a_loss() {
                 ..StateDelta::default()
             },
         }),
-        native_ref: None,
+        ..Evaluation::new(
+            evaluation_id(STREAM, 10).expect("an evaluation id"),
+            definition.clone(),
+            after("a"),
+            EvaluationStatus::Current,
+        )
     };
     let held_eval = stated_bodies(std::slice::from_ref(&evaluation));
     let loss = unheld(
@@ -397,11 +397,6 @@ fn a_consumed_body_whose_scopes_no_item_owns_stays_in_the_states_and_charges_a_l
         PAIR_STREAM.clone_into(stream);
     }
     let evaluation = |bodies: Vec<Body>| Evaluation {
-        id: evaluation_id(STREAM, 10).expect("an evaluation id"),
-        scope: design.scope.definition.clone(),
-        configuration: None,
-        of: after("a"),
-        status: EvaluationStatus::Current,
         content: Some(StateContent {
             base: StateBase::Current(design.scope.at.clone()),
             delta: StateDelta {
@@ -412,7 +407,12 @@ fn a_consumed_body_whose_scopes_no_item_owns_stays_in_the_states_and_charges_a_l
                 ..StateDelta::default()
             },
         }),
-        native_ref: None,
+        ..Evaluation::new(
+            evaluation_id(STREAM, 10).expect("an evaluation id"),
+            design.scope.definition.clone(),
+            after("a"),
+            EvaluationStatus::Current,
+        )
     };
     let stating = [evaluation(vec![body("hidden", None)])];
     let silent = [evaluation(Vec::new())];

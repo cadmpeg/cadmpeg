@@ -12,6 +12,7 @@
 //! <!-- /generated: capability ironcad -->
 
 mod acis;
+mod animation;
 mod appearance;
 mod binding;
 mod container;

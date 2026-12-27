@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Rewrite the identities owned by these fields.
 
-use super::{AttributeJson, AttributeTarget, AttributeValue, SourceAttribute};
+use super::AttributeTarget;
 use crate::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -80,35 +80,3 @@ impl RewriteIdentities for AttributeTarget {
         })
     }
 }
-
-rewrite_enum!(AttributeValue, []; {
-    Integer(field0),
-    Float(field0),
-    Quantity {value, quantity},
-    String(field0),
-    Boolean(field0),
-    Reference(field0),
-    Parameter(field0),
-    Vector(field0),
-    SubReference {object, subelements},
-    ExternalReference {document, object, subelements},
-    EmptyReference,
-});
-rewrite_enum!(AttributeJson, []; {
-    Null,
-    Boolean(field0),
-    Integer(field0),
-    Unsigned(field0),
-    Float(field0),
-    String(field0),
-    Array(field0),
-    Object(field0),
-});
-rewrite_record!(SourceAttribute, []; {id, target, name, values});
-
-one_zero_enum!(AttributeTarget; {
-    Document, Body(value), Face(value), Shell(value), Loop(value), Coedge(value), Edge(value),
-    Vertex(value), Region(value), Surface(value), Curve(value), Point(value), Feature(value),
-    Sketch(value), Parameter(value), ProductDefinition(value), Occurrence(value),
-    Tessellation(value), Pmi(value), Drawing(value), Configuration(value), Record {arena, id},
-});

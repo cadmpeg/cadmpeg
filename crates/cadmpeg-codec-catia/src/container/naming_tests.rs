@@ -8,7 +8,7 @@ use std::io::Cursor;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_ir::codec::Codec;
 
-use super::summarize;
+use crate::summary::summarize;
 use crate::test_support::test_container::{external_reference_segment, outer_body_catpart};
 use crate::CatiaCodec;
 
@@ -23,7 +23,7 @@ fn storage_property_parser_enumerates_external_catia_documents() {
     assert_eq!(references[1].target, "Assembly.CATProduct");
 
     let scan = crate::test_support::with_service_context(|ctx| {
-        crate::container::scan_bytes(ctx, outer_body_catpart(&bytes))
+        crate::families::scan::FamilyScan::read(ctx, outer_body_catpart(&bytes))
     })
     .expect("scan the container");
     let summary = crate::test_support::with_service_context(|ctx| summarize(ctx, &scan))
@@ -91,11 +91,11 @@ fn zero_identifier_block_is_the_document_name() {
     assert!(super::document_name(&external).is_none());
 
     let scan = crate::test_support::with_service_context(|ctx| {
-        crate::container::scan_bytes(ctx, outer_body_catpart(&own))
+        crate::families::scan::FamilyScan::read(ctx, outer_body_catpart(&own))
     })
     .expect("scan the container");
     assert_eq!(scan.document_name.as_deref(), Some("Bracket.CATPart"));
-    let matched = crate::dialect::classify(&scan).expect("classify");
+    let matched = crate::dialect::classify(&scan, scan.variant).expect("classify");
     let source = crate::assemble::source_meta(&scan, &matched, &mut Vec::new()).expect("source");
     assert_eq!(
         source

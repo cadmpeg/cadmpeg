@@ -31,15 +31,14 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FiniteVector, NonzeroVector};
 use cadmpeg_ir::CadIr;
 
-use super::{
-    neutral_drawing_id, role_of, scalar_property, source_links, vector_property, LinkTargets, Role,
-};
+use super::{scalar_property, source_links, vector_property};
 use crate::annotation::hosts::Hosts;
-use crate::annotation::{
-    bool_property, enumeration_entry, enumeration_property, optional_scalar_property,
-};
+use crate::annotation::optional_scalar_property;
 use crate::design::{draft, is_design_object};
+use crate::drawing_roles::neutral_drawing_id;
+use crate::drawing_roles::{role_of, LinkTargets, Role};
 use crate::facts::{attribute, link_targets, link_text, point, Facts};
+use crate::facts::{bool_property, enumeration_entry, enumeration_property};
 use crate::loss::FreecadLossCode;
 use crate::native::{id_key, sole_named_property, DrawingRecord, ObjectRecord, PropertyRecord};
 
@@ -171,9 +170,7 @@ pub(crate) fn resolve_targets(
         let mut own = HashMap::new();
         for (native, target) in stated {
             if let Some(native) = native {
-                own.entry(id_key(native).to_owned())
-                    .and_modify(|claimed| *claimed = None)
-                    .or_insert(Some(target));
+                cadmpeg_core::decode::insert_unique(&mut own, id_key(native).to_owned(), target);
             }
         }
         for (object, target) in own {
@@ -563,12 +560,11 @@ impl Reader<'_, '_> {
         placements: &HashMap<&str, Placement>,
     ) -> Result<Sheet, CodecError> {
         Ok(Sheet {
-            revision: None,
-            size: None,
             template: self.link("Template", targets, Role::Template),
             items: self.items(Role::Sheet, targets, hosts, &graph.inside, placements),
             scale: self.scale(None)?,
             projection: self.projection(&["First angle", "Third angle"])?,
+            ..Sheet::new()
         })
     }
 
@@ -602,6 +598,7 @@ impl Reader<'_, '_> {
             scale: self.scale(scale_from)?,
             scale_from,
             projection: self.projection(&["Default", "First angle", "Third angle"])?,
+            ..ProjectionGroup::new()
         })
     }
 
@@ -614,6 +611,7 @@ impl Reader<'_, '_> {
         Ok(Clip {
             items: self.items(Role::Clip, targets, hosts, &BTreeSet::new(), placements),
             size: self.size()?,
+            ..Clip::new()
         })
     }
 
@@ -776,9 +774,9 @@ impl Reader<'_, '_> {
                     }
                     let placed = link.object().and_then(|object| placements.get(object));
                     items.push(Placed {
-                        drawing: id.clone(),
                         position: placed.and_then(|placed| placed.position),
                         rotation: placed.and_then(|placed| placed.rotation),
+                        ..Placed::new(id.clone())
                     });
                 }
                 _ if link.object().is_some_and(|object| hosts.places(object)) => {}

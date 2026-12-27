@@ -11,15 +11,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::taken_names::TakenNames;
-use cadmpeg_ir::codec::write::lowering::{lowering_report, FreezeCut};
 use cadmpeg_ir::codec::write::{
     evaluation_missing, parameter_flattened, parameter_renamed, value_unwritable,
 };
 use cadmpeg_ir::design::configuration::DesignConfiguration;
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::dimension::Dimension as Value;
-use cadmpeg_ir::design::edit::state_view::CurrentResult;
-use cadmpeg_ir::design::edit::{ConfiguredFeature, EditError};
 use cadmpeg_ir::design::expr::{Expression, Node};
 use cadmpeg_ir::design::feature::{
     BesideOperation, Feature as DesignFeature, FeatureDefinition, FeatureOperation, FuzzyTolerance,
@@ -38,16 +35,21 @@ use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picks};
 use cadmpeg_ir::design::timeline::Timelines;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::edit::ConfiguredFeature;
+use cadmpeg_ir::queries::state_view::CurrentResult;
+use cadmpeg_ir::queries::EditError;
 use cadmpeg_ir::report::export::LoweringReport;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::ArenaRecord;
 use cadmpeg_ir::topology::BodyKind;
+use cadmpeg_lower::freeze::{self, Effect, Timeline};
+use cadmpeg_lower::lowering::lowering_report;
 
 use super::extrude::{Extrusion, DEPTH_NAME};
 use super::Feature;
 use crate::design_v11::profile_check;
 use crate::loss::SldprtLossCode;
-use crate::resolved_features::write_prepare::GENERATED_NAME;
+use crate::writer::write_prepare::GENERATED_NAME;
 
 mod sketch;
 #[cfg(test)]
@@ -70,7 +72,7 @@ pub(in crate::writer) struct Plan<'a> {
 struct Row<'a> {
     feature: &'a DesignFeature,
     name: Option<String>,
-    held: bool,
+    effect: Effect,
 }
 
 impl<'a> Plan<'a> {
@@ -323,22 +325,22 @@ impl<'a> Plan<'a> {
         ir: &CadIr,
         stored: Vec<NonBlankString>,
     ) -> Result<LoweringReport, CodecError> {
-        let frozen = self
+        let steps = self
             .rows
             .iter()
-            .filter(|row| row.held && row.name.is_none())
-            .map(|row| row.feature.id.clone())
+            .map(|row| freeze::Step {
+                feature: &row.feature.id,
+                effect: row.effect,
+            })
             .collect::<Vec<_>>();
-        let cut = frozen
-            .first()
-            .cloned()
+        let cut = ir
+            .root_scope()
             .filter(|_| !stored.is_empty())
-            .map(|trigger| FreezeCut {
-                targets: stored,
-                trigger,
-                frozen,
-                downstream: Vec::new(),
-            });
+            .and_then(|scope| {
+                let configuration = scope.active_configuration.as_ref();
+                Timeline::new(ir, &scope.definition, configuration, steps).at_end(None)
+            })
+            .map(|boundary| boundary.written_as(stored));
         let rows = self.rows.iter().map(|row| {
             let targets = row.name.as_deref().map(NonBlankString::new);
             (row.feature, targets.map(|name| name.into_iter().collect()))
@@ -416,10 +418,19 @@ impl<'a> Step<'a> {
     }
 
     fn row(&self, ir: &CadIr, name: Option<String>) -> Row<'a> {
+        let effect = if self.rolled_back {
+            Effect::RolledBack
+        } else if self.is_stateless(ir) {
+            Effect::Keeps
+        } else if name.is_some() {
+            Effect::Stated
+        } else {
+            Effect::Builds
+        };
         Row {
             feature: self.feature,
             name,
-            held: !self.rolled_back && !self.is_stateless(ir),
+            effect,
         }
     }
 
@@ -459,10 +470,7 @@ fn steps<'a>(
             ordered(root),
             Step {
                 feature,
-                state: states.remove(&feature.id).unwrap_or(ConfiguredFeature {
-                    suppressed: None,
-                    definition: None,
-                }),
+                state: states.remove(&feature.id).unwrap_or(ConfiguredFeature::new()),
                 unordered: main != Some(root.id())
                     || about.iter().any(|(container, _)| {
                         matches!(container, Container::Unordered { members, .. } if members.len() > 1)

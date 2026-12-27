@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::resolved_features::stream_votes::StreamVotes;
 use std::collections::HashSet;
 
 use cadmpeg_ir::design::configuration::{DesignConfiguration, Overrides};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::{ConfigurationId, ContainerId, FeatureId};
-use cadmpeg_ir::design::ops::body::PatternSeeds;
+use cadmpeg_ir::design::ops::body::{PatternInstances, PatternSeeds};
 use cadmpeg_ir::design::ops::shared::PatternLayout;
 use cadmpeg_ir::design::options::{Boolean, BooleanOp, NativeOption};
 use cadmpeg_ir::design::refs::Position;
@@ -20,7 +21,7 @@ use super::super::super::states::booleans;
 use super::super::{
     assert_no_design_findings, no_ids, objects, part_with_history, timeline_feature,
 };
-use crate::carchive::reader::TablePatternData;
+use crate::carchive::reader::{TablePatternData, TablePatternSkipped};
 use crate::carchive::PatternSeeds as SeedList;
 use crate::loss::SldprtLossCode;
 use crate::resolved_features::datums::{AxesFrame, Datums};
@@ -97,7 +98,7 @@ fn run_table_pattern(csys_frame: Option<AxesFrame>, table: Option<TablePatternDa
     }
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let stated = crate::design_read::DesignRead {
-        nodes: crate::design_read::nodes::read(&native.feature_histories, &datums, lanes).unwrap(),
+        nodes: crate::node_read::read(&native.feature_histories, &datums, lanes).unwrap(),
         parameters: crate::history::parameters::project_parameters(&ctx, &native.feature_histories)
             .unwrap(),
         ..Default::default()
@@ -164,7 +165,7 @@ fn a_table_pattern_states_seeds_ordered_points_coordinate_system_and_reference()
         coordinate_system: Some(24),
         reference_point: [0.012, 0.016, 0.008],
         has_selected_reference_point: false,
-        has_skipped_instances: false,
+        skipped_instances: TablePatternSkipped::Rows(Vec::new()),
     };
     let TableRun {
         feature,
@@ -181,6 +182,7 @@ fn a_table_pattern_states_seeds_ordered_points_coordinate_system_and_reference()
         panic!("expected pattern operation");
     };
     assert!(matches!(&pattern.layout, PatternLayout::Native(_)));
+    assert_eq!(pattern.instances, PatternInstances::Implicit(Vec::new()));
     let PatternSeeds::Features { features, .. } = &pattern.seeds else {
         panic!("expected feature seeds");
     };
@@ -265,7 +267,7 @@ fn a_table_pattern_reports_selected_reference_skipped_instances_and_unresolved_f
         coordinate_system: Some(24),
         reference_point: [0.009, 0.011, 0.008],
         has_selected_reference_point: true,
-        has_skipped_instances: false,
+        skipped_instances: TablePatternSkipped::Rows(Vec::new()),
     };
     let TableRun {
         feature, unread, ..
@@ -288,13 +290,13 @@ fn a_table_pattern_reports_selected_reference_skipped_instances_and_unresolved_f
         ])
     );
 
-    // Skipped instances only.
+    // Unreadable skipped instances only.
     let skipped_only = TablePatternData {
         points: vec![[0.02, 0.01], [0.05, 0.01]],
         coordinate_system: Some(24),
         reference_point: [0.009, 0.011, 0.008],
         has_selected_reference_point: false,
-        has_skipped_instances: true,
+        skipped_instances: TablePatternSkipped::Unread,
     };
     let TableRun {
         feature, unread, ..
@@ -306,6 +308,7 @@ fn a_table_pattern_reports_selected_reference_skipped_instances_and_unresolved_f
         .native_options
         .keys()
         .any(|k| k.to_string() == "sldprt:table_pattern_reference_mode"));
+    assert_eq!(pattern.instances, PatternInstances::Implicit(Vec::new()));
     assert_eq!(
         unread_for(&unread, &feature.id),
         HashSet::from([
@@ -320,7 +323,7 @@ fn a_table_pattern_reports_selected_reference_skipped_instances_and_unresolved_f
         coordinate_system: Some(24),
         reference_point: [0.009, 0.011, 0.008],
         has_selected_reference_point: false,
-        has_skipped_instances: false,
+        skipped_instances: TablePatternSkipped::Rows(Vec::new()),
     };
     let TableRun {
         feature, unread, ..
@@ -375,7 +378,7 @@ fn a_table_pattern_reports_unread_when_walked_data_or_csys_is_missing() {
         coordinate_system: Some(999),
         reference_point: [0.01, 0.01, 0.005],
         has_selected_reference_point: false,
-        has_skipped_instances: false,
+        skipped_instances: TablePatternSkipped::Rows(Vec::new()),
     };
     let TableRun {
         feature, unread, ..
@@ -415,14 +418,14 @@ fn a_table_pattern_preserves_configuration_specific_losses() {
         coordinate_system: Some(24),
         reference_point: [0.015, 0.015, 0.010],
         has_selected_reference_point: false,
-        has_skipped_instances: false,
+        skipped_instances: TablePatternSkipped::Rows(Vec::new()),
     };
     let other_table = TablePatternData {
         points: vec![[0.045, 0.015], [0.075, 0.015]],
         coordinate_system: Some(24),
         reference_point: [0.010, 0.012, 0.010],
         has_selected_reference_point: true,
-        has_skipped_instances: true,
+        skipped_instances: TablePatternSkipped::Unread,
     };
 
     let walked_clean =
@@ -435,8 +438,7 @@ fn a_table_pattern_preserves_configuration_specific_losses() {
 
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let stated = crate::design_read::DesignRead {
-        nodes: crate::design_read::nodes::read(&native.feature_histories, &datums_resolved, lanes)
-            .unwrap(),
+        nodes: crate::node_read::read(&native.feature_histories, &datums_resolved, lanes).unwrap(),
         parameters: crate::history::parameters::project_parameters(&ctx, &native.feature_histories)
             .unwrap(),
         ..Default::default()
@@ -650,14 +652,14 @@ fn a_table_pattern_emits_configuration_override_when_xy_row_differs() {
         coordinate_system: Some(24),
         reference_point: [0.015, 0.015, 0.010],
         has_selected_reference_point: false,
-        has_skipped_instances: false,
+        skipped_instances: TablePatternSkipped::Rows(Vec::new()),
     };
     let shifted_table = TablePatternData {
         points: vec![[0.045, 0.015], [0.082, 0.015], [0.040, 0.045]],
         coordinate_system: Some(24),
         reference_point: [0.015, 0.015, 0.010],
         has_selected_reference_point: false,
-        has_skipped_instances: false,
+        skipped_instances: TablePatternSkipped::Rows(Vec::new()),
     };
 
     let walked_base = WalkedPatterns::from([(lane_id.clone(), vec![seed_list(Some(base_table))])]);
@@ -667,7 +669,7 @@ fn a_table_pattern_emits_configuration_override_when_xy_row_differs() {
 
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let stated = crate::design_read::DesignRead {
-        nodes: crate::design_read::nodes::read(&native.feature_histories, &datums, lanes).unwrap(),
+        nodes: crate::node_read::read(&native.feature_histories, &datums, lanes).unwrap(),
         parameters: crate::history::parameters::project_parameters(&ctx, &native.feature_histories)
             .unwrap(),
         ..Default::default()
@@ -743,18 +745,8 @@ fn a_table_pattern_emits_configuration_override_when_xy_row_differs() {
     .unwrap();
 
     let scope_def = ir.design.scopes[0].definition.clone();
-    let make_config = |id: &ConfigurationId| DesignConfiguration {
-        id: id.clone(),
-        scope: scope_def.clone(),
-        name: None,
-        position: None,
-        parent: None,
-        comment: None,
-        overrides: Overrides::default(),
-        active_arrangements: std::collections::BTreeSet::new(),
-        materials: Vec::new(),
-        native_ref: None,
-        unstated: None,
+    let make_config = |id: &ConfigurationId| {
+        DesignConfiguration::new(id.clone(), scope_def.clone(), Overrides::default())
     };
     let mut configurations = Configurations {
         records: vec![make_config(&default_id), make_config(&shifted_id)],
@@ -911,7 +903,7 @@ fn a_configuration_only_unread_boolean_does_not_overwrite_a_known_base_boolean()
     let datums = Datums::default();
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let stated = crate::design_read::DesignRead {
-        nodes: crate::design_read::nodes::read(&native.feature_histories, &datums, lanes).unwrap(),
+        nodes: crate::node_read::read(&native.feature_histories, &datums, lanes).unwrap(),
         parameters: crate::history::parameters::project_parameters(&ctx, &native.feature_histories)
             .unwrap(),
         ..Default::default()
@@ -1121,11 +1113,41 @@ fn a_table_pattern_retains_supported_frames_across_configurations_when_another_l
     ];
 
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let shared_datums = Datums::read(&ctx, &native.feature_histories, &lanes, None).unwrap();
-    let active_datums = Datums::read(&ctx, &native.feature_histories, &lanes[0..1], None).unwrap();
-    let second_datums = Datums::read(&ctx, &native.feature_histories, &lanes[1..2], None).unwrap();
-    let other_datums = Datums::read(&ctx, &native.feature_histories, &lanes[2..3], None).unwrap();
-    let derived_datums = Datums::read(&ctx, &native.feature_histories, &lanes[3..4], None).unwrap();
+    let shared_datums = Datums::read(
+        &native.feature_histories,
+        &lanes,
+        None,
+        &mut StreamVotes::default(),
+    )
+    .unwrap();
+    let active_datums = Datums::read(
+        &native.feature_histories,
+        &lanes[0..1],
+        None,
+        &mut StreamVotes::default(),
+    )
+    .unwrap();
+    let second_datums = Datums::read(
+        &native.feature_histories,
+        &lanes[1..2],
+        None,
+        &mut StreamVotes::default(),
+    )
+    .unwrap();
+    let other_datums = Datums::read(
+        &native.feature_histories,
+        &lanes[2..3],
+        None,
+        &mut StreamVotes::default(),
+    )
+    .unwrap();
+    let derived_datums = Datums::read(
+        &native.feature_histories,
+        &lanes[3..4],
+        None,
+        &mut StreamVotes::default(),
+    )
+    .unwrap();
     assert!(!shared_datums.frames.contains_key(&csys_record_id));
     assert!(active_datums.frames.contains_key(&csys_record_id));
     assert!(second_datums.frames.contains_key(&csys_record_id));
@@ -1137,7 +1159,7 @@ fn a_table_pattern_retains_supported_frames_across_configurations_when_another_l
         coordinate_system: Some(24),
         reference_point: [0.015, 0.015, 0.010],
         has_selected_reference_point: false,
-        has_skipped_instances: false,
+        skipped_instances: TablePatternSkipped::Rows(Vec::new()),
     };
     let walked = WalkedPatterns::from([
         (lanes[0].id.clone(), vec![seed_list(Some(table.clone()))]),
@@ -1147,8 +1169,7 @@ fn a_table_pattern_retains_supported_frames_across_configurations_when_another_l
     ]);
 
     let stated = crate::design_read::DesignRead {
-        nodes: crate::design_read::nodes::read(&native.feature_histories, &shared_datums, &lanes)
-            .unwrap(),
+        nodes: crate::node_read::read(&native.feature_histories, &shared_datums, &lanes).unwrap(),
         parameters: crate::history::parameters::project_parameters(&ctx, &native.feature_histories)
             .unwrap(),
         ..Default::default()
@@ -1256,17 +1277,8 @@ fn a_table_pattern_retains_supported_frames_across_configurations_when_another_l
 
     let scope_def = ir.design.scopes[0].definition.clone();
     let make_config = |id: &ConfigurationId, parent: Option<ConfigurationId>| DesignConfiguration {
-        id: id.clone(),
-        scope: scope_def.clone(),
-        name: None,
-        position: None,
         parent,
-        comment: None,
-        overrides: Overrides::default(),
-        active_arrangements: std::collections::BTreeSet::new(),
-        materials: Vec::new(),
-        native_ref: None,
-        unstated: None,
+        ..DesignConfiguration::new(id.clone(), scope_def.clone(), Overrides::default())
     };
     let mut configurations = Configurations {
         records: vec![
@@ -1585,9 +1597,9 @@ fn multi_configuration_circular_pattern_unstated_axis_does_not_report_axis_unrea
         let turn = std::f64::consts::TAU * f64::from(instance) / 4.0;
         let surface = SurfaceId::mint(format!("sldprt:test:surface#cir{instance}")).unwrap();
         let face = FaceId::mint(format!("sldprt:test:face#cir{instance}")).unwrap();
-        ir.geometry.surfaces.push(Surface {
-            id: surface.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+        ir.geometry.surfaces.push(Surface::new(
+            surface.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
                 CylinderSurface::try_new(
                     Point3::new(
                         centre[0] + 10.0 * turn.cos(),
@@ -1600,18 +1612,14 @@ fn multi_configuration_circular_pattern_unstated_axis_does_not_report_axis_unrea
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        });
-        ir.geometry.faces.push(Face {
-            id: face.clone(),
-            shell: ShellId::mint("sldprt:test:shell#0").unwrap(),
+        ));
+        ir.geometry.faces.push(Face::new(
+            face.clone(),
+            ShellId::mint("sldprt:test:shell#0").unwrap(),
             surface,
-            sense: Sense::Reversed,
-            loops: FaceLoops::unspecified(Vec::new()),
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+            Sense::Reversed,
+            FaceLoops::unspecified(Vec::new()),
+        ));
         let mut values = Vec::new();
         if instance > 0 {
             values.extend([52, 30, 200, 0, instance]);
@@ -1645,7 +1653,7 @@ fn multi_configuration_circular_pattern_unstated_axis_does_not_report_axis_unrea
     let datums = Datums::default();
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let stated = crate::design_read::DesignRead {
-        nodes: crate::design_read::nodes::read(&native.feature_histories, &datums, lanes).unwrap(),
+        nodes: crate::node_read::read(&native.feature_histories, &datums, lanes).unwrap(),
         parameters: crate::history::parameters::project_parameters(&ctx, &native.feature_histories)
             .unwrap(),
         ..Default::default()
@@ -1781,8 +1789,7 @@ fn multi_configuration_settled_swept_boolean_does_not_remain_unread() {
     );
     let datums_unresolved = Datums::default();
     let stated = crate::design_read::DesignRead {
-        nodes: crate::design_read::nodes::read(&native.feature_histories, &datums_resolved, lanes)
-            .unwrap(),
+        nodes: crate::node_read::read(&native.feature_histories, &datums_resolved, lanes).unwrap(),
         parameters: crate::history::parameters::project_parameters(&ctx, &native.feature_histories)
             .unwrap(),
         ..Default::default()
@@ -1793,7 +1800,7 @@ fn multi_configuration_settled_swept_boolean_does_not_remain_unread() {
         coordinate_system: Some(30),
         reference_point: [0.0, 0.0, 0.0],
         has_selected_reference_point: false,
-        has_skipped_instances: false,
+        skipped_instances: TablePatternSkipped::Rows(Vec::new()),
     };
     let walked = WalkedPatterns::from([(lane_id, vec![seed_list(Some(table))])]);
 
@@ -1891,3 +1898,5 @@ fn multi_configuration_settled_swept_boolean_does_not_remain_unread() {
         .message
         .contains("the coordinate system frame of a table-driven pattern"));
 }
+
+mod skipped;

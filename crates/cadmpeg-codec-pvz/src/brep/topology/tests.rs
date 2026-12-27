@@ -2,9 +2,9 @@
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
 use cadmpeg_core::decode::WorkBudget;
+use cadmpeg_ir::math::array::{dot, sub};
 
 use super::{coincident_partners, domain_normal, resolve, work_limit, Topology};
-use crate::brep::eval::{dot, sub};
 use crate::brep::model::{Conic, CurveGeometry, EdgeCurve, ExactModel, Precision, SurfaceGeometry};
 use crate::brep::resolve::{domain_point, PcurveSlot};
 use crate::layout::token::EXACT_SINGULAR_USE;
@@ -152,6 +152,7 @@ fn partners_of(curves: Vec<CurveGeometry<3>>) -> std::collections::BTreeMap<usiz
         &std::collections::BTreeSet::new(),
         &WorkBudget::new(usize::MAX),
     )
+    .0
 }
 
 fn line(start: [f64; 3], end: [f64; 3]) -> CurveGeometry<3> {
@@ -163,7 +164,7 @@ fn line(start: [f64; 3], end: [f64; 3]) -> CurveGeometry<3> {
 
 #[test]
 fn partner_ends_meet_across_grid_cells() {
-    let cell = crate::brep::resolve::ENDPOINT_TOLERANCE;
+    let cell = crate::tolerance::ENDPOINT_TOLERANCE;
     let start = [-408.0 * cell + 1.0e-12, 0.0, 0.0];
     let end = [0.0, 0.01, 0.0];
     let shifted = |point: [f64; 3]| [point[0] - 2.0e-12, point[1], point[2]];
@@ -200,6 +201,23 @@ fn an_edge_pairs_with_the_nearest_coincident_edge() {
     ]);
     assert_eq!(partners.get(&3), Some(&(0, false)));
     assert_eq!(partners.get(&2), Some(&(1, false)));
+}
+
+#[test]
+fn a_pair_with_a_further_coincident_edge_is_counted_as_contested() {
+    let (start, end) = ([0.0; 3], [0.01, 0.0, 0.0]);
+    let contested = |edges: usize| {
+        let curves = [line(start, end), line(end, start), line(start, end)];
+        let (model, uses) = single_use_edges(curves[..edges].to_vec());
+        coincident_partners(
+            &model,
+            &uses,
+            &std::collections::BTreeSet::new(),
+            &WorkBudget::new(usize::MAX),
+        )
+        .1
+    };
+    assert_eq!([contested(2), contested(3)], [0, 2]);
 }
 
 /// Swaps the domain axes of plane face `face` of a cube model, so that its

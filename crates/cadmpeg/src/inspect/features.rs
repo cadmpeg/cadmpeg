@@ -24,7 +24,7 @@ use serde::Serialize;
 
 use super::FileArg;
 use crate::query::cell;
-use crate::LimitProfile;
+use crate::LimitArgs;
 
 /// Arguments for `cadmpeg inspect features`.
 #[derive(Debug, Args)]
@@ -34,12 +34,8 @@ pub(crate) struct FeaturesArgs {
     /// Write the JSON command report to standard output.
     #[arg(long)]
     pub(super) json: bool,
-    /// Resource-limit profile of the read and of the scan.
-    #[arg(long, value_enum, default_value_t = LimitProfile::Desktop)]
-    limits: LimitProfile,
-    /// Override the profile's maximum number of physical input bytes.
-    #[arg(long)]
-    max_input_bytes: Option<u64>,
+    #[command(flatten)]
+    limits: LimitArgs,
     /// Treat the input as this native format.
     #[arg(long, visible_alias = "from", value_parser = crate::input_format::native_input_parser())]
     input_format: Option<&'static cadmpeg_registry::NativeDescriptor>,
@@ -51,11 +47,11 @@ struct FeaturesReport<'a> {
     scan: &'a DesignScan,
 }
 
-impl crate::commands::reporting::ReportBody for FeaturesReport<'_> {}
+impl crate::reporting::ReportBody for FeaturesReport<'_> {}
 
 pub(super) fn run(args: &FeaturesArgs) -> Result<()> {
     let path = args.file.path();
-    let admission = args.limits.limits(args.max_input_bytes);
+    let admission = args.limits.resource_limits();
     let mut file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
     let arena = DecodeArena::new();
     let policy = DecodePolicy { limits: admission };
@@ -77,7 +73,7 @@ pub(super) fn run(args: &FeaturesArgs) -> Result<()> {
         };
         println!(
             "{}",
-            crate::commands::reporting::command_report_json("inspect", &payload)?
+            crate::reporting::command_report_json("inspect", &payload)?
         );
         return Ok(());
     }

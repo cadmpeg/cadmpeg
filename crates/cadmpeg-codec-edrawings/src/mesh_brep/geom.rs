@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use cadmpeg_core::convert::truncate_f64_to_i64;
-use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 
 use super::MeshBrepError;
 
@@ -81,31 +81,6 @@ pub(super) fn cell_of(p: V3, inverse: f64) -> Result<Cell, MeshBrepError> {
             .ok_or(MeshBrepError::CoordinateTooLarge)?;
     }
     Ok(cell)
-}
-
-pub(super) fn sub(a: V3, b: V3) -> V3 {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-pub(super) fn dot(a: V3, b: V3) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-pub(super) fn norm(a: V3) -> f64 {
-    dot(a, a).sqrt()
-}
-
-pub(super) fn point_segment_distance(p: V3, a: V3, b: V3) -> f64 {
-    let ab = sub(b, a);
-    let ap = sub(p, a);
-    let len2 = dot(ab, ab);
-    let t = if len2 > 0.0 {
-        (dot(ap, ab) / len2).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-    let foot = [a[0] + ab[0] * t, a[1] + ab[1] * t, a[2] + ab[2] * t];
-    norm(sub(p, foot))
 }
 
 pub(super) trait Slot<T> {

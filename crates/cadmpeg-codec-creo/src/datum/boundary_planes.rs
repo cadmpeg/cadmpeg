@@ -72,8 +72,24 @@ pub(crate) fn scan(
         })
         .cloned()
         .collect::<Vec<_>>();
-    let parameters = crate::surface::parameter_records_for_rows(ctx, payload, &rows, losses)?;
-    let systems = crate::surface::plane_local_systems_for_rows(ctx, payload, &rows, losses)?;
+    let cache = crate::scalar::ScalarCache::from_section(payload);
+    // No prototype states the body of a plane row.
+    let parameters = crate::surface::parameter_records_for_rows_cached(
+        ctx,
+        &cache,
+        payload,
+        &rows,
+        &[],
+        losses,
+    )?;
+    let systems = crate::surface::plane_local_systems_for_rows_with_parameters_cached(
+        ctx,
+        &cache,
+        payload,
+        &rows,
+        &parameters,
+        losses,
+    )?;
     let mut result = Vec::new();
     for row in &rows {
         if row.id == 0 || row.feature_id == 0 {

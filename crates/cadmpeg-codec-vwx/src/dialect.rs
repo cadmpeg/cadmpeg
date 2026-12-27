@@ -3,6 +3,7 @@
 
 use cadmpeg_core::dialect::{DialectLayers, DialectMatch};
 use cadmpeg_core::text::NonBlankString;
+use cadmpeg_ir::ids::ProductDefinitionId;
 
 pub(crate) mod registry_ids;
 
@@ -16,4 +17,11 @@ pub(crate) fn layers(
         matched = matched.with_declared_entry(key, &value);
     }
     DialectLayers::of(matched)
+}
+
+pub(crate) fn root_definition_id() -> ProductDefinitionId {
+    ProductDefinitionId::compose(
+        &cadmpeg_ir::identity_namespace!("vwx", "model", "product-definition"),
+        cadmpeg_ir::identity_key!("root"),
+    )
 }

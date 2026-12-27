@@ -214,6 +214,12 @@ fn a_support_turns_only_around_its_one_closed_axis() {
             None
         );
         assert_eq!(turn(&closed_ring_patch(), [None, None]), None);
+        let ring =
+            PlacedSurface::try_new(Box::new(closed_ring_patch()), placement).expect("placed");
+        assert_eq!(
+            turn(&SolvedSurfaceGeometry::Transformed(ring), whole),
+            Some((0, 3.0))
+        );
     });
 }
 

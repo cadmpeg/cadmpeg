@@ -43,22 +43,18 @@ fn reversed_composite_with_shared_vertex() -> EditableDecodeResult {
             ir.geometry
                 .points
                 .push(Point::new(point.clone(), position, None));
-            ir.geometry.vertices.push(Vertex {
-                id: vertices[index].clone(),
-                point,
-                tolerance: None,
-            });
+            ir.geometry
+                .vertices
+                .push(Vertex::new(vertices[index].clone(), point));
         }
         let edge = EdgeId::mint("test:model:edge#child").unwrap();
         ir.geometry.shells[0].add_wire_edge(edge.clone());
         ir.geometry.edges.push(Edge {
-            id: edge,
-            carrier: EdgeCarrier::new(Some(curve_id), Some(range)).unwrap(),
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                 vertices[0].clone(),
                 vertices[1].clone(),
             )),
-            tolerance: None,
+            ..Edge::new(edge, EdgeCarrier::new(Some(curve_id), Some(range)).unwrap())
         });
     }
     let second_start = decoded
@@ -407,10 +403,10 @@ fn a_trimmed_constituent_stays_whole_for_a_free_composite() {
     }
 }
 
-/// IGES 4.0 has no composite of one curve, so the free composite is not
-/// written. The constituent that it shares with the body is whole all the same.
+/// IGES 4.0 has no composite of one curve, so the constituent stands for the
+/// free composite. It is whole, though the body uses only a part of it.
 #[test]
-fn a_trimmed_constituent_stays_whole_where_its_free_composite_is_not_written() {
+fn a_trimmed_constituent_stays_whole_where_it_stands_for_its_free_composite() {
     let (mut decoded, [start, middle, end]) = composite_with_a_trimmed_constituent();
     {
         let mut ir = decoded.ir_mut();
@@ -440,10 +436,10 @@ fn a_trimmed_constituent_stays_whole_where_its_free_composite_is_not_written() {
     }
     let generated =
         crate::writer::tests::synthesize(decoded.ir(), IgesVersion::V4_0).expect("synthesis");
-    assert!(generated.losses.iter().any(|loss| {
-        loss.code == IgesLossCode::WriterFreeGeometryOmitted.kind()
-            && loss.message.contains("test:model:curve#free")
-    }));
+    assert!(!generated
+        .losses
+        .iter()
+        .any(|loss| loss.code == IgesLossCode::WriterFreeGeometryOmitted.kind()));
     let segments = loose_segments(decode(generated.bytes).ir());
     // The composite of the body, the edge on the constituent, and the whole
     // constituent, of which `middle` halves the length.
@@ -539,11 +535,10 @@ fn a_curve_that_a_construction_names_is_written_only_as_its_trimmed_copy() {
     let plane = PlaneSurface::try_new(Point3::new(1.0, 2.0, 3.0), Vector3::new(0.8, -0.6, 0.0), up)
         .expect("a plane");
     let surface = SurfaceId::mint("test:model:surface#swept").expect("valid identity");
-    ir.geometry.surfaces.push(Surface {
-        id: surface.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)),
-        source_object: None,
-    });
+    ir.geometry.surfaces.push(Surface::new(
+        surface.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)),
+    ));
     let extrusion = ExtrusionSurfaceConstruction::try_new(directrix, None, up, None, None)
         .expect("an extrusion");
     ir.geometry
@@ -689,11 +684,9 @@ fn cube_with_a_wire() -> (cadmpeg_ir::CadIr, [[f64; 3]; 3]) {
             ir.geometry
                 .points
                 .push(Point::new(point.clone(), position, None));
-            ir.geometry.vertices.push(Vertex {
-                id: vertex.clone(),
-                point,
-                tolerance: None,
-            });
+            ir.geometry
+                .vertices
+                .push(Vertex::new(vertex.clone(), point));
             vertex
         })
         .collect::<Vec<_>>();
@@ -708,13 +701,14 @@ fn cube_with_a_wire() -> (cadmpeg_ir::CadIr, [[f64; 3]; 3]) {
     {
         let id = EdgeId::mint(format!("test:model:edge#wire-{ordinal}")).expect("an id");
         ir.geometry.edges.push(Edge {
-            id: id.clone(),
-            carrier: EdgeCarrier::new(carrier.map(|_| curve.clone()), carrier).expect("a carrier"),
             ends: Some(EdgeEnds::new(
                 vertices[start].clone(),
                 vertices[end].clone(),
             )),
-            tolerance: None,
+            ..Edge::new(
+                id.clone(),
+                EdgeCarrier::new(carrier.map(|_| curve.clone()), carrier).expect("a carrier"),
+            )
         });
         edges.push(id);
     }

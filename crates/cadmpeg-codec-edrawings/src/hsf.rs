@@ -12,6 +12,7 @@ mod annotations;
 mod appearance;
 mod drawings;
 mod emit;
+mod images;
 mod mesh_decode;
 mod shape;
 mod structure;
@@ -19,7 +20,6 @@ mod tree;
 mod walk;
 
 pub(crate) use annotations::apply_package_extras;
-pub(crate) use walk::is_known_opcode;
 
 use std::collections::BTreeSet;
 

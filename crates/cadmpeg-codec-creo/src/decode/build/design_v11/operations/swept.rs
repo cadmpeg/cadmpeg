@@ -14,15 +14,12 @@ use cadmpeg_ir::design::options::{
     BodyForm, Boolean, BooleanOp, NativeOptions, SolidOutput, SymmetricMeasure, Targets,
 };
 use cadmpeg_ir::design::selection::Anchor;
-use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{Angle, Length, NonZeroLength};
 use cadmpeg_ir::units::UnitVector3;
 
 use crate::decode::operation::{self, Effect, ExtrudeExtent, Travel};
 
 use super::{selections, Projected, Stated};
-
-const PARALLEL: f64 = 1e-9;
 
 fn output(effect: Effect, solid: Option<bool>) -> SolidOutput {
     let apply = |op| Boolean::Apply {
@@ -43,6 +40,7 @@ fn output(effect: Effect, solid: Option<bool>) -> SolidOutput {
             Effect::Cut => Some(apply(BooleanOp::Cut)),
             Effect::Unread => None,
         },
+        ..SolidOutput::new()
     }
 }
 
@@ -68,9 +66,10 @@ fn direction(value: Travel, holder: &FeatureId, stated: &Stated<'_>) -> Option<E
     let travel = UnitVector3::normalized_nonzero(vector.into())?;
     match stated.profile_frame(holder) {
         Some(frame) => {
-            let cosine = Vector3::from(travel).dot(Vector3::from(frame.z_axis));
-            ((cosine.abs() - 1.0).abs() <= PARALLEL).then_some(ExtrudeDirection::ProfileNormal {
-                reversed: Some(Dimension::Literal(cosine < 0.0)),
+            ExtrudeDirection::reversal_against_normal(travel, frame.z_axis).map(|reversed| {
+                ExtrudeDirection::ProfileNormal {
+                    reversed: Some(Dimension::Literal(reversed)),
+                }
             })
         }
         None => Some(ExtrudeDirection::Along {
@@ -99,18 +98,11 @@ pub(super) fn extrude(
             || output.body.is_none()
             || output.boolean.is_none(),
         operation: FeatureOperation::Extrude(Box::new(Extrude {
-            profile: selections::profile(&value.profile, holder, stated),
-            loops: None,
             direction,
             origin,
             span,
-            draft: None,
-            fit: None,
-            outside: None,
-            sheet_cut: None,
-            output,
             native_options,
-            source_settings: NativeOptions::new(),
+            ..Extrude::new(selections::profile(&value.profile, holder, stated), output)
         })),
     }
 }
@@ -139,14 +131,10 @@ pub(super) fn revolve(
             || output.body.is_none()
             || output.boolean.is_none(),
         operation: FeatureOperation::Revolve(Box::new(Revolve {
-            profile: selections::profile(&value.profile, holder, stated),
-            loops: None,
             axis,
             span,
-            fit: None,
-            output,
             native_options,
-            source_settings: NativeOptions::new(),
+            ..Revolve::new(selections::profile(&value.profile, holder, stated), output)
         })),
     }
 }

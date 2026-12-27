@@ -85,9 +85,9 @@ fn fixture_bytes(name: &str) -> Vec<u8> {
 }
 
 fn classify_service(
-    scan: &crate::container::ContainerScan<'_>,
+    scan: &crate::families::scan::FamilyScan<'_>,
 ) -> cadmpeg_core::dialect::DialectMatch {
-    classify(scan).expect("classify the dialect")
+    classify(scan, scan.variant).expect("classify the dialect")
 }
 
 #[test]

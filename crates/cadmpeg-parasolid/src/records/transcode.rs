@@ -16,7 +16,7 @@ use cadmpeg_core::CodecError;
 
 use super::primary::{header, Header, HeaderRead, Sequence};
 use super::{base, base_plan, own_definition, read_edit_program, DataType, SchemaPlan};
-use crate::xt::stream::{read as read_transmit_header, TransmitForm};
+use crate::stream::{read as read_transmit_header, TransmitForm};
 
 pub(crate) mod little_endian;
 

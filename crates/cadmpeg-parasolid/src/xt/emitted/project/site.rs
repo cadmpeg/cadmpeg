@@ -2,8 +2,8 @@
 //! The neutral per-site material and preparation the projected site starts
 //! from.
 
-type HashMap<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
-type HashSet<T> = std::collections::HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
+type HashMap<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::identity_hash::FastBuildHasher>;
+type HashSet<T> = std::collections::HashSet<T, cadmpeg_ir::identity_hash::FastBuildHasher>;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -590,36 +590,36 @@ fn keeps_support_pcurves(
     else {
         return Ok(true);
     };
-    let stored_failures =
-        cadmpeg_ir::validate::geometry_consistency::cache_support_endpoint_failures(
-            ctx,
-            index,
-            curve,
-            context,
-            Some(
-                procedural
-                    .cache_fit_tolerance()
-                    .map_or(0.0, cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
-            ),
-        )?;
+    let stored_failures = cadmpeg_ir::eval::carrier_ends::cache_support_endpoint_failures(
+        ctx,
+        index,
+        curve,
+        context,
+        Some(
+            procedural
+                .cache_fit_tolerance()
+                .map_or(0.0, cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
+        ),
+    )?;
     let refined_curve = cadmpeg_ir::geometry::Curve {
-        id: curve.id.clone(),
         source_object: curve.source_object.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(refined.curve.clone())),
         parameter_range: curve.parameter_range,
+        ..cadmpeg_ir::geometry::Curve::new(
+            curve.id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(refined.curve.clone())),
+        )
     };
-    let refined_failures =
-        cadmpeg_ir::validate::geometry_consistency::cache_support_endpoint_failures(
-            ctx,
-            index,
-            &refined_curve,
-            context,
-            Some(
-                refined
-                    .chord_error_mm
-                    .max(super::super::chart_refine::REFINED_CHORD_TOLERANCE_MM),
-            ),
-        )?;
+    let refined_failures = cadmpeg_ir::eval::carrier_ends::cache_support_endpoint_failures(
+        ctx,
+        index,
+        &refined_curve,
+        context,
+        Some(
+            refined
+                .chord_error_mm
+                .max(super::super::chart_refine::REFINED_CHORD_TOLERANCE_MM),
+        ),
+    )?;
     Ok(refined_failures
         .iter()
         .all(|side| stored_failures.contains(side)))
@@ -1464,7 +1464,10 @@ pub(super) fn refined_chart_pcurve(
             if tangent.is_none() {
                 return Ok(None);
             }
-            hermite.push(TraceNode { t, uv, tangent });
+            hermite.push(TraceNode {
+                tangent,
+                ..TraceNode::new(t, uv)
+            });
         }
         let mut meets_collapse = false;
         let traced = trace(
@@ -1503,9 +1506,13 @@ pub(super) fn refined_chart_pcurve(
                     return Ok(None);
                 }
                 let tangent = uv_tangent(t, uv)?;
-                Ok(tangent
-                    .is_some()
-                    .then_some((TraceNode { t, uv, tangent }, off)))
+                Ok(tangent.is_some().then_some((
+                    TraceNode {
+                        tangent,
+                        ..TraceNode::new(t, uv)
+                    },
+                    off,
+                )))
             },
         )?;
         let stays_near = |pair: &[TraceNode]| {
@@ -1737,7 +1744,7 @@ fn surface_foot(
         trials: REFINED_FOOT_TRIALS,
         reach: REFINED_CHART_NEAR_MM,
     };
-    let foot = foot::surface_foot(&search, target, seed.coordinates(), |[u, v]| {
+    let foot = foot::surface_foot(&search, target, seed.coordinates(), |[u, v], _| {
         super::super::evaluate::solved_surface_partials(ctx, surface, u.get(), v.get())
             .map(|partials| partials.map(FootJet::from))
     })?;
@@ -3409,7 +3416,7 @@ impl<'a> RollingIndex<'a> {
         &self,
         surface: &cadmpeg_ir::ids::SurfaceId,
     ) -> Option<(&'a cadmpeg_ir::geometry::SurfaceGeometry, f64)> {
-        use crate::xt::carrier::blend::{walk_offset_lineage, OffsetStep};
+        use cadmpeg_ir::eval::swept::{walk_offset_lineage, OffsetStep};
         use cadmpeg_ir::geometry::SurfaceGeometry;
         let Ok(result) = walk_offset_lineage(
             surface,
@@ -4285,10 +4292,7 @@ pub fn clear_off_contract_support_pcurves_with_solves(
         let mut owners = HashMap::default();
         for curve in &ir.geometry.curves {
             if let Some(construction) = curve.geometry.procedural_construction() {
-                owners
-                    .entry(construction)
-                    .and_modify(|owner| *owner = None)
-                    .or_insert(Some(curve));
+                cadmpeg_core::decode::insert_unique(&mut owners, construction, curve);
             }
         }
         let mut failing = Vec::new();
@@ -4331,7 +4335,7 @@ pub fn clear_off_contract_support_pcurves_with_solves(
                 &misses,
                 |ctx, &(slot, owner, context, tolerance, key)| {
                     let run = || {
-                        cadmpeg_ir::validate::geometry_consistency::cache_support_endpoint_failures(
+                        cadmpeg_ir::eval::carrier_ends::cache_support_endpoint_failures(
                             ctx, &index, owner, context, tolerance,
                         )
                     };
@@ -4810,15 +4814,13 @@ mod tests {
         let senses = [Sense::Forward, Sense::Reversed];
         let mut coedges = senses.map(|sense| {
             let id = CoedgeId::mint(format!("test:model:coedge#{sense:?}")).unwrap();
-            cadmpeg_ir::topology::Coedge {
-                id: id.clone(),
-                owner_loop: LoopId::mint("test:model:loop#1").unwrap(),
-                edge: EdgeId::mint("test:model:edge#1").unwrap(),
-                radial_next: id,
+            cadmpeg_ir::topology::Coedge::new(
+                id.clone(),
+                LoopId::mint("test:model:loop#1").unwrap(),
+                EdgeId::mint("test:model:edge#1").unwrap(),
+                id,
                 sense,
-                pcurves: Vec::new(),
-                use_curve: None,
-            }
+            )
         });
         let line = LinePcurve::try_new(Point2::new(0.0, 0.0), Point2::new(0.0, 1.0)).unwrap();
         let range = cadmpeg_ir::units::FiniteVector::new([0.0, 1.0]);

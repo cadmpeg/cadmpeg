@@ -50,10 +50,7 @@ fn carriers<'a>(scan: &'a ContainerScan<'_>) -> BTreeMap<u32, Option<Section<'a>
     let mut carriers = BTreeMap::new();
     for section in scan.sections() {
         if let Some(index) = namespace_index(section) {
-            carriers
-                .entry(index)
-                .and_modify(|carrier| *carrier = None)
-                .or_insert(Some(section));
+            cadmpeg_core::decode::insert_unique(&mut carriers, index, section);
         }
     }
     carriers
@@ -191,10 +188,12 @@ pub(crate) fn bound(
     };
     let owner = owners.get(&u32::try_from(*index).ok()?)?;
     Some(SourceAttribute {
-        id: attribute.id.clone(),
-        target: AttributeTarget::Configuration(owner.clone()).into(),
-        name: name.clone(),
         values: value.to_vec(),
+        ..SourceAttribute::new(
+            attribute.id.clone(),
+            AttributeTarget::Configuration(owner.clone()).into(),
+            name.clone(),
+        )
     })
 }
 

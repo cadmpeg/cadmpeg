@@ -83,13 +83,11 @@ fn points(points: Vec<Point>) -> Topology {
 
 fn body(name: &str, label: Option<&str>) -> Body {
     Body {
-        id: BodyId::mint(format!("f3d:brep:entity#{name}")).expect("identity grammar"),
-        kind: BodyKind::Solid,
-        transform: None,
         name: label.map(str::to_owned),
-        color: None,
-        visible: None,
-        unstated: None,
+        ..Body::new(
+            BodyId::mint(format!("f3d:brep:entity#{name}")).expect("identity grammar"),
+            BodyKind::Solid,
+        )
     }
 }
 
@@ -163,8 +161,7 @@ fn operation(name: &str) -> FeatureOperation {
                     "test:model:occurrence#{occurrence}"
                 ))
                 .expect("identity grammar")],
-                native_options: BTreeMap::new(),
-                source_settings: BTreeMap::new(),
+                ..cadmpeg_ir::design::ops::assembly::PlaceSet::new()
             }))
         }
         _ if name.starts_with("move") => family(OperationFamily::TransformBodies),
@@ -208,22 +205,10 @@ fn design(names: &[&str], at: &str, bodies: Vec<Body>) -> Design {
     let mut items = BTreeMap::new();
     for (record, name) in (10..).zip(names) {
         let id = feature_id(name);
-        ir.design.features.push(Feature {
-            unstated: None,
-            id: id.clone(),
-            name: None,
-            suppressed: None,
-            definition: FeatureDefinition {
-                operation: operation(name),
-                assembly: None,
-                refine: None,
-                fuzzy_tolerance: None,
-            },
-            placement: None,
-            component: None,
-            driven_by: None,
-            native_ref: None,
-        });
+        ir.design.features.push(Feature::new(
+            id.clone(),
+            FeatureDefinition::new(operation(name)),
+        ));
         members.push(Member::Feature(id.clone()));
         items.insert(id, (STREAM.to_owned(), record));
     }
@@ -237,11 +222,8 @@ fn design(names: &[&str], at: &str, bodies: Vec<Body>) -> Design {
         active_arrangements: BTreeSet::new(),
         occurrences: BTreeMap::new(),
         current: vec![CurrentState {
-            at: at.clone(),
             bodies: bodies.iter().map(|body| body.id.clone()).collect(),
-            poses: BTreeMap::new(),
-            status: EvaluationStatus::Current,
-            native_ref: None,
+            ..CurrentState::new(at.clone(), EvaluationStatus::Current)
         }],
         unproduced: BTreeSet::new(),
         unstated: None,
@@ -327,17 +309,12 @@ fn a_scope_with_configurations_and_no_active_one_states_no_evaluation() {
     let mut design = design(&["first", "second"], "first", Vec::new());
     let definition = design.scope.definition.clone();
     design.ir.design.configurations.push(DesignConfiguration {
-        id: ConfigurationId::mint("test:design:configuration#large").expect("identity grammar"),
-        scope: definition.clone(),
         name: cadmpeg_core::text::NonBlankString::new("Large".to_owned()),
-        parent: None,
-        position: None,
-        comment: None,
-        overrides: Overrides::default(),
-        active_arrangements: BTreeSet::new(),
-        materials: Vec::new(),
-        native_ref: None,
-        unstated: None,
+        ..DesignConfiguration::new(
+            ConfigurationId::mint("test:design:configuration#large").expect("identity grammar"),
+            definition.clone(),
+            Overrides::default(),
+        )
     });
     let losses = project_without_blobs(&mut design, &rolled_back(11, 7));
     assert!(design.ir.design.evaluations.is_empty());
@@ -1328,10 +1305,7 @@ fn the_attach_bound_covers_the_text_of_each_native_record() {
 fn a_state_keeps_the_current_name_of_a_changed_entity_and_drops_that_of_a_removed_one() {
     let mut design = design(&["a", "b", "c"], "c", vec![body("1", None)]);
     let named = EntityRef::Body(body("1", None).id);
-    let entry = NameEntry {
-        name: None,
-        native: None,
-    };
+    let entry = NameEntry::new();
     design.ir.design.names = BTreeMap::from([(named.clone(), entry)]).into();
     let outcome = run(
         &design,
@@ -1383,13 +1357,12 @@ fn a_state_keeps_the_current_name_of_a_changed_entity_and_drops_that_of_a_remove
 fn surface_state(bytes: Vec<u8>) -> (Design, Vec<Result<HistoryRead, String>>, UnknownRecord) {
     let design = design(&["a", "c"], "c", Vec::new());
     let spline = UnknownId::mint("f3d:brep:spline#5").expect("identity grammar");
-    let surface = Surface {
-        id: SurfaceId::mint("f3d:brep:entity#s").expect("identity grammar"),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
+    let surface = Surface::new(
+        SurfaceId::mint("f3d:brep:entity#s").expect("identity grammar"),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
             record: Some(spline.clone()),
         }),
-        source_object: None,
-    };
+    );
     let unknown = UnknownRecord::retained(spline, 0, bytes, Vec::new());
     let unreferenced = UnknownRecord::retained(
         UnknownId::mint("f3d:brep:spline#6").expect("identity grammar"),

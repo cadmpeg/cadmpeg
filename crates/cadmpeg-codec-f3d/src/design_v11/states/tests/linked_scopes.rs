@@ -173,7 +173,7 @@ fn a_part_belongs_to_the_linked_item_that_changes_its_history() {
         .map(|(stream, record)| (stream.as_str(), *record))
         .collect();
     let linking = linking_items(&tails, &items);
-    assert_eq!(linking, HashMap::from([((STREAM, 12), 11)]));
+    assert_eq!(linking, [((STREAM, 12), 11)].into_iter().collect());
     let (entries, _) = walk(
         &design,
         vec![Kind::NoState, bound(0, 2, Some(1)), bound(1, 7, Some(6))],
@@ -217,7 +217,9 @@ fn the_parts_of_an_item_and_of_its_linked_item_in_one_history_follow_the_state_o
         let linking = linking_items(&tails, &items);
         assert_eq!(
             part_items(&tails, &items, &linking, &histories),
-            HashMap::from([((STREAM, 100), 11), ((STREAM, 101), 12)])
+            [((STREAM, 100), 11), ((STREAM, 101), 12)]
+                .into_iter()
+                .collect()
         );
     }
     let tails = Tails::from([
@@ -301,7 +303,9 @@ fn a_part_before_each_item_that_changes_its_history_belongs_to_the_first_of_them
     let linking = linking_items(&tails, &items);
     assert_eq!(
         part_items(&tails, &items, &linking, &histories),
-        HashMap::from([((STREAM, 100), 12), ((STREAM, 101), 12)])
+        [((STREAM, 100), 12), ((STREAM, 101), 12)]
+            .into_iter()
+            .collect()
     );
 }
 

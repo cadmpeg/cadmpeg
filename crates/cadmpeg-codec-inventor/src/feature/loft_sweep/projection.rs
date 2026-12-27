@@ -4,11 +4,12 @@
 use crate::feature::operation::{BodyBoolean, Operation};
 use cadmpeg_core::{decode::DecodeContext, CodecError};
 
+use super::super::result::FeatureResult;
 use super::super::{
-    body_result, feature_result, resolve_property, result::FeatureResult, FeatureFamily,
-    PmDcFeature, PmDcFeatureLabel, PmDcFeatureProperty, PmDcFeaturePropertyKind,
-    PmDcFeatureReferenceFamily, ProjectionIndex,
+    body_result, feature_result, resolve_property, FeatureFamily, PmDcFeature, PmDcFeatureProperty,
+    PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, ProjectionIndex,
 };
+use crate::label::PmDcFeatureLabel;
 use crate::sketch::read::ReadSketch;
 use std::collections::BTreeMap;
 
