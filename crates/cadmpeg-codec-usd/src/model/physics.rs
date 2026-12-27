@@ -561,7 +561,7 @@ impl super::Builder<'_, '_, '_, '_> {
                                 self.scale,
                                 self.kilograms_per_unit,
                             )
-                            .is_some_and(|(factor, _)| (value * factor).is_finite())
+                            .is_some_and(|factor| (value * factor).is_finite())
                     }) || data.bool_options.iter().any(|(option, _)| option == name)
                         || (data.cone_axis.is_some() && name == "physics:axis"))
                 });
@@ -634,18 +634,17 @@ impl super::Builder<'_, '_, '_, '_> {
         }
         for (name, value) in &data.real_options {
             use cadmpeg_ir::design::options::NativeOption;
-            let Some((factor, kind)) =
+            let Some(factor) =
                 crate::joint::real_option_factor(name, self.scale, self.kilograms_per_unit)
             else {
                 continue;
             };
-            let option = match kind {
-                crate::joint::RealOptionKind::Angle => {
-                    cadmpeg_ir::scalar::Angle::new(value * factor)
-                        .map(|value| NativeOption::Angle(Dimension::Literal(value)))
-                }
-                crate::joint::RealOptionKind::Real => FiniteReal::new(value * factor)
-                    .map(|value| NativeOption::Real(Dimension::Literal(value))),
+            let option = if name.contains("coneAngle") {
+                cadmpeg_ir::scalar::Angle::new(value * factor)
+                    .map(|value| NativeOption::Angle(Dimension::Literal(value)))
+            } else {
+                FiniteReal::new(value * factor)
+                    .map(|value| NativeOption::Real(Dimension::Literal(value)))
             };
             if let (Some(key), Some(option)) = (
                 cadmpeg_ir::design::names::CodecName::new(&cadmpeg_ir::codec_id!("usd"), name),

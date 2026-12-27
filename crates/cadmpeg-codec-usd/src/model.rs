@@ -406,7 +406,10 @@ pub(crate) fn build<'a>(
     builder.finish_physx()?;
     let transferred = builder.transferred;
     let joints_beyond_depth = builder.joints_beyond_depth;
-    let issues = std::mem::take(&mut builder.issues);
+    let mut issues = std::mem::take(&mut builder.issues);
+    for entry in std::mem::take(&mut builder.breps).into_values() {
+        brep::merge_issues(&mut issues, entry.issues);
+    }
     let tallies = std::mem::take(&mut builder.tallies);
     builder.ir.finalize();
     let layer_keys: BTreeSet<&str> = layers

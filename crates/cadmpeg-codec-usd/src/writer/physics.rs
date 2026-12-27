@@ -1025,16 +1025,6 @@ impl Writer<'_, '_> {
                     continue;
                 }
                 let line = match (key.as_str(), value) {
-                    (
-                        "usd:physics:breakForce" | "usd:physics:breakTorque",
-                        NativeOption::Real(Dimension::Literal(value)),
-                    ) => {
-                        let name = &key.as_str()[4..];
-                        crate::joint::real_option_factor(name, self.millimetres_per_unit, 1.0)
-                            .and_then(|(factor, _)| crate::joint::to_scene(value.get(), factor))
-                            .and_then(finite_float)
-                            .map(|text| format!("float {name} = {text}"))
-                    }
                     ("usd:physics:axis", NativeOption::Text(Dimension::Literal(value)))
                         if joint_type == "PhysicsSphericalJoint"
                             && matches!(value.as_str(), "X" | "Y" | "Z") =>
@@ -1045,16 +1035,6 @@ impl Writer<'_, '_> {
                         ))
                     }
                     (
-                        "usd:physics:coneAngle0Limit" | "usd:physics:coneAngle1Limit",
-                        NativeOption::Angle(Dimension::Literal(value)),
-                    ) if joint_type == "PhysicsSphericalJoint" => {
-                        let name = &key.as_str()[4..];
-                        crate::joint::real_option_factor(name, self.millimetres_per_unit, 1.0)
-                            .and_then(|(factor, _)| crate::joint::to_scene(value.get(), factor))
-                            .and_then(finite_float)
-                            .map(|text| format!("float {name} = {text}"))
-                    }
-                    (
                         "usd:physics:collisionEnabled" | "usd:physics:excludeFromArticulation",
                         NativeOption::Bool(Dimension::Literal(value)),
                     ) => Some(format!(
@@ -1062,7 +1042,26 @@ impl Writer<'_, '_> {
                         &key.as_str()[4..],
                         u8::from(*value)
                     )),
-                    _ => None,
+                    (name, value) => {
+                        let scalar = match (name, value) {
+                            (
+                                "usd:physics:breakForce" | "usd:physics:breakTorque",
+                                NativeOption::Real(Dimension::Literal(v)),
+                            ) => Some(v.get()),
+                            (
+                                "usd:physics:coneAngle0Limit" | "usd:physics:coneAngle1Limit",
+                                NativeOption::Angle(Dimension::Literal(v)),
+                            ) if joint_type == "PhysicsSphericalJoint" => Some(v.get()),
+                            _ => None,
+                        };
+                        scalar.zip(name.strip_prefix("usd:")).and_then(|(v, name)| {
+                            crate::joint::real_option_factor(name, self.millimetres_per_unit, 1.0)
+                                .and_then(|factor| crate::joint::to_scene(v, factor))
+                                .map(|scene| {
+                                    format!("float {name} = {}", float(unsigned_zero(scene)))
+                                })
+                        })
+                    }
                 };
                 if let Some(line) = line {
                     self.out.line(&line);
@@ -1186,12 +1185,7 @@ impl Writer<'_, '_> {
                 ),
             ] {
                 if let Some(value) = value {
-                    match crate::joint::to_scene(value, factor) {
-                        Some(scene) => {
-                            self.emit_joint_float(&format!("float {} = ", name(field)), scene);
-                        }
-                        None => self.unwritten.joint_properties += 1,
-                    }
+                    self.emit_joint_float(&format!("float {} = ", name(field)), value / factor);
                 }
             }
         }

@@ -776,7 +776,7 @@ pub(super) struct CachedBrep {
     has_breps: bool,
     breps: usize,
     decoded: Option<Result<crate::brep::solid::Decoded, crate::brep::solid::Fault>>,
-    issues: Option<crate::schema::Issues>,
+    pub(super) issues: Option<crate::schema::Issues>,
 }
 
 fn decode_brep(
@@ -797,20 +797,7 @@ fn decode_brep(
     (decoded, breps, issues)
 }
 
-fn cache_brep(prim: &crate::stage::Prim<'_>) -> CachedBrep {
-    let (decoded, breps, issues) = decode_brep(prim);
-    let has_breps = decoded
-        .as_ref()
-        .is_ok_and(|decoded| !decoded.breps.is_empty());
-    CachedBrep {
-        has_breps,
-        breps,
-        decoded: Some(decoded),
-        issues: Some(issues),
-    }
-}
-
-fn merge_issues(dst: &mut crate::schema::Issues, src: Option<crate::schema::Issues>) {
+pub(super) fn merge_issues(dst: &mut crate::schema::Issues, src: Option<crate::schema::Issues>) {
     if let Some(issues) = src {
         dst.malformed.extend(issues.malformed);
         dst.animated.extend(issues.animated);
@@ -822,9 +809,19 @@ fn has_breps(cache: &mut BTreeMap<String, CachedBrep>, prim: &crate::stage::Prim
     if let Some(cached) = cache.get(&prim.path) {
         return cached.has_breps;
     }
-    let cached = cache_brep(prim);
-    let has_breps = cached.has_breps;
-    cache.insert(prim.path.clone(), cached);
+    let (decoded, breps, issues) = decode_brep(prim);
+    let has_breps = decoded
+        .as_ref()
+        .is_ok_and(|decoded| !decoded.breps.is_empty());
+    cache.insert(
+        prim.path.clone(),
+        CachedBrep {
+            has_breps,
+            breps,
+            decoded: Some(decoded),
+            issues: Some(issues),
+        },
+    );
     has_breps
 }
 

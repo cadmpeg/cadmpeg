@@ -217,8 +217,12 @@ fn member<'p, 'a>(
         .then_some((*index, package, name))
 }
 
+fn format_member_id(file: Option<&str>, name: &str) -> String {
+    format!("{}[{name}]", file.unwrap_or(""))
+}
+
 fn member_id(from: &Loaded, name: &str) -> String {
-    format!("{}[{name}]", from.file.as_deref().unwrap_or(""))
+    format_member_id(from.file.as_deref(), name)
 }
 
 fn identity(
@@ -269,10 +273,14 @@ pub(crate) fn load<'a>(
     let mut layers = Layers::single(root);
     let mut packages: Vec<Package<'a>> = Vec::new();
     let mut by_id: BTreeMap<String, usize> = BTreeMap::new();
+    if let Some(root_id) = ctx.root_companion_id() {
+        layers.all[0].id = Some(root_id.clone());
+        by_id.insert(root_id, 0);
+    }
     if let Some(package) = package {
         layers.all[0].member = Some((0, package.root_name.clone()));
         let root_id = member_id(&layers.all[0], &package.root_name);
-        layers.all[0].id = Some(root_id.clone());
+        layers.all[0].id.get_or_insert_with(|| root_id.clone());
         by_id.insert(root_id, 0);
         packages.push(package);
     }
@@ -336,9 +344,11 @@ pub(crate) fn load<'a>(
                 }
             };
             ctx.charge_entities(1, "usd_companion_layer")?;
+            let index = layers.all.len();
             let member = match source.package {
                 Some(package) => {
                     let name = package.root_name.clone();
+                    by_id.insert(format_member_id(named.file.as_deref(), &name), index);
                     packages.push(package);
                     Some((packages.len() - 1, name))
                 }
@@ -346,7 +356,6 @@ pub(crate) fn load<'a>(
             };
             layers.losses.extend(source.losses);
             layers.given_up.extend(source.given_up);
-            let index = layers.all.len();
             by_id.insert(named.id.clone(), index);
             resolved.insert(asset, index);
             layers.all.push(Loaded {

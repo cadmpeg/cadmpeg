@@ -2476,7 +2476,7 @@ pub(crate) fn natural_corners([u, v]: ParamBox) -> [[f64; 2]; 4] {
 fn boundary_curves(
     surface: &NurbsSurfaceRecord,
     [u, v]: ParamBox,
-) -> Option<[NurbsCurveRecord<3>; 4]> {
+) -> Option<([NurbsCurveRecord<3>; 4], [bool; 2])> {
     let periodic = [
         surface.u_form == Form::Periodic,
         surface.v_form == Form::Periodic,
@@ -2485,6 +2485,7 @@ fn boundary_curves(
         .surface(1.0, periodic)
         .or_else(|_| surface.surface(1.0, [false; 2]))
         .ok()?;
+    let built_periodic = [nurbs.v_periodic(), nurbs.u_periodic()];
     let mut out = Vec::with_capacity(4);
     for (fixed, at) in [
         (SurfaceParameterAxis::V, v[0]),
@@ -2511,7 +2512,7 @@ fn boundary_curves(
             },
         });
     }
-    out.try_into().ok()
+    Some((out.try_into().ok()?, built_periodic))
 }
 
 pub(crate) fn natural_boundary_brep(
@@ -2551,7 +2552,7 @@ fn boundary_loop(
     let surface = brep.nurbs_surfaces.get(face).cloned().ok_or_else(refused)?;
     let domain = surface_domain(&surface).ok_or_else(refused)?;
     let tolerance = brep.tolerance;
-    let curves = boundary_curves(&surface, domain).ok_or_else(refused)?;
+    let (curves, built_periodic) = boundary_curves(&surface, domain).ok_or_else(refused)?;
     let ranges: [[f64; 2]; 4] = std::array::from_fn(|side| {
         let curve = &curves[side];
         curve
@@ -2560,14 +2561,10 @@ fn boundary_loop(
             .zip(curve.knots.get(curve.points.len()))
             .map_or([0.0, 0.0], |(low, high)| [*low, *high])
     });
-    let periodic = [
-        surface.v_form == Form::Periodic,
-        surface.u_form == Form::Periodic,
-    ];
     let same_sense = brep.faces[face].same_sense;
     let collapsed = std::array::from_fn(|side| curves[side].collapsed(tolerance));
     let same = std::array::from_fn(|side| {
-        periodic[side] || curves[side].same_side(&curves[side + 2], tolerance)
+        built_periodic[side] || curves[side].same_side(&curves[side + 2], tolerance)
     });
     let boundary = NaturalBoundary::new(collapsed, same, same_sense);
     let corner_points: [V3; 4] = [
@@ -2596,12 +2593,13 @@ fn boundary_loop(
     let corners = natural_corners(domain);
     let mut oriented = Vec::new();
     let mut poles: Vec<(Option<usize>, usize, Option<Reference>)> = Vec::new();
-    for at in 0..4 {
-        let side = if same_sense { at } else { 3 - at };
-        let forward = (side < 2) == same_sense;
+    for used in boundary.sides() {
+        if collapsed[used.side] && !keep_poles {
+            continue;
+        }
         let pcurve = trimmed.then(|| {
-            let mut points = SIDE_CORNERS[side].map(|corner| corners[corner]);
-            if !forward {
+            let mut points = SIDE_CORNERS[used.side].map(|corner| corners[corner]);
+            if !used.forward {
                 points.reverse();
             }
             brep.nurbs_pcurves.push(NurbsCurveRecord {
@@ -2613,39 +2611,30 @@ fn boundary_loop(
             });
             (Catalog::Nurbs, brep.nurbs_pcurves.len() - 1)
         });
-        if collapsed[side] {
-            if keep_poles {
-                let point = evaluate(&curves[side], ranges[side][0]).ok_or_else(refused)?;
-                let v = vertex(brep, point);
-                poles.push((oriented.len().checked_sub(1), v, pcurve));
-            }
+        if collapsed[used.side] {
+            let point = evaluate(&curves[used.side], ranges[used.side][0]).ok_or_else(refused)?;
+            poles.push((oriented.len().checked_sub(1), vertex(brep, point), pcurve));
             continue;
         }
-        let edge_side = if boundary.is_seam(side) {
-            side % 2
-        } else {
-            side
-        };
-        let edge = if let Some(seam) = edges[edge_side] {
+        let edge = if let Some(seam) = edges[used.edge] {
             seam
         } else {
-            let curve = &curves[edge_side];
-            let [start_corner, end_corner] = SIDE_CORNERS[edge_side];
+            let [start_corner, end_corner] = SIDE_CORNERS[used.edge];
             let start = vertex(brep, corner_points[start_corner]);
             let end = vertex(brep, corner_points[end_corner]);
-            brep.nurbs_curves.push(curve.clone());
+            brep.nurbs_curves.push(curves[used.edge].clone());
             brep.edges.push(super::EdgeRecord {
                 vertices: [start, end],
                 curve: Some((Catalog::Nurbs, brep.nurbs_curves.len() - 1)),
-                range: ranges[edge_side],
+                range: ranges[used.edge],
                 same_sense: true,
                 tolerance: None,
             });
-            *edges[edge_side].insert(brep.edges.len() - 1)
+            *edges[used.edge].insert(brep.edges.len() - 1)
         };
         brep.oriented_edges.push(super::OrientedEdgeRecord {
             edge,
-            orientation: forward,
+            orientation: used.forward,
             pcurve,
         });
         oriented.push(brep.oriented_edges.len() - 1);

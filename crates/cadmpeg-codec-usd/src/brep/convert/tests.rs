@@ -1131,3 +1131,74 @@ fn a_bare_nurbs_face_with_coincident_distinct_corners_is_refused() {
         "pinched bare NURBS face with coincident distinct corners should be refused"
     );
 }
+
+#[test]
+fn a_bare_trimmed_face_with_a_collapsed_side_leaves_no_orphan_pcurve() {
+    // A bilinear triangle patch where the v=1 row collapses to one apex point.
+    let fan = NurbsSurfaceRecord {
+        u_order: 2,
+        v_order: 2,
+        u_count: 2,
+        v_count: 2,
+        u_form: Form::Open,
+        v_form: Form::Open,
+        points: vec![
+            [0.0, 0.0, 0.0],
+            [0.5, 1.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.5, 1.0, 0.0],
+        ],
+        weights: vec![1.0; 4],
+        u_knots: vec![0.0, 0.0, 1.0, 1.0],
+        v_knots: vec![0.0, 0.0, 1.0, 1.0],
+    };
+    let brep = Brep {
+        faces: vec![FaceRecord {
+            loops: Vec::new(),
+            surface: (Catalog::Nurbs, 0),
+            same_sense: true,
+            id: 0,
+        }],
+        shells: vec![ShellRecord {
+            faces: vec![0],
+            closed: false,
+        }],
+        nurbs_surfaces: vec![fan],
+        tolerance: 1e-6,
+        angle_scale: 1.0,
+        valid: true,
+        ..Brep::default()
+    };
+    let converted = nurbs_only(&brep).expect("fan converts");
+    assert!(converted.trimmed);
+    assert_eq!(converted.brep.oriented_edges.len(), 3);
+    assert_eq!(converted.brep.nurbs_pcurves.len(), 3);
+}
+
+#[test]
+fn a_malformed_periodic_surface_that_falls_back_is_not_treated_as_a_seam() {
+    // Claims Form::Periodic on u, but clamped knots with distinct sides fail
+    // periodic construction and fall back to open [false; 2].
+    let mut surface = flat_nurbs_square(vec![1.0; 4]);
+    surface.u_form = Form::Periodic;
+    let brep = Brep {
+        faces: vec![FaceRecord {
+            loops: Vec::new(),
+            surface: (Catalog::Nurbs, 0),
+            same_sense: true,
+            id: 0,
+        }],
+        shells: vec![ShellRecord {
+            faces: vec![0],
+            closed: false,
+        }],
+        nurbs_surfaces: vec![surface],
+        tolerance: 1e-6,
+        angle_scale: 1.0,
+        valid: true,
+        ..Brep::default()
+    };
+    let converted = nurbs_only(&brep).expect("falls back to open boundary");
+    assert_eq!(converted.brep.edges.len(), 4);
+    assert_eq!(converted.brep.oriented_edges.len(), 4);
+}

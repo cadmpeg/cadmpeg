@@ -133,13 +133,6 @@ fn bounds<Q: PartialOrd>(
     Bounds::literal(min, max).ok().flatten()
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RealOptionKind {
-    Real,
-    Angle,
-}
-
-#[derive(Debug, Clone, Copy)]
 pub(crate) struct DriveFactors {
     pub(crate) position: f64,
     pub(crate) response: f64,
@@ -149,43 +142,35 @@ pub(crate) struct DriveFactors {
 impl DriveFactors {
     pub(crate) fn for_axis(axis: DriveAxis, millimetres: f64, kilograms: f64) -> Self {
         let radians = std::f64::consts::PI / 180.0;
-        let (position, response, limit) = match axis {
-            DriveAxis::Rotation { .. } => (
+        let [position, response, limit] = match axis {
+            DriveAxis::Rotation { .. } => [
                 Quantity::of(0, 0, 1, 0),
                 Quantity::of(2, 1, -1, 0),
                 Quantity::of(2, 1, 0, 0),
-            ),
-            DriveAxis::Translation { .. } => (
+            ],
+            DriveAxis::Translation { .. } => [
                 Quantity::of(1, 0, 0, 0),
                 Quantity::of(0, 1, 0, 0),
                 Quantity::of(1, 1, 0, 0),
-            ),
-        };
+            ],
+        }
+        .map(|q| q.factor(millimetres, kilograms, radians, 1.0));
         Self {
-            position: position.factor(millimetres, kilograms, radians, 1.0),
-            response: response.factor(millimetres, kilograms, radians, 1.0),
-            limit: limit.factor(millimetres, kilograms, radians, 1.0),
+            position,
+            response,
+            limit,
         }
     }
 }
 
-pub(crate) fn real_option_factor(
-    name: &str,
-    millimetres: f64,
-    kilograms: f64,
-) -> Option<(f64, RealOptionKind)> {
-    let (quantity, kind) = match name {
-        "physics:breakForce" => (Quantity::of(1, 1, 0, 0), RealOptionKind::Real),
-        "physics:breakTorque" => (Quantity::of(2, 1, 0, 0), RealOptionKind::Real),
-        "physics:coneAngle0Limit" | "physics:coneAngle1Limit" => {
-            (Quantity::of(0, 0, 1, 0), RealOptionKind::Angle)
-        }
+pub(crate) fn real_option_factor(name: &str, millimetres: f64, kilograms: f64) -> Option<f64> {
+    let quantity = match name {
+        "physics:breakForce" => Quantity::of(1, 1, 0, 0),
+        "physics:breakTorque" => Quantity::of(2, 1, 0, 0),
+        "physics:coneAngle0Limit" | "physics:coneAngle1Limit" => Quantity::of(0, 0, 1, 0),
         _ => return None,
     };
-    Some((
-        quantity.factor(millimetres, kilograms, std::f64::consts::PI / 180.0, 1.0),
-        kind,
-    ))
+    Some(quantity.factor(millimetres, kilograms, std::f64::consts::PI / 180.0, 1.0))
 }
 
 pub(crate) fn to_scene(ir_value: f64, factor: f64) -> Option<f64> {
