@@ -104,8 +104,8 @@ pub(crate) struct Topology {
     pub(crate) partners: BTreeMap<usize, (usize, bool)>,
     /// Paired edges that also coincide with another edge.
     pub(crate) contested_partners: usize,
-    /// Each face of a shell that lies inside the material of another shell,
-    /// with one face of that shell (§8.20).
+    /// Each face of a closed shell that lies inside the material of another
+    /// closed shell, with one face of that shell (§8.20).
     pub(crate) voids: BTreeMap<usize, usize>,
 }
 
@@ -611,6 +611,18 @@ fn orient(
             }
         }
     }
+    let edgeless = |face: &usize| {
+        let mut loops = faces[*face].loops.iter();
+        loops.any(|it| {
+            let mut coedges = model.loops[it.index].coedges.iter();
+            coedges.any(|coedge| coedge.edge.is_none())
+        })
+    };
+    let closed: Vec<bool> = members
+        .iter()
+        .zip(&open_classes)
+        .map(|(group_faces, open)| *open == 0 && !group_faces.iter().any(edgeless))
+        .collect();
     let mut enclosing = Vec::new();
     for (group, group_faces) in members.iter().enumerate() {
         let encloses = closed_classes[group] > 0
@@ -628,7 +640,9 @@ fn orient(
                 }
                 faces[*face].side_derived = faces[*face].winding_source == WindingSource::Loops;
             }
-            enclosing.extend(Extent::of(&samples).map(|extent| (group_faces, extent)));
+            if closed[group] {
+                enclosing.extend(Extent::of(&samples).map(|extent| (group_faces, extent)));
+            }
         }
     }
     topology.side_conflicts = components.conflicts.len();

@@ -494,55 +494,98 @@ fn the_first_of_the_textures_that_share_a_guid_is_used() {
     assert_eq!(catalog.ambiguous_textures, [guid]);
 }
 
+/// The values of a `GenericSchema` record whose colour `texture` drives.
+fn connected_color(texture: &str) -> Vec<u8> {
+    let mut values = Vec::new();
+    for channel in [0.25_f64, 0.5, 0.75, 1.0] {
+        values.extend_from_slice(&channel.to_le_bytes());
+    }
+    values.extend_from_slice(&[1, 1]);
+    values.extend_from_slice(&1_u32.to_le_bytes());
+    super::push_lp(&mut values, texture).unwrap();
+    values
+}
+
+/// A Protein archive with `records`, whose `UnifiedBitmapSchema` declares the
+/// property `texture`.
+fn textured_protein(texture: &str, records: &[(&str, &str, &[u8])]) -> Vec<u8> {
+    let bitmap = format!(r#"<Schema><UID val="UnifiedBitmapSchema"/>{texture}</Schema>"#);
+    let generic: &[u8] = br#"<Schema><UID val="GenericSchema"/><Color id="generic_diffuse" allowconnectedassets="single"/></Schema>"#;
+    let instance = instance_of(records);
+    let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
+    let mut protein = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, content) in [
+        ("Schemas/GenericSchema.xml", generic),
+        ("Schemas/UnifiedBitmapSchema.xml", bitmap.as_bytes()),
+        ("AssetData/InstanceProperties.bin", instance.as_slice()),
+    ] {
+        protein.start_file(name, stored).unwrap();
+        protein.write_all(content).unwrap();
+    }
+    protein.finish().unwrap().into_inner()
+}
+
+#[test]
+fn an_untyped_texture_distance_is_charged_in_a_file_with_bodies() {
+    let mut distance = 0x0002_1008_u32.to_le_bytes().to_vec();
+    distance.extend_from_slice(&3.0_f64.to_le_bytes());
+    let protein = textured_protein(
+        r#"<Distance id="unifiedbitmap_RealWorldScaleX"/>"#,
+        &[
+            ("GenericSchema", "first", &connected_color("texture")),
+            ("UnifiedBitmapSchema", "texture", &distance),
+        ],
+    );
+    let bodies = Cursor::new(f3d_with_smbh(&synthetic_geometry_smbh()));
+    let mut archive = zip::ZipWriter::new_append(bodies).unwrap();
+    archive
+        .start_file(
+            "FusionAssetName[Active]/ProteinAssets.BlobParts/ProteinAsset.9.protein",
+            cadmpeg_container::member_options(CompressionMethod::Stored),
+        )
+        .unwrap();
+    archive.write_all(&protein).unwrap();
+    let decoded =
+        crate::test_support::native_fixture::decode_full(&archive.finish().unwrap().into_inner());
+    assert!(!decoded.ir().geometry.bodies.is_empty());
+    assert!(!decoded.ir().model.appearances.is_empty());
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == F3dLossCode::MaterialDistanceUnitUntyped.kind()));
+}
+
 #[test]
 fn a_missing_and_a_contested_texture_are_charged() {
-    let connected_color = |texture: &str| {
-        let mut values = Vec::new();
-        for channel in [0.25_f64, 0.5, 0.75, 1.0] {
-            values.extend_from_slice(&channel.to_le_bytes());
-        }
-        values.extend_from_slice(&[1, 1]);
-        values.extend_from_slice(&1_u32.to_le_bytes());
-        super::push_lp(&mut values, texture).unwrap();
-        values
-    };
     let bitmap = |path: &str| {
         let mut values = vec![0];
         values.extend_from_slice(&1_u32.to_le_bytes());
         super::push_lp(&mut values, path).unwrap();
         values
     };
-    let instance = instance_of(&[
-        ("GenericSchema", "first", &connected_color("shared-texture")),
-        (
-            "GenericSchema",
-            "second",
-            &connected_color("absent-texture"),
-        ),
-        (
-            "UnifiedBitmapSchema",
-            "shared-texture",
-            &bitmap("textures/first.png"),
-        ),
-        (
-            "UnifiedBitmapSchema",
-            "shared-texture",
-            &bitmap("textures/second.png"),
-        ),
-    ]);
-    let generic: &[u8] = br#"<Schema><UID val="GenericSchema"/><Color id="generic_diffuse" allowconnectedassets="single"/></Schema>"#;
-    let texture: &[u8] = br#"<Schema><UID val="UnifiedBitmapSchema"/><TextureURI id="unifiedbitmap_Bitmap"/></Schema>"#;
+    let protein = textured_protein(
+        r#"<TextureURI id="unifiedbitmap_Bitmap"/>"#,
+        &[
+            ("GenericSchema", "first", &connected_color("shared-texture")),
+            (
+                "GenericSchema",
+                "second",
+                &connected_color("absent-texture"),
+            ),
+            (
+                "UnifiedBitmapSchema",
+                "shared-texture",
+                &bitmap("textures/first.png"),
+            ),
+            (
+                "UnifiedBitmapSchema",
+                "shared-texture",
+                &bitmap("textures/second.png"),
+            ),
+        ],
+    );
     let stored = cadmpeg_container::member_options(CompressionMethod::Stored);
-    let mut protein = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    for (name, content) in [
-        ("Schemas/GenericSchema.xml", generic),
-        ("Schemas/UnifiedBitmapSchema.xml", texture),
-        ("AssetData/InstanceProperties.bin", instance.as_slice()),
-    ] {
-        protein.start_file(name, stored).unwrap();
-        protein.write_all(content).unwrap();
-    }
-    let protein = protein.finish().unwrap().into_inner();
     let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
     write_synthetic_manifests(&mut archive, stored);
     archive

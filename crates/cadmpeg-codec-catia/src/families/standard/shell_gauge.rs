@@ -539,8 +539,7 @@ fn unit(vector: [f64; 3]) -> Option<[f64; 3]> {
     }
 }
 
-use super::point_run::{dot, sub};
-use cadmpeg_ir::math::array::{cross, distance, scale, segment_distance};
+use cadmpeg_ir::math::array::{cross, distance, dot, scale, segment_distance, sub};
 
 #[cfg(test)]
 pub(crate) fn attach_loop_mesh(ir: &mut CadIr) {

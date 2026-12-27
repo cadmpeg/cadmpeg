@@ -999,15 +999,20 @@ impl Writer<'_, '_, '_, '_> {
         } else {
             self.ids.body()
         };
-        let is_closed = |shell: usize| closed[shell] == Some(true);
-        let shell_of = |face: usize| face_shells.get(&self.ids.face(Ids::pair(face, 0))).copied();
-        let exteriors: BTreeMap<usize, usize> = self
-            .topology
-            .voids
-            .iter()
-            .filter_map(|(face, exterior)| Some((shell_of(*face)?, shell_of(*exterior)?)))
-            .filter(|(void, exterior)| void != exterior && is_closed(*void) && is_closed(*exterior))
-            .collect();
+        let shell_of = |face: usize, region: usize| {
+            face_shells
+                .get(&self.ids.face(Ids::pair(face, region)))
+                .copied()
+        };
+        let mut exteriors: BTreeMap<usize, usize> = BTreeMap::new();
+        for (face, exterior) in &self.topology.voids {
+            let Some(exterior) = shell_of(*exterior, 0) else {
+                continue;
+            };
+            let regions = self.topology.faces[*face].regions.len().max(1);
+            let shells = (0..regions).filter_map(|region| shell_of(*face, region));
+            exteriors.extend(shells.map(|shell| (shell, exterior)));
+        }
         self.tally
             .add(PvzLossCode::ExactShellVoidAssumed, exteriors.len());
         let mut void_shells: BTreeMap<RegionId, Vec<ShellId>> = BTreeMap::new();
