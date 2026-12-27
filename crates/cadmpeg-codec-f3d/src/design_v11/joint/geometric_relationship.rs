@@ -450,19 +450,16 @@ fn connector(
         side.position[2] * MM_PER_CM,
     ))?;
     let pick = Picked {
-        target: PickTarget::Native { within: None },
         context,
         native: Some(NativeName {
             codec: cadmpeg_ir::codec_id!("f3d"),
             value: NativeNameValue::Integers(vec![i64::from(side.group_selection)]),
         }),
-        domain: None,
         witness: Some(Witness {
             point: Some(point),
             ..Witness::default()
         }),
-        resolved: None,
-        resolution: None,
+        ..Picked::new(PickTarget::Native { within: None })
     };
     Some(JointConnector::Entity(Selection::new(
         Anchor::Current,

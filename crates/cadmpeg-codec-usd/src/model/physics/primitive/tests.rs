@@ -3,7 +3,7 @@
 use cadmpeg_ir::transform::Transform;
 
 use super::placed;
-use crate::schema::physics::PrimitiveShape;
+use crate::schema::intrinsic::Primitive;
 
 fn scaled(scales: [f64; 3]) -> Transform {
     Transform::affine([
@@ -17,7 +17,7 @@ fn scaled(scales: [f64; 3]) -> Transform {
 #[test]
 fn a_sphere_with_an_uneven_scale_or_a_mirrored_box_is_not_a_primitive() {
     let stretched = scaled([2.0, 1.0, 1.0]);
-    assert!(placed(PrimitiveShape::Sphere { radius: 1.0 }, stretched, 1.0).is_none());
+    assert!(placed(Primitive::Sphere { radius: 1.0 }, stretched, 1.0).is_none());
     let mirrored = scaled([1.0, 1.0, -1.0]);
-    assert!(placed(PrimitiveShape::Cube { size: 1.0 }, mirrored, 1.0).is_none());
+    assert!(placed(Primitive::Cube { size: 1.0 }, mirrored, 1.0).is_none());
 }

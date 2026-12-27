@@ -4,7 +4,7 @@
 use super::{loss, plan_losses};
 use crate::test_support::container::sldprt_with_body;
 use crate::test_support::ir::encode_decode;
-use crate::test_support::parasolid::{owned_triangle, triangle_sheet};
+use crate::test_support::parasolid::{owned_triangle, triangle_body, triangle_sheet};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::geometry::analytic::{ConeSurface, ParabolaCurve};
 use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw, BlendSupport};
@@ -182,6 +182,29 @@ fn a_body_keeps_the_local_curve_of_its_coedge_when_another_body_is_left_out() {
 }
 
 #[test]
+fn bodies_without_faces_push_out_no_body_with_faces() {
+    for kind in [BodyKind::Wire, BodyKind::Solid] {
+        let mut ir = source_less_cube();
+        let cube = ir.geometry.bodies[0].clone();
+        let bare = ["first", "second"].map(|name| {
+            let mut body = cube.clone();
+            body.id = mint::<BodyId>(&format!("other:model:body#{name}"));
+            body.kind = kind;
+            body
+        });
+        ir.geometry.bodies.splice(0..0, bare);
+        let losses = plan_losses(&ir);
+        let message = &loss(&losses, "writer.bodies-omitted").unwrap().message;
+        assert!(
+            message.starts_with("2 body or bodies")
+                && !message.contains(&format!("{} (", cube.id.as_str())),
+            "{message}"
+        );
+        assert_eq!(encode_decode(&ir).geometry.faces.len(), 6);
+    }
+}
+
+#[test]
 fn a_local_curve_the_encoder_cannot_write_leaves_out_only_its_body() {
     let mut ir = two_sheets(10.0);
     let curve = state_use_curve(&mut ir, Some(parabola()));
@@ -299,4 +322,88 @@ fn a_mesh_the_display_list_cannot_hold_is_left_out_and_the_others_are_written() 
         left_out.message
     );
     assert_eq!(encode_decode(&ir).model.tessellations.len(), 1);
+}
+
+#[test]
+fn a_mesh_without_triangles_hides_no_mesh_behind_it() {
+    let mut ir = cube_with_two_meshes();
+    let empty = TessellationMesh::List {
+        vertices: vec![Point3::new(0.0, 0.0, 0.0)],
+        triangles: Vec::new(),
+    };
+    ir.model.tessellations[0] =
+        Tessellation::new(FIRST_MESH.try_into().unwrap(), empty, Vec::new()).unwrap();
+    let losses = plan_losses(&ir);
+    let left_out = loss(&losses, "value.unwritable").map(|loss| loss.message.as_str());
+    assert!(
+        left_out.is_some_and(|text| text.contains(FIRST_MESH) && !text.contains(SECOND_MESH)),
+        "{left_out:?}"
+    );
+    let decoded = encode_decode(&ir);
+    assert_eq!(decoded.model.tessellations.len(), 1);
+    assert_eq!(decoded.model.tessellations[0].triangle_count(), 1);
+}
+
+#[test]
+fn a_failure_that_names_no_record_leaves_out_only_the_body_that_causes_it() {
+    let ir = two_sheets(10.0);
+    let [kept, failing] = [0, 1].map(|at| ir.geometry.bodies[at].id.clone());
+    let encoded = crate::writer::body_drop::encode_without_unwritable_bodies(&ir, None, |trial| {
+        if trial.geometry.bodies.iter().any(|body| body.id == failing) {
+            return Err(cadmpeg_core::CodecError::malformed(
+                "the node count overflows",
+            ));
+        }
+        Ok(trial.geometry.bodies.len())
+    })
+    .unwrap();
+    assert_eq!(encoded.partitions, 1);
+    assert_eq!(encoded.reduced.unwrap().geometry.bodies[0].id, kept);
+    let [loss] = encoded.losses.as_slice() else {
+        panic!("one loss: {:?}", encoded.losses);
+    };
+    assert!(loss.message.contains(failing.as_str()) && !loss.message.contains(kept.as_str()));
+}
+
+#[test]
+fn a_body_that_is_left_out_takes_its_construction_along() {
+    let ir = sheets_beside_a_sweep(true);
+    let plane = |ir: &CadIr| {
+        ir.geometry.faces.iter().find_map(|face| {
+            let surface = ir
+                .geometry
+                .surfaces
+                .iter()
+                .find(|row| row.id == face.surface)?;
+            surface.geometry.solved().map(|_| face.id.clone())
+        })
+    };
+    let face = plane(&ir).unwrap();
+    for body in &ir.geometry.bodies {
+        let subset = crate::writer::body_subset(&ir, std::slice::from_ref(&body.id)).unwrap();
+        let on_plane = subset.geometry.faces.iter().any(|row| row.id == face);
+        assert_eq!(
+            subset.geometry.procedural_surfaces.len(),
+            usize::from(!on_plane),
+            "{}",
+            body.id
+        );
+    }
+}
+
+/// The writer regenerates the B-rep of a document it has no partition for.
+#[test]
+fn a_generated_partition_reports_its_omissions_beside_an_opaque_curve() {
+    let source = sldprt_with_body(&triangle_body());
+    let decoded =
+        crate::SldprtCodec.decode(&mut std::io::Cursor::new(source), &DecodeOptions::default());
+    let mut ir = decoded.unwrap().ir().clone();
+    let omitted = "writer.coedge-pcurve-uses-omitted";
+    assert!(loss(&plan_losses(&ir), omitted).is_some());
+    ir.geometry.curves.push(Curve::new(
+        mint::<CurveId>("other:model:curve#opaque"),
+        CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
+    ));
+    ir.finalize();
+    assert!(loss(&plan_losses(&ir), omitted).is_some());
 }

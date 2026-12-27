@@ -22,8 +22,7 @@ use super::base_feature::{
     exact_base_feature_construction, timeline_body_owners, timeline_owned_base_feature,
     TimelineBodyOwner,
 };
-use super::chamfer_set::{chamfer_set_list, ChamferVersions};
-use super::chamfer_specification::chamfer_specification;
+use super::chamfer_set::{chamfer_statement, ChamferVersions};
 use super::coil::bind_coil_extent_from_parameters;
 use super::coil::exact_coil_discriminators;
 use super::coil::exact_coil_placement;
@@ -51,7 +50,6 @@ use super::extrude::walls::{
 };
 use super::extrude::{exact_extrude_prologue_with_canonical_length, exact_typed_extrude_prologue};
 use super::fillet_set::fillet_set_list;
-use super::fixed_parameters::exact_fixed_chamfer_parameters;
 use super::fixed_parameters::exact_fixed_extrude_parameters;
 use super::fixed_parameters::exact_fixed_fillet_parameters;
 use super::full_round::full_round_list;
@@ -425,7 +423,9 @@ fn read_streams(
             records: &records,
             stream_types: &stream_types,
             class_types: &class_types,
-            operation_base: super::position::operation_base_version(&class_types),
+            operation_base: super::position::operation_base_version(
+                class_types.values().map(|row| &***row),
+            ),
             axis_classes: &axis_classes,
             chamfer_versions: ChamferVersions::from_rows(&class_types),
             body_owners: &body_owners,
@@ -500,7 +500,7 @@ fn read_streams(
             &direct_joint_origin_offsets,
             &mut losses,
         );
-        bind_axial_assembly_operand_targets(bytes, &records, &mut out[stream_scope_start..])?;
+        bind_axial_assembly_operand_targets(bytes, &records, &mut out[stream_scope_start..]);
         fill_identity_joint_origins(
             bytes,
             &mut out[stream_scope_start..],
@@ -674,17 +674,19 @@ fn decode_header_chunk(
             .filter(|row| row.is_type(EXTRUDE_TYPE_GUID))
             .map(|row| row.version);
         withhold_absent_walls(&mut scope, extrude_version);
+        let assemble_grammar = super::assembly_v3::parse(bytes, &scope, stream_types);
         losses.extend(super::assembly_v3::unverified_slot_reference(
-            bytes,
             &scope,
             type_guid,
-            stream_types,
+            assemble_grammar.as_ref(),
         ));
-        losses.extend(super::assembly_v3::assumed_tail_state(
-            bytes,
-            &scope,
-            stream_types,
-        ));
+        if let Some(grammar) = &assemble_grammar {
+            losses.extend(super::assembly_v3::assumed_tail_state(
+                &scope,
+                stream_types,
+                grammar,
+            ));
+        }
         let parameter_owners = if mode == PrereqMode::GeometryOnly
             && !component_occurrences.is_empty()
             && matches!(
@@ -1196,24 +1198,10 @@ fn decode_header_chunk(
         }
         {
             let versions = stream_ctx.chamfer_versions.of_scope(&scope, class_types);
-            let sets = chamfer_set_list(bytes, records, &scope, versions, losses);
-            let specification = if sets.is_none() {
-                chamfer_specification(bytes, &scope, parameter_owners)
-            } else {
-                None
-            };
-            let specs = sets
-                .iter()
-                .flat_map(|list| list.sets.iter().map(|set| set.spec))
-                .chain(specification.iter().map(|stated| stated.spec));
-            let construction =
-                exact_fixed_chamfer_parameters(bytes, records, &scope, parameter_owners, specs);
+            let statement =
+                chamfer_statement(bytes, records, &scope, versions, parameter_owners, losses);
             if let scope::DesignScopePayloadMut::Chamfer(slot) = scope.payload_mut() {
-                *slot = cadmpeg_f3d_native::records::feature::chamfer_set::DesignChamferScope {
-                    fixed: construction,
-                    sets,
-                    specification,
-                };
+                *slot = statement;
             }
         }
         if let Some(construction) =
@@ -1290,7 +1278,7 @@ fn decode_header_chunk(
                 &scope,
                 (stream_types, ListForm::of(&scope, class_types)),
                 losses,
-            )?;
+            );
             if let scope::DesignScopePayloadMut::Combine(slot) = scope.payload_mut() {
                 slot.operation = construction;
             }
@@ -1400,9 +1388,10 @@ fn decode_header_chunk(
                 &scope,
                 parameter_owners,
                 stream_types,
+                assemble_grammar.as_ref(),
             )?;
             if let Some(alignment) = &mut construction {
-                super::assembly_v3::separate_joint::bind(
+                losses.extend(super::assembly_v3::separate_joint::bind(
                     &super::assembly_v3::separate_joint::Sources {
                         bytes,
                         records,
@@ -1412,21 +1401,23 @@ fn decode_header_chunk(
                     },
                     &scope,
                     alignment,
+                    assemble_grammar.as_ref(),
                     || {
                         stream_ctx.joint_claims.get_or_init(|| {
                             super::assembly_v3::separate_joint::joint_claims(
                                 bytes,
                                 records,
                                 stream_types,
+                                |record, at| stated_joint(bytes, records, stream_types, record, at),
                             )
                         })
                     },
-                )?;
+                ));
                 losses.extend(super::assembly_v3::fixed_layout_losses(
-                    bytes,
                     &scope,
                     alignment,
                     stream_types,
+                    assemble_grammar.as_ref(),
                 ));
             }
             if let Some(alignment) = construction
@@ -1587,7 +1578,7 @@ fn decode_header_chunk(
             };
             let construction = match owned {
                 Some(owned) => Some(owned),
-                None => exact_base_feature_construction(bytes, &scope)?,
+                None => exact_base_feature_construction(bytes, &scope),
             };
             if let scope::DesignScopePayloadMut::BaseFeature(slot) = scope.payload_mut() {
                 *slot = construction;
@@ -2540,6 +2531,29 @@ struct ParsedScope {
     scope: DesignParameterScope,
     /// Why no layout reads the prologue of an Extrude scope.
     extrude_loss: Option<cadmpeg_ir::report::loss::LossNote>,
+}
+
+/// The joint that the `Assemble` scope record at `at` names, when the grammar
+/// of its type version reads it.
+fn stated_joint(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
+    record: u32,
+    at: usize,
+) -> Option<u32> {
+    let class_tag = super::shared_frames::exact_indexed_header_at(bytes, at, record)?;
+    let parsed = parse_registered_parameter_scope(
+        bytes,
+        records,
+        record,
+        &class_tag.try_into().ok()?,
+        u64_from_index(at),
+        Some(types.get(u64::from(record))?.0),
+        None,
+    )
+    .ok()??;
+    super::assembly_v3::parse(bytes, &parsed.scope, types).map(|grammar| grammar.joint)
 }
 
 fn parse_registered_parameter_scope(

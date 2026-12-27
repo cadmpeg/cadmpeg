@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashMap};
 use cadmpeg_asm::sab::{Record, Token};
 
 use super::*;
-use crate::feature::history_states::stream_subtype_table;
+use crate::feature::history_states::{stream_subtype_table, Chain, StateIndex};
 use crate::pmdc::PmDcReference;
 use cadmpeg_asm::test_support::sab::record;
 
@@ -25,6 +25,19 @@ fn attribute(index: usize, owner: i64, source: i64, key: i64, qualifier: i64) ->
         Token::Long(qualifier),
     ];
     record(index, "ATTRIB_CUSTOM-attrib", tokens)
+}
+
+fn selector() -> StoredSelector {
+    StoredSelector {
+        source: 9,
+        generators: vec![5],
+        secondary: Vec::new(),
+        key: 29,
+        body: PmDcReference::from_packed(1),
+        body_source: 1,
+        item: PmDcReference::from_packed(8),
+        context: PmDcReference::from_packed(1),
+    }
 }
 
 fn archive(records: Vec<Record>) -> HashMap<i64, Record> {
@@ -134,16 +147,8 @@ fn a_spline_reference_of_a_state_counts_the_definitions_of_the_stream() {
         .filter(|(revision, _)| **revision != removed)
         .map(|(revision, record)| (i64::try_from(record.index).expect("slot"), *revision))
         .collect();
-    let selector = StoredSelector {
-        source: 9,
-        generators: vec![5],
-        secondary: Vec::new(),
-        key: 29,
-        body: PmDcReference::from_packed(1),
-        body_source: 1,
-        item: PmDcReference::from_packed(8),
-        context: PmDcReference::from_packed(1),
-    };
+    let selector = selector();
+    let key = selector.key().expect("item");
     let edges = resolve(
         &crate::native::test_ctx(),
         Stream {
@@ -151,12 +156,65 @@ fn a_spline_reference_of_a_state_counts_the_definitions_of_the_stream() {
             subtypes: &stream_subtype_table(&archive, None),
         },
         &attributes(&archive, 44),
-        &HashMap::from([(9, &selector)]),
-        &[9],
+        &HashMap::from([(key, &selector)]),
+        &[key],
         &before,
         &BTreeMap::from([(1, None)]),
     )
     .expect("no resource refusal");
-    let interior = edges[&9].geometry.interior.as_raw();
+    let interior = edges[&key].geometry.interior.as_raw();
     assert!((interior.y - 10.0).abs() < 1.0e-9, "{interior:?}");
+}
+
+#[test]
+fn a_walk_over_its_work_limit_names_the_features_without_an_input_state() {
+    use cadmpeg_asm::history::{DeltaStateView, RecordArchiveFrames};
+
+    let state = |id: i64, previous, next| DeltaStateView {
+        state_id: id,
+        node_index: id,
+        previous_ref: previous,
+        next_ref: next,
+        changes: Vec::new(),
+        records: Vec::new(),
+    };
+    let closed = Closed::new(
+        Chain {
+            views: vec![
+                state(30, None, Some(20)),
+                state(20, Some(30), Some(10)),
+                state(10, Some(20), None),
+            ],
+            frames: RecordArchiveFrames {
+                active: vec![edge_owner(0)],
+                archived: HashMap::new(),
+            },
+            archived_ids: Vec::new(),
+            active_count: 1,
+        },
+        StateIndex {
+            first: HashMap::from([(1, 1), (2, 1), (3, 2)]),
+            ..StateIndex::default()
+        },
+        None,
+    );
+    let selector = selector();
+    let key = selector.key().expect("item");
+    let wanted = [1, 2, 3].map(|feature| (feature, vec![key]));
+    let cut = |limit| {
+        selected(
+            &crate::native::test_ctx(),
+            &closed,
+            44,
+            std::slice::from_ref(&selector),
+            &wanted,
+            limit,
+        )
+        .expect("no resource refusal");
+        closed.take_cut()
+    };
+    assert_eq!(cut(0), [(StateReader::TreatmentEdges, 3)]);
+    // One unit for each of the two newest states, and one for the version of the second.
+    assert_eq!(cut(3), [(StateReader::TreatmentEdges, 2)]);
+    assert_eq!(cut(MAX_INPUT_STATE_WORK), []);
 }

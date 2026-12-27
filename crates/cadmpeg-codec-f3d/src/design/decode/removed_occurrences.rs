@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::products::Occurrence;
@@ -24,9 +25,7 @@ use crate::design::features::tail_flag_assumption_notes;
 use crate::layout::derived_instance_reference::LEN as PLAIN_REFERENCE_LEN;
 use crate::layout::{remove_instance_prefix as prefix, remove_instance_state_run as run};
 use crate::loss::F3dLossCode;
-use crate::metastream::{
-    serializer_magic, MetaStream, PrimaryRecordFrame, RecordIndex, MODERN_SERIALIZER_MAGIC,
-};
+use crate::metastream::{MetaStream, PrimaryRecordFrame, RecordIndex, MODERN_SERIALIZER_MAGIC};
 use cadmpeg_f3d_native::bytes::utf16::Utf16View;
 use cadmpeg_f3d_native::bytes::{
     lp_utf16_bounded_view, lp_utf16_bounded_view_no_control, take_reference,
@@ -212,8 +211,7 @@ pub(crate) fn decode_removals(
         };
         let removals = remove_records(&meta);
         if !removals.is_empty() {
-            let name = super::components::meta_stream_name(&entry.name);
-            let magic = serializer_magic(scan.entry_bytes(&name)?, &name)?;
+            let magic = scan.serializer_magic(&entry.name)?;
             found.push((entry, meta, magic, removals));
         }
     }
@@ -429,11 +427,7 @@ struct RegisteredRecord<'a> {
 impl<'a> StreamRemovals<'a> {
     /// Read the records `removals`, which [`remove_records`] gives.
     fn read(&self, removals: &BTreeSet<u64>, out: &mut Removals) -> Result<(), CodecError> {
-        let index = match RecordIndex::new(self.bytes, self.meta) {
-            Ok(index) => Some(index),
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-            Err(_) => None,
-        };
+        let index = readable(RecordIndex::new(self.bytes, self.meta))?;
         let starts = index
             .iter()
             .flat_map(RecordIndex::frames)
@@ -547,15 +541,10 @@ impl<'a> StreamRemovals<'a> {
     /// that two rows register, whose header selects another row, or whose
     /// paired header names no owner collection, is absent.
     fn records(&self, index: &RecordIndex<'a>) -> HashMap<(RecordKind, u64), RegisteredRecord<'a>> {
-        let mut row_of = HashMap::new();
-        for (ordinal, row) in self.meta.types.iter().enumerate() {
-            for &entity in row.entities.values() {
-                row_of
-                    .entry(entity)
-                    .and_modify(|row| *row = None)
-                    .or_insert(Some(ordinal));
-            }
-        }
+        let row_of =
+            cadmpeg_core::decode::unique_index(self.meta.types.iter().enumerate().flat_map(
+                |(ordinal, row)| row.entities.values().map(move |entity| (*entity, ordinal)),
+            ));
         let mut out = HashMap::new();
         for frame in index.frames() {
             let entity = frame.entity_id;

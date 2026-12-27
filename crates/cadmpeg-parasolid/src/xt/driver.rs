@@ -10,6 +10,7 @@
 //! and names no host format.
 
 use crate::xt::project::RingPartners;
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::{ArenaClass, DecodeContext, WorkBudget};
@@ -100,10 +101,11 @@ use crate::xt::project::{
     annotate_node, bound_trim_range_solved, canonical_pcurve_trim_range, classify_body_kinds,
     copy_endpoint_witnesses, curve_tag, decoded_tolerance, emit_topology,
     extend_endpoint_witnesses, extend_linear_pcurve_domains, finalize_point_topology,
-    ordered_curve_candidates, ordered_point_candidates, ordered_surface_candidates,
-    resolve_offsets, retain_live_unknown_links, retain_unresolved_topology_carriers, surface_tag,
-    unknown_stream_record, ChainCutLoops, DerivedBodyKind, OffsetEmitter, TopologyBudgets,
-    TopologyLosses, TopologyProjection, TopologyStream, UnresolvedTopologyStream, XtProjectionHost,
+    move_trims_into_pcurve_domains, ordered_curve_candidates, ordered_point_candidates,
+    ordered_surface_candidates, resolve_offsets, retain_live_unknown_links,
+    retain_unresolved_topology_carriers, surface_tag, unknown_stream_record, ChainCutLoops,
+    DerivedBodyKind, OffsetEmitter, TopologyBudgets, TopologyLosses, TopologyProjection,
+    TopologyStream, UnresolvedTopologyStream, XtProjectionHost,
 };
 use crate::xt::record::FixedLayout;
 use crate::xt::topology::{
@@ -453,12 +455,7 @@ fn classify_shell_roles(
     {
         return Ok(());
     }
-    let body_kinds: HashMap<&str, BodyKind, cadmpeg_ir::identity_hash::FastBuildHasher> = ir
-        .geometry
-        .bodies
-        .iter()
-        .map(|body| (body.id.as_str(), body.kind))
-        .collect();
+    let records = TopologyRecords::new(&ir.geometry);
     let mut evidence = Vec::new();
     for (si, stream) in streams.iter().enumerate() {
         if stream.kind == XtKind::Preview {
@@ -475,14 +472,14 @@ fn classify_shell_roles(
                 host.profiles.identity.kind(XtIdentityKind::Body),
                 node.xmt(),
             )?;
-            let Some(kind) = body_kinds.get(id.as_str()) else {
+            let Some(kind) = records.bodies(id.as_str()).map(|body| body.kind) else {
                 continue;
             };
             let stored = graph
                 .body_types()
                 .get(&node.xmt())
                 .and_then(|body_type| stored_body_kind(*body_type))
-                .unwrap_or(*kind);
+                .unwrap_or(kind);
             kinds.insert(node.xmt(), stored);
         }
         if !kinds.is_empty() {
@@ -1087,7 +1084,7 @@ fn decode_stream(
         &mut carriers.bindings(),
         SupportPass::Final,
     );
-    settle_stream_carriers(state, pass, &mut carriers, &mut intersection_index)?;
+    settle_stream_carriers(ctx, state, pass, &mut carriers, &mut intersection_index)?;
     let stated_lanes =
         crate::xt::carrier::blend::CompletedRailOrders::stated_lanes(&state.ir, procedural_start);
     // An EDGE runs against a type-59 BLEND_BOUND curve whose common-header
@@ -1304,7 +1301,7 @@ pub fn complete_blend_boundaries(
         let geometry = bound
             .surface
             .as_ref()
-            .and_then(|id| surfaces.get(id))
+            .and_then(|id| surfaces.get(id).copied())
             .zip(bound.boundary)
             .and_then(|(geometry, boundary)| blend_boundary_curve(geometry, boundary));
         let Some(geometry) = geometry else {
@@ -1916,14 +1913,10 @@ fn closed_chart_uses(
     if closed.is_empty() {
         return BTreeMap::new();
     }
-    let positions = ir
-        .geometry
-        .points
-        .iter()
-        .map(|point| (&point.id, point.position().get()))
-        .collect::<HashMap<_, _>>();
+    let records = TopologyRecords::new(&ir.geometry);
     let mut arcs = seam::curve_arcs(&view.graph, &carriers.reversed_curves, &closed, |xmt| {
-        positions.get(carriers.points_by_xmt.get(&xmt)?).copied()
+        let point = records.points(carriers.points_by_xmt.get(&xmt)?.as_str())?;
+        Some(point.position().get())
     });
     let mut edges = BTreeMap::<u32, usize>::new();
     for edge in view.graph.of_kind(NodeKind::Edge) {
@@ -3193,6 +3186,7 @@ fn emit_meshes(
 }
 
 fn settle_stream_carriers(
+    ctx: &DecodeContext<'_>,
     state: &mut DecodeState,
     pass: &StreamPass<'_, '_>,
     carriers: &mut StreamCarriers,
@@ -3218,6 +3212,7 @@ fn settle_stream_carriers(
         surfaces_by_xmt,
         curves_by_xmt,
         pcurves_by_xmt,
+        pcurve_supports_by_xmt,
         trim_ranges,
         pending_blend_supports,
         chart_fit_tolerances,
@@ -3236,6 +3231,14 @@ fn settle_stream_carriers(
             count: invalid_pcurves.len(),
         });
     }
+    move_trims_into_pcurve_domains(
+        ctx,
+        ir,
+        view,
+        pcurves_by_xmt,
+        pcurve_supports_by_xmt,
+        trim_ranges,
+    )?;
     let extended_pcurves = extend_linear_pcurve_domains(ir, pcurves_by_xmt, trim_ranges)?;
     if extended_pcurves > 0 {
         native_facts.push(XtLoss::PcurveDomainExtended {
@@ -3382,6 +3385,8 @@ fn project_stream_topology(
             reversed_curves,
             pcurves: pcurves_by_xmt,
             pcurve_supports: pcurve_supports_by_xmt,
+            trimmed_curves: &view.trimmed_curves,
+            surface_curves: &view.surface_curves,
             trim_ranges,
             chart_fit_tolerances,
             source_stream,
@@ -3605,6 +3610,23 @@ fn complete_stream_lanes(
         native_facts.push(XtLoss::EdgeIntervalDropped {
             stream: si,
             count: topology_projection.dropped_edge_intervals,
+        });
+    }
+    if let Some((count, gap)) = topology_projection.ring_start_conflicts {
+        native_facts.push(XtLoss::RingEdgeStartConflict {
+            stream: si,
+            count,
+            gap,
+        });
+    }
+    let dropped_pcurve_intervals = topology_projection
+        .dropped_pcurve_intervals
+        .checked_add(deferred_fins.dropped_intervals)
+        .ok_or_else(|| CodecError::malformed("XT dropped pcurve interval count overflows"))?;
+    if dropped_pcurve_intervals > 0 {
+        native_facts.push(XtLoss::PcurveIntervalDropped {
+            stream: si,
+            count: dropped_pcurve_intervals,
         });
     }
     if let Some(body) = topology_projection.derived_body {
@@ -4341,17 +4363,13 @@ fn bounded_chart_supports(
     if bounded.is_empty() {
         return BTreeMap::new();
     }
-    let constructions: BTreeMap<&ProceduralCurveId, &ProceduralCurveDefinition> = ir
-        .geometry
-        .procedural_curves
-        .iter()
-        .map(|procedural| (&procedural.id, procedural.definition()))
-        .collect();
+    let records = TopologyRecords::new(&ir.geometry);
     bounded
         .into_iter()
         .filter_map(|(curve, construction, fit_tolerance)| {
-            let ProceduralCurveDefinition::Intersection { context, .. } =
-                constructions.get(&construction)?
+            let ProceduralCurveDefinition::Intersection { context, .. } = records
+                .procedural_curves(construction.as_str())
+                .map(cadmpeg_ir::geometry::ProceduralCurve::definition)?
             else {
                 return None;
             };

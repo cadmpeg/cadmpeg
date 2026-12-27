@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The walk of a joint record, and the kind code and the ordinal in it.
 
-use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_core::decode::View;
 
 use crate::design::decode::joint_motion::entries::{skip_properties, skip_reference};
 use crate::design::decode::joint_motion::JOINT_TYPE_GUID;
@@ -74,16 +74,6 @@ pub(super) fn after_properties<'a>(
     records: &IndexedRecordOffsets,
     index: u32,
 ) -> Option<(&'a [u8], View<'a>)> {
-    let (record, mut view) = after_parents(bytes, records, index)?;
-    skip_properties(record, &mut view)?;
-    Some((record, view))
-}
-
-pub(super) fn after_parents<'a>(
-    bytes: &'a [u8],
-    records: &IndexedRecordOffsets,
-    index: u32,
-) -> Option<(&'a [u8], View<'a>)> {
     let start = *records.offsets(index).first()?;
     let record = bytes.get(..records.next_offset(start + 1).unwrap_or(bytes.len()))?;
     let mut view = View::over_retained(record);
@@ -98,6 +88,7 @@ pub(super) fn after_parents<'a>(
             view.skip(size_of::<u32>())?;
         }
     }
+    skip_properties(record, &mut view)?;
     Some((record, view))
 }
 
@@ -117,10 +108,7 @@ pub(super) fn filled_slots(record: &[u8], view: &mut View<'_>) -> Option<Vec<Opt
 }
 
 pub(super) fn word(view: &mut View<'_>) -> Option<Located<u32>> {
-    Some(Located {
-        offset: u64_from_index(view.position()),
-        value: view.u32_le()?,
-    })
+    Located::read(view, View::u32_le)
 }
 
 pub(super) fn connector(record: &[u8], view: &mut View<'_>) -> Option<Vec<Option<u64>>> {

@@ -14,7 +14,7 @@ const PLANAR_SOURCE_ROUNDOFF_FACTOR: f64 = 3.0;
 const PLANAR_CURVE_FIT_TOLERANCE_MM: f64 = 0.002;
 
 // resource-cap: MAX_PLANAR_BOUNDARY_POINTS = 4
-pub(crate) const MAX_PLANAR_BOUNDARY_POINTS: usize = 4096;
+pub(crate) const MAX_PLANAR_BOUNDARY_POINTS: usize = 16384;
 
 pub(crate) fn strictly_inside_planar_polygon(
     point: Point2,
@@ -44,6 +44,47 @@ fn touches_segment(point: Point2, left: Point2, right: Point2, tolerance: f64) -
     }
 }
 
+struct Segment {
+    index: usize,
+    start: Point2,
+    end: Point2,
+    min_u: f64,
+    max_u: f64,
+    min_v: f64,
+    max_v: f64,
+}
+
+fn sorted_segments(polygon: &[Point2], clip: [Point2; 2], tolerance: f64) -> Vec<Segment> {
+    let [low, high] = clip;
+    let mut segments = polygon
+        .iter()
+        .zip(polygon.iter().cycle().skip(1))
+        .take(polygon.len())
+        .enumerate()
+        .filter_map(|(index, (&start, &end))| {
+            let min_u = start.u.min(end.u);
+            let max_u = start.u.max(end.u);
+            let min_v = start.v.min(end.v);
+            let max_v = start.v.max(end.v);
+            (max_u >= low.u - tolerance
+                && min_u <= high.u + tolerance
+                && max_v >= low.v - tolerance
+                && min_v <= high.v + tolerance)
+                .then_some(Segment {
+                    index,
+                    start,
+                    end,
+                    min_u,
+                    max_u,
+                    min_v,
+                    max_v,
+                })
+        })
+        .collect::<Vec<_>>();
+    segments.sort_unstable_by(|left, right| left.min_u.total_cmp(&right.min_u));
+    segments
+}
+
 fn polygon_boundaries_intersect(
     left: &[Point2],
     right: &[Point2],
@@ -51,34 +92,39 @@ fn polygon_boundaries_intersect(
     same_polygon: bool,
 ) -> bool {
     let [left_box, right_box] = [left, right].map(chart_box);
-    let reaches = |a: Point2, b: Point2, [low, high]: [Point2; 2]| {
-        a.u.max(b.u) >= low.u - tolerance
-            && a.u.min(b.u) <= high.u + tolerance
-            && a.v.max(b.v) >= low.v - tolerance
-            && a.v.min(b.v) <= high.v + tolerance
-    };
-    for (left_index, (&left_start, &left_end)) in left
-        .iter()
-        .zip(left.iter().cycle().skip(1))
-        .take(left.len())
-        .enumerate()
-        .filter(|(_, (&start, &end))| reaches(start, end, right_box))
-    {
-        for (right_index, (&right_start, &right_end)) in right
-            .iter()
-            .zip(right.iter().cycle().skip(1))
-            .take(right.len())
-            .enumerate()
-            .filter(|(_, (&start, &end))| reaches(start, end, left_box))
+    let left_segments = sorted_segments(left, right_box, tolerance);
+    let right_segments = sorted_segments(right, left_box, tolerance);
+    let mut first_right = 0usize;
+    for left_seg in &left_segments {
+        while first_right < right_segments.len()
+            && right_segments[first_right].max_u < left_seg.min_u - tolerance
         {
-            if same_polygon
-                && (left_index == right_index
-                    || (left_index + 1) % left.len() == right_index
-                    || (right_index + 1) % right.len() == left_index)
+            first_right += 1;
+        }
+        // Only segments whose u-intervals overlap can intersect.
+        for right_seg in &right_segments[first_right..] {
+            if right_seg.min_u > left_seg.max_u + tolerance {
+                break;
+            }
+            if right_seg.max_v < left_seg.min_v - tolerance
+                || right_seg.min_v > left_seg.max_v + tolerance
             {
                 continue;
             }
-            if segments_intersect(left_start, left_end, right_start, right_end, tolerance) {
+            if same_polygon
+                && (left_seg.index == right_seg.index
+                    || (left_seg.index + 1) % left.len() == right_seg.index
+                    || (right_seg.index + 1) % right.len() == left_seg.index)
+            {
+                continue;
+            }
+            if segments_intersect(
+                left_seg.start,
+                left_seg.end,
+                right_seg.start,
+                right_seg.end,
+                tolerance,
+            ) {
                 return true;
             }
         }
@@ -479,10 +525,60 @@ mod tests {
             note.code,
             crate::loss::CatiaLossCode::TopologyPlanarBoundaryBounded.kind()
         );
-        assert!(note
-            .message
-            .contains("loop catia:test:loop#0 states 4097 boundary points"));
-        assert!(note.message.contains("bound of 4096 points"));
+        assert!(note.message.contains(&format!(
+            "loop catia:test:loop#0 states {} boundary points",
+            super::MAX_PLANAR_BOUNDARY_POINTS + 1
+        )));
+        assert!(note.message.contains(&format!(
+            "bound of {} points",
+            super::MAX_PLANAR_BOUNDARY_POINTS
+        )));
+    }
+
+    #[test]
+    fn a_large_face_above_4096_points_classifies_outer_and_hole() {
+        let hole = square(-1.0, -1.0, 1.0, 1.0);
+        let outer_points = 5_000u32;
+        let outer = (0..outer_points)
+            .map(|index| {
+                let angle = std::f64::consts::TAU * f64::from(index) / f64::from(outer_points);
+                let radius = if index % 2 == 0 { 10.0 } else { 8.5 };
+                Point3::new(radius * angle.cos(), radius * angle.sin(), 0.0)
+            })
+            .collect();
+        let mut refusal = crate::nurbs::LaneRefusals::new();
+        assert_eq!(
+            crate::families::standard::decode::classify_surface_boundaries(
+                &plane(),
+                &rows(vec![hole, outer]),
+                &mut refusal
+            ),
+            FaceLoops::classified(loop_id(1), vec![loop_id(0)])
+        );
+        assert_eq!(refusal.note_count(), 0);
+    }
+
+    #[test]
+    fn sweep_line_catches_crossing_and_self_intersecting_boundaries() {
+        let outer = square(0.0, 0.0, 10.0, 10.0);
+        let crossing_hole = square(5.0, 2.0, 12.0, 8.0);
+        assert_eq!(
+            classify_surface(&plane(), &rows(vec![outer, crossing_hole])),
+            FaceLoops::unspecified(vec![loop_id(0), loop_id(1)])
+        );
+        let bowtie = [
+            [0.0, 0.0, 0.0],
+            [10.0, 10.0, 0.0],
+            [10.0, 0.0, 0.0],
+            [0.0, 10.0, 0.0],
+        ]
+        .into_iter()
+        .map(|[x, y, z]| Point3::new(x, y, z))
+        .collect();
+        assert_eq!(
+            classify_surface(&plane(), &rows(vec![bowtie, square(1.0, 1.0, 2.0, 2.0)])),
+            FaceLoops::unspecified(vec![loop_id(0), loop_id(1)])
+        );
     }
 
     #[test]

@@ -216,17 +216,15 @@ impl<'a> Reader<'a> {
             .filter(|entity| self.context.helper_points.contains_key(&entity.id))
             .filter_map(|entity| Some(entity.native_ref.as_ref()?.as_str()))
             .collect::<HashSet<_>>();
-        let mut points = HashMap::new();
-        for (entity, _) in self.context.position_points(&sketch) {
-            if let Some(id) = entity.native_ref.as_ref() {
-                *points.entry(id.as_str()).or_insert(0usize) += 1;
-            }
-        }
+        let points = self.context.position_points(&sketch);
+        let repeated = cadmpeg_core::decode::repeated_keys(
+            points.filter_map(|(entity, _)| Some(entity.native_ref.as_ref()?.as_str())),
+        );
         for marker in markers {
             if marker.object_index().is_none() || helpers.contains(marker.id()) {
                 continue;
             }
-            if points.get(marker.id()).is_some_and(|count| *count != 1) {
+            if repeated.contains(marker.id()) {
                 return None;
             }
         }
@@ -1000,6 +998,22 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
     }))
 }
 
+/// The classes of features that change a body and state no Boolean. A mirror of bodies can also make
+/// a body of its own, which its object does not tell.
+const BODY_CHANGES: [&str; 6] = [
+    "Chamfer_c",
+    "Fillet_c",
+    "VarFillet_c",
+    "moHoleWzd_c",
+    "moMirrorSolid_c",
+    "moMoveFace_c",
+];
+
+fn changes_bodies(record: &records::Feature) -> bool {
+    let class = record.input_class.as_deref();
+    class.is_some_and(|class| BODY_CHANGES.contains(&class))
+}
+
 fn chained_bodies<O: MemberOrder>(reader: &Reader<'_>, makers: &[String]) -> Option<Picks<O>> {
     use super::swept::{source_boolean, SourceBoolean};
     use cadmpeg_ir::design::names::{NameKind, TopoName};
@@ -1030,6 +1044,7 @@ fn chained_bodies<O: MemberOrder>(reader: &Reader<'_>, makers: &[String]) -> Opt
             }
             _ if last => true,
             Some(SourceBoolean::Apply(_)) => false,
+            None if changes_bodies(record) => false,
             None => return None,
         };
         if makes {

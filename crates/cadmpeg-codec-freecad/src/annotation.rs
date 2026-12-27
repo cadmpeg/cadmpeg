@@ -15,6 +15,7 @@ use crate::facts::validate_leaf_value;
 use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::error::readable;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::names::NativeNameValue;
@@ -67,15 +68,9 @@ pub(crate) fn transfer(
             let mut text = Vec::new();
             if let Some((name, type_name)) = text_carrier(kind) {
                 for property in owned.iter().filter(|property| property.name == name) {
-                    match strict_text_values(ctx, property, type_name) {
-                        Ok(values) => {
-                            text.extend(values.into_iter().filter(|text| !text.trim().is_empty()));
-                        }
-                        Err(CodecError::ResourceLimit(limit)) => {
-                            return Err(CodecError::ResourceLimit(limit))
-                        }
-                        Err(_) => {}
-                    }
+                    let values = readable(strict_text_values(ctx, property, type_name))?;
+                    let values = values.into_iter().flatten();
+                    text.extend(values.filter(|text| !text.trim().is_empty()));
                 }
             }
             let mut side_entries = Vec::new();

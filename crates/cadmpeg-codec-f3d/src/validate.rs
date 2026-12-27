@@ -100,11 +100,10 @@ fn type_table<'a>(
     native: &'a native::F3dNative,
     stream: &str,
 ) -> Vec<&'a records::entity_header::SegmentType> {
-    let segment = stream.strip_suffix("BulkStream.dat");
     let mut rows = native
         .design_types
         .iter()
-        .filter(|row| design_stream(row.id()).strip_suffix("MetaStream.dat") == segment)
+        .filter(|row| ids::are_paired_streams(design_stream(row.id()), stream))
         .collect::<Vec<_>>();
     rows.sort_by_key(|row| row.byte_offset);
     rows
@@ -152,7 +151,7 @@ struct Indexes<'a> {
     recipe_tags: crate::design::decode::dimension_frames::RecipeTags<'a>,
     ir: &'a CadIr,
     native: &'a native::F3dNative,
-    records_by_index: HashMap<(&'a str, u32), &'a records::decal::DesignRecordHeader>,
+    records_by_index: FastMap<(&'a str, u32), &'a records::decal::DesignRecordHeader>,
     recipes_by_id: FastMap<&'a str, &'a records::recipes::ConstructionRecipe>,
     parameters_by_index: FastMap<(&'a str, u32), &'a records::parameters::DesignParameter>,
     owners_by_index: FastMap<(&'a str, u32), &'a records::parameters::DesignParameterOwner>,
@@ -235,7 +234,7 @@ impl<'a, 'd> Ctx<'a, 'd> {
             .design_record_headers
             .iter()
             .map(|record| ((design_stream(&record.id), record.record_index), record))
-            .collect::<std::collections::HashMap<_, _>>();
+            .collect::<FastMap<_, _>>();
         let recipes_by_id = if compacted_only {
             FastMap::default()
         } else {
