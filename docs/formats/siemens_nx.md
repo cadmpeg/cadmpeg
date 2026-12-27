@@ -42,7 +42,9 @@ The HEADER directory is `HEADER, entry_count:u32 LE`, followed by exactly
 `FOOTER, entry_count:u32 LE`, followed by exactly `entry_count` directory
 entries and one terminal four-byte fingerprint ending at the file boundary.
 An entry is `name_len:u32 LE, ASCII path[name_len], payload[16]`; the path
-begins `/Root` and has length 6 through 128. A file payload is
+begins `/Root` and has length 6 through 128. Its bytes are `01` through `7e`: a stream
+of an embedded OLE document keeps its name, which can begin with a control character,
+as in `01 "CompObj"` and `05 "SummaryInformation"`. A file payload is
 `file_offset:u64 LE, size:u64 LE`, with nonzero size and a range ending no
 later than the FOOTER offset. Other payloads remain exact opaque bytes. Entry
 framing is contiguous; invalid framing rejects the complete containing

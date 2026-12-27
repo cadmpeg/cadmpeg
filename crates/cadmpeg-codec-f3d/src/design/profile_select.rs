@@ -1035,6 +1035,7 @@ fn bind_one_extrude_profile_selection_indexed(
         // Whether the curves of the profiles of the spatial Sketch state them.
         let mut curves_state_profiles = false;
         let mut transition_refused = false;
+        let mut refused_regions = None;
         let mut transition_loss = None;
         let edit_result = (|| -> Result<(), CodecError> {
             'feature_edit: {
@@ -1776,6 +1777,9 @@ fn bind_one_extrude_profile_selection_indexed(
                             }
                             Checked::Refused => {
                                 transition_refused = use_merged;
+                                if let (true, ProfileRef::Planar(shown)) = (use_merged, merged) {
+                                    refused_regions = Some(shown);
+                                }
                                 None
                             }
                         };
@@ -2220,6 +2224,40 @@ fn bind_one_extrude_profile_selection_indexed(
                 ));
                 losses.push(crate::loss::F3dLossCode::FeatureProfileAfterStateCapAssumed.note(
                     format!("Feature {feature_id} selects the arrangement regions whose boundary equals both end sections of its new body and holds each curve that its outer rings name and its Sketch holds.")
+                ));
+            }
+        }
+
+        if stays_native(profile) {
+            let histories =
+                histories_of_scope(&scope.id, resolution.scope_histories, resolution.histories);
+            let (selected, assumptions) = resolution.profile_work.reading(|| {
+                absent_curves::beside_held_pieces(
+                    scope,
+                    curve_resolution,
+                    resolution.scoped(histories),
+                )
+            });
+            let mut selected = selected?;
+            if let (Some((area, _)), true) = (&selected, transition_refused) {
+                let shown = match (&refused_regions, planar_source) {
+                    (Some(shown), Some(sketch)) => transition_check::shows_part_of(
+                        shown,
+                        area,
+                        sketch,
+                        resolution.scoped(histories),
+                    )?,
+                    _ => false,
+                };
+                selected = selected.filter(|_| shown);
+            }
+            let selected = selected.map(|(area, absent)| (ProfileRef::Planar(area), absent));
+            if let Some((selected, absent)) = selected.filter(|(selected, _)| !unstated(selected)) {
+                resolution.profile_work.assume(assumptions);
+                *profile = selected;
+                *inferred = true;
+                losses.push(crate::loss::F3dLossCode::FeatureProfileRegionIdentitiesStale.note(
+                    format!("Feature {feature_id} takes its profile from its stored rings without the curves {absent:?}, which its Sketch does not hold; the listed pieces of the other curves close each ring, and each of these curves is assumed to have run along them (DR-4294).{contradiction}")
                 ));
             }
         }

@@ -794,6 +794,22 @@ pub(crate) struct BodyMotion {
     pub(crate) copies: Option<u32>,
     /// The point or the line that the feature turns about, where it names one.
     pub(crate) reference: Option<TurnReference>,
+    /// The number of bodies that the feature selects.
+    pub(crate) bodies: u16,
+    /// The mates that place the bodies, in their order.
+    pub(crate) mates: Vec<WalkedMate>,
+}
+
+/// A mate in the object of a move or copy of bodies.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct WalkedMate {
+    pub(crate) class: String,
+    /// The number of the mate in the feature tree.
+    pub(crate) number: Option<u32>,
+    /// `1` for aligned, `2` for opposed and `0` for no sense.
+    pub(crate) alignment: Option<u16>,
+    /// The class of each reference and what it names.
+    pub(crate) entities: Vec<(String, Option<WalkedEntity>)>,
 }
 
 /// The point or the line that a move or copy of bodies turns about.

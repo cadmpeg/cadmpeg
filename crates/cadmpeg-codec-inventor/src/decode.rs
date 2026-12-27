@@ -1920,12 +1920,7 @@ fn decode_container<'a>(
         kernel_unknowns,
     )?;
     let kernel_unknown_record_count = ir.native_unknowns("inventor")?.len();
-    losses.extend(GivenUpPart::commit_all(
-        given_up,
-        ctx,
-        &mut ir,
-        &mut source_fidelity,
-    )?);
+    GivenUpPart::commit_all(given_up, ctx, &mut ir, &mut source_fidelity, &mut losses)?;
     let appearance_binding_count = ir.model.appearance_bindings.len();
     let transferred_occurrence_count = ir.model.occurrences.len();
     let design_parameter_count = projected
