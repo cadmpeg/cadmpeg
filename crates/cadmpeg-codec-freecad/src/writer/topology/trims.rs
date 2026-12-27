@@ -430,7 +430,7 @@ impl Shapes<'_, '_, '_, '_> {
         Use {
             edge: self.add_edge(
                 &format!("{face}:pole:{}", self.records.len()),
-                format!("Ed\n{tolerance} 1 1 1\n"),
+                format!("Ed\n{tolerance:?} 1 1 1\n"),
                 [vertex; 2],
             ),
             sense: Sense::Forward,
@@ -517,7 +517,7 @@ impl Shapes<'_, '_, '_, '_> {
                 let along = to.vector_from(from).scale(length.recip());
                 (
                     format!(
-                        "1 {} {} {} {} {} {}\n",
+                        "1 {:?} {:?} {:?} {:?} {:?} {:?}\n",
                         from.x, from.y, from.z, along.x, along.y, along.z
                     ),
                     [0.0, length],
@@ -527,7 +527,7 @@ impl Shapes<'_, '_, '_, '_> {
                 let center = form.origin + radial.scale(offset);
                 let axis = radial.cross(form.z);
                 (
-                    format!("2 {} {radius}\n", axes_text(center, [axis, radial, form.z])),
+                    format!("2 {} {radius:?}\n", axes_text(center, [axis, radial, form.z])),
                     [low.0, high.0],
                 )
             }
@@ -538,7 +538,7 @@ impl Shapes<'_, '_, '_, '_> {
         let edge = self.add_edge(
             &format!("{face}:seam:{}", self.records.len()),
             format!(
-                "Ed\n{tolerance} 1 1 0\n1 {} 0 {} {}\n",
+                "Ed\n{tolerance:?} 1 1 0\n1 {} 0 {:?} {:?}\n",
                 self.curves.len(),
                 range[0],
                 range[1]
@@ -688,8 +688,8 @@ impl Shapes<'_, '_, '_, '_> {
             let [from, to] = pair[0].trim.range;
             let first = self.curve2ds.len() + 1;
             let text = match curves.len() {
-                1 => format!("2 {first} {surface} 0 {from} {to}\n"),
-                _ => format!("3 {first} {} CN {surface} 0 {from} {to}\n", first + 1),
+                1 => format!("2 {first} {surface} 0 {from:?} {to:?}\n"),
+                _ => format!("3 {first} {} CN {surface} 0 {from:?} {to:?}\n", first + 1),
             };
             self.curve2ds.append(&mut curves);
             self.records[pair[0].edge].data.push_str(&text);
