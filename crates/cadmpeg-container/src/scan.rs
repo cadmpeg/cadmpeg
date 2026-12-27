@@ -103,7 +103,7 @@ impl ZipBytes for ScanBytes<'_, '_> {
             .ok_or(StopReason::SourceBytes)?;
         if end >= self.tail_start
             && start <= self.length
-            && self.tail_start.checked_sub(start).unwrap_or(0) <= u64_from_index(FOOTER_WINDOW)
+            && self.tail_start <= start + u64_from_index(FOOTER_WINDOW)
         {
             let (tail_start, tail) = self.extend_tail(start)?;
             let offset =
@@ -171,8 +171,7 @@ impl<'a, 'b> ScanZip<'a, 'b> {
                 Sole::Absent(eof_reason)
             };
         } else if let Sole::One(ref dir) = directory {
-            if bytes.tail_start.checked_sub(dir.start).unwrap_or(0) <= u64_from_index(FOOTER_WINDOW)
-            {
+            if bytes.tail_start <= dir.start + u64_from_index(FOOTER_WINDOW) {
                 match bytes.extend_tail(dir.start) {
                     Ok(_) => {}
                     Err(reason @ (StopReason::Cancelled | StopReason::ElapsedTime)) => {
