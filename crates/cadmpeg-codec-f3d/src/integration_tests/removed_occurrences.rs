@@ -365,14 +365,15 @@ fn a_remove_in_an_archive_names_the_occurrence_in_its_member_document() {
     super::assert_valid(&decoded);
     let selected = selected_paths(decoded.ir()).expect("a named occurrence");
     assert_eq!(selected.len(), 1);
-    for id in selected {
+    for path in selected {
+        let id = path.last().expect("a target");
         assert!(id.as_str().starts_with("f3d:module.f3d@"));
         let occurrence = decoded
             .ir()
             .model
             .occurrences
             .iter()
-            .find(|occurrence| occurrence.id == id)
+            .find(|occurrence| occurrence.id == *id)
             .expect("the renamed occurrence is declared");
         assert_eq!(occurrence.suppressed, Some(true));
     }
