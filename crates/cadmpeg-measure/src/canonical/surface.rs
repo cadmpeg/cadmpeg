@@ -286,16 +286,9 @@ impl<'ir> NurbsChart<'ir> {
                 }
             };
             let [low, high] = self.domain[axis];
-            let first = match end(low) {
-                Ok(curve) => curve,
-                Err(MeasureFailure::Unavailable {
-                    reason: UnavailableReason::EvaluationNoValue,
-                    ..
-                }) => continue,
-                Err(failure) => return Err(failure),
-            };
-            let last = match end(high) {
-                Ok(curve) => curve,
+            let ends = end(low).and_then(|first| Ok((first, end(high)?)));
+            let (first, last) = match ends {
+                Ok(ends) => ends,
                 Err(MeasureFailure::Unavailable {
                     reason: UnavailableReason::EvaluationNoValue,
                     ..

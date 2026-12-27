@@ -26,20 +26,6 @@ use crate::value::Unit;
 // resource-cap: MAX_EXACT_MATCHING_INSTANCES = N
 const MAX_EXACT_MATCHING_INSTANCES: usize = 256;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum MatchUnavailable {
-    BudgetExceeded,
-    NonFinite,
-}
-
-impl MatchUnavailable {
-    const fn cause(self) -> CompareCause {
-        match self {
-            Self::BudgetExceeded | Self::NonFinite => CompareCause::Unavailable,
-        }
-    }
-}
-
 pub(super) fn world_instances(ir: &CadIr) -> Option<BTreeMap<&str, Vec<Transform>>> {
     let instances = enumerate_instances(ir).ok()?;
     let mut placed: BTreeMap<&str, Vec<Transform>> = BTreeMap::new();
@@ -66,17 +52,20 @@ fn deviation(a: Transform, b: Transform, scale: f64) -> f64 {
     translation.sqrt() + scale * linear
 }
 
+/// The smallest largest deviation of a pairing of `first` with `second`. `None`
+/// where a deviation is not finite, or where more than
+/// [`MAX_EXACT_MATCHING_INSTANCES`] placements need the exact search.
 fn min_bottleneck_distance(
     first: &[Transform],
     second: &[Transform],
     scale: f64,
-) -> Result<f64, MatchUnavailable> {
+) -> Option<f64> {
     let n = first.len();
     if n == 0 {
-        return Ok(0.0);
+        return Some(0.0);
     }
     if !scale.is_finite() {
-        return Err(MatchUnavailable::NonFinite);
+        return None;
     }
     let x = |i: usize| second[i].affine_rows()[0][3];
     let mut order: Vec<_> = (0..n).collect();
@@ -90,15 +79,15 @@ fn min_bottleneck_distance(
         let mut best = f64::INFINITY;
         let mut second_best = f64::INFINITY;
         let mut chosen = None;
-        let mut consider = |rank: usize| -> Result<bool, MatchUnavailable> {
+        let mut consider = |rank: usize| -> Option<bool> {
             let i = order[rank];
             let dx = (tx - x(i)).abs();
             if dx > second_best {
-                return Ok(false);
+                return Some(false);
             }
             let distance = deviation(*placement, second[i], scale);
             if !distance.is_finite() {
-                return Err(MatchUnavailable::NonFinite);
+                return None;
             }
             if distance < best {
                 second_best = best;
@@ -107,7 +96,7 @@ fn min_bottleneck_distance(
             } else if distance < second_best {
                 second_best = distance;
             }
-            Ok(true)
+            Some(true)
         };
         for &rank in active.range(mid..) {
             if !consider(rank)? {
@@ -119,21 +108,19 @@ fn min_bottleneck_distance(
                 break;
             }
         }
-        let Some(rank) = chosen else {
-            return Err(MatchUnavailable::NonFinite);
-        };
+        let rank = chosen?;
         greedy_max = greedy_max.max(best);
         min_second_best = min_second_best.min(second_best);
         active.remove(&rank);
     }
     if !greedy_max.is_finite() {
-        return Err(MatchUnavailable::NonFinite);
+        return None;
     }
     if greedy_max <= min_second_best {
-        return Ok(greedy_max);
+        return Some(greedy_max);
     }
     if n > MAX_EXACT_MATCHING_INSTANCES {
-        return Err(MatchUnavailable::BudgetExceeded);
+        return None;
     }
     // Placements are close enough that greedy matching can depend on order;
     // binary search the minimum bottleneck distance with bipartite matching.
@@ -142,7 +129,7 @@ fn min_bottleneck_distance(
         for (j, b) in second.iter().enumerate() {
             let d = deviation(*a, *b, scale);
             if !d.is_finite() {
-                return Err(MatchUnavailable::NonFinite);
+                return None;
             }
             distances.push((i, j, d));
         }
@@ -172,7 +159,7 @@ fn min_bottleneck_distance(
             low = mid;
         }
     }
-    Ok(candidates[low])
+    Some(candidates[low])
 }
 
 pub(super) fn instance_rows(
@@ -185,8 +172,7 @@ pub(super) fn instance_rows(
     let empty = Vec::new();
     let mut counts = [0_usize; 2];
     let mut matched = true;
-    let mut largest = 0.0_f64;
-    let mut unavailable = None;
+    let mut largest = Some(0.0_f64);
     for (body_a, body_b) in pairs {
         let first = a.get(body_a).unwrap_or(&empty);
         let second = b.get(body_b).unwrap_or(&empty);
@@ -196,36 +182,26 @@ pub(super) fn instance_rows(
             matched = false;
             continue;
         }
-        if unavailable.is_none() {
-            match min_bottleneck_distance(first, second, scale) {
-                Ok(distance) => largest = largest.max(distance),
-                Err(reason) => unavailable = Some(reason),
-            }
-        }
+        largest = largest.and_then(|largest| {
+            min_bottleneck_distance(first, second, scale).map(|distance| largest.max(distance))
+        });
     }
-    let placement_row = match unavailable {
-        Some(reason) => Row {
-            quantity: "instance_placement".to_owned(),
-            unit: Some(Unit::Millimeter),
-            a: None,
-            b: None,
-            difference: None,
-            tolerance: Some(tolerance),
-            rule: Rule::NotCompared,
-            agrees: None,
-            cause: Some(reason.cause()),
+    // Different counts disagree without a deviation.
+    let compared = !matched || largest.is_some();
+    let placement_row = Row {
+        quantity: "instance_placement".to_owned(),
+        unit: Some(Unit::Millimeter),
+        a: None,
+        b: None,
+        difference: largest.filter(|_| matched),
+        tolerance: Some(tolerance),
+        rule: if compared {
+            Rule::Equal
+        } else {
+            Rule::NotCompared
         },
-        None => Row {
-            quantity: "instance_placement".to_owned(),
-            unit: Some(Unit::Millimeter),
-            a: None,
-            b: None,
-            difference: matched.then_some(largest),
-            tolerance: Some(tolerance),
-            rule: Rule::Equal,
-            agrees: Some(matched && largest <= tolerance),
-            cause: None,
-        },
+        agrees: compared.then(|| matched && largest.is_some_and(|largest| largest <= tolerance)),
+        cause: (!compared).then_some(CompareCause::Unavailable),
     };
     vec![
         Row {
