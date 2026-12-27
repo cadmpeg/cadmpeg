@@ -22,9 +22,11 @@ fn read_back(cage: &SubdCage, version: RhinoArchiveVersion) -> (SubdCage, Vec<Un
         &written.body,
         0..written.body.len(),
         ArchiveVersion::from_word(version.value()),
-        None,
-        MillimeterScale::IDENTITY,
-        SubdId::mint("test:rhino:subd#written").expect("identity grammar"),
+        crate::subd::SubdDecodeOptions {
+            writer_version: None,
+            scale: MillimeterScale::IDENTITY,
+            id: SubdId::mint("test:rhino:subd#written").expect("identity grammar"),
+        },
     )
     .expect("the payload decodes")
     .expect("the payload holds a SubDimple");
