@@ -200,3 +200,91 @@ fn the_box_of_a_torus_reaches_its_tube_radius_along_its_axis() {
         }
     }
 }
+
+/// The top face of a cube of 10 mm at the origin, as the only face of its body.
+fn top_face() -> cadmpeg_asm::brep::AsmBrep {
+    let cube = cadmpeg_ir::examples::unit_cube().unwrap().geometry;
+    let mut face = cube.faces[1].clone();
+    face.id = cadmpeg_ir::ids::FaceId::mint("test:brep:face#30").unwrap();
+    cadmpeg_asm::brep::AsmBrep {
+        faces: vec![face],
+        loops: cube.loops,
+        coedges: cube.coedges,
+        edges: cube.edges,
+        vertices: cube.vertices,
+        points: cube.points,
+        surfaces: cube.surfaces,
+        curves: cube.curves,
+        ..Default::default()
+    }
+}
+
+fn face_box(brep: &cadmpeg_asm::brep::AsmBrep) -> Option<[Point3; 2]> {
+    let (faces, _) = super::derive(brep);
+    faces.first().map(|bounds| [bounds.low, bounds.high])
+}
+
+#[test]
+fn a_face_on_a_nurbs_surface_lies_in_the_box_of_its_poles() {
+    use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
+    use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+
+    let boxed = |weights: Option<Vec<Vec<f64>>>, fit: Option<f64>| {
+        let mut brep = top_face();
+        let poles = NurbsPoleGrid::from_lanes(
+            vec![
+                vec![Point3::new(0.0, 0.0, 10.0), Point3::new(0.0, 10.0, 10.0)],
+                vec![Point3::new(10.0, 0.0, 10.0), Point3::new(10.0, 10.0, 14.0)],
+            ],
+            weights,
+        )
+        .unwrap();
+        let axis = || NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false);
+        let mut nurbs = NurbsSurface::new(axis(), axis(), poles, false).unwrap();
+        nurbs.set_cache_fit_tolerance(fit.map(|fit| FitTolerance::try_new(fit).unwrap()));
+        let id = brep.faces[0].surface.clone();
+        let surface = brep.surfaces.iter_mut().find(|row| row.id == id).unwrap();
+        surface.geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs));
+        face_box(&brep)
+    };
+    let corners = |low: [f64; 3], high: [f64; 3]| Some([low.into(), high.into()]);
+    assert_eq!(
+        boxed(None, None),
+        corners([0.0, 0.0, 10.0], [10.0, 10.0, 14.0])
+    );
+    assert_eq!(
+        boxed(None, Some(0.5)),
+        corners([-0.5, -0.5, 9.5], [10.5, 10.5, 14.5])
+    );
+    assert_eq!(
+        boxed(Some(vec![vec![1.0, 1.0], vec![1.0, -1.0]]), None),
+        None
+    );
+}
+
+#[test]
+fn a_face_holds_the_own_curve_of_a_tolerant_coedge() {
+    use cadmpeg_ir::geometry::analytic::LineCurve;
+    use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
+    use cadmpeg_ir::topology::{CoedgeUseCurve, ParameterInterval};
+
+    let mut brep = top_face();
+    let curve = cadmpeg_ir::ids::CurveId::mint("test:brep:curve#40").unwrap();
+    let line = LineCurve::try_new(Point3::new(1.0, -2.0, 10.0), Vector3::new(1.0, 0.0, 0.0));
+    let owner = brep.loops[1].id.clone();
+    let coedge = brep.coedges.iter_mut().find(|row| row.owner_loop == owner);
+    coedge.unwrap().use_curve = Some(CoedgeUseCurve {
+        curve: curve.clone(),
+        parameter_range: ParameterInterval::new([2.0, 11.0]).unwrap(),
+    });
+    assert_eq!(face_box(&brep), None);
+    brep.curves.push(Curve::new(
+        curve,
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(line.unwrap())),
+    ));
+    assert_eq!(
+        face_box(&brep),
+        Some([Point3::new(0.0, -2.0, 10.0), Point3::new(12.0, 10.0, 10.0)])
+    );
+}

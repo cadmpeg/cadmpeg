@@ -24,6 +24,7 @@ use std::collections::BTreeSet;
 mod cylinders;
 mod idle_regions;
 mod islands;
+mod splines;
 
 const TOLERANCE: f64 = 1.0e-6;
 const BODY: i64 = 1;

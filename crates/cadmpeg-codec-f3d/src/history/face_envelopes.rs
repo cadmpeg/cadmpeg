@@ -4,7 +4,10 @@
 use cadmpeg_asm::brep::AsmBrep;
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::history_records::AsmHistoricalEnvelope;
-use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry};
+use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
+use cadmpeg_ir::geometry::nurbs::NurbsSurface;
+use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry};
+use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::FiniteVector;
@@ -112,19 +115,36 @@ fn conic_points(
         .collect()
 }
 
+type Curves<'a> = FastMap<&'a CurveId, Option<&'a Curve>>;
+type NurbsBounds = FastMap<CurveId, Option<AsmHistoricalEnvelope>>;
+
 fn edge_envelope(
     edge: &cadmpeg_ir::topology::Edge,
-    curves: &FastMap<&cadmpeg_ir::ids::CurveId, Option<&cadmpeg_ir::geometry::Curve>>,
-    nurbs_bounds: &mut FastMap<cadmpeg_ir::ids::CurveId, Option<AsmHistoricalEnvelope>>,
+    curves: &Curves<'_>,
+    nurbs_bounds: &mut NurbsBounds,
     endpoints: Option<[Point3; 2]>,
 ) -> Option<AsmHistoricalEnvelope> {
     let entity = super::body_closures::stable_ref(edge.id.as_str())?;
-    let curve = curves.get(edge.curve()?)?.as_ref()?;
+    let range = edge.param_range().map(FiniteVector::get);
+    let mut points = curve_points(edge.curve()?, range, curves, nurbs_bounds, endpoints)?;
+    points.extend(endpoints.into_iter().flatten());
+    envelope(entity, points)
+}
+
+/// Points whose box holds a curve over `range`. A line without a range goes
+/// through `endpoints`.
+fn curve_points(
+    curve: &CurveId,
+    range: Option<[f64; 2]>,
+    curves: &Curves<'_>,
+    nurbs_bounds: &mut NurbsBounds,
+    endpoints: Option<[Point3; 2]>,
+) -> Option<Vec<Point3>> {
+    let curve = curves.get(curve)?.as_ref()?;
     let CurveGeometry::Solved(geometry) = &curve.geometry else {
         return None;
     };
-    let range = edge.param_range().map(FiniteVector::get);
-    let mut points = match geometry {
+    Some(match geometry {
         SolvedCurveGeometry::Line(line) => match range {
             Some(range) => range
                 .map(|t| {
@@ -203,11 +223,7 @@ fn edge_envelope(
             ends(bounds).to_vec()
         }
         _ => return None,
-    };
-    if let Some(endpoints) = endpoints {
-        points.extend(endpoints);
-    }
-    envelope(entity, points)
+    })
 }
 
 fn cone_envelope(
@@ -258,6 +274,22 @@ fn torus_box(torus: &cadmpeg_ir::geometry::analytic::TorusSurface) -> [Point3; 2
     [-1.0, 1.0].map(|side| center.translated(Vector3::from(reach), side))
 }
 
+/// The box of the poles of a NURBS surface, wider by the tolerance with which
+/// the surface stands for its construction.
+fn pole_box(nurbs: &NurbsSurface) -> Option<[Point3; 2]> {
+    let weights = nurbs.pole_weights();
+    if weights.is_some_and(|weights| weights.iter().any(|weight| weight.get() <= 0.0)) {
+        return None;
+    }
+    let bounds = envelope(0, nurbs.poles().into_iter().map(FinitePoint3::get))?;
+    let fit = nurbs.cache_fit_tolerance().map_or(0.0, FitTolerance::get);
+    let reach = Vector3::new(fit, fit, fit);
+    Some([
+        bounds.low.translated(reach, -1.0),
+        bounds.high.translated(reach, 1.0),
+    ])
+}
+
 pub(super) fn derive(brep: &AsmBrep) -> (Vec<AsmHistoricalEnvelope>, Vec<AsmHistoricalEnvelope>) {
     let curves = index(brep.curves.iter().map(|curve| (&curve.id, curve)));
     let mut nurbs_bounds = FastMap::default();
@@ -293,8 +325,15 @@ pub(super) fn derive(brep: &AsmBrep) -> (Vec<AsmHistoricalEnvelope>, Vec<AsmHist
             for loop_id in face.loops.boundary()? {
                 for coedge in loops.get(loop_id)?.as_ref()?.coedges() {
                     let coedge = coedges.get(coedge)?.as_ref()?;
-                    if coedge.use_curve.is_some() {
-                        return None;
+                    if let Some(own) = &coedge.use_curve {
+                        let range = Some(own.parameter_range.endpoints());
+                        boundary.extend(curve_points(
+                            &own.curve,
+                            range,
+                            &curves,
+                            &mut nurbs_bounds,
+                            None,
+                        )?);
                     }
                     let edge = super::body_closures::stable_ref(coedge.edge.as_str())?;
                     boundary_edges.push(edge);
@@ -327,6 +366,10 @@ pub(super) fn derive(brep: &AsmBrep) -> (Vec<AsmHistoricalEnvelope>, Vec<AsmHist
                 }
                 SolvedSurfaceGeometry::Torus(torus) => {
                     let [low, high] = torus_box(torus);
+                    bounds = envelope(entity, [bounds.low, bounds.high, low, high])?;
+                }
+                SolvedSurfaceGeometry::Nurbs(nurbs) => {
+                    let [low, high] = pole_box(nurbs)?;
                     bounds = envelope(entity, [bounds.low, bounds.high, low, high])?;
                 }
                 _ => return None,

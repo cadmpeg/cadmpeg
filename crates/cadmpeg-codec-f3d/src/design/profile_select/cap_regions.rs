@@ -486,19 +486,32 @@ fn carrier_pieces_contain(pieces: &[PlanarSegment], point: Point2, tolerance: f6
     crossings % 2 == 1
 }
 
+/// What a region with a curve that is no line or arc does to the refinement.
+#[derive(Clone, Copy)]
+enum OtherCurves {
+    Refuse,
+    /// The region keeps the point of its polyline.
+    KeepPoint,
+}
+
 fn refine_carrier_samples_indexed(
     sampled: &mut [Sampled<'_>],
     entities: &[crate::design::sketches::SketchEntity],
     work: Option<&ProfileGeometryWork>,
     tolerance: f64,
+    other_curves: OtherCurves,
 ) -> Option<()> {
     for index in 0..sampled.len() {
-        let mut pieces = Vec::new();
-        for ring in std::iter::once(index).chain(sampled[index].nested.iter().copied()) {
-            for usage in &sampled[ring].region.boundary {
-                pieces.push(boundary_use_carrier(usage, entities, work)?);
-            }
-        }
+        let pieces = std::iter::once(index)
+            .chain(sampled[index].nested.iter().copied())
+            .flat_map(|ring| &sampled[ring].region.boundary)
+            .map(|usage| boundary_use_carrier(usage, entities, work))
+            .collect::<Option<Vec<_>>>();
+        let pieces = match (pieces, other_curves) {
+            (Some(pieces), _) => pieces,
+            (None, OtherCurves::KeepPoint) => continue,
+            (None, OtherCurves::Refuse) => return None,
+        };
         let interior = |point| {
             carrier_pieces_contain(&pieces, point, tolerance)
                 && pieces.iter().all(|piece| piece.distance(point) > tolerance)
@@ -763,6 +776,7 @@ fn refined_samples<'a>(
                 resolution.entities,
                 Some(resolution.profile_work),
                 tolerance,
+                OtherCurves::Refuse,
             )?;
             Some(
                 sampled
@@ -783,6 +797,27 @@ fn refined_samples<'a>(
             })
             .collect(),
     )
+}
+
+/// As [`refined_samples`], also for regions with a curve that is no line or
+/// arc.
+fn samples_beside_splines<'a>(
+    sketch: &crate::design::sketches::Sketch,
+    resolution: super::ScopedExtrudeProfileResolution<'_>,
+    regions: &'a [AtomicSketchRegion],
+) -> Option<Vec<Sampled<'a>>> {
+    refined_samples(sketch, resolution, regions).or_else(|| {
+        let (tolerance, work) = (resolution.linear_tolerance, resolution.profile_work);
+        let mut sampled = sample_regions(regions, tolerance, work)?;
+        refine_carrier_samples_indexed(
+            &mut sampled,
+            resolution.entities,
+            Some(work),
+            tolerance,
+            OtherCurves::KeepPoint,
+        )?;
+        Some(sampled)
+    })
 }
 
 struct CapEval {
