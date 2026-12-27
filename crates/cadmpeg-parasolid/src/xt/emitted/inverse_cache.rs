@@ -14,7 +14,7 @@ use super::replay_solves::CompactInputKey;
 // resource-cap: MAX_KEY_BYTES = N
 const MAX_KEY_BYTES: usize = 64 * 1024 * 1024;
 
-struct Memo<V> {
+pub(crate) struct Memo<V> {
     entries: HashMap<CompactInputKey, V, FastBuildHasher>,
     bytes: usize,
 }
@@ -45,7 +45,7 @@ impl<V: Copy> Memo<V> {
 }
 
 #[derive(Default)]
-struct Cache {
+pub(crate) struct Cache {
     curves: Memo<InverseResolution<f64>>,
     surfaces: Memo<Option<FinitePoint2>>,
     surfaces_with_point: Memo<Option<(FinitePoint2, FinitePoint3)>>,
@@ -163,7 +163,8 @@ mod tests {
             );
         }
         assert_eq!(
-            reuse_slot(key, || panic!("repeated query evaluated")).unwrap(),
+            reuse_slot::<InverseResolution<f64>>(key, || panic!("repeated query evaluated"))
+                .unwrap(),
             expected
         );
         assert!(reuse_slot::<Option<FinitePoint2>>(key, || Ok(None))

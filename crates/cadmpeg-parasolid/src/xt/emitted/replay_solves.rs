@@ -492,7 +492,7 @@ fn write_lock<T>(rw: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
 }
 
 /// The memos of one budget, by the states that last used their entries.
-trait Generations {
+pub(super) trait Generations {
     /// The least recent state before `state` that last used an entry.
     fn oldest_before(&self, state: u64) -> Option<u64>;
     /// Remove the entries that `state` used last, and give their bytes and
