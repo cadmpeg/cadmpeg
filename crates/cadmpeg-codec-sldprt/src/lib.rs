@@ -139,7 +139,7 @@ use cadmpeg_ir::codec::write::{
 };
 use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded, FormatId};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::UnknownId;
+use cadmpeg_ir::ids::{ProductDefinitionId, UnknownId};
 use cadmpeg_ir::report::export::LoweringReport;
 use cadmpeg_ir::source_fidelity::CodecDigests;
 use cadmpeg_ir::{report::check::Finding, Annotations, SourceFidelity};
@@ -150,6 +150,13 @@ fn source_image_id() -> UnknownId {
     UnknownId::compose(
         &cadmpeg_ir::identity_namespace!("sldprt", "file", "source-image"),
         cadmpeg_ir::identity_key!("0"),
+    )
+}
+
+fn root_definition_id() -> ProductDefinitionId {
+    ProductDefinitionId::compose(
+        &cadmpeg_ir::identity_namespace!("sldprt", "model", "product-definition"),
+        cadmpeg_ir::identity_key!("root"),
     )
 }
 

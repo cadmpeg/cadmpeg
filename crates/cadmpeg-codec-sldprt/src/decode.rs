@@ -30,7 +30,7 @@ use cadmpeg_ir::design::projection::project_layer;
 use cadmpeg_ir::document::{CadIr, SourceMeta};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::hash::digest::Sha256Digest;
-use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId, FaceId, ProductDefinitionId, UnknownId};
+use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId, FaceId, UnknownId};
 use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::topology::Color;
@@ -165,7 +165,7 @@ fn decode_scanned(
     };
     if let Some(root) = decoded.ir.state_root_definition(
         ctx,
-        root_definition_id(),
+        crate::root_definition_id(),
         cadmpeg_ir::products::ExternalDocument::default(),
     )? {
         if let Some(current) = &current {
@@ -499,13 +499,6 @@ fn append_mesh_body_losses(
             .losses
             .push(SldprtLossCode::GeometryMeshBodyNotTransferred.note(message));
     }
-}
-
-pub(crate) fn root_definition_id() -> ProductDefinitionId {
-    ProductDefinitionId::compose(
-        &cadmpeg_ir::identity_namespace!("sldprt", "model", "product-definition"),
-        cadmpeg_ir::identity_key!("root"),
-    )
 }
 
 fn decode_result(

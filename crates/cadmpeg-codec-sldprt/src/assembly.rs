@@ -166,7 +166,7 @@ impl AssemblyProjection {
         }
         let root = decoded.ir.state_root_definition(
             ctx,
-            crate::decode::root_definition_id(),
+            crate::root_definition_id(),
             ExternalDocument::default(),
         )?;
         if let Some(root) = root.map(|root| root.id.clone()) {
