@@ -137,6 +137,7 @@ pub(crate) enum Definition {
     Pattern {
         geometry: bool,
         resolved: Option<ResolvedPattern>,
+        repeats: Option<PatternRecord>,
     },
     Hole(Hole),
     Native {
@@ -243,6 +244,15 @@ pub(crate) struct EdgeBlend {
 pub(crate) struct ChamferRecord {
     pub(crate) size: Option<ResolvedChamfer>,
     pub(crate) edges: Option<Vec<PickedEdge>>,
+}
+
+/// What a pattern of features repeats.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PatternRecord {
+    pub(crate) seeds: Vec<FeatureId>,
+    /// The index of each instance and its features, one for each seed in the
+    /// order of the seeds. `None` where the instances are not read.
+    pub(crate) members: Option<Vec<(Vec<i32>, Vec<FeatureId>)>>,
 }
 
 /// An edge that an operation picks, by the two faces beside it.

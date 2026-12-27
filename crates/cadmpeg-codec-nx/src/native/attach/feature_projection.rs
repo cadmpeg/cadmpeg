@@ -5,8 +5,8 @@ use crate::native::history::BodyWriterHistory;
 use crate::native::operation::{
     Block, BodyOperand, ChamferRecord, ChamferSize, Counterbore, Cylinder, DatumKind, Definition,
     DraftRecord, EdgeBlend, Extrude, FaceOperand, Hole, HoleChamfer, HoleExtent, HoleHead,
-    HolePosition, MirrorFeatureRecord, PrimitiveMode, Revolve, ShellRecord, Sphere, Sweep,
-    SymbolicThread, ThickenSide, WaveSource,
+    HolePosition, MirrorFeatureRecord, PatternRecord, PrimitiveMode, Revolve, ShellRecord, Sphere,
+    Sweep, SymbolicThread, ThickenSide, WaveSource,
 };
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
@@ -851,6 +851,7 @@ pub(super) struct LabelSources<'a> {
     pub(super) mirror: MirrorFeatureRecord,
     pub(super) cylinder: Cylinder,
     pub(super) pattern: Option<crate::om::feature_constructions::ResolvedPattern>,
+    pub(super) pattern_record: Option<PatternRecord>,
     pub(super) thicken: Option<crate::om::feature_constructions::ResolvedThicken>,
 }
 
@@ -942,10 +943,12 @@ pub(super) fn label_definition(kind: &str, sources: LabelSources<'_>) -> Definit
         "Pattern Feature" => Definition::Pattern {
             geometry: false,
             resolved: sources.pattern,
+            repeats: sources.pattern_record,
         },
         "Pattern Geometry" => Definition::Pattern {
             geometry: true,
             resolved: sources.pattern,
+            repeats: None,
         },
         "Geometry Instance"
         | "Multi Instance Output"
@@ -953,6 +956,7 @@ pub(super) fn label_definition(kind: &str, sources: LabelSources<'_>) -> Definit
         | "Instance Feature" => Definition::Pattern {
             geometry: false,
             resolved: None,
+            repeats: None,
         },
         "CPROJ_CMB" => Definition::CombinedProjection {
             parameters: sources.native_parameters,

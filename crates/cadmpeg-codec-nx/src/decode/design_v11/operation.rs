@@ -19,9 +19,12 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{FeatureOperation, Link, OperationFamily, StoredOrigin};
 use cadmpeg_ir::design::ids::{ParameterId, SketchId};
 use cadmpeg_ir::design::names::{
-    CodecName, GenerationRole, Generator, NameKind, NativeName, NativeNameValue, TopoName,
+    CodecName, GenerationRole, Generator, InstanceIndex, NameKind, NativeName, NativeNameValue,
+    TopoName,
 };
-use cadmpeg_ir::design::ops::body::{DeleteFaces, Pattern, PatternInstances, PatternSeeds};
+use cadmpeg_ir::design::ops::body::{
+    DeleteFaces, Pattern, PatternInstances, PatternMember, PatternSeeds,
+};
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
 use cadmpeg_ir::design::ops::dressup::{
     BlendControls, Chamfer, ChamferSet, ChamferSize, Draft, DraftAngle, DraftSet, FaceSide, Fillet,
@@ -57,8 +60,9 @@ use cadmpeg_ir::units::Tolerances;
 use crate::native::expression_parameter_id;
 use crate::native::operation::{
     Block, ChamferRecord, Cylinder, DatumKind, Definition, DraftRecord, Extrude as ExtrudeRecord,
-    ExtrudeForm, FaceOperand, Operation, PickedEdge, PrimitiveMode, Revolve as RevolveRecord,
-    Sphere, Sweep as SweepRecord, SymbolicThread, ThickenSide, WaveSource,
+    ExtrudeForm, FaceOperand, Operation, PatternRecord, PickedEdge, PrimitiveMode,
+    Revolve as RevolveRecord, Sphere, Sweep as SweepRecord, SymbolicThread, ThickenSide,
+    WaveSource,
 };
 use crate::om::feature_constructions::{
     FeatureBooleanMode, ResolvedChamfer, ResolvedExtrudeLimit, ResolvedExtrudeLimits,
@@ -419,9 +423,17 @@ pub(super) fn state(
             Stated::partly_read(FeatureOperation::Extend(Box::new(Extend::new(unread()))))
         }
         Definition::Chamfer(value) => chamfer(value, operation, parameters),
-        Definition::Pattern { geometry, resolved } => {
-            pattern(*geometry, resolved.as_ref(), operation, parameters)
-        }
+        Definition::Pattern {
+            geometry,
+            resolved,
+            repeats,
+        } => pattern(
+            *geometry,
+            resolved.as_ref(),
+            repeats.as_ref(),
+            operation,
+            parameters,
+        ),
         Definition::Revolve(value) => {
             revolve(value, operation, parameters, emitted_sketches, tolerances)
         }
@@ -723,6 +735,7 @@ fn thicken(
 fn pattern(
     geometry: bool,
     resolved: Option<&ResolvedPattern>,
+    repeats: Option<&PatternRecord>,
     operation: &Operation,
     parameters: &ParameterIndex<'_>,
 ) -> Stated {
@@ -801,6 +814,20 @@ fn pattern(
             })
         }
     };
+    let instances = repeats.and_then(|repeats| repeats.members.as_ref()).map_or(
+        PatternInstances::Implicit(Vec::new()),
+        |members| {
+            PatternInstances::Members(
+                members
+                    .iter()
+                    .map(|(index, features)| PatternMember {
+                        features: features.clone(),
+                        ..PatternMember::new(InstanceIndex(index.clone()))
+                    })
+                    .collect(),
+            )
+        },
+    );
     let seeds = if geometry {
         PatternSeeds::Bodies {
             bodies: unread(),
@@ -808,14 +835,16 @@ fn pattern(
         }
     } else {
         PatternSeeds::Features {
-            features: unread(),
+            features: repeats.map_or_else(unread, |repeats| {
+                let seeds = repeats.seeds.iter().cloned();
+                let picks = seeds.map(|seed| Picked::new(PickTarget::FeatureResult(seed)));
+                Selection::named(Anchor::Input, picks.collect()).unwrap_or_else(|_| unread())
+            }),
             method: None,
         }
     };
     let mut stated = Stated::partly_read(FeatureOperation::Pattern(Box::new(Pattern::new(
-        seeds,
-        layout,
-        PatternInstances::Implicit(Vec::new()),
+        seeds, layout, instances,
     ))));
     stated.bound = bound;
     stated

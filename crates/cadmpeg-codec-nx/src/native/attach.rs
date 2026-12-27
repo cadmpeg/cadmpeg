@@ -33,6 +33,7 @@ pub(super) mod expressions;
 pub(super) mod feature_projection;
 mod lineage;
 mod model_projection;
+mod pattern_records;
 mod symbolic_thread;
 
 use body_selection::{
@@ -1464,6 +1465,12 @@ fn attach_feature_operations(
         };
         feature_ids_by_operation.insert(label.id.as_str(), id);
     }
+    let mut pattern_records = pattern_records::pattern_records(
+        &crate::native::features::feature_pattern_members(&scan.container)?,
+        &chronological_labels,
+        |label| model_projection.patterns.get(&label.source_offset),
+        &mut feature_ids_by_operation,
+    );
     let parameter_uses_by_operation = group_pairs(
         parameter_uses
             .iter()
@@ -2186,6 +2193,7 @@ fn attach_feature_operations(
                         mirror: resolved_mirror,
                         cylinder: resolved_cylinder,
                         pattern: model_projection.patterns.get(&label.source_offset).cloned(),
+                        pattern_record: pattern_records.remove(label.id.as_str()),
                         thicken: model_projection.thickens.get(&label.source_offset).cloned(),
                     },
                 )

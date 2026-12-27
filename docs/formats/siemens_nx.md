@@ -1158,6 +1158,42 @@ bounds. The reference of a curve resolves through the external-object link table
 curve that a row of the section chain puts into the profile, and that row gives the sketch
 curve.
 
+**Owned features.** An operation payload lists the features that the operation owns:
+
+```text
+ff[9]  objects  objects  inputs  results
+objects         00 | 01  length  (record_ref | ff)[length]
+inputs          00 | 01  length  { class record_ref ff 80 00 00 number state[15] }[length]
+results         00 | 01  length  { class record_ref number state[15] }[length]
+```
+
+The `inputs` are the features that the operation is made from, such as the sketch of a hole
+or the coordinate system of that sketch, and the `results` those that it makes. `number` has
+the form of a `label`, and each byte of `state` is at most `0f`. Null references can stand
+before the `ff[9]`, so the lists are at the one place of the payload where all four read.
+
+**Pattern members.** A `Pattern Feature` payload begins with
+`class 00 00 01 00 00 01  length  record_ref[length]`, its seeds. Its `results` are the
+`Instance Feature` operations of its instances, and the `results` of these are the copies of
+the seeds. The group of a seed, and of a copy, is the operation with all that it owns.
+
+An `Instance Feature` payload states the number of its instance:
+
+```text
+class 00 00 01 00  (record_ref | ff)[5]  (00 | u8 (record_ref | ff)[2])
+01  length  { class record_ref objects[3] 00 00 }[length]  number  u8[2]  ff[9]
+```
+
+The transform row of the instance ends with `01 01 03  place[2]  key  00 00 ff 00 00`. `place`
+and `key` have the form of a `label`. `key` is the number less one, and `place` is the place in
+the grid of the pattern, from 0 in each of its two directions; the seed is at `0, 0`.
+
+Where the group of each instance repeats the operations of the seeds, and the groups follow
+the pattern in the operation chain, the pattern states the group of the seeds as its seeds and
+the group of each instance as a member at its place. An `Instance Feature` then creates no
+neutral feature. Otherwise the pattern states the seeds of its list, and its instances stay
+implicit.
+
 The feature-history state block follows the operation records. Its object-index
 token is one byte for `00..7f`, `80..8f` plus one low byte for
 `(prefix-80)*256+low`, `90` plus big-endian `u16`, `a0..af` plus big-endian

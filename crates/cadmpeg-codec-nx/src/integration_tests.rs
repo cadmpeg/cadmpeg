@@ -81,6 +81,7 @@ mod intersection;
 mod nurbs;
 mod operation_order;
 mod part_tolerances;
+mod pattern_members;
 mod skin_classes;
 mod swp104;
 mod symbolic_thread;

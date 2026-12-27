@@ -1050,6 +1050,7 @@ fn resolved_holes_patterns_primitives_and_thicken_project_and_validate() {
             "Pattern Feature",
             Definition::Pattern {
                 geometry: false,
+                repeats: None,
                 resolved: Some(ResolvedPattern::Linear {
                     first: ResolvedLinearRun {
                         count: 4,
@@ -1065,6 +1066,7 @@ fn resolved_holes_patterns_primitives_and_thicken_project_and_validate() {
             "Pattern Geometry",
             Definition::Pattern {
                 geometry: true,
+                repeats: None,
                 resolved: Some(ResolvedPattern::Circular {
                     axis: AxisValue {
                         origin,
