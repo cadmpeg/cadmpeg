@@ -722,9 +722,7 @@ pub fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<TextStream, Stream
             let mut end = next;
             let mut next_header = match parse_header(bytes, &mut end) {
                 Ok(header) => header,
-                Err(error @ (StreamFailure::Resource(_) | StreamFailure::Operation(_))) => {
-                    return Err(error)
-                }
+                Err(error) if error.is_refusal() => return Err(error),
                 Err(error) => {
                     let layout = bytes[next..]
                         .split(|byte| is_ws(*byte))

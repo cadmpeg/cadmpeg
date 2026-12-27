@@ -22,16 +22,19 @@ use super::summary::{
     RecordKindTag, SparseChunk,
 };
 use crate::history::{
-    after_state_separator, delta_state_offsets, dense_revision_slots, inserted_count_of_changes,
-    read_delta_state, snapshot_revision_ids, BulletinBoardItem, DeltaStateHeader, DeltaStateView,
-    EntityChange, StateRecordView, ACTIVE_DATA_END, HISTORY_SECTION_END,
+    active_span, after_state_separator, delta_state_offsets, dense_revision_slots,
+    ends_at_terminator, holds_active, inserted_count_of_changes, read_delta_state,
+    snapshot_revision_ids, BulletinBoardItem, DeltaStateHeader, DeltaStateView, EntityChange,
+    StateRecordView, ACTIVE_DATA_END, HISTORY_SECTION_END,
 };
 use crate::kernel_header::RefWidth;
-use crate::sab::{RecordScan, RecordScanner, RecordSink, ScanToken, Token};
+use crate::sab::{
+    Extent, FrameGate, RecordScan, RecordScanner, RecordSink, ScanToken, SessionGate, Token,
+};
 use crate::stream_error::StreamFailure;
 use crate::units::LEN_TO_MM;
 use cadmpeg_core::decode::{
-    index_from_u32, u64_from_index, DecodeArena, DecodeContext, DecodeTrace, DepthGuard,
+    index_from_u32, u64_from_index, DecodeArena, DecodeContext, DecodeTrace,
 };
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::identity_hash::FastBuildHasher;
@@ -768,8 +771,7 @@ const IDX_CHUNK4_LONG: u8 = 1 << 5;
 /// The streaming per-record index sink, and the framing nesting guards of the
 /// span it frames.
 struct RecordIndexer<'t, 'g, 'c, 'a> {
-    ctx: &'c DecodeContext<'a>,
-    guards: &'g mut Vec<DepthGuard<'c>>,
+    gate: &'g mut SessionGate<'c, 'a>,
     tables: Option<&'t mut Tables>,
     embedded: EmbeddedNameState,
     token_count: u64,
@@ -787,15 +789,10 @@ struct RecordIndexer<'t, 'g, 'c, 'a> {
 }
 
 impl<'t, 'g, 'c, 'a> RecordIndexer<'t, 'g, 'c, 'a> {
-    fn new(
-        ctx: &'c DecodeContext<'a>,
-        guards: &'g mut Vec<DepthGuard<'c>>,
-        tables: Option<&'t mut Tables>,
-    ) -> Self {
+    fn new(gate: &'g mut SessionGate<'c, 'a>, tables: Option<&'t mut Tables>) -> Self {
         let starts = tables.as_deref().map_or([0; 5], Tables::checkpoint);
         Self {
-            ctx,
-            guards,
+            gate,
             tables,
             embedded: EmbeddedNameState::Inactive,
             token_count: 0,
@@ -991,6 +988,8 @@ impl<'t, 'g, 'c, 'a> RecordIndexer<'t, 'g, 'c, 'a> {
 }
 
 impl<'b> RecordSink<'b> for RecordIndexer<'_, '_, '_, '_> {
+    type Refusal = StreamFailure;
+
     fn begin_payload(&mut self, parts: &[&'b str]) {
         if self.tables.is_none() {
             return;
@@ -1089,14 +1088,7 @@ impl<'b> RecordSink<'b> for RecordIndexer<'_, '_, '_, '_> {
     }
 
     fn subtype_depth(&mut self, depth: usize) -> Result<(), StreamFailure> {
-        while self.guards.len() < depth {
-            let guard = self
-                .ctx
-                .enter_nested("frame SAB subtype")
-                .map_err(StreamFailure::from_operation)?;
-            self.guards.push(guard);
-        }
-        Ok(())
+        self.gate.nest(depth)
     }
 }
 
@@ -1178,47 +1170,38 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
         }
     }
 
-    fn charge(&self, population: usize, admitted: &mut u64) -> Result<(), StreamFailure> {
-        let population = u64_from_index(population);
-        if population > *admitted {
-            self.ctx
-                .admit_entities(population, admitted, "admit SAB native record")
-                .map_err(StreamFailure::from_operation)?;
-        }
-        Ok(())
-    }
-
-    /// Frame `start..limit` as `frame_history` does, indexing each record.
-    /// `each` returns whether the record's indexed table entries are kept;
-    /// returning `false` rolls back `self.tables` so discarded boundary records
-    /// never leak references into revision resolution.
+    /// Frame the records of `span` and give each one to `each` with its name,
+    /// its extent and, for the first `indexed` ones, its metadata. Where `each`
+    /// returns `false`, the table entries of the record are rolled back, so
+    /// that a discarded record never leaks references into revision
+    /// resolution. Returns how many records the span frames to.
     fn frame_span(
         &mut self,
-        start: usize,
-        limit: usize,
-        mut each: impl FnMut(&mut Tables, &str, usize, usize, Option<RevisionMeta>) -> bool,
-    ) -> Result<(), StreamFailure> {
-        let ctx = self.ctx;
-        let mut scanner = RecordScanner::new(self.bytes, limit, self.width, true)?;
-        let mut guards = Vec::new();
-        let mut admitted = 0_u64;
-        let mut pos = start;
-        let mut index = 0_usize;
-        while pos < limit {
+        span: Range<usize>,
+        extent: Extent,
+        indexed: usize,
+        mut each: impl FnMut(&mut Tables, &str, Range<usize>, Option<RevisionMeta>) -> bool,
+    ) -> Result<usize, StreamFailure> {
+        let mut scanner = RecordScanner::new(self.bytes, span.clone(), self.width, extent)?;
+        let mut gate = SessionGate::new(self.ctx);
+        let mut pos = span.start;
+        let mut count = 0_usize;
+        while pos < span.end {
             let mark = self.tables.checkpoint();
-            let mut sink = RecordIndexer::new(ctx, &mut guards, Some(&mut self.tables));
+            let tables = (count < indexed).then_some(&mut self.tables);
+            let mut sink = RecordIndexer::new(&mut gate, tables);
             let RecordScan::Record { end } = scanner.scan(pos, &mut sink)? else {
                 break;
             };
             let meta = sink.finish(scanner.name(), pos, end, scanner.header_len());
-            self.charge(index + 1, &mut admitted)?;
-            if !each(&mut self.tables, scanner.name(), pos, end, meta) {
+            count += 1;
+            gate.admit(count)?;
+            if !each(&mut self.tables, scanner.name(), pos..end, meta) {
                 self.tables.rollback(mark);
             }
-            index += 1;
             pos = end;
         }
-        Ok(())
+        Ok(count)
     }
 
     fn run(mut self) -> Result<Option<Parts>, StreamFailure> {
@@ -1261,24 +1244,27 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
                 .get(ordinal + 1)
                 .map_or(bytes.len(), |next| next + 1);
             if start < limit {
-                self.frame_span(start, limit, |tables, name, row_start, row_end, meta| {
-                    let keep = name != ACTIVE_DATA_END;
-                    let snapshot = keep.then(|| {
-                        let terminated =
-                            row_end.checked_sub(1).and_then(|i| bytes.get(i)) == Some(&0x11);
-                        snapshots.push((meta, terminated));
-                        snapshots.len() - 1
-                    });
-                    boundary = true;
-                    only_boundaries &= name == ACTIVE_DATA_END || name == HISTORY_SECTION_END;
-                    rows.push(Row {
-                        start: row_start,
-                        end: row_end,
-                        kind: tables.intern(name).unwrap_or(RecordKindTag(u32::MAX)),
-                        snapshot,
-                    });
-                    keep
-                })?;
+                self.frame_span(
+                    start..limit,
+                    Extent::OpenEnd,
+                    usize::MAX,
+                    |tables, name, row, meta| {
+                        let keep = name != ACTIVE_DATA_END;
+                        let snapshot = keep.then(|| {
+                            snapshots.push((meta, ends_at_terminator(bytes, &row)));
+                            snapshots.len() - 1
+                        });
+                        boundary = true;
+                        only_boundaries &= name == ACTIVE_DATA_END || name == HISTORY_SECTION_END;
+                        rows.push(Row {
+                            start: row.start,
+                            end: row.end,
+                            kind: tables.intern(name).unwrap_or(RecordKindTag(u32::MAX)),
+                            snapshot,
+                        });
+                        keep
+                    },
+                )?;
             }
             let (Some(change_span), Some(row_span)) = (
                 Span::between(first_change, changes.len()),
@@ -1313,25 +1299,15 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
         let Some(active) = active else {
             return Ok(None);
         };
-        if prefix_count < active || (archived == 0 && prefix_count != active) {
+        if !holds_active(prefix_count, active, archived != 0) {
             return Ok(None);
         }
         let mut meta = prefix;
         meta.truncate(active);
         if archived != 0 {
-            for (row, (row_meta, terminated)) in rows
-                .iter()
-                .filter(|row| row.snapshot.is_some())
-                .zip(&mut snapshots)
-            {
-                if *terminated {
-                    self.ctx
-                        .admit_entities(1, &mut 0, "admit SAB native record")
-                        .map_err(StreamFailure::from_operation)?;
-                } else if !self.frame_exact(row.start, row.end)? {
-                    return Ok(None);
-                }
-                let Some(row_meta) = row_meta.take() else {
+            SessionGate::new(self.ctx).admit(archived)?;
+            for (row_meta, terminated) in snapshots {
+                let Some(row_meta) = row_meta.filter(|_| terminated) else {
                     return Ok(None);
                 };
                 meta.push(row_meta);
@@ -1381,69 +1357,17 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
         &mut self,
         active: Option<usize>,
     ) -> Result<Option<(Vec<RevisionMeta>, usize)>, StreamFailure> {
-        let bytes = self.bytes;
-        let Some(start) = crate::asm_header::record_stream_start(bytes) else {
+        let Some(span) = active_span(self.bytes) else {
             return Ok(None);
         };
-        let limit = crate::asm_header::solved_record_limit(bytes).unwrap_or(bytes.len());
-        if start > limit {
-            return Err(crate::stream_error::StreamError {
-                format: crate::stream_error::StreamFormat::Binary,
-                offset: start,
-                reason: format!(
-                    "record stream starts at byte {start} after its end at byte {limit}"
-                ),
-            }
-            .into());
-        }
-        let ctx = self.ctx;
-        let mut scanner = RecordScanner::new(bytes, limit, self.width, false)?;
-        let mut guards = Vec::new();
-        let mut admitted = 0_u64;
         let mut metas = Vec::new();
-        let mut pos = start;
-        let mut index = 0_usize;
-        while pos < limit {
-            let index_it = active.is_some_and(|active| index < active);
-            let tables = index_it.then_some(&mut self.tables);
-            let mut sink = RecordIndexer::new(ctx, &mut guards, tables);
-            let RecordScan::Record { end } = scanner.scan(pos, &mut sink)? else {
-                break;
-            };
-            if index_it {
-                match sink.finish(scanner.name(), pos, end, scanner.header_len()) {
-                    Some(meta) => metas.push(meta),
-                    None => return Ok(None),
-                }
-            }
-            self.charge(index + 1, &mut admitted)?;
-            index += 1;
-            pos = end;
-        }
+        let count =
+            self.frame_span(span, Extent::Exact, active.unwrap_or(0), |_, _, _, meta| {
+                metas.extend(meta);
+                true
+            })?;
         // Records past the active count frame and charge, and are dropped.
-        Ok(Some((metas, index)))
-    }
-
-    /// Frame one unterminated snapshot row with the exact extent, as the
-    /// dense archive re-frames it. Returns whether it framed to one record.
-    fn frame_exact(&mut self, start: usize, end: usize) -> Result<bool, StreamFailure> {
-        let ctx = self.ctx;
-        let Ok(mut scanner) = RecordScanner::new(self.bytes, end, self.width, false) else {
-            return Ok(false);
-        };
-        let mut guards = Vec::new();
-        let mut sink = RecordIndexer::new(ctx, &mut guards, None);
-        match scanner.scan(start, &mut sink) {
-            Ok(RecordScan::Record { end: framed }) if framed == end => {
-                self.charge(1, &mut 0)?;
-                Ok(true)
-            }
-            Ok(_) => Ok(false),
-            Err(failure @ (StreamFailure::Resource(_) | StreamFailure::Operation(_))) => {
-                Err(failure)
-            }
-            Err(_) => Ok(false),
-        }
+        Ok((metas.len() == active.unwrap_or(0).min(count)).then_some((metas, count)))
     }
 }
 

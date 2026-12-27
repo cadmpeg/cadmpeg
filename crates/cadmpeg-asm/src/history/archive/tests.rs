@@ -11,7 +11,9 @@ use crate::history::{
 };
 use crate::kernel_header::RefWidth;
 use crate::nurbs::toks::{ReferenceReach as TokenReferenceReach, SubtypeTable};
-use crate::sab::{Record, RecordScan, RecordScanner, RecordSink, ScanToken, Token};
+use crate::sab::{
+    Boundary, Extent, Record, RecordScan, RecordScanner, RecordSink, ScanToken, Token,
+};
 use crate::stream_error::StreamFailure;
 use crate::test_support::carrier::{
     put_double, put_fields, put_header, put_int, put_name, put_plain, put_state, INT, REF,
@@ -405,7 +407,7 @@ fn t1_slots_keyed_earlier_matches_baseline_strictly_for_nonneg_long() {
 fn t2_open_boundary_and_delta_state_boundary_framing() {
     struct CountSink(usize);
     impl<'b> RecordSink<'b> for CountSink {
-        fn begin_payload(&mut self, _parts: &[&'b str]) {}
+        type Refusal = StreamFailure;
         fn token(&mut self, _token: ScanToken<'b>) {
             self.0 += 1;
         }
@@ -415,13 +417,14 @@ fn t2_open_boundary_and_delta_state_boundary_framing() {
     }
 
     let width = RefWidth::Eight;
-    // Open-boundary unterminated record: RecordScanner(open_end=true) matches frame_history.
+    // Open-boundary unterminated record: RecordScanner(Extent::OpenEnd) matches frame_history.
     let mut open_bytes = Vec::new();
     put_plain(&mut open_bytes, width, "point", &[(REF, -1)]);
     let second_start = open_bytes.len();
     put_fields(&mut open_bytes, width, "vertex", &[(REF, -1), (INT, 7)]);
     // No trailing 0x11 terminator!
-    let mut scanner = RecordScanner::new(&open_bytes, open_bytes.len(), width, true).unwrap();
+    let mut scanner =
+        RecordScanner::new(&open_bytes, 0..open_bytes.len(), width, Extent::OpenEnd).unwrap();
     let mut sink1 = CountSink(0);
     let RecordScan::Record { end: end1 } = scanner.scan(0, &mut sink1).unwrap() else {
         panic!("expected first record");
@@ -437,7 +440,8 @@ fn t2_open_boundary_and_delta_state_boundary_framing() {
     assert_eq!(sink2.0, 2);
 
     // Exact extent rejects the unterminated record.
-    let mut exact = RecordScanner::new(&open_bytes, open_bytes.len(), width, false).unwrap();
+    let mut exact =
+        RecordScanner::new(&open_bytes, 0..open_bytes.len(), width, Extent::Exact).unwrap();
     assert!(exact.scan(second_start, &mut CountSink(0)).is_err());
 
     // delta_state boundary stops RecordScanner cleanly.
@@ -445,14 +449,18 @@ fn t2_open_boundary_and_delta_state_boundary_framing() {
     put_plain(&mut ds_bytes, width, "point", &[(REF, -1)]);
     let ds_start = ds_bytes.len();
     put_state(&mut ds_bytes, width, (2, -1, -1, 0), &[]);
-    let mut ds_scanner = RecordScanner::new(&ds_bytes, ds_bytes.len(), width, false).unwrap();
+    let mut ds_scanner =
+        RecordScanner::new(&ds_bytes, 0..ds_bytes.len(), width, Extent::Exact).unwrap();
     let RecordScan::Record { end } = ds_scanner.scan(0, &mut CountSink(0)).unwrap() else {
         panic!("expected point");
     };
     assert_eq!(end, ds_start);
     assert_eq!(
         ds_scanner.scan(ds_start, &mut CountSink(0)).unwrap(),
-        RecordScan::HistoryBoundary
+        RecordScan::Boundary {
+            boundary: Boundary::History,
+            next: ds_start
+        }
     );
 
     // Unterminated final snapshot record is rejected by RawSabArchive::build identically
