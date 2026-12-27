@@ -133,9 +133,6 @@ def descriptors(held):
         "// SPDX-License-Identifier: Apache-2.0",
         "//! Written by `scripts/format_manifests.py` from each codec's `format.toml`.",
         "",
-        "#[allow(clippy::wildcard_imports)] // The names depend on the features.",
-        "use super::*;",
-        "",
     ]
     for form in held:
         if form.built_by_hand:
@@ -147,7 +144,7 @@ def descriptors(held):
         )
         lines.append(f'#[cfg(feature = "{form.id}")]')
         if form.writes:
-            physics = "OutputPhysics::Binary" if form.binary else "OutputPhysics::Text"
+            physics = f"super::OutputPhysics::{'Binary' if form.binary else 'Text'}"
             lines.append(
                 f"writable!({shared % (form.constant + '_OUTPUT, ')}, "
                 f"&[{strings(form.writes)}], {physics}, {codec});"
@@ -155,10 +152,10 @@ def descriptors(held):
         else:
             lines.append(f"reader!({shared % ''});")
     lines += ["", "/// The compiled formats by id, then CADIR."]
-    lines.append("pub(crate) static FORMAT_DESCRIPTORS: &[&FormatDescriptor] = &[")
+    lines.append("pub(crate) static FORMAT_DESCRIPTORS: &[&super::FormatDescriptor] = &[")
     for form in held:
-        lines += [f'    #[cfg(feature = "{form.id}")]', f"    &{form.constant},"]
-    lines += ["    &CADIR,", "];", ""]
+        lines += [f'    #[cfg(feature = "{form.id}")]', f"    &{'super::' * form.built_by_hand}{form.constant},"]
+    lines += ["    &super::CADIR,", "];", ""]
     return "\n".join(lines)
 
 

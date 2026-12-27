@@ -20,6 +20,7 @@ Run ``python3 -m unittest discover -q -s scripts -p test_check_dialects.py`` for
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import re
 import sys
 import tomllib
@@ -27,7 +28,14 @@ from collections import Counter
 from pathlib import Path
 from typing import NamedTuple
 
-import format_manifests
+# Other scripts load this one by path, without this directory to import from.
+_FORMATS_SPEC = importlib.util.spec_from_file_location(
+    "dialects_format_manifests", Path(__file__).with_name("format_manifests.py")
+)
+assert _FORMATS_SPEC and _FORMATS_SPEC.loader
+format_manifests = importlib.util.module_from_spec(_FORMATS_SPEC)
+sys.modules[_FORMATS_SPEC.name] = format_manifests
+_FORMATS_SPEC.loader.exec_module(format_manifests)
 
 ROOT = Path(__file__).resolve().parent.parent
 REGISTRY_REL = Path("crates") / "cadmpeg-registry" / "docs" / "dialects.toml"

@@ -147,14 +147,17 @@ impl FormatDescriptor {
 #[cfg(feature = "_reader")]
 macro_rules! reader {
     ($name:ident, $id:expr, $input_exts:expr, $decoder:expr) => {
-        pub(super) static $name: FormatDescriptor = FormatDescriptor {
-            kind: FormatKind::Native(NativeDescriptor {
-                id: $id,
-                input_extensions: $input_exts,
-                decoder: $decoder,
-                scanner: scan_backend!($name),
-            }),
-        };
+        pub(super) static $name: $crate::descriptors::FormatDescriptor =
+            $crate::descriptors::FormatDescriptor {
+                kind: $crate::descriptors::FormatKind::Native(
+                    $crate::descriptors::NativeDescriptor {
+                        id: $id,
+                        input_extensions: $input_exts,
+                        decoder: $decoder,
+                        scanner: scan_backend!($name),
+                    },
+                ),
+            };
     };
 }
 
@@ -174,20 +177,24 @@ macro_rules! writable {
         );
     };
     ($name:ident, $output:ident, $id:expr, $input_exts:expr, $decoder:expr, $output_exts:expr, $physics:expr, $encoder:expr, $extension_dialects:expr) => {
-        pub(super) static $output: OutputDescriptor = OutputDescriptor {
-            extensions: $output_exts,
-            extension_dialects: $extension_dialects,
-            physics: $physics,
-            encoder: $encoder,
-        };
-        pub(super) static $name: FormatDescriptor = FormatDescriptor {
-            kind: FormatKind::Native(NativeDescriptor {
-                id: $id,
-                input_extensions: $input_exts,
-                decoder: $decoder,
-                scanner: scan_backend!($name),
-            }),
-        };
+        pub(super) static $output: $crate::descriptors::OutputDescriptor =
+            $crate::descriptors::OutputDescriptor {
+                extensions: $output_exts,
+                extension_dialects: $extension_dialects,
+                physics: $physics,
+                encoder: $encoder,
+            };
+        pub(super) static $name: $crate::descriptors::FormatDescriptor =
+            $crate::descriptors::FormatDescriptor {
+                kind: $crate::descriptors::FormatKind::Native(
+                    $crate::descriptors::NativeDescriptor {
+                        id: $id,
+                        input_extensions: $input_exts,
+                        decoder: $decoder,
+                        scanner: scan_backend!($name),
+                    },
+                ),
+            };
     };
 }
 
@@ -302,9 +309,6 @@ writable!(
 );
 mod formats;
 pub(crate) use formats::FORMAT_DESCRIPTORS;
-#[cfg(feature = "_writer")]
-#[allow(clippy::wildcard_imports, unused_imports)] // The names depend on the features.
-use formats::*;
 
 static CADIR_OUTPUT: OutputDescriptor = OutputDescriptor {
     extensions: &["cadir", "json"],
@@ -325,21 +329,21 @@ impl Format {
             #[cfg(feature = "step")]
             Self::Step => (&STEP, &STEP_OUTPUT),
             #[cfg(feature = "fcstd")]
-            Self::Fcstd => (&FCSTD, &FCSTD_OUTPUT),
+            Self::Fcstd => (&formats::FCSTD, &formats::FCSTD_OUTPUT),
             #[cfg(feature = "f3d")]
-            Self::F3d => (&F3D, &F3D_OUTPUT),
+            Self::F3d => (&formats::F3D, &formats::F3D_OUTPUT),
             #[cfg(feature = "sldprt")]
-            Self::Sldprt => (&SLDPRT, &SLDPRT_OUTPUT),
+            Self::Sldprt => (&formats::SLDPRT, &formats::SLDPRT_OUTPUT),
             #[cfg(feature = "rhino")]
-            Self::Rhino => (&RHINO, &RHINO_OUTPUT),
+            Self::Rhino => (&formats::RHINO, &formats::RHINO_OUTPUT),
             #[cfg(feature = "iges")]
-            Self::Iges => (&IGES, &IGES_OUTPUT),
+            Self::Iges => (&formats::IGES, &formats::IGES_OUTPUT),
             #[cfg(feature = "usd")]
             Self::Usd => (&USD, &USD_OUTPUT),
             #[cfg(feature = "solidcraft")]
             Self::Solidcraft => (&SOLIDCRAFT, &SOLIDCRAFT_OUTPUT),
             #[cfg(feature = "xt")]
-            Self::Xt => (&XT, &XT_OUTPUT),
+            Self::Xt => (&formats::XT, &formats::XT_OUTPUT),
         }
     }
 }

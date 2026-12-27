@@ -61,7 +61,7 @@ class FormatManifests(unittest.TestCase):
     def test_a_codec_built_by_hand_keeps_its_place_in_the_list(self) -> None:
         rows = format_manifests.descriptors(held(zz=READER + "built_by_hand = true\n"))
         self.assertNotIn("reader!", rows)
-        self.assertIn("    &ZZ,", rows)
+        self.assertIn("    &super::ZZ,", rows)
 
     def test_a_codec_without_a_manifest_or_with_an_unknown_key_is_refused(self) -> None:
         with self.assertRaisesRegex(ValueError, "no format.toml in cadmpeg-codec-b"):

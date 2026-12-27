@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Written by `scripts/format_manifests.py` from each codec's `format.toml`.
 
-#[allow(clippy::wildcard_imports)] // The names depend on the features.
-use super::*;
-
 #[cfg(feature = "3dxml")]
 reader!(
     THREE_DXML,
@@ -55,7 +52,7 @@ writable!(
     &["f3d", "f3z"],
     || Box::new(cadmpeg_codec_f3d::F3dCodec),
     &["f3d"],
-    OutputPhysics::Binary,
+    super::OutputPhysics::Binary,
     || Box::new(cadmpeg_codec_f3d::F3dCodec)
 );
 #[cfg(feature = "fcstd")]
@@ -66,7 +63,7 @@ writable!(
     &["fcstd"],
     || Box::new(cadmpeg_codec_freecad::FcstdCodec),
     &["fcstd"],
-    OutputPhysics::Binary,
+    super::OutputPhysics::Binary,
     || Box::new(cadmpeg_codec_freecad::FcstdCodec)
 );
 #[cfg(feature = "iges")]
@@ -77,7 +74,7 @@ writable!(
     &["iges", "igs"],
     || Box::new(cadmpeg_codec_iges::IgesCodec),
     &["iges", "igs"],
-    OutputPhysics::Text,
+    super::OutputPhysics::Text,
     || Box::new(cadmpeg_codec_iges::IgesCodec)
 );
 #[cfg(feature = "inventor")]
@@ -122,7 +119,7 @@ writable!(
     &["3dm"],
     || Box::new(cadmpeg_codec_rhino::RhinoCodec),
     &["3dm"],
-    OutputPhysics::Binary,
+    super::OutputPhysics::Binary,
     || Box::new(cadmpeg_codec_rhino::RhinoCodec)
 );
 #[cfg(feature = "rvt")]
@@ -155,7 +152,7 @@ writable!(
     &["sldprt", "sldasm"],
     || Box::new(cadmpeg_codec_sldprt::SldprtCodec),
     &["sldprt", "sldasm"],
-    OutputPhysics::Binary,
+    super::OutputPhysics::Binary,
     || Box::new(cadmpeg_codec_sldprt::SldprtCodec)
 );
 #[cfg(feature = "solidedge")]
@@ -177,7 +174,7 @@ writable!(
     &["x_b", "x_t"],
     || Box::new(cadmpeg_codec_xt::XtCodec),
     &["x_b"],
-    OutputPhysics::Binary,
+    super::OutputPhysics::Binary,
     || Box::new(cadmpeg_codec_xt::XtCodec)
 );
 #[cfg(feature = "zw3d")]
@@ -189,7 +186,7 @@ reader!(
 );
 
 /// The compiled formats by id, then CADIR.
-pub(crate) static FORMAT_DESCRIPTORS: &[&FormatDescriptor] = &[
+pub(crate) static FORMAT_DESCRIPTORS: &[&super::FormatDescriptor] = &[
     #[cfg(feature = "3dxml")]
     &THREE_DXML,
     #[cfg(feature = "alibre")]
@@ -219,7 +216,7 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&FormatDescriptor] = &[
     #[cfg(feature = "nx")]
     &NX,
     #[cfg(feature = "onshape")]
-    &ONSHAPE,
+    &super::ONSHAPE,
     #[cfg(feature = "plasticity")]
     &PLASTICITY,
     #[cfg(feature = "prc")]
@@ -239,18 +236,18 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&FormatDescriptor] = &[
     #[cfg(feature = "sldprt")]
     &SLDPRT,
     #[cfg(feature = "solidcraft")]
-    &SOLIDCRAFT,
+    &super::SOLIDCRAFT,
     #[cfg(feature = "solidedge")]
     &SOLIDEDGE,
     #[cfg(feature = "step")]
-    &STEP,
+    &super::STEP,
     #[cfg(feature = "usd")]
-    &USD,
+    &super::USD,
     #[cfg(feature = "vwx")]
     &VWX,
     #[cfg(feature = "xt")]
     &XT,
     #[cfg(feature = "zw3d")]
     &ZW3D,
-    &CADIR,
+    &super::CADIR,
 ];
