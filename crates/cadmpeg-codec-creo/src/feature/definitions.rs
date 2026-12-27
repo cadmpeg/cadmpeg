@@ -2085,7 +2085,9 @@ fn segment_table_body(
     let mut first_unread = None;
     while cursor < region_end && rows.len() < row_limit {
         let row_start = cursor;
-        if row_start != next_row {
+        if row_start != next_row
+            && !(row_start == next_row + 1 && payload.get(next_row) == Some(&0xe3))
+        {
             first_unread.get_or_insert(next_row);
         }
         let kind_offset = if matches!(
@@ -2170,11 +2172,6 @@ fn segment_table_body(
                 rows.push(row);
                 if first_unread.is_none() {
                     next_row = p + 1;
-                    if rows.len() < row_limit && payload.get(next_row) == Some(&0xe3) {
-                        next_row += 1;
-                        cursor = next_row;
-                        continue;
-                    }
                 }
             }
             cursor = p + 1;
