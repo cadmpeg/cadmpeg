@@ -2,8 +2,8 @@
 //! Versioned document structure and canonical arena ordering.
 
 use crate::arenas::home::{
-    declare_home_arenas, declare_home_rewrite, declare_home_zero, sorted_rows, ArenaRepeatedScan,
-    EntityRewrite, ModelRewriteError,
+    declare_home_arenas, declare_home_merge, declare_home_rewrite, declare_home_zero, sorted_rows,
+    ArenaRepeatedScan,
 };
 use crate::arenas::{drop_repeated_copies, Arena, DifferingCopies, RepeatedId};
 use crate::brep::Topology;
@@ -18,12 +18,12 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::hash::Hash;
 
-#[cfg(feature = "schema")]
-use schemars::JsonSchema;
 #[cfg(test)]
 use crate::brep::{CurveWire, SurfaceWire};
 #[cfg(test)]
 use crate::ids::{CurveId, SurfaceId};
+#[cfg(feature = "schema")]
+use schemars::JsonSchema;
 #[cfg(test)]
 use serde::ser::{SerializeMap, SerializeSeq, SerializeStruct};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -345,60 +345,43 @@ macro_rules! declare_homes {
     };
 }
 
+fn state_delta_weight(delta: &crate::design::evaluation::StateDelta) -> usize {
+    let counts = [
+        delta.records.entity_count(),
+        delta.removed.len(),
+        delta.names.len(),
+        delta.owners.len(),
+        delta.members.len(),
+        delta.instance_bodies.len(),
+        delta.poses.len(),
+    ];
+    let mut total = 1usize;
+    for n in counts {
+        let Some(next) = total.checked_add(n) else {
+            return crate::arena_records::INTRA_PARALLEL_WEIGHT;
+        };
+        total = next;
+    }
+    total
+}
+
 macro_rules! impl_record_weights {
-    (@one evaluations, $ty:ty) => {
+    (@heavy $ty:ty) => {
         impl crate::arena_records::RecordWeight for $ty {
             const HEAVY: bool = true;
 
             fn weight(&self) -> usize {
-                self.content.as_ref().map_or(1, |c| {
-                    let counts = [
-                        c.delta.records.entity_count(),
-                        c.delta.removed.len(),
-                        c.delta.names.len(),
-                        c.delta.owners.len(),
-                        c.delta.members.len(),
-                        c.delta.instance_bodies.len(),
-                        c.delta.poses.len(),
-                    ];
-                    let mut total = 1usize;
-                    for n in counts {
-                        let Some(next) = total.checked_add(n) else {
-                            return crate::arena_records::INTRA_PARALLEL_WEIGHT;
-                        };
-                        total = next;
-                    }
-                    total
-                })
+                self.content
+                    .as_ref()
+                    .map_or(1, |c| state_delta_weight(&c.delta))
             }
         }
     };
+    (@one evaluations, $ty:ty) => {
+        impl_record_weights!(@heavy $ty);
+    };
     (@one states, $ty:ty) => {
-        impl crate::arena_records::RecordWeight for $ty {
-            const HEAVY: bool = true;
-
-            fn weight(&self) -> usize {
-                self.content.as_ref().map_or(1, |c| {
-                    let counts = [
-                        c.delta.records.entity_count(),
-                        c.delta.removed.len(),
-                        c.delta.names.len(),
-                        c.delta.owners.len(),
-                        c.delta.members.len(),
-                        c.delta.instance_bodies.len(),
-                        c.delta.poses.len(),
-                    ];
-                    let mut total = 1usize;
-                    for n in counts {
-                        let Some(next) = total.checked_add(n) else {
-                            return crate::arena_records::INTRA_PARALLEL_WEIGHT;
-                        };
-                        total = next;
-                    }
-                    total
-                })
-            }
-        }
+        impl_record_weights!(@heavy $ty);
     };
     (@one $other:ident, $ty:ty) => {
         impl crate::arena_records::RecordWeight for $ty {
@@ -433,30 +416,41 @@ macro_rules! declare_model {
         declare_home_rewrite!(Model, $($field: $ty;)*);
 
         impl Model {
-            #[doc(hidden)]
-            pub fn append(&mut self, mut other: Self) {
-                self.append_arenas(&mut other);
+            declare_home_merge!("model");
+
+            /// Snapshots the `Model` arenas a design projection can mutate.
+            /// Bulk arenas such as tessellations, point clouds, and embedded
+            /// assets are not cloned.
+            pub(crate) fn snapshot_for_projection(&self) -> ProjectionModelSnapshot {
+                ProjectionModelSnapshot {
+                    product_definitions: self.product_definitions.clone(),
+                    occurrences: self.occurrences.clone(),
+                    appearance_bindings: self.appearance_bindings.clone(),
+                    attributes: self.attributes.clone(),
+                    pmi: self.pmi.clone(),
+                }
             }
 
-            pub(crate) fn repro_select(&self, ids: &std::collections::BTreeSet<String>) -> Self {
-                self.repro_select_arenas(ids)
-            }
-            /// Append every arena of `other` onto the matching arena of this
-            /// model, passing each entity through `rewrite`.
-            ///
-            /// Derived from the same `arena_registry!` declaration as
-            /// [`finalize`](Self::finalize), so a new arena is merged without
-            /// editing any call site. One entity is handed to `rewrite` at a
-            /// time, which bounds a rewriting caller's transient storage by the
-            /// largest single entity rather than by the whole model.
-            #[doc(hidden)]
-            pub fn extend_rewritten<R: EntityRewrite>(
-                &mut self, mut other: Self, rewrite: &mut R,
-            ) -> Result<(), ModelRewriteError<R::Error>> {
-                self.extend_rewritten_arenas(&mut other, rewrite)
+            /// Restores the mutable arenas captured by
+            /// [`Self::snapshot_for_projection`].
+            pub(crate) fn restore_projection(&mut self, snapshot: ProjectionModelSnapshot) {
+                self.product_definitions = snapshot.product_definitions;
+                self.occurrences = snapshot.occurrences;
+                self.appearance_bindings = snapshot.appearance_bindings;
+                self.attributes = snapshot.attributes;
+                self.pmi = snapshot.pmi;
             }
         }
     };
+}
+
+/// Snapshot of the `Model` arenas a design projection can mutate.
+pub(crate) struct ProjectionModelSnapshot {
+    product_definitions: Vec<ProductDefinition>,
+    occurrences: Vec<Occurrence>,
+    appearance_bindings: Vec<AppearanceBinding>,
+    attributes: Vec<SourceAttribute>,
+    pmi: Vec<crate::pmi::PmiAnnotation>,
 }
 
 macro_rules! declare_design {

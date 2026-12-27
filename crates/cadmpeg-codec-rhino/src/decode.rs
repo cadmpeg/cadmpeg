@@ -1909,8 +1909,7 @@ impl<'a> DecodeContext<'a> {
             ir.geometry
                 .procedural_surfaces
                 .truncate(procedural_surface_start);
-            let mut admission =
-                cadmpeg_ir::brep::procedural::ProceduralAdmission::new(&ir.geometry);
+            let mut admission = cadmpeg_ir::brep::procedural::ProceduralIndex::new(&ir.geometry);
             for (owner, moved) in kept {
                 let id = moved.id.as_str().to_owned();
                 if admission
@@ -4034,7 +4033,7 @@ fn stage_brep_carriers(
     } = input;
     let mut staged = BrepDraft::default();
     let mut procedural_admission =
-        cadmpeg_ir::brep::procedural::ProceduralAdmission::new(staged.draft.geometry_mut());
+        cadmpeg_ir::brep::procedural::ProceduralIndex::new(staged.draft.geometry_mut());
     let mut c3 = HashMap::new();
     let mut surfaces = HashMap::new();
     let mut child_cause = None;
@@ -4853,7 +4852,7 @@ fn coedge_sense(reversed_3d: bool, edge_proxy_reversed: bool, face_reversed: boo
 }
 
 fn stage_brep_procedural_surface(
-    procedural_admission: &mut cadmpeg_ir::brep::procedural::ProceduralAdmission,
+    procedural_admission: &mut cadmpeg_ir::brep::procedural::ProceduralIndex,
     staged: &mut BrepDraft,
     index: usize,
     geometry: cadmpeg_ir::geometry::nurbs::NurbsSurface,

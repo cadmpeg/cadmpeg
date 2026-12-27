@@ -3288,22 +3288,24 @@ fn build_ir(
             held_handles,
             &mut pmi_losses,
         );
-        crate::resolved_features::relation_geometry::project_relation_bindings_with_cache(
-            ctx,
-            &mut read.sketch_constraints,
-            &read.sketches,
-            &read.nodes,
-            &read.sketch_entities,
-            &read.parameters,
-            crate::resolved_features::lane_cache::CachedLanes {
-                lanes: sketch_lanes,
-                context: crate::resolved_features::lane_cache::CachedLaneContext {
-                    cache: Some(lane_cache),
-                    plane_frames: None,
-                    exact: Some(&exact_profiles),
+        let rows =
+            crate::resolved_features::relation_geometry::project_relation_bindings_with_cache(
+                ctx,
+                &mut read.sketch_constraints,
+                &read.sketches,
+                &read.nodes,
+                &read.sketch_entities,
+                &read.parameters,
+                crate::resolved_features::lane_cache::CachedLanes {
+                    lanes: sketch_lanes,
+                    context: crate::resolved_features::lane_cache::CachedLaneContext {
+                        cache: Some(lane_cache),
+                        plane_frames: None,
+                        exact: Some(&exact_profiles),
+                    },
                 },
-            },
-        )?;
+            )?;
+        read.row_relations.extend(rows);
         crate::resolved_features::relation_geometry::project_spatial_relation_bindings(
             &mut read.spatial_sketch_constraints,
             &mut read.spatial_sketch_entities,

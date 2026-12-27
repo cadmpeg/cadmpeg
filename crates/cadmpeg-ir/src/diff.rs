@@ -30,7 +30,6 @@ use cadmpeg_core::text::NonBlankString;
 
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
-use serde::ser::SerializeTuple;
 use serde::{Serialize, Serializer};
 use serde_json::Value;
 
@@ -72,77 +71,77 @@ pub struct SourceDiff {
     pub attributes: Vec<AttributeChange>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ChangePair<T> {
+    before: Option<T>,
+    after: Option<T>,
+}
+
+impl<T> ChangePair<T> {
+    fn between<B: ?Sized + PartialEq + ToOwned<Owned = T>>(
+        before: Option<&B>,
+        after: Option<&B>,
+    ) -> Option<Self> {
+        (before != after).then(|| Self {
+            before: before.map(ToOwned::to_owned),
+            after: after.map(ToOwned::to_owned),
+        })
+    }
+}
+
 /// A change between two source formats, with absence represented explicitly.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FormatChange {
-    before: Option<String>,
-    after: Option<String>,
-}
+pub struct FormatChange(ChangePair<String>);
 
 impl FormatChange {
     fn between(before: Option<&str>, after: Option<&str>) -> Option<Self> {
-        (before != after).then(|| Self {
-            before: before.map(str::to_owned),
-            after: after.map(str::to_owned),
-        })
+        ChangePair::between(before, after).map(Self)
     }
 
     /// Returns the left-hand source format, or `None` when it was absent.
     #[must_use]
     pub fn before(&self) -> Option<&str> {
-        self.before.as_deref()
+        self.0.before.as_deref()
     }
 
     /// Returns the right-hand source format, or `None` when it is absent.
     #[must_use]
     pub fn after(&self) -> Option<&str> {
-        self.after.as_deref()
+        self.0.after.as_deref()
     }
 }
 
 impl Serialize for FormatChange {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut tuple = serializer.serialize_tuple(2)?;
-        tuple.serialize_element(self.before().unwrap_or(""))?;
-        tuple.serialize_element(self.after().unwrap_or(""))?;
-        tuple.end()
+        (self.before().unwrap_or(""), self.after().unwrap_or("")).serialize(serializer)
     }
 }
 
 /// A change between two complete dialect-layer sets.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DialectsChange {
-    before: Option<DialectLayers>,
-    after: Option<DialectLayers>,
-}
+pub struct DialectsChange(ChangePair<DialectLayers>);
 
 impl DialectsChange {
     fn between(before: Option<&DialectLayers>, after: Option<&DialectLayers>) -> Option<Self> {
-        (before != after).then(|| Self {
-            before: before.cloned(),
-            after: after.cloned(),
-        })
+        ChangePair::between(before, after).map(Self)
     }
 
     /// Returns the left-hand dialect layers, or `None` when they were absent.
     #[must_use]
     pub fn before(&self) -> Option<&DialectLayers> {
-        self.before.as_ref()
+        self.0.before.as_ref()
     }
 
     /// Returns the right-hand dialect layers, or `None` when they are absent.
     #[must_use]
     pub fn after(&self) -> Option<&DialectLayers> {
-        self.after.as_ref()
+        self.0.after.as_ref()
     }
 }
 
 impl Serialize for DialectsChange {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut tuple = serializer.serialize_tuple(2)?;
-        tuple.serialize_element(&self.before)?;
-        tuple.serialize_element(&self.after)?;
-        tuple.end()
+        (&self.0.before, &self.0.after).serialize(serializer)
     }
 }
 
@@ -319,7 +318,7 @@ pub struct IrDiff {
     pub omitted_change: Option<(Omissions, Omissions)>,
     /// `(left, right)` fragment flags, present when they differ.
     pub fragment_change: Option<(bool, bool)>,
-    /// Source-metadata changes, including the informational digest section.
+    /// Source-metadata changes.
     pub source: SourceDiff,
     /// Per-arena diffs, one entry per arena compared.
     pub per_arena: Vec<ArenaDiff>,
@@ -603,8 +602,8 @@ fn attribute_changes(
 ///
 /// Fractional numbers compare within the tolerance stated by
 /// [`crate::compare`]; integers, strings, enums, and structure
-/// compare exactly. Source attributes are strings and compare exactly; a
-/// machine-local digest among them is reported without counting as a difference.
+/// compare exactly. Source attributes are strings and compare exactly; every
+/// differing attribute counts as a difference.
 pub fn diff(left: &CadIr, right: &CadIr) -> IrDiff {
     let tolerance_change = (!tolerances_agree(left.tolerances, right.tolerances))
         .then_some((left.tolerances, right.tolerances));

@@ -6,7 +6,7 @@ use cadmpeg_core::{decode::DecodeContext, json, CodecError};
 use cadmpeg_ir::design::evaluation::{
     BaseChain, Evaluation, EvaluationStatus, HeldChain, HeldState, StateBase, StateDelta,
 };
-use cadmpeg_ir::design::ids::{ContainerId, EvaluationId, FeatureId};
+use cadmpeg_ir::design::ids::{ContainerId, EvaluationId};
 use cadmpeg_ir::design::names::{NameEntry, NativeName};
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
 use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, ProductDefinitionId, VertexId};
@@ -38,7 +38,38 @@ impl Inputs<'_> {
             .flat_map(|s| &s.current)
             .map(|state| state.at.clone())
             .collect();
-        let mut emitted: Vec<Position> = Vec::new();
+        let start = Position::Start(
+            ContainerId::mint(id("container", "Part Studio")).map_err(CodecError::malformed)?,
+        );
+        let feature_positions: std::collections::HashMap<String, usize> = ir
+            .design
+            .features
+            .iter()
+            .enumerate()
+            .map(|(i, f)| (f.id.as_str().to_owned(), i))
+            .collect();
+        let effective_current: Vec<Position> = current
+            .iter()
+            .map(|at| {
+                let mut pos = at.clone();
+                while let Position::After(Member::Feature(ref fid)) = pos {
+                    let Some(&index) = feature_positions.get(fid.as_str()) else {
+                        break;
+                    };
+                    if !ir.design.features[index].is_stateless() {
+                        break;
+                    }
+                    pos = if index == 0 {
+                        start.clone()
+                    } else {
+                        Position::After(Member::Feature(ir.design.features[index - 1].id.clone()))
+                    };
+                }
+                pos
+            })
+            .collect();
+        let mut emitted: BTreeSet<Option<String>> = BTreeSet::new();
+        let mut name_index = NameIndex::default();
         let earlier_notes = self.sampling_report.borrow().notes.len();
         let mut assumed = BTreeSet::new();
         let mut chain = HeldChain::new(
@@ -47,29 +78,28 @@ impl Inputs<'_> {
         );
         let mut owners = Owners::new();
         let mut decoded_state: Option<Position> = None;
-        let mut previous = Position::Start(
-            ContainerId::mint(id("container", "Part Studio")).map_err(CodecError::malformed)?,
-        );
+        let mut previous = start;
         for (ordinal, feature) in self.features.iter().enumerate() {
             let Some(native) = feature.get("featureId").and_then(Value::as_str) else {
                 continue;
             };
             let feature_id = id("feature", native);
-            let Some(decoded) = ir
-                .design
-                .features
-                .iter()
-                .find(|f| f.id.as_str() == feature_id)
-            else {
+            let Some(&feature_index) = feature_positions.get(&feature_id) else {
                 continue;
             };
+            let decoded = &ir.design.features[feature_index];
             let feature_id = decoded.id.clone();
             let changes_state = !decoded.is_stateless();
+            let position_key = match &previous {
+                Position::Start(_) => None,
+                Position::After(Member::Feature(id)) => Some(id.as_str().to_owned()),
+                Position::After(_) => Some(format!("{previous:?}")),
+            };
             if self.indices.contains(&ordinal)
                 && !current.contains(&previous)
-                && !emitted.contains(&previous)
+                && !emitted.contains(&position_key)
             {
-                emitted.push(previous.clone());
+                emitted.insert(position_key);
                 let result = self
                     .bundle
                     .json(&format!("{}/bodydetails/{ordinal}.json", self.prefix))
@@ -106,6 +136,7 @@ impl Inputs<'_> {
                                 EvaluationStatus::Current,
                             )
                         });
+                        name_index = NameIndex::from_names(&chain.state().names);
                         decoded_state = Some(previous.clone());
                     }
                     Err(reason) => self.sampling_report.borrow_mut().push_coded(
@@ -115,8 +146,8 @@ impl Inputs<'_> {
                     ),
                 }
             }
-            if decoded_state.as_ref() == Some(&previous) {
-                resolve_shell_faces(ir, &feature_id, &chain.state().names)?;
+            if decoded_state.as_ref() == Some(&previous) && !effective_current.contains(&previous) {
+                resolve_feature_picks(&mut ir.design.features[feature_index], &name_index)?;
             }
             if changes_state {
                 previous = Position::After(Member::Feature(feature_id));
@@ -146,39 +177,265 @@ impl Inputs<'_> {
     }
 }
 
-fn resolve_shell_faces(
-    ir: &mut CadIr,
-    feature: &FeatureId,
-    names: &BTreeMap<EntityRef, NameEntry>,
-) -> Result<(), CodecError> {
-    use cadmpeg_ir::design::feature::FeatureOperation;
-    use cadmpeg_ir::design::selection::{Anchor, Members, Picks};
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum EntityKind {
+    Body,
+    Face,
+    Edge,
+}
 
-    let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == *feature) else {
-        return Ok(());
-    };
-    let FeatureOperation::Shell(shell) = &mut feature.definition.operation else {
-        return Ok(());
-    };
-    if shell.removed.at != Anchor::Input {
-        return Ok(());
+#[derive(Default)]
+struct NameIndex {
+    entries: BTreeMap<(EntityKind, NativeName), Option<EntityRef>>,
+}
+
+impl NameIndex {
+    fn from_names(names: &BTreeMap<EntityRef, NameEntry>) -> Self {
+        let mut entries: BTreeMap<(EntityKind, NativeName), Option<EntityRef>> = BTreeMap::new();
+        for (entity, entry) in names {
+            let Some(native) = entry.native.as_ref() else {
+                continue;
+            };
+            let kind = match entity {
+                EntityRef::Body(_) => EntityKind::Body,
+                EntityRef::Face(_) => EntityKind::Face,
+                EntityRef::Edge(_) => EntityKind::Edge,
+                _ => continue,
+            };
+            entries
+                .entry((kind, native.clone()))
+                .and_modify(|slot| *slot = None)
+                .or_insert_with(|| Some(entity.clone()));
+        }
+        Self { entries }
     }
-    let Picks::Named(members) = &shell.removed.picks else {
-        return Ok(());
-    };
-    let mut picks = members.clone().into_vec();
+
+    fn unique(&self, kind: Option<EntityKind>, native: &NativeName) -> Option<EntityRef> {
+        if let Some(kind) = kind {
+            return self
+                .entries
+                .get(&(kind, native.clone()))
+                .and_then(Clone::clone);
+        }
+        let mut found: Option<EntityRef> = None;
+        for kind in [EntityKind::Body, EntityKind::Face, EntityKind::Edge] {
+            match self.entries.get(&(kind, native.clone())) {
+                Some(None) => return None,
+                Some(Some(entity)) => {
+                    if found.is_some() {
+                        return None;
+                    }
+                    found = Some(entity.clone());
+                }
+                None => {}
+            }
+        }
+        found
+    }
+}
+
+fn resolve_members<O: cadmpeg_ir::design::selection::MemberOrder>(
+    members: &mut cadmpeg_ir::design::selection::Members<cadmpeg_ir::design::selection::Picked, O>,
+    kind: Option<EntityKind>,
+    names: &NameIndex,
+) -> Result<(), CodecError> {
+    use cadmpeg_ir::design::selection::Members;
+    let mut picks = members.as_slice().to_vec();
+    let mut changed = false;
     for picked in &mut picks {
-        if picked.native.is_none() {
+        if picked.resolved.is_some() {
             continue;
         }
-        let mut matches = names.iter().filter(|(entity, name)| {
-            matches!(entity, EntityRef::Face(_)) && name.native == picked.native
-        });
-        if let (Some((face, _)), None) = (matches.next(), matches.next()) {
-            picked.resolved = Some(vec![face.clone()]);
+        let Some(native) = picked.native.as_ref() else {
+            continue;
+        };
+        if let Some(entity) = names.unique(kind, native) {
+            picked.resolved = Some(vec![entity]);
+            changed = true;
         }
     }
-    shell.removed.picks = Picks::Named(Members::new(picks).map_err(CodecError::malformed)?);
+    if changed {
+        *members = Members::new(picks).map_err(CodecError::malformed)?;
+    }
+    Ok(())
+}
+
+fn resolve_selection<O: cadmpeg_ir::design::selection::MemberOrder>(
+    selection: &mut cadmpeg_ir::design::selection::Selection<O>,
+    kind: Option<EntityKind>,
+    names: &NameIndex,
+) -> Result<(), CodecError> {
+    use cadmpeg_ir::design::selection::{Anchor, Picks};
+    if selection.at != Anchor::Input {
+        return Ok(());
+    }
+    match &mut selection.picks {
+        Picks::Named(members) => resolve_members(members, kind, names)?,
+        Picks::Rule {
+            terms, excluded, ..
+        } => {
+            for term in terms.iter_mut().chain(excluded.iter_mut()) {
+                resolve_members(&mut term.seeds, kind, names)?;
+            }
+        }
+        Picks::Unread => {}
+    }
+    Ok(())
+}
+
+fn resolve_feature_picks(
+    feature: &mut cadmpeg_ir::design::feature::Feature,
+    names: &NameIndex,
+) -> Result<(), CodecError> {
+    use cadmpeg_ir::design::construction::InputReference;
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::ops::body::{PatternSeeds, SplitMode, SplitTool};
+    use cadmpeg_ir::design::ops::dressup::{FilletSet, RoundSide};
+    use cadmpeg_ir::design::ops::shared::PatternLayout;
+    use cadmpeg_ir::design::ops::sheet_metal::{BendSet, SheetMetalKind};
+    use cadmpeg_ir::design::options::{NativeOption, Targets};
+    match &mut feature.definition.operation {
+        FeatureOperation::Shell(shell) => {
+            resolve_selection(&mut shell.removed, Some(EntityKind::Face), names)?;
+            if let Some(bodies) = &mut shell.bodies {
+                resolve_selection(bodies, Some(EntityKind::Body), names)?;
+            }
+        }
+        FeatureOperation::Fillet(fillet) => {
+            for set in &mut fillet.sets {
+                match set {
+                    FilletSet::Edges { edges, hold, .. } => {
+                        resolve_selection(edges, Some(EntityKind::Edge), names)?;
+                        for line in hold.iter_mut().flatten() {
+                            resolve_selection(line, Some(EntityKind::Edge), names)?;
+                        }
+                    }
+                    FilletSet::Faces { first, second, .. } => {
+                        resolve_selection(&mut first.faces, Some(EntityKind::Face), names)?;
+                        resolve_selection(&mut second.faces, Some(EntityKind::Face), names)?;
+                    }
+                    FilletSet::FullRound {
+                        first,
+                        center,
+                        second,
+                    } => {
+                        resolve_selection(center, Some(EntityKind::Face), names)?;
+                        for side in [first, second] {
+                            if let RoundSide::Faces(faces) = side {
+                                resolve_selection(faces, Some(EntityKind::Face), names)?;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        FeatureOperation::Chamfer(chamfer) => {
+            for set in &mut chamfer.sets {
+                resolve_selection(&mut set.edges, Some(EntityKind::Edge), names)?;
+                if let Some(reference) = &mut set.reference {
+                    resolve_selection(reference, Some(EntityKind::Face), names)?;
+                }
+            }
+            if let Some(NativeOption::OrderedSelection(order)) =
+                chamfer.native_options.get_mut("chamfer_seed_order")
+            {
+                resolve_selection(order, Some(EntityKind::Edge), names)?;
+            }
+        }
+        FeatureOperation::Hole(hole) => {
+            if let Some(Targets::Selected(targets)) = &mut hole.targets {
+                resolve_selection(targets, Some(EntityKind::Body), names)?;
+            }
+        }
+        FeatureOperation::Split(split) => {
+            if let SplitMode::ByTools { targets, tools, .. } = &mut split.mode {
+                if let Some(targets) = targets {
+                    resolve_selection(targets, None, names)?;
+                }
+                if let SplitTool::Geometry { tools, .. } = tools {
+                    resolve_selection(tools, None, names)?;
+                }
+            }
+        }
+        FeatureOperation::Pattern(pattern) => {
+            match &mut pattern.seeds {
+                PatternSeeds::Bodies { bodies, .. } => {
+                    resolve_selection(bodies, Some(EntityKind::Body), names)?;
+                }
+                PatternSeeds::Faces(faces) => {
+                    resolve_selection(faces, Some(EntityKind::Face), names)?;
+                }
+                PatternSeeds::Features { .. } => {}
+            }
+            if let PatternLayout::Mirror(mirror) = &mut pattern.layout {
+                for input in &mut mirror.plane.inputs {
+                    if let Some(InputReference::Picks(picks)) = &mut input.reference {
+                        resolve_selection(picks, None, names)?;
+                    }
+                }
+            }
+        }
+        FeatureOperation::Extend(extend) => {
+            resolve_selection(&mut extend.edges, Some(EntityKind::Edge), names)?;
+        }
+        FeatureOperation::SheetMetal(sheet_metal) => match &mut sheet_metal.kind {
+            SheetMetalKind::Flange(flange) => {
+                resolve_selection(&mut flange.edges, Some(EntityKind::Edge), names)?;
+            }
+            SheetMetalKind::Hem(hem) => {
+                resolve_selection(&mut hem.edges, Some(EntityKind::Edge), names)?;
+            }
+            SheetMetalKind::BreakCorner { corners, .. } => {
+                resolve_selection(corners, Some(EntityKind::Edge), names)?;
+            }
+            SheetMetalKind::Refold {
+                bends: Some(BendSet::Selected(bends)),
+            } => {
+                resolve_selection(bends, None, names)?;
+            }
+            SheetMetalKind::Unfold {
+                fixed: Some(fixed), ..
+            } => {
+                resolve_selection(fixed, None, names)?;
+            }
+            SheetMetalKind::Convert(convert) => {
+                resolve_selection(&mut convert.body, Some(EntityKind::Body), names)?;
+                resolve_selection(&mut convert.fixed, Some(EntityKind::Face), names)?;
+            }
+            _ => {}
+        },
+        FeatureOperation::Draft(draft) => {
+            for set in &mut draft.sets {
+                if let Some(faces) = &mut set.faces {
+                    resolve_selection(faces, Some(EntityKind::Face), names)?;
+                }
+                if let Some(fixed) = &mut set.fixed {
+                    resolve_selection(fixed, Some(EntityKind::Edge), names)?;
+                }
+            }
+        }
+        FeatureOperation::Offset(offset) => {
+            for set in &mut offset.sets {
+                resolve_selection(&mut set.faces, Some(EntityKind::Face), names)?;
+            }
+        }
+        FeatureOperation::Thicken(thicken) => {
+            resolve_selection(&mut thicken.faces, Some(EntityKind::Face), names)?;
+        }
+        FeatureOperation::MoveFaces(move_faces) => {
+            resolve_selection(&mut move_faces.faces, Some(EntityKind::Face), names)?;
+        }
+        FeatureOperation::DeleteFaces(delete_faces) => {
+            resolve_selection(&mut delete_faces.faces, Some(EntityKind::Face), names)?;
+        }
+        FeatureOperation::DeleteBodies(delete_bodies) => {
+            resolve_selection(&mut delete_bodies.bodies, Some(EntityKind::Body), names)?;
+        }
+        FeatureOperation::TransformBodies(transform) => {
+            resolve_selection(&mut transform.bodies, Some(EntityKind::Body), names)?;
+        }
+        _ => {}
+    }
     Ok(())
 }
 
@@ -203,6 +460,7 @@ fn records(
         names.insert(entity, entry);
         Ok(())
     };
+    let mut edges = BTreeSet::new();
     for body in rows(response, "bodies")? {
         let native = text(body, "id")?;
         let body_id = id("body", native);
@@ -287,6 +545,7 @@ fn records(
                 edge_native,
             )?;
             add(&mut topology.edges, record)?;
+            edges.insert(edge_id.clone());
             members.push(json!({"kind":"wire_edge","id":edge_id}));
         }
         let used: BTreeSet<_> = topology.edges[first_edge..]
@@ -331,11 +590,6 @@ fn records(
             &mut topology.shells,
             json!({"id":shell,"region":region,"members":members,"unstated":"members"}),
         )?;
-        let edges = topology
-            .edges
-            .iter()
-            .map(|edge| edge.id.to_string())
-            .collect();
         for face in optional_rows(body, "faces")? {
             let face_native = text(face, "id")?;
             let face_id = id("face", face_native);
@@ -386,6 +640,19 @@ fn add<T: serde::de::DeserializeOwned>(arena: &mut Vec<T>, value: Value) -> Resu
     Ok(())
 }
 
+fn validated_carrier<T: serde::de::DeserializeOwned + serde::Serialize>(
+    value: &Value,
+    missing: &str,
+) -> Result<Value, String> {
+    let validated: T =
+        json::from_value(json!({"kind":"solved","value":value})).map_err(|e| e.to_string())?;
+    json::to_value(validated)
+        .map_err(|e| e.to_string())?
+        .get("value")
+        .cloned()
+        .ok_or_else(|| missing.to_owned())
+}
+
 fn carrier(
     row: &Value,
     surface: bool,
@@ -429,8 +696,14 @@ fn carrier(
             json!({"kind":"plane","origin":xyz(point("origin")?),"normal":along(normal),"u_axis":reference(normal)})
         }
         (true, "CYLINDER") => {
-            let axis = direction("axis")?;
-            json!({"kind":"cylinder","origin":xyz(point("origin")?),"axis":along(axis),"ref_direction":reference(axis),"radius":crate::reader::number(row,"radius")?*1000.0})
+            let (origin, axis) = super::cylinder_axis_frame(row)?;
+            let axis = UnitVector3::normalized(Vector3::from(axis))
+                .ok_or_else(|| "geometry has no finite direction".to_owned())?;
+            let cylinder = json!({"kind":"cylinder","origin":xyz(origin),"axis":along(axis),"ref_direction":reference(axis),"radius":crate::reader::number(row,"radius")?*1000.0});
+            validated_carrier::<cadmpeg_ir::geometry::SurfaceGeometry>(
+                &cylinder,
+                "validated cylinder has no solved carrier",
+            )?
         }
         (false, "LINE") => {
             json!({"kind":"line","origin":xyz(point("origin")?),"direction":along(direction("direction")?)})
@@ -441,7 +714,11 @@ fn carrier(
             } else {
                 direction("direction")?
             };
-            json!({"kind":"circle","center":xyz(point("origin")?),"axis":along(axis),"ref_direction":reference(axis),"radius":crate::reader::number(row,"radius")?*1000.0})
+            let circle = json!({"kind":"circle","center":xyz(point("origin")?),"axis":along(axis),"ref_direction":reference(axis),"radius":crate::reader::number(row,"radius")?*1000.0});
+            validated_carrier::<cadmpeg_ir::geometry::CurveGeometry>(
+                &circle,
+                "validated circle has no solved carrier",
+            )?
         }
         (false, "ELLIPSE") => {
             let ellipse = json!({"kind":"ellipse","center":xyz(point("origin")?),
@@ -449,14 +726,10 @@ fn carrier(
                 "major_direction":along(direction("majorAxis")?),
                 "major_radius":crate::reader::number(row,"majorRadius")?*1000.0,
                 "minor_radius":crate::reader::number(row,"minorRadius")?*1000.0});
-            let validated: cadmpeg_ir::geometry::CurveGeometry =
-                json::from_value(json!({"kind":"solved","value":ellipse}))
-                    .map_err(|e| e.to_string())?;
-            json::to_value(validated)
-                .map_err(|e| e.to_string())?
-                .get("value")
-                .cloned()
-                .ok_or("validated ellipse has no solved carrier")?
+            validated_carrier::<cadmpeg_ir::geometry::CurveGeometry>(
+                &ellipse,
+                "validated ellipse has no solved carrier",
+            )?
         }
         _ => {
             return Err(format!(
@@ -518,5 +791,43 @@ mod tests {
         let mut invalid = row;
         invalid["minorRadius"] = json!(-0.002);
         assert!(carrier(&invalid, false, &mut assumed).is_err());
+    }
+
+    #[test]
+    fn bad_circle_or_cylinder_radius_degrades_only_its_carrier() {
+        let response = json!({
+            "bodies": [{
+                "id": "b",
+                "type": "SOLID",
+                "vertices": [{"id": "v0", "point": [0.0, 0.0, 0.0]}],
+                "edges": [
+                    {
+                        "id": "bad_circle",
+                        "vertices": ["v0"],
+                        "curve": {"type": "CIRCLE", "origin": [0.0, 0.0, 0.0], "normal": [0.0, 0.0, 1.0], "radius": 0.0}
+                    }
+                ],
+                "faces": [
+                    {
+                        "id": "plane_ok",
+                        "orientation": true,
+                        "surface": {"type": "PLANE", "origin": [0.0, 0.0, 0.0], "normal": [0.0, 0.0, 1.0]},
+                        "loops": []
+                    },
+                    {
+                        "id": "bad_cyl",
+                        "orientation": true,
+                        "surface": {"type": "CYLINDER", "origin": [0.0, 0.0, 0.0], "axis": [0.0, 0.0, 1.0], "radius": -0.001},
+                        "loops": []
+                    }
+                ]
+            }]
+        });
+        let scope = ProductDefinitionId::mint("onshape:model:product#studio").unwrap();
+        let mut report = crate::reader::Report::default();
+        let mut assumed = BTreeSet::new();
+        let (state, _) = records(&response, &scope, &mut report, &mut assumed).unwrap();
+        assert_eq!(state.records.faces.len(), 2);
+        assert_eq!(state.records.edges.len(), 1);
     }
 }

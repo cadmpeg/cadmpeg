@@ -138,6 +138,29 @@ macro_rules! declare_home_rewrite {
 }
 pub(crate) use declare_home_rewrite;
 
+/// The merges of a home, over the arenas of [`declare_home_arenas!`].
+macro_rules! declare_home_merge {
+    ($noun:literal) => {
+        #[doc = concat!("Appends every arena of `other` onto the matching arena of this ", $noun, ", each record as it is.")]
+        pub fn append(&mut self, mut other: Self) {
+            self.append_arenas(&mut other);
+        }
+
+        pub(crate) fn repro_select(&self, ids: &std::collections::BTreeSet<String>) -> Self {
+            self.repro_select_arenas(ids)
+        }
+
+        #[doc = concat!("Append every arena of `other` onto the matching arena of this ", $noun, ", passing each entity through `rewrite`.")]
+        #[doc(hidden)]
+        pub fn extend_rewritten<R: $crate::arenas::home::EntityRewrite>(
+            &mut self, mut other: Self, rewrite: &mut R,
+        ) -> Result<(), $crate::arenas::home::ModelRewriteError<R::Error>> {
+            self.extend_rewritten_arenas(&mut other, rewrite)
+        }
+    };
+}
+pub(crate) use declare_home_merge;
+
 /// Refusal while rewriting or admitting model storage.
 #[derive(Debug, thiserror::Error)]
 #[doc(hidden)]

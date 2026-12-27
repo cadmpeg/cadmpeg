@@ -408,8 +408,9 @@ pub(crate) struct PreparedScopeProjection {
     losses: Vec<LossNote>,
     head_consumed: BTreeMap<(String, u64), BodyId>,
     pairs: stored_consumed::PairBodies,
-    /// The bodies of each feature that are not current.
-    unbound: BTreeMap<FeatureId, output_states::Unbound>,
+    /// The bodies that are not current, by the feature after which a state can
+    /// hold them.
+    unbound: BTreeMap<FeatureId, Vec<output_states::Reported>>,
     /// The features whose state after them the walk infers.
     inferred: BTreeSet<FeatureId>,
 }
@@ -1147,7 +1148,7 @@ fn attempt_deferred(
             Some(((stream.to_owned(), suffix), body.cloned()))
         })
         .collect::<stored_consumed::PairBodies>();
-    let unbound = output_states::unbound(records, scope, &pairs);
+    let unbound = output_states::unbound(records, scope, tails, &pairs);
     let read = match read {
         Ok(Ok(())) => current_base_deferred(&local, ir, scope, &mut items)
             .map(|()| Ok(()))
@@ -1243,7 +1244,7 @@ fn attempt(
             Some(((stream.to_owned(), suffix), body.cloned()))
         })
         .collect::<stored_consumed::PairBodies>();
-    let unbound = output_states::unbound(records, scope, &pairs);
+    let unbound = output_states::unbound(records, scope, tails, &pairs);
     let read = match read {
         Ok(Ok(())) => current_base(&local, ir, scope, &mut evaluations).map(|()| Ok(())),
         other => other,

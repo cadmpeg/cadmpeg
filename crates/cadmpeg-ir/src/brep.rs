@@ -11,8 +11,7 @@ use schemars::JsonSchema;
 use serde::{ser::SerializeStruct, Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::arenas::home::{
-    declare_home_arenas, declare_home_rewrite, declare_home_zero, sorted_rows, EntityRewrite,
-    ModelRewriteError,
+    declare_home_arenas, declare_home_merge, declare_home_rewrite, declare_home_zero, sorted_rows,
 };
 use crate::geometry::{
     pcurve::Pcurve, Curve, CurveGeometry, ProceduralCurve, ProceduralCurveRow, ProceduralSurface,
@@ -80,13 +79,43 @@ impl Serialize for SurfaceWire<'_> {
     where
         S: Serializer,
     {
-        let mut state = serializer.serialize_struct("Surface", 3)?;
-        state.serialize_field("id", &self.0.id)?;
-        match self.0.geometry.solved_cache() {
-            Some(cache) => state.serialize_field("geometry", &SolvedGeometryWire(cache))?,
-            None => state.serialize_field("geometry", &self.0.geometry)?,
+        CarrierWire {
+            name: "Surface",
+            len: 3,
+            id: &self.0.id,
+            geometry: &self.0.geometry,
+            solved_cache: self.0.geometry.solved_cache(),
+            parameter_range: None::<&()>,
+            source_object: self.0.source_object.as_ref(),
         }
-        if let Some(source_object) = &self.0.source_object {
+        .serialize(serializer)
+    }
+}
+
+struct CarrierWire<'a, Id, G, C, R, O> {
+    name: &'static str,
+    len: usize,
+    id: &'a Id,
+    geometry: &'a G,
+    solved_cache: Option<&'a C>,
+    parameter_range: Option<&'a R>,
+    source_object: Option<&'a O>,
+}
+
+impl<Id: Serialize, G: Serialize, C: Serialize, R: Serialize, O: Serialize> Serialize
+    for CarrierWire<'_, Id, G, C, R, O>
+{
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut state = serializer.serialize_struct(self.name, self.len)?;
+        state.serialize_field("id", self.id)?;
+        match self.solved_cache {
+            Some(cache) => state.serialize_field("geometry", &SolvedGeometryWire(cache))?,
+            None => state.serialize_field("geometry", self.geometry)?,
+        }
+        if let Some(range) = self.parameter_range {
+            state.serialize_field("parameter_range", range)?;
+        }
+        if let Some(source_object) = self.source_object {
             state.serialize_field("source_object", source_object)?;
         }
         state.end()
@@ -151,19 +180,16 @@ impl Serialize for CurveWire<'_> {
     where
         S: Serializer,
     {
-        let mut state = serializer.serialize_struct("Curve", 4)?;
-        state.serialize_field("id", &self.0.id)?;
-        match self.0.geometry.solved_cache() {
-            Some(cache) => state.serialize_field("geometry", &SolvedGeometryWire(cache))?,
-            None => state.serialize_field("geometry", &self.0.geometry)?,
+        CarrierWire {
+            name: "Curve",
+            len: 4,
+            id: &self.0.id,
+            geometry: &self.0.geometry,
+            solved_cache: self.0.geometry.solved_cache(),
+            parameter_range: self.0.parameter_range.as_ref(),
+            source_object: self.0.source_object.as_ref(),
         }
-        if let Some(range) = &self.0.parameter_range {
-            state.serialize_field("parameter_range", range)?;
-        }
-        if let Some(source_object) = &self.0.source_object {
-            state.serialize_field("source_object", source_object)?;
-        }
-        state.end()
+        .serialize(serializer)
     }
 }
 
@@ -427,7 +453,7 @@ macro_rules! declare_topology {
                 let mut topology = Self {
                     $($field: model_read_value!(wire, $field),)*
                 };
-                let mut admission = procedural::ProceduralAdmission::new(&topology);
+                let mut admission = procedural::ProceduralIndex::new(&topology);
                 for wire in procedural_surfaces {
                     let (owner, procedural) = wire.into_parts();
                     let id = procedural.id.as_str().to_owned();
@@ -534,28 +560,7 @@ macro_rules! declare_topology {
                 Ok(())
             }
 
-            /// Appends every arena of `other` onto the matching arena of this
-            /// topology, each record as it is.
-            pub fn append(&mut self, mut other: Self) {
-                self.append_arenas(&mut other);
-            }
-
-            pub(crate) fn repro_select(&self, ids: &std::collections::BTreeSet<String>) -> Self {
-                self.repro_select_arenas(ids)
-            }
-
-            /// Append every arena of `other` onto the matching arena of this
-            /// topology, passing each entity through `rewrite`.
-            ///
-            /// One entity is handed to `rewrite` at a time, which bounds a
-            /// rewriting caller's transient storage by the largest single
-            /// entity rather than by the whole topology.
-            #[doc(hidden)]
-            pub fn extend_rewritten<R: EntityRewrite>(
-                &mut self, mut other: Self, rewrite: &mut R,
-            ) -> Result<(), ModelRewriteError<R::Error>> {
-                self.extend_rewritten_arenas(&mut other, rewrite)
-            }
+            declare_home_merge!("topology");
         }
     };
 }
@@ -700,31 +705,21 @@ impl Topology {
         owner: &SurfaceId,
         procedural: ProceduralSurface,
     ) -> Result<(), ProceduralCarrierError> {
-        let index = procedural::owner_slot(
+        let index = add_procedural_slot(
             "surface",
             owner.as_str(),
             procedural.id.as_str(),
-            self.procedural_surfaces
-                .iter()
-                .any(|existing| existing.id.as_str() == procedural.id.as_str()),
-            || {
-                let mut owner_index = None;
-                for (index, carrier) in self.surfaces.iter().enumerate() {
-                    let is_owner = carrier.id.as_str() == owner.as_str();
-                    if owner_index.is_none() && is_owner {
-                        owner_index = Some(index);
-                    }
-                    if !is_owner
-                        && match carrier.geometry.procedural_construction() {
-                            Some(construction) => construction.as_str() == procedural.id.as_str(),
-                            None => false,
-                        }
-                    {
-                        return Err(carrier.id.as_str());
-                    }
-                }
-                Ok(owner_index)
+            &self.surfaces,
+            |c| {
+                (
+                    c.id.as_str(),
+                    c.geometry
+                        .procedural_construction()
+                        .map(ProceduralSurfaceId::as_str),
+                )
             },
+            &self.procedural_surfaces,
+            |p| p.id.as_str(),
         )?;
         self.attach_procedural_surface(index, procedural)
     }
@@ -758,31 +753,21 @@ impl Topology {
         owner: &CurveId,
         procedural: ProceduralCurve,
     ) -> Result<(), ProceduralCarrierError> {
-        let index = procedural::owner_slot(
+        let index = add_procedural_slot(
             "curve",
             owner.as_str(),
             procedural.id.as_str(),
-            self.procedural_curves
-                .iter()
-                .any(|existing| existing.id.as_str() == procedural.id.as_str()),
-            || {
-                let mut owner_index = None;
-                for (index, carrier) in self.curves.iter().enumerate() {
-                    let is_owner = carrier.id.as_str() == owner.as_str();
-                    if owner_index.is_none() && is_owner {
-                        owner_index = Some(index);
-                    }
-                    if !is_owner
-                        && match carrier.geometry.procedural_construction() {
-                            Some(construction) => construction.as_str() == procedural.id.as_str(),
-                            None => false,
-                        }
-                    {
-                        return Err(carrier.id.as_str());
-                    }
-                }
-                Ok(owner_index)
+            &self.curves,
+            |c| {
+                (
+                    c.id.as_str(),
+                    c.geometry
+                        .procedural_construction()
+                        .map(ProceduralCurveId::as_str),
+                )
             },
+            &self.procedural_curves,
+            |p| p.id.as_str(),
         )?;
         self.attach_procedural_curve(index, procedural)
     }
@@ -809,6 +794,39 @@ impl Topology {
         self.procedural_curves.push(procedural);
         Ok(())
     }
+}
+
+fn add_procedural_slot<'text, C, P>(
+    noun: &str,
+    owner: &str,
+    construction_id: &str,
+    carriers: &'text [C],
+    carrier_ids: impl Fn(&'text C) -> (&'text str, Option<&'text str>),
+    constructions: &[P],
+    existing_id: impl Fn(&P) -> &str,
+) -> Result<usize, ProceduralCarrierError> {
+    procedural::owner_slot(
+        noun,
+        owner,
+        construction_id,
+        constructions
+            .iter()
+            .any(|existing| existing_id(existing) == construction_id),
+        || {
+            let mut owner_index = None;
+            for (index, carrier) in carriers.iter().enumerate() {
+                let (id, attached) = carrier_ids(carrier);
+                let is_owner = id == owner;
+                if owner_index.is_none() && is_owner {
+                    owner_index = Some(index);
+                }
+                if !is_owner && attached == Some(construction_id) {
+                    return Err(id);
+                }
+            }
+            Ok(owner_index)
+        },
+    )
 }
 
 impl Topology {

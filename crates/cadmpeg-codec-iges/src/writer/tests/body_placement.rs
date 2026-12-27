@@ -25,7 +25,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::covered_uses::cube_with_pcurves;
 use crate::writer::placement::separated_bodies;
 
-const TOPOLOGY_KINDS: [&str; 8] = [
+pub(super) const TOPOLOGY_KINDS: [&str; 8] = [
     "body", "region", "shell", "face", "loop", "coedge", "edge", "vertex",
 ];
 
@@ -66,7 +66,7 @@ fn instance<T: Serialize + DeserializeOwned>(records: &[T], kinds: &[&str]) -> V
     copied(records, kinds, "-instance")
 }
 
-fn shared_cubes(
+pub(super) fn shared_cubes(
     mut ir: CadIr,
     first: Option<Transform>,
     second: Option<Transform>,

@@ -2,7 +2,7 @@
 //! Standard carrier curves, pcurves, and analytic geometry.
 
 use cadmpeg_core::decode::u64_from_index;
-use cadmpeg_ir::brep::procedural::ProceduralAdmission;
+use cadmpeg_ir::brep::procedural::ProceduralIndex;
 use cadmpeg_ir::brep::wire_body::WireBodyIds;
 use cadmpeg_ir::eval::analytic_surface_parameters;
 use cadmpeg_ir::eval::arc_chart::ArcChart;
@@ -849,7 +849,7 @@ pub(super) fn build_standard_edge_curve(
         impl cadmpeg_ir::annotations::AnnotationStorage,
     >,
 ) -> Result<(Option<CurveId>, Option<[f64; 2]>), cadmpeg_core::CodecError> {
-    let mut procedures = ProceduralAdmission::new(&inputs.ir.geometry);
+    let mut procedures = ProceduralIndex::new(&inputs.ir.geometry);
     build_standard_edge_curve_with_deferred(ctx, inputs, &mut procedures, None, None)
         .map(|built| (built.curve, built.param_range))
 }
@@ -862,7 +862,7 @@ pub(super) fn build_standard_edge_curve_with_deferred(
         '_,
         impl cadmpeg_ir::annotations::AnnotationStorage,
     >,
-    procedures: &mut ProceduralAdmission,
+    procedures: &mut ProceduralIndex,
     samples: Option<&[Point3]>,
     deferred_conic: Option<&mut Option<DeferredConicFallback>>,
 ) -> Result<StandardEdgeCurve, cadmpeg_core::CodecError> {

@@ -456,6 +456,8 @@ struct Node {
 pub(crate) struct Owned {
     pub(crate) losses: Vec<LossNote>,
     pub(crate) folded: HashMap<String, String>,
+    /// The stated identity of each occurrence and definition that took another.
+    pub(crate) renamed: HashMap<String, String>,
 }
 
 #[derive(Default)]
@@ -485,6 +487,7 @@ pub(crate) fn own_once(
         return Ok(Owned {
             losses: Vec::new(),
             folded: HashMap::new(),
+            renamed: HashMap::new(),
         });
     }
     let definitions = &model.product_definitions;
@@ -1058,6 +1061,7 @@ pub(crate) fn own_once(
     Ok(Owned {
         losses: notes,
         folded,
+        renamed: identity_map,
     })
 }
 

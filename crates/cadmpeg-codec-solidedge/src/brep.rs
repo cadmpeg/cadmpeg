@@ -1403,7 +1403,7 @@ pub(crate) fn project(
             ..Edge::new(edge_id(stream, edge), carrier)
         });
     }
-    let mut admission = cadmpeg_ir::brep::procedural::ProceduralAdmission::new(&ir.geometry);
+    let mut admission = cadmpeg_ir::brep::procedural::ProceduralIndex::new(&ir.geometry);
     for stated in std::mem::take(&mut emitted.constructions) {
         if let Err(error) =
             admission.add_curve(&mut ir.geometry, &stated.curve, stated.construction)?

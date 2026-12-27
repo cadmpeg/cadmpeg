@@ -21,11 +21,11 @@ use cadmpeg_ir::topology::{
 use cadmpeg_ir::units::FiniteVector;
 use cadmpeg_ir::CadIr;
 
-use super::records::TopologyIndex;
+use super::records::{edge_allowance, TopologyIndex};
 use super::{
-    close_point_with_tolerance, complete_regions, complete_shells, curve_reference_span, degrade,
-    edge_span, finite_or_refusal, flatten_curve, is_decoder_free_geometry_body, ownership,
-    point_position, same_range, solved_curve, topology_edge_explicit_tolerance, vertex_point_id,
+    complete_regions, complete_shells, curve_reference_span, degrade, edge_carrier, edge_span,
+    finite_or_refusal, flatten_curve, is_decoder_free_geometry_body, ownership, point_position,
+    reduced_constructions, same_point, same_range, solved_curve, vertex_point_id,
 };
 use crate::loss::IgesLossCode;
 
@@ -158,9 +158,9 @@ fn removed_constructions(before: &Topology, after: &Topology) -> Option<LossNote
     fn gone<'a>(
         before: impl Iterator<Item = &'a str>,
         after: impl Iterator<Item = &'a str>,
-    ) -> usize {
+    ) -> BTreeSet<&'a str> {
         let after = after.collect::<BTreeSet<_>>();
-        before.filter(|id| !after.contains(id)).count()
+        before.filter(|id| !after.contains(id)).collect()
     }
     let curves = gone(
         before.procedural_curves.iter().map(|row| row.id.as_str()),
@@ -193,13 +193,14 @@ fn removed_constructions(before: &Topology, after: &Topology) -> Option<LossNote
         before.surfaces.iter().map(|row| row.id.as_str()),
         after.surfaces.iter().map(|row| row.id.as_str()),
     );
-    (curves != 0 || supports != 0 || surfaces != 0).then(|| {
-        IgesLossCode::ProceduralReduced.note(format!(
-            "{curves} procedural curve definition(s) of wire bodies, and {supports} curve(s) and \
-             {surfaces} surface(s) that nothing else uses, were not written: an edge states the \
-             solved form of its curve"
-        ))
-    })
+    reduced_constructions(
+        [
+            ("procedural curve", &curves),
+            ("curve", &supports),
+            ("surface", &surfaces),
+        ],
+        "that only wire bodies use, not written: an edge states the solved form of its curve",
+    )
 }
 
 /// The geometry of `ir` without the bodies `restated` and the records that
@@ -272,17 +273,7 @@ fn trimmed_carrier(
     index: &TopologyIndex<'_>,
     edge: &Edge,
 ) -> Result<Curve, CodecError> {
-    let id = edge
-        .curve()
-        .ok_or_else(|| CodecError::NotImplemented(format!("edge {} states no curve", edge.id)))?;
-    let curve = index.records.curves(id.as_str()).ok_or_else(|| {
-        CodecError::malformed(format_args!(
-            "IGES edge {} references missing curve {id}",
-            edge.id
-        ))
-    })?;
-    let solved = solved_curve(curve)?;
-    let geometry = flatten_curve(solved)?;
+    let (_, curve, geometry) = edge_carrier(index, edge)?;
     let range = if edge.ends.is_some() {
         edge_span(ctx, index, edge, &geometry)?.range
     } else {
@@ -314,7 +305,7 @@ fn trimmed_carrier(
         CurveGeometry::Solved(SolvedCurveGeometry::Composite { .. })
     ) {
         if let Some(ends) = &edge.ends {
-            let tolerance = topology_edge_explicit_tolerance(index, edge);
+            let tolerance = edge_allowance(index, None, edge);
             for (vertex, parameter) in [(&ends.start, range[0]), (&ends.end, range[1])] {
                 let stated = point_position(index, &vertex_point_id(index, vertex)?)?.get();
                 let reached = finite_or_refusal(cadmpeg_ir::eval::decode::curve_point(
@@ -322,9 +313,7 @@ fn trimmed_carrier(
                     &geometry,
                     parameter,
                 ))?;
-                if reached
-                    .is_none_or(|point| !close_point_with_tolerance(point.get(), stated, tolerance))
-                {
+                if reached.is_none_or(|point| !same_point(point.get(), stated, tolerance)) {
                     return Err(CodecError::malformed(format_args!(
                         "IGES edge {} endpoints disagree with its curve parameter range",
                         edge.id
