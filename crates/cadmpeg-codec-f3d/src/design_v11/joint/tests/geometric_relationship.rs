@@ -988,6 +988,6 @@ fn projected_geometric_relationships_pass_cadir_neutral_validation() {
     ir.design.features = features.to_vec();
     ir.design.features.sort_by(|a, b| a.id.cmp(&b.id));
 
-    let report = cadmpeg_ir::validate::validate_neutral(&ir).expect("validation runs");
+    let report = cadmpeg_check::validate::validate_neutral(&ir).expect("validation runs");
     assert!(report.is_ok(), "unexpected findings: {report:#?}");
 }

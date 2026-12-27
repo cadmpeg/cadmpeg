@@ -8,8 +8,8 @@
 
 use std::f64::consts::TAU;
 
+use cadmpeg_check::draft::ModelDraft;
 use cadmpeg_ir::design::regions::linear_form::Side;
-use cadmpeg_ir::draft::ModelDraft;
 use cadmpeg_ir::geometry::analytic::{
     CircleCurve, ConeSurface, CylinderSurface, LineCurve, PlaneSurface, SphereSurface, TorusSurface,
 };
@@ -273,7 +273,7 @@ impl SolidBuilder {
         ];
         let faces = self.faces.len();
         let mut draft = ModelDraft::new();
-        let failed = |error: cadmpeg_ir::draft::DraftError| error.to_string();
+        let failed = |error: cadmpeg_check::draft::DraftError| error.to_string();
         for point in self.points {
             identities.push(cadmpeg_ir::annotations::AnnotationKey::from(&point.id));
             draft.insert(point).map_err(failed)?;

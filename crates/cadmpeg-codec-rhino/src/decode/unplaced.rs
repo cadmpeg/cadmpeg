@@ -4,8 +4,8 @@
 
 use std::collections::HashSet;
 
+use cadmpeg_check::draft::ModelCheckpoint;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::draft::ModelCheckpoint;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::{
     BodyId, CurveId, EdgeId, IdentityKey, PointId, ProductDefinitionId, VertexId,
@@ -107,6 +107,9 @@ impl DecodeContext<'_> {
             };
             self.decode_unplaced_member(order, member)?;
         }
+        if first.same_state(&ModelCheckpoint::capture(self.session.document())) {
+            return Err("none of its members is a body or a mesh".to_owned().into());
+        }
         self.state_unplaced_definition(definition, &first)
     }
 
@@ -117,6 +120,9 @@ impl DecodeContext<'_> {
     ) -> Result<(), ReferenceFailure> {
         self.expansion_budget.member()?;
         let object = &self.scan.objects[order];
+        if object.class_uuid().is_some_and(super::is_annotation) {
+            return Ok(());
+        }
         if object
             .class_uuid()
             .is_some_and(crate::instances::is_reference_class)
@@ -201,17 +207,36 @@ pub(super) fn ends(
         .ok_or_else(|| CandidateError::Admission("the curve has no finite ends".to_owned()))
 }
 
-pub(super) struct Wire<'a> {
-    pub(super) curve: CurveId,
-    pub(super) ends: [FinitePoint3; 2],
-    pub(super) key: &'a IdentityKey,
-    pub(super) association: &'a SourceObjectAssociation,
-    pub(super) display: ObjectDisplay,
+pub(crate) struct Wire<'a> {
+    pub(crate) curve: CurveId,
+    pub(crate) ends: [FinitePoint3; 2],
+    pub(crate) key: &'a IdentityKey,
+    pub(crate) ids: WireBodyIds,
+    pub(crate) association: Option<&'a SourceObjectAssociation>,
+    pub(crate) display: ObjectDisplay,
+}
+
+/// The identities of the body of the object `key`, with one region and one shell.
+pub(crate) fn object_body_ids(key: &IdentityKey) -> WireBodyIds {
+    WireBodyIds {
+        body: BodyId::compose(
+            &cadmpeg_ir::identity_namespace!("rhino", "object", "body"),
+            key.clone(),
+        ),
+        region: RegionId::compose(
+            &cadmpeg_ir::identity_namespace!("rhino", "object", "region"),
+            key.clone(),
+        ),
+        shell: ShellId::compose(
+            &cadmpeg_ir::identity_namespace!("rhino", "object", "shell"),
+            key.clone(),
+        ),
+    }
 }
 
 /// The wire body of one curve object: one edge over the whole curve, with a
 /// vertex at each end where the curve is open.
-pub(super) fn push_wire_body(
+pub(crate) fn push_wire_body(
     ir: &mut CadIr,
     annotations: &mut impl ExactnessTarget,
     wire: Wire<'_>,
@@ -220,6 +245,7 @@ pub(super) fn push_wire_body(
         curve,
         ends,
         key,
+        ids,
         association,
         display,
     } = wire;
@@ -234,6 +260,7 @@ pub(super) fn push_wire_body(
             .geometry
             .curves
             .iter()
+            .rev()
             .find(|record| record.id == curve)
             .and_then(|record| match (&record.parameter_range, &record.geometry) {
                 (Some(range), _) => Some(range.endpoints()),
@@ -262,11 +289,9 @@ pub(super) fn push_wire_body(
             );
             annotate_derived(annotations, &point);
             annotate_derived(annotations, &vertex);
-            ir.geometry.points.push(Point::new(
-                point.clone(),
-                position,
-                Some(association.clone()),
-            ));
+            ir.geometry
+                .points
+                .push(Point::new(point.clone(), position, association.cloned()));
             ir.geometry
                 .vertices
                 .push(Vertex::new(vertex.clone(), point));
@@ -281,20 +306,6 @@ pub(super) fn push_wire_body(
         &cadmpeg_ir::identity_namespace!("rhino", "object", "edge"),
         key.clone(),
     );
-    let ids = WireBodyIds {
-        body: BodyId::compose(
-            &cadmpeg_ir::identity_namespace!("rhino", "object", "body"),
-            key.clone(),
-        ),
-        region: RegionId::compose(
-            &cadmpeg_ir::identity_namespace!("rhino", "object", "region"),
-            key.clone(),
-        ),
-        shell: ShellId::compose(
-            &cadmpeg_ir::identity_namespace!("rhino", "object", "shell"),
-            key.clone(),
-        ),
-    };
     annotate_derived(annotations, &edge);
     annotate_derived(annotations, &ids.shell);
     annotate_derived(annotations, &ids.region);

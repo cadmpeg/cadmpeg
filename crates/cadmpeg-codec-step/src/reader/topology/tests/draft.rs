@@ -1,9 +1,9 @@
 use cadmpeg_ir::geometry::CurveGeometry;
 // SPDX-License-Identifier: Apache-2.0
+use cadmpeg_check::draft::{CommitSession, ModelDraft};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::draft::{CommitSession, ModelDraft};
 
 use cadmpeg_ir::geometry::{
     pcurve::PcurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,

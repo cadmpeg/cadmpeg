@@ -74,33 +74,16 @@ impl Default for Fixture {
 }
 
 fn anonymous(body: &[u8]) -> Vec<u8> {
-    let mut bytes = ANONYMOUS.to_le_bytes().to_vec();
-    bytes.extend_from_slice(
-        &i64::try_from(body.len() + 4)
-            .expect("anonymous length")
-            .to_le_bytes(),
-    );
-    bytes.extend_from_slice(body);
-    bytes.extend_from_slice(&crc32fast::hash(body).to_le_bytes());
-    bytes
+    crate::test_support::test_dump::crc_chunk(ArchiveVersion::V5, ANONYMOUS, body)
 }
 
 fn anonymous_mixed(body: &[u8], children: &[Range<usize>]) -> Vec<u8> {
-    let direct = crate::chunks::direct_checksum_ranges(&(0..body.len()), children)
-        .expect("valid SubD fixture children");
-    let mut hasher = crc32fast::Hasher::new();
-    for range in &direct {
-        hasher.update(&body[range]);
-    }
-    let mut bytes = ANONYMOUS.to_le_bytes().to_vec();
-    bytes.extend_from_slice(
-        &i64::try_from(body.len() + 4)
-            .expect("anonymous length")
-            .to_le_bytes(),
-    );
-    bytes.extend_from_slice(body);
-    bytes.extend_from_slice(&hasher.finalize().to_le_bytes());
-    bytes
+    crate::test_support::test_dump::crc_chunk_excluding(
+        ArchiveVersion::V5,
+        ANONYMOUS,
+        body,
+        children,
+    )
 }
 
 fn rotate_symmetry(symmetry_type: u8, include_legacy_plane: bool) -> Vec<u8> {
@@ -975,7 +958,7 @@ fn subd_decode_commits_association_link_exactness_status_and_report() {
     assert!(result.report().losses.iter().any(|loss| loss.code
         == crate::loss::RhinoLossCode::ObjectRecordCensus.kind()
         && loss.message.contains("decoded 1/1 Rhino object records")));
-    assert!(cadmpeg_ir::validate_neutral(result.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .is_ok());
 }
@@ -1060,7 +1043,7 @@ fn malformed_subd_is_atomic_and_later_object_recovers() {
     assert!(result.report().losses.iter().any(|loss| loss.code
         == crate::loss::RhinoLossCode::ObjectRecordCensus.kind()
         && loss.message.contains("decoded 1/2 Rhino object records")));
-    assert!(cadmpeg_ir::validate_neutral(result.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .is_ok());
 }
