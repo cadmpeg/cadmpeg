@@ -20,6 +20,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use self::intersection::FoundSteps;
 use self::links::{Attachment, Neighbours};
+use super::carrier::{curve_fields, surface_fields, surface_reference};
 use super::construction::{NoConeRecord, NoRecord, SurfaceCurveRecord, SurfaceRecord};
 use super::parts::PartStructure;
 use super::{describe, EmitterProfile};
@@ -254,7 +255,7 @@ impl TrimEnds {
         Self {
             parameters,
             points: [start.or(from), end.or(to)]
-                .map(|point| point.map_or([0.0; 3], |point| metres_vec(point, profile))),
+                .map(|point| point.map_or([NULL_REAL; 3], |point| metres_vec(point, profile))),
         }
     }
 }
@@ -375,29 +376,22 @@ impl<'a> Owners<'a> {
 }
 
 impl Sources<'_> {
-    fn next(&mut self) -> Result<u32, CodecError> {
-        let value = self.indices.next;
-        self.indices.next = self
-            .indices
-            .next
-            .checked_add(1)
-            .ok_or_else(|| CodecError::malformed("XT transmit node count overflows"))?;
-        Ok(value)
-    }
-
     fn take(&mut self) -> Result<u32, CodecError> {
-        let value = self.next()?;
-        Ok(value)
+        take(&mut self.indices.next)
     }
 }
 
-fn allocate<T: Ord>(map: &mut BTreeMap<T, u32>, id: T, next: &mut u32) -> Result<u32, CodecError> {
+fn take(next: &mut u32) -> Result<u32, CodecError> {
     let value = *next;
     *next = next
         .checked_add(1)
         .ok_or_else(|| CodecError::malformed("XT transmit node count overflows"))?;
-    map.insert(id, value);
     Ok(value)
+}
+
+fn allocate<T: Ord>(map: &mut BTreeMap<T, u32>, id: T, next: &mut u32) -> Result<(), CodecError> {
+    map.insert(id, take(next)?);
+    Ok(())
 }
 
 fn need_fins(map: &BTreeMap<EdgeId, EdgeFins>, id: &EdgeId) -> Result<EdgeFins, CodecError> {
@@ -507,10 +501,7 @@ fn node_with_count(
         .as_mut()
         .is_some_and(|declared| declared.insert(kind))
     {
-        match mesh::declaration(kind)
-            .or_else(|| polyline::declaration(kind))
-            .or_else(|| intersection::declaration(kind))
-        {
+        match declaration::of(kind) {
             Some(declaration) => out.extend_from_slice(&declaration),
             None => out.push(BASE_FIELD_LIST),
         }
@@ -624,9 +615,9 @@ pub(super) fn write_stream(
         |plan| matches!(plan, CurvePlan::Intersection(intersection) if intersection.data.is_some()),
     );
     let maximum = [
-        (meshes, mesh::MAXIMUM_NODE_TYPE),
-        (polylines, polyline::MAXIMUM_NODE_TYPE),
-        (support_data, intersection::MAXIMUM_NODE_TYPE),
+        (meshes, kind::MESH),
+        (polylines, kind::POLYLINE),
+        (support_data, kind::INTERSECTION_DATA),
     ]
     .into_iter()
     .filter_map(|(stated, maximum)| stated.then_some(maximum))
@@ -1162,13 +1153,6 @@ fn allocate_pcurves(sources: &mut Sources<'_>, index: &ModelIndex<'_>) -> Result
     }
     for coedge in &sources.ir.geometry.coedges {
         if let Some(use_curve) = &coedge.use_curve {
-            if !coedge.pcurves.is_empty() {
-                return Err(CodecError::NotImplemented(format!(
-                    "{} cannot state both a parameter-space curve and a local 3D curve on \
-                     coedge {}: a FIN states one curve reference",
-                    sources.profile.product_label, coedge.id
-                )));
-            }
             let basis = need(&sources.indices.curves, &use_curve.curve, "curve")?;
             let parameters = use_curve.parameter_range.endpoints();
             if parameters[0] == parameters[1] {
@@ -1198,17 +1182,9 @@ fn allocate_pcurves(sources: &mut Sources<'_>, index: &ModelIndex<'_>) -> Result
         if left_out.contains(&coedge.id) {
             continue;
         }
-        let mut uses = coedge.pcurves.iter();
-        let Some(use_) = uses.next() else {
+        let Some(use_) = coedge.pcurves.first() else {
             continue;
         };
-        if uses.next().is_some() {
-            return Err(CodecError::NotImplemented(format!(
-                "{} cannot write multiple parameter-space curves on coedge {}: a FIN states \
-                 one curve reference",
-                sources.profile.product_label, coedge.id
-            )));
-        }
         let pcurve = fin_intervals
             .pcurve(use_)
             .ok_or_else(|| CodecError::malformed("XT transmit coedge names a missing pcurve"))?;
@@ -2339,100 +2315,20 @@ fn write_surfaces(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), Codec
             .cloned()
             .ok_or_else(|| CodecError::malformed("XT transmit surface has no carrier plan"))?;
         match (&surface.geometry, plan) {
-            (
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)),
-                SurfacePlan::Analytic { kind: kind::PLANE },
-            ) => {
-                let origin = plane.origin().get();
-                let normal = plane.frame().axis().as_raw();
-                let x_axis = plane.frame().reference().as_raw();
-                analytic_record(out, kind::PLANE, xmt, owner, |f| {
-                    f.vector(metres_vec(origin, sources.profile));
-                    f.vector([normal.x, normal.y, normal.z]);
-                    f.vector([x_axis.x, x_axis.y, x_axis.z]);
-                    Ok(())
-                })?;
-            }
-            (
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)),
-                SurfacePlan::Analytic {
-                    kind: kind::CYLINDER,
-                },
-            ) => {
-                let origin = cylinder.origin().get();
-                let axis = cylinder.frame().axis().as_raw();
-                let x_axis = cylinder.frame().reference().as_raw();
-                let radius = metres(cylinder.radius().get(), sources.profile);
-                analytic_record(out, kind::CYLINDER, xmt, owner, |f| {
-                    f.vector(metres_vec(origin, sources.profile));
-                    f.vector([axis.x, axis.y, axis.z]);
-                    f.real(radius);
-                    f.vector([x_axis.x, x_axis.y, x_axis.z]);
-                    Ok(())
-                })?;
-            }
-            (
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone)),
-                SurfacePlan::Analytic { kind: kind::CONE },
-            ) => {
-                let origin = cone.origin().get();
-                let axis = cone.frame().axis().as_raw();
-                let x_axis = cone.frame().reference().as_raw();
-                let radius = metres(cone.radius().get(), sources.profile);
-                let [sine, cosine] = super::angle::cone_half_angle_fields(cone.half_angle().get());
-                analytic_record(out, kind::CONE, xmt, owner, |f| {
-                    f.vector(metres_vec(origin, sources.profile));
-                    f.vector([axis.x, axis.y, axis.z]);
-                    f.real(radius);
-                    f.real(sine);
-                    f.real(cosine);
-                    f.vector([x_axis.x, x_axis.y, x_axis.z]);
-                    Ok(())
-                })?;
-            }
-            (
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere)),
-                SurfacePlan::Analytic { kind: kind::SPHERE },
-            ) => {
-                let centre = sphere.center().get();
-                let axis = sphere.frame().axis().as_raw();
-                let x_axis = sphere.frame().reference().as_raw();
-                let signed = sphere.radius().get();
-                let radius = metres(signed.abs(), sources.profile);
-                let sense = if signed < 0.0 {
-                    Sense::Reversed
-                } else {
-                    Sense::Forward
+            (SurfaceGeometry::Solved(solved), SurfacePlan::Analytic { kind }) => {
+                let sense = match solved {
+                    SolvedSurfaceGeometry::Sphere(sphere) if sphere.radius().get() < 0.0 => {
+                        Sense::Reversed
+                    }
+                    _ => Sense::Forward,
                 };
-                sensed_record(out, kind::SPHERE, xmt, owner, sense, |f| {
-                    f.vector(metres_vec(centre, sources.profile));
-                    f.real(radius);
-                    f.vector([axis.x, axis.y, axis.z]);
-                    f.vector([x_axis.x, x_axis.y, x_axis.z]);
-                    Ok(())
-                })?;
-            }
-            (
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus)),
-                SurfacePlan::Analytic { kind: kind::TORUS },
-            ) => {
-                let centre = torus.center().get();
-                let axis = torus.frame().axis().as_raw();
-                let x_axis = torus.frame().reference().as_raw();
-                let major = metres(torus.major_radius().get(), sources.profile);
-                let major = if torus.parameter_frame_reversed() {
-                    -major
-                } else {
-                    major
-                };
-                let minor = metres(torus.minor_radius().get().abs(), sources.profile);
-                analytic_record(out, kind::TORUS, xmt, owner, |f| {
-                    f.vector(metres_vec(centre, sources.profile));
-                    f.vector([axis.x, axis.y, axis.z]);
-                    f.real(major);
-                    f.real(minor);
-                    f.vector([x_axis.x, x_axis.y, x_axis.z]);
-                    Ok(())
+                let reference = surface_reference(solved);
+                sensed_record(out, kind, xmt, owner, sense, |f| {
+                    surface_fields(solved, reference, sources.profile.length_scale, |value| {
+                        f.real(value);
+                    })
+                    .then_some(())
+                    .ok_or_else(|| CodecError::malformed("XT surface plan has no analytic record"))
                 })?;
             }
             (
@@ -2754,52 +2650,13 @@ fn write_curves(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecEr
             .cloned()
             .ok_or_else(|| CodecError::malformed("XT transmit curve has no carrier plan"))?;
         match (&curve.geometry, plan) {
-            (
-                CurveGeometry::Solved(SolvedCurveGeometry::Line(line)),
-                CurvePlan::Analytic { kind: kind::LINE },
-            ) => {
-                let origin = line.origin().get();
-                let direction = *line.direction().as_raw();
-                analytic_record(out, kind::LINE, xmt, owner, |f| {
-                    f.vector(metres_vec(origin, sources.profile));
-                    f.vector([direction.x, direction.y, direction.z]);
-                    Ok(())
-                })?;
-            }
-            (
-                CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)),
-                CurvePlan::Analytic { kind: kind::CIRCLE },
-            ) => {
-                let centre = circle.center().get();
-                let normal = circle.frame().axis().as_raw();
-                let x_axis = circle.frame().reference().as_raw();
-                let radius = metres(circle.radius().get(), sources.profile);
-                analytic_record(out, kind::CIRCLE, xmt, owner, |f| {
-                    f.vector(metres_vec(centre, sources.profile));
-                    f.vector([normal.x, normal.y, normal.z]);
-                    f.vector([x_axis.x, x_axis.y, x_axis.z]);
-                    f.real(radius);
-                    Ok(())
-                })?;
-            }
-            (
-                CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse)),
-                CurvePlan::Analytic {
-                    kind: kind::ELLIPSE,
-                },
-            ) => {
-                let centre = ellipse.center().get();
-                let normal = ellipse.frame().axis().as_raw();
-                let x_axis = ellipse.frame().reference().as_raw();
-                let major = metres(ellipse.major_radius().get(), sources.profile);
-                let minor = metres(ellipse.minor_radius().get(), sources.profile);
-                analytic_record(out, kind::ELLIPSE, xmt, owner, |f| {
-                    f.vector(metres_vec(centre, sources.profile));
-                    f.vector([normal.x, normal.y, normal.z]);
-                    f.vector([x_axis.x, x_axis.y, x_axis.z]);
-                    f.real(major);
-                    f.real(minor);
-                    Ok(())
+            (CurveGeometry::Solved(solved), CurvePlan::Analytic { kind }) => {
+                analytic_record(out, kind, xmt, owner, |f| {
+                    curve_fields(solved, sources.profile.length_scale, |value| f.real(value))
+                        .then_some(())
+                        .ok_or_else(|| {
+                            CodecError::malformed("XT curve plan has no analytic record")
+                        })
                 })?;
             }
             (CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)), CurvePlan::Nurbs(ids)) => {

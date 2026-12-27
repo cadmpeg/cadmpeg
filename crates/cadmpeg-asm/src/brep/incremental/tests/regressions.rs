@@ -1228,3 +1228,41 @@ fn purpose_unit_slims_unused_native_arenas_and_attributes_keeping_body_keys() {
         assert!(g.transform_hints.is_empty());
     }
 }
+
+/// The identity walk of a scoped step nests in the context of the step.
+#[test]
+fn a_scoped_step_charges_its_identity_walk_to_the_running_decode() {
+    let bytes = vec![b'W'; 2048];
+    let base = two_face_records(true);
+    let table = SubtypeTable::from_records(&base);
+    let input = AsmStepInput {
+        changes: upserts(&base),
+        bulletin_duplicates: Vec::new(),
+        bytes: &bytes,
+        header: None,
+        token_table: &table,
+        shared: None,
+        stream: "scoped",
+        subtype_defs_mutated: false,
+        force_whole_decode: None,
+    };
+    let mut policy = DecodePolicy::default();
+    policy.limits.max_recursion_depth = 1;
+    let step = |scope: Option<BrepIdScope>| {
+        let arena = DecodeArena::new();
+        let ctx = limited_ctx(&arena, &policy);
+        AsmIncrementalEngine::new(FORMAT, scope)
+            .apply_step(&ctx, &input, 1)
+            .map(|_| ())
+    };
+    step(None).expect("an unscoped step does not walk its identities");
+    let scope = BrepIdScope::try_new(FORMAT, Some("body-7")).expect("valid scope");
+    let refused = step(Some(scope)).expect_err("the walk needs more than one level");
+    let AsmStepError::Codec(cadmpeg_core::CodecError::ResourceLimit(limit)) = refused else {
+        panic!("another refusal: {refused:?}");
+    };
+    assert_eq!(
+        limit.dimension,
+        cadmpeg_core::decode::ResourceDimension::RecursionDepth
+    );
+}

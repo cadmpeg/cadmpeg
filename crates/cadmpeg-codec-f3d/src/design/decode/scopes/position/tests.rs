@@ -11,6 +11,73 @@ fn read(
         decode(ctx, bytes, &records, scope, types, None).unwrap()
     })
 }
+
+#[test]
+fn identity_position_locators_read_the_typed_path_through_a_zero_marker_wrapper() {
+    for version in [4, 5, 6] {
+        let record = Record {
+            version,
+            flag: false,
+            typed: false,
+            joints: &[],
+            rows: &[(0, 700, Some(MOVED))],
+        };
+        let (mut bytes, _) = record.bytes();
+        let scope = admit(&bytes).unwrap();
+        let mut types = StreamTypes::from_iter([(500, (TYPE_GUID, version))]);
+        crate::test_support::position::append_identity_locator_path(
+            &mut bytes,
+            &mut types,
+            version,
+            &[OCCURRENCE_KEY],
+        );
+        let positions = read(&bytes, &scope, &types).unwrap();
+        assert_eq!(positions.rows[0].target.value, 700);
+        assert_eq!(positions.rows[0].path_index, Some(0));
+        assert_eq!(
+            positions.paths[0].occurrence_guids()[0].value.as_str(),
+            OCCURRENCE_KEY
+        );
+        assert_eq!(
+            positions.rows[0]
+                .matrix
+                .as_ref()
+                .unwrap()
+                .value
+                .map(cadmpeg_ir::scalar::FiniteReal::get)
+                .as_slice(),
+            MOVED.concat().as_slice()
+        );
+        assert!(positions.valid_for_scope(&scope));
+    }
+}
+
+#[test]
+fn a_position_target_of_an_unknown_type_keeps_its_number_and_matrix() {
+    let (mut bytes, scope, mut types) = fixture(&[Some(MOVED)]);
+    crate::test_support::position::append_identity_locator_path(
+        &mut bytes,
+        &mut types,
+        6,
+        &[OCCURRENCE_KEY],
+    );
+    types.insert(700, ("00000000-0000-4000-8000-000000000002", 5));
+    let positions = read(&bytes, &scope, &types).unwrap();
+    assert_eq!(positions.rows[0].target.value, 700);
+    assert!(positions.rows[0].path_index.is_none());
+    assert!(positions.rows[0].occurrence.is_none());
+    assert!(positions.paths.is_empty());
+    assert_eq!(
+        positions.rows[0]
+            .matrix
+            .as_ref()
+            .unwrap()
+            .value
+            .map(cadmpeg_ir::scalar::FiniteReal::get)
+            .as_slice(),
+        MOVED.concat().as_slice()
+    );
+}
 #[test]
 fn position_shares_large_repeated_paths_on_wire_and_enforces_aggregate_budget() {
     let (mut bytes, mut scope, mut types) = fixture(&vec![None; 1024]);

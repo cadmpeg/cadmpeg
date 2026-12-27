@@ -1559,3 +1559,69 @@ fn a_reciprocal_ring_has_no_unpaired_forward_link() {
     assert_eq!(rings, vec![(5, vec![30, 31, 32])]);
     assert!(!graph.ring_forward_link_unpaired(5, &rings[0].1));
 }
+
+fn pre11004_fin_record(xmt: u16, loop_xmt: u16, edge_xmt: u16, vertex_xmt: u16) -> Vec<u8> {
+    let mut fin = record(17, 21);
+    put_ref(&mut fin, 2, xmt);
+    put_ref(&mut fin, 4, loop_xmt);
+    put_ref(&mut fin, 6, xmt);
+    put_ref(&mut fin, 8, xmt);
+    put_ref(&mut fin, 10, vertex_xmt);
+    put_ref(&mut fin, 12, 1);
+    put_ref(&mut fin, 14, edge_xmt);
+    put_ref(&mut fin, 16, 1);
+    put_ref(&mut fin, 18, 1);
+    fin[20] = b'+';
+    fin
+}
+
+#[test]
+fn pre11004_nine_field_fin_frames_only_when_schema_framed_and_has_no_attributes() {
+    let fin = pre11004_fin_record(30, 5, 20, 40);
+    assert!(super::candidate_has_valid_family_framing(
+        &fin,
+        0,
+        (NodeKind::Fin, 30),
+        0,
+        fin.len(),
+        true,
+        true,
+    )
+    .is_some());
+    assert!(super::candidate_has_valid_family_framing(
+        &fin,
+        0,
+        (NodeKind::Fin, 30),
+        0,
+        fin.len(),
+        true,
+        false,
+    )
+    .is_none());
+    assert!(super::candidate_has_valid_family_framing(
+        &fin,
+        0,
+        (NodeKind::Fin, 30),
+        0,
+        fin.len() - 1,
+        true,
+        true,
+    )
+    .is_none());
+
+    let node = Node {
+        kind: NodeKind::Fin,
+        xmt: NonNullXmt::try_from(30).unwrap(),
+        pos: 0,
+        shift: 0,
+        end: fin.len(),
+        bytes: fin,
+    };
+    assert_eq!(node.attribute_field_offset(), None);
+    let fields = node.fin_fields().expect("nine-field FIN decodes");
+    assert_eq!(fields.attributes, None);
+    assert_eq!(fields.loop_xmt.map(u32::from), Some(5));
+    assert_eq!(fields.vertex.map(u32::from), Some(40));
+    assert_eq!(fields.edge.map(u32::from), Some(20));
+    assert_eq!(fields.sense, cadmpeg_ir::topology::Sense::Forward);
+}
