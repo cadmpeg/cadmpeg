@@ -352,6 +352,18 @@ fn unique_native_conic_loop_places_its_plane_surface() {
 }
 
 #[test]
+fn a_stored_plane_stays_beside_a_vertex_within_the_stored_sample_precision() {
+    use crate::decode::analytic::carriers::stored_plane_contradicts_boundary as contradicts;
+    let stored = PlaneEquation {
+        origin: [0.0, 0.0, 2.0],
+        normal: [0.0, 0.0, 1.0],
+    };
+    let triangle = |height| [[0.0, 0.0, 2.0], [1.0, 0.0, 2.0], [0.0, 1.0, height]];
+    assert!(!contradicts(stored, &triangle(2.0 + 5.0e-6), &[], &[]));
+    assert!(contradicts(stored, &triangle(2.0 + 5.0e-5), &[], &[]));
+}
+
+#[test]
 fn unique_nurbs_line_loop_places_its_plane_surface() {
     let mut scan = crate::test_support::empty_container_scan();
     scan.surfaces.rows.push(crate::surface::SurfaceRow {

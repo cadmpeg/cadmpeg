@@ -4,6 +4,7 @@
 use super::axis::SectionAxis;
 
 use crate::feature::definitions::VariableType;
+use crate::linear_system::{uniquely_solved_variables, LinearRow, RowReduction};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
@@ -20,7 +21,6 @@ use crate::decode::sketch_transfer::constraints::equation_incidences;
 
 const EPS_DIMENSION_BINDING: f64 = 1.0e-9;
 const EPS_DISTANCE_AGREEMENT: f64 = 1.0e-9;
-const EPS_SOLVER_SCALE: f64 = 1.0e-12;
 const EPS_SOLUTION_AGREEMENT: f64 = 1.0e-9;
 
 #[derive(Clone, Copy)]
@@ -809,7 +809,7 @@ pub(in crate::decode) fn solve_unsigned_dimension_coordinates(
                     coefficients.insert(local_columns[variable], coefficient);
                 }
             }
-            matrix.push(SectionLinearRow {
+            matrix.push(LinearRow {
                 coefficients,
                 rhs: 0.0,
             });
@@ -825,16 +825,14 @@ pub(in crate::decode) fn solve_unsigned_dimension_coordinates(
                     coefficients.insert(local_columns[variable], coefficient);
                 }
             }
-            matrix.push(SectionLinearRow {
+            matrix.push(LinearRow {
                 coefficients,
                 rhs: 0.0,
             });
             rhs.push(magnitude);
         }
-        let mut reduction = SectionRowReduction::default();
-        if uniquely_solved_linear_variables(&mut matrix, columns.len(), Some(&mut reduction))
-            .is_none()
-        {
+        let mut reduction = RowReduction::default();
+        if uniquely_solved_variables(&mut matrix, columns.len(), Some(&mut reduction)).is_none() {
             continue;
         }
         let mut values =
@@ -1117,7 +1115,7 @@ pub(in crate::decode) fn solve_section_coordinate_equations(
         let mut matrix = Vec::new();
         for equation_index in component_equations {
             let equation = &equations[equation_index];
-            let mut row = SectionLinearRow {
+            let mut row = LinearRow {
                 coefficients: BTreeMap::new(),
                 rhs: equation.rhs,
             };
@@ -1130,8 +1128,7 @@ pub(in crate::decode) fn solve_section_coordinate_equations(
             }
             matrix.push(row);
         }
-        let Some(component_solution) =
-            uniquely_solved_linear_variables(&mut matrix, columns.len(), None)
+        let Some(component_solution) = uniquely_solved_variables(&mut matrix, columns.len(), None)
         else {
             for global in columns {
                 let variable = variables[global];
@@ -1154,159 +1151,6 @@ pub(in crate::decode) fn solve_section_coordinate_equations(
         values[coordinate.index()] = Some(value);
     }
     Ok(points)
-}
-
-#[derive(Default)]
-struct SectionRowReduction {
-    operations: Vec<SectionRowOperation>,
-    empty_rows: Vec<usize>,
-    unique_columns: Vec<(usize, usize)>,
-}
-
-enum SectionRowOperation {
-    Swap(usize, usize),
-    Divide(usize, f64),
-    Subtract(usize, usize, f64),
-}
-
-impl SectionRowReduction {
-    fn push(&mut self, operation: SectionRowOperation) {
-        self.operations.push(operation);
-    }
-
-    fn apply(&self, rhs: &mut [f64]) -> bool {
-        let scale = rhs.iter().map(|value| value.abs()).fold(1.0, f64::max);
-        for operation in &self.operations {
-            match *operation {
-                SectionRowOperation::Swap(first, second) => rhs.swap(first, second),
-                SectionRowOperation::Divide(row, divisor) => rhs[row] /= divisor,
-                SectionRowOperation::Subtract(target, pivot, factor) => {
-                    rhs[target] -= factor * rhs[pivot];
-                }
-            }
-        }
-        !self
-            .empty_rows
-            .iter()
-            .any(|&row| rhs[row].abs() > EPS_SOLUTION_AGREEMENT * scale)
-    }
-}
-
-struct SectionLinearRow {
-    coefficients: BTreeMap<usize, f64>,
-    rhs: f64,
-}
-
-fn uniquely_solved_linear_variables(
-    matrix: &mut [SectionLinearRow],
-    variable_count: usize,
-    mut reduction: Option<&mut SectionRowReduction>,
-) -> Option<Vec<(usize, f64)>> {
-    let coefficient_scale = matrix
-        .iter()
-        .flat_map(|row| row.coefficients.values())
-        .map(|value| value.abs())
-        .fold(1.0, f64::max);
-    let rhs_scale = matrix.iter().map(|row| row.rhs.abs()).fold(1.0, f64::max);
-    let coefficient_tolerance = EPS_SOLVER_SCALE * coefficient_scale;
-    let residual_tolerance = EPS_SOLUTION_AGREEMENT * rhs_scale;
-    let mut pivot_rows = BTreeMap::new();
-    let mut pivot_row = 0;
-    for column in 0..variable_count {
-        let Some(selected) = (pivot_row..matrix.len()).max_by(|&first, &second| {
-            matrix[first]
-                .coefficients
-                .get(&column)
-                .copied()
-                .unwrap_or(0.0)
-                .abs()
-                .total_cmp(
-                    &matrix[second]
-                        .coefficients
-                        .get(&column)
-                        .copied()
-                        .unwrap_or(0.0)
-                        .abs(),
-                )
-        }) else {
-            break;
-        };
-        let divisor = matrix[selected]
-            .coefficients
-            .get(&column)
-            .copied()
-            .unwrap_or(0.0);
-        if divisor.abs() <= coefficient_tolerance {
-            continue;
-        }
-        if let Some(reduction) = reduction.as_deref_mut() {
-            reduction.push(SectionRowOperation::Swap(pivot_row, selected));
-            reduction.push(SectionRowOperation::Divide(pivot_row, divisor));
-        }
-        matrix.swap(pivot_row, selected);
-        for value in matrix[pivot_row].coefficients.values_mut() {
-            *value /= divisor;
-        }
-        matrix[pivot_row].rhs /= divisor;
-        let (before, pivot_and_after) = matrix.split_at_mut(pivot_row);
-        let (pivot, after) = pivot_and_after.split_first_mut()?;
-        let pivot_rhs = pivot.rhs;
-        for (index, target) in before.iter_mut().chain(after.iter_mut()).enumerate() {
-            let factor = target.coefficients.get(&column).copied().unwrap_or(0.0);
-            if factor.abs() <= coefficient_tolerance {
-                continue;
-            }
-            if let Some(reduction) = reduction.as_deref_mut() {
-                let target_row = if index < pivot_row { index } else { index + 1 };
-                reduction.push(SectionRowOperation::Subtract(target_row, pivot_row, factor));
-            }
-            for (&index, &pivot_value) in &pivot.coefficients {
-                let value = match target.coefficients.entry(index) {
-                    std::collections::btree_map::Entry::Vacant(entry) => entry.insert(0.0),
-                    std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
-                };
-                *value -= factor * pivot_value;
-                if value.abs() <= coefficient_tolerance {
-                    target.coefficients.remove(&index);
-                }
-            }
-            target.rhs -= factor * pivot_rhs;
-        }
-        pivot_rows.insert(column, pivot_row);
-        pivot_row += 1;
-    }
-    if let Some(reduction) = reduction.as_deref_mut() {
-        for (index, row) in matrix.iter().enumerate() {
-            if row.coefficients.is_empty() {
-                reduction.empty_rows.push(index);
-            }
-        }
-    }
-    if matrix
-        .iter()
-        .any(|row| row.coefficients.is_empty() && row.rhs.abs() > residual_tolerance)
-    {
-        return None;
-    }
-    let mut free_columns = Vec::new();
-    for column in 0..variable_count {
-        if !pivot_rows.contains_key(&column) {
-            free_columns.push(column);
-        }
-    }
-    let mut solution = Vec::new();
-    for (column, row) in pivot_rows {
-        if free_columns
-            .iter()
-            .all(|free| !matrix[row].coefficients.contains_key(free))
-        {
-            solution.push((column, matrix[row].rhs));
-            if let Some(reduction) = reduction.as_deref_mut() {
-                reduction.unique_columns.push((column, row));
-            }
-        }
-    }
-    Some(solution)
 }
 
 #[cfg(test)]
