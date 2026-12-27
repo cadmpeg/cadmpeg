@@ -16,12 +16,15 @@ pub(crate) mod row_prefix;
 mod ruled_arc_z;
 pub(crate) mod spline_rows;
 
-use crate::decode::uniqueness::exactly_one;
+use crate::uniqueness::exactly_one;
 use cadmpeg_core::bytes::{find_from as find, find_in};
 use cadmpeg_core::decode::{bounded_len, DecodeContext};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::geometry::analytic::CylinderSurface;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{NonNegativeLength, PositiveAngle, PositiveLength};
+use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::reference::ReferenceRule;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
 
@@ -42,7 +45,6 @@ const EPS_PLANE_FRAME_ORTHOGONAL: f64 = 1.0e-9;
 const EPS_SURFACE_AGREEMENT: f64 = 1.0e-9;
 const EPS_SURFACE_NONZERO: f64 = 1.0e-12;
 const EPS_FRAME_AGREEMENT: f64 = 1.0e-10;
-const EPS_TORUS_FRAME_COLUMN_DOT: f64 = 1.0e-10;
 const EPS_AXIS_COMPONENT_NONZERO: f64 = 1.0e-9;
 const EPS_AXIS_ALIGNMENT: f64 = 1.0e-9;
 const EPS_SUPPORT_ORTHOGONALITY: f64 = 1.0e-9;
@@ -821,6 +823,14 @@ impl PositionalCylinderFrame {
         let radius = PositiveLength::new(radius)?;
         Self::with_admitted_dimensions(origin, axis, ref_direction, radius, length)
     }
+    pub(crate) fn carrier(&self) -> CylinderSurface {
+        CylinderSurface::new(
+            self.frame.finite_origin(),
+            self.frame.orthonormal_frame(),
+            self.radius,
+        )
+    }
+
     pub(crate) fn with_admitted_dimensions(
         origin: [f64; 3],
         axis: [f64; 3],
@@ -2559,19 +2569,16 @@ impl OutlinePlane {
     fn held(surface_id: u32, axis: usize, coordinate: f64, offset: usize) -> Self {
         let mut origin = [0.0; 3];
         origin[axis] = coordinate;
+        let normal = [
+            UnitVector3::X_AXIS,
+            UnitVector3::Y_AXIS,
+            UnitVector3::Z_AXIS,
+        ][axis];
         Self {
             surface_id,
             origin,
-            normal: [
-                UnitVector3::X_AXIS,
-                UnitVector3::Y_AXIS,
-                UnitVector3::Z_AXIS,
-            ][axis],
-            u_axis: if axis == 0 {
-                UnitVector3::Y_AXIS
-            } else {
-                UnitVector3::X_AXIS
-            },
+            normal,
+            u_axis: ReferenceRule::CREO_OUTLINE_PLANE.direction(normal),
             offset,
         }
     }
@@ -5741,21 +5748,9 @@ fn orthonormal_inline_frame(
 ) -> Option<([f64; 3], [f64; 3], f64)> {
     let [first, second, stored_axis, _] = local_system_lanes(prefix.values);
     let first_norm = inline_vector_norm(first);
-    let second_norm = inline_vector_norm(second);
     let axis_norm = inline_vector_norm(stored_axis);
-    let direction_scale = first_norm.max(second_norm).max(axis_norm).max(1.0);
-    let close_unit = |value: f64| (value - 1.0).abs() <= EPS_INLINE_FRAME;
-    (close_unit(first_norm) && close_unit(second_norm) && close_unit(axis_norm)).then_some(())?;
-    let dot = |left: [f64; 3], right: [f64; 3]| {
-        left.into_iter()
-            .zip(right)
-            .map(|(left, right)| left * right)
-            .sum::<f64>()
-    };
-    (dot(first, second).abs() <= EPS_INLINE_FRAME * direction_scale
-        && dot(first, stored_axis).abs() <= EPS_INLINE_FRAME * direction_scale
-        && dot(second, stored_axis).abs() <= EPS_INLINE_FRAME * direction_scale)
-        .then_some(())?;
+    let frame = Transform::from_columns([first, second, stored_axis].map(Vector3::from))?;
+    (frame.rigid_deviation() <= 2.0 * EPS_INLINE_FRAME).then_some(())?;
     Some((
         first.map(|value| value / first_norm),
         stored_axis,
@@ -6447,51 +6442,14 @@ fn decode_positional_torus_frame(
 pub(super) fn orthonormal_local_system_frame(
     slots: [f64; 12],
 ) -> Option<([f64; 3], [f64; 3], [f64; 3])> {
-    let [ref_x, transverse_x, axis_x, ref_y, transverse_y, axis_y, ref_z, transverse_z, axis_z, origin_x, origin_y, origin_z] =
-        slots;
-    let origin = [origin_x, origin_y, origin_z];
-    let ref_direction = [ref_x, ref_y, ref_z];
-    let transverse = [transverse_x, transverse_y, transverse_z];
-    let stored_axis = [axis_x, axis_y, axis_z];
-    let norms = [ref_direction, transverse, stored_axis].map(|vector| {
-        vector
-            .into_iter()
-            .map(|value| value * value)
-            .sum::<f64>()
-            .sqrt()
-    });
-    let scale = norms.into_iter().fold(1.0, f64::max);
-    if norms
-        .into_iter()
-        .any(|norm| !norm.is_finite() || norm <= EPS_SURFACE_NONZERO)
-        || norms
-            .into_iter()
-            .any(|norm| (norm - norms[0]).abs() > EPS_FRAME_AGREEMENT * scale)
-    {
-        return None;
-    }
-    let unit = |vector: [f64; 3]| vector.map(|value| value / norms[0]);
-    let ref_direction = unit(ref_direction);
-    let transverse = unit(transverse);
-    let stored_axis = unit(stored_axis);
-    let dot = |left: [f64; 3], right: [f64; 3]| {
-        left[0] * right[0] + left[1] * right[1] + left[2] * right[2]
-    };
-    if dot(ref_direction, transverse).abs() > EPS_TORUS_FRAME_COLUMN_DOT
-        || dot(ref_direction, stored_axis).abs() > EPS_TORUS_FRAME_COLUMN_DOT
-        || dot(transverse, stored_axis).abs() > EPS_TORUS_FRAME_COLUMN_DOT
-    {
-        return None;
-    }
-    let cross = [
-        ref_direction[1] * transverse[2] - ref_direction[2] * transverse[1],
-        ref_direction[2] * transverse[0] - ref_direction[0] * transverse[2],
-        ref_direction[0] * transverse[1] - ref_direction[1] * transverse[0],
-    ];
-    if (0..3).any(|axis| (cross[axis] - stored_axis[axis]).abs() > EPS_FRAME_AGREEMENT) {
-        return None;
-    }
-    Some((origin, stored_axis, ref_direction))
+    let columns = [0, 1, 2].map(|column| [slots[column], slots[column + 3], slots[column + 6]]);
+    let length = Vector3::from(columns[0]).norm();
+    (length.is_finite() && length > EPS_SURFACE_NONZERO).then_some(())?;
+    let columns = columns.map(|column| column.map(|value| value / length));
+    let frame = Transform::from_columns(columns.map(Vector3::from))?;
+    (frame.rigid_mirrored(2.0 * EPS_FRAME_AGREEMENT) == Some(false)).then_some(())?;
+    let [ref_direction, _, axis] = columns;
+    Some(([slots[9], slots[10], slots[11]], axis, ref_direction))
 }
 
 fn decode_positional_torus_after_envelope(
@@ -6624,28 +6582,17 @@ fn cone_frame_from_local_slots(
     signed_half_angle: f64,
 ) -> Option<PositionalConeFrame> {
     let half_angle = ApexConeHalfAngle::new(signed_half_angle.abs())?;
-    let reverse_axes = signed_half_angle < 0.0;
-    let reference = crate::vecmath::normalize([slots[0], slots[3], slots[6]])?.map(|value| {
-        if reverse_axes {
-            -value
-        } else {
-            value
-        }
+    let [reference, transverse, axis] = [0, 1, 2].map(|column| {
+        crate::vecmath::normalize([slots[column], slots[column + 3], slots[column + 6]])
     });
-    let transverse = crate::vecmath::normalize([slots[1], slots[4], slots[7]])?.map(|value| {
-        if reverse_axes {
-            -value
-        } else {
-            value
-        }
-    });
-    let axis = crate::vecmath::normalize([slots[2], slots[5], slots[8]])?;
-    let dot = crate::vecmath::dot;
-    (dot(reference, transverse).abs() <= EPS_SURFACE_AGREEMENT
-        && dot(reference, axis).abs() <= EPS_SURFACE_AGREEMENT
-        && dot(transverse, axis).abs() <= EPS_SURFACE_AGREEMENT
-        && dot(crate::vecmath::cross(reference, transverse), axis) >= 1.0 - EPS_SURFACE_AGREEMENT)
-        .then_some(())?;
+    let (reference, transverse, axis) = (reference?, transverse?, axis?);
+    let frame = Transform::from_columns([reference, transverse, axis].map(Vector3::from))?;
+    (frame.rigid_mirrored(EPS_SURFACE_AGREEMENT) == Some(false)).then_some(())?;
+    let reference = if signed_half_angle < 0.0 {
+        reference.map(|value| -value)
+    } else {
+        reference
+    };
     PositionalConeFrame::new(
         [slots[9], slots[10], slots[11]],
         axis,
@@ -6931,7 +6878,7 @@ pub(crate) fn prototype_cone_frame(record: &SurfacePrototypeRecord) -> Option<Po
     let local_system = record.field("local_sys")?;
     local_system
         .body
-        .starts_with(&[0xf9, 0x04, 0x03])
+        .starts_with(&psb::token::LOCAL_SYSTEM_PREFIX)
         .then_some(())?;
     let SurfaceNamedValue::ScalarSequence(angles) = &record.field("half_angle")?.value else {
         return None;
@@ -6966,33 +6913,7 @@ pub(crate) fn prototype_cone_frame(record: &SurfacePrototypeRecord) -> Option<Po
     for (slot, value) in slots.iter_mut().zip(values) {
         *slot = (*value)?;
     }
-    let reference = crate::vecmath::normalize([slots[0], slots[3], slots[6]])?.map(|value| {
-        if reverse_reference {
-            -value
-        } else {
-            value
-        }
-    });
-    let transverse = crate::vecmath::normalize([slots[1], slots[4], slots[7]])?.map(|value| {
-        if reverse_reference {
-            -value
-        } else {
-            value
-        }
-    });
-    let axis = crate::vecmath::normalize([slots[2], slots[5], slots[8]])?;
-    let dot = crate::vecmath::dot;
-    (dot(reference, transverse).abs() <= EPS_SURFACE_AGREEMENT
-        && dot(reference, axis).abs() <= EPS_SURFACE_AGREEMENT
-        && dot(transverse, axis).abs() <= EPS_SURFACE_AGREEMENT
-        && dot(crate::vecmath::cross(reference, transverse), axis) >= 1.0 - EPS_SURFACE_AGREEMENT)
-        .then_some(())?;
-    PositionalConeFrame::new(
-        [slots[9], slots[10], slots[11]],
-        axis,
-        reference,
-        half_angle,
-    )
+    cone_frame_from_local_slots(slots, signed_half_angle)
 }
 
 pub(crate) fn decode_tabulated_cylinder_frame(
@@ -7361,6 +7282,10 @@ fn plane_local_system_compound_close(
     Ok(structural_close)
 }
 
+fn continues_point_tuple(name: &str, cursor: &mut psb::Cursor<'_>) -> bool {
+    matches!(name, "i_pnts" | "i_points") && cursor.take_slice_if(&[psb::token::SCALAR_BODY, 0x00])
+}
+
 fn named_spline_scalar_slots(
     family: &SurfacePrototypeFamily,
     name: &str,
@@ -7373,9 +7298,7 @@ fn named_spline_scalar_slots(
     let mut cursor = psb::Cursor::new(body);
     let mut continued_tuple = false;
     while slots.len() < count {
-        if matches!(name, "i_pnts" | "i_points")
-            && cursor.take_slice_if(&[psb::token::SCALAR_BODY, 0x00])
-        {
+        if continues_point_tuple(name, &mut cursor) {
             continued_tuple = true;
             continue;
         }
@@ -7387,11 +7310,7 @@ fn named_spline_scalar_slots(
         };
         slots.push((value, body[start..cursor.pos()].to_vec()));
     }
-    if matches!(name, "i_pnts" | "i_points")
-        && continued_tuple
-        && cursor.pos() == body.len()
-        && slots.len() + 1 == count
-    {
+    if continued_tuple && cursor.pos() == body.len() && slots.len() + 1 == count {
         slots.push((Some(0.0), Vec::new()));
     }
     if slots.len() != count {
@@ -7432,9 +7351,7 @@ fn named_vector_scalar_body_len(
     let mut cursor = psb::Cursor::at(body, values_start);
     let mut slots = 0;
     while slots < slot_count {
-        if matches!(name, "i_pnts" | "i_points")
-            && cursor.take_slice_if(&[psb::token::SCALAR_BODY, 0x00])
-        {
+        if continues_point_tuple(name, &mut cursor) {
             continue;
         }
         cursor.take_with(|data, pos| named_spline_scalar_slot(family, name, data, pos, cache))?;
@@ -7755,7 +7672,7 @@ fn envelope_scalar(head: u8, view: &mut cadmpeg_core::decode::View<'_>) -> Optio
         })
         .flatten();
     let Some(angle) = replaced_angle else {
-        return crate::assembly::frame_scalar(head, view);
+        return crate::scalar::frame_scalar(head, view);
     };
     view.skip(1)?;
     let mut raw = angle.to_be_bytes();

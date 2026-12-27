@@ -15,23 +15,23 @@ pub(super) mod prototypes;
 pub(super) mod transfer_curves;
 
 use crate::axis::{Axis, Sign};
-use crate::decode::source_carriers::SurfaceRecord;
+use crate::decode::native::annotate;
+use crate::decode::source_carriers::CarrierRecord;
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{
-    Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
+    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{CurveId, ProductDefinitionId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, ProductDefinitionKind};
-use cadmpeg_ir::{AnnotationBuilder, Exactness, SourceObjectAssociation};
+use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use crate::container::ContainerScan;
 
-use super::native::annotate;
-use super::uniqueness::UniqueById;
+use crate::uniqueness::UniqueById;
 
 fn apex_cone(
     frame: &crate::surface::PositionalFrame,
@@ -74,16 +74,12 @@ fn select_native_surface_namespace(
 pub(super) struct NativeSurfaceNamespaces<'a> {
     visible: UniqueById<'a, crate::surface::SurfaceRow>,
     nonvisible: BTreeSet<u32>,
-    active_datum: BTreeMap<u32, &'a crate::datum::DatumCylinder>,
+    active_datum: UniqueById<'a, crate::datum::DatumCylinder>,
     active_planes: BTreeMap<u32, &'a crate::datum::boundary_planes::BoundaryPlane>,
 }
 
 impl<'a> NativeSurfaceNamespaces<'a> {
     pub(super) fn new(scan: &'a ContainerScan) -> Self {
-        let mut active_datum = BTreeMap::new();
-        for cylinder in &scan.planes.datum_cylinders {
-            active_datum.entry(cylinder.id).or_insert(cylinder);
-        }
         let active_planes = scan
             .planes
             .datum_boundary_planes
@@ -107,7 +103,7 @@ impl<'a> NativeSurfaceNamespaces<'a> {
                 .iter()
                 .map(|row| row.id)
                 .collect(),
-            active_datum,
+            active_datum: UniqueById::new(&scan.planes.datum_cylinders, |datum| datum.id),
         }
     }
 
@@ -115,8 +111,7 @@ impl<'a> NativeSurfaceNamespaces<'a> {
         select_native_surface_namespace(
             self.visible.contains(surface_id),
             self.nonvisible.contains(&surface_id),
-            self.active_datum.contains_key(&surface_id)
-                || self.active_planes.contains_key(&surface_id),
+            self.active_datum.contains(surface_id) || self.active_planes.contains_key(&surface_id),
         )
     }
 
@@ -150,7 +145,7 @@ impl<'a> NativeSurfaceNamespaces<'a> {
     }
 
     pub(super) fn active_datum(&self, surface_id: u32) -> Option<&'a crate::datum::DatumCylinder> {
-        self.active_datum.get(&surface_id).copied()
+        self.active_datum.get(surface_id)
     }
 }
 
@@ -236,11 +231,13 @@ mod tests {
                 namespaces
                     .active_datum(id)
                     .map(|datum| datum.offset_in_payload),
-                scan.planes
-                    .datum_cylinders
-                    .iter()
-                    .find(|datum| datum.id == id)
-                    .map(|datum| datum.offset_in_payload),
+                crate::uniqueness::exactly_one(
+                    scan.planes
+                        .datum_cylinders
+                        .iter()
+                        .filter(|datum| datum.id == id)
+                )
+                .map(|datum| datum.offset_in_payload),
                 "{id}"
             );
         }
@@ -284,13 +281,13 @@ pub(super) fn transfer_part_product(
     let label = model_name.to_owned();
     let part_number = model_name.to_owned();
     let mut definition = ProductDefinition::root(product_ref, ExternalDocument::default());
-    definition.kind = Some(
-        if crate::decode::assembly::declares_assembly(&scan.framing.version_line) {
-            ProductDefinitionKind::Assembly
-        } else {
-            ProductDefinitionKind::Part
-        },
-    );
+    definition.kind = if crate::decode::assembly::declares_assembly(&scan.framing.version_line) {
+        Some(ProductDefinitionKind::Assembly)
+    } else if crate::drawing::declares_drawing(&scan.framing.version_line) {
+        None
+    } else {
+        Some(ProductDefinitionKind::Part)
+    };
     definition.source_name = Some(source_name);
     definition.label = Some(label);
     definition.part_number = Some(part_number);
@@ -415,15 +412,32 @@ pub(super) fn fc05_cap_pair_model_frame(
     })
 }
 
+/// The carrier that a cap edge states, or a loss when its values form none.
+fn stated_carrier<T, E: std::fmt::Display>(
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+    code: crate::loss::CreoLossCode,
+    row: std::fmt::Arguments<'_>,
+    carrier: Result<T, E>,
+) -> Option<T> {
+    carrier
+        .map_err(|error| {
+            losses.push(code.note(format!(
+                "VisibGeom {row} states a cap circle that forms no carrier: {error}"
+            )));
+        })
+        .ok()
+}
+
 pub(super) fn transfer_fc05_cap_circles(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
     source_carriers: &mut crate::decode::source_carriers::SourceUnitCarriers,
 ) -> Result<(), cadmpeg_core::CodecError> {
     for circle in &scan.curves.fc05_circles {
-        let Some(topology) = crate::decode::uniqueness::exactly_one(
+        let Some(topology) = crate::uniqueness::exactly_one(
             scan.curves
                 .topology_rows
                 .iter()
@@ -431,18 +445,16 @@ pub(super) fn transfer_fc05_cap_circles(
         ) else {
             continue;
         };
-        let cap_plane = crate::decode::uniqueness::exactly_one(
-            topology.bounded_face_ids().filter_map(|face| {
+        let cap_plane =
+            crate::uniqueness::exactly_one(topology.bounded_face_ids().filter_map(|face| {
                 crate::surface::unique_surface_row(&scan.surfaces.rows, face)
                     .filter(|row| row.kind == crate::surface::SurfaceKind::Plane)?;
                 crate::surface::unique_outline_plane(&scan.planes.outlines, face)
-            }),
-        );
-        let cylinder =
-            crate::decode::uniqueness::exactly_one(topology.bounded_face_ids().filter(|face| {
-                crate::surface::unique_surface_row(&scan.surfaces.rows, *face)
-                    .is_some_and(|row| row.kind == crate::surface::SurfaceKind::Cylinder)
             }));
+        let cylinder = crate::uniqueness::exactly_one(topology.bounded_face_ids().filter(|face| {
+            crate::surface::unique_surface_row(&scan.surfaces.rows, *face)
+                .is_some_and(|row| row.kind == crate::surface::SurfaceKind::Cylinder)
+        }));
         let (Some(cap), Some(cylinder_id), Some(_)) =
             (cap_plane, cylinder, circle.cap_ordinate_row_frame)
         else {
@@ -500,45 +512,31 @@ pub(super) fn transfer_fc05_cap_circles(
             &crate::identity::VISIBGEOM_CURVE,
             circle.curve_id,
         )?;
-        if !ir.geometry.curves.iter().any(|curve| curve.id == id) {
-            let Ok(circle_curve) = cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-                Point3::from(center),
-                Vector3::from(axis),
-                Vector3::from(ref_direction),
-                circle.radius_mm,
+        if !source_carriers.holds_curve(&id) {
+            let Some(circle_curve) = stated_carrier(
+                losses,
+                crate::loss::CreoLossCode::VisibGeomCurveUntransferred,
+                format_args!("curve row {}", circle.curve_id),
+                cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+                    Point3::from(center),
+                    Vector3::from(axis),
+                    Vector3::from(ref_direction),
+                    circle.radius_mm,
+                ),
             ) else {
                 continue;
             };
-            annotate(
-                annotations,
-                &id,
-                "VisibGeom",
-                cadmpeg_core::decode::u64_from_index(circle.offset),
-                "fc05_cap_circle",
-                Exactness::Derived,
-            )?;
-            ctx.charge_entities(1, "admit Creo model curves")?;
-            source_carriers.admit_curve(
+            source_carriers.admit_row_curve(
                 ctx,
                 ir,
-                Curve {
-                    parameter_range: None,
-                    id,
-                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)),
-                    source_object: Some(SourceObjectAssociation {
-                        geometry_role: None,
-                        format: cadmpeg_ir::codec_id!("creo"),
-                        object_id: cadmpeg_core::text::NonBlankString::new(format!(
-                            "VisibGeom:{}",
-                            circle.curve_id
-                        ))
-                        .ok_or_else(|| {
-                            cadmpeg_core::CodecError::malformed(
-                                "source object_id must not be empty",
-                            )
-                        })?,
-                        instance_path: Vec::new(),
-                    }),
+                annotations,
+                id,
+                CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)),
+                CarrierRecord {
+                    section: "VisibGeom",
+                    offset: circle.offset,
+                    tag: "fc05_cap_circle",
+                    object: format_args!("VisibGeom:{}", circle.curve_id),
                 },
             )?;
         }
@@ -546,19 +544,19 @@ pub(super) fn transfer_fc05_cap_circles(
             &crate::identity::VISIBGEOM_SURFACE,
             cylinder_id,
         )?;
-        if ir
-            .geometry
-            .surfaces
-            .iter()
-            .any(|surface| surface.id == surface_id)
-        {
+        if source_carriers.holds_surface(&surface_id) {
             continue;
         }
-        let Ok(cylinder_surface) = cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-            Point3::from(surface_origin),
-            Vector3::from(axis),
-            Vector3::from(ref_direction),
-            circle.radius_mm,
+        let Some(cylinder_surface) = stated_carrier(
+            losses,
+            crate::loss::CreoLossCode::VisibGeomSurfaceUntransferred,
+            format_args!("surface row {cylinder_id}"),
+            cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+                Point3::from(surface_origin),
+                Vector3::from(axis),
+                Vector3::from(ref_direction),
+                circle.radius_mm,
+            ),
         ) else {
             continue;
         };
@@ -568,7 +566,7 @@ pub(super) fn transfer_fc05_cap_circles(
             annotations,
             surface_id,
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)),
-            SurfaceRecord {
+            CarrierRecord {
                 section: "VisibGeom",
                 offset: circle.offset,
                 tag: "fc05_axis_cylinder",

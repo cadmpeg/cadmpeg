@@ -218,6 +218,16 @@ impl ProductDefinition {
         )
     }
 
+    /// The name to show: the label, or the source name where the label is
+    /// blank or not stated.
+    #[must_use]
+    pub fn name(&self) -> Option<&str> {
+        [&self.label, &self.source_name]
+            .into_iter()
+            .filter_map(Option::as_deref)
+            .find(|name| !name.trim().is_empty())
+    }
+
     /// Whether this is a root definition: stored in the root file.
     #[must_use]
     pub const fn is_root(&self) -> bool {
@@ -312,7 +322,7 @@ pub(crate) fn unplaced_definitions(
 
 /// The factory definition and configuration a table-driven member came from:
 /// at least one of them, except on a definition marked `unstated`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct GeneratedFrom {
@@ -362,7 +372,7 @@ pub enum Storage {
 
 /// Every identity a source records for a document link, and the object
 /// inside the document that the link names.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ExternalDocument {
@@ -642,7 +652,7 @@ pub fn relist<I: Ord + Clone>(
 
 /// The bodies an instance at a path shows in place of its prototype's
 /// bodies, in the prototype's coordinates.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct InstanceBodies {

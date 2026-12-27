@@ -20,55 +20,10 @@ use crate::container::InventorContainer;
 use crate::loss::InventorLossCode;
 use crate::native::StructuralIssueRecord;
 use crate::records::meta_section_part;
-use crate::rse::{SegmentKind, SegmentMetaState};
+use crate::rse::{Family, SegmentKind, SegmentMetaState};
 
 pub(crate) use records::Record;
 pub(crate) use validate::validate_native;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) enum Family {
-    #[serde(rename = "DlDocDcSegmentType")]
-    Document,
-    #[serde(rename = "DlBRxSegmentType")]
-    Browser,
-    #[serde(rename = "DlDirectorySegmentType")]
-    Directory,
-    #[serde(rename = "AppSegmentType")]
-    Application,
-    #[serde(rename = "DlSheetDcSegmentType")]
-    Sheet,
-    #[serde(rename = "DlSheetSmSegmentType")]
-    SheetCache,
-    #[serde(rename = "DlSheetDlSegmentType")]
-    SheetDisplay,
-}
-
-impl Family {
-    pub(crate) fn from_type_name(name: &str) -> Option<Self> {
-        match name {
-            "DlDocDcSegmentType" => Some(Self::Document),
-            "DlBRxSegmentType" => Some(Self::Browser),
-            "DlDirectorySegmentType" => Some(Self::Directory),
-            "AppSegmentType" => Some(Self::Application),
-            "DlSheetDcSegmentType" => Some(Self::Sheet),
-            "DlSheetSmSegmentType" => Some(Self::SheetCache),
-            "DlSheetDlSegmentType" => Some(Self::SheetDisplay),
-            _ => None,
-        }
-    }
-
-    pub(crate) const fn type_name(self) -> &'static str {
-        match self {
-            Self::Document => "DlDocDcSegmentType",
-            Self::Browser => "DlBRxSegmentType",
-            Self::Directory => "DlDirectorySegmentType",
-            Self::Application => "AppSegmentType",
-            Self::Sheet => "DlSheetDcSegmentType",
-            Self::SheetCache => "DlSheetSmSegmentType",
-            Self::SheetDisplay => "DlSheetDlSegmentType",
-        }
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct MetadataReference {

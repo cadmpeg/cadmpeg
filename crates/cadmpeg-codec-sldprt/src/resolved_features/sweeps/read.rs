@@ -18,12 +18,6 @@ pub(super) struct Operand {
     pub(super) header_assumed: bool,
 }
 
-impl Operand {
-    pub(super) fn stated(&self) -> (Option<u32>, Option<f64>) {
-        (self.source, self.radius_mm)
-    }
-}
-
 pub(in crate::resolved_features) fn class_body(
     payload: &[u8],
     offset: usize,

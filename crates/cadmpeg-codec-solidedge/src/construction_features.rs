@@ -2,11 +2,9 @@
 //! Construction surface operations.
 
 use crate::extents::ScalarSlot::{Double, Measure};
-use crate::extents::{
-    extrusion, finite_span, is, named, slot, FeatureSlots, KIND_FINITE, MM_PER_M, SIDE_AGAINST,
-    SIDE_ALONG, SIDE_BOTH,
-};
-use crate::features::{construction_function, feature_id, Kind, Listed};
+use crate::extents::{extrusion, finite_span, named, slot, FeatureSlots, KIND_FINITE};
+use crate::feature_list::{construction_function, feature_id, Kind, Listed};
+use crate::feature_list::{EXTRUDE_FUNCTION, INTERSECTION_FUNCTION};
 use crate::layout::{
     all_faces_proxy, construction_extrude_slots, construction_intersection_slots,
     construction_offset_slots,
@@ -15,6 +13,8 @@ use crate::loss::SolidEdgeLossCode;
 use crate::proxy::{counted_name_end, PROXY_CLASS};
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::sketches::profiles_selection;
+use crate::slots::{is, SIDE_AGAINST, SIDE_ALONG, SIDE_BOTH};
+use crate::units::MM_PER_M;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -31,8 +31,6 @@ use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::topology::Unstated;
 use std::collections::BTreeMap;
 
-pub(crate) const EXTRUDE_FUNCTION: &str = "JMExtrudedSurfaceAssocFunc";
-pub(crate) const INTERSECTION_FUNCTION: &str = "JMIntersectionCurveAssocFunc";
 const ALL_FACES_NAME: &[u8] = b"JMGetAllFacesOfFeature\0";
 
 fn function_end(bytes: &[u8]) -> Option<usize> {

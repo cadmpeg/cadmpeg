@@ -327,7 +327,7 @@ fn native_namespace_retains_resolved_consolidated_revolution_carriers() {
     };
     assert_eq!(
         revolution.reference_token,
-        crate::native::CatiaRevolutionReferenceToken::Lead0a
+        crate::families::b2::records::CatiaRevolutionReferenceToken::Lead0a
     );
     assert_eq!(revolution.profile_reference, 0x1234);
     assert_eq!(

@@ -560,7 +560,7 @@ fn relation_row_payload() -> (Vec<u8>, usize) {
 #[test]
 fn a_relation_row_without_a_constraint_raises_the_unprojected_count() {
     let (payload, _) = relation_row_payload();
-    let native = SldprtNative {
+    let mut native = SldprtNative {
         feature_input_lanes: vec![FeatureInputLane {
             id: "lane".into(),
             configuration: None,
@@ -582,5 +582,13 @@ fn a_relation_row_without_a_constraint_raises_the_unprojected_count() {
     assert_eq!(
         unprojected_sketch_relation_records(&DesignRead::default(), &native),
         1
+    );
+
+    let mut point = SketchInputEntity::new("point", "lane", 0, 14, SketchInputKind::Point);
+    point.feature_ref = Some("feature".into());
+    native.feature_input_lanes[0].sketch_entities.push(point);
+    assert_eq!(
+        unprojected_sketch_relation_records(&DesignRead::default(), &native),
+        0
     );
 }

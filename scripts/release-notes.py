@@ -108,6 +108,8 @@ AREAS = {
     "rfa": "Revit",
     "dwg": "AutoCAD DWG",
     "zw3d": "ZW3D",
+    "plasticity": "Plasticity",
+    "dgn": "MicroStation DGN",
     "nx": "NX",
     "jt": "JT",
     "rhino": "Rhino",
