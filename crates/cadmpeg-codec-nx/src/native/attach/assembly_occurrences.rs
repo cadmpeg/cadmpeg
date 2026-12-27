@@ -372,7 +372,7 @@ pub(super) fn attach(
             if length_scale == 1.0 {
                 Some(t)
             } else {
-                t.scaled_translation(length_scale)
+                t.scaled_translation(cadmpeg_ir::scalar::PositiveReal::new(length_scale)?)
             }
         });
         let mut occurrence = Occurrence::new(id.clone(), definition, transform);

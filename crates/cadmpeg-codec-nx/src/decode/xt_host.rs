@@ -349,14 +349,13 @@ impl XtHostHooks for NxXtHost<'_, '_> {
             lineage,
         )?);
         self.name_colored(parsed)?;
-        let precomputed_facts = self
+        let mut precomputed_facts = self
             .native_model
             .as_mut()
-            .map(|model| std::mem::take(&mut model.parasolid.attribute_facts))
+            .map(NativeModel::take_attribute_facts)
             .unwrap_or_default()
             .into_iter()
             .collect::<BTreeMap<_, _>>();
-        let mut precomputed_facts = precomputed_facts;
         for (ordinal, stream) in parsed.iter() {
             let facts = match precomputed_facts.remove(&ordinal) {
                 Some(facts) => facts,

@@ -1212,7 +1212,7 @@ mod tests {
 
         let labels = [operation_label("operation#delete", "DELETE")];
         let references = [body_reference("operation#delete", 11, 0)];
-        let data_block_uses = [FeatureBodyDataBlockUse {
+        let data_block_uses = [crate::native::features::FeatureBodyDataBlockUse {
             id: "data-block-use#11".to_string(),
             feature_body_reference: references[0].id.clone(),
             data_block: "block#11".to_string(),
@@ -1362,7 +1362,7 @@ mod tests {
     fn bridged_segment_reference_with_data_block_use_is_kept_in_terminal_lineage() {
         let labels = [numbered_label(0, "EXTRUDE", 0)];
         let references = [numbered_body_10_reference(0)];
-        let data_block_uses = [FeatureBodyDataBlockUse {
+        let data_block_uses = [crate::native::features::FeatureBodyDataBlockUse {
             id: "use#0".to_owned(),
             feature_body_reference: "reference#0".to_owned(),
             data_block: "nx:om-data-blocks-0:block#10".to_owned(),

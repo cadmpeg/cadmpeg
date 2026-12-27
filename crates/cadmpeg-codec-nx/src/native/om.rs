@@ -3987,12 +3987,7 @@ fn control_index_data_block(
     usize::try_from(value)
         .ok()
         .filter(|ordinal| *ordinal < block_count)
-        .map(|ordinal| {
-            crate::container::OffsetBlockId::mint(
-                section_ordinal,
-                cadmpeg_core::decode::index_from_u32(ordinal),
-            )
-        })
+        .map(|ordinal| crate::container::OffsetBlockId::mint(section_ordinal, ordinal))
 }
 
 fn column_storage_block_at(
@@ -4913,7 +4908,7 @@ fn evaluate_expression_graphs(expressions: &mut [ParameterFormula]) {
                 };
                 if !refs
                     .iter()
-                    .all(|name| ParameterName::<_, u32>::parse(name).is_some())
+                    .all(|name| ParameterName::<_, u32>::parse(name.as_str()).is_some())
                 {
                     return None;
                 }

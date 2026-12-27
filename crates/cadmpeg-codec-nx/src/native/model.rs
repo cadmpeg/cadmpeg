@@ -771,7 +771,8 @@ pub(crate) fn terminal_feature_body_ids(
     for binding in bindings {
         let status = statuses_by_binding.remove(binding.id.as_str())?;
         for body in emitted.iter().filter(|body| {
-            crate::parasolid::body_stream_index(body) == Some(binding.stream_ordinal)
+            crate::parasolid::body_stream_index(body)
+                == Some(cadmpeg_core::decode::index_from_u32(binding.stream_ordinal))
         }) {
             mapped.insert(body);
             if status.terminal && !selected.contains(body) {
@@ -1819,6 +1820,12 @@ impl NativeModel {
                 persistent_handles,
             },
         })
+    }
+
+    pub(crate) fn take_attribute_facts(
+        &mut self,
+    ) -> Vec<(usize, cadmpeg_parasolid::xt::attribute::AttributeFacts)> {
+        std::mem::take(&mut self.parasolid.attribute_facts)
     }
 
     pub(super) fn is_empty(&self) -> bool {

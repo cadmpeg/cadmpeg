@@ -13,7 +13,6 @@ use cadmpeg_ir::topology::body_reach::{BodyIndex, ReachedIds, UsedRecord};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use super::current_bodies::{exported_streams, stated_colors, RecordSelection, StatedColors};
-use super::xt_host::NX_PROFILES;
 use crate::container::Container;
 use crate::parasolid::{Stream, StreamKind};
 
