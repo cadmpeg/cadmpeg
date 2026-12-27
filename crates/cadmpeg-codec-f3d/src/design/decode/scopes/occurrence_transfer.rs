@@ -12,9 +12,9 @@ use crate::layout::{
 };
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::View;
-use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_f3d_native::bytes::{
-    local_reference_target, lp_utf16_bounded, take_reference, TYPED_LOCAL_REFERENCE_LEN,
+    local_reference_target, lp_utf16_bounded, skip_empty_prologue, take_reference,
+    TYPED_LOCAL_REFERENCE_LEN,
 };
 use cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID;
 use cadmpeg_f3d_native::records::feature::assembly_features::OCCURRENCE_PLACEMENT_TYPE_GUID;
@@ -128,8 +128,6 @@ fn select_prefix(mut candidates: [PastePrefix; 2], scope_table_at: Option<usize>
     }
 }
 
-const MARKED_PROLOGUE: [u8; 15] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0];
-
 /// Reads one paste prefix into `prefix`. A member that holds another value than
 /// its constant makes the prefix invalid and does not end the reading; a member
 /// without a known width ends it.
@@ -149,22 +147,18 @@ struct PrefixReference {
 
 impl PrefixReader<'_> {
     fn read(&mut self, kind: PasteKind, start: usize, shift: usize) -> Option<()> {
-        self.view.seek(start.checked_add(indexed_header::LEN)?)?;
         let first_reference = match kind {
             PasteKind::Copy => copy_prefix::COMPANION_REFERENCE,
             PasteKind::Cut => cut_prefix::REMOVAL_REFERENCE,
         };
-        let prologue = self
-            .view
-            .take(first_reference - indexed_header::LEN + shift)?;
-        let admitted = if shift != 0 && MARKED_PROLOGUE.starts_with(prologue) {
-            true
-        } else {
-            (kind == PasteKind::Copy || shift == 0) && zeros_in(prologue, 0..prologue.len())
-        };
-        if !admitted {
+        let first_at = start.checked_add(first_reference + shift)?;
+        self.view.seek(start.checked_add(indexed_header::LEN)?)?;
+        skip_empty_prologue(&mut self.view)?;
+        let padding = first_at.checked_sub(self.view.position())?;
+        if kind == PasteKind::Cut && padding != 0 {
             return None;
         }
+        zeros(&mut self.view, padding)?;
         self.prefix.progress += 1;
         match kind {
             PasteKind::Copy => {
