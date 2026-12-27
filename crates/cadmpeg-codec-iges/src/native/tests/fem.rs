@@ -316,13 +316,17 @@ fn overdeclared_fem_counts_charge_parameter_count_overdeclared() {
         (
             "418",
             "case_references",
-            vec![OwnedTestEntity::new(
-                418,
-                0,
-                "CONSTRNT",
-                "00000000",
-                "418,3,1,1,7;",
-            )],
+            vec![
+                OwnedTestEntity::new(418, 0, "CONSTRNT", "00000000", "418,3,1,3,5;"),
+                OwnedTestEntity::new(134, 0, "NODE", "00000000", "134,1.0,2.0,3.0,0;"),
+                OwnedTestEntity::new(
+                    212,
+                    0,
+                    "CASE",
+                    "00000000",
+                    "212,1,1,1,1,1,1.5707963267948966,0,0,0,0,0,0,1HA;",
+                ),
+            ],
         ),
     ];
     let overdeclared = crate::loss::IgesLossCode::ParameterCountOverdeclared.kind();
