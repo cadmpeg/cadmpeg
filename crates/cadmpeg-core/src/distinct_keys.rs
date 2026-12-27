@@ -47,87 +47,42 @@ where
     deserializer.deserialize_map(JsonObject)
 }
 
-fn visit_distinct_map<'de, A, K, V, M>(
-    mut access: A,
-    mut out: M,
-    contains: impl Fn(&M, &K) -> bool,
-    mut insert: impl FnMut(&mut M, K, V),
-) -> Result<M, A::Error>
-where
-    A: MapAccess<'de>,
-    K: Deserialize<'de> + Display,
-    V: Deserialize<'de>,
-{
-    while let Some(key) = access.next_key::<K>()? {
-        if contains(&out, &key) {
-            return Err(A::Error::custom(format!("duplicate key {key}")));
-        }
-        let value = access
-            .next_value::<V>()
-            .map_err(|error| A::Error::custom(format!("key {key}: {error}")))?;
-        insert(&mut out, key, value);
-    }
-    Ok(out)
-}
-
-struct OrderedSeq<S> {
-    state: S,
+#[derive(Default)]
+struct OrderedCheck {
     unsorted: bool,
     restated: bool,
 }
 
-struct SeqOps<S, K, V> {
-    existing: fn(&S, &K, &V) -> Option<bool>,
-    last: fn(&S) -> Option<&K>,
-    insert: fn(&mut S, K, V),
-    duplicate: fn(&K) -> String,
-    conflict: fn(&K) -> String,
-    unsorted: fn(&K) -> String,
-}
-
-impl<S> OrderedSeq<S> {
-    fn new(state: S) -> Self {
-        Self {
-            state,
-            unsorted: false,
-            restated: false,
-        }
-    }
-
-    fn finish(self, unsorted_note: &'static str, restated_note: &'static str) -> S {
-        if self.unsorted {
-            read_session::repair(Repair::Spelling, &|| unsorted_note.into());
-        }
-        if self.restated {
-            read_session::repair(Repair::Spelling, &|| restated_note.into());
-        }
-        self.state
-    }
-
-    fn step<'de, A: SeqAccess<'de>, K: Ord, V>(
+impl OrderedCheck {
+    fn admit<E: Error>(
         &mut self,
-        key: K,
-        value: V,
-        ops: &SeqOps<S, K, V>,
-    ) -> Result<(), A::Error> {
-        if let Some(equal) = (ops.existing)(&self.state, &key, &value) {
-            if !read_session::active() {
-                return Err(A::Error::custom((ops.duplicate)(&key)));
-            }
-            if !equal {
-                return Err(A::Error::custom((ops.conflict)(&key)));
+        equal: Option<bool>,
+        out_of_order: bool,
+        err: impl FnOnce(Option<bool>) -> E,
+    ) -> Result<bool, E> {
+        if let Some(same) = equal {
+            let active = read_session::active();
+            if !active || !same {
+                return Err(err(Some(!active || same)));
             }
             self.restated = true;
-            return Ok(());
+            return Ok(false);
         }
-        if (ops.last)(&self.state).is_some_and(|last| key < *last) {
+        if out_of_order {
             if !read_session::active() {
-                return Err(A::Error::custom((ops.unsorted)(&key)));
+                return Err(err(None));
             }
             self.unsorted = true;
         }
-        (ops.insert)(&mut self.state, key, value);
-        Ok(())
+        Ok(true)
+    }
+
+    fn finish(self, unsorted: &'static str, restated: &'static str) {
+        for (flag, note) in [(self.unsorted, unsorted), (self.restated, restated)] {
+            if flag {
+                read_session::repair(Repair::Spelling, &|| note.into());
+            }
+        }
     }
 }
 
@@ -140,15 +95,18 @@ impl<'de> Visitor<'de> for JsonObject {
         formatter.write_str("a JSON object whose keys are distinct")
     }
 
-    fn visit_map<A: MapAccess<'de>>(self, access: A) -> Result<Self::Value, A::Error> {
-        visit_distinct_map(
-            access,
-            serde_json::Map::new(),
-            serde_json::Map::contains_key,
-            |fields, key, JsonValue(value)| {
-                fields.insert(key, value);
-            },
-        )
+    fn visit_map<A: MapAccess<'de>>(self, mut access: A) -> Result<Self::Value, A::Error> {
+        let mut fields = serde_json::Map::new();
+        while let Some(key) = access.next_key::<String>()? {
+            if fields.contains_key(&key) {
+                return Err(A::Error::custom(format!("duplicate key {key}")));
+            }
+            let JsonValue(value) = access
+                .next_value::<JsonValue>()
+                .map_err(|error| A::Error::custom(format!("key {key}: {error}")))?;
+            fields.insert(key, value);
+        }
+        Ok(fields)
     }
 }
 
@@ -229,22 +187,25 @@ where
         formatter.write_str("a map whose keys are distinct")
     }
 
-    fn visit_map<A: MapAccess<'de>>(self, access: A) -> Result<Self::Value, A::Error> {
-        visit_distinct_map(
-            access,
-            BTreeMap::new(),
-            BTreeMap::contains_key,
-            |map, key, value: V| {
-                map.insert(key, value);
-            },
-        )
+    fn visit_map<A: MapAccess<'de>>(self, mut access: A) -> Result<Self::Value, A::Error> {
+        let mut map = BTreeMap::new();
+        while let Some(key) = access.next_key::<K>()? {
+            if map.contains_key(&key) {
+                return Err(A::Error::custom(format!("duplicate key {key}")));
+            }
+            let value = access
+                .next_value::<V>()
+                .map_err(|error| A::Error::custom(format!("key {key}: {error}")))?;
+            map.insert(key, value);
+        }
+        Ok(map)
     }
 }
 
 /// A map with a key that is not a JSON string, as `[key, value]` pairs.
 pub mod pairs {
     use super::{
-        fmt, BTreeMap, Debug, Deserialize, Deserializer, PhantomData, SeqAccess, Serialize,
+        fmt, BTreeMap, Debug, Deserialize, Deserializer, Error, PhantomData, SeqAccess, Serialize,
         SerializeSeq, Serializer, Visitor,
     };
 
@@ -292,26 +253,29 @@ pub mod pairs {
             }
 
             fn visit_seq<A: SeqAccess<'de>>(self, mut access: A) -> Result<Self::Value, A::Error> {
-                let mut seq = super::OrderedSeq::new(BTreeMap::new());
-                let ops = super::SeqOps {
-                    existing: |map: &BTreeMap<K, V>, key, value| {
-                        map.get(key).map(|held| held == value)
-                    },
-                    last: |map: &BTreeMap<K, V>| map.last_key_value().map(|(last, _)| last),
-                    insert: |map: &mut BTreeMap<K, V>, key, value| {
-                        map.insert(key, value);
-                    },
-                    duplicate: |key| format!("key {key:?} is stated twice"),
-                    conflict: |key| format!("key {key:?} is stated twice with different values"),
-                    unsorted: |key| format!("key {key:?} is out of key order"),
-                };
+                let mut out = BTreeMap::new();
+                let mut check = super::OrderedCheck::default();
                 while let Some((key, value)) = access.next_element::<(K, V)>()? {
-                    seq.step::<A, K, V>(key, value, &ops)?;
+                    let equal = out.get(&key).map(|held| held == &value);
+                    let ooo = equal.is_none()
+                        && out.last_key_value().is_some_and(|(last, _)| key < *last);
+                    let err = |fault| {
+                        let what = match fault {
+                            Some(true) => "is stated twice",
+                            Some(false) => "is stated twice with different values",
+                            None => "is out of key order",
+                        };
+                        A::Error::custom(format_args!("key {key:?} {what}"))
+                    };
+                    if check.admit(equal, ooo, err)? {
+                        out.insert(key, value);
+                    }
                 }
-                Ok(seq.finish(
+                check.finish(
                     "a pair map states its keys out of order",
                     "a pair map states a key twice with one value",
-                ))
+                );
+                Ok(out)
             }
         }
 
@@ -322,8 +286,8 @@ pub mod pairs {
 /// A set, as an array sorted by value.
 pub mod set {
     use super::{
-        fmt, BTreeSet, Deserialize, Deserializer, PhantomData, SeqAccess, Serialize, Serializer,
-        Visitor,
+        fmt, BTreeSet, Deserialize, Deserializer, Error, PhantomData, SeqAccess, Serialize,
+        Serializer, Visitor,
     };
 
     /// Writes the members in order.
@@ -360,24 +324,24 @@ pub mod set {
             }
 
             fn visit_seq<A: SeqAccess<'de>>(self, mut access: A) -> Result<Self::Value, A::Error> {
-                let mut seq = super::OrderedSeq::new(BTreeSet::new());
-                let ops = super::SeqOps {
-                    existing: |set: &BTreeSet<T>, key, &()| set.contains(key).then_some(true),
-                    last: BTreeSet::last,
-                    insert: |set: &mut BTreeSet<T>, key, ()| {
-                        set.insert(key);
-                    },
-                    duplicate: |_| "a set states a member twice".into(),
-                    conflict: |_| "a set states a member twice".into(),
-                    unsorted: |_| "a set states a member out of order".into(),
-                };
+                let mut out = BTreeSet::new();
+                let mut check = super::OrderedCheck::default();
                 while let Some(value) = access.next_element::<T>()? {
-                    seq.step::<A, T, ()>(value, (), &ops)?;
+                    let equal = out.contains(&value).then_some(true);
+                    let ooo = equal.is_none() && out.last().is_some_and(|last| value < *last);
+                    let err = |fault| match fault {
+                        None => A::Error::custom("a set states a member out of order"),
+                        Some(_) => A::Error::custom("a set states a member twice"),
+                    };
+                    if check.admit(equal, ooo, err)? {
+                        out.insert(value);
+                    }
                 }
-                Ok(seq.finish(
+                check.finish(
                     "a set states its members out of order",
                     "a set states a member twice",
-                ))
+                );
+                Ok(out)
             }
         }
 

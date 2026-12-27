@@ -455,6 +455,7 @@ impl<S: PrettySink, H: PrettyHooks> PrettyRenderer<S, H> {
                 self.leave_depth();
             }
             Some(CompoundState::RawValue) => {
+                self.hooks.end_struct();
                 self.leave_depth();
             }
             None => {}
@@ -536,7 +537,11 @@ impl<S: PrettySink, H: PrettyHooks> PrettyRenderer<S, H> {
         self.open_container("[", CompoundState::Container { has_value: false })?;
         for &byte in value {
             self.begin_element()?;
-            if let Err(err) = self.write_scalar_checked(byte) {
+            if let Err(err) = self
+                .sink
+                .write_scalar(byte)
+                .map_err(|e| self.record_json_error(e))
+            {
                 return Err(self.abort_container("]", err));
             }
             self.end_element();
@@ -602,11 +607,11 @@ impl<S: PrettySink, H: PrettyHooks> PrettyRenderer<S, H> {
     #[inline]
     fn begin_struct_checked(&mut self, name: &'static str) -> Result<(), SerError> {
         self.enter_depth()?;
+        self.hooks.begin_struct(name);
         if name == RAW_VALUE_TOKEN {
             self.state_stack.push(CompoundState::RawValue);
             Ok(())
         } else {
-            self.hooks.begin_struct(name);
             self.open_container("{", CompoundState::Struct { has_value: false })
         }
     }
@@ -629,18 +634,21 @@ impl<S: PrettySink, H: PrettyHooks> PrettyRenderer<S, H> {
         }
         self.set_level(self.level + 1);
         let level = self.level;
-        if let Err(err) = self.write_line(level, false).and_then(|()| {
-            self.sink
-                .write_json_str(variant)
-                .map_err(|e| self.record_json_error(e))
-        }) {
+        if let Err(err) = self
+            .write_line(level, false)
+            .and_then(|()| {
+                self.sink
+                    .write_json_str(variant)
+                    .map_err(|e| self.record_json_error(e))
+            })
+            .and_then(|()| self.push_str(": "))
+            .and_then(|()| self.push_str(open))
+        {
             self.set_level(self.level - 1);
             self.leave_depth();
             self.leave_depth();
             return Err(err);
         }
-        self.push_str(": ")?;
-        self.push_str(open)?;
         self.set_level(self.level + 1);
         self.state_stack
             .push(CompoundState::Variant { has_value: false });
@@ -1019,19 +1027,11 @@ impl<'a, S: PrettySink, H: PrettyHooks> ser::Serializer for PrettyDirectSerializ
     #[inline]
     fn serialize_newtype_struct<T: ?Sized + Serialize>(
         self,
-        name: &'static str,
+        _name: &'static str,
         value: &T,
     ) -> Result<(), SerError> {
         self.renderer.enter_depth()?;
-        let res = if name == RAW_VALUE_TOKEN {
-            let prev = self.renderer.raw_value;
-            self.renderer.raw_value = true;
-            let inner = value.serialize(PrettyDirectSerializer::new(self.renderer));
-            self.renderer.raw_value = prev;
-            inner
-        } else {
-            value.serialize(PrettyDirectSerializer::new(self.renderer))
-        };
+        let res = value.serialize(PrettyDirectSerializer::new(self.renderer));
         self.renderer.leave_depth();
         res
     }

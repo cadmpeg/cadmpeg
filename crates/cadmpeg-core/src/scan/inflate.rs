@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded inflate steps with admission before output production.
 
-use super::{ScanBudget, StopReason};
+use super::{RetainedLease, ScanBudget, StopReason};
 use crate::decode::{u64_from_index, View};
 use flate2::{Decompress, FlushDecompress, Status};
 
@@ -19,25 +19,6 @@ pub enum InflateFraming {
     Zstd,
 }
 
-struct RetainedLease<'a> {
-    budget: &'a ScanBudget<'a>,
-    bytes: u64,
-}
-
-impl RetainedLease<'_> {
-    fn keep(&mut self, bytes: u64) {
-        self.bytes -= bytes.min(self.bytes);
-    }
-}
-
-impl Drop for RetainedLease<'_> {
-    fn drop(&mut self) {
-        if self.bytes > 0 {
-            self.budget.release_retained(self.bytes);
-        }
-    }
-}
-
 impl ScanBudget<'_> {
     /// Inflates an acquired member in bounded steps and returns consumed input.
     pub fn inflate(
@@ -49,25 +30,18 @@ impl ScanBudget<'_> {
             let bytes = crate::decode::zstd::scan::decode(source, self)?;
             return Ok((bytes, source.window().len()));
         }
-        self.retain(INFLATE_STATE_BYTES)?;
-        let _state = RetainedLease {
-            budget: self,
-            bytes: INFLATE_STATE_BYTES,
-        };
+        let _state = self.retain_lease(INFLATE_STATE_BYTES)?;
         let mut decoder = Decompress::new(matches!(framing, InflateFraming::Zlib));
         let mut input = source;
         let mut output = Vec::new();
+        let mut output_lease = RetainedLease::empty(self);
         loop {
             self.check()?;
             let capacity = usize::try_from(self.expansion_available().min(u64_from_index(CHUNK)))
                 .map_err(|_| StopReason::ExpandedBytes)?;
             let reserved = u64_from_index(capacity);
             self.expand(reserved)?;
-            self.retain(reserved)?;
-            let mut step = RetainedLease {
-                budget: self,
-                bytes: reserved,
-            };
+            let mut step = self.retain_lease(reserved)?;
             let mut chunk = [0; CHUNK];
             let before_in = decoder.total_in();
             let before_out = decoder.total_out();
@@ -90,13 +64,18 @@ impl ScanBudget<'_> {
                 .or_else(|_| output.try_reserve_exact(produced))
                 .map_err(|_| StopReason::RetainedBytes)?;
             output.extend_from_slice(&chunk[..produced]);
-            step.keep(u64_from_index(produced));
+            let total_in = if status == Status::StreamEnd {
+                Some(usize::try_from(decoder.total_in()).map_err(|_| StopReason::SourceBytes)?)
+            } else {
+                None
+            };
+            let kept = u64_from_index(produced);
+            step.keep(kept);
+            output_lease.adopt(kept);
             drop(step);
-            if status == Status::StreamEnd {
-                return Ok((
-                    output,
-                    usize::try_from(decoder.total_in()).map_err(|_| StopReason::SourceBytes)?,
-                ));
+            if let Some(total_in) = total_in {
+                output_lease.keep_all();
+                return Ok((output, total_in));
             }
             if capacity == 0 {
                 return Err(self.refuse(StopReason::ExpandedBytes));

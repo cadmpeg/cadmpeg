@@ -4,7 +4,7 @@
 use super::{
     frame_header, skip_body, ActiveFrame, FrameFacts, FrameFault, BLOCK_BYTES, MAX_DECODER_WINDOW,
 };
-use crate::decode::scan_budget::{ScanBudget, StopReason};
+use crate::decode::scan_budget::{RetainedLease, ScanBudget, StopReason};
 use crate::decode::{u64_from_index, View};
 use crate::CodecError;
 
@@ -47,6 +47,7 @@ pub(crate) fn decode(source: View<'_>, budget: &ScanBudget<'_>) -> Result<Vec<u8
         return Err(StopReason::Truncated("Zstandard frame".into()));
     }
     let mut output = Vec::new();
+    let mut output_lease = RetainedLease::empty(budget);
     while !input.is_empty() {
         budget.check()?;
         let start = input.position();
@@ -67,7 +68,7 @@ pub(crate) fn decode(source: View<'_>, budget: &ScanBudget<'_>) -> Result<Vec<u8
             .checked_mul(4)
             .and_then(|bytes| bytes.checked_add(DECODER_STORAGE))
             .ok_or(StopReason::RetainedBytes)?;
-        budget.retain(storage)?;
+        let _storage = budget.retain_lease(storage)?;
         let mut active =
             ActiveFrame::open(frame.window(), facts).map_err(|error| failure(&error))?;
         let mut reserved = 0_u64;
@@ -98,7 +99,7 @@ pub(crate) fn decode(source: View<'_>, budget: &ScanBudget<'_>) -> Result<Vec<u8
                 {
                     return Err(StopReason::ExpandedBytes);
                 }
-                budget.retain(u64_from_index(capacity))?;
+                let mut chunk_lease = budget.retain_lease(u64_from_index(capacity))?;
                 output
                     .try_reserve(capacity)
                     .or_else(|_| output.try_reserve_exact(capacity))
@@ -111,6 +112,9 @@ pub(crate) fn decode(source: View<'_>, budget: &ScanBudget<'_>) -> Result<Vec<u8
                     return Err(StopReason::Malformed("Zstandard output progress".into()));
                 }
                 output.extend_from_slice(&chunk[..count]);
+                let kept = u64_from_index(count);
+                chunk_lease.keep(kept);
+                output_lease.adopt(kept);
             }
             let decoded_bound = active
                 .produced
@@ -128,7 +132,7 @@ pub(crate) fn decode(source: View<'_>, budget: &ScanBudget<'_>) -> Result<Vec<u8
                 .checked_sub(produced)
                 .ok_or(StopReason::ExpandedBytes)?,
         );
-        budget.release_retained(storage);
     }
+    output_lease.keep_all();
     Ok(output)
 }

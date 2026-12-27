@@ -647,4 +647,100 @@ mod tests {
             .unwrap_err();
         assert!(matches!(err, FiniteJsonError::NonFinite(v) if v.is_nan()));
     }
+
+    #[test]
+    fn finite_json_matches_legacy_raw_struct_newtype_and_bytes_depth() {
+        use super::{render_pretty_at, write_pretty_json_erased, JsonFloats, JsonStructs};
+        use std::cell::RefCell;
+
+        struct Trace(RefCell<Vec<&'static str>>);
+        impl JsonStructs for Trace {
+            fn begin(&self, name: &'static str) {
+                self.0.borrow_mut().push(name);
+            }
+            fn end(&self) {
+                self.0.borrow_mut().push("end");
+            }
+        }
+
+        struct RawStruct(&'static str);
+        impl serde::Serialize for RawStruct {
+            fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+                use serde::ser::SerializeStruct;
+                let mut st = s.serialize_struct("$serde_json::private::RawValue", 1)?;
+                st.serialize_field("$serde_json::private::RawValue", self.0)?;
+                st.end()
+            }
+        }
+
+        struct RawNewtype(&'static str);
+        impl serde::Serialize for RawNewtype {
+            fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+                s.serialize_newtype_struct("$serde_json::private::RawValue", self.0)
+            }
+        }
+
+        struct RawBytes(&'static [u8]);
+        impl serde::Serialize for RawBytes {
+            fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+                s.serialize_bytes(self.0)
+            }
+        }
+
+        // 1. RawValue struct invokes JsonStructs::begin/end, matching old finite_json.
+        let trace = Trace(RefCell::new(Vec::new()));
+        let mut out = Vec::new();
+        write_pretty_json_erased(None, JsonFloats::Canonical, Some(&trace), &mut out, &|s| {
+            serde::Serialize::serialize(&RawStruct("{\"a\":1}"), s)
+        })
+        .unwrap();
+        assert_eq!(out, b"{\"a\":1}");
+        assert_eq!(
+            *trace.0.borrow(),
+            vec!["$serde_json::private::RawValue", "end"]
+        );
+
+        // 2. Newtype struct named RAW_VALUE_TOKEN is serialized as a quoted JSON string.
+        let mut out = Vec::new();
+        write_pretty_json_erased(None, JsonFloats::Canonical, None, &mut out, &|s| {
+            serde::Serialize::serialize(&RawNewtype("{\"a\":1}"), s)
+        })
+        .unwrap();
+        assert_eq!(out, b"\"{\\\"a\\\":1}\"");
+
+        // 3. serialize_bytes only enters depth once for the byte array, not per byte.
+        let mut out = Vec::new();
+        let depth = render_pretty_at(0, JsonFloats::Canonical, &mut out, &|s| {
+            serde::Serialize::serialize(&RawBytes(&[1, 2, 3]), s)
+        })
+        .unwrap();
+        assert_eq!(out, b"[\n  1,\n  2,\n  3\n]");
+        assert_eq!(depth, 1);
+
+        // 4. Variant compound error unwinds depth/level cleanly on sink write failure.
+        struct FailingWriter(usize);
+        impl std::io::Write for FailingWriter {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                if self.0 == 0 {
+                    return Err(std::io::Error::other("sink full"));
+                }
+                let take = buf.len().min(self.0);
+                self.0 -= take;
+                Ok(take)
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        #[derive(serde::Serialize)]
+        enum E {
+            Pair(u8, u8),
+        }
+        let mut w = FailingWriter(10);
+        let err = write_pretty_json_erased(None, JsonFloats::Canonical, None, &mut w, &|s| {
+            serde::Serialize::serialize(&E::Pair(1, 2), s)
+        })
+        .unwrap_err();
+        assert!(matches!(err, super::FiniteJsonError::Serialize(_)));
+    }
 }

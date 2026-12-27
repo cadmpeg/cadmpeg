@@ -171,6 +171,39 @@ pub struct FeatureVisit<'a> {
     pub(crate) budget: &'a ScanBudget<'a>,
 }
 
+/// Releases retained bytes that were not kept or were dropped on error.
+pub(crate) struct RetainedLease<'a> {
+    budget: &'a ScanBudget<'a>,
+    bytes: u64,
+}
+
+impl<'a> RetainedLease<'a> {
+    pub(crate) fn empty(budget: &'a ScanBudget<'a>) -> Self {
+        Self { budget, bytes: 0 }
+    }
+
+    pub(crate) fn keep(&mut self, bytes: u64) {
+        self.bytes -= bytes.min(self.bytes);
+    }
+
+    pub(crate) fn adopt(&mut self, bytes: u64) {
+        debug_assert!(self.bytes.checked_add(bytes).is_some());
+        self.bytes += bytes;
+    }
+
+    pub(crate) fn keep_all(&mut self) {
+        self.bytes = 0;
+    }
+}
+
+impl Drop for RetainedLease<'_> {
+    fn drop(&mut self) {
+        if self.bytes > 0 {
+            self.budget.release_retained(self.bytes);
+        }
+    }
+}
+
 impl<'a> ScanBudget<'a> {
     /// Starts an empty meter.
     pub fn new(limits: ScanLimits, clock: &'a dyn ScanClock) -> Self {
@@ -275,6 +308,14 @@ impl<'a> ScanBudget<'a> {
     pub fn release_retained(&self, bytes: u64) {
         let current = self.retained.get();
         self.retained.set(current - bytes.min(current));
+    }
+    /// Charges retained storage and returns a guard that releases any unkept bytes on drop.
+    pub(crate) fn retain_lease(&self, bytes: u64) -> Result<RetainedLease<'_>, StopReason> {
+        self.retain(bytes)?;
+        Ok(RetainedLease {
+            budget: self,
+            bytes,
+        })
     }
     /// Charges one feature visit before reading its listing record.
     pub fn feature(&self) -> Result<FeatureVisit<'_>, StopReason> {

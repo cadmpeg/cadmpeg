@@ -268,10 +268,7 @@ fn walk<'text>(
 pub(super) fn reference(tail: &[u8]) -> Option<&[u8]> {
     let rest = tail.strip_prefix(b"&")?;
     let length = rest.iter().position(|byte| {
-        matches!(
-            byte,
-            b';' | b'&' | b'<' | b'>' | b'"' | b'\'' | b' ' | b'\t' | b'\n' | b'\r'
-        )
+        is_xml_space(*byte) || matches!(byte, b';' | b'&' | b'<' | b'>' | b'"' | b'\'')
     })?;
     let name = rest.get(..length)?;
     let predefined = matches!(name, b"lt" | b"gt" | b"amp" | b"apos" | b"quot");

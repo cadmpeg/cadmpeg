@@ -362,4 +362,11 @@ fn scan_zstd_releases_retained_storage_on_frame_error_and_short_read() {
         u64_from_index(output.len()),
         "completed zstd frame must leave only output bytes retained"
     );
+
+    // 4. Direct partial-keep check for RetainedLease (short chunk read case).
+    let budget = ScanBudget::new(ScanLimits::default(), &clock);
+    let mut lease = budget.retain_lease(100).expect("lease");
+    lease.keep(37);
+    drop(lease);
+    assert_eq!(budget.retained.get(), 37);
 }
