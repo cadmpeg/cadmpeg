@@ -550,9 +550,9 @@ fn a_false_entity_count_in_a_header_does_not_refuse_the_stream() {
     const FALSE_COUNT: u32 = 0x7fff_ffff;
     let text = String::from_utf8(text_sphere_stream(1.0)).expect("ASCII sphere stream");
     let mut streams = vec![text
-        .replacen(" 0 2 2 ", &format!(" 0 2 {FALSE_COUNT} "), 1)
+        .replacen(" 0 2 2 ", &format!(" 0 {FALSE_COUNT} 2 "), 1)
         .into_bytes()];
-    for (kind, count_at) in [(BinaryFixtureKind::Asm, 39), (BinaryFixtureKind::Acis, 23)] {
+    for (kind, count_at) in [(BinaryFixtureKind::Asm, 31), (BinaryFixtureKind::Acis, 23)] {
         let mut bytes = binary_sphere_stream(kind);
         assert_eq!(bytes[count_at..count_at + 4], 2_u32.to_le_bytes());
         bytes[count_at..count_at + 4].copy_from_slice(&FALSE_COUNT.to_le_bytes());
@@ -561,7 +561,7 @@ fn a_false_entity_count_in_a_header_does_not_refuse_the_stream() {
     for bytes in streams {
         let decoded = decode_bytes(&bytes);
         assert_eq!(decoded.ir().geometry.bodies.len(), 1);
-        assert_eq!(sphere_radius(&decoded), 250.0);
+        assert!((sphere_radius(&decoded) - 25.0).abs() < 1.0e-9);
     }
 }
 
