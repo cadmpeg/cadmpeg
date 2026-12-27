@@ -14,9 +14,8 @@ use std::collections::BTreeMap;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::StreamHandle;
-use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::provenance::SourceMeta;
 use cadmpeg_ir::brep::Topology;
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::placement::{placed_curve, placed_surface};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
@@ -28,6 +27,7 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{BodyId, PcurveId, SurfaceId};
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::native::unknown::UnknownRecord;
+use cadmpeg_ir::provenance::SourceMeta;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{PositiveLength, PositiveReal};
 use cadmpeg_ir::topology::EdgeCarrier;

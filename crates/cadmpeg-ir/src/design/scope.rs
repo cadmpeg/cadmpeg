@@ -12,11 +12,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::configuration::{ArrangementRef, ParameterOverride};
-use super::container::{Container, UnorderedKind};
 use super::evaluation::CurrentState;
-use super::feature::Feature;
 use super::ids::{ArrangementId, ConfigurationId, ContainerId, ParameterId};
-use super::refs::{ConfigurationRef, Member};
+use super::refs::ConfigurationRef;
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 
 /// The design of one product definition.

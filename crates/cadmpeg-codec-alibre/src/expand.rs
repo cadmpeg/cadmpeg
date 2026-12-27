@@ -29,7 +29,6 @@ use cadmpeg_ir::design::refs::ConfigurationRef;
 use cadmpeg_ir::design::scope::{DesignScope, OccurrenceDesign};
 use cadmpeg_ir::design::selection::{Anchor, PickContext, PickTarget, Picked, Selection};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::provenance::SourceMeta;
 use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::{Identity, OccurrenceId, ProductDefinitionId};
@@ -38,6 +37,7 @@ use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::{
     ExternalDocument, NestedOverride, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
 };
+use cadmpeg_ir::provenance::SourceMeta;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::topology::Sense;

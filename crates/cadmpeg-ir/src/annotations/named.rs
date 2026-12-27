@@ -5,8 +5,8 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::{AnnotationKey, AnnotationTarget, Annotations};
-use crate::document::{ArenaHome, CadIr};
 use crate::brep::Topology;
+use crate::document::{ArenaHome, CadIr};
 use crate::identity_hash::FastBuildHasher;
 use crate::native::NativeRecord;
 

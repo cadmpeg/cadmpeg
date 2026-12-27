@@ -13,8 +13,8 @@ use cadmpeg_core::text::NonBlankString;
 use crate::design::refs::ConfigurationRef;
 use crate::design::selection::OccurrencePath;
 use crate::design::units::UnitSystem;
-use crate::provenance::SourceMeta;
 use crate::ids::{BodyId, Identity, OccurrenceId, ProductDefinitionId};
+use crate::provenance::SourceMeta;
 use crate::transform::Transform;
 
 crate::ids::id_type!(

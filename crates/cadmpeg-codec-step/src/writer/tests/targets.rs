@@ -11,8 +11,8 @@ use cadmpeg_ir::codec::write::{
     EncodeError, EncodeInput, Encoder, ExportPlan,
 };
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::provenance::SourceMeta;
 use cadmpeg_ir::examples::unit_cube;
+use cadmpeg_ir::provenance::SourceMeta;
 
 use crate::codec::StepCodec;
 use crate::dialect::StepSchema;

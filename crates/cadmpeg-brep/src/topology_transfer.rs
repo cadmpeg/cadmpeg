@@ -1682,9 +1682,7 @@ impl<'a, 'c, 'r, 'p, 't> Builder<'a, 'c, 'r, 'p, 't> {
             if unsolved {
                 let admission = match self.procedural_admission.take() {
                     Some(admission) => admission,
-                    None => {
-                        cadmpeg_ir::brep::procedural::ProceduralAdmission::new(&ir.geometry)
-                    }
+                    None => cadmpeg_ir::brep::procedural::ProceduralAdmission::new(&ir.geometry),
                 };
                 self.procedural_admission
                     .insert(admission)
@@ -1760,9 +1758,7 @@ impl<'a, 'c, 'r, 'p, 't> Builder<'a, 'c, 'r, 'p, 't> {
             if has_procedural_construction {
                 let admission = match self.procedural_admission.take() {
                     Some(admission) => admission,
-                    None => {
-                        cadmpeg_ir::brep::procedural::ProceduralAdmission::new(&ir.geometry)
-                    }
+                    None => cadmpeg_ir::brep::procedural::ProceduralAdmission::new(&ir.geometry),
                 };
                 self.procedural_admission
                     .insert(admission)

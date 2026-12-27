@@ -3,10 +3,10 @@
 
 use std::collections::HashSet;
 
-use super::{Body, BodyKind, Region, Shell, ShellMember};
 use crate::brep::Topology;
 use crate::identity_hash::FastBuildHasher;
 use crate::ids::{BodyId, EdgeId, RegionId, ShellId, VertexId};
+use crate::topology::{Body, BodyKind, Region, Shell, ShellMember};
 
 /// The identities of the records that own the members of one wire body.
 #[derive(Debug, Clone)]

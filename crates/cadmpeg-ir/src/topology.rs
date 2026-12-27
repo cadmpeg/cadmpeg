@@ -242,7 +242,7 @@ pub struct Region {
     pub body: BodyId,
     /// Ordered boundary shells. For a solid region, the first shell is the
     /// exterior boundary and all subsequent shells bound voids.
-    shells: Vec<ShellId>,
+    pub(crate) shells: Vec<ShellId>,
     /// Marks a region a shell of which the document does not state (§5.6,
     /// Unstated children).
     #[serde(
@@ -595,7 +595,7 @@ impl<'a> ChildLists<'a> {
         )
     }
 
-    fn of(
+    pub(crate) fn of(
         bodies: &'a [Body],
         regions: impl IntoIterator<Item = &'a Region>,
         shells: &'a [Shell],

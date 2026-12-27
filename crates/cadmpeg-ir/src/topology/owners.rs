@@ -3,11 +3,9 @@
 
 use std::collections::{HashMap, HashSet};
 
-use cadmpeg_core::decode::unique_keys;
-
 use super::{Coedge, Edge, Face, Loop, Region, Shell};
 use crate::identity_hash::FastBuildHasher;
-use crate::ids::{BodyId, EdgeId, FaceId, LoopId, RegionId, ShellId};
+use crate::ids::{BodyId, FaceId, LoopId, RegionId, ShellId};
 
 type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
 type FastSet<T> = HashSet<T, FastBuildHasher>;
@@ -85,7 +83,7 @@ pub fn loops_from_faces<'l, T: Copy>(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum Level {
+pub(crate) enum Level {
     Body,
     Region,
     Shell,
@@ -106,7 +104,7 @@ type OwnerKey<'a> = (Level, &'a str);
 /// last counts.
 #[derive(Debug, Default)]
 pub struct EntityOwners<'a> {
-    parents: FastMap<OwnerKey<'a>, Vec<OwnerKey<'a>>>,
+    pub(crate) parents: FastMap<OwnerKey<'a>, Vec<OwnerKey<'a>>>,
 }
 
 impl<'a> EntityOwners<'a> {
@@ -129,7 +127,7 @@ impl<'a> EntityOwners<'a> {
         self.parents.insert(child, vec![parent]);
     }
 
-    fn state(&mut self, child: OwnerKey<'a>, parent: OwnerKey<'a>) {
+    pub(crate) fn state(&mut self, child: OwnerKey<'a>, parent: OwnerKey<'a>) {
         let parents = self.parents.entry(child).or_default();
         if !parents.contains(&parent) {
             parents.push(parent);

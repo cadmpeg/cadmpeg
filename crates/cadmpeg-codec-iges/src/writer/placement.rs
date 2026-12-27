@@ -23,9 +23,11 @@ use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
+use cadmpeg_ir::queries::body_placement::{
+    placed_records, stretch_tolerances, BodyCopies, SharedRecord,
+};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::queries::body_placement::{placed_records, stretch_tolerances, BodyCopies, SharedRecord};
 use cadmpeg_ir::topology::reversal::reverse_uses;
 use cadmpeg_ir::topology::{
     Body, BodyKind, IncreasingParameterInterval, LoopBoundary, ParameterInterval, PcurveUse, Sense,

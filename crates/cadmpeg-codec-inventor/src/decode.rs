@@ -21,14 +21,14 @@ use cadmpeg_core::text::lower_hex;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::{Asset, AssetId};
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
-use cadmpeg_ir::codec::{DecodeBody, Decoded};
-use cadmpeg_ir::changes::projection::project_layer;
-use cadmpeg_ir::document::{CadIr, Model};
-use cadmpeg_ir::provenance::SourceMeta;
 use cadmpeg_ir::brep::Topology;
+use cadmpeg_ir::changes::projection::project_layer;
+use cadmpeg_ir::codec::{DecodeBody, Decoded};
+use cadmpeg_ir::document::{CadIr, Model};
 use cadmpeg_ir::hash::sha256_hex;
 use cadmpeg_ir::ids::{AttributeId, IdentityKey, ProductDefinitionId, UnknownId};
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, ProductDefinitionKind};
+use cadmpeg_ir::provenance::SourceMeta;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::{
     dropped_with, Cause, DecodeParts, GivenUpPart, GivenUpRecord, Part,

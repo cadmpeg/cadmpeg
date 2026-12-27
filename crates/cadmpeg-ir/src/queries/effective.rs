@@ -20,6 +20,7 @@ use std::cell::Cell;
 
 use super::EditError;
 use crate::appearance::{AppearancePrecedence, AppearanceTarget};
+use crate::brep::Topology;
 use crate::design::configuration::{Arrangement, ArrangementRef, OccurrenceOverride, Overrides};
 use crate::design::ids::{ConfigurationId, ParameterId};
 use crate::design::parameter::ParameterValue;
@@ -28,7 +29,6 @@ use crate::design::scope::DesignScope;
 use crate::design::selection::{OccurrencePath, StepRef};
 use crate::display::{item_record, target_record, DisplayIndex};
 use crate::document::Design;
-use crate::brep::Topology;
 use crate::ids::{BodyId, Identity, OccurrenceId, ProductDefinitionId, VertexId};
 use crate::presentation::{hidden_layers, PresentationItem};
 use crate::products::{InstanceState, Occurrence, ProductDefinition};

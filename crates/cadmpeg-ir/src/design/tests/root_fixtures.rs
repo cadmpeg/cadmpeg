@@ -11,6 +11,7 @@ use super::fixtures::{
     self, container, entity_refs, name_entries, name_tables, occurrence_path, real, record_refs,
     text,
 };
+use crate::brep::Topology;
 use crate::design::configuration::{
     Arrangement, ArrangementAppearance, ArrangementKind, ArrangementMove, ArrangementRef,
     DefinitionOverride, DesignConfiguration, FeatureStateOverride, MaterialOverride, MaterialRef,
@@ -37,7 +38,6 @@ use crate::design::spreadsheet::{
 };
 use crate::design::units::{Quantity, ValueKind};
 use crate::document::Design;
-use crate::brep::Topology;
 use crate::products::{NestedOverride, RepresentationRef};
 use crate::scalar::Fraction;
 use crate::transform::Transform;

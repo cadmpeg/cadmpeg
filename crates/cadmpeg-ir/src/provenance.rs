@@ -9,9 +9,12 @@ use cadmpeg_derive::DeserializeName;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::design::names::CodecId;
+use cadmpeg_core::dialect::{DialectLayers, DialectMatch, FormatIdentity};
+use cadmpeg_core::text::NonBlankString;
 use std::fmt;
 
 /// Source-container metadata preserved for reporting.

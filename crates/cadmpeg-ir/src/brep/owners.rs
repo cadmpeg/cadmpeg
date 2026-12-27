@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The bodies that hold the shells, faces, edges, and vertices of a topology.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::unique_keys;
 
@@ -11,6 +11,7 @@ use crate::ids::{BodyId, EdgeId, ShellId};
 use crate::topology::owners::{loops_from_faces, BodyOwners, EntityOwners};
 use crate::topology::{Face, Region};
 
+type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
 type FastSet<T> = HashSet<T, FastBuildHasher>;
 
 impl Topology {

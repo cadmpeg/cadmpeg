@@ -4,8 +4,8 @@ mod repeated_owners;
 
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::arenas::home::EntityRewrite;
-use cadmpeg_ir::document::Model;
 use cadmpeg_ir::brep::Topology;
+use cadmpeg_ir::document::Model;
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::ids::RegionId;

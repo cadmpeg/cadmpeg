@@ -13,9 +13,10 @@ use cadmpeg_core::CodecError;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use crate::document::{CadIr, SortedDesign, SortedModel, SortedProcess, SortedTopology};
-use crate::provenance::SourceMeta;
+use crate::brep::SortedTopology;
+use crate::document::{CadIr, SortedDesign, SortedModel, SortedProcess};
 use crate::native::{Native, NativeConvertError, NativeRecord};
+use crate::provenance::SourceMeta;
 use crate::units::{CanonicalUnitsWire, Tolerances};
 use crate::up_axis::UpAxis;
 

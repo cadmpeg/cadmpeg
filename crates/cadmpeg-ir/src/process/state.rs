@@ -5,6 +5,7 @@
 //! `as_is`, `to_be`, `removal`). States use the storage of evaluations: a
 //! base with a delta applied, sharing records by id. Bases form a forest.
 
+use crate::design::state_chain::{within, ArenaChains, StateLink};
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -111,6 +112,7 @@ cadmpeg_core::named_optional_field!(deserialize_content, ProcessContent, "conten
 cadmpeg_core::named_optional_field!(deserialize_feature, FeatureId, "feature");
 
 impl<'a> ArenaChains<'a> {
+    #[doc(hidden)]
     pub fn of_process_states(states: &'a [ProcessState], evaluations: &ArenaChains<'_>) -> Self {
         Self::new(
             states,

@@ -102,9 +102,9 @@ mod near_point;
 pub mod nurbs_projection;
 /// Cubic B-spline approximation of planar offsets.
 pub mod offset_nurbs;
+mod planar_sketch;
 pub mod pole_box;
 mod pole_hull_bounds;
-mod planar_sketch;
 mod polyline;
 pub(crate) mod projected_curve;
 mod rational;
@@ -120,11 +120,11 @@ pub use spine_rolling_ball::{
 };
 mod sweep_law;
 pub mod swept;
+#[cfg(test)]
+mod test_support;
 /// Boundary-based spindle torus sheet selection.
 pub mod torus_sheet;
 mod witness;
-#[cfg(test)]
-mod test_support;
 use admission::EvaluationRefusal;
 use analytic_partials::{analytic_surface_partials, analytic_surface_second_partials};
 use basis::fill_bspline_basis;

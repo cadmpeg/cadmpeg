@@ -2,6 +2,7 @@
 //! The current geometry of a document: B-rep topology, its carriers, and
 //! subdivision surfaces.
 
+use crate::topology::ChildLists;
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::extend_unique;
@@ -10,7 +11,8 @@ use schemars::JsonSchema;
 use serde::{ser::SerializeStruct, Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::arenas::home::{
-    declare_home_arenas, declare_home_rewrite, declare_home_zero, sorted_rows, EntityRewrite, ModelRewriteError,
+    declare_home_arenas, declare_home_rewrite, declare_home_zero, sorted_rows, EntityRewrite,
+    ModelRewriteError,
 };
 use crate::geometry::{
     pcurve::Pcurve, Curve, CurveGeometry, ProceduralCurve, ProceduralCurveRow, ProceduralSurface,
@@ -71,7 +73,7 @@ impl<T: Serialize> Serialize for SolvedGeometryWire<'_, T> {
     }
 }
 
-struct SurfaceWire<'a>(&'a Surface);
+pub(crate) struct SurfaceWire<'a>(pub(crate) &'a Surface);
 
 impl Serialize for SurfaceWire<'_> {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
@@ -120,7 +122,7 @@ impl crate::arena_records::RecordWeight for SurfaceWire<'_> {
     }
 }
 
-struct CurveWire<'a>(&'a Curve);
+pub(crate) struct CurveWire<'a>(pub(crate) &'a Curve);
 
 impl crate::arena_records::RecordWeight for CurveWire<'_> {
     const HEAVY: bool = false;
@@ -405,7 +407,7 @@ macro_rules! declare_topology {
         }
 
         impl Topology {
-            fn deserialize_direct<'de, D>(deserializer: D) -> Result<Self, D::Error>
+            pub(crate) fn deserialize_direct<'de, D>(deserializer: D) -> Result<Self, D::Error>
             where
                 D: Deserializer<'de>,
             {
@@ -447,7 +449,7 @@ macro_rules! declare_topology {
         }
 
         impl Topology {
-            fn serialize_direct<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+            pub(crate) fn serialize_direct<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
             where
                 S: Serializer,
             {

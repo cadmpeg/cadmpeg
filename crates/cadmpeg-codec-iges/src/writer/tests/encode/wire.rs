@@ -648,8 +648,8 @@ fn loose_segments(ir: &cadmpeg_ir::CadIr) -> Vec<[[f64; 3]; 2]> {
 /// without a curve, and a free vertex at (7, 8, 9). Returns the positions at
 /// parameters 0, 0.5, and 2.
 fn cube_with_a_wire() -> (cadmpeg_ir::CadIr, [[f64; 3]; 3]) {
-    use cadmpeg_ir::ids::{BodyId, EdgeId, PointId, RegionId, ShellId, VertexId};
     use cadmpeg_ir::brep::wire_body::WireBodyIds;
+    use cadmpeg_ir::ids::{BodyId, EdgeId, PointId, RegionId, ShellId, VertexId};
     use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, Point, Vertex};
 
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("the example cube builds");

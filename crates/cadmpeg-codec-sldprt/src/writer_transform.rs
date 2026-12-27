@@ -13,9 +13,9 @@ use cadmpeg_ir::geometry::{
     sampled::GeometryLayoutError, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry,
     SurfaceGeometry,
 };
+use cadmpeg_ir::queries::body_placement::{placed_records, BodyCopies};
 use cadmpeg_ir::queries::carrier_use::{drop_unused_carriers, Carrier};
 use cadmpeg_ir::tessellation::{MeshPlacementError, Meshed, Tessellation};
-use cadmpeg_ir::queries::body_placement::{placed_records, BodyCopies};
 use cadmpeg_ir::topology::Body;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;

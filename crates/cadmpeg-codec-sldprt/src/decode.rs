@@ -38,15 +38,15 @@ use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
-use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::changes::projection::project_layer;
+use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::provenance::SourceMeta;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId, FaceId, UnknownId};
 use cadmpeg_ir::native::NativeToken;
+use cadmpeg_ir::provenance::SourceMeta;
 use cadmpeg_ir::topology::Color;
 
 use crate::design_read::configurations::Configuration;

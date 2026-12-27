@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Features of stored geometry in the v11 design layer (§5.10, §6.5, §6.6).
 
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{FeatureOperation, Link, StoredOrigin};
 use cadmpeg_ir::design::ops::surface::Form;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::PickTarget;
-use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::transform::Transform;

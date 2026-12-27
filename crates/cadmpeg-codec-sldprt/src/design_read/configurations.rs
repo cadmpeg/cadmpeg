@@ -8,9 +8,9 @@ use std::collections::HashSet;
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::ids::ConfigurationId;
-use cadmpeg_ir::provenance::SourceMeta;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::members::DistinctMembers;
+use cadmpeg_ir::provenance::SourceMeta;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Configuration {

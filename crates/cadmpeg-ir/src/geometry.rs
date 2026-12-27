@@ -1432,4 +1432,3 @@ cadmpeg_core::named_optional_field!(
     "record_bounds"
 );
 cadmpeg_core::named_optional_field!(deserialize_self_intersect, bool, "self_intersect");
-

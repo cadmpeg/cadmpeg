@@ -16,6 +16,7 @@ use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::ErasedSerialize;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::codec::write::{
     value_unwritable, ArenaCoverage, ArenaDisposition, ArenaDispositions, Consumption,
     DesignArenaDispositions, EncodeInput, ExportBody, NativeDispositions, ProcessArenaDispositions,
@@ -38,7 +39,6 @@ use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterOwner};
 use cadmpeg_ir::design::refs::{EntityRef, Member, Position};
 use cadmpeg_ir::design::selection::{MemberOrder, PickTarget, Picks, Selection};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::queries::history::DependencyNode;
 use cadmpeg_ir::queries::state_view::ResolvedState;

@@ -18,8 +18,8 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use serde_json::Value as Json;
 
 use super::partial_topology_omitted;
-use crate::document::CadIr;
 use crate::brep::Topology;
+use crate::document::CadIr;
 use crate::identity_hash::FastBuildHasher;
 use crate::ids::{BodyId, RegionId, ShellId};
 use crate::queries::carrier_use::UseCounts;

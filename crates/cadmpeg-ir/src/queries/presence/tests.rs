@@ -3,8 +3,10 @@
 
 use crate::document::CadIr;
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
+use crate::products::{
+    ExternalDocument, InstanceBodies, NestedOverride, Occurrence, ProductDefinition, Storage,
+};
 use crate::queries::presence::{Absence, AbsentParts, Presence};
-use crate::products::{ExternalDocument, InstanceBodies, NestedOverride, Occurrence, ProductDefinition, Storage};
 
 fn definition(name: &str, occurrences: &[&str]) -> ProductDefinition {
     let id = ProductDefinitionId::mint(format!("test:model:product-definition#{name}")).unwrap();

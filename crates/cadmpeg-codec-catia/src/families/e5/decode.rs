@@ -12,6 +12,7 @@ type E5CurvePlans<'a> = (
     &'a BTreeMap<u32, (SurfaceId, PcurveGeometry, [f64; 2])>,
 );
 
+use cadmpeg_ir::brep::wire_body::WireBodyIds;
 use cadmpeg_ir::codec::DecodeBody;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::decode::{curve_point, curve_tangent};
@@ -39,7 +40,6 @@ use cadmpeg_ir::ids::{
 use cadmpeg_ir::math::period::nearest_turn;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
-use cadmpeg_ir::brep::wire_body::WireBodyIds;
 use cadmpeg_ir::topology::{
     radial_rings, Body, BodyKind, Coedge, Edge, Face, Loop, PcurveUse, Point, Region, Sense, Shell,
     Vertex,

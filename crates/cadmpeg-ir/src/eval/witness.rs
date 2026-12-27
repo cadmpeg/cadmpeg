@@ -3,7 +3,7 @@
 
 use cadmpeg_core::decode::ResourceLimit;
 
-use super::Witness;
+use crate::design::selection::Witness;
 use crate::eval::edge_sample::{edge_interval, middle};
 use crate::geometry::{
     Curve, InlineSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,

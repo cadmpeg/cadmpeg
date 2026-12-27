@@ -49,7 +49,7 @@ macro_rules! declare_home_arenas {
                 repeated
             }
 
-            fn queue_repeated_id_scans<'a>(
+            pub(crate) fn queue_repeated_id_scans<'a>(
                 &'a mut self,
                 home: &'static str,
                 differing: $crate::arenas::DifferingCopies,
@@ -89,7 +89,7 @@ macro_rules! declare_home_arenas {
                 $($crate::arenas::home::sort_arena(&mut self.$field);)*
             }
 
-            fn queue_sorts<'a>(&'a mut self, jobs: &mut Vec<$crate::arenas::home::ArenaSort<'a>>) {
+            pub(crate) fn queue_sorts<'a>(&'a mut self, jobs: &mut Vec<$crate::arenas::home::ArenaSort<'a>>) {
                 $(if self.$field.len() > 1 {
                     let rows = &mut self.$field;
                     jobs.push((rows.len(), Box::new(move || $crate::arenas::home::sort_arena(rows))));

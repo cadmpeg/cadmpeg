@@ -16,6 +16,7 @@
 //! the part (§3.4).
 
 use crate::arenas::{records, records_mut, Arena, Holder, Seed};
+use crate::document::stored_deltas;
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::OnceLock;
@@ -25,11 +26,11 @@ use cadmpeg_core::CodecError;
 use serde::Serialize;
 
 use crate::annotations::Removed;
+use crate::brep::Topology;
 use crate::design::evaluation::StateDelta;
 use crate::design::feature::FeatureOperation;
 use crate::design::refs::{EntityRef, Member, RecordRef};
 use crate::document::{ArenaName, CadIr};
-use crate::brep::Topology;
 use crate::identity_hash::FastBuildHasher;
 use crate::ids::{BodyId, ProductDefinitionId};
 use crate::native_refs;

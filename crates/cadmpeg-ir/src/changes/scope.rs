@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The design scope of a definition, stated where a document has none.
 
+use crate::design::container::{Container, UnorderedKind};
+use crate::design::feature::Feature;
+use crate::design::ids::ContainerId;
+use crate::design::refs::Member;
+use crate::design::scope::DesignScope;
 use crate::document::{CadIr, Design};
+use crate::ids::ProductDefinitionId;
 
 impl Design {
     /// Adds `features` and the unordered group `id` that lists them: records
@@ -50,4 +56,3 @@ impl CadIr {
         self.scope_entry(definition).roots.push(id);
     }
 }
-

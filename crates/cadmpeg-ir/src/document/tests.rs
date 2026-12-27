@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::document::{ArenaName, Model, ScopeViolation};
 use crate::arenas::home::EntityRewrite;
-use crate::provenance::SourceMeta;
 use crate::brep::Topology;
+use crate::document::{ArenaName, Model, ScopeViolation};
 use crate::examples::unit_cube;
 use crate::geometry::procedural_curves::ProceduralCurveDefinition;
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -13,6 +12,7 @@ use crate::geometry::{
 };
 use crate::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId};
 use crate::math::{Point3, Vector3};
+use crate::provenance::SourceMeta;
 use crate::CadIr;
 use cadmpeg_core::decode::{ArenaClass, ContentScope};
 use cadmpeg_core::serde_erase::json;

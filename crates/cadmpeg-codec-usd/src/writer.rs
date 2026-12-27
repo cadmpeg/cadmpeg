@@ -52,9 +52,11 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{AppearanceBindingId, BodyId, Identity, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::index::ModelIndex;
-use cadmpeg_ir::products::{InstanceState, Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
-use cadmpeg_ir::queries::presence::Presence;
+use cadmpeg_ir::products::{
+    InstanceState, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
+};
 use cadmpeg_ir::queries::carrier_display::{CarrierRef, LooseCarriers, UsedCarriers, WireCarriers};
+use cadmpeg_ir::queries::presence::Presence;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::{
     ColorAddressing, MeshProperty, Meshed, Tessellation, TessellationMesh,

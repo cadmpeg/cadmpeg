@@ -9,8 +9,8 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{without_faces_and_bodies, NamedOutside};
 use cadmpeg_ir::native::NativeToken;
-use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::queries::body_reach::{BodyIndex, UsedRecord};
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
 use super::Synthesis;

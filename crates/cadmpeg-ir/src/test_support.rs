@@ -3,13 +3,13 @@
 
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
+use crate::brep::Topology;
 use crate::design::construction::{Construction, ConstructionKind};
 use crate::design::dimension::ParameterRef;
 use crate::design::expr::{Neutral, Node, UnaryOp};
 use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use crate::design::ids::{FeatureId, ParameterId};
 use crate::design::parameter::{DesignParameter, ParameterDefinition};
-use crate::brep::Topology;
 use crate::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use crate::ids::{ProductDefinitionId, UnknownId};
 use crate::pmi::{FitZone, LimitsAndFits};

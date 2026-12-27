@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The definitions that the occurrences of a model place.
 
+use crate::design::scope::DesignScope;
+use crate::document::CadIr;
 use crate::document::Model;
+use crate::ids::ProductDefinitionId;
+use crate::products::{ProductDefinition, Storage};
+use std::collections::BTreeSet;
 
 pub(crate) fn placed_definitions(
     model: &Model,
@@ -16,9 +21,7 @@ pub(crate) fn placed_definitions(
 /// The definitions other than the root that no occurrence of `model`
 /// places and that the document stores: each is a top-level definition of
 /// its output (§3.4, Encode sets).
-pub(crate) fn unplaced_definitions(
-    model: &Model,
-) -> impl Iterator<Item = &ProductDefinition> {
+pub(crate) fn unplaced_definitions(model: &Model) -> impl Iterator<Item = &ProductDefinition> {
     let placed = placed_definitions(model);
     model.product_definitions.iter().filter(move |definition| {
         !definition.is_root()

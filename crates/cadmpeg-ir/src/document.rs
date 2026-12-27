@@ -1,37 +1,41 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Versioned document structure and canonical arena ordering.
 
+use crate::arenas::home::{
+    declare_home_arenas, declare_home_rewrite, declare_home_zero, sorted_rows, ArenaRepeatedScan,
+    EntityRewrite, ModelRewriteError,
+};
 use crate::arenas::{drop_repeated_copies, Arena, DifferingCopies, RepeatedId};
+use crate::brep::Topology;
+use crate::provenance::SourceMeta;
 use crate::report::check::ValidationCoverage;
 use crate::report::CensusKey;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::serde_erase::json;
 use std::borrow::Borrow;
+use std::collections::BTreeMap;
 use std::collections::BTreeSet;
-use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::hash::Hash;
 
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 #[cfg(test)]
-use serde::ser::{SerializeMap, SerializeSeq};
-use serde::{ser::SerializeStruct, Deserialize, Deserializer, Serialize, Serializer};
+use crate::brep::{CurveWire, SurfaceWire};
+#[cfg(test)]
+use crate::ids::{CurveId, SurfaceId};
+#[cfg(test)]
+use serde::ser::{SerializeMap, SerializeSeq, SerializeStruct};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use cadmpeg_core::decode::{extend_unique, ArenaClass, ContentScope, DecodeContext, Omissions};
-use cadmpeg_core::dialect::{DialectLayers, DialectMatch, FormatIdentity};
+use cadmpeg_core::decode::{ArenaClass, ContentScope, DecodeContext, Omissions};
 use cadmpeg_core::CodecError;
 
 use crate::appearance::{Appearance, AppearanceBinding};
 use crate::attributes::SourceAttribute;
 use crate::design::state_chain::{ArenaChains, Cycles};
 use crate::drawings::Drawing;
-use crate::geometry::{
-    pcurve::Pcurve, Curve, CurveGeometry, ProceduralCurve, ProceduralCurveRow, ProceduralSurface,
-    ProceduralSurfaceRow, Surface, SurfaceGeometry,
-};
-use crate::identity_hash::FastBuildHasher;
-use crate::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId};
+use crate::geometry::{pcurve::Pcurve, Curve, ProceduralCurve, ProceduralSurface, Surface};
 use crate::native::unknown::NativeUnknownRecord;
 use crate::native::Native;
 use crate::products::{Occurrence, ProductDefinition};
@@ -40,7 +44,6 @@ use crate::tessellation::Tessellation;
 use crate::topology::{Body, Coedge, Edge, Face, Loop, Point, Region, Shell, Vertex};
 use crate::units::{CanonicalUnitsWire, Tolerances};
 use crate::up_axis::UpAxis;
-use cadmpeg_core::text::NonBlankString;
 
 #[doc(hidden)]
 pub mod census;
@@ -1218,7 +1221,9 @@ impl Serialize for GeometrySnapshot<'_> {
     }
 }
 
-pub(crate) fn stored_deltas(ir: &CadIr) -> impl Iterator<Item = (&str, &crate::design::evaluation::StateDelta)> {
+pub(crate) fn stored_deltas(
+    ir: &CadIr,
+) -> impl Iterator<Item = (&str, &crate::design::evaluation::StateDelta)> {
     let evaluations = ir.design.evaluations.iter().filter_map(|evaluation| {
         let content = evaluation.content.as_ref()?;
         Some((evaluation.id.as_str(), &content.delta))
@@ -1265,7 +1270,6 @@ impl Topology {
         }
     }
 }
-
 
 impl CensusKey {
     /// Key for a registered arena.
@@ -2275,4 +2279,3 @@ mod tests;
 cadmpeg_core::named_optional_field!(deserialize_ir_version, serde_json::Value, "ir_version");
 cadmpeg_core::named_optional_field!(deserialize_source, SourceMeta, "source");
 cadmpeg_core::named_optional_field!(deserialize_up_axis, UpAxis, "up_axis");
-

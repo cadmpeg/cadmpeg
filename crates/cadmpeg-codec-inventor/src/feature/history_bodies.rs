@@ -7,7 +7,9 @@
 //! reader materializes that state, decodes it, and keeps the state together
 //! with the id that the one body with the checked key has in it.
 
-use cadmpeg_ir::queries::body_reach::{has_solved_geometry, is_self_contained, BodyIndex, ReachedIds, UsedRecord};
+use cadmpeg_ir::queries::body_reach::{
+    has_solved_geometry, is_self_contained, BodyIndex, ReachedIds, UsedRecord,
+};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_asm::brep::annotations::AnnotationRecord;
@@ -18,8 +20,8 @@ use cadmpeg_asm::history::content::{payload, same_content};
 use cadmpeg_asm::sab::{Record, Token};
 use cadmpeg_core::decode::{work_units, DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::brep::Topology;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::ids::{BodyId, Identity};
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::schema::EntitySchema;

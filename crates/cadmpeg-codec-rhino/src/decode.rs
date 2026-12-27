@@ -6,8 +6,9 @@ use cadmpeg_check::draft::{DraftAccounting, ModelCheckpoint, ModelDraft};
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::text::write_separated;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::{DecodeBody, Decoded};
+use cadmpeg_ir::brep::wire_body::WireBodyIds;
 use cadmpeg_ir::changes::projection::project_layer;
+use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::arc_chart::{ArcChart, CoordinateArcs};
@@ -30,7 +31,6 @@ use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::{loss::LossNote, Severity};
 use cadmpeg_ir::tessellation::{Meshed, Tessellation};
 use cadmpeg_ir::topology::reversal::reverse_uses;
-use cadmpeg_ir::brep::wire_body::WireBodyIds;
 use cadmpeg_ir::topology::{
     radial_rings, Body, BodyKind, Coedge, Color, Edge, Face, Loop, Point, Region, Sense, Shell,
     Vertex,

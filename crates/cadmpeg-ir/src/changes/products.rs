@@ -2,6 +2,8 @@
 //! The root definition of a document, and the meshes that show it.
 
 use crate::document::CadIr;
+use crate::ids::{BodyId, ProductDefinitionId};
+use crate::products::{ExternalDocument, ProductDefinition};
 
 impl CadIr {
     /// The root definition of a document that holds a model (§8.1), stated

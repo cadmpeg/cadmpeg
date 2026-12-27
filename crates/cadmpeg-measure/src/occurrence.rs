@@ -19,8 +19,9 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use cadmpeg_ir::ids::{BodyId, OccurrenceId};
 use cadmpeg_ir::products::{
-    owner, sole, InstanceState, Occurrence, Placements, Presence, ProductDefinition, Storage,
+    owner, sole, InstanceState, Occurrence, Placements, ProductDefinition, Storage,
 };
+use cadmpeg_ir::queries::presence::Presence;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
