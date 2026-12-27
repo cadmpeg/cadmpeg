@@ -1095,3 +1095,82 @@ fn type508_reversed_edge_use_admits_pcurve_in_edge_curve_direction_and_refuses_f
         crate::test_support::reports(loss, crate::loss::IgesLossCode::GeometryNotProjected)
     }));
 }
+
+#[test]
+fn explicit_loop_keeps_pcurve_with_zero_use_flag_and_charges_noncanonical() {
+    let build =
+        |pcurve_status: &'static str, pcurve_params: &'static str| {
+            owned_test_file(&[
+            OwnedTestEntity::new(110, 0, "E1", "00010000", "110,0,0,0,2,0,0;"),
+            OwnedTestEntity::new(110, 0, "E2", "00010000", "110,2,0,0,0,2,0;"),
+            OwnedTestEntity::new(110, 0, "E3", "00010000", "110,0,2,0,0,0,0;"),
+            OwnedTestEntity::new(126, 0, "PC1", pcurve_status, pcurve_params),
+            OwnedTestEntity::new(502, 1, "V", "00010001", "502,3,0,0,0,2,0,0,0,2,0;"),
+            OwnedTestEntity::new(504, 1, "E", "00010001", "504,3,1,9,1,9,2,3,9,2,9,3,5,9,3,9,1;"),
+            OwnedTestEntity::new(
+                128,
+                0,
+                "SURF",
+                "00010000",
+                "128,1,1,1,1,0,0,1,0,0,0,0,2,2,0,0,2,2,1,1,1,1,0,0,0,2,0,0,0,2,0,2,2,0,0,2,0,2;",
+            ),
+            OwnedTestEntity::new(110, 0, "PC2", "00010500", "110,2,0,0,0,2,0;"),
+            OwnedTestEntity::new(110, 0, "PC3", "00010500", "110,0,2,0,0,0,0;"),
+            OwnedTestEntity::new(
+                508,
+                1,
+                "LOOP",
+                "00010000",
+                "508,3,0,11,1,1,1,0,7,0,11,2,1,1,0,15,0,11,3,1,1,0,17;",
+            ),
+            OwnedTestEntity::new(510, 1, "FACE", "00010000", "510,13,1,1,19;"),
+            OwnedTestEntity::new(514, 2, "SHELL", "00000000", "514,1,21,1;"),
+        ])
+        };
+
+    let missing_flag = decode(build(
+        "00010000",
+        "126,1,1,0,0,1,0,0,0,1,1,1,1,0,0,0,2,0,0,0,1;",
+    ));
+    assert_eq!(
+        missing_flag.ir().geometry.faces.len(),
+        1,
+        "losses={:#?}",
+        missing_flag.report().losses
+    );
+    assert!(
+        code_count(
+            missing_flag.report(),
+            IgesLossCode::DirectoryMetadataNoncanonical
+        ) > 0,
+        "losses={:#?}",
+        missing_flag.report().losses
+    );
+
+    let out_of_range = decode(build(
+        "00010500",
+        "126,2,2,0,0,1,0,0,0,0,1,1,1,1,1,1,0,0,0,1,3,0,2,0,0,0,1;",
+    ));
+    assert!(
+        code_count(
+            out_of_range.report(),
+            IgesLossCode::BoundaryPcurveOutsideSupportDomain
+        ) > 0,
+        "losses={:#?}",
+        out_of_range.report().losses
+    );
+}
+
+#[test]
+fn explicit_solid_with_missing_edge_curve_keeps_readable_faces() {
+    let result = decode(with_parameters(
+        explicit_tetrahedron_solid_file(),
+        "504,6,21,33,1,33,2,",
+        "504,6,999,33,1,33,2,",
+    ));
+    assert!(
+        !result.ir().geometry.faces.is_empty(),
+        "expected readable faces to remain, losses={:#?}",
+        result.report().losses
+    );
+}

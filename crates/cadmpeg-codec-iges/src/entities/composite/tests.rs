@@ -730,3 +730,71 @@ fn a_composite_whose_child_runs_backward_states_the_reversed_child() {
     crate::test_support::assert_single_loss(&apart, IgesLossCode::CompositeCarrierDegraded);
     assert!(segments(&apart).iter().all(|(same_sense, _)| *same_sense));
 }
+
+#[test]
+fn placed_degraded_composite_keeps_and_places_its_segments() {
+    let build = |transform: bool| {
+        let mut entities = vec![
+            OwnedTestEntity::new(110, 0, "A", "00010000", "110,0,0,0,1,0,0;"),
+            OwnedTestEntity::new(110, 0, "B", "00010000", "110,1,0.5,0,2,0.5,0;"),
+        ];
+        if transform {
+            entities.push(OwnedTestEntity::new(
+                124,
+                0,
+                "XFORM",
+                "00010000",
+                "124,1,0,0,5,0,1,0,0,0,0,1,0;",
+            ));
+            entities.push(OwnedTestEntity::new(
+                102,
+                0,
+                "LOOP",
+                "00000000",
+                "102,2,1,3;",
+            ));
+            owned_test_file_with_global_and_directory_fields(
+                &entities,
+                crate::test_support::GLOBAL_V5_0,
+                &[(7, 5)],
+                &[],
+                &[],
+                &[],
+                &[],
+            )
+        } else {
+            entities.push(OwnedTestEntity::new(
+                102,
+                0,
+                "LOOP",
+                "00000000",
+                "102,2,1,3;",
+            ));
+            owned_test_file(&entities)
+        }
+    };
+
+    let unplaced = decode(build(false));
+    assert!(
+        unplaced
+            .ir()
+            .geometry
+            .edges
+            .iter()
+            .any(|edge| edge.id.as_str() == "iges:model:edge#D5"),
+        "losses={:#?}",
+        unplaced.report().losses
+    );
+
+    let placed = decode(build(true));
+    assert!(
+        placed
+            .ir()
+            .geometry
+            .edges
+            .iter()
+            .any(|edge| edge.id.as_str() == "iges:model:edge#D7"),
+        "losses={:#?}",
+        placed.report().losses
+    );
+}

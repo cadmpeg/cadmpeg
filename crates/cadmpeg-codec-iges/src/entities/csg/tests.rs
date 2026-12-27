@@ -305,3 +305,34 @@ fn an_unreadable_boolean_term_keeps_its_place_in_the_postfix_order() {
         ])
     );
 }
+
+#[test]
+fn extrusion_length_has_no_default_while_revolution_fraction_defaults_to_one() {
+    let extrude = decode(owned_test_file(&[
+        OwnedTestEntity::new(100, 0, "PROFILE", "00010000", "100,0,0,0,1,0,1,0;"),
+        OwnedTestEntity::new(164, 0, "EXTRUDE", "00000000", "164,1,,0,0,1;"),
+    ]));
+    assert!(
+        extrude
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.message.contains("solid sweep amount is invalid")),
+        "{:#?}",
+        extrude.report().losses
+    );
+
+    let revolve = decode(owned_test_file(&[
+        OwnedTestEntity::new(100, 0, "PROFILE", "00010000", "100,0,0,0,1,0,1,0;"),
+        OwnedTestEntity::new(162, 1, "REVOLVE", "00000000", "162,1,,0,0,0,0,1,0;"),
+    ]));
+    assert!(
+        !revolve
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.message.contains("solid sweep amount is invalid")),
+        "{:#?}",
+        revolve.report().losses
+    );
+}

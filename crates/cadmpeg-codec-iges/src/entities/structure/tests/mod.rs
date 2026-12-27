@@ -892,3 +892,18 @@ fn type402_form1_and_form14_without_member_back_pointers_are_retained_with_nonca
         dangling.report().losses
     );
 }
+
+#[test]
+fn valid_arrays_report_unprojected_loss_for_each_entity() {
+    let result = decode(crate::test_support::test_solids_and_structure::patterned_instance_file());
+    let array_losses = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| {
+            loss.code == IgesLossCode::EntityRetainedUnprojected.kind()
+                && (loss.message.contains("type 412") || loss.message.contains("type 414"))
+        })
+        .count();
+    assert_eq!(array_losses, 2, "losses={:#?}", result.report().losses);
+}
