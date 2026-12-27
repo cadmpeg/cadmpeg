@@ -71,7 +71,22 @@ fn a_zero_body_frame_of_any_kind_name_checks_its_metadata_reference() {
     for kind in ["Base Feature", "Basis-Feature"] {
         let bytes = frame(kind);
         assert_eq!(metadata_record(&bytes, kind), Some(METADATA), "{kind}");
-        for (at, value) in [(20, 0), (25, 1), (36, 0), (37, 78), (55, 1)] {
+        let mut flagged = bytes.clone();
+        flagged[30] = 1;
+        assert_eq!(
+            metadata_record(&flagged, kind),
+            Some(METADATA),
+            "{kind}: flag"
+        );
+        for (at, value) in [
+            (20, 0),
+            (25, 1),
+            (30, 2),
+            (31, 1),
+            (36, 0),
+            (37, 78),
+            (55, 1),
+        ] {
             let mut damaged = bytes.clone();
             damaged[at] = value;
             assert_eq!(metadata_record(&damaged, kind), None, "{kind}: byte {at}");
