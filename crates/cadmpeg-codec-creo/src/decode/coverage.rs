@@ -578,9 +578,71 @@ pub(super) fn surface_variant(kind: crate::surface::SurfaceKind) -> Option<&'sta
 
 #[cfg(test)]
 mod tests {
-    use super::surface_transfer_coverage;
+    use super::{
+        curve_transfer_coverage, design_constraint_transfer_coverage, surface_transfer_coverage,
+    };
+    use crate::decode::section::relation::{SectionRelation, SectionRelationKind};
     use crate::surface::{ExtrusionVariant, PositionalFrame, SurfaceKind};
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+
+    #[test]
+    fn a_curve_id_on_two_rows_is_named_apart_from_the_untransferred_rows() {
+        let row = |id, offset| crate::curve::CurveTopologyRow {
+            id,
+            type_byte: 8,
+            feature_id: 1,
+            directions: [1, 0xf6],
+            faces: [5, 6].map(std::num::NonZeroU32::new),
+            next_edges: [id, id],
+            offset,
+        };
+        let coverage =
+            curve_transfer_coverage(&[row(7, 0), row(7, 20), row(9, 40)], &[]).expect("coverage");
+        assert_eq!(coverage.names.ambiguous, ["7"]);
+        assert_eq!(coverage.names.untransferred(), ["type 0x08 [9]"]);
+    }
+
+    #[test]
+    fn active_native_constraints_are_named_by_their_sketch() {
+        let relation = |id: &str, native_kind: &str, active| SectionRelation {
+            id: cadmpeg_ir::design::ids::SketchConstraintId::mint(id.to_owned())
+                .expect("identity grammar"),
+            kind: SectionRelationKind::Native {
+                native_kind: cadmpeg_core::text::NonBlankString::new(native_kind).expect("kind"),
+                entities: Vec::new(),
+                parameter: None,
+                indexed: true,
+            },
+            active: Some(active),
+        };
+        let relations = [
+            relation(
+                "creo:featdefs:sketch_constraint#3:skamp:1",
+                "creo:skamp:4",
+                true,
+            ),
+            relation(
+                "creo:featdefs:sketch_constraint#3:skamp:2",
+                "creo:skamp:4",
+                true,
+            ),
+            relation(
+                "creo:featdefs:sketch_constraint#5:skamp:1",
+                "creo:skamp:4",
+                false,
+            ),
+            relation(
+                "creo:featdefs:sketch_constraint#5:relation:1",
+                "creo:relation:2",
+                true,
+            ),
+        ];
+        let coverage = design_constraint_transfer_coverage(&relations, ":skamp:", "creo:skamp:");
+        assert_eq!(
+            coverage.active_native_names(),
+            ["creo:featdefs:sketch#3 (type 4=2)"]
+        );
+    }
 
     #[test]
     fn surface_transfer_coverage_counts_extrusion_transferred_as_nurbs() {

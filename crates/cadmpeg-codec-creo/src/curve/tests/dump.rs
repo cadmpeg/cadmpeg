@@ -93,6 +93,17 @@ fn decode_names_no_cap_for_a_solve_block_another_seed_solved() {
 }
 
 #[test]
+fn a_solve_block_without_its_unknowns_is_reported() {
+    let payload = b"\xe0\x00entity(crv_fr_eqn)\0\xe3\xe0\x01id\0\x07\
+        \xe0\x0aexpression\0\xf8\x03x=1\0SOLVE\0x*x-4=0\0"
+        .to_vec();
+    let result = decode_section("DEPDB_DATA", payload);
+    let code = crate::loss::CreoLossCode::CurveExpressionSolveControlUnresolved.kind();
+    let losses = result.report().losses.iter();
+    assert_eq!(losses.filter(|loss| loss.code == code).count(), 1);
+}
+
+#[test]
 fn decode_binds_curve_expression_dependencies_to_unique_dimensions() {
     let featdefs = b"feat_defs_917\0\xe0\x01feat_id\0\x28\xe0\x00gsec2d_ptr\0\
         dimtab_ptr\0\xf8\x01\xf7\x81\x02\xfb\xe2\
