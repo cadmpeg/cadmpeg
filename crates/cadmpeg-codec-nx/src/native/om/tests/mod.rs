@@ -151,11 +151,10 @@ fn data_block_reference_route_resolves_unique_target() {
     assert_eq!(references[0].target_record.as_deref(), Some("test-record"));
 }
 
-fn part_color_container() -> crate::container::Container<'static> {
-    let table = crate::test_support::test_om::color_table(
-        &[0x80, 0xc8],
-        crate::test_support::test_om::ColorNames::Roster,
-    );
+fn part_color_container_with_names(
+    names: crate::test_support::test_om::ColorNames,
+) -> crate::container::Container<'static> {
+    let table = crate::test_support::test_om::color_table(&[0x80, 0xc8], names);
     let mut section = offset_only_indexed_om_section();
     let class = b"UGS::COLOR_table";
     assert_eq!(class.len(), b"UGS::ModlFeature".len());
@@ -170,11 +169,55 @@ fn part_color_container() -> crate::container::Container<'static> {
 
 #[test]
 fn part_color_route_projects_complete_palette() {
-    let container = part_color_container();
+    for names in [
+        crate::test_support::test_om::ColorNames::Roster,
+        crate::test_support::test_om::ColorNames::ReversedRoster,
+    ] {
+        let container = part_color_container_with_names(names);
+        let (tables, definitions) =
+            super::part_color_tables(&container).expect("part color projection");
+        assert_eq!(tables.len(), 1);
+        assert_eq!(definitions.len(), 216);
+        assert_eq!(definitions[0].name, "Color 1");
+        assert_eq!(definitions[215].name, "Color 216");
+    }
+}
+
+#[test]
+fn part_color_route_reads_palette_from_model_section() {
+    let mut section = size_framed_om_section();
+    let class_at = find(&section, b"UGS::FEATURE_RECORD").expect("class name");
+    section.splice(
+        class_at - 1..class_at + b"UGS::FEATURE_RECORD".len(),
+        std::iter::once(u8::try_from(b"UGS::COLOR_table".len() + 1).expect("class length"))
+            .chain(*b"UGS::COLOR_table"),
+    );
+    let table = crate::test_support::test_om::color_table(
+        &[0x80, 0xc8],
+        crate::test_support::test_om::ColorNames::ReversedRoster,
+    );
+    section.extend_from_slice(&table);
+    let new_payload_len = u32::try_from(section.len() - 16).expect("payload length");
+    section[8..12].copy_from_slice(&new_payload_len.to_be_bytes());
+    let model_offset = 12_usize + 20 + 4;
+    let mut payload = [2_u32, 1, 99]
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect::<Vec<_>>();
+    payload.extend_from_slice(&1_u32.to_le_bytes());
+    payload.extend_from_slice(&1_u32.to_le_bytes());
+    payload.extend_from_slice(&u64::try_from(model_offset).expect("offset").to_le_bytes());
+    payload.extend_from_slice(&[0; 4]);
+    payload.extend_from_slice(&[0xc0, 0xd1, 0xf1, 0xed]);
+    payload.extend_from_slice(&section);
+    let container = crate::test_support::test_prt::ug_part_container(payload);
     let (tables, definitions) =
-        super::part_color_tables(&container).expect("part color projection");
+        super::part_color_tables(&container).expect("model-section color projection");
     assert_eq!(tables.len(), 1);
     assert_eq!(definitions.len(), 216);
+    assert_eq!(definitions[0].name, "Color 1");
+    assert_eq!(definitions[1].name, "Color 2");
+    assert_eq!(definitions[215].name, "Color 216");
 }
 
 #[test]

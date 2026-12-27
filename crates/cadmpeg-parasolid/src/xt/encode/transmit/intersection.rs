@@ -47,7 +47,6 @@ use cadmpeg_ir::units::{FinitePoint3, SumSquaresUnitVector3};
 
 use super::super::construction::{surface_has_record, SurfaceRecord};
 use super::super::EmitterProfile;
-use super::declaration::{declare, pointer, value, variable, Descriptor};
 use super::{kind, metres, metres_vec, node, node_with_count, Sink, NULL_REAL};
 use crate::xt::carrier::geometry_work::{GeometryWorkBudget, MAX_POINT_CHART_GEOMETRY_WORK};
 use crate::xt::carrier::intersection::native_parameters::{
@@ -830,32 +829,6 @@ impl SupportData {
             marker,
             values,
         }
-    }
-}
-
-pub(super) const MAXIMUM_NODE_TYPE: u16 = kind::INTERSECTION_DATA;
-
-const BASE_INTERSECTION_FIELDS: usize = 11;
-
-const INTERSECTION_DATA_FIELDS: [Descriptor; 2] =
-    [value("uv_type", "u"), variable("values", 0, "f")];
-
-pub(super) fn declaration(kind: u16) -> Option<Vec<u8>> {
-    match kind {
-        kind::INTERSECTION => {
-            let mut out = vec![u8::try_from(BASE_INTERSECTION_FIELDS + 1).ok()?];
-            out.extend(std::iter::repeat_n(b'C', BASE_INTERSECTION_FIELDS));
-            out.push(b'A');
-            out.extend(pointer("intersection_data", kind::INTERSECTION_DATA).encoded()?);
-            out.push(b'Z');
-            Some(out)
-        }
-        kind::INTERSECTION_DATA => declare(
-            "INTERSECTION_DATA",
-            "Intersection data",
-            &INTERSECTION_DATA_FIELDS,
-        ),
-        _ => None,
     }
 }
 

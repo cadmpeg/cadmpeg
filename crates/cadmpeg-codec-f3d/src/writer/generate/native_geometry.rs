@@ -220,12 +220,22 @@ pub(crate) fn native_procedural_curve(
             procedural.id
         )));
     }
-    let ProceduralCurveDefinition::Helix(helix) = procedural.definition() else {
+    let Some(helix) = cacheless_curve_form(procedural.definition()) else {
         return Ok(false);
     };
     native_intcurve_base(bytes, reversed)?;
     native_helix_scope(bytes, helix)?;
     Ok(true)
+}
+
+/// The one construction that an edge curve states without a solved curve.
+pub(super) const fn cacheless_curve_form(
+    definition: &ProceduralCurveDefinition,
+) -> Option<&cadmpeg_ir::geometry::helix::HelixCurveConstruction> {
+    match definition {
+        ProceduralCurveDefinition::Helix(helix) => Some(helix),
+        _ => None,
+    }
 }
 
 fn native_spline_scope(bytes: &mut Vec<u8>, name: &str) -> Result<(), CodecError> {

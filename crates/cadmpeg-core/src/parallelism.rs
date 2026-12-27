@@ -87,6 +87,44 @@ pub fn available_helpers() -> usize {
     }
 }
 
+/// Workers taken from a shared count of busy ones, given back on drop.
+pub struct WorkerLease<'a> {
+    busy: &'a AtomicUsize,
+    count: usize,
+}
+
+impl<'a> WorkerLease<'a> {
+    /// Takes `share` workers, which gets the number of `busy` ones.
+    #[must_use]
+    pub fn take(busy: &'a AtomicUsize, share: impl Fn(usize) -> usize) -> Self {
+        let mut active = busy.load(Ordering::Relaxed);
+        loop {
+            let count = share(active);
+            match busy.compare_exchange_weak(
+                active,
+                active + count,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => return Self { busy, count },
+                Err(actual) => active = actual,
+            }
+        }
+    }
+
+    /// Workers in this lease. With none, the caller works alone.
+    #[must_use]
+    pub const fn count(&self) -> usize {
+        self.count
+    }
+}
+
+impl Drop for WorkerLease<'_> {
+    fn drop(&mut self) {
+        self.busy.fetch_sub(self.count, Ordering::Relaxed);
+    }
+}
+
 type IdleCleanups = Mutex<Vec<fn()>>;
 
 static WORKER_IDLE_CLEANUPS: OnceLock<IdleCleanups> = OnceLock::new();
@@ -737,6 +775,17 @@ mod tests {
             |()| 0,
             |_, ()| true,
         );
+    }
+
+    #[test]
+    fn a_lease_counts_as_busy_until_it_ends() {
+        let busy = AtomicUsize::new(1);
+        let first = WorkerLease::take(&busy, |active| 4 - active);
+        assert_eq!((first.count(), busy.load(Ordering::Relaxed)), (3, 4));
+        let second = WorkerLease::take(&busy, |active| 4 - active);
+        assert_eq!((second.count(), busy.load(Ordering::Relaxed)), (0, 4));
+        drop(first);
+        assert_eq!(busy.load(Ordering::Relaxed), 1);
     }
 
     #[test]
