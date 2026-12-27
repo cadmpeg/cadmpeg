@@ -61,7 +61,7 @@ pub(super) fn reverse_normal_operation(
         _ => return None,
     };
     let group = marked_record_reference(bytes, at(fields.group_reference)?)?;
-    let (guid, guid_end) = fixed_relaxed_guid_text(bytes, at(fields.link_guid)?).ok()??;
+    let (guid, guid_end) = fixed_relaxed_guid_text(bytes, at(fields.link_guid)?)?;
     if View::u32_le_at(bytes, at(fields.group_count)?)? != fields.group_count_value
         || references.first() != Some(&group)
         || guid_end != at(fields.zero_tail)?

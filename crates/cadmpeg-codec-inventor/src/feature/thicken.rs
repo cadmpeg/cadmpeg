@@ -17,6 +17,7 @@ use super::{
     PropertyParser,
 };
 use crate::pmdc::PmDcReference;
+use crate::units::MM_PER_CM;
 
 pub(super) const SELECTION_TYPE: [u8; 16] = [
     0x68, 0x88, 0x8b, 0xbf, 0xd1, 0x11, 0x05, 0xaf, 0x00, 0x08, 0x47, 0xb0, 0x05, 0x24, 0xdc, 0x09,
@@ -141,14 +142,7 @@ pub(crate) fn operation<'a>(
             return Err(NativeReason::Slot(slot));
         }
     }
-    if !matches!(
-        property_at(1).map(|property| &property.kind),
-        Some(PmDcFeaturePropertyKind::Enumeration {
-            family: PmDcFeatureEnumFamily::PartOperation,
-            type_value: 5,
-            value: 3,
-        })
-    ) {
+    if property_at(1).and_then(PmDcFeatureProperty::part_operation) != Some(3) {
         return Err(NativeReason::Slot(1));
     }
     let offset = match property_at(2).map(|property| &property.kind) {
@@ -194,7 +188,7 @@ pub(crate) fn operation<'a>(
     let ParameterValue::Length(thickness) = value else {
         return Err(NativeReason::Slot(6));
     };
-    if Length::new(raw_thickness.model_value.get() * 10.0) != Some(*thickness) {
+    if Length::new(raw_thickness.model_value.get() * MM_PER_CM) != Some(*thickness) {
         return Err(NativeReason::Slot(6));
     }
     let (raw_control, control) = parameter_at(12).ok_or(NativeReason::Slot(12))?;
@@ -285,7 +279,7 @@ fn offset_distance<'a>(
     {
         return Err(NativeReason::Slot(0));
     }
-    if Length::new(cached * 10.0) != Some(distance.into()) {
+    if Length::new(cached * MM_PER_CM) != Some(distance.into()) {
         return Err(NativeReason::Slot(9));
     }
     let results = members(
