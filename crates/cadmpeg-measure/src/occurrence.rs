@@ -10,8 +10,9 @@
 //! placed by `placement(O) ∘ T(C)`. `T` of an instance is the transform that
 //! the outermost occurrence above it states for its path, where one does
 //! (§8.1). A body that a subtree member shows is placed by its own transform
-//! first, then by that member's placement. The query reads no suppression: it
-//! measures the instance that it names.
+//! first, then by that member's placement. The queried occurrence ignores its
+//! own suppression so it can be measured directly; descendant occurrences in
+//! its subtree respect suppression and inactive definitions.
 
 use crate::{fast_map_with_capacity, FastMap};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};

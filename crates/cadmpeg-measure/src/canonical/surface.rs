@@ -166,6 +166,7 @@ pub(crate) struct NurbsChart<'ir> {
     collapsed_v: [Option<Point3>; 2],
     pub(crate) domain: [[f64; 2]; 2],
     pub(crate) periods: [Option<f64>; 2],
+    seam_gap: [Option<f64>; 2],
     pub(crate) control_hull: Option<Aabb>,
 }
 
@@ -232,6 +233,7 @@ impl<'ir> NurbsChart<'ir> {
             collapsed_v: [None; 2],
             domain: [u, v],
             periods: surface.parameter_periods(),
+            seam_gap: [None; 2],
             control_hull: None,
         };
         chart.collapsed_v = chart.collapsed_v_sides(0.0);
@@ -241,18 +243,94 @@ impl<'ir> NurbsChart<'ir> {
             .map_or(0.0, |hull| hull.min_point().distance(hull.max_point()));
         chart.control_hull = base_hull.ok();
         for axis in 0..2 {
-            if chart.periods[axis].is_none() && chart.seam(axis, NURBS_SEAM_RATIO * size) {
-                let [low, high] = chart.domain[axis];
-                chart.periods[axis] = Some(high - low);
+            if chart.clamped(axis) {
+                let last = chart.counts()[axis] - 1;
+                let gap = side_gap(chart.side(axis, 0), chart.side(axis, last));
+                chart.seam_gap[axis] = gap;
+                if chart.periods[axis].is_none()
+                    && gap.is_some_and(|gap| gap <= NURBS_SEAM_RATIO * size)
+                {
+                    let [low, high] = chart.domain[axis];
+                    chart.periods[axis] = Some(high - low);
+                }
             }
         }
         Some(chart)
     }
 
+    pub(crate) fn detect_seams(&mut self, eval: &Eval<'_, '_>) -> Measure<()> {
+        let size = self
+            .control_hull
+            .as_ref()
+            .map_or(0.0, |hull| hull.min_point().distance(hull.max_point()));
+        for axis in 0..2 {
+            if self.seam_gap[axis].is_some() || self.clamped(axis) {
+                continue;
+            }
+            let fixed = if axis == 0 {
+                cadmpeg_ir::geometry::nurbs::SurfaceParameterAxis::U
+            } else {
+                cadmpeg_ir::geometry::nurbs::SurfaceParameterAxis::V
+            };
+            let end = |at: f64| {
+                eval.work.evaluate(eval.ctx, |admission| {
+                    cadmpeg_ir::eval::nurbs_surface_isocurve(admission, self.surface, fixed, at)
+                        .map_err(cadmpeg_ir::eval::EvaluationFailure::<Point3>::ResourceLimit)?
+                        .ok_or(cadmpeg_ir::eval::EvaluationFailure::NoValue)
+                })
+            };
+            let [low, high] = self.domain[axis];
+            let first = match end(low) {
+                Ok(curve) => curve,
+                Err(failure)
+                    if matches!(
+                        failure,
+                        MeasureFailure::Unavailable {
+                            reason: UnavailableReason::EvaluationNoValue,
+                            ..
+                        }
+                    ) =>
+                {
+                    continue
+                }
+                Err(failure) => return Err(failure),
+            };
+            let last = match end(high) {
+                Ok(curve) => curve,
+                Err(failure)
+                    if matches!(
+                        failure,
+                        MeasureFailure::Unavailable {
+                            reason: UnavailableReason::EvaluationNoValue,
+                            ..
+                        }
+                    ) =>
+                {
+                    continue
+                }
+                Err(failure) => return Err(failure),
+            };
+            let placement = self.placement;
+            let gap = side_gap(
+                first
+                    .weighted_poles()
+                    .map(|(point, weight)| (placement.point(point), weight)),
+                last.weighted_poles()
+                    .map(|(point, weight)| (placement.point(point), weight)),
+            );
+            self.seam_gap[axis] = gap;
+            if self.periods[axis].is_none() && gap.is_some_and(|gap| gap <= NURBS_SEAM_RATIO * size)
+            {
+                self.periods[axis] = Some(high - low);
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn closed_domain(&self, tolerance: f64) -> bool {
         (0..2).all(|axis| {
             self.periods[axis].is_some()
-                || self.seam(axis, tolerance)
+                || self.seam_gap[axis].is_some_and(|gap| gap <= tolerance)
                 || self.clamped(axis)
                     && self.collapsed(axis, 0, tolerance)
                     && self.collapsed(axis, self.counts()[axis] - 1, tolerance)
@@ -294,42 +372,6 @@ impl<'ir> NurbsChart<'ir> {
                 .map_or(1.0, cadmpeg_ir::scalar::NonZeroReal::get);
             Some((self.placement.point(self.surface.pole(u, v)?.get()), weight))
         })
-    }
-
-    fn seam(&self, axis: usize, tolerance: f64) -> bool {
-        if self.clamped(axis) {
-            let last = self.counts()[axis] - 1;
-            return side_gap(self.side(axis, 0), self.side(axis, last))
-                .is_some_and(|gap| gap <= tolerance);
-        }
-        let fixed = if axis == 0 {
-            cadmpeg_ir::geometry::nurbs::SurfaceParameterAxis::U
-        } else {
-            cadmpeg_ir::geometry::nurbs::SurfaceParameterAxis::V
-        };
-        let end = |at: f64| {
-            cadmpeg_ir::eval::nurbs_surface_isocurve(
-                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
-                self.surface,
-                fixed,
-                at,
-            )
-            .ok()
-            .flatten()
-        };
-        let [low, high] = self.domain[axis];
-        let (Some(first), Some(last)) = (end(low), end(high)) else {
-            return false;
-        };
-        let placement = self.placement;
-        side_gap(
-            first
-                .weighted_poles()
-                .map(|(point, weight)| (placement.point(point), weight)),
-            last.weighted_poles()
-                .map(|(point, weight)| (placement.point(point), weight)),
-        )
-        .is_some_and(|gap| gap <= tolerance)
     }
 
     fn collapsed(&self, axis: usize, side: usize, tolerance: f64) -> bool {
@@ -753,7 +795,13 @@ impl<'ir> Chart<'ir> {
     }
 
     pub(crate) fn settled(self, eval: &Eval<'_, '_>) -> Measure<Self> {
-        self.map_canal(|canal| canal.settled(eval))
+        match self {
+            Self::Nurbs(mut nurbs) => {
+                nurbs.detect_seams(eval)?;
+                Ok(Self::Nurbs(nurbs))
+            }
+            chart => chart.map_canal(|canal| canal.settled(eval)),
+        }
     }
 
     pub(crate) fn settled_at(self, eval: &Eval<'_, '_>, t: f64) -> Measure<Self> {
@@ -1973,20 +2021,29 @@ mod tests {
     }
     #[test]
     fn a_spindle_torus_with_negative_minor_radius_and_selected_sheet_is_not_self_intersecting() {
-        let torus = TorusChart {
+        let major = 2.0_f64;
+        let minor = -5.0_f64;
+        let angle = (-major / minor).acos();
+        let make = |sheet| TorusChart {
             center: Point3::new(0.0, 0.0, 0.0),
             e1: x(),
             e2: y(),
             axis: z(),
-            major: 2.0,
-            minor: -5.0,
-            sheet: Some(true),
+            major,
+            minor,
+            sheet,
             reversed: false,
             horn: false,
         };
-        let chart = Chart::Torus(torus);
-        assert!(torus.sheet_domain().is_some());
-        assert!(!chart.self_intersecting());
+        let outer = make(Some(true));
+        assert_eq!(
+            outer.sheet_domain(),
+            Some([angle, std::f64::consts::TAU - angle])
+        );
+        assert!(!Chart::Torus(outer).self_intersecting());
+        let inner = make(Some(false));
+        assert_eq!(inner.sheet_domain(), Some([-angle, angle]));
+        assert!(!Chart::Torus(inner).self_intersecting());
     }
 }
 

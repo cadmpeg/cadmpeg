@@ -579,11 +579,8 @@ fn edge_neighbours<'a, 'ir>(
     owners
         .face(face)
         .into_iter()
-        .flat_map(|face| face.loops.stated())
-        .filter_map(|loop_id| owners.loop_(loop_id.as_str()))
-        .flat_map(cadmpeg_ir::topology::Loop::coedges)
-        .filter_map(|coedge| owners.coedge(coedge.as_str()))
-        .flat_map(|coedge| owners.edge_coedges(coedge.edge.as_str()))
+        .flat_map(|face| owners.face_edges(face))
+        .flat_map(|edge| owners.edge_coedges(edge))
         .filter_map(|coedge| owners.coedge_face(coedge))
         .filter(move |other| *other != face)
 }

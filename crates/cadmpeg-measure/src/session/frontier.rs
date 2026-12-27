@@ -111,10 +111,15 @@ impl<T> State<'_, T> {
         }
     }
 
-    fn has_pending(&self) -> bool {
+    fn has_pending(&self, item_limit: usize, spare: usize) -> bool {
         match self.mode {
             FrontierMode::WeightedHeap { .. } => !self.heap.is_empty(),
-            FrontierMode::ContiguousBatches { .. } => self.next < self.results.len(),
+            FrontierMode::ContiguousBatches { .. } => {
+                self.next < self.results.len()
+                    && spare
+                        .checked_sub(self.spent)
+                        .is_some_and(|rem| rem >= item_limit)
+            }
         }
     }
 }
@@ -238,7 +243,7 @@ pub(super) fn run_frontier<T: Send>(
                 && !state.rejoin
                 && rejoins < REJOIN_LIMIT
                 && state.peak_active < helpers + 1
-                && state.has_pending()
+                && state.has_pending(item_limit, spare)
                 && cadmpeg_core::parallelism::available_helpers() > 0
             {
                 state.rejoin = true;
@@ -247,7 +252,11 @@ pub(super) fn run_frontier<T: Send>(
         };
         cadmpeg_core::parallelism::join_pool(helpers, &loop_body, loop_body);
         let mut state = frontier.lock().unwrap_or_else(PoisonError::into_inner);
-        if !state.rejoin || state.aborted || !state.has_pending() || rejoins >= REJOIN_LIMIT {
+        if !state.rejoin
+            || state.aborted
+            || !state.has_pending(item_limit, spare)
+            || rejoins >= REJOIN_LIMIT
+        {
             break;
         }
         state.rejoin = false;

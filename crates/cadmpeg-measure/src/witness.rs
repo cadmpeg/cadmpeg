@@ -35,7 +35,7 @@ use cadmpeg_core::decode::ResourceLimit;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::{Coedge, Face};
 
-use crate::body::closure;
+use crate::body::shell_closed;
 use crate::boundary::EdgeGeometry;
 use crate::boundary::FaceFrame;
 use crate::budget::PassAllowance;
@@ -284,17 +284,22 @@ impl<'ir> WitnessInput<'_, 'ir> {
         faces: &mut FastMap<&'ir str, FaceResult<'ir>>,
         votes: &mut Votes<'ir>,
     ) -> Result<bool, ResourceLimit> {
-        let mut groups: BTreeMap<&'ir str, &'ir str> = faces
+        let members: Vec<&'ir str> = faces
             .iter()
             .filter(|(_, result)| {
                 result.verdict == Verdict::Unconfirmed
                     && matches!(result.chart, Some(Chart::Sphere(_)))
             })
-            .map(|(id, _)| (*id, *id))
+            .map(|(id, _)| *id)
             .collect();
+        let index_of: FastMap<&'ir str, usize> = members
+            .iter()
+            .enumerate()
+            .map(|(index, &id)| (id, index))
+            .collect();
+        let mut parent: Vec<usize> = (0..members.len()).collect();
         let mut witnesses: BTreeMap<&'ir str, &'ir str> = BTreeMap::new();
-        let members: Vec<&'ir str> = groups.keys().copied().collect();
-        for face_id in members {
+        for (face_index, &face_id) in members.iter().enumerate() {
             let Some(face) = self.owners.face(face_id) else {
                 continue;
             };
@@ -312,29 +317,29 @@ impl<'ir> WitnessInput<'_, 'ir> {
                     let Some(other_face) = self.opposite_face(face_id, face, coedge) else {
                         continue;
                     };
+                    let Some(&other_index) = index_of.get(other_face) else {
+                        continue;
+                    };
                     let (Some(first), Some(second)) = (faces.get(face_id), faces.get(other_face))
                     else {
                         continue;
                     };
                     let key = (coedge.edge.as_str(), face_id, other_face);
-                    if !groups.contains_key(other_face)
-                        || !same_sphere(first, second)
+                    if !same_sphere(first, second)
                         || self.linked_vote(votes, key, first, second)? != Some(Vote::Agree)
                     {
                         continue;
                     }
-                    let keep = group_of(&groups, face_id);
-                    let merged = group_of(&groups, other_face);
-                    groups.insert(merged, keep);
+                    cadmpeg_ir::disjoint_set::union(&mut parent, face_index, other_index);
                     witnesses.insert(face_id, coedge.edge.as_str());
                     witnesses.insert(other_face, coedge.edge.as_str());
                 }
             }
         }
-        let mut components: BTreeMap<&'ir str, Vec<&'ir str>> = BTreeMap::new();
-        for face in groups.keys() {
+        let mut components: BTreeMap<usize, Vec<&'ir str>> = BTreeMap::new();
+        for (index, &face) in members.iter().enumerate() {
             components
-                .entry(group_of(&groups, face))
+                .entry(cadmpeg_ir::disjoint_set::root(&mut parent, index))
                 .or_default()
                 .push(face);
         }
@@ -490,7 +495,7 @@ impl<'ir> WitnessInput<'_, 'ir> {
         outer: bool,
     ) -> Option<(&'ir str, Verdict)> {
         let shell_faces = self.owners.stated_shell_faces(&shell.id);
-        if shell_faces.is_empty() || !closure(self.owners, faces, self.edges, shell).closed() {
+        if !shell_closed(self.owners, faces, self.edges, shell) {
             return None;
         }
         let handedness = match self.placements.get(body) {
@@ -531,14 +536,6 @@ impl<'ir> WitnessInput<'_, 'ir> {
             _ => None,
         }
     }
-}
-
-fn group_of<'ir>(groups: &BTreeMap<&'ir str, &'ir str>, face: &'ir str) -> &'ir str {
-    let mut current = face;
-    while let Some(parent) = groups.get(current).filter(|parent| **parent != current) {
-        current = parent;
-    }
-    current
 }
 
 fn same_sphere(first: &FaceResult<'_>, second: &FaceResult<'_>) -> bool {

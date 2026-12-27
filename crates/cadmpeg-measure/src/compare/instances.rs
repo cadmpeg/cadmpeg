@@ -19,9 +19,25 @@ use std::collections::BTreeMap;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
-use super::{Operand, Row, Rule};
+use super::{CompareCause, Operand, Row, Rule};
 use crate::instances::enumerate_instances;
 use crate::value::Unit;
+
+// resource-cap: MAX_EXACT_MATCHING_INSTANCES = N
+const MAX_EXACT_MATCHING_INSTANCES: usize = 256;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MatchUnavailable {
+    BudgetExceeded,
+    NonFinite,
+}
+
+impl MatchUnavailable {
+    const fn cause(self) -> CompareCause {
+        let _ = self;
+        CompareCause::Unavailable
+    }
+}
 
 pub(super) fn world_instances(ir: &CadIr) -> Option<BTreeMap<&str, Vec<Transform>>> {
     let instances = enumerate_instances(ir).ok()?;
@@ -49,10 +65,17 @@ fn deviation(a: Transform, b: Transform, scale: f64) -> f64 {
     translation.sqrt() + scale * linear
 }
 
-fn min_bottleneck_distance(first: &[Transform], second: &[Transform], scale: f64) -> f64 {
+fn min_bottleneck_distance(
+    first: &[Transform],
+    second: &[Transform],
+    scale: f64,
+) -> Result<f64, MatchUnavailable> {
     let n = first.len();
     if n == 0 {
-        return 0.0;
+        return Ok(0.0);
+    }
+    if !scale.is_finite() {
+        return Err(MatchUnavailable::NonFinite);
     }
     let x = |i: usize| second[i].affine_rows()[0][3];
     let mut order: Vec<_> = (0..n).collect();
@@ -66,6 +89,7 @@ fn min_bottleneck_distance(first: &[Transform], second: &[Transform], scale: f64
         let mut best = f64::INFINITY;
         let mut second_best = f64::INFINITY;
         let mut chosen = None;
+        let mut non_finite = false;
         let mut consider = |rank: usize| {
             let i = order[rank];
             let dx = (tx - x(i)).abs();
@@ -73,6 +97,10 @@ fn min_bottleneck_distance(first: &[Transform], second: &[Transform], scale: f64
                 return false;
             }
             let distance = deviation(*placement, second[i], scale);
+            if !distance.is_finite() {
+                non_finite = true;
+                return false;
+            }
             if distance < best {
                 second_best = best;
                 best = distance;
@@ -87,19 +115,31 @@ fn min_bottleneck_distance(first: &[Transform], second: &[Transform], scale: f64
                 break;
             }
         }
-        for &rank in active.range(..mid).rev() {
-            if !consider(rank) {
-                break;
+        if !non_finite {
+            for &rank in active.range(..mid).rev() {
+                if !consider(rank) {
+                    break;
+                }
             }
         }
-        if let Some(rank) = chosen {
-            greedy_max = greedy_max.max(best);
-            min_second_best = min_second_best.min(second_best);
-            active.remove(&rank);
+        if non_finite {
+            return Err(MatchUnavailable::NonFinite);
         }
+        let Some(rank) = chosen else {
+            return Err(MatchUnavailable::NonFinite);
+        };
+        greedy_max = greedy_max.max(best);
+        min_second_best = min_second_best.min(second_best);
+        active.remove(&rank);
+    }
+    if !greedy_max.is_finite() {
+        return Err(MatchUnavailable::NonFinite);
     }
     if greedy_max <= min_second_best {
-        return greedy_max;
+        return Ok(greedy_max);
+    }
+    if n > MAX_EXACT_MATCHING_INSTANCES {
+        return Err(MatchUnavailable::BudgetExceeded);
     }
     // Placements are close enough that greedy matching can depend on order;
     // binary search the minimum bottleneck distance with bipartite matching.
@@ -107,6 +147,9 @@ fn min_bottleneck_distance(first: &[Transform], second: &[Transform], scale: f64
     for (i, a) in first.iter().enumerate() {
         for (j, b) in second.iter().enumerate() {
             let d = deviation(*a, *b, scale);
+            if !d.is_finite() {
+                return Err(MatchUnavailable::NonFinite);
+            }
             distances.push((i, j, d));
         }
     }
@@ -135,7 +178,7 @@ fn min_bottleneck_distance(first: &[Transform], second: &[Transform], scale: f64
             low = mid;
         }
     }
-    candidates[low]
+    Ok(candidates[low])
 }
 
 pub(super) fn instance_rows(
@@ -149,6 +192,7 @@ pub(super) fn instance_rows(
     let mut counts = [0_usize; 2];
     let mut matched = true;
     let mut largest = 0.0_f64;
+    let mut unavailable = None;
     for (body_a, body_b) in pairs {
         let first = a.get(body_a).unwrap_or(&empty);
         let second = b.get(body_b).unwrap_or(&empty);
@@ -158,9 +202,37 @@ pub(super) fn instance_rows(
             matched = false;
             continue;
         }
-        largest = largest.max(min_bottleneck_distance(first, second, scale));
+        if unavailable.is_none() {
+            match min_bottleneck_distance(first, second, scale) {
+                Ok(distance) => largest = largest.max(distance),
+                Err(reason) => unavailable = Some(reason),
+            }
+        }
     }
-    let agrees = matched && largest <= tolerance;
+    let placement_row = match unavailable {
+        Some(reason) => Row {
+            quantity: "instance_placement".to_owned(),
+            unit: Some(Unit::Millimeter),
+            a: None,
+            b: None,
+            difference: None,
+            tolerance: Some(tolerance),
+            rule: Rule::NotCompared,
+            agrees: None,
+            cause: Some(reason.cause()),
+        },
+        None => Row {
+            quantity: "instance_placement".to_owned(),
+            unit: Some(Unit::Millimeter),
+            a: None,
+            b: None,
+            difference: matched.then_some(largest),
+            tolerance: Some(tolerance),
+            rule: Rule::Equal,
+            agrees: Some(matched && largest <= tolerance),
+            cause: None,
+        },
+    };
     vec![
         Row {
             quantity: "instances".to_owned(),
@@ -173,17 +245,7 @@ pub(super) fn instance_rows(
             agrees: Some(counts[0] == counts[1]),
             cause: None,
         },
-        Row {
-            quantity: "instance_placement".to_owned(),
-            unit: Some(Unit::Millimeter),
-            a: None,
-            b: None,
-            difference: matched.then_some(largest),
-            tolerance: Some(tolerance),
-            rule: Rule::Equal,
-            agrees: Some(agrees),
-            cause: None,
-        },
+        placement_row,
     ]
 }
 

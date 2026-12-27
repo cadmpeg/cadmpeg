@@ -50,23 +50,6 @@ pub(crate) fn shell_closed<'ir>(
         && closure(owners, faces, edges, shell).closed()
 }
 
-pub(crate) fn body_shells_closed<'ir>(
-    owners: &Owners<'_, 'ir>,
-    edges: &FastMap<&'ir str, EdgeGeometry<'_>>,
-    body: &Body,
-) -> bool {
-    let Some(regions) = owners.complete_body_shells(&body.id) else {
-        return false;
-    };
-    let no_faces = crate::fast_map();
-    let mut shells = regions
-        .into_iter()
-        .flatten()
-        .filter_map(|shell| owners.shell(shell.as_str()))
-        .peekable();
-    shells.peek().is_some() && shells.all(|shell| shell_closed(owners, &no_faces, edges, shell))
-}
-
 impl<'a> BodyInput<'a, '_> {
     pub(crate) fn row(&self, body: &Body) -> BodyMeasures {
         let id = body.id.as_str();
