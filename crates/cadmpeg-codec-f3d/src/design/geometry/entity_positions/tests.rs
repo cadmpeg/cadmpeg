@@ -9,8 +9,16 @@ use cadmpeg_ir::math::Point3;
 
 use super::EntityPositions;
 
-const START: Point3 = Point3::new(1.0, 2.0, 3.0);
-const END: Point3 = Point3::new(4.0, 5.0, 6.0);
+const START: Point3 = Point3 {
+    x: 1.0,
+    y: 2.0,
+    z: 3.0,
+};
+const END: Point3 = Point3 {
+    x: 4.0,
+    y: 5.0,
+    z: 6.0,
+};
 
 fn edge_state() -> AsmHistoricalTopology {
     AsmHistoricalTopology {
