@@ -540,6 +540,18 @@ impl StringPayload {
             && values.iter().all(Result::is_ok)
     }
 
+    pub(crate) fn unread_continuation_count(&self) -> usize {
+        let Self::Array {
+            values,
+            continuation,
+            ..
+        } = self
+        else {
+            return 0;
+        };
+        usize::from(continuation.is_some()) + values.iter().filter(|value| value.is_err()).count()
+    }
+
     pub(crate) fn element_count(&self) -> usize {
         match self {
             Self::Scalar { .. } => 1,
@@ -645,11 +657,7 @@ pub(crate) struct Persistence {
     pub(crate) real_values: TypedValues<RealRecord>,
     pub(crate) integer_values: TypedValues<IntegerRecord>,
     pub(crate) objects: Vec<ObjectRecord>,
-    pub(crate) incomplete_object_array_count: usize,
-    pub(crate) unresolved_object_value_count: usize,
     pub(crate) string_values: Vec<StringRecord>,
-    pub(crate) incomplete_string_array_count: usize,
-    pub(crate) unresolved_string_value_count: usize,
     pub(crate) unread_string_scalars: Vec<usize>,
     pub(crate) type_3_values: TypedValues<Type3Record>,
     pub(crate) type_4_values: TypedValues<Type4Record>,
@@ -661,6 +669,37 @@ pub(crate) struct Persistence {
 }
 
 impl Persistence {
+    /// The object arrays whose direct elements do not fill their extents.
+    pub(crate) fn incomplete_object_arrays(&self) -> impl Iterator<Item = &ObjectRecord> {
+        self.objects.iter().filter(|record| {
+            matches!(&record.payload, ObjectPayload::Array { elements, .. } if !elements.is_empty())
+                && !record.payload.is_complete()
+        })
+    }
+
+    /// The object rows whose payload has no known form.
+    pub(crate) fn unresolved_objects(&self) -> impl Iterator<Item = &ObjectRecord> {
+        self.objects
+            .iter()
+            .filter(|record| matches!(record.payload, ObjectPayload::Opaque { .. }))
+    }
+
+    /// The string arrays whose direct elements do not fill their first extent.
+    pub(crate) fn incomplete_string_arrays(&self) -> impl Iterator<Item = &StringRecord> {
+        self.string_values
+            .iter()
+            .filter(|record| record.payload.has_wrong_element_count())
+    }
+
+    /// The string rows, elements included, with a continuation that has no known form.
+    pub(crate) fn unresolved_string_value_count(&self) -> usize {
+        let arrays = self.string_values.iter();
+        self.unread_string_scalars.len()
+            + arrays
+                .map(|record| record.payload.unread_continuation_count())
+                .sum::<usize>()
+    }
+
     pub(crate) fn unread_string_scalar_ids(&self) -> impl Iterator<Item = SerializedOffsetId> + '_ {
         self.unread_string_scalars
             .iter()
@@ -1138,10 +1177,8 @@ fn link_parent_objects(scopes: &mut [Scope]) {
     }
 }
 
-fn object_records(data: &[u8], scopes: &[Scope]) -> (Vec<ObjectRecord>, usize, usize) {
+fn object_records(data: &[u8], scopes: &[Scope]) -> Vec<ObjectRecord> {
     let mut records = Vec::new();
-    let mut incomplete_arrays = 0usize;
-    let mut unresolved = 0usize;
     for scope in scopes {
         let mut direct_array_elements = BTreeMap::<usize, Vec<usize>>::new();
         for child in &scope.values {
@@ -1185,14 +1222,11 @@ fn object_records(data: &[u8], scopes: &[Scope]) -> (Vec<ObjectRecord>, usize, u
                 for offset in offsets {
                     elements.push(checked_object_node_id(*offset));
                 }
-                let payload = ObjectPayload::Array {
+                ObjectPayload::Array {
                     dimensions,
                     elements,
-                };
-                incomplete_arrays += usize::from(!offsets.is_empty() && !payload.is_complete());
-                payload
+                }
             } else {
-                unresolved += 1;
                 ObjectPayload::Opaque {
                     bytes: bytes.to_vec().into(),
                 }
@@ -1209,7 +1243,7 @@ fn object_records(data: &[u8], scopes: &[Scope]) -> (Vec<ObjectRecord>, usize, u
             });
         }
     }
-    (records, incomplete_arrays, unresolved)
+    records
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1281,10 +1315,8 @@ fn scalar_string_records<K: LegacyCode<Payload = StringValue>>(
     }
 }
 
-fn string_records(data: &[u8], scopes: &[Scope]) -> (Vec<StringRecord>, usize, usize, Vec<usize>) {
+fn string_records(data: &[u8], scopes: &[Scope]) -> (Vec<StringRecord>, Vec<usize>) {
     let mut records = Vec::new();
-    let mut incomplete_arrays = 0usize;
-    let mut unresolved = 0usize;
     let mut unread_scalars = Vec::new();
     for scope in scopes {
         let mut active_arrays = BTreeMap::<u32, (usize, u32)>::new();
@@ -1337,23 +1369,18 @@ fn string_records(data: &[u8], scopes: &[Scope]) -> (Vec<StringRecord>, usize, u
                 let mut values = Vec::new();
                 for child in children {
                     if let Some(continuation) = &child.continuation {
-                        unresolved += 1;
                         values.push(Err(continuation.clone()));
                     } else {
                         values.push(Ok(string_value(&data[child.payload.clone()])));
                     }
                 }
-                unresolved += usize::from(value.continuation.is_some());
-                let payload = StringPayload::Array {
+                StringPayload::Array {
                     dimensions,
                     values,
                     continuation: value.continuation.clone(),
-                };
-                incomplete_arrays += usize::from(payload.has_wrong_element_count());
-                payload
+                }
             } else {
                 if value.continuation.is_some() {
-                    unresolved += 1;
                     unread_scalars.push(value.offset);
                     continue;
                 }
@@ -1373,7 +1400,7 @@ fn string_records(data: &[u8], scopes: &[Scope]) -> (Vec<StringRecord>, usize, u
             });
         }
     }
-    (records, incomplete_arrays, unresolved, unread_scalars)
+    (records, unread_scalars)
 }
 
 struct ScalarGrammar<T> {
@@ -1633,14 +1660,8 @@ pub(crate) fn scan(
         }
     }
     link_parent_objects(&mut scopes);
-    let (objects, incomplete_object_array_count, unresolved_object_value_count) =
-        object_records(data, &scopes);
-    let (
-        mut string_values,
-        incomplete_string_array_count,
-        unresolved_string_value_count,
-        unread_string_scalars,
-    ) = string_records(data, &scopes);
+    let objects = object_records(data, &scopes);
+    let (mut string_values, unread_string_scalars) = string_records(data, &scopes);
     let mut type_3_values =
         scalar_string_records(data, &scopes, ValueKind::TYPE3, NullToken::RepresentsNull);
     let mut type_4_values =
@@ -1686,11 +1707,7 @@ pub(crate) fn scan(
         real_values,
         integer_values,
         objects,
-        incomplete_object_array_count,
-        unresolved_object_value_count,
         string_values,
-        incomplete_string_array_count,
-        unresolved_string_value_count,
         unread_string_scalars,
         type_3_values,
         type_4_values,
