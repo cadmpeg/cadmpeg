@@ -851,7 +851,7 @@ fn circular_component_pattern_reports_unkeyed_suppressed_and_dr925_assumption() 
         "unkeyed suppressed key must report 'a suppressed instance'"
     );
 
-    let mut keyed = circular_with(4, std::f64::consts::TAU, Some((true, vec![3])), false);
+    let mut keyed = circular_with(4, std::f64::consts::FRAC_PI_2, Some((true, vec![3])), false);
     list_components(&mut keyed, 1, &[2, 4], &held);
     let stated = Document::new([keyed]).occurrences(&held).stated();
     assert!(
