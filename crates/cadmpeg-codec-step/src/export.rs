@@ -536,6 +536,114 @@ mod tests {
                 && loss.message.contains("test:model:curve#input")
         }));
     }
+
+    #[test]
+    fn emit_pcurve_with_propagates_resource_limit() {
+        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+        use cadmpeg_ir::examples::unit_cube;
+        use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
+        use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+        use cadmpeg_ir::ids::PcurveId;
+        use cadmpeg_ir::math::Point2;
+        use std::collections::HashSet;
+
+        let mut ir = unit_cube().expect("unit cube fixture is admitted");
+        let pcurve_id = PcurveId::mint("test:model:pcurve#limit").unwrap();
+        ir.geometry.pcurves.push(Pcurve {
+            id: pcurve_id.clone(),
+            geometry: PcurveGeometry::Line(
+                LinePcurve::try_new(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)).unwrap(),
+            ),
+            metadata: PcurveMetadata::default(),
+        });
+        let coedge = &mut ir.geometry.coedges[0];
+        let coedge_id = coedge.id.clone();
+        let edge_id = coedge.edge.clone();
+        coedge.pcurves.push(cadmpeg_ir::topology::PcurveUse {
+            parameter_range: Some(DirectedParameterRange::new([0.0, 1.0]).unwrap()),
+            ..cadmpeg_ir::topology::PcurveUse::new(pcurve_id)
+        });
+        let arena = DecodeArena::new();
+        let mut policy = DecodePolicy::service();
+        policy.limits.max_entities = 0;
+        let context = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
+        assert!(context.charge_entities(1, "test charge").is_err());
+        let mut builder =
+            super::Builder::new(&ir, crate::StepSchema::Ap214, HashSet::new(), &context)
+                .expect("builder over the cube");
+        let associated = builder
+            .tables
+            .edge_coedges
+            .get(edge_id.as_str())
+            .expect("pcurve use on coedge")
+            .clone();
+        let use_ = associated
+            .into_iter()
+            .find(|u| u.coedge == coedge_id.as_str())
+            .expect("matching use");
+        let edge = builder
+            .tables
+            .edges
+            .get(edge_id.as_str())
+            .copied()
+            .expect("edge record");
+        let written = super::face_emit::emit_pcurve_with(&mut builder, use_, edge);
+        assert!(written.is_none());
+        assert!(
+            builder.precompute_error.is_some()
+                || builder.edge_split_error.is_some()
+                || builder.surface_error.is_some(),
+            "resource limit from directed_use_range must be recorded"
+        );
+    }
+
+    #[test]
+    fn emit_tessellations_omits_coordinates_list_for_omitted_body() {
+        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+        use cadmpeg_ir::examples::unit_cube;
+        use cadmpeg_ir::math::Point3;
+        use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationId, TessellationMesh};
+        use std::collections::HashSet;
+
+        let mut ir = unit_cube().expect("unit cube fixture is admitted");
+        let body = ir.geometry.bodies[0].id.clone();
+        ir.model.tessellations.push(
+            Tessellation::new(
+                TessellationId::mint("test:model:tessellation#omitted").unwrap(),
+                TessellationMesh::List {
+                    vertices: vec![
+                        Point3::new(0.0, 0.0, 0.0),
+                        Point3::new(1.0, 0.0, 0.0),
+                        Point3::new(0.0, 1.0, 0.0),
+                    ],
+                    triangles: vec![[0, 1, 2]],
+                },
+                Vec::new(),
+            )
+            .expect("one triangle")
+            .with_of(Meshed::Body {
+                body: body.clone(),
+                faces: Vec::new(),
+            }),
+        );
+        let arena = DecodeArena::new();
+        let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+        let mut builder = super::Builder::new(
+            &ir,
+            crate::StepSchema::Ap242Edition3,
+            HashSet::new(),
+            &context,
+        )
+        .expect("builder over the cube");
+        builder.tables.omitted_prototype_bodies.insert(body);
+        let graph = super::instances::lower(&ir);
+        builder.emit_tessellations(&graph);
+        let lines = builder.emitter.into_lines();
+        assert!(
+            !lines.iter().any(|line| line.contains("COORDINATES_LIST")),
+            "dropped mesh must not leave an orphan COORDINATES_LIST: {lines:?}"
+        );
+    }
 }
 
 fn write_header(

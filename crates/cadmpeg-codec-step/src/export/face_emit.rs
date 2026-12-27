@@ -2063,7 +2063,7 @@ fn emit_edge_segments_with<'a, S: EmitStore<'a>>(
     }
 }
 
-fn emit_pcurve_with<'a, S: EmitStore<'a>>(
+pub(super) fn emit_pcurve_with<'a, S: EmitStore<'a>>(
     s: &mut S,
     use_: PcurveUse<'a>,
     edge: &Edge,
