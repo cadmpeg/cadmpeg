@@ -34,15 +34,6 @@ pub fn scan_design_as(
     forced.scan_with_budget(input, &budget)
 }
 
-pub(crate) fn no_design_scan(format: &str, budget: &ScanBudget<'_>) -> DesignScan {
-    let mut scan = DesignScan::new(Some(format));
-    scan.finish(
-        budget,
-        Err(StopReason::Unsupported("reader has no design scan".into())),
-    );
-    scan
-}
-
 impl InputCatalog {
     /// Detects a reader and scans its listing while preserving a bounded prefix.
     #[doc(hidden)]
@@ -88,7 +79,7 @@ fn detect(
     let head = reader.take(input.window().len().min(8))?;
     if head
         .window()
-        .starts_with(&[0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1])
+        .starts_with(&cadmpeg_container::compound::MAGIC)
     {
         return Err(StopReason::Unsupported(
             "compound reader has no bounded feature scan".into(),

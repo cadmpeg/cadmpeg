@@ -11,10 +11,11 @@ use crate::nurbs::proc_surface::{
     ellipse_over, law_formula, nullable_embedded_pcurve, DecodedProceduralSurface,
     DecodedProceduralSurfaceDefinition, EmbeddedLawFormula,
 };
-use crate::nurbs::reader::{millimetres, normalized, Nullable, LEN_TO_MM};
+use crate::nurbs::reader::{normalized, Nullable};
 use crate::nurbs::support_chart::SupportChart;
 use crate::nurbs::toks::{self, Cur, SubtypeTable};
 use crate::sab::Token;
+use crate::units::{millimetres, LEN_TO_MM};
 use cadmpeg_ir::eval::nurbs_domain_knots;
 use cadmpeg_ir::geometry::helix::HelixSurfaceConstruction;
 use cadmpeg_ir::geometry::isoline::Isoline;

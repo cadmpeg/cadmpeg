@@ -5,7 +5,8 @@ use crate::brep::dense::{
     DenseEmit, IdCache, ReachableBits, RecordTableView, VisitedMarks, R_COEDGE, R_FACE,
 };
 use crate::brep::records::WireMembers;
-use crate::brep::{AsmBrep, Carriers, DecodePurpose, FastMap, FastSet, Reachable};
+use crate::brep::{AsmBrep, Carriers, DecodePurpose, Reachable};
+use crate::fast_hash::{FastMap, FastSet};
 use crate::kernel_header::RefWidth;
 use crate::nurbs;
 use crate::nurbs::proc_surface::DecodedProceduralSurfaceDefinition;

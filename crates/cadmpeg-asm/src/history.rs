@@ -1013,14 +1013,14 @@ fn place_revisions<'c>(
     Some(())
 }
 
-/// The slot of each of the `total` revisions of an archive whose revision
-/// identifiers are positions. `None` when a revision repeats or lies outside.
-fn dense_revision_slots<'c>(
+/// The slot of each of the `revisions` of an archive whose revision identifiers
+/// are positions. `None` when a revision repeats or lies outside.
+fn dense_revision_slots<'c, T>(
     active: usize,
-    total: usize,
+    revisions: &[T],
     changes: impl IntoIterator<Item = &'c EntityChange>,
 ) -> Option<Vec<Option<SlotId>>> {
-    let mut slots = vec![None; total];
+    let mut slots = vec![None; revisions.len()];
     place_revisions(active, changes, |revision, slot| {
         let cell = slots.get_mut(usize::try_from(revision).ok()?)?;
         cell.replace(slot).is_none().then_some(())
@@ -1063,7 +1063,7 @@ fn resolve_revisions(
     mut records: Vec<Record>,
 ) -> Option<Vec<Record>> {
     let changes = states.iter().flat_map(|state| &state.changes);
-    let slots = dense_revision_slots(active, records.len(), changes)?;
+    let slots = dense_revision_slots(active, &records, changes)?;
     let slot_of = |revision: i64| *slots.get(usize::try_from(revision).ok()?)?;
     let resolve_from = |first: usize, records: &mut [Record]| {
         records.iter_mut().enumerate().all(|(index, record)| {
@@ -1107,7 +1107,7 @@ pub fn historical_record_archive(
 ) -> Option<HashMap<i64, Record>> {
     let total = frames.active.len() + frames.archived.len();
     let mut slots =
-        crate::brep::FastMap::with_capacity_and_hasher(total, FastBuildHasher::default());
+        crate::fast_hash::FastMap::with_capacity_and_hasher(total, FastBuildHasher::default());
     place_revisions(
         frames.active.len(),
         states.iter().flat_map(|state| &state.changes),

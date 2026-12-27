@@ -16,8 +16,9 @@ use cadmpeg_ir::transform::Transform;
 use crate::asm_header;
 use crate::nurbs::proc_curve::{ContextFields, ProjectionTailFields};
 use crate::nurbs::reader::KnotLayout;
-use crate::nurbs::reader::{LEN_TO_MM, MAX_NURBS_DEGREE};
+use crate::nurbs::reader::MAX_NURBS_DEGREE;
 use crate::nurbs::toks::LexedPayload;
+use crate::units::LEN_TO_MM;
 
 const LENGTH_PER_MILLIMETRE: FiniteReal = match FiniteReal::new(1.0 / LEN_TO_MM) {
     Some(scale) => scale,
@@ -41,8 +42,8 @@ use cadmpeg_ir::ids::CurveId;
 /// Callers retain format-specific edit selection and pass each selected record
 /// to the typed field writers.
 pub struct AsmEditSet {
-    positions: std::sync::OnceLock<crate::brep::FastMap<usize, usize>>,
-    senses: std::sync::OnceLock<crate::brep::FastMap<i64, u8>>,
+    positions: std::sync::OnceLock<crate::fast_hash::FastMap<usize, usize>>,
+    senses: std::sync::OnceLock<crate::fast_hash::FastMap<i64, u8>>,
     definitions: std::sync::OnceLock<Vec<(usize, usize)>>,
     records: Vec<Record>,
     ref_width: RefWidth,
@@ -200,7 +201,7 @@ impl AsmEditSet {
     pub fn record(&self, index: usize) -> Option<&Record> {
         self.positions
             .get_or_init(|| {
-                let mut map = crate::brep::FastMap::default();
+                let mut map = crate::fast_hash::FastMap::default();
                 for (pos, record) in self.records.iter().enumerate() {
                     map.insert(record.index, pos);
                 }

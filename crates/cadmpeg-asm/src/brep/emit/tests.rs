@@ -5,7 +5,8 @@ use super::{
     CoedgeDecodeInputs, CurveSenseRefs,
 };
 use crate::brep::records::{FaceSidedness, TolerantCoedgeExtension};
-use crate::brep::{AsmBrep, Carriers, FastSet, Reachable};
+use crate::brep::{AsmBrep, Carriers, Reachable};
+use crate::fast_hash::FastSet;
 use crate::nurbs;
 use crate::nurbs::proc_curve::{
     EmbeddedSurfaceOffset, EmbeddedSurfaceOffsetLayout, ProceduralCurveConstruction,
@@ -938,7 +939,7 @@ fn invalid_embedded_use_curve_interval_keeps_independent_coedges() {
 
 #[test]
 fn legacy_tolerant_edge_tolerance_does_not_require_a_revision_field() {
-    use crate::brep::FastMap;
+    use crate::fast_hash::FastMap;
     for continuity in [false, true] {
         for value in [0.02, 0.0, -1.0] {
             let mut tokens = vec![
@@ -1428,7 +1429,7 @@ fn a_decode_counts_one_zero_axis_helix_record_once() {
 
 #[test]
 fn split_line_edges_keep_the_new_vertex_and_its_parameter() {
-    use crate::brep::FastMap;
+    use crate::fast_hash::FastMap;
     use cadmpeg_ir::ids::VertexId;
 
     let format = crate::asm_format!("f3d");

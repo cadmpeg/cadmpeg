@@ -12,10 +12,11 @@ use crate::nurbs::proc_curve::{
     take_base_curve, take_bounded_base_curve, take_bounded_support, take_support_pcurve, BaseCurve,
     EmbeddedSupport, StoredSupport, SupportSlot,
 };
-use crate::nurbs::reader::{millimetres, normalized, Nullable, LEN_TO_MM};
+use crate::nurbs::reader::{normalized, Nullable};
 use crate::nurbs::toks::{self, Cur, SubtypeTable};
 use crate::nurbs::two_section_skin::ruled_two_section_skin;
 use crate::sab::Token;
+use crate::units::{millimetres, LEN_TO_MM};
 use cadmpeg_core::decode::bounded_len;
 use cadmpeg_ir::geometry::blends::{BlendCrossSection, RollingBallSide, RollingBallSupportCurve};
 use cadmpeg_ir::geometry::nurbs::arc::RationalArc;

@@ -8,9 +8,9 @@
 //! the section that the record states for it.
 
 use crate::nurbs::proc_curve::{take_bounded_base_curve, BaseCurve};
-use crate::nurbs::reader::LEN_TO_MM;
 use crate::nurbs::toks::Cur;
 use crate::sab::Token;
+use crate::units::LEN_TO_MM;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3, NurbsSurface};
 use cadmpeg_ir::math::Point3;
 
@@ -30,10 +30,13 @@ struct Section {
 
 pub(super) fn ruled_two_section_skin(scope: &[Token]) -> Option<RuledSkin> {
     let mut cur = Cur::at(scope, 2);
-    cur.take_long()?;
-    if [cur.take_bool()?, cur.take_bool()?, cur.take_bool()?] != [false, true, false]
-        || cur.take_long()? != 2
-    {
+    let ruled = if cur.take_word("FALSE") {
+        cur.take_word("ISO") && cur.take_word("SKIN")
+    } else {
+        cur.take_long()?;
+        [cur.take_bool()?, cur.take_bool()?, cur.take_bool()?] == [false, true, false]
+    };
+    if !ruled || cur.take_long()? != 2 {
         return None;
     }
     let sections = [section(&mut cur, 0.0)?, section(&mut cur, 1.0)?];
@@ -107,10 +110,11 @@ fn section(cur: &mut Cur<'_>, parameter: f64) -> Option<Section> {
         || cur.take_ident()? != "null_surface"
         || cur.take_f64()? != 0.0
         || cur.take_str()? != "null_law"
-        || cur.take_ident()? != "null_pcurve"
     {
         return None;
     }
+    // A record without a revision integer ends the section at the law.
+    cur.take_word("null_pcurve");
     Some(section)
 }
 

@@ -36,7 +36,7 @@ use crate::materials::appearance_index::AppearanceIndex;
 use crate::writer::generate::native_geometry::native_support_pcurve;
 use crate::writer::generate::pcurve_supports::PcurveSupports;
 use crate::writer::primitives::normalized_face_sense_to_native;
-use cadmpeg_asm::nurbs::reader::LEN_TO_MM;
+use cadmpeg_asm::units::LEN_TO_MM;
 use cadmpeg_f3d_native::native::F3dNative;
 
 fn restore_value<T: Clone>(rest: Option<&mut RecordedValue<T>>, before: Option<&RecordedValue<T>>) {

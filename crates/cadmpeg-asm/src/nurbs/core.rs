@@ -4,11 +4,10 @@
 //! of the values that an edit of the stored bytes writes.
 
 use crate::kernel_header::RefWidth;
-use crate::nurbs::reader::{
-    collect_poles, is_periodic, BsplineMarker, KnotLayout, ReadPoles3, LEN_TO_MM,
-};
+use crate::nurbs::reader::{collect_poles, is_periodic, BsplineMarker, KnotLayout, ReadPoles3};
 use crate::nurbs::toks::{self, Cur, LexedPayload, Lookup};
 use crate::sab::Token;
+use crate::units::LEN_TO_MM;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface, NurbsSurfaceAxis};
 use std::ops::Range;
 

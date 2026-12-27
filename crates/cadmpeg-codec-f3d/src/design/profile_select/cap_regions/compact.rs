@@ -678,8 +678,11 @@ fn lateral_carrier_agrees(
     false
 }
 
-fn edge_surfaces(topology: &AsmHistoricalTopology, edge: i64) -> HashSet<i64> {
-    let mut surfaces = HashSet::new();
+fn edge_surfaces(
+    topology: &AsmHistoricalTopology,
+    edge: i64,
+) -> cadmpeg_f3d_native::history_records::fast_map::FastSet<i64> {
+    let mut surfaces = cadmpeg_f3d_native::history_records::fast_map::FastSet::default();
     for row in topology
         .coedge_topology
         .iter()

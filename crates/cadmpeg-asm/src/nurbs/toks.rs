@@ -357,7 +357,7 @@ fn walk_owned_markers(toks: &[Token]) -> (Vec<usize>, bool) {
 pub(super) struct SmallSeen {
     inline: [usize; 8],
     len: usize,
-    overflow: crate::brep::FastSet<usize>,
+    overflow: crate::fast_hash::FastSet<usize>,
 }
 
 impl SmallSeen {
@@ -1120,7 +1120,7 @@ const UNVISITED: usize = usize::MAX;
 
 pub(crate) struct ReferenceReach {
     def_count: usize,
-    local: crate::brep::FastMap<usize, usize>,
+    local: crate::fast_hash::FastMap<usize, usize>,
     global: Vec<usize>,
     order: Vec<usize>,
     low: Vec<usize>,
@@ -1136,7 +1136,7 @@ impl ReferenceReach {
     pub(crate) fn new(table: &SubtypeTable) -> Self {
         Self {
             def_count: table.defs.len(),
-            local: crate::brep::FastMap::default(),
+            local: crate::fast_hash::FastMap::default(),
             global: Vec::new(),
             order: Vec::new(),
             low: Vec::new(),

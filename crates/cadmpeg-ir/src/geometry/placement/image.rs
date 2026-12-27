@@ -71,7 +71,9 @@ impl Linear {
         self.similarity
     }
 
-    fn apply(&self, vector: Vector3) -> Vector3 {
+    /// The linear map applied to `vector`.
+    #[must_use]
+    pub fn apply(&self, vector: Vector3) -> Vector3 {
         self.columns[0].scale(vector.x)
             + self.columns[1].scale(vector.y)
             + self.columns[2].scale(vector.z)
@@ -139,13 +141,21 @@ impl UvMap {
         d: 1.0,
     };
 
-    const fn scaled(u: f64, v: f64) -> Self {
+    /// A diagonal parameter map scaling `u` and `v`.
+    #[must_use]
+    pub const fn scaled(u: f64, v: f64) -> Self {
         Self {
             a: u,
             b: 0.0,
             c: 0.0,
             d: v,
         }
+    }
+
+    /// The `(u, v)` scale factors where this map is diagonal.
+    #[must_use]
+    pub fn diagonal_scales(self) -> Option<[f64; 2]> {
+        self.is_diagonal().then_some([self.a, self.d])
     }
 
     /// The factor by which this map scales a signed area.

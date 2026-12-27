@@ -554,3 +554,22 @@ fn the_boundary_of_a_solid_meets_the_part_that_holds_it() {
     let away = boundary.placed(shifted(1.0, 1.0, 1.0)).expect("rigid");
     assert!(!away.meets(&faces, &ids, false));
 }
+
+#[test]
+fn a_reflected_placement_moves_a_boundary_and_keeps_outward_normals() {
+    let solid = block([0.0, 0.0, 0.0], [4.0, 5.0, 3.0]);
+    let target = block([-4.0, 0.0, 0.0], [0.0, 5.0, 3.0]);
+    let boundary = with_context(|ctx| Boundary::of_solid(ctx, &solid))
+        .expect("no refusal")
+        .expect("one solid");
+    let reflect_x = Transform::affine([
+        [-1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ])
+    .expect("reflection");
+    let placed = boundary
+        .placed(reflect_x)
+        .expect("reflection is orthogonal");
+    assert!(placed.covers(&BodyFaces::new(&target), &bodies(&target)));
+}
