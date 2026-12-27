@@ -52,6 +52,7 @@ pub(super) fn decode(
     aspects: &mut super::pmi::Aspects<'_>,
     ir: &mut CadIr,
     ctx: &DecodeContext<'_>,
+    compared_counts: &Claims,
 ) -> Result<StageOutcome<()>, CodecError> {
     let ValidationSources {
         input,
@@ -177,7 +178,7 @@ pub(super) fn decode(
             }
         };
         for &item_id in item_ids {
-            if given_up_items.contains(&item_id) {
+            if given_up_items.contains(&item_id) || compared_counts.contains(item_id) {
                 continue;
             }
             let Some(item) = exchange.records().get(item_id) else {

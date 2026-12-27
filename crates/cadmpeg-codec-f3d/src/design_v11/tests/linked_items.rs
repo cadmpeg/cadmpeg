@@ -142,7 +142,7 @@ fn a_group_folder_holds_the_linked_scopes_of_its_items() {
                 &stored,
                 &scopes,
                 &timelines,
-                &[],
+                crate::design_v11::timeline::ItemRecords::default(),
                 &[group],
                 &mut Vec::new(),
             )
@@ -246,7 +246,7 @@ fn scopes_of_an_item_that_change_one_history_out_of_order_are_parts_of_it() {
                 &stored,
                 &scopes,
                 &timelines,
-                &[],
+                crate::design_v11::timeline::ItemRecords::default(),
                 &[],
                 &mut Vec::new(),
             )
