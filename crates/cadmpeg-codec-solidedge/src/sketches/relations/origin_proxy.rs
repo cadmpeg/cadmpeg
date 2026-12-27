@@ -19,7 +19,7 @@ use crate::placement::placement;
 use crate::proxy::PROXY_CLASS;
 use crate::psm::{Cluster, TypeTable};
 use crate::reference_planes;
-use crate::slots::typed_one_slot;
+use crate::slots::{typed_one_slot, unit_axis};
 
 const REF_PLANE_CLASS: &str = "ReferencePlaneObject";
 
@@ -116,11 +116,8 @@ pub(super) fn resolve_ref_plane_line(
     }
     let raw_nx = rp_n.dot(*frame.x_axis.as_raw());
     let raw_ny = rp_n.dot(*frame.y_axis.as_raw());
-    let norm = raw_nx.hypot(raw_ny);
-    if (norm - 1.0).abs() > EPS_PERP_DOT {
-        return None;
-    }
-    let (nx, ny) = (raw_nx / norm, raw_ny / norm);
+    let across = *unit_axis(Vector3::new(raw_nx, raw_ny, 0.0), EPS_PERP_DOT)?.as_raw();
+    let (nx, ny) = (across.x, across.y);
     let rp_o = rp_plane.origin.get();
     let sk_o = frame.origin.get();
     let delta = Vector3::new(rp_o.x - sk_o.x, rp_o.y - sk_o.y, rp_o.z - sk_o.z);

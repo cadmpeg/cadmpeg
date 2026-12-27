@@ -4,6 +4,7 @@
 
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::units::UnitVector3;
 
 use crate::layout::double_value;
 use crate::psm::{Cluster, Object, TypeTable};
@@ -111,6 +112,29 @@ pub(crate) fn scalar_value(
         (DIMENSION_CLASS, JDim | Measure) => dimension_value(&found, what),
         _ => Err(format!("the {what} object is of class {class}")),
     }
+}
+
+/// The direction of `axis` where its length is one within `tolerance`.
+pub(crate) fn unit_axis(axis: Vector3, tolerance: f64) -> Option<UnitVector3> {
+    ((axis.norm() - 1.0).abs() <= tolerance)
+        .then(|| UnitVector3::normalized(axis))
+        .flatten()
+}
+
+/// A stored unit vector and a second one square to it, where their lengths are
+/// one within `unit` and their product is zero within `square`. The second
+/// direction is made square to the first.
+pub(crate) fn unit_axes(
+    [first, second]: [Vector3; 2],
+    unit: f64,
+    square: f64,
+) -> Option<[UnitVector3; 2]> {
+    unit_axis(second, unit)?;
+    if first.dot(second).abs() > square {
+        return None;
+    }
+    let first = unit_axis(first, unit)?;
+    Some([first, first.perpendicular_direction(second)?])
 }
 
 pub(crate) fn vec3_at(bytes: &[u8], at: usize) -> Option<Vector3> {

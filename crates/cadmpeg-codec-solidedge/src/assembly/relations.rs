@@ -61,7 +61,7 @@ use crate::layout::{
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
-use crate::slots::real_at;
+use crate::slots::{real_at, unit_axes, unit_axis};
 use crate::units::MM_PER_M;
 
 type OperandGroup = (usize, Option<usize>, usize);
@@ -159,10 +159,7 @@ fn vec3_at(bytes: &[u8], at: usize) -> Option<[f64; 3]> {
 }
 
 fn stored_unit(direction: [f64; 3]) -> Option<UnitVector3> {
-    let direction = Vector3::from(direction);
-    ((direction.norm() - 1.0).abs() <= EPS_UNIT_VEC)
-        .then(|| UnitVector3::normalized(direction))
-        .flatten()
+    unit_axis(direction.into(), EPS_UNIT_VEC)
 }
 
 /// Header tag and plane-geometry marker inside a `JAsmRefPlane` object (§9.7).
@@ -192,11 +189,11 @@ fn asm_ref_plane_pick(bytes: &[u8]) -> Option<PlaneRecord> {
     let point = vec3_at(bytes, frame_at)?;
     let normal = vec3_at(bytes, frame_at + 24)?;
     let x_axis = vec3_at(bytes, frame_at + 48)?;
-    let n_unit = stored_unit(normal)?;
-    let x_unit = stored_unit(x_axis)?;
-    if n_unit.as_raw().dot(*x_unit.as_raw()).abs() > EPS_UNIT_VEC {
-        return None;
-    }
+    unit_axes(
+        [normal, x_axis].map(Vector3::from),
+        EPS_UNIT_VEC,
+        EPS_UNIT_VEC,
+    )?;
     Some(PlaneRecord {
         point: point.map(|value| value * MM_PER_M),
         normal,

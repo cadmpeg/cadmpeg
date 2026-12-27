@@ -51,7 +51,8 @@ use crate::psm::{Cluster, Object, TypeTable};
 use crate::selection::input_selection;
 use crate::slots::ScalarSlot::{Double, JDim, Measure};
 use crate::slots::{
-    is, named, scalar_value, vec3_at, ScalarSlot, MARK_REF, SIDE_AGAINST, SIDE_ALONG, SIDE_BOTH,
+    is, named, scalar_value, unit_axis, vec3_at, ScalarSlot, MARK_REF, SIDE_AGAINST, SIDE_ALONG,
+    SIDE_BOTH,
 };
 use crate::units::MM_PER_M;
 
@@ -786,9 +787,6 @@ pub(crate) fn axis_at(
         .ok_or_else(|| "the axis object does not hold finite values".to_owned())?;
     let direction = vec3_at(found.bytes, ref_axis::DIRECTION)
         .ok_or_else(|| "the axis object does not hold finite values".to_owned())?;
-    if (direction.norm() - 1.0).abs() > EPS_AXIS_UNIT {
-        return Err("the axis direction is not a unit vector".to_owned());
-    }
     Ok(AxisValue {
         origin: FinitePoint3::new(Point3::new(
             point.x * MM_PER_M,
@@ -796,7 +794,7 @@ pub(crate) fn axis_at(
             point.z * MM_PER_M,
         ))
         .ok_or_else(|| "the axis point is not finite".to_owned())?,
-        direction: UnitVector3::normalized(direction)
+        direction: unit_axis(direction, EPS_AXIS_UNIT)
             .ok_or_else(|| "the axis direction is not a unit vector".to_owned())?,
     })
 }
