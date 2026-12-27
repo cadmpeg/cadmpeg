@@ -510,11 +510,7 @@ pub enum Targets {
 impl Targets {
     /// Bodies of the state `at` that the decoder does not read.
     pub const fn unread(at: Anchor) -> Self {
-        Self::Selected(Selection {
-            at,
-            picks: Picks::Unread,
-            native: None,
-        })
+        Self::Selected(Selection::new(at, Picks::Unread))
     }
 }
 

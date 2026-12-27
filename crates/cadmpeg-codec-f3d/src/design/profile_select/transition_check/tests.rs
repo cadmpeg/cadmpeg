@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{compare, Checked, Stored};
+use super::{compare, shows_part_of, Checked, Stored};
 use crate::design::geometry::ProfileGeometryWork;
-use crate::design::profile_select::ExtrudeProfileResolution;
+use crate::design::profile_select::{ExtrudeProfileResolution, ScopedExtrudeProfileResolution};
 use crate::design::profiles::{PlanarProfileRef, SketchProfileBoundaryUse, SketchProfileRegion};
 use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse, SketchGeometry};
+use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
@@ -72,6 +73,12 @@ fn stored(outline: &[usize], named: &[usize], closed: &[usize], complete: bool) 
 }
 
 fn check(shown: &PlanarProfileRef, stored: Stored) -> Checked {
+    with_circles(|sketch, resolution| compare(shown, stored, sketch, resolution))
+}
+
+fn with_circles<T>(
+    read: impl FnOnce(&Sketch, ScopedExtrudeProfileResolution<'_>) -> Result<T, CodecError>,
+) -> T {
     let entities = CIRCLES
         .iter()
         .enumerate()
@@ -114,7 +121,7 @@ fn check(shown: &PlanarProfileRef, stored: Stored) -> Checked {
             ctx,
         }
         .scoped(&[]);
-        compare(shown, stored, &sketch, resolution)
+        read(&sketch, resolution)
     })
     .unwrap()
 }
@@ -396,5 +403,26 @@ fn a_hole_that_is_picked_too_is_a_region_of_the_profile() {
             panic!("the stored rings: {shown:?}");
         };
         assert_eq!(profile, both);
+    }
+}
+
+#[test]
+fn a_shown_part_lies_in_the_area_and_beside_its_outline() {
+    let ring = || region(3, &[0]);
+    for (shown, area, is_part) in [
+        (ring(), disc(3), true),
+        (ring(), ring(), true),
+        // No curve around the area is around the disc inside it.
+        (disc(0), disc(3), false),
+        // The two share a curve, on its two sides.
+        (ring(), disc(0), false),
+        // The hole of the area lies inside the disc.
+        (disc(3), ring(), false),
+    ] {
+        let [shown, area] = [shown, area]
+            .map(|region| PlanarProfileRef::sketch_regions(sketch_id(), vec![region]).unwrap());
+        let part =
+            with_circles(|sketch, resolution| shows_part_of(&shown, &area, sketch, resolution));
+        assert_eq!(part, is_part, "{shown:?} in {area:?}");
     }
 }

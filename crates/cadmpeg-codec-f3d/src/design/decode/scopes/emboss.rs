@@ -144,10 +144,6 @@ fn reference(view: &mut View<'_>) -> Option<Located<u32>> {
     if view.u8()? != 1 {
         return None;
     }
-    let offset = u64_from_index(view.position());
-    let value = u32::try_from(view.u64_le()?).ok()?;
-    if value == 0 || view.take(2)? != [0; 2] {
-        return None;
-    }
-    Some(Located { value, offset })
+    let target = Located::read(view, |view| u32::try_from(view.u64_le()?).ok())?;
+    (target.value != 0 && view.take(2)? == [0; 2]).then_some(target)
 }

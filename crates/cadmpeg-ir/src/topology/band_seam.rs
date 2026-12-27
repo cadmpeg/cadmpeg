@@ -39,14 +39,8 @@ impl BandSeam {
             ],
             Vec::new(),
         )?;
-        let seam_use = |id: CoedgeId, partner: CoedgeId, sense| Coedge {
-            id,
-            owner_loop: owner.clone(),
-            edge: edge.id.clone(),
-            radial_next: partner,
-            sense,
-            use_curve: None,
-            pcurves: Vec::new(),
+        let seam_use = |id: CoedgeId, partner: CoedgeId, sense| {
+            Coedge::new(id, owner.clone(), edge.id.clone(), partner, sense)
         };
         let coedges = [
             seam_use(forward.clone(), reversed.clone(), Sense::Forward),

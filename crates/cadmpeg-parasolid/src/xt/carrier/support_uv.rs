@@ -51,6 +51,7 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{CurveId, PcurveId, ProceduralCurveId, SurfaceId};
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, FiniteVector3};
@@ -688,14 +689,11 @@ pub fn validated_support_uv_endpoint_witnesses(
     pending: &[PendingExt11SupportUv],
     validated_lanes: &BTreeSet<(ProceduralCurveId, usize)>,
 ) -> EndpointWitnesses {
-    let mut procedural_by_id = BTreeMap::new();
-    for procedural in &ir.geometry.procedural_curves {
-        procedural_by_id.insert(&procedural.id, procedural);
-    }
+    let records = TopologyRecords::new(&ir.geometry);
     let owners = ir.geometry.procedural_curve_owners();
     let mut witnesses: EndpointWitnesses = BTreeMap::new();
     for (procedural_id, samples, _, _) in pending {
-        let Some(procedural) = procedural_by_id.get(procedural_id).copied() else {
+        let Some(procedural) = records.procedural_curves(procedural_id.as_str()) else {
             continue;
         };
         let Some(owner) = owners.get(procedural.id.as_str()) else {
@@ -1626,30 +1624,7 @@ fn collect_blend_dependency_curves(
 ) -> Option<HashSet<ProceduralCurveId, FastBuildHasher>> {
     use cadmpeg_ir::geometry::CurveGeometry;
 
-    let curves: HashMap<&str, &CurveGeometry, FastBuildHasher> = ir
-        .geometry
-        .curves
-        .iter()
-        .map(|curve| (curve.id.as_str(), &curve.geometry))
-        .collect();
-    let procedural_curves: HashMap<&str, &ProceduralCurveDefinition, FastBuildHasher> = ir
-        .geometry
-        .procedural_curves
-        .iter()
-        .map(|curve| (curve.id.as_str(), curve.definition()))
-        .collect();
-    let surfaces: HashMap<&str, &SurfaceGeometry, FastBuildHasher> = ir
-        .geometry
-        .surfaces
-        .iter()
-        .map(|surface| (surface.id.as_str(), &surface.geometry))
-        .collect();
-    let procedural_surfaces: HashMap<&str, &ProceduralSurfaceDefinition, FastBuildHasher> = ir
-        .geometry
-        .procedural_surfaces
-        .iter()
-        .map(|surface| (surface.id.as_str(), surface.definition()))
-        .collect();
+    let records = TopologyRecords::new(&ir.geometry);
 
     let mut seen_curves: HashSet<&str, FastBuildHasher> =
         HashSet::with_hasher(FastBuildHasher::default());
@@ -1704,13 +1679,16 @@ fn collect_blend_dependency_curves(
 
     while !curve_queue.is_empty() || !surface_queue.is_empty() {
         while let Some(curve_id) = curve_queue.pop_front() {
-            let Some(CurveGeometry::Procedural { construction, .. }) =
-                curves.get(curve_id.as_str()).copied()
+            let Some(CurveGeometry::Procedural { construction, .. }) = records
+                .curves(curve_id.as_str())
+                .map(|curve| &curve.geometry)
             else {
                 continue;
             };
             dependencies.insert(construction.clone());
-            let definition = procedural_curves.get(construction.as_str()).copied()?;
+            let definition = records
+                .procedural_curves(construction.as_str())
+                .map(cadmpeg_ir::geometry::ProceduralCurve::definition)?;
             match definition {
                 ProceduralCurveDefinition::Intersection { context, .. } => {
                     for side in context.sides() {
@@ -1731,12 +1709,15 @@ fn collect_blend_dependency_curves(
             }
         }
         while let Some(surface_id) = surface_queue.pop_front() {
-            let Some(SurfaceGeometry::Procedural { construction, .. }) =
-                surfaces.get(surface_id.as_str()).copied()
+            let Some(SurfaceGeometry::Procedural { construction, .. }) = records
+                .surfaces(surface_id.as_str())
+                .map(|surface| &surface.geometry)
             else {
                 continue;
             };
-            let definition = procedural_surfaces.get(construction.as_str()).copied()?;
+            let definition = records
+                .procedural_surfaces(construction.as_str())
+                .map(cadmpeg_ir::geometry::ProceduralSurface::definition)?;
             match definition {
                 ProceduralSurfaceDefinition::Blend(blend) => {
                     if let Some(spine) = blend.spine() {

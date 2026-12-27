@@ -200,7 +200,7 @@ fn round_trip_and_check(ir: &CadIr) -> CadIr {
         .unwrap()
         .ir()
         .clone();
-    let check = cadmpeg_ir::validate::validate_neutral(&read).expect("validate read-back");
+    let check = cadmpeg_check::validate::validate_neutral(&read).expect("validate read-back");
     assert!(check.is_ok(), "findings: {:#?}", check.findings);
     read
 }

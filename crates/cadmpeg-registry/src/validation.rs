@@ -3,11 +3,11 @@
 use crate::InputCatalog;
 use std::collections::BTreeSet;
 
-use cadmpeg_core::{decode::DecodeContext, CodecError};
-use cadmpeg_ir::validate::{
+use cadmpeg_check::validate::{
     validate_neutral_with_index_for_decode,
     validate_neutral_with_source_fidelity_and_index_for_decode,
 };
+use cadmpeg_core::{decode::DecodeContext, CodecError};
 use cadmpeg_ir::{
     index::ModelIndex,
     report::check::{Finding, ValidationReport},

@@ -96,7 +96,7 @@ fn a_configuration_property_is_an_attribute_of_its_configuration() {
         );
     };
     assert_stated(decoded.ir());
-    assert!(cadmpeg_ir::validate_neutral(decoded.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
         .expect("validate the neutral model")
         .is_ok());
     let mut written = Vec::new();
@@ -144,7 +144,7 @@ fn decode_preserves_unresolved_active_configuration() {
         loss.code == crate::loss::SldprtLossCode::ConfigActiveIdentityUnresolved.kind()
             && loss.message.contains("0 of 3")
     }));
-    assert!(cadmpeg_ir::validate_neutral(decoded.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
         .expect("validate the neutral model")
         .is_ok());
 }
@@ -290,7 +290,7 @@ fn decode_merges_colliding_configuration_sites_with_disjoint_identities() {
         .iter()
         .all(|point| point.id.as_str().contains("@block@")));
     let report =
-        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(report.is_ok(), "validation findings: {:?}", report.findings);
 }
 
@@ -397,7 +397,7 @@ fn decode_uses_the_active_configuration_source_site() {
         "{}",
         unplaced.message
     );
-    assert!(cadmpeg_ir::validate_neutral(result.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .is_ok());
 }
@@ -578,7 +578,7 @@ fn an_empty_partition_takes_the_bodies_of_its_imported_features() {
         .map(|body| body.id.as_str())
         .collect();
     assert_eq!(ids.len(), 2);
-    assert!(cadmpeg_ir::validate_neutral(decoded.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
         .expect("validate the neutral model")
         .is_ok());
 }
@@ -648,7 +648,9 @@ fn a_partition_face_with_a_stored_tolerance_decodes() {
     assert_eq!(decoded.ir().geometry.faces.len(), 1);
     assert_eq!(decoded.ir().geometry.loops.len(), 1);
     assert_eq!(decoded.ir().geometry.coedges.len(), 3);
-    assert!(cadmpeg_ir::validate_neutral(decoded.ir()).unwrap().is_ok());
+    assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
+        .unwrap()
+        .is_ok());
 }
 
 /// A `Config-<configuration>-FeatureBodies/LocalBodies` block using the chained
@@ -732,7 +734,7 @@ fn a_partition_with_mixed_imported_bodies_merges_only_untouched_ones() {
     assert!(untaken_imported_bodies(&decoded).is_empty());
     assert_eq!(decoded.ir().geometry.bodies.len(), 3);
     assert_eq!(decoded.ir().geometry.faces.len(), 3);
-    assert!(cadmpeg_ir::validate_neutral(decoded.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
         .expect("validate the neutral model")
         .is_ok());
 }
@@ -869,7 +871,7 @@ fn an_alternate_partition_with_geometry_merges_its_untouched_imported_bodies() {
         .collect();
     assert_eq!(ids.len(), 3);
     assert!(ids.iter().any(|id| id.contains('+')));
-    assert!(cadmpeg_ir::validate_neutral(decoded.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
         .expect("validate the neutral model")
         .is_ok());
 }
@@ -1151,6 +1153,8 @@ fn imported_body_topology_preserves_wide_node_references() {
             .points
             .iter()
             .any(|point| point.position().get().y == 1.0));
-        assert!(cadmpeg_ir::validate_neutral(decoded.ir()).unwrap().is_ok());
+        assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
+            .unwrap()
+            .is_ok());
     }
 }

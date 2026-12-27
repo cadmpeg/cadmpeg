@@ -27,6 +27,7 @@ default = [
   "alibre",
   "catia",
   "catiav4",
+  "cgr",
   "creo",
   "dgn",
   "dwg",
@@ -34,6 +35,7 @@ default = [
   "edrawings",
   "f3d",
   "fcstd",
+  "ifc",
   "iges",
   "inventor",
   "ironcad",
@@ -51,6 +53,7 @@ default = [
   "shapr3d",
   "skp",
   "sldprt",
+  "slvs",
   "solidcraft",
   "solidedge",
   "step",
@@ -70,6 +73,7 @@ default = [
 alibre = ["cadmpeg-registry/alibre"]
 catia = ["cadmpeg-registry/catia", "dep:cadmpeg-codec-catia"]
 catiav4 = ["cadmpeg-registry/catiav4"]
+cgr = ["cadmpeg-registry/cgr"]
 creo = ["cadmpeg-registry/creo", "dep:cadmpeg-codec-creo"]
 dgn = ["cadmpeg-registry/dgn"]
 dwg = ["cadmpeg-registry/dwg"]
@@ -77,6 +81,7 @@ dxf = ["cadmpeg-registry/dxf"]
 edrawings = ["cadmpeg-registry/edrawings"]
 f3d = ["cadmpeg-registry/f3d", "dep:cadmpeg-codec-f3d"]
 fcstd = ["cadmpeg-registry/fcstd", "dep:cadmpeg-codec-freecad"]
+ifc = ["cadmpeg-registry/ifc"]
 iges = ["cadmpeg-registry/iges", "dep:cadmpeg-codec-iges"]
 inventor = ["cadmpeg-registry/inventor"]
 ironcad = ["cadmpeg-registry/ironcad"]
@@ -94,6 +99,7 @@ scdoc = ["cadmpeg-registry/scdoc"]
 shapr3d = ["cadmpeg-registry/shapr3d"]
 skp = ["cadmpeg-registry/skp"]
 sldprt = ["cadmpeg-registry/sldprt", "dep:cadmpeg-codec-sldprt"]
+slvs = ["cadmpeg-registry/slvs"]
 solidcraft = ["cadmpeg-registry/solidcraft"]
 solidedge = ["cadmpeg-registry/solidedge"]
 step = ["cadmpeg-registry/step", "dep:cadmpeg-codec-step"]
@@ -105,6 +111,7 @@ zw3d = ["cadmpeg-registry/zw3d"]
 # /generated: format features
 
 [dependencies]
+cadmpeg-check.workspace = true
 cadmpeg-core.workspace = true
 cadmpeg-derive.workspace = true
 cadmpeg-container.workspace = true

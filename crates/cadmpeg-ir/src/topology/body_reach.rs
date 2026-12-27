@@ -11,7 +11,7 @@ use crate::document::Topology;
 use crate::geometry::pcurve::{Pcurve, PcurveMetadata};
 use crate::geometry::{
     CompositeCurveSegments, Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry,
-    Surface,
+    Surface, SurfaceGeometry,
 };
 use crate::identity_hash::FastBuildHasher;
 use crate::ids::{
@@ -430,6 +430,31 @@ impl Topology {
         subset
     }
 
+    /// [`Self::subset`] with each surface and each curve that has a cached
+    /// construction in its solved form, and without references to source
+    /// objects.
+    #[must_use]
+    pub fn solved_subset(&self, keep: impl Fn(&str) -> bool) -> Self {
+        let mut subset = self.subset(keep);
+        for surface in &mut subset.surfaces {
+            surface.source_object = None;
+            if let SurfaceGeometry::Procedural { cache, .. } = &mut surface.geometry {
+                if let Some(cache) = cache.take() {
+                    surface.geometry = SurfaceGeometry::Solved(cache);
+                }
+            }
+        }
+        for curve in &mut subset.curves {
+            curve.source_object = None;
+            if let CurveGeometry::Procedural { cache, .. } = &mut curve.geometry {
+                if let Some(cache) = cache.take() {
+                    curve.geometry = CurveGeometry::Solved(cache);
+                }
+            }
+        }
+        subset
+    }
+
     /// [`Self::subset`] in place, without copies of the records that stay.
     pub fn cut_to(&mut self, keep: impl Fn(&str) -> bool) {
         let left_out: Vec<_> = self
@@ -449,4 +474,4 @@ impl Topology {
 }
 
 #[cfg(test)]
-pub(crate) mod tests;
+mod tests;

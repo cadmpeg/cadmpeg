@@ -62,7 +62,8 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub(crate) const fn name(self) -> &'static str {
+    #[doc(hidden)]
+    pub const fn name(self) -> &'static str {
         match self {
             Self::Point => "point",
             Self::Direction => "direction",
@@ -105,7 +106,8 @@ macro_rules! each_kind {
 }
 
 impl<'a> ConstructionView<'a> {
-    pub(crate) const fn kind(self) -> Kind {
+    #[doc(hidden)]
+    pub const fn kind(self) -> Kind {
         match self {
             Self::Point(_) => Kind::Point,
             Self::Direction(_) => Kind::Direction,
@@ -116,23 +118,28 @@ impl<'a> ConstructionView<'a> {
         }
     }
 
-    pub(crate) fn inputs(self) -> &'a [ConstructionInput] {
+    #[doc(hidden)]
+    pub fn inputs(self) -> &'a [ConstructionInput] {
         each_kind!(self, construction => &construction.inputs)
     }
 
-    pub(crate) fn after(self) -> &'a [PostStep] {
+    #[doc(hidden)]
+    pub fn after(self) -> &'a [PostStep] {
         each_kind!(self, construction => &construction.after)
     }
 
-    pub(crate) fn solution(self) -> Option<u32> {
+    #[doc(hidden)]
+    pub fn solution(self) -> Option<u32> {
         each_kind!(self, construction => construction.solution)
     }
 
-    pub(crate) fn has_resolved(self) -> bool {
+    #[doc(hidden)]
+    pub fn has_resolved(self) -> bool {
         each_kind!(self, construction => construction.resolved.is_some())
     }
 
-    pub(crate) fn resolved_in(self) -> Vec<&'a ConfigurationId> {
+    #[doc(hidden)]
+    pub fn resolved_in(self) -> Vec<&'a ConfigurationId> {
         each_kind!(self, construction => construction.resolved_in.keys().collect())
     }
 }
@@ -491,7 +498,8 @@ pub enum AnyConstruction {
 }
 
 impl AnyConstruction {
-    pub(crate) const fn view(&self) -> ConstructionView<'_> {
+    #[doc(hidden)]
+    pub const fn view(&self) -> ConstructionView<'_> {
         match self {
             Self::Point(construction) => ConstructionView::Point(construction),
             Self::Direction(construction) => ConstructionView::Direction(construction),

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::line_reference_tail_axes;
+use super::line_block_axes;
 
 fn version_3400_record() -> Vec<u8> {
     let mut payload = Vec::new();
@@ -19,10 +19,12 @@ fn version_3400_record() -> Vec<u8> {
 #[test]
 fn version_3400_record_is_a_line_block_only_at_a_later_or_unknown_version() {
     let payload = version_3400_record();
-    assert!(line_reference_tail_axes(&payload, 0, payload.len(), Some(3400)).is_empty());
+    assert!(line_block_axes(&payload, 0, payload.len(), Some(3400), |_| true).is_empty());
     for version in [Some(3800), None] {
         assert_eq!(
-            line_reference_tail_axes(&payload, 0, payload.len(), version).len(),
+            line_block_axes(&payload, 0, payload.len(), version, |block| block
+                .terminated)
+            .len(),
             1,
             "{version:?}"
         );

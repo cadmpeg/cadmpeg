@@ -55,9 +55,7 @@ pub(super) fn first_on_left(
             [class::FROM_SKETCH_ENTITY, producer, ..] if producer == source => true,
             _ => return None,
         };
-        let face = context.faces.iter().find(|row| row.id == identity.target)?;
-        let mut surfaces = context.surfaces.iter();
-        let surface = surfaces.find(|row| row.id == face.surface)?;
+        let surface = context.surface_of(&identity.target)?;
         let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) = &surface.geometry else {
             return None;
         };
