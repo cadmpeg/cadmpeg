@@ -2428,17 +2428,46 @@ Each type below is given by the JSON Schema of its wire form, generated from the
 
 ```json
 {
-  "description": "ASM intersection record: the boolean that follows the discontinuity arrays.\n\nAn intersection states it only where the source did. A stated `false`\nstays `false`.",
-  "type": "object",
-  "properties": {
-    "discontinuity_flag": {
-      "description": "Native boolean following the discontinuity arrays.",
-      "type": "boolean"
+  "description": "Fields that an ASM intersection record states after its support context.\n\nAn intersection states them only where the source did. A stated `false`\nstays `false`.",
+  "oneOf": [
+    {
+      "description": "Layout whose support context precedes the solved cache.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "context_first"
+        },
+        "discontinuity_flag": {
+          "description": "Native boolean following the discontinuity arrays.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "discontinuity_flag"
+      ]
+    },
+    {
+      "description": "Layout whose solved cache precedes the support context.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "cache_first"
+        },
+        "form": {
+          "description": "Cache-first serializer fields, with the solved-cache tolerance.",
+          "$ref": "#/$defs/CacheFirstCurveForm"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "form"
+      ]
     }
-  },
-  "additionalProperties": false,
-  "required": [
-    "discontinuity_flag"
   ]
 }
 ```
@@ -5415,7 +5444,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           "$ref": "#/$defs/IntcurveSupportContext"
         },
         "asm": {
-          "description": "ASM intersection record, absent when the source states none.",
+          "description": "ASM record fields, absent when the source states none. A cache-first\nform excludes `cache`.",
           "$ref": "#/$defs/IntersectionAsm"
         },
         "cache": {

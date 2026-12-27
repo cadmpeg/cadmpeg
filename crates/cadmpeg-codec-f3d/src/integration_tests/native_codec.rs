@@ -955,8 +955,16 @@ fn an_edit_of_a_cache_first_curve_writes_its_stored_layout() {
         edited.geometry.procedural_curves[0]
             .edit_definition(|definition| *definition = expected.clone());
         let mut written = Vec::new();
-        crate::test_support::plan_inherited_write(&edited, result.source_fidelity(), &mut written)
-            .expect("an edit of a cache-first curve");
+        let path = crate::test_support::plan_inherited_write(
+            &edited,
+            result.source_fidelity(),
+            &mut written,
+        )
+        .expect("an edit of a cache-first curve");
+        assert!(
+            matches!(path, cadmpeg_ir::codec::write::WritePath::Patched { .. }),
+            "{path:?} for {expected:?}"
+        );
         let regenerated = crate::test_support::native_fixture::decode_full(&written);
         assert_eq!(
             regenerated.ir().geometry.procedural_curves[0].definition(),
