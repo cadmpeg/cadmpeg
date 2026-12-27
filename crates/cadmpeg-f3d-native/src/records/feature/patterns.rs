@@ -1196,6 +1196,36 @@ mod tests {
     }
 
     #[test]
+    fn single_active_axis_accepts_instances_when_other_axis_has_zero_extent() {
+        let wire = super::DesignRectangularPatternConstructionWire {
+            u_count: 3,
+            v_count: 2,
+            u_extent: 10.0,
+            v_extent: 0.0,
+            owner_record_indices: [1, 2, 3, 4],
+            value_offsets: [10, 20, 30, 40],
+            instances: None,
+            instance_search_cap: None,
+            directions: Vec::new(),
+            secondary_direction: None,
+            distribution: None,
+        };
+        let mut construction = super::DesignRectangularPatternConstruction::try_from(wire).unwrap();
+        assert_eq!(construction.active_direction_count(), 1);
+        assert_eq!(construction.single_run(), Some((3, 10.0)));
+        let instances = super::DesignRectangularPatternInstances::try_from(
+            super::DesignRectangularPatternInstancesWire {
+                record_indices: vec![10, 11, 12],
+                transforms: vec![super::SketchPlacementMatrix::IDENTITY; 3],
+                transform_offsets: vec![100, 200, 300],
+                component_occurrences: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(construction.try_set_instances(Some(instances)), Ok(()));
+    }
+
+    #[test]
     fn suppressed_instance_keys_name_their_grid_positions() {
         for (key, position) in [(1, [0, 0]), (2, [0, 1]), (3, [1, 0]), (5, [1, 1])] {
             assert_eq!(super::suppressed_instance_position(key), Some(position));

@@ -1282,3 +1282,115 @@ impl DesignWorkPointInput {
 }
 
 mod serialize;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn work_point_selection_round_trips_serialization_form_one() {
+        let guid =
+            |s: &str| DesignRelaxedGuidText::try_from(s.to_owned()).expect("valid relaxed guid");
+        let class_tag: DesignClassTag = "311".to_owned().try_into().expect("valid class tag");
+        let asset_id = guid("11111111-1111-1111-1111-111111111111");
+        let context_id = guid("22222222-2222-2222-2222-222222222222");
+
+        let origin = DesignWorkPointOriginPlaneSelection::try_new(
+            10,
+            DesignWorkPointOriginPlaneSelectionDraft {
+                class_tag: class_tag.clone(),
+                asset_id: asset_id.clone(),
+                asset_id_offset: 100,
+                context_id: context_id.clone(),
+                context_id_offset: 200,
+                serialization_form: SelectionSerializationForm::One,
+                identity_record_index: 13,
+                identity_record_offset: 300,
+                primary_identity: 42,
+                primary_identity_offset: 321,
+                plane: 0,
+                next_record_index: 14,
+                next_byte_offset: 329,
+            },
+        )
+        .unwrap();
+        let plane = DesignWorkPointPlaneSelection::try_new(
+            20,
+            DesignWorkPointPlaneSelectionDraft {
+                class_tag: class_tag.clone(),
+                asset_id: asset_id.clone(),
+                asset_id_offset: 100,
+                context_id: context_id.clone(),
+                context_id_offset: 200,
+                serialization_form: SelectionSerializationForm::One,
+                identity_record_index: 23,
+                identity_record_offset: 300,
+                primary_identity: 43,
+                primary_identity_offset: 321,
+                work_plane_scope_record_index: 5,
+                next_record_index: 24,
+                next_byte_offset: 329,
+            },
+        )
+        .unwrap();
+        let sketch_point = DesignWorkPointSketchPointSelection::try_new(
+            30,
+            DesignWorkPointSketchPointSelectionDraft {
+                class_tag,
+                asset_id,
+                asset_id_offset: 100,
+                context_id,
+                context_id_offset: 200,
+                serialization_form: SelectionSerializationForm::One,
+                identity_record_index: 33,
+                identity_record_offset: 300,
+                identity_form: DesignWorkPointSketchPointIdentityForm::Compact,
+                sketch_record_index: 7,
+                sketch_record_index_offset: 300
+                    + u64_from_index(
+                        DesignWorkPointSketchPointIdentityForm::Compact
+                            .sketch_record_index_offset(),
+                    ),
+                point_persistent_id: 99,
+                point_persistent_id_offset: 300
+                    + u64_from_index(
+                        DesignWorkPointSketchPointIdentityForm::Compact
+                            .point_persistent_id_offset(),
+                    ),
+                point_native_id: "f3d:Design/BulkStream.dat:sketch-point#99".into(),
+                next_record_index: 34,
+                next_byte_offset: 300
+                    + u64_from_index(DesignWorkPointSketchPointIdentityForm::Compact.len()),
+            },
+        )
+        .unwrap();
+
+        for (record_index, carrier) in [
+            (
+                10,
+                DesignWorkPointInputCarrier::OriginPlane { selection: origin },
+            ),
+            (
+                20,
+                DesignWorkPointInputCarrier::WorkPlane { selection: plane },
+            ),
+            (
+                30,
+                DesignWorkPointInputCarrier::SketchPoint {
+                    selection: sketch_point,
+                },
+            ),
+        ] {
+            let input =
+                DesignWorkPointInput::try_new(record_index, 50, Some(Box::new(carrier))).unwrap();
+            let json = serde_json::to_value(&input).unwrap();
+            assert_eq!(
+                json["carrier"]["selection"]["serialization_form"],
+                serde_json::json!(1),
+                "serialization_form must be preserved for record_index {record_index}"
+            );
+            let round_tripped: DesignWorkPointInput = serde_json::from_value(json).unwrap();
+            assert_eq!(round_tripped, input);
+        }
+    }
+}
