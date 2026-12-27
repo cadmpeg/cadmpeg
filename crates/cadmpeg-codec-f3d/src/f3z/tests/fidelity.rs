@@ -610,3 +610,77 @@ fn t26_zero_copy_root_and_outer_f3z_arc_parity_and_evictable_member_entry_buffer
     );
     assert!(tight_pool.ledger().live_bytes() <= tight_budget);
 }
+
+/// The item changes the history after its linked scope does, so the linked
+/// scope is a part of the item where both bind this history.
+#[test]
+fn an_archive_root_keeps_its_history_bindings_without_a_walk_of_its_states() {
+    use crate::test_support::reverse_normal::{timeline, STREAM};
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDemand, DecodePolicy, Product};
+    use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+
+    let root = crate::test_support::zip_fixture::f3d_with_smbh_and_protein(
+        &crate::test_support::smbh_geometry_fixture::synthetic_geometry_with_insert_history_smbh(),
+    );
+    let archive = f3z_archive("root.f3d", &[("root.f3d", &root)]);
+    let features = |bound: bool| {
+        let arena = DecodeArena::new();
+        let (ctx, view) = DecodeContext::from_root_bytes_at(
+            &archive,
+            &arena,
+            &DecodePolicy::default(),
+            DecodeDemand::everything().without(Product::StoredStates),
+        )
+        .unwrap();
+        let session = crate::F3dCodec.open_archive(&ctx, view).unwrap();
+        let mut members = session
+            .members()
+            .iter()
+            .map(|member| session.decode_member(member.id()).unwrap())
+            .collect::<Vec<_>>();
+        let root = members
+            .iter_mut()
+            .find(|member| member.id() == "root.f3d")
+            .unwrap();
+        let scopes = [(101, 3), (102, 2)].map(|(record, state)| {
+            let mut scope = DesignParameterScope::try_empty(
+                &format!("{STREAM}:design-parameter-scope#{record}"),
+                DesignFeatureKind::Extrude,
+                record,
+            )
+            .unwrap();
+            scope
+                .try_edit(|draft| {
+                    draft.history_state_id = Some(state);
+                    draft.previous_history_state_id = Some(state - 1);
+                    draft.layout_fixture_tail();
+                })
+                .unwrap();
+            if record == 101 {
+                scope.linked_scopes = vec![101, 102];
+            }
+            scope
+        });
+        if bound {
+            let history = "f3d:BREP.synthetic.smbh:asm-history#0";
+            root.walk.scope_histories = scopes
+                .iter()
+                .map(|scope| (scope.id.clone(), history.to_owned()))
+                .collect();
+        }
+        let decoded = root.decoded.as_mut().unwrap().as_mut().unwrap();
+        let namespace = decoded
+            .ir
+            .native
+            .namespace_any_mut(cadmpeg_ir::codec_id!("f3d"));
+        cadmpeg_f3d_native::native::set_parameter_scopes_arena(&ctx, namespace, &scopes).unwrap();
+        namespace
+            .set_arena(&ctx, "design_feature_timelines", &[timeline(&[101])])
+            .unwrap();
+        let composed =
+            EditableDecodeResult::from(session.compose(members, &Default::default()).unwrap());
+        composed.ir().design.features.len()
+    };
+    assert_eq!(features(false), 2);
+    assert_eq!(features(true), 1);
+}
