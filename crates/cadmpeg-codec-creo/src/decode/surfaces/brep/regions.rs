@@ -551,6 +551,14 @@ fn polygon_point_side(polygon: &[[f64; 2]], point: [f64; 2]) -> PointSide {
     }
 }
 
+fn shares_exact_edge(first: [f64; 2], second: [f64; 2], other: &[[f64; 2]]) -> bool {
+    other.iter().enumerate().any(|(index, start)| {
+        let end = other[(index + 1) % other.len()];
+        (parameter_points_agree(first, *start) && parameter_points_agree(second, end))
+            || (parameter_points_agree(first, end) && parameter_points_agree(second, *start))
+    })
+}
+
 fn unshared_points_and_midpoints(polygon: &[[f64; 2]], other: &[[f64; 2]]) -> Vec<[f64; 2]> {
     let mut points = Vec::new();
     for (index, point) in polygon.iter().enumerate() {
@@ -561,7 +569,9 @@ fn unshared_points_and_midpoints(polygon: &[[f64; 2]], other: &[[f64; 2]]) -> Ve
             points.push(*point);
         }
         let next = polygon[(index + 1) % polygon.len()];
-        points.push([0.5 * (point[0] + next[0]), 0.5 * (point[1] + next[1])]);
+        if !shares_exact_edge(*point, next, other) {
+            points.push([0.5 * (point[0] + next[0]), 0.5 * (point[1] + next[1])]);
+        }
     }
     points
 }
