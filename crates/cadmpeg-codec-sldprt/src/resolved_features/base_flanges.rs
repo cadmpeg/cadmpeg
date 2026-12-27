@@ -277,14 +277,14 @@ mod tests {
     }
 
     #[test]
-    fn lanes_that_disagree_state_nothing() {
+    fn lanes_that_disagree_on_the_side_keep_the_objects_that_they_share() {
         let flanges = read(&[sheet()], &[stream((0, 1)), stream((0, 0))]);
         assert_eq!(
             flanges,
             vec![BaseFlange {
                 feature: "flange".into(),
-                profile: None,
-                template: None,
+                profile: Some("profile".into()),
+                template: Some("template".into()),
                 side: None,
                 first_flag_unread: false,
             }]

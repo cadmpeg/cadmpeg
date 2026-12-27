@@ -357,3 +357,186 @@ fn minor_arc_angles_crossing_pi_keeps_end_above_start() {
     assert!((start_b - 2.5).abs() < eps);
     assert!(((end_b - start_b) - (std::f64::consts::TAU - 5.0)).abs() < eps);
 }
+
+fn arc_of(geometry: &SketchGeometry) -> (Point2, f64, f64) {
+    let SketchGeometryDefinition::Arc {
+        center,
+        start_angle,
+        end_angle,
+        ..
+    } = *geometry.definition()
+    else {
+        panic!("an arc: {geometry:?}");
+    };
+    (center.get(), start_angle.get(), end_angle.get())
+}
+
+#[test]
+fn a_tangent_away_from_the_chord_gives_the_major_arc() {
+    let start = Point2::new(1.0, 0.0);
+    for (end, tangent, from) in [
+        (
+            Point2::new(0.0, 1.0),
+            [0.0, -1.0],
+            std::f64::consts::FRAC_PI_2,
+        ),
+        (Point2::new(0.0, -1.0), [0.0, 1.0], 0.0),
+    ] {
+        let geometry = super::tangent_bounded_curve(start, end, tangent, EPS_ARC_CONNECT).unwrap();
+        let (_, first, last) = arc_of(&geometry);
+        let sweep = last - first;
+        assert!((sweep - 1.5 * std::f64::consts::PI).abs() < EPS_ANGLE_E9);
+        assert!((first - from).rem_euclid(std::f64::consts::TAU) < EPS_ANGLE_E9);
+    }
+}
+
+#[test]
+fn a_closed_ellipse_and_a_loop_with_an_elliptic_arc_are_profiles() {
+    let sketch = mint::<SketchId>("synthetic:test:id#ellipse-sketch");
+    let ellipse = |bounds| SketchGeometryDefinition::Ellipse {
+        center: Point2::new(0.0, 0.0),
+        major_angle: Angle::new(0.0).unwrap(),
+        radii: crate::design_read::sketches::EllipseRadii {
+            major_radius: Length::new(2.0).unwrap(),
+            minor_radius: Length::new(1.0).unwrap(),
+        },
+        bounds,
+    };
+    let whole = "synthetic:test:id#whole";
+    let half = "synthetic:test:id#half";
+    let chord = "synthetic:test:id#chord";
+    let bounds = Some([0.0, std::f64::consts::PI].map(|angle| Angle::new(angle).unwrap()));
+    let line = SketchGeometryDefinition::Line {
+        start: Point2::new(-2.0, 0.0),
+        end: Point2::new(2.0, 0.0),
+    };
+    let entities = [
+        sketch_entity(&sketch, whole, ellipse(None), "whole", &[]),
+        sketch_entity(&sketch, half, ellipse(bounds), "half", &["right", "left"]),
+        sketch_entity(&sketch, chord, line, "chord", &["left", "right"]),
+    ];
+    let profiles = super::closed_marker_profiles(&entities);
+    let ids = profiles
+        .iter()
+        .map(|profile| {
+            profile
+                .iter()
+                .map(|used| used.entity.as_str())
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(ids, [vec![whole], vec![half, chord]]);
+}
+
+fn slot_record(indices: [u16; 6]) -> Vec<u8> {
+    let mut payload = b"\xff\xff\x01\x00\x08\x00sgSlot_c\0\0\0\0\x01\0\0\0".to_vec();
+    let at = payload.len();
+    payload.extend(crate::test_support::sketch_records::marker_payload(
+        crate::resolved_features::SKETCH_MARKER,
+        144,
+    ));
+    let mut put = |offset: usize, bytes: &[u8]| {
+        payload[at + offset..at + offset + bytes.len()].copy_from_slice(bytes);
+    };
+    put(17, &1u32.to_le_bytes());
+    put(23, &[5, 0, 1, 0, 1, 0]);
+    put(31, &[0, 0, 0x80, 0xbf, 0, 0, 4, 0]);
+    put(48, &1.0f64.to_le_bytes());
+    for (cell, (tag, index)) in [1u16, 2, 1, 1, 3, 3].into_iter().zip(indices).enumerate() {
+        put(72 + cell * 12, &tag.to_le_bytes());
+        put(74 + cell * 12, &index.to_le_bytes());
+        put(76 + cell * 12, &[0xff; 4]);
+    }
+    payload
+}
+
+#[test]
+fn the_second_end_of_a_slot_bows_away_from_the_first() {
+    let sketch = mint::<SketchId>("synthetic:test:id#slot-sketch");
+    let payload = slot_record([0, 1, 2, 3, 4, 5]);
+    let start_of_record = payload.len() - 144;
+    let points = [
+        [0.0, -1.0],
+        [4.0, -1.0],
+        [4.0, 1.0],
+        [0.0, 1.0],
+        [0.0, 0.0],
+        [4.0, 0.0],
+    ];
+    for reversed in [false, true] {
+        let marker = |id: &str, offset: usize, kind| {
+            SketchInputEntity::new(
+                id.to_owned(),
+                "lane".to_owned(),
+                0,
+                u64::try_from(offset).unwrap(),
+                kind,
+            )
+        };
+        let mut markers = Vec::new();
+        for (index, name) in ["bottom", "right", "top", "left"].iter().enumerate() {
+            let kind = SketchInputKind::LineOrCircle;
+            markers.push(marker(name, start_of_record + index, kind));
+        }
+        for (index, point) in points.iter().enumerate() {
+            let mut point_marker = marker(
+                &format!("p{index}"),
+                start_of_record + 10 + index,
+                SketchInputKind::Point,
+            );
+            point_marker.coordinates_m = cadmpeg_ir::units::FiniteVector::new(*point);
+            markers.push(point_marker);
+        }
+        let markers = markers.iter().collect::<Vec<_>>();
+        let at = |index: usize| Point2::new(points[index][0], points[index][1]);
+        let line = |id, name, start, end, refs: &[&str]| {
+            let definition = SketchGeometryDefinition::Line {
+                start: at(start),
+                end: at(end),
+            };
+            sketch_entity(&sketch, id, definition, name, refs)
+        };
+        let right = SketchGeometryDefinition::Arc {
+            center: at(5),
+            radius: Length::new(1.0).unwrap(),
+            start_angle: Angle::new(-std::f64::consts::FRAC_PI_2).unwrap(),
+            end_angle: Angle::new(std::f64::consts::FRAC_PI_2).unwrap(),
+        };
+        let right_refs = if reversed { ["p2", "p1"] } else { ["p1", "p2"] };
+        let mut entities = vec![
+            line("synthetic:test:id#bottom", "bottom", 0, 1, &["p0", "p1"]),
+            sketch_entity(
+                &sketch,
+                "synthetic:test:id#right",
+                right,
+                "right",
+                &right_refs,
+            ),
+            line("synthetic:test:id#top", "top", 2, 3, &["p2", "p3"]),
+            sketch_entity(
+                &sketch,
+                "synthetic:test:id#left",
+                unsolved_marker_geometry(),
+                "left",
+                &[],
+            ),
+        ];
+        for index in 0..points.len() {
+            let position = SketchGeometryDefinition::Point {
+                position: at(index),
+            };
+            entities.push(sketch_entity(
+                &sketch,
+                &format!("synthetic:test:id#p{index}"),
+                position,
+                &format!("p{index}"),
+                &[],
+            ));
+        }
+        super::resolve_slot_marker_arcs(&payload, &markers, &mut entities, EPS_ARC_CONNECT);
+        let (center, first, last) = arc_of(&entities[3].geometry);
+        assert_eq!(center, at(4));
+        let middle = f64::midpoint(first, last);
+        assert!((middle.cos() + 1.0).abs() < EPS_ANGLE_E9, "{first} {last}");
+    }
+}

@@ -235,3 +235,35 @@ fn length(value: f64) -> bool {
 fn only(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     sole(memchr::memmem::find_iter(haystack, needle))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::records::ObjectId;
+    use crate::test_support::history::{bare_lane, classed_feature, history};
+    use crate::test_support::records::input_name;
+
+    #[test]
+    fn an_object_without_a_feature_ends_the_window_of_a_conversion() {
+        let history = history(vec![
+            classed_feature("convert", 1, Some(CONVERT_CLASS)),
+            classed_feature("bend", 2, Some(BEND_CLASS)),
+            classed_feature("next", 4, Some("moExtrusion_c")),
+        ]);
+        let objects = [(1, 10), (2, 20), (3, 30), (4, 40)];
+        let lane = FeatureInputLane {
+            native_payload: vec![0; 50].into(),
+            names: objects
+                .map(|(source, offset)| crate::records::FeatureInputName {
+                    object_id: ObjectId::from_value(source),
+                    ..input_name(&format!("name-{source}"), "lane", offset, "object")
+                })
+                .to_vec(),
+            ..bare_lane("lane")
+        };
+        assert_eq!(
+            window(&lane, 1, &history.features_by_source()),
+            Some((10, 30))
+        );
+    }
+}

@@ -418,6 +418,29 @@ mod tests {
             .contains("1 unmatched or ambiguous features"));
     }
 
+    #[test]
+    fn features_that_the_tree_does_not_reach_charge_the_loss() {
+        let mut history = history();
+        history
+            .features
+            .retain(|feature| feature.name != "unmatched");
+        history.features[0].tree_parent = Some(crate::records::TreeParent::Record {
+            record_id: "missing".into(),
+            source_id: None,
+        });
+        let losses = assigned(
+            &mut history,
+            &[lane(&["Boss", "Sketch", "Mirror"])],
+            &HashMap::new(),
+            Some(0),
+        );
+        assert_eq!(losses.len(), 1);
+        assert_eq!(
+            losses[0].code,
+            SldprtLossCode::HistoryConstructionOrderAssumed.kind()
+        );
+    }
+
     /// The lane names `Mirror` and `Boss`. A reference between them stands for `Sketch`, whose
     /// object another stream holds, and `unmatched` stands in the object of `Sketch`.
     #[test]
