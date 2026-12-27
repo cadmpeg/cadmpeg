@@ -56,6 +56,8 @@ pub struct ProcessParameter {
     pub value: Option<ParameterValue>,
 }
 
+arena_record!(ProcessParameter, ProcessParameter, id);
+
 /// The definition of a process parameter.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -131,6 +133,8 @@ pub struct ProcessGroup {
     )]
     pub parent: Option<ProcessGroupId>,
 }
+
+arena_record!(ProcessGroup, ProcessGroup, id);
 
 /// The kind of a group.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
