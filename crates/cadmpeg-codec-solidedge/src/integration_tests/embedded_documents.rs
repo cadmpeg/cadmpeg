@@ -81,10 +81,9 @@ fn an_embedded_body_copy_is_an_instance_body_in_the_coordinates_of_its_document(
     assert_eq!(instance.bodies, std::slice::from_ref(&body.id));
     assert_eq!(
         instance.occurrence,
-        OccurrencePath(vec![PathStep {
-            occurrence: StepRef::Occurrence(root.occurrences[0].clone()),
-            configuration: None,
-        }])
+        OccurrencePath(vec![PathStep::new(StepRef::Occurrence(
+            root.occurrences[0].clone()
+        ))])
     );
     let point = body
         .transform

@@ -10,8 +10,9 @@ use cadmpeg_ir::CadIr;
 use cadmpeg_test_support::polyhedron::{solids_of_shells, ShellShape};
 
 use super::write_step_outcome_with_workers;
+use crate::dialect::StepSchema;
 use crate::loss::StepLossCode;
-use crate::options::{RegionShells, ShellRoles, StepSchema, StepWriteOptions};
+use crate::options::{RegionShells, ShellRoles, StepWriteOptions};
 use crate::test_support::write_context;
 use crate::StepCodec;
 

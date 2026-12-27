@@ -245,7 +245,7 @@ fn remove_records(meta: &MetaStream) -> BTreeSet<u64> {
 fn registered<'a>(meta: &'a MetaStream, guid: &'a str) -> impl Iterator<Item = u64> + 'a {
     meta.types
         .iter()
-        .filter(move |row| row.type_guid.as_str().eq_ignore_ascii_case(guid))
+        .filter(move |row| row.is_type(guid))
         .flat_map(|row| row.entities.values().copied())
 }
 
@@ -450,11 +450,7 @@ impl<'a> StreamRemovals<'a> {
             .meta
             .types
             .iter()
-            .filter(|row| {
-                row.type_guid
-                    .as_str()
-                    .eq_ignore_ascii_case(super::meta::FEATURE_TIMELINE_TYPE_GUID)
-            })
+            .filter(|row| row.is_type(super::meta::FEATURE_TIMELINE_TYPE_GUID))
             .map(|row| row.entities.len())
             .sum::<usize>();
         let timeline_unread = self.stated.timelines < timelines;
@@ -577,12 +573,11 @@ impl<'a> StreamRemovals<'a> {
                 continue;
             };
             let owner = self.owner(&record.frame).filter(|owner| {
-                row_of.get(owner).copied().flatten().is_some_and(|row| {
-                    self.meta.types[row]
-                        .type_guid
-                        .as_str()
-                        .eq_ignore_ascii_case(OWNER_TYPE)
-                })
+                row_of
+                    .get(owner)
+                    .copied()
+                    .flatten()
+                    .is_some_and(|row| self.meta.types[row].is_type(OWNER_TYPE))
             });
             if let Some(owner) = owner {
                 out.insert(

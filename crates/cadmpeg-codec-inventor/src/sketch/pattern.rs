@@ -261,30 +261,28 @@ fn transfer_one<'a>(
         sketch: line.sketch.clone(),
         relation: SketchRelation::Pattern(Box::new(SketchPattern {
             seeds: ids(&seeds)?,
-            layout: SketchPatternLayout::Linear {
-                directions: vec![SketchPatternAxis {
-                    direction: Some(SketchPatternDirection::Along {
-                        line: Operand::Entity(line.id.clone()),
-                        reversed: Some(reversed),
-                    }),
-                    spacing: Spacing::Pitch {
-                        count: Some(Dimension::Literal(u32::try_from(placed.len()).ok()?)),
-                        pitch: Some(Dimension::Parameter(spacing_parameter)),
-                    },
-                    sides: None,
-                }],
-            },
             instances: placed[1..]
                 .iter()
                 .zip(1..)
                 .map(|(members, index)| {
                     Some(SketchPatternInstance {
-                        index: InstanceIndex(vec![index]),
                         entities: ids(members)?,
-                        suppressed: None,
+                        ..SketchPatternInstance::new(InstanceIndex(vec![index]))
                     })
                 })
                 .collect::<Option<Vec<_>>>()?,
+            ..SketchPattern::new(SketchPatternLayout::Linear {
+                directions: vec![SketchPatternAxis {
+                    direction: Some(SketchPatternDirection::Along {
+                        line: Operand::Entity(line.id.clone()),
+                        reversed: Some(reversed),
+                    }),
+                    ..SketchPatternAxis::new(Spacing::Pitch {
+                        count: Some(Dimension::Literal(u32::try_from(placed.len()).ok()?)),
+                        pitch: Some(Dimension::Parameter(spacing_parameter)),
+                    })
+                }],
+            })
         })),
     })
 }

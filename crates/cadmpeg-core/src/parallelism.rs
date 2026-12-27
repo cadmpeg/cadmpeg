@@ -358,13 +358,13 @@ pub fn weighted_runs(
     let mut runs = Vec::new();
     let (mut run, mut held) = (0..0, 0usize);
     for weight in weights {
-        let sum = held.saturating_add(weight);
-        if !run.is_empty() && (run.len() >= max_items || sum > max_weight) {
+        let sum = held.checked_add(weight).filter(|sum| *sum <= max_weight);
+        if !run.is_empty() && (run.len() >= max_items || sum.is_none()) {
             let next = run.end;
             runs.push(std::mem::replace(&mut run, next..next));
             held = weight;
         } else {
-            held = sum;
+            held = sum.unwrap_or(weight);
         }
         run.end += 1;
     }

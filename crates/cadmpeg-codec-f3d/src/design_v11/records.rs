@@ -680,57 +680,6 @@ mod tests {
         DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
     };
 
-    fn make_history(id: &str, state_id: i64, prev_id: i64) -> AsmHistory {
-        crate::test_support::history::history(
-            id.into(),
-            0,
-            None,
-            false,
-            vec![
-                (
-                    cadmpeg_f3d_native::history_records::AsmDeltaState {
-                        id: format!("{id}:state#{prev_id}"),
-                        parent: id.into(),
-                        byte_offset: 0,
-                        state_id: prev_id,
-                        version_flag: 1,
-                        state_flag: 0,
-                        previous_ref: None,
-                        next_ref: None,
-                        node_index: 0,
-                        partner_ref: None,
-                        owner_ref: 0,
-                        bulletin_boards: Vec::new(),
-                        records: Vec::new(),
-                        transition: None,
-                    },
-                    None,
-                    Vec::new(),
-                ),
-                (
-                    cadmpeg_f3d_native::history_records::AsmDeltaState {
-                        id: format!("{id}:state#{state_id}"),
-                        parent: id.into(),
-                        byte_offset: 100,
-                        state_id,
-                        version_flag: 1,
-                        state_flag: 0,
-                        previous_ref: Some(0),
-                        next_ref: Some(0),
-                        node_index: 1,
-                        partner_ref: None,
-                        owner_ref: 0,
-                        bulletin_boards: Vec::new(),
-                        records: Vec::new(),
-                        transition: None,
-                    },
-                    None,
-                    Vec::new(),
-                ),
-            ],
-        )
-    }
-
     fn move_face_scope(
         record_index: u32,
         state_id: i64,
@@ -759,7 +708,11 @@ mod tests {
     #[test]
     fn a_history_that_links_the_states_of_a_scope_in_reverse_is_not_retained() {
         for (state_id, previous_state_id, retained) in [(11, 10, 1), (10, 11, 0)] {
-            let history = make_history("f3d:BREP.move.smbh:asm-history#1", 11, 10);
+            let history = crate::test_support::history::state_pair(
+                "f3d:BREP.move.smbh:asm-history#1",
+                11,
+                10,
+            );
             let scope = move_face_scope(1, state_id, previous_state_id);
             let scope_histories = HashMap::from([(scope.id.clone(), history.id.clone())]);
             let mut records = Records {
@@ -774,11 +727,16 @@ mod tests {
 
     #[test]
     fn selective_compact_histories_retains_only_referenced_histories() {
-        let h_move = make_history("f3d:BREP.move.smbh:asm-history#1", 11, 10);
-        let h_combine = make_history("f3d:BREP.combine.smbh:asm-history#2", 21, 20);
-        let h_unused = make_history("f3d:BREP.unused.smbh:asm-history#3", 31, 30);
-        let h_ambiguous_a = make_history("f3d:BREP.ambig_a.smbh:asm-history#4", 41, 40);
-        let h_ambiguous_b = make_history("f3d:BREP.ambig_b.smbh:asm-history#5", 41, 40);
+        let h_move =
+            crate::test_support::history::state_pair("f3d:BREP.move.smbh:asm-history#1", 11, 10);
+        let h_combine =
+            crate::test_support::history::state_pair("f3d:BREP.combine.smbh:asm-history#2", 21, 20);
+        let h_unused =
+            crate::test_support::history::state_pair("f3d:BREP.unused.smbh:asm-history#3", 31, 30);
+        let h_ambiguous_a =
+            crate::test_support::history::state_pair("f3d:BREP.ambig_a.smbh:asm-history#4", 41, 40);
+        let h_ambiguous_b =
+            crate::test_support::history::state_pair("f3d:BREP.ambig_b.smbh:asm-history#5", 41, 40);
 
         let move_scope = move_face_scope(1, 11, 10);
 

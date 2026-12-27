@@ -48,14 +48,13 @@ pub(super) fn admit_procedural_surface(
         &cadmpeg_ir::identity_namespace!("solidedge", "brep", "surface-construction"),
         (u64::from(stream) << 32) | u64::from(index),
     );
-    ir.geometry.surfaces.push(Surface {
-        id: owner.clone(),
-        geometry: SurfaceGeometry::Procedural {
+    ir.geometry.surfaces.push(Surface::new(
+        owner.clone(),
+        SurfaceGeometry::Procedural {
             construction: construction.clone(),
             cache: None,
         },
-        source_object: None,
-    });
+    ));
     let admitted = cadmpeg_ir::document::procedural::ProceduralAdmission::new(&ir.geometry)
         .add_surface(
             &mut ir.geometry,
@@ -347,11 +346,7 @@ fn construction_surface_inner(
             let Some(geometry) = carrier::surface(nodes, node) else {
                 return Ok(false);
             };
-            ir.geometry.surfaces.push(Surface {
-                id: owner,
-                geometry,
-                source_object: None,
-            });
+            ir.geometry.surfaces.push(Surface::new(owner, geometry));
             return Ok(true);
         }
     };
@@ -451,11 +446,10 @@ pub(super) fn spun_surface(
     if let Err(reason) = stated {
         before.restore(ir, emitted, losses);
         losses.push(SolidEdgeLossCode::SurfaceSpunUnsupported.note(reason));
-        ir.geometry.surfaces.push(Surface {
-            id: owner,
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
-            source_object: None,
-        });
+        ir.geometry.surfaces.push(Surface::new(
+            owner,
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
+        ));
     } else if !states_full_revolution(node) {
         losses.push(SolidEdgeLossCode::SurfaceSpunLimitsAssumed.note(
             "SPUN_SURF states revolution limits; the partial revolution transfers as the full revolution about its profile",

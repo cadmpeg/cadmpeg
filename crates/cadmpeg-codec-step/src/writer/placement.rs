@@ -49,8 +49,8 @@ use cadmpeg_ir::units::{
 use cadmpeg_ir::CadIr;
 use cadmpeg_lower::solved_form_pcurves::{redrawn_pcurves, RedrawnPcurves};
 
+use crate::dialect::StepSchema;
 use crate::loss::StepLossCode;
-use crate::options::StepSchema;
 
 mod occurrences;
 
@@ -64,7 +64,7 @@ fn stated_in_geometry(body: &Body) -> Option<Transform> {
 /// `ir` with each scaled or mirrored occurrence split into a rigid placement of
 /// a variant definition, each body under a scale or a reflection replaced by
 /// its image, and the losses of that.
-pub(super) fn placed_bodies<'ir>(
+pub(crate) fn placed_bodies<'ir>(
     ctx: &DecodeContext<'_>,
     ir: &'ir CadIr,
     schema: StepSchema,
