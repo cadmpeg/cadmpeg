@@ -11,8 +11,7 @@ use super::composite::{
 use super::curve_conversion::turn_arc;
 use super::directrix_file_interval;
 use super::geometry::{
-    declared_unit_vector, entry_transform, source_object, unit_vector, DeclaredInterval,
-    ProjectionOutcome,
+    declared_unit_vector, source_object, unit_vector, DeclaredInterval, ProjectionOutcome,
 };
 use super::nurbs_controls::{bezier_blends, bezier_span_count, MAX_BEZIER_BLENDS};
 use cadmpeg_ir::unknown::part::Cause;
@@ -1386,13 +1385,7 @@ fn stage_type128_entry(
 ) -> Result<(Vec<LossNote>, Option<StagedType128>), CodecError> {
     let mut losses = Vec::new();
     let factor = global.length_factor_mm();
-    let Some(record) = records.get(&entry.sequence).copied() else {
-        super::push_geometry_loss(
-            &mut losses,
-            entry,
-            Cause::Unreadable,
-            format_args!("Parameter Data record is missing"),
-        );
+    let Some(record) = super::require_geometry_record(records, entry, &mut losses) else {
         return Ok((losses, None));
     };
     let indices = [record.integer(1), record.integer(2)];
@@ -1628,19 +1621,10 @@ fn stage_type128_entry(
         );
         return Ok((losses, None));
     };
-    let transform = match entry_transform(entry, entries, records, global.matrix_context(), ctx) {
-        Ok(transform) => transform,
-        Err(error) => {
-            let message = error.non_resource()?;
-            super::push_geometry_loss_needing(
-                &mut losses,
-                entry,
-                message.needs(),
-                message.cause(),
-                format_args!("{message}"),
-            );
-            return Ok((losses, None));
-        }
+    let Some(transform) =
+        super::require_geometry_transform(entry, entries, records, global, ctx, &mut losses)?
+    else {
+        return Ok((losses, None));
     };
     let mut control_points = Vec::new();
     let mut weights = if polynomial { None } else { Some(Vec::new()) };

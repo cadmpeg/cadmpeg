@@ -753,7 +753,25 @@ fn require_geometry_transform(
     ctx: &DecodeContext<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Result<Option<cadmpeg_ir::transform::Transform>, CodecError> {
-    match geometry::entry_transform(entry, entries, records, global.matrix_context(), ctx) {
+    require_geometry_transform_in(
+        entry,
+        entries,
+        records,
+        global.matrix_context(),
+        ctx,
+        losses,
+    )
+}
+
+fn require_geometry_transform_in(
+    entry: &DirectoryEntry,
+    entries: &BTreeMap<u32, &DirectoryEntry>,
+    records: &BTreeMap<u32, &ParameterRecord>,
+    matrices: crate::global::MatrixContext,
+    ctx: &DecodeContext<'_>,
+    losses: &mut Vec<LossNote>,
+) -> Result<Option<cadmpeg_ir::transform::Transform>, CodecError> {
+    match geometry::entry_transform(entry, entries, records, matrices, ctx) {
         Ok(transform) => Ok(Some(transform)),
         Err(error) => {
             let message = error.non_resource()?;

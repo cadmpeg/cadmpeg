@@ -1292,8 +1292,8 @@ impl SimpleRing {
                 .iter()
                 .flatten()
                 .any(|coordinate| !coordinate.is_finite())
-            || !super::geometry::closed_polyline_is_simple(&points, &points, |left, right| {
-                left == right
+            || !super::geometry::closed_polyline_is_simple(&points, &points, 0.0, |point| {
+                cadmpeg_ir::math::Point3::new(point[0], point[1], 0.0)
             })
         {
             return Err(NonSimpleRing);
@@ -3057,13 +3057,7 @@ fn stage_trimmed_entry_reading<'entry>(
 
     let factor = global.length_factor_mm();
     let carrier_agreement_tolerance = global.minimum_resolution_mm();
-    let Some(record) = records.get(&entry.sequence).copied() else {
-        super::push_geometry_loss(
-            &mut losses,
-            entry,
-            Cause::Unreadable,
-            format_args!("Parameter Data record is missing"),
-        );
+    let Some(record) = super::require_geometry_record(records, entry, &mut losses) else {
         return Ok(TrimmedEntryOutcome {
             losses,
             recorded_points,

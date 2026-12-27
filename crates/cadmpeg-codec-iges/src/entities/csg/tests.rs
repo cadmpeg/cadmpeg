@@ -301,16 +301,20 @@ fn an_unreadable_boolean_term_keeps_its_place_in_the_postfix_order() {
 
 #[test]
 fn extrusion_length_has_no_default_while_revolution_fraction_defaults_to_one() {
+    let is_d3_unprojected = |loss: &cadmpeg_ir::report::loss::LossNote| {
+        loss.code == crate::loss::IgesLossCode::GeometryNotProjected.kind()
+            && loss
+                .provenance
+                .as_ref()
+                .and_then(|provenance| provenance.tag.as_deref())
+                == Some("directory_entry:D3")
+    };
     let extrude = decode(owned_test_file(&[
         OwnedTestEntity::new(100, 0, "PROFILE", "00010000", "100,0,0,0,1,0,1,0;"),
         OwnedTestEntity::new(164, 0, "EXTRUDE", "00000000", "164,1,,0,0,1;"),
     ]));
     assert!(
-        extrude
-            .report()
-            .losses
-            .iter()
-            .any(|loss| loss.message.contains("solid sweep amount is invalid")),
+        extrude.report().losses.iter().any(is_d3_unprojected),
         "{:#?}",
         extrude.report().losses
     );
@@ -320,11 +324,7 @@ fn extrusion_length_has_no_default_while_revolution_fraction_defaults_to_one() {
         OwnedTestEntity::new(162, 1, "REVOLVE", "00000000", "162,1,,0,0,0,0,1,0;"),
     ]));
     assert!(
-        !revolve
-            .report()
-            .losses
-            .iter()
-            .any(|loss| loss.message.contains("solid sweep amount is invalid")),
+        !revolve.report().losses.iter().any(is_d3_unprojected),
         "{:#?}",
         revolve.report().losses
     );

@@ -392,7 +392,7 @@ pub(super) fn project(
             continue;
         }
         if entry.form == 63
-            && super::geometry::closed_polyline_has_duplicate_grid(&points, resolution)
+            && super::geometry::closed_polyline_has_duplicate(&points, resolution, |point| *point)
         {
             let reason = if points.len() == 2 {
                 "simple closed path has no non-zero segment"

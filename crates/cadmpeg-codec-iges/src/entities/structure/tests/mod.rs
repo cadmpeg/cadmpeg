@@ -902,7 +902,12 @@ fn valid_arrays_report_unprojected_loss_for_each_entity() {
         .iter()
         .filter(|loss| {
             loss.code == IgesLossCode::EntityRetainedUnprojected.kind()
-                && (loss.message.contains("type 412") || loss.message.contains("type 414"))
+                && matches!(
+                    loss.provenance
+                        .as_ref()
+                        .and_then(|provenance| provenance.tag.as_deref()),
+                    Some("directory_entry:D3" | "directory_entry:D5")
+                )
         })
         .count();
     assert_eq!(array_losses, 2, "losses={:#?}", result.report().losses);

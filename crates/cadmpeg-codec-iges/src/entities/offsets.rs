@@ -189,7 +189,7 @@ fn native_domain_uncertainty(
             + source_record.number_uncertainty(y_index, y, precision);
         (dy.abs() * ux + dx.abs() * uy) / r2
     };
-    angle_uncertainty(4, 5).max(angle_uncertainty(6, 7))
+    angle_uncertainty(4, 5) + angle_uncertainty(6, 7)
 }
 
 fn source_parameter_map(
@@ -1150,6 +1150,11 @@ pub(super) fn project(
             });
         }
 
+        let closed = super::geometry::points_coincide(
+            start_position.get(),
+            end_position.get(),
+            global.minimum_resolution_mm(),
+        );
         let staged = match FreeEdge::stage_with(
             ctx,
             "iges_geometry_offsets",
@@ -1157,7 +1162,7 @@ pub(super) fn project(
             geometry,
             FreeSpan {
                 start: start_position,
-                end: Some(end_position),
+                end: (!closed).then_some(end_position),
                 parameter_range: Some([start, end]),
                 tolerance: None,
             },

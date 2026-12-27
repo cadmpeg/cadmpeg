@@ -385,15 +385,24 @@ fn zero_distance_uniform_offset_on_nurbs_keeps_source_curve() {
         b"130,1,1,0,,,0.0,,,,0,0,1,0,1;",
     );
     let result = decode(bytes);
+    let source = result
+        .ir()
+        .geometry
+        .curves
+        .iter()
+        .find(|curve| curve.id.as_str() == "iges:model:curve#D1")
+        .expect("source NURBS curve");
     let offset = result
         .ir()
         .geometry
         .curves
         .iter()
-        .find(|curve| curve.id.as_str() == "iges:model:curve#D3");
-    assert!(
-        offset.is_some(),
-        "expected zero-distance NURBS offset to decode, losses={:#?}",
+        .find(|curve| curve.id.as_str() == "iges:model:curve#D3")
+        .expect("offset NURBS curve");
+    assert_eq!(
+        offset.geometry.solved(),
+        source.geometry.solved(),
+        "expected zero-distance offset to preserve source NURBS geometry, losses={:#?}",
         result.report().losses
     );
 }

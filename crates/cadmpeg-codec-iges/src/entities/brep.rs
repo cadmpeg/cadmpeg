@@ -195,6 +195,7 @@ fn topology_vertex(
     stem: &crate::ids::Stem,
     vertex_key: (u32, usize),
     recorded_points: &mut Vec<(PointId, crate::ids::Stem)>,
+    inserted_keys: &mut Vec<(u32, usize)>,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<VertexId>, CodecError> {
     let (list, index) = vertex_key;
@@ -216,6 +217,7 @@ fn topology_vertex(
         .geometry_mut()
         .vertices
         .push(Vertex::new(vertex_id.clone(), point_id));
+    inserted_keys.push((list, index));
     Ok(Some(
         vertex_ids.entry((list, index)).or_insert(vertex_id).clone(),
     ))
@@ -351,7 +353,7 @@ fn resolve_pcurve(
         (intervals, periodic),
         tolerance,
         ctx,
-    )? == super::trimming::PcurveBounds::Outside;
+    )? != super::trimming::PcurveBounds::Within;
     Ok(Some(ResolvedPcurve {
         use_,
         ends,
@@ -597,12 +599,13 @@ fn stage_brep_body<'a, 'entry>(
             let snap_faces = geom.faces.len();
             let snap_rec_faces = recorded_faces.len();
             let snap_rec_points = recorded_points.len();
-            let snap_vertex_keys: Vec<_> = vertex_ids.keys().copied().collect();
-            let snap_edge_keys: Vec<_> = edge_ids.keys().copied().collect();
-            let snap_consumed: Vec<_> = consumed.iter().copied().collect();
-            let snap_radial: BTreeMap<_, usize> =
-                radial.iter().map(|(k, v)| (*k, v.len())).collect();
-            let mut pcurve_outside_reported = false;
+            let mut face_vertex_keys = Vec::new();
+            let mut face_edge_keys = Vec::new();
+            let mut face_consumed = Vec::new();
+            let mut face_radial = Vec::new();
+            let mut face_added_curves = Vec::new();
+            let mut face_gaps = vertex_gaps.begin_face();
+            let mut face_pcurve_outside: Option<&'static str> = None;
             let face_sense = compose_sense(native_face_sense, shell_sense);
             let loop_sense = if about_face_uses {
                 shell_sense
@@ -664,6 +667,7 @@ fn stage_brep_body<'a, 'entry>(
                             &stem,
                             (*vertex_list, *vertex_index),
                             &mut recorded_points,
+                            &mut face_vertex_keys,
                             ctx,
                         )?
                         else {
@@ -731,17 +735,8 @@ fn stage_brep_body<'a, 'entry>(
                             valid = false;
                             break;
                         };
-                        if outside && !pcurve_outside_reported {
-                            pcurve_outside_reported = true;
-                            super::push_attributed_loss(
-                                &mut losses,
-                                entry,
-                                IgesLossCode::BoundaryPcurveOutsideSupportDomain,
-                                format_args!(
-                                    "loop vertex-use parameter curve on face D{face_sequence} \
-                                     leaves the support surface parameter domain"
-                                ),
-                            );
+                        if outside && face_pcurve_outside.is_none() {
+                            face_pcurve_outside = Some("loop vertex-use");
                         }
                         let projected = match project_pcurve_uses(
                             &mut candidate,
@@ -781,6 +776,7 @@ fn stage_brep_body<'a, 'entry>(
                             &stem,
                             (list, index),
                             &mut recorded_points,
+                            &mut face_vertex_keys,
                             ctx,
                         )?
                         .is_some()
@@ -862,17 +858,8 @@ fn stage_brep_body<'a, 'entry>(
                         valid = false;
                         break;
                     };
-                    if outside && !pcurve_outside_reported {
-                        pcurve_outside_reported = true;
-                        super::push_attributed_loss(
-                            &mut losses,
-                            entry,
-                            IgesLossCode::BoundaryPcurveOutsideSupportDomain,
-                            format_args!(
-                                "loop edge-use parameter curve on face D{face_sequence} \
-                                 leaves the support surface parameter domain"
-                            ),
-                        );
+                    if outside && face_pcurve_outside.is_none() {
+                        face_pcurve_outside = Some("loop edge-use");
                     }
                     let edge_id = if let Some(id) = edge_ids.get(&edge_key) {
                         id.clone()
@@ -919,6 +906,7 @@ fn stage_brep_body<'a, 'entry>(
                                 ranges,
                                 [(vertices[0], natural_start), (vertices[1], natural_end)],
                                 shared.tolerance,
+                                &mut face_gaps,
                             )?,
                             None => AgreedRange::Unstated,
                         };
@@ -950,7 +938,9 @@ fn stage_brep_body<'a, 'entry>(
                             }
                         };
                         let id = crate::ids::edge(&stem.child(edge_key.0).slot(edge_key.1 + 1));
-                        added_curves.insert(curve_id.as_str().to_owned());
+                        if added_curves.insert(curve_id.as_str().to_owned()) {
+                            face_added_curves.push(curve_id.as_str().to_owned());
+                        }
                         let carrier = match cadmpeg_ir::topology::EdgeCarrier::new(
                             Some(curve_id),
                             Some(range.get()),
@@ -980,6 +970,7 @@ fn stage_brep_body<'a, 'entry>(
                             ..Edge::new(id.clone(), carrier)
                         });
                         edge_ids.insert(edge_key, id.clone());
+                        face_edge_keys.push(edge_key);
                         id
                     };
                     if *sense == Sense::Reversed
@@ -1037,10 +1028,9 @@ fn stage_brep_body<'a, 'entry>(
                     };
                     let coedge_id = coedge_ids[coedge_position].clone();
                     let use_sense = compose_sense(*sense, loop_sense);
-                    radial
-                        .entry((shell_sequence, edge_key.0, edge_key.1))
-                        .or_default()
-                        .push(use_sense);
+                    let radial_key = (shell_sequence, edge_key.0, edge_key.1);
+                    radial.entry(radial_key).or_default().push(use_sense);
+                    face_radial.push(radial_key);
 
                     ctx.charge_entities(1, "iges_geometry_brep")?;
                     candidate.geometry_mut().coedges.push(Coedge {
@@ -1129,7 +1119,9 @@ fn stage_brep_body<'a, 'entry>(
                     face: face_id.clone(),
                     boundary,
                 });
-                consumed.insert(loop_sequence);
+                if consumed.insert(loop_sequence) {
+                    face_consumed.push(loop_sequence);
+                }
             }
             if !valid {
                 valid = true;
@@ -1143,19 +1135,40 @@ fn stage_brep_body<'a, 'entry>(
                 geom.faces.truncate(snap_faces);
                 recorded_faces.truncate(snap_rec_faces);
                 recorded_points.truncate(snap_rec_points);
-                vertex_ids.retain(|k, _| snap_vertex_keys.contains(k));
-                edge_ids.retain(|k, _| snap_edge_keys.contains(k));
-                consumed.retain(|seq| snap_consumed.contains(seq));
-                radial.retain(|k, v| {
-                    if let Some(&len) = snap_radial.get(k) {
-                        v.truncate(len);
-                        true
-                    } else {
-                        false
+                for key in face_vertex_keys {
+                    vertex_ids.remove(&key);
+                }
+                for key in face_edge_keys {
+                    edge_ids.remove(&key);
+                }
+                for seq in face_consumed {
+                    consumed.remove(&seq);
+                }
+                for key in face_radial.into_iter().rev() {
+                    if let Some(senses) = radial.get_mut(&key) {
+                        senses.pop();
+                        if senses.is_empty() {
+                            radial.remove(&key);
+                        }
                     }
-                });
+                }
+                for curve_id in face_added_curves {
+                    added_curves.remove(&curve_id);
+                }
+                vertex_gaps.rollback(face_gaps);
                 shell_incomplete = true;
                 continue;
+            }
+            if let Some(kind) = face_pcurve_outside {
+                super::push_attributed_loss(
+                    &mut losses,
+                    entry,
+                    IgesLossCode::BoundaryPcurveOutsideSupportDomain,
+                    format_args!(
+                        "{kind} parameter curve on face D{face_sequence} \
+                         leaves the support surface parameter domain"
+                    ),
+                );
             }
             let face_loops = match &face_definition.loops {
                 FaceLoopPointers::OuterFirst { outer, inner } => {
@@ -1621,15 +1634,16 @@ pub(super) fn project(
                 if entries.get(&sequence).is_none_or(|target| {
                     target.status.use_flag(global.global_table()) != Some(UseFlag::Parametric)
                 }) {
-                    if let Some(target) = entries.get(&sequence) {
-                        losses.push(
-                            IgesLossCode::DirectoryMetadataNoncanonical
-                                .note(format!(
-                                    "IGES Type 508 loop D{} parameter curve D{sequence} declares \
-                                     non-parametric Entity Use Flag; retained",
-                                    entry.sequence,
-                                ))
-                                .with_provenance(target.loss_provenance()),
+                    if entries.contains_key(&sequence) {
+                        super::push_attributed_loss(
+                            losses,
+                            entry,
+                            IgesLossCode::DirectoryMetadataNoncanonical,
+                            format_args!(
+                                "IGES Type 508 loop D{} parameter curve D{sequence} declares \
+                                 non-parametric Entity Use Flag; retained",
+                                entry.sequence,
+                            ),
                         );
                     } else {
                         needs = Some(sequence);

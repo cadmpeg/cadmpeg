@@ -1284,7 +1284,8 @@ fn closed_points_are_simple(
     Ok(super::geometry::closed_polyline_is_simple(
         points,
         &projected,
-        |left, right| points_coincide(*left, *right, resolution),
+        resolution,
+        |point| *point,
     ))
 }
 

@@ -787,14 +787,61 @@ fn placed_degraded_composite_keeps_and_places_its_segments() {
     );
 
     let placed = decode(build(true));
-    assert!(
+    let edge = placed
+        .ir()
+        .geometry
+        .edges
+        .iter()
+        .find(|edge| edge.id.as_str() == "iges:model:edge#D7")
+        .unwrap_or_else(|| panic!("losses={:#?}", placed.report().losses));
+    let curve_id = edge.curve().expect("placed composite edge curve");
+    let curve = placed
+        .ir()
+        .geometry
+        .curves
+        .iter()
+        .find(|curve| curve.id == *curve_id)
+        .expect("placed composite curve");
+    let Some(cadmpeg_ir::geometry::SolvedCurveGeometry::Transformed(placed_curve)) =
+        curve.geometry.solved()
+    else {
+        panic!(
+            "expected Transformed composite curve, got {:?}",
+            curve.geometry
+        );
+    };
+    let placed_transform = placed_curve.transform();
+    let ends = edge.ends.as_ref().expect("placed composite ends");
+    let point_pos = |vertex_id: &cadmpeg_ir::ids::VertexId| {
+        let vertex = placed
+            .ir()
+            .geometry
+            .vertices
+            .iter()
+            .find(|v| v.id == *vertex_id)
+            .unwrap();
         placed
             .ir()
             .geometry
-            .edges
+            .points
             .iter()
-            .any(|edge| edge.id.as_str() == "iges:model:edge#D7"),
-        "losses={:#?}",
-        placed.report().losses
+            .find(|p| p.id == vertex.point)
+            .unwrap()
+            .position()
+            .get()
+    };
+    assert_eq!(
+        placed_transform
+            .apply_point(cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0))
+            .map(cadmpeg_ir::units::FinitePoint3::get),
+        Some(cadmpeg_ir::math::Point3::new(5.0, 0.0, 0.0))
+    );
+    assert_eq!(
+        point_pos(&ends.start),
+        cadmpeg_ir::math::Point3::new(5.0, 0.0, 0.0)
+    );
+    assert_eq!(
+        point_pos(&ends.end),
+        cadmpeg_ir::math::Point3::new(7.0, 0.5, 0.0)
     );
 }

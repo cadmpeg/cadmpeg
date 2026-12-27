@@ -1132,7 +1132,7 @@ fn project_native_composite(
     children: impl IntoIterator<Item = (ChildEnds, Sense)>,
     ctx: &DecodeContext<'_>,
     sequences: &mut super::geometry::SourceSequences,
-) -> Result<Option<EdgeId>, CodecError> {
+) -> Result<Result<EdgeId, String>, CodecError> {
     let CompositeCarrier {
         entry,
         child_curves,
@@ -1150,7 +1150,7 @@ fn project_native_composite(
         endpoints.first().map(|pair| pair.0),
         endpoints.last().map(|pair| pair.1),
     ) else {
-        return Ok(None);
+        return Ok(Err("composite has no child endpoints".into()));
     };
     let (start, end) = match carrier.transform {
         Some(transform) => {
@@ -1158,7 +1158,9 @@ fn project_native_composite(
                 transform.apply_point(start.get()),
                 transform.apply_point(end.get()),
             ) else {
-                return Ok(None);
+                return Ok(Err(
+                    "composite placement produces non-finite endpoints".into()
+                ));
             };
             (start, end)
         }
@@ -1180,9 +1182,9 @@ fn project_native_composite(
             },
         });
     }
-    let Some(segments) = cadmpeg_ir::geometry::CompositeCurveSegments::try_from(segments).ok()
-    else {
-        return Ok(None);
+    let segments = match cadmpeg_ir::geometry::CompositeCurveSegments::try_from(segments) {
+        Ok(segments) => segments,
+        Err(error) => return Ok(Err(format!("composite segments are invalid: {error}"))),
     };
     let base = SolvedCurveGeometry::Composite {
         segments,
@@ -1190,14 +1192,16 @@ fn project_native_composite(
     };
     let geometry = match carrier.transform {
         Some(transform) => {
-            let Ok(placed) = cadmpeg_ir::geometry::PlacedCurve::try_new(Box::new(base), transform)
-            else {
-                return Ok(None);
+            let placed = match cadmpeg_ir::geometry::PlacedCurve::try_new(Box::new(base), transform)
+            {
+                Ok(placed) => placed,
+                Err(error) => return Ok(Err(format!("composite placement is invalid: {error}"))),
             };
             SolvedCurveGeometry::Transformed(placed)
         }
         None => base,
     };
+    let closed = super::geometry::points_coincide(start.get(), end.get(), join_tolerance);
     let staged = FreeEdge::stage(
         ctx,
         "iges_geometry_composites",
@@ -1205,7 +1209,7 @@ fn project_native_composite(
         CurveGeometry::Solved(geometry),
         FreeSpan {
             start,
-            end: Some(end),
+            end: (!closed).then_some(end),
             parameter_range: None,
             tolerance: None,
         },
@@ -1216,7 +1220,7 @@ fn project_native_composite(
         staged.ends(),
         staged.param_range(),
     );
-    Ok(Some(staged.push(ir, sequences)))
+    Ok(Ok(staged.push(ir, sequences)))
 }
 
 #[derive(Clone, Copy)]
@@ -1309,14 +1313,29 @@ fn project_ordered_composite(
 ) -> Result<Option<EdgeId>, CodecError> {
     let edge =
         match native_child_ends(ir, index, carrier.child_curves, carrier.join_tolerance, ctx)? {
-            Some(ends) => project_native_composite(
+            Some(ends) => match project_native_composite(
                 ir,
                 index,
                 carrier,
                 ends.into_iter().map(|ends| (ends, Sense::Forward)),
                 ctx,
                 sequences,
-            )?,
+            )? {
+                Ok(edge) => Some(edge),
+                Err(detail) => {
+                    super::push_geometry_loss_needing(
+                        losses,
+                        carrier.entry,
+                        carrier.missing_child,
+                        Cause::Undecoded,
+                        format_args!(
+                            "{reason}, and no ordered native composite carrier can be constructed: \
+                             {detail}"
+                        ),
+                    );
+                    return Ok(None);
+                }
+            },
             None => None,
         };
     if edge.is_none() {
@@ -1353,28 +1372,29 @@ fn project_reversed_child_composite(
         .iter()
         .filter(|sense| **sense == Sense::Reversed)
         .count();
-    let edge = project_native_composite(
+    let Ok(edge) = project_native_composite(
         ir,
         index,
         carrier,
         ends.into_iter().zip(senses),
         ctx,
         sequences,
-    )?;
-    if edge.is_some() {
-        super::push_attributed_loss(
-            losses,
-            carrier.entry,
-            IgesLossCode::CompositeChildSenseAssumed,
-            format_args!(
-                "the children of IGES Type 102 entity D{} join end to start only when {reversed} \
-                 of {} run backward, and are read so",
-                carrier.entry.sequence,
-                carrier.child_curves.len(),
-            ),
-        );
-    }
-    Ok(edge)
+    )?
+    else {
+        return Ok(None);
+    };
+    super::push_attributed_loss(
+        losses,
+        carrier.entry,
+        IgesLossCode::CompositeChildSenseAssumed,
+        format_args!(
+            "the children of IGES Type 102 entity D{} join end to start only when {reversed} \
+             of {} run backward, and are read so",
+            carrier.entry.sequence,
+            carrier.child_curves.len(),
+        ),
+    );
+    Ok(Some(edge))
 }
 
 pub(super) fn project(
@@ -1852,6 +1872,11 @@ fn project_with_type_130_policy(
             }
             continue;
         };
+        let closed = super::geometry::points_coincide(
+            start.get(),
+            end.get(),
+            global.minimum_resolution_mm(),
+        );
         let staged = FreeEdge::stage(
             ctx,
             "iges_geometry_composites",
@@ -1859,7 +1884,7 @@ fn project_with_type_130_policy(
             CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
             FreeSpan {
                 start,
-                end: Some(end),
+                end: (!closed).then_some(end),
                 parameter_range: Some([0.0, cursor]),
                 tolerance: None,
             },

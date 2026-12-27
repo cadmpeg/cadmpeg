@@ -439,34 +439,12 @@ pub(crate) struct AnnotationLayout {
 }
 
 impl AnnotationLayout {
-    const fn same_child(left: Child, right: Child) -> bool {
-        matches!(
-            (left, right),
-            (Child::Note, Child::Note)
-                | (Child::Leader, Child::Leader)
-                | (Child::CenterLeader, Child::CenterLeader)
-                | (Child::Witness, Child::Witness)
-                | (Child::Ordinate, Child::Ordinate)
-                | (Child::Curve, Child::Curve)
-                | (Child::Enclosure, Child::Enclosure)
-                | (Child::Geometry, Child::Geometry)
-        )
-    }
-
-    pub(crate) const fn child_at(self, target: Child, nth: usize) -> Option<usize> {
-        let mut index = 0;
-        let mut seen = 0;
-        while index < self.children.len() {
-            let (param, kind, _) = self.children[index];
-            if Self::same_child(kind, target) {
-                if seen == nth {
-                    return Some(param);
-                }
-                seen += 1;
-            }
-            index += 1;
-        }
-        None
+    pub(crate) fn child_at(self, target: Child, nth: usize) -> Option<usize> {
+        self.children
+            .iter()
+            .filter(|&&(_, kind, _)| kind == target)
+            .nth(nth)
+            .map(|&(param, _, _)| param)
     }
 }
 

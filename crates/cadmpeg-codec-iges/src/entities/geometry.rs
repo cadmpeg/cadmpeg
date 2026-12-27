@@ -99,7 +99,11 @@ pub(super) fn planar_polylines_intersect(first: &[[f64; 2]], second: &[[f64; 2]]
     false
 }
 
-pub(super) fn closed_polyline_has_duplicate_grid(points: &[Point3], resolution: f64) -> bool {
+pub(super) fn closed_polyline_has_duplicate<T>(
+    points: &[T],
+    resolution: f64,
+    point_of: impl Fn(&T) -> Point3,
+) -> bool {
     if points.len() == 2 {
         return true;
     }
@@ -117,7 +121,8 @@ pub(super) fn closed_polyline_has_duplicate_grid(points: &[Point3], resolution: 
     let mut exact_points = None;
     let mut cells = std::collections::HashMap::new();
     let cell_size = resolution * 0.5;
-    for (index, point) in points.iter().copied().enumerate() {
+    for (index, item) in points.iter().enumerate() {
+        let point = point_of(item);
         if cell_size <= 0.0 {
             let exact_points = exact_points.get_or_insert_with(std::collections::HashMap::new);
             if let Some(previous) = exact_points.insert(exact_key(point), index) {
@@ -174,29 +179,17 @@ pub(super) fn closed_polyline_has_duplicate_grid(points: &[Point3], resolution: 
 pub(super) fn closed_polyline_is_simple<T>(
     points: &[T],
     planar: &[[f64; 2]],
-    coincident: impl Fn(&T, &T) -> bool,
+    resolution: f64,
+    point_of: impl Fn(&T) -> Point3,
 ) -> bool {
     points.len() >= 3
-        && coincident(&points[0], &points[points.len() - 1])
-        && !closed_polyline_has_duplicate(points, coincident)
+        && points_coincide(
+            point_of(&points[0]),
+            point_of(&points[points.len() - 1]),
+            resolution,
+        )
+        && !closed_polyline_has_duplicate(points, resolution, point_of)
         && !planar_polyline_has_self_intersection(planar)
-}
-
-pub(super) fn closed_polyline_has_duplicate<T>(
-    points: &[T],
-    coincident: impl Fn(&T, &T) -> bool,
-) -> bool {
-    for (first, left) in points.iter().enumerate() {
-        for (second, right) in points.iter().enumerate().skip(first + 1) {
-            if first == 0 && second + 1 == points.len() {
-                continue;
-            }
-            if coincident(left, right) {
-                return true;
-            }
-        }
-    }
-    false
 }
 
 // resource-cap: MAX_PLANAR_POINT_PAIRS = 4
@@ -354,7 +347,7 @@ fn planar_point_on_segment(point: [f64; 2], start: [f64; 2], end: [f64; 2]) -> b
     let scale = [point[0], point[1], start[0], start[1], end[0], end[1]]
         .into_iter()
         .map(f64::abs)
-        .fold(1.0_f64, f64::max);
+        .fold(0.0_f64, f64::max);
     let tolerance = 16.0 * f64::EPSILON * scale;
     let (Some(point), Some(start), Some(end)) = (
         cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(point[0], point[1])),
@@ -377,7 +370,7 @@ fn planar_segments_intersect_beyond_endpoint(
         .into_iter()
         .flatten()
         .map(f64::abs)
-        .fold(1.0_f64, f64::max);
+        .fold(0.0_f64, f64::max);
     let tolerance = 16.0 * f64::EPSILON * scale;
     let sign = |left: [f64; 2], right: [f64; 2], point: [f64; 2]| -> i8 {
         let len = (right[0] - left[0]).hypot(right[1] - left[1]);
@@ -1951,13 +1944,7 @@ fn stage_type126_entry(
 ) -> Result<(Vec<LossNote>, Option<FreeEdge>), CodecError> {
     let mut losses = Vec::new();
     let factor = global.length_factor_mm();
-    let Some(record) = records.get(&entry.sequence).copied() else {
-        super::push_geometry_loss(
-            &mut losses,
-            entry,
-            Cause::Unreadable,
-            format_args!("Parameter Data record is missing"),
-        );
+    let Some(record) = super::require_geometry_record(records, entry, &mut losses) else {
         return Ok((losses, None));
     };
     let Some(k) = record.count(1) else {
@@ -2156,19 +2143,10 @@ fn stage_type126_entry(
         );
         return Ok((losses, None));
     }
-    let transform = match entry_transform(entry, entries, records, global.matrix_context(), ctx) {
-        Ok(transform) => transform,
-        Err(error) => {
-            let message = error.non_resource()?;
-            super::push_geometry_loss_needing(
-                &mut losses,
-                entry,
-                message.needs(),
-                message.cause(),
-                format_args!("{message}"),
-            );
-            return Ok((losses, None));
-        }
+    let Some(transform) =
+        super::require_geometry_transform(entry, entries, records, global, ctx, &mut losses)?
+    else {
+        return Ok((losses, None));
     };
     let Some(control_points) = native_poles
         .chunks_exact(3)
@@ -2548,19 +2526,16 @@ pub(crate) fn project_geometry(
             definition_reach_mm: Some((center_x.hypot(center_y) + arc_radius).hypot(plane_z)),
             ..global.matrix_context()
         };
-        let transform = match entry_transform(entry, &entries, &records, matrices, ctx) {
-            Ok(transform) => transform,
-            Err(error) => {
-                let message = error.non_resource()?;
-                super::push_geometry_loss_needing(
-                    &mut losses,
-                    entry,
-                    message.needs(),
-                    message.cause(),
-                    format_args!("{message}"),
-                );
-                continue;
-            }
+        let Some(transform) = super::require_geometry_transform_in(
+            entry,
+            &entries,
+            &records,
+            matrices,
+            ctx,
+            &mut losses,
+        )?
+        else {
+            continue;
         };
         let Some(basis_x) = transform
             .apply_vector(Vector3::new(1.0, 0.0, 0.0))
