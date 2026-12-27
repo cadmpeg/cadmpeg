@@ -384,6 +384,51 @@ fn a_bare_number_or_global_takes_the_quantity_of_its_sum_or_parameter() {
 }
 
 #[test]
+fn powers_comparisons_and_functions_have_neutral_trees() {
+    let mm = Some(UnitSymbol::Mm);
+    let (length, real) = (Quantity::LENGTH, Quantity::REAL);
+    for (text, target, tree) in [
+        ("2 ^ 3", real, "2^3"),
+        ("-\"W\" ^ 2", real, "-$0^2"),
+        ("(\"L\" / \"B\") ^ 0.5", real, "($0 / $1)^0.5"),
+        ("sqr(\"L\" ^ 2 + \"B\" ^ 2)", length, "sqrt($0^2 + $1^2)"),
+        (
+            "iif(\"L\" > 5, 10, \"B\")",
+            length,
+            "if($0 > 5[mm], 10[mm], $1)",
+        ),
+        (
+            "iif(\"W\" <> 1, \"W\", 2 * pi)",
+            real,
+            "if($0 != 1, $0, 2 * pi)",
+        ),
+        ("abs(\"L\" - 3)", length, "abs($0 - 3[mm])"),
+        ("exp(1) + log(\"W\")", real, "exp(1) + ln($0)"),
+        ("int(\"W\") * sgn(\"L\")", real, "trunc($0) * sign($1)"),
+    ] {
+        assert_eq!(
+            translated(text, target, mm).as_deref(),
+            Some(tree),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn an_active_configuration_without_a_source_index_takes_its_identifier() {
+    let mut configuration = crate::test_support::history::history(Vec::new());
+    configuration.configurations =
+        vec![
+            cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+                "id": "sldprt:history:configuration#0:0", "parent": "history", "ordinal": 0,
+                "name": "Default", "properties": {"id": "3"}
+            }))
+            .unwrap(),
+        ];
+    assert_eq!(super::active_slot(&[configuration], None), Some(3));
+}
+
+#[test]
 fn an_expression_outside_the_grammar_or_its_kind_has_no_tree() {
     let mm = Some(UnitSymbol::Mm);
     let length = Quantity::LENGTH;
@@ -485,7 +530,7 @@ fn messages(losses: &[LossNote], code: SldprtLossCode) -> Vec<&str> {
 }
 
 fn design_findings(ir: &CadIr) -> Vec<Finding> {
-    cadmpeg_ir::validate_neutral(ir)
+    cadmpeg_check::validate::validate_neutral(ir)
         .unwrap()
         .findings
         .into_iter()
@@ -521,7 +566,9 @@ fn demand_keeps_globals_declared_only_in_the_equation_manager() {
             )
             .unwrap();
         let ir = result.ir();
-        assert!(cadmpeg_ir::validate_neutral(ir).unwrap().is_ok());
+        assert!(cadmpeg_check::validate::validate_neutral(ir)
+            .unwrap()
+            .is_ok());
         [
             parameter(ir, "thickness").clone(),
             parameter(ir, "wall").clone(),
@@ -1477,4 +1524,46 @@ fn a_part_in_inches_takes_the_length_its_line_gives_where_the_display_rounds_inc
         is_untyped(&ir, "Half"),
         "a display of the millimetres in a part in inches: {half:?}"
     );
+}
+
+/// The text of the renamed rise per revolution of a helix rounds the length
+/// that the manager stores beside it. The stored rise and the revolutions
+/// confirm that length.
+#[test]
+fn a_renamed_pitch_takes_the_stored_length_that_gives_the_rise() {
+    let (pitch, turns) = (0.036_f64 * 0.0254 - 7.0e-6, 5.375);
+    for (revolutions, confirmed) in [("5.375", true), ("5", false)] {
+        let keywords = format!(
+            r#"<Keywords Name="Nut">
+    <Feature Name="Helix1" Type="Helix/Spiral" id="7">
+        <Dimension Name="D3">0.192</Dimension>
+        <Dimension Name="Pitch">0.036</Dimension>
+        <Dimension Name="D5">{revolutions}</Dimension>
+        <Dimension Name="D7">180°</Dimension>
+    </Feature>
+</Keywords>"#
+        );
+        let owned = sides(
+            &mut true,
+            ("D3@Helix1", pitch * turns),
+            &[
+                Token::Plain("4", 2),
+                Token::Plain("+", 3),
+                Token::Dimension("Pitch@Helix1", pitch),
+            ],
+        );
+        let (ir, _) = decode_relations(
+            keywords.as_bytes(),
+            INCH,
+            3,
+            &[("\"D3@Helix1\" = 4 + \"Pitch@Helix1\"", owned)],
+        );
+        assert_eq!(is_untyped(&ir, "Pitch"), !confirmed);
+        if confirmed {
+            let Some(ParameterValue::Number(value)) = &parameter(&ir, "Pitch").value else {
+                panic!("a length")
+            };
+            assert!((value.get() - pitch * 1000.0).abs() < EPS_VALUE_E9);
+        }
+    }
 }

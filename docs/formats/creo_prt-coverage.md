@@ -16,6 +16,21 @@ boundary types, and refused rows. Hidden and datum plane charts, fully named
 plane rows, and incomplete envelope forms remain outside this addition.
 SE-09 retains the unresolved envelope and named outline forms.
 
+## Linear extrusion termination
+
+Positional class-916 and class-917 form-1 rows transfer blind, symmetric-total,
+and through-all choices. A unique positive owned type-62 model dimension
+supplies a numeric depth. Synthetic `AllFeatur` and `BasFullData` tests cover
+mode words, duplicate and missing dimensions, unread start modes, conflicting
+rows, retained depth after trimming, and through-all projection under unit
+conversion. Other start and termination choices remain unread with
+`feature.extrude-extent-unresolved`. A unique ordered end-cap envelope can
+recover travel when its distance from
+a unique parallel section frame equals the stored depth, or half the symmetric
+total. Synthetic `VisibGeom` tests cover an absent start face, a wrong distance,
+duplicate frames, and duplicate surface ownership. The stored sense requires
+a resolved relation to the profile normal; this addition supplies no default sense.
+
 ## Envelope
 
 The implemented format band is `#UGC:2` PSB part documents using the legacy
@@ -601,8 +616,22 @@ that gate.
 - `ActDatums` positional datum promotion is limited to counted `srf_array`
   rows with compact-width identifiers, `geom_type = 22`, `boundary_type = 01`,
   and `next_geom_ptr = 0`; each row body is bounded at the next validated row
-  or its containing frame boundary. Named and positional outline coordinates
-  use the same bounded model-coordinate scalar lane.
+  or its containing frame boundary. Named and positional envelopes and complete
+  stored frames use the surface scalar stream. The stored normal and outline
+  must define the same plane. The carrier retains the stored parameter frame.
+- `NovisGeom` planes with complete counted rows retain their stored frame when
+  its parameter rectangle reproduces the outline box, including tilted planes.
+  A one-point outline must lie in the frame plane. Both the null-contour suffix
+  and the compound frame close are read. The shared surface scalar reader reads
+  constant selectors, low-byte replacements, and the four-byte `eb` image.
+  Each materialized plane row in an incomplete counted array reports
+  `geometry.construction-plane-unread`; incomplete frames and conflicting
+  outlines also report this code. When a complete stored row is not admitted,
+  the existing held-coordinate outline reading is retained as an assumption
+  with `geometry.construction-plane-envelope-assumed`. A complete stored row
+  takes precedence. A point outline supplies no assumed plane. Construction
+  planes do not supply solid faces. Datum placement instructions, axes, points,
+  and curves are outside this extension.
 - Unique feature-owned materialized table surfaces emit feature-result topology
   face identities, including class-203 caps and class-210 transition results.
   Hole placement, thicken inputs, and knit inputs use generated face references
@@ -1297,7 +1326,7 @@ Synthetic checks distinguish the owning feature, another feature, and a sheet.
 
 `NeuAsmSld.members` rows transfer as placed child occurrences of the root
 occurrence. A row's prototype is the external `.asm` or `.prt` model file it
-names. A placement transfers only when its frame is a proper rigid transform.
+names. A placement transfers only when its frame is a rigid transform; a mirrored frame is one.
 The first row that the row grammar does not admit ends the table; the rows
 before it transfer, and the decoder gives up the rest of the section as one
 `component-rows` part. A table that closes with a row count other than its

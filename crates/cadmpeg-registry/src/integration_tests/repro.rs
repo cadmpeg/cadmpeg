@@ -7,7 +7,7 @@ use std::time::Duration;
 fn bundle() -> Bundle {
     let mut document = cadmpeg_ir::examples::unit_cube().unwrap();
     document.geometry.points[0].set_position(Point3::new(50.0, 0.0, 0.0).try_into().unwrap());
-    let finding = cadmpeg_ir::validate_neutral(&document)
+    let finding = cadmpeg_check::validate::validate_neutral(&document)
         .unwrap()
         .findings
         .into_iter()

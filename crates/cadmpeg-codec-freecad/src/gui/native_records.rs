@@ -171,7 +171,7 @@ pub(super) fn append_native_provider(
             .flat_map(|value| value.attributes.iter())
             .filter(|(attribute, _)| {
                 matches!(attribute.as_str(), "file" | "File")
-                    && !crate::persistence::is_xlink_type(type_name)
+                    && !crate::property_type::is_xlink_type(type_name)
             })
             .map(|(_, value)| value.as_str())
             .filter(|value| !value.is_empty())

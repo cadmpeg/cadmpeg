@@ -111,7 +111,8 @@ fn native_primary_body_references_retain_only_proven_body_namespaces() {
             body_object_index,
             &[u8::try_from(body_object_index).expect("fixture value fits u8")],
         )
-        .unwrap(),
+        .unwrap()
+        .into(),
         source_offset: 0,
     };
     let references = [

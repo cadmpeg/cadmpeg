@@ -160,7 +160,7 @@ fn decodes_project_metadata_preview_and_pending_losses() {
         Some("image/png")
     );
     assert!(matches!(asset.content, AssetContent::Embedded { .. }));
-    let validation = cadmpeg_ir::validate::validate_neutral(decoded.ir()).expect("validate");
+    let validation = cadmpeg_check::validate::validate_neutral(decoded.ir()).expect("validate");
     assert!(
         validation.findings.is_empty(),
         "unexpected validation findings: {:?}",
@@ -201,7 +201,7 @@ fn decodes_family_metadata_and_respects_container_depth() {
         Some("2")
     );
     assert_eq!(decoded.ir().model.assets.len(), 1);
-    let validation = cadmpeg_ir::validate::validate_neutral(decoded.ir()).expect("validate");
+    let validation = cadmpeg_check::validate::validate_neutral(decoded.ir()).expect("validate");
     assert!(
         validation.findings.is_empty(),
         "unexpected validation findings: {:?}",

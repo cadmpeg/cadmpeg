@@ -149,11 +149,10 @@ pub fn unit_cube() -> Result<CadIr, ExampleError> {
         ir.geometry
             .points
             .push(Point::new(cube_id!(PointId, "point", i), position, None));
-        ir.geometry.vertices.push(Vertex {
-            id: cube_id!(VertexId, "vertex", i),
-            point: cube_id!(PointId, "point", i),
-            tolerance: None,
-        });
+        ir.geometry.vertices.push(Vertex::new(
+            cube_id!(VertexId, "vertex", i),
+            cube_id!(PointId, "point", i),
+        ));
     }
 
     for (i, (a, b)) in edge_defs.iter().enumerate() {
@@ -162,35 +161,34 @@ pub fn unit_cube() -> Result<CadIr, ExampleError> {
         let dir = Vector3::new(bx - ax, by - ay, bz - az);
         let len = dir.norm();
         let unit = Vector3::new(dir.x / len, dir.y / len, dir.z / len);
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: cube_id!(CurveId, "curve", i),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+        ir.geometry.curves.push(Curve::new(
+            cube_id!(CurveId, "curve", i),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(
                 crate::geometry::analytic::LineCurve::try_new(Point3::new(ax, ay, az), unit)
                     .map_err(ExampleError::Geometry)?,
             )),
-            source_object: None,
-        });
+        ));
         ir.geometry.edges.push(Edge {
-            id: cube_id!(EdgeId, "edge", i),
-            carrier: crate::topology::EdgeCarrier::new(
-                Some(cube_id!(CurveId, "curve", i)),
-                Some([0.0, len]),
-            )
-            .map_err(ExampleError::Geometry)?,
             ends: Some(crate::topology::EdgeEnds::new(
                 cube_id!(VertexId, "vertex", *a),
                 cube_id!(VertexId, "vertex", *b),
             )),
-            tolerance: None,
+            ..Edge::new(
+                cube_id!(EdgeId, "edge", i),
+                crate::topology::EdgeCarrier::new(
+                    Some(cube_id!(CurveId, "curve", i)),
+                    Some([0.0, len]),
+                )
+                .map_err(ExampleError::Geometry)?,
+            )
         });
     }
 
     for (name, normal, origin, ring) in &face_defs {
         let surf_id = cube_id!(SurfaceId, "surface", name.clone());
-        ir.geometry.surfaces.push(Surface {
-            id: surf_id.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        ir.geometry.surfaces.push(Surface::new(
+            surf_id.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                 crate::geometry::analytic::PlaneSurface::try_new(
                     Point3::new(origin.0, origin.1, origin.2),
                     Vector3::new(normal.0, normal.1, normal.2),
@@ -198,8 +196,7 @@ pub fn unit_cube() -> Result<CadIr, ExampleError> {
                 )
                 .map_err(ExampleError::Geometry)?,
             )),
-            source_object: None,
-        });
+        ));
 
         let loop_id = cube_id!(LoopId, "loop", name.clone());
         let coedge_ids: Vec<CoedgeId> = (0..ring.len())
@@ -207,19 +204,17 @@ pub fn unit_cube() -> Result<CadIr, ExampleError> {
             .collect();
 
         for (i, (edge_index, forward)) in ring.iter().enumerate() {
-            ir.geometry.coedges.push(Coedge {
-                id: coedge_ids[i].clone(),
-                owner_loop: loop_id.clone(),
-                edge: cube_id!(EdgeId, "edge", *edge_index),
-                radial_next: coedge_ids[i].clone(),
-                sense: if *forward {
+            ir.geometry.coedges.push(Coedge::new(
+                coedge_ids[i].clone(),
+                loop_id.clone(),
+                cube_id!(EdgeId, "edge", *edge_index),
+                coedge_ids[i].clone(),
+                if *forward {
                     Sense::Forward
                 } else {
                     Sense::Reversed
                 },
-                pcurves: Vec::new(),
-                use_curve: None,
-            });
+            ));
         }
 
         ir.geometry.loops.push(Loop {
@@ -231,14 +226,14 @@ pub fn unit_cube() -> Result<CadIr, ExampleError> {
             )?),
         });
         ir.geometry.faces.push(Face {
-            id: cube_id!(FaceId, "face", name.clone()),
-            shell: cube_id!(ShellId, "shell", 0_usize),
-            surface: surf_id,
-            sense: Sense::Forward,
-            loops: crate::topology::FaceLoops::unspecified(vec![loop_id]),
             name: Some(format!("{name} face")),
-            color: None,
-            tolerance: None,
+            ..Face::new(
+                cube_id!(FaceId, "face", name.clone()),
+                cube_id!(ShellId, "shell", 0_usize),
+                surf_id,
+                Sense::Forward,
+                crate::topology::FaceLoops::unspecified(vec![loop_id]),
+            )
         });
     }
 
@@ -254,13 +249,8 @@ pub fn unit_cube() -> Result<CadIr, ExampleError> {
         vec![cube_id!(ShellId, "shell", 0_usize)],
     ));
     ir.geometry.bodies.push(Body {
-        unstated: None,
-        id: cube_id!(BodyId, "body", 0_usize),
-        kind: BodyKind::Solid,
-        transform: None,
         name: Some("unit cube".into()),
-        color: None,
-        visible: None,
+        ..Body::new(cube_id!(BodyId, "body", 0_usize), BodyKind::Solid)
     });
     add_document_root(&mut ir);
 
@@ -314,31 +304,27 @@ pub fn add_document_root(ir: &mut CadIr) {
 pub fn directed_subd_sum() -> Result<CadIr, ExampleError> {
     let mut ir = CadIr::empty();
     ir.geometry.curves = vec![
-        Curve {
-            parameter_range: None,
-            id: v2_id!(CurveId, "curve", crate::identity_key!("u")),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+        Curve::new(
+            v2_id!(CurveId, "curve", crate::identity_key!("u")),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(
                 crate::geometry::analytic::LineCurve::new(FinitePoint3::ZERO, UnitVector3::X_AXIS),
             )),
-            source_object: None,
-        },
-        Curve {
-            parameter_range: None,
-            id: v2_id!(CurveId, "curve", crate::identity_key!("v")),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+        ),
+        Curve::new(
+            v2_id!(CurveId, "curve", crate::identity_key!("v")),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(
                 crate::geometry::analytic::LineCurve::new(FinitePoint3::ZERO, UnitVector3::Y_AXIS),
             )),
-            source_object: None,
-        },
+        ),
     ];
     let construction = v2_id!(
         ProceduralSurfaceId,
         "procedural-surface",
         crate::identity_key!("sum")
     );
-    ir.geometry.surfaces.push(Surface {
-        id: v2_id!(SurfaceId, "surface", crate::identity_key!("sum-cache")),
-        geometry: SurfaceGeometry::Procedural {
+    ir.geometry.surfaces.push(Surface::new(
+        v2_id!(SurfaceId, "surface", crate::identity_key!("sum-cache")),
+        SurfaceGeometry::Procedural {
             construction: construction.clone(),
             cache: Some(SolvedSurfaceGeometry::Plane(
                 crate::geometry::analytic::PlaneSurface::new(
@@ -347,8 +333,7 @@ pub fn directed_subd_sum() -> Result<CadIr, ExampleError> {
                 ),
             )),
         },
-        source_object: None,
-    });
+    ));
     let mut sum_definition = ProceduralSurfaceDefinition::Sum(
         crate::geometry::surface_payloads::SumSurfaceConstruction::try_new(
             v2_id!(CurveId, "curve", crate::identity_key!("u")),
@@ -366,11 +351,10 @@ pub fn directed_subd_sum() -> Result<CadIr, ExampleError> {
         None,
     ));
     let cage =
-        SubdSurface {
-            id: v2_id!(SubdId, "subd", crate::identity_key!("directed")),
-            scheme: SubdScheme::CatmullClark,
-            source_object: None,
-            cage: crate::subd::SubdCage::new(
+        SubdSurface::new(
+            v2_id!(SubdId, "subd", crate::identity_key!("directed")),
+            SubdScheme::CatmullClark,
+            crate::subd::SubdCage::new(
                 vec![
                     SubdVertex::new(Point3::new(0.0, 0.0, 0.0), SubdVertexTag::Crease, None)
                         .map_err(|_| {
@@ -443,7 +427,7 @@ pub fn directed_subd_sum() -> Result<CadIr, ExampleError> {
                     "invalid directed SubD example cage",
                 )
             })?,
-        };
+        );
     ir.geometry.push_cage_object(
         cage,
         v2_id!(BodyId, "body", crate::identity_key!("directed")),
@@ -453,6 +437,3 @@ pub fn directed_subd_sum() -> Result<CadIr, ExampleError> {
     ir.finalize();
     Ok(ir)
 }
-
-#[cfg(test)]
-mod tests;

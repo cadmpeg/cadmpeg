@@ -1611,6 +1611,13 @@ pub(in crate::decode) fn settle_admitted_sampled_pcurve_losses(
     Ok(())
 }
 
+/// The carrier that the chart of one face gives for a curve.
+struct PathCarrier {
+    geometry: CurveGeometry,
+    offset: usize,
+    planar_face: bool,
+}
+
 pub(in crate::decode) fn transfer_analytic_pcurve_carriers(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -1637,7 +1644,7 @@ pub(in crate::decode) fn transfer_analytic_pcurve_carriers(
     }
     let reconciled_endpoints = pcurve_edge_endpoints(ctx, scan, ir, source_carriers)?;
     let ignored_surface_ids = topology_ignored_surface_ids(scan, source_carriers);
-    let mut candidates = BTreeMap::<u32, Vec<(CurveGeometry, usize)>>::new();
+    let mut candidates = BTreeMap::<u32, Vec<PathCarrier>>::new();
     let mut evaluable_path_counts = BTreeMap::<u32, usize>::new();
     {
         let model_surfaces = ModelSurfaceIndex::new(&ir.geometry.surfaces);
@@ -1661,6 +1668,7 @@ pub(in crate::decode) fn transfer_analytic_pcurve_carriers(
                 return Ok(false);
             };
             let geometry = source_carriers.surface_geometry(surface);
+            let planar_face = matches!(geometry.solved(), Some(SolvedSurfaceGeometry::Plane(_)));
             let mut evaluable = true;
             for uv in endpoints {
                 match cadmpeg_ir::eval::decode::outer_refusal(
@@ -1755,27 +1763,14 @@ pub(in crate::decode) fn transfer_analytic_pcurve_carriers(
                 let Some(carrier) = selected else {
                     return Ok(had_carriers);
                 };
-                match candidates.entry(curve_id) {
-                    std::collections::btree_map::Entry::Occupied(mut entry) => {
-                        entry.get_mut().push((carrier, offset));
-                    }
-                    std::collections::btree_map::Entry::Vacant(entry) => {
-                        let values = vec![(carrier, offset)];
-                        entry.insert(values);
-                    }
-                }
-                return Ok(false);
+                path_carriers = vec![carrier];
             }
-            if let Some(carrier) = path_carriers.into_iter().next() {
-                match candidates.entry(curve_id) {
-                    std::collections::btree_map::Entry::Occupied(mut entry) => {
-                        entry.get_mut().push((carrier, offset));
-                    }
-                    std::collections::btree_map::Entry::Vacant(entry) => {
-                        let values = vec![(carrier, offset)];
-                        entry.insert(values);
-                    }
-                }
+            if let Some(geometry) = path_carriers.into_iter().next() {
+                candidates.entry(curve_id).or_default().push(PathCarrier {
+                    geometry,
+                    offset,
+                    planar_face,
+                });
             }
             Ok(false)
         };
@@ -1865,7 +1860,7 @@ pub(in crate::decode) fn transfer_analytic_pcurve_carriers(
             let other_carrier = candidates
                 .get(&curve_id)
                 .and_then(|values| values.first())
-                .map(|(carrier, _)| carrier.clone());
+                .map(|carrier| carrier.geometry.clone());
             if let (Some(carrier), Some(surface)) = (other_carrier, model_surfaces.unique(face_id))
             {
                 let geometry = source_carriers.surface_geometry(surface);
@@ -1885,7 +1880,11 @@ pub(in crate::decode) fn transfer_analytic_pcurve_carriers(
                 )? == SampledCarrierMatch::Agrees
                 {
                     if let Some(values) = candidates.get_mut(&curve_id) {
-                        values.push((carrier, samples.offset));
+                        values.push(PathCarrier {
+                            geometry: carrier,
+                            offset: samples.offset,
+                            planar_face: false,
+                        });
                     }
                     continue;
                 }
@@ -1909,7 +1908,12 @@ pub(in crate::decode) fn transfer_analytic_pcurve_carriers(
             if candidates.contains_key(&pcurve.curve_id) {
                 continue;
             }
-            candidates.insert(pcurve.curve_id, vec![(geometry, pcurve.offset)]);
+            let carrier = PathCarrier {
+                geometry,
+                offset: pcurve.offset,
+                planar_face: false,
+            };
+            candidates.insert(pcurve.curve_id, vec![carrier]);
             evaluable_path_counts.insert(pcurve.curve_id, 1);
             cap_ruling_ids.insert(pcurve.curve_id);
         }
@@ -1923,7 +1927,13 @@ pub(in crate::decode) fn transfer_analytic_pcurve_carriers(
         if points.is_none() && !cap_ruling_ids.contains(&curve_id) {
             continue;
         }
-        let Some((geometry, offset)) = candidates.first() else {
+        // A plane chart holds lengths, and the chart of a curved face holds an angle, whose
+        // stored error grows with the radius.
+        let planar = candidates.iter().find(|carrier| carrier.planar_face);
+        let Some(PathCarrier {
+            geometry, offset, ..
+        }) = planar.or(candidates.first())
+        else {
             continue;
         };
         let angular = scan.curves.angular_two_chart_curve_ids.contains(&curve_id);
@@ -1936,7 +1946,11 @@ pub(in crate::decode) fn transfer_analytic_pcurve_carriers(
             continue;
         }
         let mut compatible = true;
-        for (candidate, _) in &candidates {
+        for PathCarrier {
+            geometry: candidate,
+            ..
+        } in &candidates
+        {
             if points
                 .is_some_and(|points| !curve_contains_stored_sample(candidate, points, tolerance))
             {
@@ -1968,7 +1982,7 @@ pub(in crate::decode) fn transfer_analytic_pcurve_carriers(
         }
         let offset = candidates
             .iter()
-            .map(|(_, offset)| *offset)
+            .map(|carrier| carrier.offset)
             .min()
             .unwrap_or(*offset);
         let id = crate::identity::compose_checked::<CurveId>(
