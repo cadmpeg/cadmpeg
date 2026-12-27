@@ -7,7 +7,6 @@
 //! is linear between those rows within its fit tolerance, and each row ends on
 //! the section that the record states for it.
 
-use crate::nurbs::core::surface_block;
 use crate::nurbs::reader::{millimetres, LEN_TO_MM};
 use crate::nurbs::toks::Cur;
 use crate::sab::Token;
@@ -40,8 +39,7 @@ pub(super) fn ruled_two_section_skin(scope: &[Token]) -> Option<RuledSkin> {
     if cur.take_long()? != 0 || cur.take_enum()? != 0 {
         return None;
     }
-    let (surface, end) = surface_block(scope, cur.pos())?;
-    cur.set_pos(end);
+    let surface = cur.take_surface_block()?;
     let fit_tolerance = cur.take_f64()? * LEN_TO_MM;
     for _ in 0..6 {
         if !cur.take_float_array()?.is_empty() {

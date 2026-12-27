@@ -143,3 +143,39 @@ pub fn payload_token_offsets(
     }
     Ok(offsets)
 }
+
+/// The tokens that `text` writes, separated by white space: `{` and `}` open
+/// and close a subtype scope, `T` and `F` are booleans, `L5` is an integer,
+/// `E5` an enum, `P1,2,3` a position, `V1,2,3` a vector, `"name"` a string, a
+/// number with a decimal point a double, and each other word an identifier.
+#[cfg(test)]
+pub(crate) fn tokens(text: &str) -> Vec<Token> {
+    let triple = |rest: &str| -> Option<[f64; 3]> {
+        let lanes: Vec<f64> = rest
+            .split(',')
+            .map(|lane| lane.parse().ok())
+            .collect::<Option<_>>()?;
+        lanes.try_into().ok()
+    };
+    text.split_whitespace()
+        .map(|word| match word {
+            "{" => Token::SubtypeOpen,
+            "}" => Token::SubtypeClose,
+            "T" => Token::True,
+            "F" => Token::False,
+            _ => {
+                let rest = word.get(1..).unwrap_or_default();
+                let tagged = match word.as_bytes()[0] {
+                    b'L' => rest.parse().ok().map(Token::Long),
+                    b'E' => rest.parse().ok().map(Token::Enum),
+                    b'P' => triple(rest).map(Token::Position),
+                    b'V' => triple(rest).map(Token::Vector3),
+                    b'"' => Some(Token::Str(rest.trim_end_matches('"').into())),
+                    _ if word.contains('.') => word.parse().ok().map(Token::Double),
+                    _ => None,
+                };
+                tagged.unwrap_or_else(|| Token::Ident(word.into()))
+            }
+        })
+        .collect()
+}

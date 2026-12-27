@@ -2,8 +2,7 @@
 //! Blend spline-surface decoders (cylindrical, rolling-ball, variable, vertex, and rb blends).
 
 use crate::analytic;
-use crate::nurbs::core::{curve_block, solved_surface_block, surface_block};
-use crate::nurbs::pcurve::pcurve_block_with_end;
+use crate::nurbs::core::solved_surface_block;
 use crate::nurbs::proc_curve::{
     embedded_base_curve_resolving_refs, embedded_support, embedded_surface,
     embedded_surface_with_ranges, nurbs_curve_parameter_domain,
@@ -349,8 +348,7 @@ fn rolling_ball_surface(
     let kind = cur.take_ident()?;
     if kind == "spline" {
         if toks::marker_at(toks, cur.pos()).is_some() {
-            let (surface, surface_end) = surface_block(toks, cur.pos())?;
-            cur.set_pos(surface_end);
+            let surface = cur.take_surface_block()?;
             let ranges = surface_ranges(cur)?;
             return Some(Ok(SupportRead::Charted(Box::new((
                 RollingBallSupportSurface {
@@ -368,7 +366,7 @@ fn rolling_ball_surface(
                 crate::nurbs::core::owned_surface_cache_resolving_refs(ctx, scope, table)
             }
             SupportCaches::Resolve(ctx, None) => {
-                crate::nurbs::core::owned_surface_cache(ctx, scope)
+                crate::nurbs::core::owned_surface_cache(ctx, scope.tokens())
             }
         }
         .transpose();
@@ -399,16 +397,7 @@ fn rolling_ball_surface(
 }
 
 pub(super) fn surface_ranges(cur: &mut Cur<'_>) -> Option<[[Option<f64>; 2]; 2]> {
-    Some([
-        [
-            cur.take_optional_range_value()?.value(),
-            cur.take_optional_range_value()?.value(),
-        ],
-        [
-            cur.take_optional_range_value()?.value(),
-            cur.take_optional_range_value()?.value(),
-        ],
-    ])
+    Some([cur.take_optional_range()?, cur.take_optional_range()?])
 }
 
 pub(super) fn read_rolling_ball_curve(
@@ -417,8 +406,7 @@ pub(super) fn read_rolling_ball_curve(
 ) -> Option<Result<Option<RollingBallSupportCurve<CurveGeometry>>, cadmpeg_core::CodecError>> {
     let toks = cur.toks();
     let geometry = if toks::marker_at(toks, cur.pos()).is_some() {
-        let (curve, curve_end) = curve_block(toks, cur.pos())?;
-        cur.set_pos(curve_end);
+        let curve = cur.take_curve_block()?;
         Some(CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)))
     } else {
         match cur.take_ident()? {
@@ -452,10 +440,7 @@ pub(super) fn read_rolling_ball_curve(
             _ => return None,
         }
     };
-    let parameter_range = [
-        cur.take_optional_range_value()?.value(),
-        cur.take_optional_range_value()?.value(),
-    ];
+    let parameter_range = cur.take_optional_range()?;
     Some(Ok(geometry.map(|curve| RollingBallSupportCurve {
         curve,
         parameter_range,
@@ -588,8 +573,7 @@ fn variable_blend_value(
         "functional" => {
             let parameter = cur.take_f64()?;
             let radius = cur.take_f64()? * LEN_TO_MM;
-            let (function, end) = pcurve_block_with_end(cur.toks(), cur.pos())?;
-            cur.set_pos(end);
+            let function = cur.take_pcurve_block()?;
             let terminal = match cur.peek() {
                 Some(Token::Double(_)) => Some(VariableBlendTerminal::Double(cur.take_f64()?)),
                 Some(token) if token.is_payload_ident() || matches!(token, Token::Str(_)) => Some(
@@ -619,8 +603,7 @@ fn variable_blend_value(
         "interp" => {
             let parameter = cur.take_f64()?;
             let radius = cur.take_f64()? * LEN_TO_MM;
-            let (function, end) = pcurve_block_with_end(cur.toks(), cur.pos())?;
-            cur.set_pos(end);
+            let function = cur.take_pcurve_block()?;
             // The extension enum precedes the radius-point count and gates
             // nothing. Revision-gated streams store it as a 0x15 enum token;
             // pre-revision streams use a 0x04 integer.
@@ -774,17 +757,11 @@ pub(super) fn var_blend_spl_sur(
     } else {
         None
     };
-    let u_range = [
-        cur.take_optional_range_value()?.value(),
-        cur.take_optional_range_value()?.value(),
-    ];
+    let u_range = cur.take_optional_range()?;
     let [Some(u_lower), Some(u_upper)] = u_range else {
         return None;
     };
-    let [v_lower, v_upper] = [
-        cur.take_optional_range_value()?.value(),
-        cur.take_optional_range_value()?.value(),
-    ];
+    let [v_lower, v_upper] = cur.take_optional_range()?;
     let shape_prefix = cur.take_long()?;
     let shape_parameter = cur.take_f64()?;
     let shape_length = cur.take_f64()? * LEN_TO_MM;
@@ -813,18 +790,14 @@ pub(super) fn var_blend_spl_sur(
     } else {
         cadmpeg_ir::geometry::variable_blends::VariableBlendRenderMode::RollingBallSnapshot
     };
-    let post_range = [
-        cur.take_optional_range_value()?.value(),
-        cur.take_optional_range_value()?.value(),
-    ];
+    let post_range = cur.take_optional_range()?;
     let post_pcurve = nullable_embedded_pcurve(&mut cur)?.value();
     let saved = cur.pos();
     let post_curve = if cur.take_ident() == Some("nullbs") {
         None
     } else {
         cur.set_pos(saved);
-        let (post, post_end) = curve_block(span, cur.pos())?;
-        cur.set_pos(post_end);
+        let post = cur.take_curve_block()?;
         Some(post)
     };
     cur.at_scope_end().then_some(())?;
@@ -942,12 +915,9 @@ fn zero_revision_variable_blend(
     cur.take_long()?;
     (cur.take_enum()? == 0).then_some(())?;
     let cache_marker = start.checked_add(cur.pos())?;
-    let (_, cache_end) = surface_block(cur.toks(), cur.pos())?;
-    cur.set_pos(cache_end);
+    cur.take_surface_block()?;
     let fit_tolerance = cur.take_f64()? * LEN_TO_MM;
-    for _ in 0..6 {
-        cur.take_float_array()?;
-    }
+    cur.take_float_arrays::<6>()?;
     take_idents(cur, "null_curve", 1)?;
     cur.take_bool()?;
     cur.take_bool()?;
@@ -1021,8 +991,7 @@ fn vertex_blend_boundary(cur: &mut Cur<'_>) -> Option<EmbeddedVertexBlendBoundar
     let fullness = cur.take_f64()?;
     let geometry = match kind {
         "circle" => {
-            let (curve, curve_end) = curve_block(cur.toks(), cur.pos())?;
-            cur.set_pos(curve_end);
+            let curve = cur.take_curve_block()?;
             let form = cur.take_enum()?;
             let twists = vertex_blend_twists(form, || cur.take_position())?;
             let parameters = [cur.take_f64()?, cur.take_f64()?];
@@ -1056,8 +1025,7 @@ fn vertex_blend_boundary(cur: &mut Cur<'_>) -> Option<EmbeddedVertexBlendBoundar
         "plane" => {
             let normal = cur.take_vector3()?;
             let parameters = [cur.take_f64()?, cur.take_f64()?];
-            let (curve, curve_end) = curve_block(cur.toks(), cur.pos())?;
-            cur.set_pos(curve_end);
+            let curve = cur.take_curve_block()?;
             EmbeddedVertexBlendBoundaryGeometry::Plane {
                 normal: Vector3::new(normal[0], normal[1], normal[2]),
                 parameters,
@@ -1092,10 +1060,7 @@ fn revision_vertex_blend_boundary(
     let geometry = match kind {
         "circle" => {
             let curve = embedded_base_curve_resolving_refs(cur, table)?;
-            let curve_endpoints = [
-                cur.take_optional_range_value()?.value(),
-                cur.take_optional_range_value()?.value(),
-            ];
+            let curve_endpoints = cur.take_optional_range()?;
             let form = cur.take_enum()?;
             let twists = vertex_blend_twists(form, || cur.take_vector3())?;
             let parameters = [cur.take_f64()?, cur.take_f64()?];
@@ -1138,10 +1103,7 @@ fn revision_vertex_blend_boundary(
             let normal = cur.take_vector3()?;
             let parameters = [cur.take_f64()?, cur.take_f64()?];
             let curve = embedded_base_curve_resolving_refs(cur, table)?;
-            let curve_endpoints = [
-                cur.take_optional_range_value()?.value(),
-                cur.take_optional_range_value()?.value(),
-            ];
+            let curve_endpoints = cur.take_optional_range()?;
             EmbeddedVertexBlendBoundaryGeometry::Plane {
                 normal: Vector3::new(normal[0], normal[1], normal[2]),
                 parameters,
@@ -1267,14 +1229,8 @@ pub(super) fn full_rb_blend_spl_sur(
         Token::Double(_) => Some(cur.take_f64()?),
         _ => return None,
     };
-    let u_range = [
-        cur.take_optional_range_value()?.value(),
-        cur.take_optional_range_value()?.value(),
-    ];
-    let v_range = [
-        cur.take_optional_range_value()?.value(),
-        cur.take_optional_range_value()?.value(),
-    ];
+    let u_range = cur.take_optional_range()?;
+    let v_range = cur.take_optional_range()?;
     let shape_prefix = cur.take_long()?;
     let parameters = [cur.take_f64()?, cur.take_f64()?];
     let tail = cur.take_long()?;
@@ -1328,7 +1284,6 @@ struct CompactRollingBallHead {
 }
 
 fn compact_rolling_ball_head(cur: &mut Cur<'_>) -> Option<CompactRollingBallHead> {
-    let toks = cur.toks();
     let mut supports = [None, None];
     let mut support_count = 0usize;
     while matches!(cur.peek(), Some(Token::Str(label)) if label == "blend_support_surface") {
@@ -1342,15 +1297,13 @@ fn compact_rolling_ball_head(cur: &mut Cur<'_>) -> Option<CompactRollingBallHead
         }
         let payload_start = cur.pos();
         let support = if !has_outer_kind {
-            let (_, end) = surface_block(toks, cur.pos())?;
-            cur.set_pos(end);
+            cur.take_surface_block()?;
             None
         } else if let Some(surface) = embedded_surface(cur) {
             Some(surface)
         } else {
             cur.set_pos(payload_start);
-            let (surface, end) = surface_block(toks, cur.pos())?;
-            cur.set_pos(end);
+            let surface = cur.take_surface_block()?;
             Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
                 surface,
             )))
@@ -1358,8 +1311,7 @@ fn compact_rolling_ball_head(cur: &mut Cur<'_>) -> Option<CompactRollingBallHead
         supports[support_count] = support;
         support_count += 1;
     }
-    let (spine, spine_end) = curve_block(toks, cur.pos())?;
-    cur.set_pos(spine_end);
+    let spine = cur.take_curve_block()?;
     Some(CompactRollingBallHead {
         supports,
         spine,
@@ -1378,8 +1330,7 @@ pub(super) fn compact_rb_blend_spl_sur(toks: &[Token]) -> Option<DecodedProcedur
         offsets,
     } = compact_rolling_ball_head(&mut cur)?;
     (cur.take_enum()? == -1).then_some(())?;
-    let (_, cache_end) = surface_block(span, cur.pos())?;
-    cur.set_pos(cache_end);
+    cur.take_surface_block()?;
     let cache_fit_tolerance = if matches!(cur.peek(), Some(Token::Double(_))) {
         Some(cur.take_f64()? * LEN_TO_MM)
     } else {

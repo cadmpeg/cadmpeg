@@ -11,6 +11,7 @@
 //! or whose operations its context does not accept, so every table decodes
 //! with the outputs and the charges of its own decode.
 
+use crate::nurbs::core::SurfaceCacheFit;
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 
@@ -314,7 +315,14 @@ impl<'t> StreamCarriers<'t> {
             (|live| &live.surface_caches, |frozen| &frozen.surface_caches),
             record.id(),
             0,
-            || crate::nurbs::core::surface_cache_resolving_refs(ctx, tokens, self.table),
+            || {
+                crate::nurbs::core::surface_cache_resolving_refs(
+                    ctx,
+                    tokens,
+                    self.table,
+                    SurfaceCacheFit::OnConstruction,
+                )
+            },
         )
     }
 
@@ -335,7 +343,14 @@ impl<'t> StreamCarriers<'t> {
             ),
             record.id(),
             0,
-            || crate::nurbs::core::untyped_surface_cache_resolving_refs(ctx, tokens, self.table),
+            || {
+                crate::nurbs::core::surface_cache_resolving_refs(
+                    ctx,
+                    tokens,
+                    self.table,
+                    SurfaceCacheFit::OnCache,
+                )
+            },
         )
     }
 
@@ -485,7 +500,14 @@ impl<'a> CarrierDecodes<'a> {
             ctx,
             (|live| &live.surface_caches, |frozen| &frozen.surface_caches),
             (tokens, 0),
-            || crate::nurbs::core::surface_cache_resolving_refs(ctx, tokens, self.table),
+            || {
+                crate::nurbs::core::surface_cache_resolving_refs(
+                    ctx,
+                    tokens,
+                    self.table,
+                    SurfaceCacheFit::OnConstruction,
+                )
+            },
         )
     }
 
@@ -501,7 +523,14 @@ impl<'a> CarrierDecodes<'a> {
                 |frozen| &frozen.untyped_surface_caches,
             ),
             (tokens, 0),
-            || crate::nurbs::core::untyped_surface_cache_resolving_refs(ctx, tokens, self.table),
+            || {
+                crate::nurbs::core::surface_cache_resolving_refs(
+                    ctx,
+                    tokens,
+                    self.table,
+                    SurfaceCacheFit::OnCache,
+                )
+            },
         )
     }
 

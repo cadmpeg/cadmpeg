@@ -197,6 +197,15 @@ impl<'a> Cur<'a> {
         Some(values)
     }
 
+    /// Consume `N` consecutive counted arrays.
+    pub(super) fn take_float_arrays<const N: usize>(&mut self) -> Option<[Vec<f64>; N]> {
+        let mut arrays = [const { Vec::new() }; N];
+        for array in &mut arrays {
+            *array = self.take_float_array()?;
+        }
+        Some(arrays)
+    }
+
     pub(super) fn take_range_value(&mut self) -> Option<f64> {
         let mark = self.pos;
         if matches!(self.peek(), Some(Token::True | Token::False)) {
@@ -234,6 +243,21 @@ impl<'a> Cur<'a> {
             Token::Double(_) => self.take_f64().map(Nullable::Value),
             _ => None,
         }
+    }
+
+    /// Consume the two bounds of one interval, each absent or present.
+    pub(super) fn take_optional_range(&mut self) -> Option<[Option<f64>; 2]> {
+        Some([
+            self.take_optional_range_value()?.value(),
+            self.take_optional_range_value()?.value(),
+        ])
+    }
+
+    /// Consume the U and then the V bounds of a surface.
+    pub(super) fn take_optional_bounds(&mut self) -> Option<[Option<f64>; 4]> {
+        let [u_low, u_high] = self.take_optional_range()?;
+        let [v_low, v_high] = self.take_optional_range()?;
+        Some([u_low, u_high, v_low, v_high])
     }
 }
 
@@ -761,6 +785,49 @@ pub(super) fn owned_subtype_refs(toks: &[Token]) -> Vec<usize> {
         return Vec::new();
     }
     refs
+}
+
+/// What one construction states about the value that a walk looks for.
+pub(super) enum Lookup<T> {
+    Found(T),
+    Missing,
+    Rejected,
+}
+
+impl<T> From<Option<T>> for Lookup<T> {
+    fn from(value: Option<T>) -> Self {
+        value.map_or(Self::Missing, Self::Found)
+    }
+}
+
+/// The value that `visit` finds in `toks` or, depth first, in the subtype-table
+/// entries that it owns references to. `enter` admits each level, which stays
+/// open until its references are exhausted. A rejection ends the walk.
+pub(super) fn first_through_refs<T, G, E>(
+    (toks, table): (&[Token], &SubtypeTable),
+    enter: impl Fn() -> Result<G, E>,
+    visit: impl Fn(&[Token]) -> Result<Lookup<T>, E>,
+) -> Option<Result<T, E>> {
+    let mut seen = SmallSeen::default();
+    let mut open = Vec::new();
+    let mut target = toks;
+    loop {
+        let level = propagate_resource!(enter());
+        match propagate_resource!(visit(target)) {
+            Lookup::Found(value) => return Some(Ok(value)),
+            Lookup::Rejected => return None,
+            Lookup::Missing => {}
+        }
+        open.push((level, owned_subtype_refs(target).into_iter()));
+        let index = loop {
+            let (_, references) = open.last_mut()?;
+            match references.find(|&index| seen.insert(index)) {
+                Some(index) => break index,
+                None => open.pop(),
+            };
+        };
+        target = table.span(index)?.tokens();
+    }
 }
 
 /// The subtype scope at payload chunk `chunk_index` with name `expected`.

@@ -209,7 +209,8 @@ End-of-ACIS-data\n";
             crate::nurbs::core::surface_cache_resolving_refs(
                 ctx,
                 &parsed.records[0].tokens,
-                &table
+                &table,
+                crate::nurbs::core::SurfaceCacheFit::OnConstruction
             )
             .is_some(),
             "fallback must still recover solved NURBS cache"

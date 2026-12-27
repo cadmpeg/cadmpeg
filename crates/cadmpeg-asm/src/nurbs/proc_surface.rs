@@ -6,7 +6,6 @@ use crate::nurbs::blend::{
     var_blend_spl_sur, vertex_blend_spl_sur, SupportCaches,
 };
 use crate::nurbs::core::{curve_block, surface_block};
-use crate::nurbs::pcurve::pcurve_block_with_end;
 use crate::nurbs::proc_curve::{
     bounded_base_curve, bounded_sensed_base_curve, embedded_base_curve_resolving_refs,
     embedded_cacheless_helix, embedded_support, embedded_surface, embedded_surface_with_ranges,
@@ -707,16 +706,14 @@ pub(super) fn nullable_embedded_pcurve(cur: &mut Cur<'_>) -> Option<Nullable<Pcu
         return Some(Nullable::Null);
     }
     cur.set_pos(saved);
-    let (pcurve, end) = pcurve_block_with_end(cur.toks(), cur.pos())?;
-    cur.set_pos(end);
+    let pcurve = cur.take_pcurve_block()?;
     Some(Nullable::Value(pcurve))
 }
 
 pub(super) fn g2_side(cur: &mut Cur<'_>) -> Option<EmbeddedG2Side> {
     let label = cur.take_str()?.to_owned();
     let EmbeddedSupport { surface, chart, .. } = embedded_support(cur)?;
-    let (curve, curve_end) = curve_block(cur.toks(), cur.pos())?;
-    cur.set_pos(curve_end);
+    let curve = cur.take_curve_block()?;
     let mut first = nullable_embedded_pcurve(cur)?.value();
     if let Some(pcurve) = &mut first {
         chart.normalize(pcurve)?;
@@ -777,10 +774,7 @@ fn g2_blend_spl_sur(
         let sides = Box::new([first, second]);
         let table = resolver?;
         let center = embedded_base_curve_resolving_refs(&mut cur, table)?;
-        let center_range = [
-            cur.take_optional_range_value()?.value(),
-            cur.take_optional_range_value()?.value(),
-        ];
+        let center_range = cur.take_optional_range()?;
         let radii = [cur.take_f64()? * LEN_TO_MM, cur.take_f64()? * LEN_TO_MM];
         let radius_selector = match cur.take_enum()? {
             -1 => cadmpeg_ir::geometry::blends::RollingBallRadiusSelector::None {},
@@ -788,14 +782,8 @@ fn g2_blend_spl_sur(
                 value: PositiveI64::new(value)?,
             },
         };
-        let u_range = [
-            cur.take_optional_range_value()?.value(),
-            cur.take_optional_range_value()?.value(),
-        ];
-        let v_range = [
-            cur.take_optional_range_value()?.value(),
-            cur.take_optional_range_value()?.value(),
-        ];
+        let u_range = cur.take_optional_range()?;
+        let v_range = cur.take_optional_range()?;
         let shape_prefix = cur.take_long()?;
         let shape_parameter = cur.take_f64()?;
         let shape_length = cur.take_f64()? * LEN_TO_MM;
@@ -839,8 +827,7 @@ fn g2_blend_spl_sur(
             EmbeddedG2FirstShape::Full(None)
         } else {
             cur.set_pos(saved);
-            let (surface, surface_end) = surface_block(span, cur.pos())?;
-            cur.set_pos(surface_end);
+            let surface = cur.take_surface_block()?;
             EmbeddedG2FirstShape::Full(Some((
                 surface,
                 cadmpeg_ir::geometry::legacy_cache::FitTolerance::try_new(
@@ -873,10 +860,8 @@ fn g2_blend_spl_sur(
         }
     };
     let second = g2_side(&mut cur)?;
-    let (second_exact, second_exact_end) = surface_block(span, cur.pos())?;
-    cur.set_pos(second_exact_end);
-    let (center, center_end) = curve_block(span, cur.pos())?;
-    cur.set_pos(center_end);
+    let second_exact = cur.take_surface_block()?;
+    let center = cur.take_curve_block()?;
     let center_parameters = [cur.take_f64()?, cur.take_f64()?];
     let center_flag = cur.take_long()?;
     let parameter_ranges = [
@@ -893,11 +878,7 @@ fn g2_blend_spl_sur(
         _ => None,
     };
     cur.set_pos(cache_end + usize::from(cache_fit_tolerance.is_some()));
-    let discontinuities = [
-        cur.take_float_array()?,
-        cur.take_float_array()?,
-        cur.take_float_array()?,
-    ];
+    let discontinuities = cur.take_float_arrays()?;
     Some(Ok(DecodedProceduralSurface::legacy(
         DecodedProceduralSurfaceDefinition::G2Blend(Box::new(EmbeddedG2Blend {
             first,
@@ -1751,21 +1732,18 @@ fn compound_loft_scale(cur: &mut Cur<'_>) -> Option<Nullable<EmbeddedCompoundLof
     let mut members = Vec::new();
     for _ in 0..count {
         let type_code = cur.take_long()?;
-        let (curve, curve_end) = curve_block(cur.toks(), cur.pos())?;
-        cur.set_pos(curve_end);
+        let curve = cur.take_curve_block()?;
         let data = loft_profile_data(cur, type_code)?;
         members.push(EmbeddedLoftProfileMember { curve, data });
     }
-    let (path, path_end) = curve_block(cur.toks(), cur.pos())?;
-    cur.set_pos(path_end);
+    let path = cur.take_curve_block()?;
     let auxiliary_count = usize::try_from(cur.take_long()?).ok()?;
     if auxiliary_count > 100_000 {
         return None;
     }
     let mut auxiliaries = Vec::new();
     for _ in 0..auxiliary_count {
-        let (curve, curve_end) = curve_block(cur.toks(), cur.pos())?;
-        cur.set_pos(curve_end);
+        let curve = cur.take_curve_block()?;
         auxiliaries.push(curve);
     }
     let tail = [cur.take_long()?, cur.take_long()?];
@@ -2000,8 +1978,7 @@ pub(super) fn loft_profile_data(
         None
     } else {
         cur.set_pos(saved);
-        let (mut pcurve, end) = pcurve_block_with_end(cur.toks(), cur.pos())?;
-        cur.set_pos(end);
+        let mut pcurve = cur.take_pcurve_block()?;
         chart.normalize(&mut pcurve)?;
         Some(pcurve)
     };
@@ -2044,16 +2021,14 @@ fn loft_section(cur: &mut Cur<'_>) -> Option<Vec<EmbeddedLoftSectionEntry>> {
         let mut profile = Vec::new();
         for _ in 0..member_count {
             let type_code = cur.take_long()?;
-            let (curve, curve_end) = curve_block(cur.toks(), cur.pos())?;
-            cur.set_pos(curve_end);
+            let curve = cur.take_curve_block()?;
             let data = loft_profile_data(cur, type_code)?;
             profile.push(EmbeddedLoftProfileMember {
                 curve,
                 data: LoftProfileData::Classic(data),
             });
         }
-        let (curve, curve_end) = curve_block(cur.toks(), cur.pos())?;
-        cur.set_pos(curve_end);
+        let curve = cur.take_curve_block()?;
         let auxiliary_count = usize::try_from(cur.take_long()?).ok()?;
         let auxiliary_count = bounded_len(
             cadmpeg_core::decode::u64_from_index(auxiliary_count),
@@ -2062,8 +2037,7 @@ fn loft_section(cur: &mut Cur<'_>) -> Option<Vec<EmbeddedLoftSectionEntry>> {
         )?;
         let mut auxiliaries = Vec::new();
         for _ in 0..auxiliary_count {
-            let (auxiliary, auxiliary_end) = curve_block(cur.toks(), cur.pos())?;
-            cur.set_pos(auxiliary_end);
+            let auxiliary = cur.take_curve_block()?;
             auxiliaries.push(auxiliary);
         }
         let flag = cur.take_long()?;
@@ -2134,10 +2108,7 @@ fn revision_loft(
 
 fn wrap_closure(cur: &mut Cur<'_>) -> Option<cadmpeg_ir::geometry::surface_payloads::LoftClosure> {
     use cadmpeg_ir::geometry::surface_payloads::LoftClosure;
-    let interval = [
-        cur.take_optional_range_value()?.value(),
-        cur.take_optional_range_value()?.value(),
-    ];
+    let interval = cur.take_optional_range()?;
     Some(match interval {
         [Some(lower), Some(upper)] if lower > upper => LoftClosure::Open {},
         _ => LoftClosure::Closed {
@@ -2199,8 +2170,7 @@ fn loft_spl_sur(
             _ => return None,
         }
     }
-    let (_, cache_end) = surface_block(span, cur.pos())?;
-    cur.set_pos(cache_end);
+    cur.take_surface_block()?;
     let cache_fit_tolerance = optional_trailing_cache_tolerance(&mut cur)?.value();
     Some(Ok(DecodedProceduralSurface::legacy(
         DecodedProceduralSurfaceDefinition::Loft(EmbeddedLoft {
@@ -2233,10 +2203,7 @@ fn revision_cl_scale(
     for _ in 0..member_count {
         let type_code = cur.take_long()?;
         let curve = embedded_base_curve_resolving_refs(cur, table)?;
-        let endpoints = [
-            cur.take_optional_range_value()?.value(),
-            cur.take_optional_range_value()?.value(),
-        ];
+        let endpoints = cur.take_optional_range()?;
         let data = match revision_loft_profile_data(
             ctx,
             cur,
@@ -2256,10 +2223,7 @@ fn revision_cl_scale(
     } else {
         cur.set_pos(saved);
         let curve = embedded_base_curve_resolving_refs(cur, table)?;
-        let endpoints = [
-            cur.take_optional_range_value()?.value(),
-            cur.take_optional_range_value()?.value(),
-        ];
+        let endpoints = cur.take_optional_range()?;
         Some(EmbeddedRevisionLoftPathCurve {
             geometry: curve,
             endpoints,
@@ -2273,8 +2237,7 @@ fn revision_cl_scale(
     )?;
     let mut auxiliaries = Vec::new();
     for _ in 0..auxiliary_count {
-        let (auxiliary, auxiliary_end) = curve_block(cur.toks(), cur.pos())?;
-        cur.set_pos(auxiliary_end);
+        let auxiliary = cur.take_curve_block()?;
         auxiliaries.push(auxiliary);
     }
     let flag = cur.take_long()?;
@@ -2336,17 +2299,13 @@ fn revision_compound_loft(
         let value = cur.take_vector3()?;
         EmbeddedCompoundLoftDirection::Vector(Vector3::new(value[0], value[1], value[2]))
     } else {
-        let (curve, curve_end) = curve_block(span, cur.pos())?;
-        cur.set_pos(curve_end);
+        let curve = cur.take_curve_block()?;
         EmbeddedCompoundLoftDirection::Curve {
             selector: NonZeroI64::new(selector)?,
             curve,
         }
     };
-    let interval = [
-        cur.take_optional_range_value()?.value(),
-        cur.take_optional_range_value()?.value(),
-    ];
+    let interval = cur.take_optional_range()?;
     let tail = match interval {
         [None, None] => {
             cadmpeg_ir::geometry::revision_forms::RevisionCompoundLoftTail::Unbounded {}
@@ -2362,8 +2321,7 @@ fn revision_compound_loft(
             }
         }
         [Some(lower), Some(upper)] => {
-            let (curve, curve_end) = curve_block(span, cur.pos())?;
-            cur.set_pos(curve_end);
+            let curve = cur.take_curve_block()?;
             cadmpeg_ir::geometry::revision_forms::RevisionCompoundLoftTail::Curve {
                 interval: [lower, upper],
                 curve,
@@ -2401,8 +2359,7 @@ fn compound_loft_spl_sur(
     if matches!(cur.peek(), Some(Token::Long(_))) {
         return revision_compound_loft(ctx, span, resolver);
     }
-    let (_, cache_end) = surface_block(span, cur.pos())?;
-    cur.set_pos(cache_end);
+    cur.take_surface_block()?;
     let cache_fit_tolerance = Some(cur.take_f64()? * LEN_TO_MM);
     let scales = Box::new([
         compound_loft_scale(&mut cur)?.value(),
@@ -2423,7 +2380,7 @@ fn compound_loft_spl_sur(
             let scale = Box::new(compound_loft_scale(&mut cur)?.value()?);
             let selector = cur.take_long()?;
             let direction = cur.take_vector3()?;
-            let parameter_range = [cur.take_range_value()?, cur.take_range_value()?];
+            let parameter_range = cur.take_range()?.0;
             let (curve, _) = curve_block(span, cur.pos())?;
             EmbeddedCompoundLoftTail::Six {
                 flags: tail_flags,
@@ -2459,8 +2416,7 @@ fn compound_loft_spl_sur(
                 let value = cur.take_vector3()?;
                 EmbeddedCompoundLoftDirection::Vector(Vector3::new(value[0], value[1], value[2]))
             } else {
-                let (curve, curve_end) = curve_block(span, cur.pos())?;
-                cur.set_pos(curve_end);
+                let curve = cur.take_curve_block()?;
                 EmbeddedCompoundLoftDirection::Curve {
                     selector: NonZeroI64::new(selector)?,
                     curve,
@@ -2493,16 +2449,12 @@ fn scaled_compound_loft_spl_sur(toks: &[Token]) -> Option<DecodedProceduralSurfa
     let mut cur = Cur::at(span, 2);
     let singularity = cur.take_enum()?;
     let (shape, cache_fit_tolerance) = if cur.peek().is_some_and(Token::is_payload_ident) {
-        let (_, cache_end) = surface_block(span, cur.pos())?;
-        cur.set_pos(cache_end);
+        cur.take_surface_block()?;
         let tolerance = cur.take_f64()? * LEN_TO_MM;
         (EmbeddedScaledCompoundLoftShape::Full, Some(tolerance))
     } else {
-        let parameter_ranges = [
-            [cur.take_range_value()?, cur.take_range_value()?],
-            [cur.take_range_value()?, cur.take_range_value()?],
-        ];
-        let parameters = [cur.take_float_array()?, cur.take_float_array()?];
+        let parameter_ranges = [cur.take_range()?.0, cur.take_range()?.0];
+        let parameters = cur.take_float_arrays()?;
         (
             EmbeddedScaledCompoundLoftShape::None {
                 parameter_ranges,
@@ -2511,14 +2463,7 @@ fn scaled_compound_loft_spl_sur(toks: &[Token]) -> Option<DecodedProceduralSurfa
             None,
         )
     };
-    let discontinuities = [
-        cur.take_float_array()?,
-        cur.take_float_array()?,
-        cur.take_float_array()?,
-        cur.take_float_array()?,
-        cur.take_float_array()?,
-        cur.take_float_array()?,
-    ];
+    let discontinuities = cur.take_float_arrays()?;
     let discontinuity_flag = cur.take_bool()?;
     let scales = Box::new([
         compound_loft_scale(&mut cur)?.value(),
@@ -2543,8 +2488,7 @@ fn scaled_compound_loft_spl_sur(toks: &[Token]) -> Option<DecodedProceduralSurfa
         } else {
             let flag = cur.take_bool()?;
             let singularity = cur.take_enum()?;
-            let (curve, curve_end) = curve_block(span, cur.pos())?;
-            cur.set_pos(curve_end);
+            let curve = cur.take_curve_block()?;
             EmbeddedScaledCompoundLoftBranch::ExtendedCurve {
                 scale: first_scale,
                 flag,
@@ -2563,8 +2507,7 @@ fn scaled_compound_loft_spl_sur(toks: &[Token]) -> Option<DecodedProceduralSurfa
                 direction[2],
             ))
         } else {
-            let (curve, curve_end) = curve_block(span, cur.pos())?;
-            cur.set_pos(curve_end);
+            let curve = cur.take_curve_block()?;
             EmbeddedCompoundLoftDirection::Curve {
                 selector: NonZeroI64::new(selector)?,
                 curve,
@@ -2686,21 +2629,13 @@ fn law_expression_resolving(
                 let (curve, end) = decoded;
                 cur.set_pos(end);
                 let endpoints = matches!(cur.peek(), Some(Token::True | Token::False))
-                    .then(|| {
-                        Some([
-                            cur.take_optional_range_value()?.value(),
-                            cur.take_optional_range_value()?.value(),
-                        ])
-                    })
+                    .then(|| Some(cur.take_optional_range()?))
                     .flatten();
                 (curve, endpoints)
             } else {
                 let table = resolver?;
                 let curve = embedded_base_curve_resolving_refs(cur, table)?;
-                let endpoints = Some([
-                    cur.take_optional_range_value()?.value(),
-                    cur.take_optional_range_value()?.value(),
-                ]);
+                let endpoints = Some(cur.take_optional_range()?);
                 (curve, endpoints)
             };
             let parameters = [cur.take_f64()?, cur.take_f64()?];
@@ -2759,7 +2694,7 @@ pub(super) fn law_formula(
     law_formula_resolving(ctx, cur, None)
 }
 
-fn law_formula_resolving(
+pub(super) fn law_formula_resolving(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     cur: &mut Cur<'_>,
     resolver: Option<&SubtypeTable>,
@@ -2789,10 +2724,7 @@ fn revision_skin_curve(
     table: &SubtypeTable,
 ) -> Option<(NurbsCurve, [Option<f64>; 2])> {
     let curve = embedded_base_curve_resolving_refs(cur, table)?;
-    let endpoints = [
-        cur.take_optional_range_value()?.value(),
-        cur.take_optional_range_value()?.value(),
-    ];
+    let endpoints = cur.take_optional_range()?;
     Some((curve, endpoints))
 }
 
@@ -2875,8 +2807,7 @@ fn revision_skin_entry(
     )?;
     let mut auxiliaries = Vec::new();
     for _ in 0..auxiliary_count {
-        let (auxiliary, auxiliary_end) = curve_block(cur.toks(), cur.pos())?;
-        cur.set_pos(auxiliary_end);
+        let auxiliary = cur.take_curve_block()?;
         auxiliaries.push(auxiliary);
     }
     let flag = cur.take_long()?;
@@ -2985,12 +2916,10 @@ fn skin_spl_sur(
     let parameter = cur.take_f64()?;
     let inner_count = cur.take_long()?;
     let layout = if cur.peek().is_some_and(Token::is_payload_ident) {
-        let (curve, curve_end) = curve_block(span, cur.pos())?;
-        cur.set_pos(curve_end);
+        let curve = cur.take_curve_block()?;
         let subdata = loft_subdata(&mut cur)?;
         let first_tail = cur.take_long()?;
-        let (secondary_curve, secondary_end) = curve_block(span, cur.pos())?;
-        cur.set_pos(secondary_end);
+        let secondary_curve = cur.take_curve_block()?;
         let second_tail = cur.take_long()?;
         EmbeddedSkinSurfaceLayout::Compact {
             inner_count,
@@ -3008,13 +2937,11 @@ fn skin_spl_sur(
         let mut profiles = Vec::new();
         for _ in 0..profile_count {
             let type_code = cur.take_long()?;
-            let (curve, curve_end) = curve_block(span, cur.pos())?;
-            cur.set_pos(curve_end);
+            let curve = cur.take_curve_block()?;
             let data = loft_profile_data(&mut cur, type_code)?;
             profiles.push(EmbeddedLoftProfileMember { curve, data });
         }
-        let (path, path_end) = curve_block(span, cur.pos())?;
-        cur.set_pos(path_end);
+        let path = cur.take_curve_block()?;
         let tail = [cur.take_long()?, cur.take_long()?];
         EmbeddedSkinSurfaceLayout::Profiles {
             profiles,
@@ -3025,20 +2952,12 @@ fn skin_spl_sur(
     let direction = cur.take_vector3()?;
     let trailing_parameter = cur.take_f64()?;
     let formula = propagate_resource!(law_formula(ctx, &mut cur)?);
-    let (parameter_curve, parameter_curve_end) = curve_block(span, cur.pos())?;
-    cur.set_pos(parameter_curve_end);
-    let (_, cache_end) = surface_block(span, cur.pos())?;
-    cur.set_pos(cache_end);
-    let cache_fit_tolerance = Some(cur.take_f64()? * LEN_TO_MM);
-    let discontinuities = [
-        cur.take_float_array()?,
-        cur.take_float_array()?,
-        cur.take_float_array()?,
-        cur.take_float_array()?,
-        cur.take_float_array()?,
-        cur.take_float_array()?,
-    ];
-    let discontinuity_flag = cur.take_bool()?;
+    let parameter_curve = cur.take_curve_block()?;
+    let LegacySurfaceTail {
+        cache_fit_tolerance,
+        discontinuities,
+        discontinuity_flag,
+    } = legacy_surface_tail(&mut cur)?;
     Some(Ok(DecodedProceduralSurface::legacy(
         DecodedProceduralSurfaceDefinition::Skin(Box::new(EmbeddedSkinSurface {
             surface_boolean,
@@ -3056,6 +2975,22 @@ fn skin_spl_sur(
         })),
         cache_fit_tolerance,
     )))
+}
+
+/// The fields that end a construction of the legacy layout.
+struct LegacySurfaceTail {
+    cache_fit_tolerance: Option<f64>,
+    discontinuities: [Vec<f64>; 6],
+    discontinuity_flag: bool,
+}
+
+fn legacy_surface_tail(cur: &mut Cur<'_>) -> Option<LegacySurfaceTail> {
+    cur.take_surface_block()?;
+    Some(LegacySurfaceTail {
+        cache_fit_tolerance: Some(cur.take_f64()? * LEN_TO_MM),
+        discontinuities: cur.take_float_arrays()?,
+        discontinuity_flag: cur.take_bool()?,
+    })
 }
 
 pub(super) fn law_spl_sur(
@@ -3092,8 +3027,7 @@ pub(super) fn law_spl_sur(
     };
     let (tail, cache_fit_tolerance) = match selector {
         0 => {
-            let (_, cache_end) = surface_block(span, cur.pos())?;
-            cur.set_pos(cache_end);
+            cur.take_surface_block()?;
             let fit_tolerance = cur.take_f64()? * LEN_TO_MM;
             (
                 cadmpeg_ir::geometry::laws::LawSurfaceTail::Full {
@@ -3104,7 +3038,7 @@ pub(super) fn law_spl_sur(
             )
         }
         1 => {
-            let parameters = [cur.take_float_array()?, cur.take_float_array()?];
+            let parameters = cur.take_float_arrays()?;
             let fit_tolerance = cadmpeg_ir::geometry::legacy_cache::FitTolerance::try_new(
                 cur.take_f64()? * LEN_TO_MM,
             )
@@ -3144,14 +3078,7 @@ pub(super) fn law_spl_sur(
         4 => (cadmpeg_ir::geometry::laws::LawSurfaceTail::Optimal {}, None),
         _ => return None,
     };
-    let discontinuities = [
-        cur.take_float_array()?,
-        cur.take_float_array()?,
-        cur.take_float_array()?,
-        cur.take_float_array()?,
-        cur.take_float_array()?,
-        cur.take_float_array()?,
-    ];
+    let discontinuities = cur.take_float_arrays()?;
     Some(Ok(DecodedProceduralSurface::legacy(
         DecodedProceduralSurfaceDefinition::Law(Box::new(EmbeddedLawSurface {
             parameter_ranges,
@@ -3204,18 +3131,11 @@ fn net_spl_sur(
         propagate_resource!(law_formula(ctx, &mut cur)?),
         propagate_resource!(law_formula(ctx, &mut cur)?),
     ];
-    let (_, cache_end) = surface_block(span, cur.pos())?;
-    cur.set_pos(cache_end);
-    let cache_fit_tolerance = Some(cur.take_f64()? * LEN_TO_MM);
-    let discontinuities = [
-        cur.take_float_array()?,
-        cur.take_float_array()?,
-        cur.take_float_array()?,
-        cur.take_float_array()?,
-        cur.take_float_array()?,
-        cur.take_float_array()?,
-    ];
-    let discontinuity_flag = cur.take_bool()?;
+    let LegacySurfaceTail {
+        cache_fit_tolerance,
+        discontinuities,
+        discontinuity_flag,
+    } = legacy_surface_tail(&mut cur)?;
     Some(Ok(DecodedProceduralSurface::legacy(
         DecodedProceduralSurfaceDefinition::Net(Box::new(EmbeddedNetSurface {
             sections,
@@ -3245,10 +3165,8 @@ fn sweep_spl_sur(
     }
     let primary_kind = cur.take_enum()?;
     let layout = if cur.peek().is_some_and(Token::is_payload_ident) {
-        let (profile, profile_end) = curve_block(span, cur.pos())?;
-        cur.set_pos(profile_end);
-        let (spine, spine_end) = curve_block(span, cur.pos())?;
-        cur.set_pos(spine_end);
+        let profile = cur.take_curve_block()?;
+        let spine = cur.take_curve_block()?;
         let secondary_kind = cur.take_enum()?;
         let directions: [_; 5] = take_vectors(&mut cur)?;
         let origin = cur.take_position()?;
@@ -3276,8 +3194,7 @@ fn sweep_spl_sur(
         }
     } else {
         let mode = cur.take_long()?;
-        let (profile, profile_end) = curve_block(span, cur.pos())?;
-        cur.set_pos(profile_end);
+        let profile = cur.take_curve_block()?;
         let profile_range = [cur.take_f64()?, cur.take_f64()?];
         let profile_frame = if cur.take_bool()? {
             let point = cur.take_position()?;
@@ -3303,8 +3220,7 @@ fn sweep_spl_sur(
         if matches!(cur.peek(), Some(Token::Long(_))) {
             let branch = cur.take_long()?;
             let trajectory_flag = cur.take_bool()?;
-            let (path, path_end) = curve_block(span, cur.pos())?;
-            cur.set_pos(path_end);
+            let path = cur.take_curve_block()?;
             let path_range = [cur.take_f64()? * LEN_TO_MM, cur.take_f64()? * LEN_TO_MM];
             let path_parameter = cur.take_f64()?;
             let profile = SweepProfile {
@@ -3332,8 +3248,7 @@ fn sweep_spl_sur(
                 }
                 2 => {
                     let guide_flags = [cur.take_bool()?, cur.take_bool()?];
-                    let (guide_curve, guide_end) = curve_block(span, cur.pos())?;
-                    cur.set_pos(guide_end);
+                    let guide_curve = cur.take_curve_block()?;
                     let guide_range = [cur.take_f64()?, cur.take_f64()?];
                     let guide_modes = [cur.take_long()?, cur.take_long()?];
                     let mut guide_parameters = [0.0; 6];
@@ -3355,8 +3270,7 @@ fn sweep_spl_sur(
                     let singularity = cur.take_enum()?;
                     let support_surface = embedded_surface(&mut cur)?;
                     let auxiliary_curve = if cur.take_bool()? {
-                        let (curve, curve_end) = curve_block(span, cur.pos())?;
-                        cur.set_pos(curve_end);
+                        let curve = cur.take_curve_block()?;
                         Some(curve)
                     } else {
                         None
@@ -3388,8 +3302,7 @@ fn sweep_spl_sur(
             let law_direction = Vector3::new(vector[0], vector[1], vector[2]);
             let path_mode = cur.take_long()?;
             let path_flag = cur.take_bool()?;
-            let (path, path_end) = curve_block(span, cur.pos())?;
-            cur.set_pos(path_end);
+            let path = cur.take_curve_block()?;
             let path_range = [cur.take_f64()?, cur.take_f64()?];
             let path_parameter = cur.take_f64()?;
             let second_law_flag = cur.take_bool()?;
@@ -3425,18 +3338,11 @@ fn sweep_spl_sur(
             }
         }
     };
-    let (_, cache_end) = surface_block(span, cur.pos())?;
-    cur.set_pos(cache_end);
-    let cache_fit_tolerance = Some(cur.take_f64()? * LEN_TO_MM);
-    let discontinuities = [
-        cur.take_float_array()?,
-        cur.take_float_array()?,
-        cur.take_float_array()?,
-        cur.take_float_array()?,
-        cur.take_float_array()?,
-        cur.take_float_array()?,
-    ];
-    let discontinuity_flag = cur.take_bool()?;
+    let LegacySurfaceTail {
+        cache_fit_tolerance,
+        discontinuities,
+        discontinuity_flag,
+    } = legacy_surface_tail(&mut cur)?;
     Some(Ok(DecodedProceduralSurface::legacy(
         DecodedProceduralSurfaceDefinition::Sweep(Box::new(EmbeddedSweepSurface {
             layout: EmbeddedSweepSurfaceLayout::Legacy {
@@ -3461,10 +3367,7 @@ fn revision_sweep_sur(
     let primary_flag = cur.take_bool()?;
     let mode = cur.take_long()?;
     let profile = embedded_base_curve_resolving_refs(&mut cur, table)?;
-    let profile_endpoints = [
-        cur.take_optional_range_value()?.value(),
-        cur.take_optional_range_value()?.value(),
-    ];
+    let profile_endpoints = cur.take_optional_range()?;
     let profile_range = [
         cur.take_optional_range_value()?.value()?,
         cur.take_optional_range_value()?.value()?,
@@ -3501,10 +3404,7 @@ fn revision_sweep_sur(
         let path_mode = cur.take_long()?;
         let path_flag = cur.take_bool()?;
         let path = embedded_base_curve_resolving_refs(&mut cur, table)?;
-        let path_endpoints = [
-            cur.take_optional_range_value()?.value(),
-            cur.take_optional_range_value()?.value(),
-        ];
+        let path_endpoints = cur.take_optional_range()?;
         let path_range = [
             cur.take_optional_range_value()?.value()? * LEN_TO_MM,
             cur.take_optional_range_value()?.value()? * LEN_TO_MM,
@@ -3547,10 +3447,7 @@ fn revision_sweep_sur(
         (cur.take_long()? == 1).then_some(())?;
         let trajectory_flag = cur.take_bool()?;
         let path = embedded_base_curve_resolving_refs(&mut cur, table)?;
-        let path_endpoints = [
-            cur.take_optional_range_value()?.value(),
-            cur.take_optional_range_value()?.value(),
-        ];
+        let path_endpoints = cur.take_optional_range()?;
         let path_range = [
             cur.take_optional_range_value()?.value()? * LEN_TO_MM,
             cur.take_optional_range_value()?.value()? * LEN_TO_MM,
@@ -3657,10 +3554,7 @@ fn taper_spl_sur(
         };
         let support = support.into_surface()?;
         let reference = taper_reference(&mut cur, table)?;
-        let reference_endpoints = [
-            cur.take_optional_range_value()?.value(),
-            cur.take_optional_range_value()?.value(),
-        ];
+        let reference_endpoints = cur.take_optional_range()?;
         let mut pcurve = nullable_embedded_pcurve(&mut cur)?.value();
         if let Some(pcurve) = &mut pcurve {
             chart.normalize(pcurve)?;
@@ -3702,21 +3596,18 @@ fn taper_spl_sur(
         chart,
         ..
     } = embedded_support(&mut cur)?;
-    let (reference, reference_end) = curve_block(span, cur.pos())?;
-    cur.set_pos(reference_end);
+    let reference = cur.take_curve_block()?;
     let saved = cur.pos();
     let pcurve = if cur.take_ident() == Some("nullbs") {
         None
     } else {
         cur.set_pos(saved);
-        let (mut pcurve, end) = pcurve_block_with_end(span, cur.pos())?;
-        cur.set_pos(end);
+        let mut pcurve = cur.take_pcurve_block()?;
         chart.normalize(&mut pcurve)?;
         Some(pcurve)
     };
     let parameter = cur.take_f64()?;
-    let (_, cache_end) = surface_block(span, cur.pos())?;
-    cur.set_pos(cache_end);
+    cur.take_surface_block()?;
     let cache_fit_tolerance = if matches!(cur.peek(), Some(Token::Double(_))) {
         Some(cur.take_f64()? * LEN_TO_MM)
     } else {
@@ -3770,8 +3661,7 @@ fn comp_spl_sur(toks: &[Token]) -> Option<DecodedProceduralSurface> {
     let (_, _, scope) = toks::find_owned_subtype_scope(toks, &["comp_spl_sur"])?;
     let span = scope.tokens();
     let mut cur = Cur::at(span, 2);
-    let (_, cache_end) = surface_block(span, cur.pos())?;
-    cur.set_pos(cache_end);
+    cur.take_surface_block()?;
     let cache_fit_tolerance = if matches!(cur.peek(), Some(Token::Double(_))) {
         Some(cur.take_f64()? * LEN_TO_MM)
     } else {
@@ -3831,18 +3721,16 @@ pub struct RevisionSurfaceTail {
     pub tail_flag: bool,
 }
 
-/// Parse the shared revision-gated surface tail (GC-08).
+/// Read the cache form of a surface and its six discontinuity arrays.
 ///
 /// Form `0` carries the solved NURBS surface and fit tolerance. Form `2` carries
-/// U/V intervals in the optional bool-gated form, four closure and singularity
-/// enums, six discontinuity arrays, and a terminating boolean. The decoder
-/// retains the containing record in native form for other values.
-pub fn revision_surface_tail(cur: &mut Cur<'_>) -> Option<RevisionSurfaceTail> {
-    let enumeration = cur.take_enum()?;
-    let cache = match enumeration {
+/// U/V intervals in the optional bool-gated form and four closure and
+/// singularity enums. The decoder retains the containing record in native form
+/// for other values.
+fn revision_surface_cache(cur: &mut Cur<'_>) -> Option<(RevisionSurfaceCache, [Vec<f64>; 6])> {
+    let cache = match cur.take_enum()? {
         0 => {
-            let (cache, cache_end) = surface_block(cur.toks(), cur.pos())?;
-            cur.set_pos(cache_end);
+            let cache = cur.take_surface_block()?;
             let domains = [
                 [*cache.u_knots().first()?, *cache.u_knots().last()?],
                 [*cache.v_knots().first()?, *cache.v_knots().last()?],
@@ -3852,39 +3740,27 @@ pub fn revision_surface_tail(cur: &mut Cur<'_>) -> Option<RevisionSurfaceTail> {
                 domains,
             }
         }
-        2 => {
-            let u_interval = [
-                cur.take_optional_range_value()?.value(),
-                cur.take_optional_range_value()?.value(),
-            ];
-            let v_interval = [
-                cur.take_optional_range_value()?.value(),
-                cur.take_optional_range_value()?.value(),
-            ];
-            RevisionSurfaceCache::Parameterized(RevisionSurfaceParameterization {
-                u_interval,
-                v_interval,
-                u_closure: cur.take_enum()?,
-                v_closure: cur.take_enum()?,
-                u_singularity: cur.take_enum()?,
-                v_singularity: cur.take_enum()?,
-            })
-        }
+        2 => RevisionSurfaceCache::Parameterized(RevisionSurfaceParameterization {
+            u_interval: cur.take_optional_range()?,
+            v_interval: cur.take_optional_range()?,
+            u_closure: cur.take_enum()?,
+            v_closure: cur.take_enum()?,
+            u_singularity: cur.take_enum()?,
+            v_singularity: cur.take_enum()?,
+        }),
         _ => return None,
     };
-    let discontinuities = [
-        cur.take_float_array()?,
-        cur.take_float_array()?,
-        cur.take_float_array()?,
-        cur.take_float_array()?,
-        cur.take_float_array()?,
-        cur.take_float_array()?,
-    ];
-    let tail_flag = cur.take_bool()?;
+    Some((cache, cur.take_float_arrays()?))
+}
+
+/// Parse the shared revision-gated surface tail (GC-08): the cache form, the
+/// discontinuity arrays and a terminating boolean.
+pub fn revision_surface_tail(cur: &mut Cur<'_>) -> Option<RevisionSurfaceTail> {
+    let (cache, discontinuities) = revision_surface_cache(cur)?;
     Some(RevisionSurfaceTail {
         cache,
         discontinuities,
-        tail_flag,
+        tail_flag: cur.take_bool()?,
     })
 }
 
@@ -3988,8 +3864,7 @@ fn off_spl_sur(
     } else {
         cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {}
     };
-    let (_, cache_end) = surface_block(span, cur.pos())?;
-    cur.set_pos(cache_end);
+    cur.take_surface_block()?;
     let cache_fit_tolerance = optional_trailing_cache_tolerance(&mut cur)?.value();
     Some(Ok(DecodedProceduralSurface::legacy(
         DecodedProceduralSurfaceDefinition::Offset {
@@ -4079,44 +3954,12 @@ fn rot_spl_sur(
         let (profile, profile_endpoints, _) = bounded_sensed_base_curve(&mut cur, table)?;
         let origin = cur.take_position()?;
         let axis = cur.take_vector3()?;
-        let (cache_fit_tolerance, u_tail, v_tail) = match cur.take_enum()? {
-            0 => {
-                let (cache, cache_end) = surface_block(span, cur.pos())?;
-                cur.set_pos(cache_end);
-                let tol = cur.take_f64()? * LEN_TO_MM;
-                for _ in 0..6 {
-                    cur.take_float_array()?;
-                }
-                (
-                    Some(tol),
-                    [
-                        Some(*cache.u_knots().first()?),
-                        Some(*cache.u_knots().last()?),
-                    ],
-                    [
-                        Some(*cache.v_knots().first()?),
-                        Some(*cache.v_knots().last()?),
-                    ],
-                )
-            }
-            2 => {
-                let u_tail = [
-                    cur.take_optional_range_value()?.value(),
-                    cur.take_optional_range_value()?.value(),
-                ];
-                let v_tail = [
-                    cur.take_optional_range_value()?.value(),
-                    cur.take_optional_range_value()?.value(),
-                ];
-                for _ in 0..4 {
-                    cur.take_enum()?;
-                }
-                for _ in 0..6 {
-                    cur.take_float_array()?;
-                }
-                (None, u_tail, v_tail)
-            }
-            _ => return None,
+        let (cache_fit_tolerance, [u_tail, v_tail]) = match revision_surface_cache(&mut cur)?.0 {
+            RevisionSurfaceCache::Solved {
+                fit_tolerance,
+                domains,
+            } => (Some(fit_tolerance), domains.map(|domain| domain.map(Some))),
+            RevisionSurfaceCache::Parameterized(form) => (None, [form.u_interval, form.v_interval]),
         };
         cur.at_scope_end().then_some(())?;
         let angular_interval = [v_tail[0]?, v_tail[1]?];
@@ -4148,8 +3991,7 @@ fn rot_spl_sur(
             cache_fit_tolerance,
         ));
     }
-    let (directrix, directrix_end) = curve_block(span, cur.pos())?;
-    cur.set_pos(directrix_end);
+    let directrix = cur.take_curve_block()?;
     let parameter_interval = [*directrix.knots().first()?, *directrix.knots().last()?];
     let origin = cur.take_position()?;
     let axis_origin = Point3::new(
@@ -4161,8 +4003,7 @@ fn rot_spl_sur(
     let axis_direction = UnitVector3::normalized_nonzero(cadmpeg_ir::units::FiniteVector3::new(
         Vector3::from(axis),
     )?)?;
-    let (cache, cache_end) = surface_block(span, cur.pos())?;
-    cur.set_pos(cache_end);
+    let cache = cur.take_surface_block()?;
     let angular_interval = [*cache.v_knots().first()?, *cache.v_knots().last()?];
     let cache_fit_tolerance = optional_trailing_cache_tolerance(&mut cur)?.value();
     Some(DecodedProceduralSurface::legacy(
@@ -4240,47 +4081,20 @@ fn sum_spl_sur(
             origin[1] * LEN_TO_MM,
             origin[2] * LEN_TO_MM,
         );
-        let (cache_fit_tolerance, tail_ranges) = match cur.peek() {
-            Some(Token::Enum(0)) => {
-                cur.take_enum()?;
-                let (_, cache_end) = surface_block(span, cur.pos())?;
-                cur.set_pos(cache_end);
-                let tol = cur.take_f64()? * LEN_TO_MM;
-                for _ in 0..6 {
-                    cur.take_float_array()?;
+        let (cache_fit_tolerance, tail_ranges) = if matches!(cur.peek(), Some(Token::Enum(_))) {
+            match revision_surface_cache(&mut cur)?.0 {
+                RevisionSurfaceCache::Solved { fit_tolerance, .. } => {
+                    (Some(fit_tolerance), [[None; 2]; 2])
                 }
-                (Some(tol), [[None, None], [None, None]])
-            }
-            Some(Token::Enum(2)) => {
-                cur.take_enum()?;
-                let u_range = [
-                    cur.take_optional_range_value()?.value(),
-                    cur.take_optional_range_value()?.value(),
-                ];
-                let v_range = [
-                    cur.take_optional_range_value()?.value(),
-                    cur.take_optional_range_value()?.value(),
-                ];
-                for _ in 0..4 {
-                    cur.take_enum()?;
+                RevisionSurfaceCache::Parameterized(form) => {
+                    (None, [form.u_interval, form.v_interval])
                 }
-                for _ in 0..6 {
-                    cur.take_float_array()?;
-                }
-                (None, [u_range, v_range])
             }
-            Some(Token::True | Token::False) => {
-                let u_range = [
-                    cur.take_optional_range_value()?.value(),
-                    cur.take_optional_range_value()?.value(),
-                ];
-                let v_range = [
-                    cur.take_optional_range_value()?.value(),
-                    cur.take_optional_range_value()?.value(),
-                ];
-                (None, [u_range, v_range])
-            }
-            _ => return None,
+        } else {
+            (
+                None,
+                [cur.take_optional_range()?, cur.take_optional_range()?],
+            )
         };
         cur.at_scope_end().then_some(())?;
         let restate_line = |curve: &mut CurveGeometry,
@@ -4311,10 +4125,8 @@ fn sum_spl_sur(
             cache_fit_tolerance,
         ));
     }
-    let (first, first_end) = curve_block(span, cur.pos())?;
-    cur.set_pos(first_end);
-    let (second, second_end) = curve_block(span, cur.pos())?;
-    cur.set_pos(second_end);
+    let first = cur.take_curve_block()?;
+    let second = cur.take_curve_block()?;
     let origin = cur.take_position()?;
     let basepoint = Vector3::new(
         origin[0] * LEN_TO_MM,
@@ -4324,8 +4136,7 @@ fn sum_spl_sur(
     let cache_fit_tolerance = if cur.at_scope_end() {
         None
     } else {
-        let (_, cache_end) = surface_block(span, cur.pos())?;
-        cur.set_pos(cache_end);
+        cur.take_surface_block()?;
         optional_trailing_cache_tolerance(&mut cur)?.value()
     };
     Some(DecodedProceduralSurface::legacy(
@@ -4344,15 +4155,12 @@ fn ruled_spl_sur(toks: &[Token]) -> Option<DecodedProceduralSurface> {
     let (_, _, scope) = toks::find_owned_subtype_scope(toks, &names)?;
     let span = scope.tokens();
     let mut cur = Cur::at(span, 2);
-    let (first, first_end) = curve_block(span, cur.pos())?;
-    cur.set_pos(first_end);
-    let (second, second_end) = curve_block(span, cur.pos())?;
-    cur.set_pos(second_end);
+    let first = cur.take_curve_block()?;
+    let second = cur.take_curve_block()?;
     let cache_fit_tolerance = if cur.at_scope_end() {
         None
     } else {
-        let (_, cache_end) = surface_block(span, cur.pos())?;
-        cur.set_pos(cache_end);
+        cur.take_surface_block()?;
         optional_trailing_cache_tolerance(&mut cur)?.value()
     };
     Some(DecodedProceduralSurface::legacy(
@@ -4378,16 +4186,7 @@ fn exact_spl_sur(toks: &[Token]) -> Option<DecodedProceduralSurface> {
         // of optional bounds. This subtype serializes them U-then-V; loft wrap
         // ranges sharing `RevisionRanges` serialize V-then-U. Store the
         // intervals by position and use the specification's labels.
-        let unextended_ranges = [
-            [
-                cur.take_optional_range_value()?.value(),
-                cur.take_optional_range_value()?.value(),
-            ],
-            [
-                cur.take_optional_range_value()?.value(),
-                cur.take_optional_range_value()?.value(),
-            ],
-        ];
+        let unextended_ranges = [cur.take_optional_range()?, cur.take_optional_range()?];
         let extension = cur.take_enum()?;
         cur.at_scope_end().then_some(())?;
         return Some(DecodedProceduralSurface::revision(
@@ -4413,20 +4212,11 @@ fn exact_spl_sur(toks: &[Token]) -> Option<DecodedProceduralSurface> {
     }
     if matches!(cur.peek(), Some(Token::Enum(0))) {
         cur.take_enum()?;
-        let (surface, cache_end) = surface_block(span, cur.pos())?;
-        cur.set_pos(cache_end);
+        let surface = cur.take_surface_block()?;
         let cache_fit_tolerance = Some(cur.take_f64()? * LEN_TO_MM);
-        for _ in 0..6 {
-            cur.take_float_array()?;
-        }
-        let u_opt = [
-            cur.take_optional_range_value()?.value(),
-            cur.take_optional_range_value()?.value(),
-        ];
-        let v_opt = [
-            cur.take_optional_range_value()?.value(),
-            cur.take_optional_range_value()?.value(),
-        ];
+        cur.take_float_arrays::<6>()?;
+        let u_opt = cur.take_optional_range()?;
+        let v_opt = cur.take_optional_range()?;
         cur.at_scope_end().then_some(())?;
         let ordered_or = |opt: [Option<f64>; 2], fallback: [f64; 2]| match opt {
             [Some(lo), Some(hi)] if lo <= hi => [lo, hi],
@@ -4453,8 +4243,7 @@ fn exact_spl_sur(toks: &[Token]) -> Option<DecodedProceduralSurface> {
             cache_fit_tolerance,
         ));
     }
-    let (surface, cache_end) = surface_block(span, cur.pos())?;
-    cur.set_pos(cache_end);
+    let surface = cur.take_surface_block()?;
     let cache_fit_tolerance = Some(cur.take_f64()? * LEN_TO_MM);
     if cur.at_scope_end() {
         let parameter_ranges = [
@@ -4472,10 +4261,7 @@ fn exact_spl_sur(toks: &[Token]) -> Option<DecodedProceduralSurface> {
             cache_fit_tolerance,
         ));
     }
-    let parameter_ranges = [
-        [cur.take_range_value()?, cur.take_range_value()?],
-        [cur.take_range_value()?, cur.take_range_value()?],
-    ];
+    let parameter_ranges = [cur.take_range()?.0, cur.take_range()?.0];
     let extension = cur.take_long()?;
     cur.at_scope_end().then_some(())?;
     Some(DecodedProceduralSurface::legacy(
@@ -4497,7 +4283,7 @@ fn t_spl_sur(
 ) -> Option<Result<DecodedProceduralSurface, cadmpeg_core::CodecError>> {
     enum Layout {
         Legacy {
-            cache_fit_tolerance: f64,
+            cache_fit_tolerance: Option<f64>,
             discontinuities: [Vec<f64>; 6],
             discontinuity_flag: bool,
             parameter_ranges: [[f64; 2]; 2],
@@ -4516,10 +4302,7 @@ fn t_spl_sur(
             discontinuities: tail_discontinuities,
             tail_flag,
         } = revision_surface_tail(&mut cur)?;
-        let mut bounds = [None; 4];
-        for bound in &mut bounds {
-            *bound = cur.take_optional_range_value()?.value();
-        }
+        let bounds = cur.take_optional_bounds()?;
         type_code = cur.take_enum()?;
         layout = Layout::Revision(Box::new(
             cadmpeg_ir::geometry::revision_forms::RevisionSurfaceForm {
@@ -4535,18 +4318,11 @@ fn t_spl_sur(
             },
         ));
     } else {
-        let (_, cache_end) = surface_block(span, cur.pos())?;
-        cur.set_pos(cache_end);
-        let cache_fit_tolerance = cur.take_f64()? * LEN_TO_MM;
-        let discontinuities = [
-            cur.take_float_array()?,
-            cur.take_float_array()?,
-            cur.take_float_array()?,
-            cur.take_float_array()?,
-            cur.take_float_array()?,
-            cur.take_float_array()?,
-        ];
-        let discontinuity_flag = cur.take_bool()?;
+        let LegacySurfaceTail {
+            cache_fit_tolerance,
+            discontinuities,
+            discontinuity_flag,
+        } = legacy_surface_tail(&mut cur)?;
         let parameter_ranges = [
             [cur.take_f64()? * LEN_TO_MM, cur.take_f64()? * LEN_TO_MM],
             [cur.take_f64()? * LEN_TO_MM, cur.take_f64()? * LEN_TO_MM],
@@ -4615,7 +4391,7 @@ fn t_spl_sur(
                 discontinuity_flag,
                 revision_form: None,
             })),
-            Some(cache_fit_tolerance),
+            cache_fit_tolerance,
         ),
         Layout::Revision(form) => DecodedProceduralSurface::revision(
             DecodedProceduralSurfaceDefinition::TSpline(Box::new(EmbeddedTSplineSurface {
@@ -4780,8 +4556,7 @@ fn defm_spl_sur(toks: &[Token]) -> Option<DecodedProceduralSurface> {
             let first_parameter = cur.take_f64()?;
             let selector = cur.take_long()?;
             let second_parameter = cur.take_f64()?;
-            let (curve, curve_end) = curve_block(span, cur.pos())?;
-            cur.set_pos(curve_end);
+            let curve = cur.take_curve_block()?;
             let vectors: [_; 4] = take_vectors(&mut cur)?;
             let frame_parameter = cur.take_f64()?;
             let flags = [cur.take_bool()?, cur.take_bool()?, cur.take_bool()?];
@@ -4817,8 +4592,7 @@ fn defm_spl_sur(toks: &[Token]) -> Option<DecodedProceduralSurface> {
                 .then(|| cur.take_long())
                 .flatten();
             let second_parameter = cur.take_f64()?;
-            let (curve, curve_end) = curve_block(span, cur.pos())?;
-            cur.set_pos(curve_end);
+            let curve = cur.take_curve_block()?;
             let frames = Box::new([
                 deformable_vector_frame(&mut cur)?,
                 deformable_vector_frame(&mut cur)?,
@@ -4875,18 +4649,11 @@ fn defm_spl_sur(toks: &[Token]) -> Option<DecodedProceduralSurface> {
             })),
         ))
     } else {
-        let (_, cache_end) = surface_block(span, cur.pos())?;
-        cur.set_pos(cache_end);
-        let cache_fit_tolerance = Some(cur.take_f64()? * LEN_TO_MM);
-        let discontinuities = [
-            cur.take_float_array()?,
-            cur.take_float_array()?,
-            cur.take_float_array()?,
-            cur.take_float_array()?,
-            cur.take_float_array()?,
-            cur.take_float_array()?,
-        ];
-        let discontinuity_flag = cur.take_bool()?;
+        let LegacySurfaceTail {
+            cache_fit_tolerance,
+            discontinuities,
+            discontinuity_flag,
+        } = legacy_surface_tail(&mut cur)?;
         Some(DecodedProceduralSurface::legacy(
             DecodedProceduralSurfaceDefinition::Deformable(Box::new(EmbeddedDeformableSurface {
                 support,
@@ -4910,10 +4677,10 @@ pub(super) fn helix_spl_sur(toks: &[Token]) -> Option<DecodedProceduralSurface> 
     let span = scope.tokens();
     let mut cur = Cur::at(span, 2);
     let current_layout = optional_helix_revision(&mut cur)?;
-    let angle_range = [cur.take_range_value()?, cur.take_range_value()?];
-    let dimension_range = [cur.take_range_value()?, cur.take_range_value()?];
+    let angle_range = cur.take_range()?.0;
+    let dimension_range = cur.take_range()?.0;
     let length = circular.then(|| cur.take_f64()).flatten();
-    let path_angle_range = [cur.take_range_value()?, cur.take_range_value()?];
+    let path_angle_range = cur.take_range()?.0;
     let center = cur.take_position()?;
     let take_frame_vector = |cur: &mut Cur<'_>| {
         if current_layout {
@@ -5058,14 +4825,24 @@ pub fn procedural_surface_resolving_refs(
     toks: &[Token],
     table: &SubtypeTable,
 ) -> Option<Result<DecodedProceduralSurface, cadmpeg_core::CodecError>> {
-    procedural_resolving_refs(ctx, toks, table, &mut toks::SmallSeen::default())
+    toks::first_through_refs(
+        (toks, table),
+        || {
+            ctx.enter_nested("resolve ASM procedural surface reference")
+                .map_err(Into::into)
+        },
+        |toks| {
+            Ok(owned_procedural_surface(ctx, toks, table)
+                .transpose()?
+                .into())
+        },
+    )
 }
 
-fn procedural_resolving_refs(
+fn owned_procedural_surface(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     toks: &[Token],
     table: &SubtypeTable,
-    seen: &mut toks::SmallSeen,
 ) -> Option<Result<DecodedProceduralSurface, cadmpeg_core::CodecError>> {
     const B_DEFM: u32 = 1 << 0;
     const B_HELIX: u32 = 1 << 1;
@@ -5092,16 +4869,10 @@ fn procedural_resolving_refs(
     const B_FULL_RB: u32 = 1 << 22;
     const B_COMPACT_RB: u32 = 1 << 23;
 
-    let _depth = propagate_resource!(ctx.enter_nested("resolve ASM procedural surface reference"));
     let owned = toks::OwnedDefs::collect(toks)?;
     let mut present = 0_u32;
-    let mut has_non_ref = false;
     for def in owned.as_slice() {
-        let name = def.name;
-        if name != "ref" {
-            has_non_ref = true;
-        }
-        present |= match name {
+        present |= match def.name {
             "defm_spl_sur" | "defmsur" => B_DEFM,
             "helix_spl_circ" | "helix_spl_line" => B_HELIX,
             "t_spl_sur" => B_TSPLINE,
@@ -5143,148 +4914,129 @@ fn procedural_resolving_refs(
         };
     }
 
-    if present != 0 {
-        let decoded = None
-            .or_else(|| {
-                (present & B_DEFM != 0)
-                    .then(|| defm_spl_sur(toks).map(Ok))
-                    .flatten()
+    None.or_else(|| {
+        (present & B_DEFM != 0)
+            .then(|| defm_spl_sur(toks).map(Ok))
+            .flatten()
+    })
+    .or_else(|| {
+        (present & B_HELIX != 0)
+            .then(|| helix_spl_sur(toks).map(Ok))
+            .flatten()
+    })
+    .or_else(|| {
+        (present & B_TSPLINE != 0)
+            .then(|| t_spl_sur(ctx, toks, table))
+            .flatten()
+    })
+    .or_else(|| {
+        (present & B_EXACT != 0)
+            .then(|| exact_spl_sur(toks).map(Ok))
+            .flatten()
+    })
+    .or_else(|| {
+        (present & B_COMP != 0)
+            .then(|| comp_spl_sur(toks).map(Ok))
+            .flatten()
+    })
+    .or_else(|| {
+        (present & B_TAPER != 0)
+            .then(|| taper_spl_sur(ctx, toks, Some(table)))
+            .flatten()
+    })
+    .or_else(|| {
+        (present & B_LOFT != 0)
+            .then(|| loft_spl_sur(ctx, toks, Some(table)))
+            .flatten()
+    })
+    .or_else(|| {
+        (present & B_CLOFT != 0)
+            .then(|| compound_loft_spl_sur(ctx, toks, Some(table)))
+            .flatten()
+    })
+    .or_else(|| {
+        (present & B_SCLOFT != 0)
+            .then(|| scaled_compound_loft_spl_sur(toks).map(Ok))
+            .flatten()
+    })
+    .or_else(|| {
+        (present & B_SUB != 0)
+            .then(|| sub_spl_sur(toks).map(Ok))
+            .flatten()
+    })
+    .or_else(|| {
+        (present & B_LAW != 0)
+            .then(|| law_spl_sur(ctx, toks))
+            .flatten()
+    })
+    .or_else(|| {
+        (present & B_SKIN != 0)
+            .then(|| skin_spl_sur(ctx, toks, Some(table)))
+            .flatten()
+    })
+    .or_else(|| {
+        (present & B_NET != 0)
+            .then(|| net_spl_sur(ctx, toks))
+            .flatten()
+    })
+    .or_else(|| {
+        (present & B_SWEEP != 0)
+            .then(|| sweep_spl_sur(ctx, toks, Some(table)))
+            .flatten()
+    })
+    .or_else(|| {
+        (present & B_G2 != 0)
+            .then(|| g2_blend_spl_sur(ctx, toks, Some(table)))
+            .flatten()
+    })
+    .or_else(|| {
+        (present & B_RULED != 0)
+            .then(|| ruled_spl_sur(toks).map(Ok))
+            .flatten()
+    })
+    .or_else(|| {
+        (present & B_SUM != 0)
+            .then(|| sum_spl_sur(toks, Some(table)).map(Ok))
+            .flatten()
+    })
+    .or_else(|| {
+        (present & B_ROT != 0)
+            .then(|| rot_spl_sur(toks, Some(table)).map(Ok))
+            .flatten()
+    })
+    .or_else(|| {
+        (present & B_OFF != 0)
+            .then(|| off_spl_sur(ctx, toks, Some(table)))
+            .flatten()
+    })
+    .or_else(|| {
+        (present & B_CYL != 0)
+            .then(|| cyl_spl_sur(toks, Some(table)).map(Ok))
+            .flatten()
+    })
+    .or_else(|| {
+        (present & B_VAR_BLEND != 0)
+            .then(|| {
+                var_blend_spl_sur(ctx, toks, SupportCaches::Resolve(ctx, Some(table)))
+                    .and_then(|result| result.map(|parsed| parsed.surface).transpose())
             })
-            .or_else(|| {
-                (present & B_HELIX != 0)
-                    .then(|| helix_spl_sur(toks).map(Ok))
-                    .flatten()
-            })
-            .or_else(|| {
-                (present & B_TSPLINE != 0)
-                    .then(|| t_spl_sur(ctx, toks, table))
-                    .flatten()
-            })
-            .or_else(|| {
-                (present & B_EXACT != 0)
-                    .then(|| exact_spl_sur(toks).map(Ok))
-                    .flatten()
-            })
-            .or_else(|| {
-                (present & B_COMP != 0)
-                    .then(|| comp_spl_sur(toks).map(Ok))
-                    .flatten()
-            })
-            .or_else(|| {
-                (present & B_TAPER != 0)
-                    .then(|| taper_spl_sur(ctx, toks, Some(table)))
-                    .flatten()
-            })
-            .or_else(|| {
-                (present & B_LOFT != 0)
-                    .then(|| loft_spl_sur(ctx, toks, Some(table)))
-                    .flatten()
-            })
-            .or_else(|| {
-                (present & B_CLOFT != 0)
-                    .then(|| compound_loft_spl_sur(ctx, toks, Some(table)))
-                    .flatten()
-            })
-            .or_else(|| {
-                (present & B_SCLOFT != 0)
-                    .then(|| scaled_compound_loft_spl_sur(toks).map(Ok))
-                    .flatten()
-            })
-            .or_else(|| {
-                (present & B_SUB != 0)
-                    .then(|| sub_spl_sur(toks).map(Ok))
-                    .flatten()
-            })
-            .or_else(|| {
-                (present & B_LAW != 0)
-                    .then(|| law_spl_sur(ctx, toks))
-                    .flatten()
-            })
-            .or_else(|| {
-                (present & B_SKIN != 0)
-                    .then(|| skin_spl_sur(ctx, toks, Some(table)))
-                    .flatten()
-            })
-            .or_else(|| {
-                (present & B_NET != 0)
-                    .then(|| net_spl_sur(ctx, toks))
-                    .flatten()
-            })
-            .or_else(|| {
-                (present & B_SWEEP != 0)
-                    .then(|| sweep_spl_sur(ctx, toks, Some(table)))
-                    .flatten()
-            })
-            .or_else(|| {
-                (present & B_G2 != 0)
-                    .then(|| g2_blend_spl_sur(ctx, toks, Some(table)))
-                    .flatten()
-            })
-            .or_else(|| {
-                (present & B_RULED != 0)
-                    .then(|| ruled_spl_sur(toks).map(Ok))
-                    .flatten()
-            })
-            .or_else(|| {
-                (present & B_SUM != 0)
-                    .then(|| sum_spl_sur(toks, Some(table)).map(Ok))
-                    .flatten()
-            })
-            .or_else(|| {
-                (present & B_ROT != 0)
-                    .then(|| rot_spl_sur(toks, Some(table)).map(Ok))
-                    .flatten()
-            })
-            .or_else(|| {
-                (present & B_OFF != 0)
-                    .then(|| off_spl_sur(ctx, toks, Some(table)))
-                    .flatten()
-            })
-            .or_else(|| {
-                (present & B_CYL != 0)
-                    .then(|| cyl_spl_sur(toks, Some(table)).map(Ok))
-                    .flatten()
-            })
-            .or_else(|| {
-                (present & B_VAR_BLEND != 0)
-                    .then(|| {
-                        var_blend_spl_sur(ctx, toks, SupportCaches::Resolve(ctx, Some(table)))
-                            .and_then(|result| result.map(|parsed| parsed.surface).transpose())
-                    })
-                    .flatten()
-            })
-            .or_else(|| {
-                (present & B_VBL != 0)
-                    .then(|| vertex_blend_spl_sur(ctx, toks, Some(table)))
-                    .flatten()
-            })
-            .or_else(|| {
-                (present & B_FULL_RB != 0)
-                    .then(|| full_rb_blend_spl_sur(ctx, toks, table))
-                    .flatten()
-            })
-            .or_else(|| {
-                (present & B_COMPACT_RB != 0)
-                    .then(|| compact_rb_blend_spl_sur(toks).map(Ok))
-                    .flatten()
-            });
-        if let Some(decoded) = decoded {
-            return Some(decoded);
-        }
-    }
-    if has_non_ref {
-        return None;
-    }
-    for index in toks::subtype_refs(toks) {
-        if !seen.insert(index) {
-            continue;
-        }
-        let target = table.span(index)?.tokens();
-        if let Some(decoded) = procedural_resolving_refs(ctx, target, table, seen) {
-            return Some(decoded);
-        }
-    }
-    None
+            .flatten()
+    })
+    .or_else(|| {
+        (present & B_VBL != 0)
+            .then(|| vertex_blend_spl_sur(ctx, toks, Some(table)))
+            .flatten()
+    })
+    .or_else(|| {
+        (present & B_FULL_RB != 0)
+            .then(|| full_rb_blend_spl_sur(ctx, toks, table))
+            .flatten()
+    })
+    .or_else(|| {
+        (present & B_COMPACT_RB != 0)
+            .then(|| compact_rb_blend_spl_sur(toks).map(Ok))
+            .flatten()
+    })
 }
 
 #[cfg(test)]
