@@ -325,7 +325,7 @@ impl<'index, 'ir> Support<'index, 'ir> {
         Ok(found)
     }
 
-    pub(super) fn foot_at(
+    pub(crate) fn foot_at(
         &self,
         ctx: &DecodeContext<'_>,
         uv: Point2,
@@ -465,10 +465,10 @@ impl<'index, 'ir> Support<'index, 'ir> {
             let at = self.partials(ctx, Point2::new(u.get(), v.get()))?;
             Ok::<_, ResourceLimit>(at.and_then(|at| {
                 Some(FootJet {
-                    point: FinitePoint3::new(at.point)?,
                     partials: FiniteVector3::new(at.du)
                         .zip(FiniteVector3::new(at.dv))
                         .map(Into::into),
+                    ..FootJet::new(FinitePoint3::new(at.point)?)
                 })
             }))
         })?;

@@ -244,16 +244,14 @@ fn the_faces_that_the_history_selects_are_the_moved_faces_with_their_geometry() 
         .held_operation(FeatureOperation::Offset(Box::new(
             cadmpeg_ir::design::ops::dressup::Offset {
                 sets: vec![cadmpeg_ir::design::ops::dressup::OffsetSet {
-                    faces: selection,
                     distance: Some(Dimension::Literal(
                         cadmpeg_ir::scalar::Length::new(1.0).unwrap(),
                     )),
+                    ..cadmpeg_ir::design::ops::dressup::OffsetSet::new(selection)
                 }],
-                result: cadmpeg_ir::design::ops::dressup::OffsetResult::Move {},
-                join: None,
-                face_meeting: None,
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
+                ..cadmpeg_ir::design::ops::dressup::Offset::new(
+                    cadmpeg_ir::design::ops::dressup::OffsetResult::Move {},
+                )
             },
         )))
         .stated();

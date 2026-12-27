@@ -403,12 +403,9 @@ pub(crate) fn state_materials(
                 Some(StoredDensity::Absent) | None => None,
             };
             let physical = PhysicalMaterial {
-                id: id.clone(),
                 name: Some(name.to_owned()),
                 density,
-                static_friction: None,
-                dynamic_friction: None,
-                restitution: None,
+                ..PhysicalMaterial::new(id.clone())
             };
             match description.map(|description| &description.rendering) {
                 Some(StoredRendering::Stated(rendering)) => {

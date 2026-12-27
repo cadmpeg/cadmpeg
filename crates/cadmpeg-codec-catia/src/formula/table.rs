@@ -260,6 +260,7 @@ fn cell(text: &str, unit: Option<&str>, kind: &ValueKind) -> Option<ParameterOve
     Some(ParameterOverride {
         expression: Some(expression),
         value: Some(value),
+        ..ParameterOverride::new()
     })
 }
 

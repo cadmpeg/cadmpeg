@@ -6,6 +6,7 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
 use cadmpeg_ir::declared_measures::{DeclaredQuantity, MeasureBasis};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::pmi::{
     MeasuredAlong, MeasuredIn, Placement, PmiDefinition, PmiDimensionKind, PmiQuantity, PmiTarget,
     PresentationForm,
@@ -17,7 +18,7 @@ use crate::dialect::Grammar;
 use crate::hsf::structure::Structure;
 use crate::hsf::tree::{ClaimedSide, SegmentTree};
 use crate::loss::EdrawingsLossCode;
-use crate::test_support::hsf::{Stream, IDENTITY};
+use crate::test_support::hsf::{translation, Stream, IDENTITY};
 
 fn push_pstr(out: &mut Stream, text: &str) {
     let bytes = text.as_bytes();
@@ -932,7 +933,7 @@ fn skips_inactive_config_hole_markers_and_sketch_bitmaps_and_counts_empty_annota
 }
 
 #[test]
-fn does_not_guess_ambiguous_axis_to_node_link_and_reports_duplicate_images() {
+fn does_not_guess_ambiguous_axis_to_node_link_and_uses_the_first_of_duplicate_images() {
     let mut s = Stream::new();
     s.header(2)
         .open("config0")
@@ -1013,7 +1014,15 @@ fn does_not_guess_ambiguous_axis_to_node_link_and_reports_duplicate_images() {
         .any(|l| l.code == EdrawingsLossCode::AnnotationNotTransferred.kind()));
     assert!(losses
         .iter()
-        .any(|l| l.code == EdrawingsLossCode::SketchBitmapNotTransferred.kind()));
+        .all(|l| l.code != EdrawingsLossCode::SketchBitmapNotTransferred.kind()));
+    let [picture] = ir.model.assets.as_slice() else {
+        panic!("one picture: {:?}", ir.model.assets);
+    };
+    assert!(matches!(
+        &picture.content,
+        cadmpeg_ir::assets::AssetContent::Embedded { data }
+            if data.as_bytes() == b"\xff\xd8\xff\xe0aaa"
+    ));
 }
 
 #[test]
@@ -1654,4 +1663,97 @@ fn keeps_dim_annot_strokes_unclaimed_without_layer_or_with_marker() {
     ir.finalize();
     assert!(ir.geometry.curves.is_empty());
     assert_eq!(tree.annotation_object_count(&claimed.objects), 2);
+}
+
+#[test]
+fn annotations_take_the_length_unit_of_the_stream() {
+    let mut s = Stream::new();
+    s.header(2)
+        .user_option("model_units=25.4")
+        .open("dim_annot")
+        .open("annot1")
+        .open("textseg0")
+        .modelling_matrix(&translation([1.0, 0.0, 0.0]));
+    font_record(&mut s, "Sans", 0.125);
+    s.v_text()
+        .close()
+        .slot()
+        .open("layer-1")
+        .open("sub0")
+        .close()
+        .slot()
+        .close()
+        .close()
+        .close()
+        .open("hole markers")
+        .open("axis3")
+        .open("star")
+        .close()
+        .slot()
+        .user_option("diameter=0.5")
+        .close()
+        .close()
+        .separator();
+    side_text_at(&mut s, 0, [1.0, 0.0, 0.0], "NOTE");
+    side_line(&mut s, 1, [1.0, 0.0, 0.0], [1.0, 4.0, 0.0]);
+    side_marker(&mut s, 2, [0.0, 3.0, 0.0]);
+    s.separator().trailer_and_end();
+
+    let (ir, _) = run_annotations(s, true);
+    let origins: Vec<[f64; 3]> = ir
+        .model
+        .pmi
+        .iter()
+        .filter_map(|ann| match &ann.definition {
+            PmiDefinition::Presentation(presentation) => presentation.placement.as_ref(),
+            _ => None,
+        })
+        .map(|placement| match placement {
+            Placement::Point(point) => {
+                let p = point.get();
+                [p.x, p.y, p.z]
+            }
+            Placement::Plane { plane, .. } => plane.affine_rows().map(|row| row[3]),
+            other => panic!("placement in model space: {other:?}"),
+        })
+        .collect();
+    assert_eq!(origins.len(), 2);
+    for want in [[50.8, 0.0, 0.0], [0.0, 76.2, 0.0]] {
+        assert!(
+            origins
+                .iter()
+                .any(|got| got.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-4)),
+            "{want:?} in {origins:?}"
+        );
+    }
+    let height = ir.model.pmi.iter().find_map(|ann| match &ann.definition {
+        PmiDefinition::Presentation(p) => p.text_style.as_ref()?.height,
+        _ => None,
+    });
+    assert!((height.unwrap().get() - 3.175).abs() < 1e-9, "{height:?}");
+    let diameter = ir.model.pmi.iter().find_map(|ann| match &ann.definition {
+        PmiDefinition::Dimension(d) => d.literal_nominal().map(|v| v.value.get()),
+        _ => None,
+    });
+    assert!((diameter.unwrap() - 12.7).abs() < 1e-6, "{diameter:?}");
+    let [curve] = ir.geometry.curves.as_slice() else {
+        panic!("one stroke: {:?}", ir.geometry.curves);
+    };
+    let CurveGeometry::Solved(SolvedCurveGeometry::Polyline(stroke)) = &curve.geometry else {
+        panic!("a polyline: {:?}", curve.geometry);
+    };
+    let ends: Vec<[f64; 3]> = stroke
+        .points()
+        .map(|point| {
+            let p = point.get();
+            [p.x, p.y, p.z]
+        })
+        .collect();
+    assert_eq!(ends.len(), 2);
+    for (got, want) in ends.iter().zip([[25.4, 0.0, 0.0], [25.4, 101.6, 0.0]]) {
+        assert!(
+            got.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-4),
+            "{ends:?}"
+        );
+    }
 }

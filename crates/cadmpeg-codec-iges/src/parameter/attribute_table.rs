@@ -77,8 +77,9 @@ pub(crate) enum UnstatableAttributeTable {
 }
 
 impl UnstatableAttributeTable {
-    pub(crate) fn reason(self) -> String {
-        match self {
+    /// What the decode report states about the instance at `sequence`.
+    pub(crate) fn message(self, sequence: u32) -> String {
+        let reason = match self {
             Self::AttributeCount => {
                 "states no attribute count in its attribute-table definition".to_owned()
             }
@@ -95,7 +96,8 @@ impl UnstatableAttributeTable {
             } => format!(
                 "declares {declared} attribute rows; its Parameter Data record holds {available} values"
             ),
-        }
+        };
+        format!("IGES attribute table instance D{sequence} {reason}, so no attribute row was read")
     }
 }
 
