@@ -35,7 +35,7 @@ fn a_face_anchor_charges_one_name_without_changing_geometry() {
     assert_eq!(provenance.tag.as_deref(), Some("ADVANCED_FACE"));
     assert_eq!(
         provenance.offset,
-        source.find("#29=ADVANCED_FACE").unwrap() as u64
+        u64::try_from(source.find("#29=ADVANCED_FACE").unwrap()).unwrap()
     );
 }
 

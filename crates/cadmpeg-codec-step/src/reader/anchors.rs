@@ -13,7 +13,7 @@ use crate::parse::{Exchange, Value};
 struct Names<'a> {
     count: usize,
     first_offset: usize,
-    first_names: Vec<&'a str>,
+    first: Vec<&'a str>,
 }
 
 fn collect(exchange: &Exchange) -> BTreeMap<String, Names<'_>> {
@@ -34,11 +34,11 @@ fn collect(exchange: &Exchange) -> BTreeMap<String, Names<'_>> {
         let names = kinds.entry(kind).or_insert_with(|| Names {
             count: 0,
             first_offset: record.span.start,
-            first_names: Vec::new(),
+            first: Vec::new(),
         });
         names.count += 1;
-        if names.first_names.len() < 5 {
-            names.first_names.push(&anchor.name);
+        if names.first.len() < 5 {
+            names.first.push(&anchor.name);
         }
     }
     kinds
@@ -52,8 +52,8 @@ pub(super) fn losses(exchange: &Exchange) -> Vec<LossNote> {
                 .note(format!(
                     "{} anchor name(s) on {kind} entities not transferred to CADIR: {}{}",
                     names.count,
-                    names.first_names.join(", "),
-                    if names.count > names.first_names.len() {
+                    names.first.join(", "),
+                    if names.count > names.first.len() {
                         ", ..."
                     } else {
                         ""

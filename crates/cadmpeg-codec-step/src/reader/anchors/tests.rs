@@ -9,7 +9,7 @@ fn counts_each_name_and_keeps_the_first_five_in_source_order() {
         "4;2",
         "ANCHOR;<4f0f2f0e-8a8a-5d1e-9f61-3b8f3c0a0001>=#1;\
          <two>=#1;<three>=#1;<four>=#1;<five>=#1;<six>=#1;\
-         ENDSEC;DATA;#1=ADVANCED_FACE('',(),#2,.T.);ENDSEC;",
+         ENDSEC;DATA;#1=ADVANCED_FACE('',(),$,.T.);ENDSEC;",
     );
     let (exchange, _) =
         with_service_context(source.as_bytes(), parse::parse_inner).expect("entity anchors");
@@ -18,7 +18,7 @@ fn counts_each_name_and_keeps_the_first_five_in_source_order() {
     let names = &kinds["ADVANCED_FACE"];
     assert_eq!(names.count, 6);
     assert_eq!(
-        names.first_names,
+        names.first,
         [
             "4f0f2f0e-8a8a-5d1e-9f61-3b8f3c0a0001",
             "two",
