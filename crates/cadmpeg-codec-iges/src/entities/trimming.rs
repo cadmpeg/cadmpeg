@@ -1572,43 +1572,64 @@ fn admitted_parameter_limits(
     ])
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HullRefinement {
+    /// Stop refining a span once all of its control points lie strictly beyond
+    /// one side of the parameter limits (the convex hull proves it is outside).
+    StopWhenOutside,
+    /// Refine any span that leaves the parameter limits down to the depth cap
+    /// so every remaining control point closely bounds the curve itself.
+    RefineToDepth,
+}
+
+fn project_pcurve_control(&[u, v, _, weight]: &[f64; 4]) -> Option<[f64; 2]> {
+    (weight.is_finite() && weight > 0.0)
+        .then(|| [u / weight, v / weight])
+        .filter(|pair| pair.iter().all(|value| value.is_finite()))
+}
+
 /// The parameter pairs of the control hull of `nurbs` over `range`, subdividing
-/// interior-bulging Bézier spans up to a bounded depth so exact curve bounds
+/// Bézier spans that leave `limits` up to a bounded depth so exact curve bounds
 /// are separated from coarse control-polygon overshoot.
 fn refined_pcurve_hull(
     nurbs: &PcurveNurbs,
     range: [f64; 2],
     limits: [[f64; 2]; 2],
+    mode: HullRefinement,
 ) -> Option<Vec<[f64; 2]>> {
     // resource-cap: MAX_SUBDIV_DEPTH = 4
     const MAX_SUBDIV_DEPTH: u8 = 10;
     // resource-cap: MAX_SUBDIV_SPANS = 4
     const MAX_SUBDIV_SPANS: usize = 1024;
 
-    let project = |&[u, v, _, weight]: &[f64; 4]| {
-        (weight.is_finite() && weight > 0.0)
-            .then(|| [u / weight, v / weight])
-            .filter(|pair| pair.iter().all(|value| value.is_finite()))
-    };
     let spans = restricted_pcurve_spans(nurbs, range)?;
     let mut stack: Vec<(Vec<[f64; 4]>, u8)> =
         spans.into_iter().map(|span| (span.controls, 0)).collect();
     let mut hull = Vec::new();
     let mut subdivisions = 0_usize;
     while let Some((controls, depth)) = stack.pop() {
-        let points: Vec<[f64; 2]> = controls.iter().map(project).collect::<Option<Vec<_>>>()?;
+        let points: Vec<[f64; 2]> = controls
+            .iter()
+            .map(project_pcurve_control)
+            .collect::<Option<Vec<_>>>()?;
         let all_within = points.iter().all(|&pair| pair == clamped(pair, limits));
         if all_within {
             hull.extend(points);
             continue;
         }
-        let endpoints_within = points
-            .first()
-            .zip(points.last())
-            .is_some_and(|(&first, &last)| {
-                first == clamped(first, limits) && last == clamped(last, limits)
-            });
-        if endpoints_within
+        let all_beyond_one_side = (0..2).any(|axis| {
+            points.iter().all(|pair| pair[axis] < limits[axis][0])
+                || points.iter().all(|pair| pair[axis] > limits[axis][1])
+        });
+        let endpoints_within = mode != HullRefinement::StopWhenOutside
+            || points
+                .first()
+                .zip(points.last())
+                .is_some_and(|(&first, &last)| {
+                    first == clamped(first, limits) && last == clamped(last, limits)
+                });
+        if !all_beyond_one_side
+            && endpoints_within
             && controls.len() >= 3
             && depth < MAX_SUBDIV_DEPTH
             && subdivisions < MAX_SUBDIV_SPANS
@@ -1633,7 +1654,7 @@ fn pcurve_within_intervals(
     let Some(limits) = admitted_parameter_limits(bounds, periodic) else {
         return false;
     };
-    refined_pcurve_hull(nurbs, range, limits)
+    refined_pcurve_hull(nurbs, range, limits, HullRefinement::StopWhenOutside)
         .is_some_and(|hull| hull.into_iter().all(|pair| pair == clamped(pair, limits)))
 }
 
@@ -1690,7 +1711,27 @@ fn pcurve_excess_is_coincident(
     ) else {
         return Ok(false);
     };
-    let Some(hull) = refined_pcurve_hull(nurbs, range, limits) else {
+    let Some(spans) = restricted_pcurve_spans(nurbs, range) else {
+        return Ok(false);
+    };
+    // Reject immediately if any span endpoint itself leaves the support
+    // boundary by at least the resolution, without spending subdivision work.
+    for span in &spans {
+        for endpoint in [span.controls.first(), span.controls.last()]
+            .into_iter()
+            .flatten()
+        {
+            let Some(pair) = project_pcurve_control(endpoint) else {
+                return Ok(false);
+            };
+            if !pcurve_point_excess_is_coincident(index, surface_id, pair, limits, resolution, ctx)?
+            {
+                return Ok(false);
+            }
+        }
+    }
+    let Some(hull) = refined_pcurve_hull(nurbs, range, limits, HullRefinement::RefineToDepth)
+    else {
         return Ok(false);
     };
     for pair in hull {

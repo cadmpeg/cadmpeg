@@ -15,7 +15,7 @@ use cadmpeg_ir::design::ids::ConfigurationId;
 use cadmpeg_ir::design::refs::Position;
 use cadmpeg_ir::design::selection::OccurrencePath;
 use cadmpeg_ir::design::state_chain::ArenaChains;
-use cadmpeg_ir::products::{ProductDefinition, Storage};
+use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::queries::design::{DesignRecords, MemberKey, OfKey, PositionKey};
 use cadmpeg_ir::report::check::Finding;
 use cadmpeg_ir::tessellation::Meshed;
@@ -474,15 +474,6 @@ pub(super) fn check_current_geometry(index: &DesignRecords<'_>, findings: &mut V
             .flat_map(|definition| definition.listed_bodies())
             .map(cadmpeg_ir::ids::BodyId::as_str)
             .collect();
-        // §5.1 stops the span at a definition stored as a file.
-        let required: BTreeSet<&str> = spanned
-            .iter()
-            .filter(|definition| {
-                definition.id.as_str() == entity || matches!(definition.storage, Storage::Embedded)
-            })
-            .flat_map(|definition| definition.listed_bodies())
-            .map(cadmpeg_ir::ids::BodyId::as_str)
-            .collect();
         let mut posed: BTreeMap<&OccurrencePath, usize> = BTreeMap::new();
         let active = scope
             .active_configuration
@@ -545,18 +536,11 @@ pub(super) fn check_current_geometry(index: &DesignRecords<'_>, findings: &mut V
                 );
             }
         }
-        let here: BTreeSet<&str> = scope
-            .current
-            .iter()
-            .flat_map(|current| &current.bodies)
-            .chain(&scope.unproduced)
-            .map(cadmpeg_ir::ids::BodyId::as_str)
-            .collect();
         let stated = scope.unstated.is_none();
-        for body in required.difference(&here).filter(|_| stated) {
+        for body in index.unplaced_bodies(scope).into_iter().filter(|_| stated) {
             super::error(
                 findings,
-                body,
+                body.as_str(),
                 cadmpeg_ir::rule!("design.body-definition-scope-spans-belongs-no", "body of a definition scope {entity} spans belongs to no current state or unproduced set of that scope"),
             );
         }

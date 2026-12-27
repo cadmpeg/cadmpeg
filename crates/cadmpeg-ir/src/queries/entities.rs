@@ -4,7 +4,7 @@
 //! (§5.4, §5.5).
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimits};
 use cadmpeg_core::parallelism::Schedule;
@@ -17,10 +17,12 @@ use crate::design::ids::EvaluationId;
 use crate::design::names::NameEntry;
 use crate::design::refs::{EntityRef, Position, RecordRef};
 use crate::design::selection::OccurrencePath;
+use crate::design::state_chain::ArenaChains;
 use crate::document::Topology;
 use crate::identity_hash::FastBuildHasher;
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use crate::index::identities::FlatStrMap;
+use crate::process::state::ProcessBase;
 use crate::schema::{ArenaRecord, EntitySchema};
 use crate::topology::body_reach::select_where;
 use crate::transform::Transform;
@@ -186,18 +188,6 @@ fn differ_arena<T: ArenaRecord + PartialEq + Clone>(
         .filter(|record| held.get(record.record_identity()) != Some(record))
         .cloned()
         .collect()
-}
-
-pub(crate) fn remove(topology: &mut Topology, drop: &BTreeSet<String>) {
-    if drop.is_empty() {
-        return;
-    }
-    macro_rules! retain {
-        ($($field:ident $arm:ident),*) => {
-            $(topology.$field.retain(|record| !drop.contains(record.record_identity()));)*
-        };
-    }
-    topology_arenas!(retain);
 }
 
 pub(crate) fn upsert(topology: &mut Topology, records: Topology) {
@@ -1201,7 +1191,9 @@ pub(crate) fn compose(
         .iter()
         .map(|record| record.id().to_owned())
         .collect();
-    remove(&mut records, &second_removed);
+    if !second_removed.is_empty() {
+        records.retain_records(&|id| !second_removed.contains(id));
+    }
     upsert(&mut records, second.records.clone());
     let inserted = ids(&records);
     let mut removed = Vec::new();
@@ -1431,44 +1423,33 @@ impl CadIr {
     }
 
     pub(crate) fn process_base_records(&self, id: &str) -> Option<Topology> {
-        use crate::process::state::ProcessBase;
-        let mut states = HashMap::with_capacity(self.process.states.len());
-        for state in &self.process.states {
-            states
-                .entry(state.id.as_str())
-                .or_insert(state.content.as_ref());
-        }
-        let content = |id: &str| states.get(id).copied().flatten();
-        let mut deltas = Vec::new();
-        let mut base = &content(id)?.base;
-        let mut state = loop {
-            match base {
-                ProcessBase::State(parent) => {
-                    if deltas.len() >= self.process.states.len() {
-                        return None;
-                    }
-                    let parent = content(parent.as_str())?;
-                    deltas.push(&parent.delta);
-                    base = &parent.base;
-                }
-                ProcessBase::Design(StateBase::Current(at)) => {
-                    let mut holders = self.design.scopes.iter().filter_map(|scope| {
-                        let current = scope.current.iter().find(|current| &current.at == at)?;
-                        Some((scope, current))
-                    });
-                    let (scope, current) = holders.next()?;
-                    if holders.next().is_some() {
-                        return None;
-                    }
-                    break self.extent(&scope.definition, current).ok()?;
-                }
-                ProcessBase::Design(StateBase::Empty) => break State::default(),
-                ProcessBase::Design(StateBase::Evaluation(evaluation)) => {
-                    break self.resolved(evaluation).ok()?;
-                }
-            }
+        let states = &self.process.states;
+        let chains = ArenaChains::of_process_states(states, &ArenaChains::of_evaluations(&[]));
+        let contents = chains
+            .path(chains.place(id)?)?
+            .into_iter()
+            .map(|at| states[at].content.as_ref())
+            .collect::<Option<Vec<_>>>()?;
+        let ProcessBase::Design(base) = &contents.last()?.base else {
+            return None;
         };
-        state.apply_all(deltas.into_iter().rev());
+        let mut state = match base {
+            StateBase::Current(at) => {
+                let mut holders = self.design.scopes.iter().filter_map(|scope| {
+                    let current = scope.current.iter().find(|current| &current.at == at)?;
+                    Some((scope, current))
+                });
+                let (scope, current) = holders.next()?;
+                if holders.next().is_some() {
+                    return None;
+                }
+                self.extent(&scope.definition, current).ok()?
+            }
+            StateBase::Empty => State::default(),
+            StateBase::Evaluation(evaluation) => self.resolved(evaluation).ok()?,
+        };
+        let deltas = contents.iter().skip(1).map(|content| &content.delta);
+        state.apply_all(deltas.rev());
         Some(state.records)
     }
 

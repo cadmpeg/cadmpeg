@@ -319,9 +319,8 @@ fn variables<'a>(
         }
     }
     for (name, entries) in &mut bindings {
-        if let Some(&unbound_at) = sources.unbound_variables.get(*name) {
-            entries.push((unbound_at, None));
-        }
+        let unbound = sources.unbound_variables.get(*name).into_iter().flatten();
+        entries.extend(unbound.map(|at| (*at, None)));
         entries.sort_unstable_by_key(|(timeline, _)| *timeline);
     }
     (bindings, barriers)

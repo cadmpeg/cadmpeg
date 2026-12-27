@@ -86,12 +86,7 @@ fn holding_bodies<'a>(
         Entity::Body(body) => BTreeSet::from([body]),
         Entity::Face(face) => BTreeSet::from([topology.face_body(face)?.id.as_str()]),
         Entity::Edge(edge) => topology.edge_bodies(edge),
-        Entity::Vertex(vertex) => topology
-            .vertex_faces
-            .get(vertex)?
-            .iter()
-            .map(|face| Some(topology.face_body(face)?.id.as_str()))
-            .collect::<Option<_>>()?,
+        Entity::Vertex(vertex) => topology.vertex_bodies(vertex),
         Entity::Other => return None,
     };
     (!bodies.is_empty()).then_some(bodies)

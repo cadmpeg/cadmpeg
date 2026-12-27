@@ -14,12 +14,14 @@ use crate::geometry::{
     Curve, ProceduralCurve, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
 };
 use crate::identity_hash::FastBuildHasher;
-use crate::ids::Identity;
+use crate::ids::{BodyId, Identity};
 use crate::index::identities::BorrowedIdentities;
 use crate::presentation::PresentationItem;
 use crate::schema::rewrite::typed::RewriteIdentities;
 use crate::schema::EntitySchema;
-use crate::topology::body_reach::{composite_segments, stated_support, ReachedIds};
+use crate::topology::body_reach::{
+    composite_segments, stated_support, BodyIndex, ReachedIds, UsedRecord,
+};
 use crate::unknown::UnknownRecord;
 
 #[derive(Clone, Copy)]
@@ -200,6 +202,65 @@ pub fn reach_named_carriers<'a>(
         }
     }
     Ok(())
+}
+
+/// The identities of `bodies` and of each record of `geometry` that they use,
+/// with what their carriers are built from. `index` can hold more records than
+/// `geometry`.
+///
+/// # Errors
+///
+/// As [`reach_named_carriers`].
+pub fn reach_bodies<'a: 'g, 'g>(
+    ctx: &DecodeContext<'_>,
+    index: &BodyIndex<'a>,
+    geometry: &'g Topology,
+    bodies: impl IntoIterator<Item = &'a BodyId>,
+) -> Result<ReachedIds<'g>, CodecError> {
+    let mut used = ReachedIds::default();
+    for body in bodies {
+        index.walk(UsedRecord::Body(body), |record| {
+            used.insert(record.as_str())
+        });
+    }
+    reach_named_carriers(ctx, geometry, &mut used)?;
+    Ok(used)
+}
+
+/// The records of `geometry` that a part of its bodies uses.
+pub struct BodyPart<'a> {
+    /// The bodies of the part and each record that they use.
+    pub used: ReachedIds<'a>,
+    /// Those of `used` that no record outside `used` uses.
+    pub alone: ReachedIds<'a>,
+}
+
+impl<'a> BodyPart<'a> {
+    /// The part of `bodies`.
+    ///
+    /// # Errors
+    ///
+    /// As [`reach_named_carriers`].
+    pub fn new(
+        ctx: &DecodeContext<'_>,
+        geometry: &'a Topology,
+        bodies: impl IntoIterator<Item = &'a BodyId>,
+    ) -> Result<Self, CodecError> {
+        let index = BodyIndex::new(geometry);
+        let used = reach_bodies(ctx, &index, geometry, bodies)?;
+        let mut others = ReachedIds::default();
+        for record in geometry.used_records() {
+            if !used.contains(record.as_str()) {
+                index.walk(record, |record| others.insert(record.as_str()));
+            }
+        }
+        let surfaces = geometry.procedural_surfaces.iter().map(|at| at.id.as_str());
+        let curves = geometry.procedural_curves.iter().map(|at| at.id.as_str());
+        others.extend(surfaces.chain(curves).filter(|id| !used.contains(id)));
+        reach_named_carriers(ctx, geometry, &mut others)?;
+        let alone = used.difference(&others).copied().collect();
+        Ok(Self { used, alone })
+    }
 }
 
 pub(crate) fn visit_supports(
