@@ -59,6 +59,7 @@ fn with_carrier<T>(bytes: &[u8], run: impl FnOnce(Carrier<'_>) -> T) -> Option<T
         },
         physical: Some,
         tensors: &BTreeMap::new(),
+        referenced_tensors: RefCell::default(),
         rolling: RollingSupports::default(),
     };
     let ir = CadIr::empty();
@@ -89,7 +90,7 @@ fn extended_rolling_spans_preserve_native_coordinates_and_local_radius() {
             assert!(carrier.evaluate(carrier.point([0.5, 4.1])).is_none());
             let upper = if mapped { 1.0 } else { 2.0 };
             let surface = carrier
-                .solved([[0.0, 1.0], [0.0, upper]], false)
+                .solved([[0.0, 1.0], [0.0, upper]])
                 .expect("extended surface");
             let SolvedSurfaceGeometry::Nurbs(surface) = surface else {
                 panic!("fitted tensor surface")

@@ -271,17 +271,8 @@ fn a_table_pattern_inherits_and_overrides_skipped_instances_across_configuration
 
     let scope_def = ir.design.scopes[0].definition.clone();
     let make_config = |id: &ConfigurationId, parent: Option<ConfigurationId>| DesignConfiguration {
-        id: id.clone(),
-        scope: scope_def.clone(),
-        name: None,
-        position: None,
         parent,
-        comment: None,
-        overrides: Overrides::default(),
-        active_arrangements: std::collections::BTreeSet::new(),
-        materials: Vec::new(),
-        native_ref: None,
-        unstated: None,
+        ..DesignConfiguration::new(id.clone(), scope_def.clone(), Overrides::default())
     };
     let mut configurations = Configurations {
         records: vec![

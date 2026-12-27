@@ -53,6 +53,8 @@ use cadmpeg_codec_rhino::RhinoCodec;
 use cadmpeg_codec_rvt::RvtCodec;
 #[cfg(feature = "sat")]
 use cadmpeg_codec_sat::SatCodec;
+#[cfg(feature = "scdoc")]
+use cadmpeg_codec_scdoc::ScdocCodec;
 #[cfg(feature = "shapr3d")]
 use cadmpeg_codec_shapr3d::Shapr3dCodec;
 #[cfg(feature = "skp")]
@@ -177,6 +179,8 @@ fuzz_target!(|data: &[u8]| {
         Box::new(CatiaV4Codec),
         #[cfg(feature = "wire")]
         Box::new(WireCodec),
+        #[cfg(feature = "scdoc")]
+        Box::new(ScdocCodec),
         #[cfg(feature = "xt")]
         Box::new(XtCodec),
         #[cfg(feature = "jt")]

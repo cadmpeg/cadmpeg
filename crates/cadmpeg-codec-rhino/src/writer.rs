@@ -2559,14 +2559,9 @@ fn planar_solid_orientation(model: &WritableModel<'_>) -> i32 {
         }
     }
     match volume.signed() {
-        Some(signed) if !volume.is_flat() => {
-            if signed > 0.0 {
-                1
-            } else {
-                2
-            }
-        }
-        _ => 0,
+        Some(signed) if signed > 0.0 => 1,
+        Some(_) => 2,
+        None => 0,
     }
 }
 

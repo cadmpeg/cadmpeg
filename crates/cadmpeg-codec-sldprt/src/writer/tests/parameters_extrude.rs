@@ -76,10 +76,7 @@ fn semantic_writer_keeps_the_stored_order_of_a_forward_parameter_dependency() {
             Expression::Source {
                 dialect: ExpressionDialect::SolidWorks,
                 tokens: vec![
-                    ExpressionToken::Reference(ParameterRef {
-                        through: None,
-                        target: RefTarget::Parameter(input),
-                    }),
+                    ExpressionToken::Reference(ParameterRef::new(RefTarget::Parameter(input))),
                     ExpressionToken::Text(" + 2".into()),
                 ],
                 unplaced: Vec::new(),
