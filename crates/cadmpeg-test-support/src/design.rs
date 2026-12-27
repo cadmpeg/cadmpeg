@@ -51,7 +51,7 @@ use cadmpeg_ir::CadIr;
 /// Panics if validation does not run.
 #[track_caller]
 pub fn design_errors(ir: &CadIr) -> Vec<String> {
-    cadmpeg_ir::validate::validate_neutral(ir)
+    cadmpeg_check::validate::validate_neutral(ir)
         .expect("validation")
         .findings
         .into_iter()

@@ -331,6 +331,7 @@ impl<'a> Source<'a> {
 mod tests {
     use std::io::Cursor;
 
+    use cadmpeg_check::edit::Editor;
     use cadmpeg_core::decode::DecodeDepth;
     use cadmpeg_core::json;
     use cadmpeg_ir::changes::Literal;
@@ -432,7 +433,7 @@ mod tests {
             .unwrap()
             .id
             .clone();
-        ir.edit(&Strictness::default())
+        Editor::new(&mut ir, &Strictness::default())
             .unwrap()
             .set_dimension(
                 &width,

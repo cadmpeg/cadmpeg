@@ -4117,7 +4117,7 @@ mod tests {
             );
         }
         assert!(result.report().losses.is_empty(), "{:?}", result.report());
-        let report = cadmpeg_ir::validate::validate_neutral(result.ir())
+        let report = cadmpeg_check::validate::validate_neutral(result.ir())
             .expect("validate the neutral model");
         assert!(report.is_ok(), "{report:?}");
     }
@@ -4167,7 +4167,7 @@ mod tests {
                 "{value}: {nominals:?}"
             );
         }
-        let report = cadmpeg_ir::validate::validate_neutral(result.ir())
+        let report = cadmpeg_check::validate::validate_neutral(result.ir())
             .expect("validate the neutral model");
         assert!(report.is_ok(), "{report:?}");
     }
@@ -4184,7 +4184,7 @@ mod tests {
         assert_eq!(geometry.pcurves.len(), 4);
         assert_eq!(geometry.surfaces.len(), 1);
         assert_eq!(wire::coverage(result.report())["legacy_v1_breps"], 1);
-        let report = cadmpeg_ir::validate::validate_neutral(result.ir())
+        let report = cadmpeg_check::validate::validate_neutral(result.ir())
             .expect("validate the neutral model");
         assert!(report.is_ok(), "{report:?}");
     }
@@ -4203,7 +4203,7 @@ mod tests {
         );
         assert_eq!(result.ir().geometry.faces.len(), 1);
         assert_eq!(wire::coverage(result.report())["legacy_v1_breps"], 1);
-        let report = cadmpeg_ir::validate::validate_neutral(result.ir())
+        let report = cadmpeg_check::validate::validate_neutral(result.ir())
             .expect("validate the neutral model");
         assert!(report.is_ok(), "{report:?}");
     }
@@ -4234,7 +4234,7 @@ mod tests {
                     })
                     .count();
                 assert_eq!(given_up, 1, "{case}: {:?}", result.report());
-                let report = cadmpeg_ir::validate::validate_neutral(result.ir())
+                let report = cadmpeg_check::validate::validate_neutral(result.ir())
                     .expect("validate the neutral model");
                 assert!(report.is_ok(), "{case}: {report:?}");
             }
@@ -4347,7 +4347,7 @@ mod tests {
                 loss.code.local_code() == RhinoLossCode::TopologyBrepFallback.code()
             });
             assert_eq!(given_up.count(), losses, "{case}: {:?}", result.report());
-            let report = cadmpeg_ir::validate::validate_neutral(result.ir())
+            let report = cadmpeg_check::validate::validate_neutral(result.ir())
                 .expect("validate the neutral model");
             assert!(report.is_ok(), "{case}: {report:?}");
         }

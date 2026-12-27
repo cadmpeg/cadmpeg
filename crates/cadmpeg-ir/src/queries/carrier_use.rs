@@ -23,7 +23,7 @@ use crate::topology::body_reach::{composite_segments, stated_support, ReachedIds
 use crate::unknown::UnknownRecord;
 
 #[derive(Clone, Copy)]
-pub(crate) enum CarrierUse<'a> {
+pub enum CarrierUse<'a> {
     Surface(&'a str),
     Curve(&'a str),
     Pcurve(&'a str),
@@ -479,7 +479,7 @@ impl<'a> ReachedCarriers<'a> {
 
 /// The surfaces, curves, pcurves, and points of `geometry` that nothing
 /// reaches, in that order, each in arena order.
-pub(crate) fn unreached<'a>(
+pub fn unreached<'a>(
     ctx: &DecodeContext<'_>,
     view: crate::native::view::NativeView<'_>,
     geometry: &'a crate::document::Topology,

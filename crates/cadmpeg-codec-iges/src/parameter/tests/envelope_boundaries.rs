@@ -137,7 +137,8 @@ fn blank_parameter_field_is_an_omitted_value() {
     )]));
 
     assert_eq!(result.ir().geometry.points.len(), 1);
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 

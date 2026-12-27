@@ -168,7 +168,7 @@ fn put_f64(body: &mut [u8], obj_offset: usize, value: f64) {
 }
 
 fn assert_checks(result: &DecodeResult) {
-    let report = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+    let report = cadmpeg_check::validate::validate_neutral(result.ir()).unwrap();
     let errors: Vec<_> = report
         .findings
         .iter()

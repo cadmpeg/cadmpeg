@@ -11,6 +11,9 @@
 # entry that no longer closes a cycle. Do not add one. To list the references:
 #     python3 scripts/module_layers.py CRATE
 
+[cadmpeg-check.backward]
+validate = ["draft"]
+
 [cadmpeg-codec-catia.backward]
 container = ["families"]
 families = ["compact_mesh"]
@@ -95,7 +98,6 @@ tessellation = ["design"]
 topology = ["document", "geometry", "index"]
 units = ["geometry", "schema", "topology", "transform"]
 unknown = ["codec", "document", "source_fidelity"]
-validate = ["draft"]
 
 [cadmpeg-measure.backward]
 context = ["budget"]

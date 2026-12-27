@@ -22,16 +22,17 @@
 pub mod carrier_display;
 pub mod carrier_use;
 pub mod configured;
-pub(crate) mod design;
+pub mod design;
 pub(crate) mod effective;
-pub(crate) mod entities;
+#[doc(hidden)]
+pub mod entities;
 pub mod formulas;
 pub mod history;
-pub(crate) mod listed;
-pub(crate) mod process;
+pub mod listed;
+pub mod process;
 pub(crate) mod resolve;
 pub mod state_view;
-pub(crate) mod states;
+pub mod states;
 pub mod symmetric;
 pub(crate) mod wire;
 

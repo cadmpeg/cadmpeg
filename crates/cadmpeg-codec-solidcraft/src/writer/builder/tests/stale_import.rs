@@ -92,7 +92,7 @@ fn live_features_omit_evaluation_stale_after_set_dimension() {
         panic!("span");
     };
     **end = Limit::Amount(Dimension::Parameter(depth_id.clone()));
-    ir.edit(&Strictness::default())
+    cadmpeg_check::edit::Editor::new(&mut ir, &Strictness::default())
         .unwrap()
         .set_dimension(
             &depth_id,

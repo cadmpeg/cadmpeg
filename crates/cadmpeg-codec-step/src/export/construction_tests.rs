@@ -65,7 +65,7 @@ fn a_writable_surface_construction_preserves_faces_without_a_solved_cache() {
         };
         *cache = opaque_cache.then_some(SolvedSurfaceGeometry::Unknown { record: None });
         cadmpeg_ir::examples::add_document_root(&mut ir);
-        let checked = cadmpeg_ir::validate_neutral(&ir).unwrap();
+        let checked = cadmpeg_check::validate::validate_neutral(&ir).unwrap();
         assert!(checked.is_ok(), "{:?}", checked.findings);
         let mut bytes = Vec::new();
         let report = super::write_step(
@@ -85,7 +85,7 @@ fn a_writable_surface_construction_preserves_faces_without_a_solved_cache() {
         let decoded = decode_source(bytes);
         assert_eq!(decoded.ir().geometry.faces.len(), 6);
         assert_eq!(decoded.ir().geometry.bodies.len(), 1);
-        let checked = cadmpeg_ir::validate_neutral(decoded.ir()).unwrap();
+        let checked = cadmpeg_check::validate::validate_neutral(decoded.ir()).unwrap();
         assert!(checked.is_ok(), "{:?}", checked.findings);
     }
 }
@@ -400,11 +400,11 @@ fn a_source_extrusion_is_written_in_the_chart_the_model_evaluates() {
     ];
     for (interval, bounds, reversed, directrix) in cases {
         let (ir, surface) = source_extrusion_cube(interval, bounds, reversed, true, directrix);
-        let checked = cadmpeg_ir::validate_neutral(&ir).unwrap();
+        let checked = cadmpeg_check::validate::validate_neutral(&ir).unwrap();
         assert!(checked.is_ok(), "{:?}", checked.findings);
         assert!(write(&ir).0.contains("PCURVE("));
         let decoded = assert_written_sweep_matches(&ir, &surface, &[-7.0, 0.0, 2.5, 10.0]);
-        let checked = cadmpeg_ir::validate_neutral(&decoded).unwrap();
+        let checked = cadmpeg_check::validate::validate_neutral(&decoded).unwrap();
         assert!(checked.is_ok(), "{:?}", checked.findings);
     }
 }

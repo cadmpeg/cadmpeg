@@ -87,6 +87,7 @@ _writer = ["_codec"]
 _binary = ["_writer"]
 
 [dependencies]
+cadmpeg-check.workspace = true
 cadmpeg-core.workspace = true
 cadmpeg-container.workspace = true
 cadmpeg-ir.workspace = true

@@ -18,8 +18,7 @@ fn paths(dropped: &[DesignEdit]) -> Vec<String> {
 fn what_an_edited_dimension_derives_is_no_edit() {
     let (decoded, fixture) = fixture(true);
     let mut after = decoded.ir().clone();
-    after
-        .edit(&Strictness::default())
+    cadmpeg_check::edit::Editor::new(&mut after, &Strictness::default())
         .unwrap()
         .set_dimension(
             &fixture.width,

@@ -16,10 +16,10 @@ use crate::parameter::{
     connect_node_layout, signal_string_layout, text_node_layout, ParameterRecord, TokenValue,
     TrailingPointerAnalysis,
 };
+use cadmpeg_check::draft::{CommitSession, ModelDraft};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::graph::keyed_cycles;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::draft::{CommitSession, ModelDraft};
 use cadmpeg_ir::geometry::{
     nurbs::NurbsCurve, parallel, SolvedCurveGeometry, SolvedSurfaceGeometry,
 };

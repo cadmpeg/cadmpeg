@@ -237,7 +237,8 @@ impl CadIr {
         }
     }
 
-    pub(super) fn remove_member(&mut self, member: &Member) -> Result<(), EditError> {
+    #[doc(hidden)]
+    pub fn remove_member(&mut self, member: &Member) -> Result<(), EditError> {
         let history = History::new(&self.design);
         let step = history
             .path(member)

@@ -1342,7 +1342,7 @@ fn generated_revision_offset_over_an_uncached_helix_surface_round_trips() {
     let (distance, helix) = offset_over_helix(decoded.ir());
     assert!((distance - 0.2).abs() < EPS_SAME_DISTANCE);
     assert_eq!(helix.angle_range().get(), [-0.5, 0.5]);
-    let validation = cadmpeg_ir::validate_neutral(decoded.ir()).unwrap();
+    let validation = cadmpeg_check::validate::validate_neutral(decoded.ir()).unwrap();
     assert!(
         !validation.findings.iter().any(|finding| finding
             .entity
@@ -1607,7 +1607,7 @@ fn a_decoded_offset_over_a_helix_surface_evaluates_onto_its_solved_cache() {
         .iter()
         .find(|surface| surface.geometry.procedural_construction() == Some(&construction.id))
         .expect("offset carrier");
-    let validation = cadmpeg_ir::validate_neutral(ir).unwrap();
+    let validation = cadmpeg_check::validate::validate_neutral(ir).unwrap();
     assert!(
         !validation.findings.iter().any(|finding| {
             finding.entity.as_deref().is_some_and(|entity| {

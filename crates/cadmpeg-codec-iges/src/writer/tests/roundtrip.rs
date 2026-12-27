@@ -70,8 +70,8 @@ fn assert_projected_and_valid(decoded: &DecodeResult, version: IgesVersion) {
         "{version:?}: {:#?}",
         decoded.report().losses
     );
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
+    let validation = cadmpeg_check::validate::validate_neutral(decoded.ir())
+        .expect("validate the neutral model");
     assert!(
         validation.is_ok(),
         "{version:?}: {:#?}",
@@ -183,8 +183,8 @@ fn try_lossless_round_trip(
     let round_trip = IgesCodec
         .decode(&mut Cursor::new(produced), &DecodeOptions::default())
         .unwrap_or_else(|e| panic!("{stem}: written file failed to decode: {e}"));
-    let validation =
-        cadmpeg_ir::validate_neutral(round_trip.ir()).expect("validate the neutral model");
+    let validation = cadmpeg_check::validate::validate_neutral(round_trip.ir())
+        .expect("validate the neutral model");
     assert!(validation.is_ok(), "{stem}: {:#?}", validation.findings);
     let d = cadmpeg_ir::diff::diff(original, round_trip.ir());
     assert!(d.is_empty(), "{stem}: no-loss export drifted: {d:#?}");
@@ -329,8 +329,8 @@ fn semantic_writer_round_trips_a_normalized_line_generatrix() {
             source_point.distance(round_point) < EPS_LINE_REVOLUTION_ROUND_TRIP,
             "{version:?}"
         );
-        let validation =
-            cadmpeg_ir::validate_neutral(round_trip.ir()).expect("validate the neutral model");
+        let validation = cadmpeg_check::validate::validate_neutral(round_trip.ir())
+            .expect("validate the neutral model");
         assert!(
             validation.is_ok(),
             "{version:?}: {:#?}",
@@ -441,8 +441,8 @@ fn semantic_writer_round_trips_a_normalized_line_directrix() {
             source_point.distance(round_point) < EPS_LINE_EXTRUSION_ROUND_TRIP,
             "{version:?}"
         );
-        let validation =
-            cadmpeg_ir::validate_neutral(round_trip.ir()).expect("validate the neutral model");
+        let validation = cadmpeg_check::validate::validate_neutral(round_trip.ir())
+            .expect("validate the neutral model");
         assert!(
             validation.is_ok(),
             "{version:?}: {:#?}",

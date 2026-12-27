@@ -65,7 +65,7 @@ fn body_ids(ir: &CadIr) -> Vec<&BodyId> {
 }
 
 fn unlisted_findings(ir: &CadIr) -> usize {
-    cadmpeg_ir::validate::validate_neutral(ir)
+    cadmpeg_check::validate::validate_neutral(ir)
         .expect("validate the neutral model")
         .findings
         .iter()

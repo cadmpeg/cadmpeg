@@ -25,7 +25,7 @@ fn negated(name: &str) -> Value {
 }
 
 fn operations(document: &Value) -> Vec<Value> {
-    let validation = cadmpeg_ir::validate::validate_neutral(&design_ir(document)).unwrap();
+    let validation = cadmpeg_check::validate::validate_neutral(&design_ir(document)).unwrap();
     assert!(validation.is_ok(), "{:?}", validation.findings);
     features(&serde_json::to_vec(document).unwrap())
         .into_iter()

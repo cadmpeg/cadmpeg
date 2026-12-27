@@ -95,6 +95,7 @@ zw3d = ["cadmpeg-registry/zw3d"]
 # /generated: format features
 
 [dependencies]
+cadmpeg-check.workspace = true
 cadmpeg-core.workspace = true
 cadmpeg-derive.workspace = true
 cadmpeg-container.workspace = true

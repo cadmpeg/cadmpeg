@@ -23,6 +23,7 @@ use crate::records::FeatureInputScalarRole;
 use crate::resolved_features::relation_geometry::is_reference_relation_parameter;
 use crate::resolved_features::scalars::FeatureObjects;
 use crate::writer::patch_active_configuration_xml;
+use cadmpeg_check::edit::Editor;
 
 fn override_value(parameter: &DesignParameter, own: &ParameterOverride) -> Option<ParameterValue> {
     own.value.clone().or_else(|| match &own.expression {
@@ -321,9 +322,7 @@ impl Patcher<'_> {
             .and_then(|configuration| configuration.name.as_deref())
             .ok_or("no stored history record states the configuration")?;
         self.document_names_active(name)?;
-        let replayed = self
-            .replayed
-            .edit(&Strictness::default())
+        let replayed = Editor::new(&mut self.replayed, &Strictness::default())
             .and_then(|mut editor| editor.set_active_configuration(scope, active));
         match replayed {
             Ok(()) => {}

@@ -213,7 +213,8 @@ fn appended(patches: Vec<Patch>, roots: &BodyRoots) -> (CadIr, Vec<LossNote>) {
 #[track_caller]
 fn assert_valid_with_root(ir: &mut CadIr) {
     cadmpeg_ir::examples::add_document_root(ir);
-    let report = cadmpeg_ir::validate_neutral(ir).expect("validate the transferred model");
+    let report =
+        cadmpeg_check::validate::validate_neutral(ir).expect("validate the transferred model");
     assert!(report.is_ok(), "{:?}", report.findings);
 }
 

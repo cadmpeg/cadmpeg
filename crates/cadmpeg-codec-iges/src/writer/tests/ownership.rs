@@ -167,7 +167,9 @@ fn face_owned_support_surface_remains_available_to_its_owner() {
             .geometry_role,
         Some(SourceGeometryRole::Support)
     );
-    assert!(cadmpeg_ir::validate_neutral(result.ir()).unwrap().is_ok());
+    assert!(cadmpeg_check::validate::validate_neutral(result.ir())
+        .unwrap()
+        .is_ok());
 }
 
 #[test]

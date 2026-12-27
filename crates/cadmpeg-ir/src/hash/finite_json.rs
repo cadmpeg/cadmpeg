@@ -17,7 +17,7 @@
 use cadmpeg_core::finite_json::{self as core_json, FiniteJsonError, JsonFloats, JsonStructs};
 use serde::ser::{Error as _, Serialize};
 
-pub(crate) mod admission;
+pub mod admission;
 #[cfg(test)]
 mod tests;
 use admission::CanonicalAdmission;
@@ -87,7 +87,7 @@ pub(crate) fn write_serde_json_erased(
     write_json_erased(admission, JsonFloats::SerdeJson, None, writer, write)
 }
 
-pub(crate) trait Structs {
+pub trait Structs {
     /// A struct named `name` begins: its JSON text follows.
     fn begin(&self, name: &'static str);
     /// The innermost struct that began has ended: its JSON text precedes.
@@ -123,7 +123,7 @@ impl JsonStructs for StructsBridge<'_> {
 ///
 /// [`CanonicalJsonError::Resource`] when `admission` refuses a value, and
 /// [`CanonicalJsonError::Serialize`] when the value or the writer fails.
-pub(crate) fn write_serde_json<T: Serialize + ?Sized>(
+pub fn write_serde_json<T: Serialize + ?Sized>(
     admission: CanonicalAdmission<'_, '_>,
     structs: Option<&dyn Structs>,
     writer: &mut dyn std::io::Write,
@@ -176,7 +176,8 @@ pub fn to_canonical_json_string<T: Serialize + ?Sized>(
         .map_err(|error| CanonicalJsonError::Serialize(serde_json::Error::custom(error)))
 }
 
-pub(crate) fn to_compact_canonical_json_string<T: Serialize + ?Sized>(
+#[doc(hidden)]
+pub fn to_compact_canonical_json_string<T: Serialize + ?Sized>(
     value: &T,
 ) -> Result<String, CanonicalJsonError> {
     let mut compact = Compact::default();
@@ -253,7 +254,7 @@ pub fn to_json_value<T: Serialize + ?Sized>(
     crate::native::replay::value(&text)
 }
 
-pub(crate) fn write_json_value_bytes<T: Serialize + ?Sized>(
+pub fn write_json_value_bytes<T: Serialize + ?Sized>(
     bytes: &mut Vec<u8>,
     value: &T,
 ) -> Result<(), serde_json::Error> {

@@ -320,7 +320,7 @@ mod tests {
     use crate::document::Topology;
     use crate::examples::unit_cube;
     use crate::ids::ShellId;
-    use crate::topology::body_reach::tests::{id, twin};
+    use crate::test_support::topology::{id, twin};
 
     fn two_cubes() -> Topology {
         let mut both = unit_cube().expect("the example builds").geometry;

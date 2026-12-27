@@ -237,7 +237,7 @@ fn cacheless_helix_construction_is_the_exact_edge_carrier() {
         Some(CurveGeometry::Procedural { construction, .. }) if *construction == procedural.id
     ));
     let validation =
-        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(
         validation.is_ok(),
         "validation findings: {:?}",

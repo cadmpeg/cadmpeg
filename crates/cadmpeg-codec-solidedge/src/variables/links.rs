@@ -1252,7 +1252,7 @@ mod tests {
         });
         ir.scope_entry(&def).roots.push(container_id);
 
-        let mut editor = ir.edit(&Strictness::default()).unwrap();
+        let mut editor = cadmpeg_check::edit::Editor::new(&mut ir, &Strictness::default()).unwrap();
         for &(oid, _, _, unit, _, updated) in specs {
             editor
                 .set_dimension(

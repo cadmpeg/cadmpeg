@@ -9,9 +9,9 @@
 
 use super::super::trimming::winding::{model_loop_winding, BoundaryWinding};
 use super::BrepSharedContext;
+use cadmpeg_check::draft::ModelDraft;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::draft::ModelDraft;
 use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::ShellId;
 use cadmpeg_ir::topology::{Coedge, Edge, Face, FaceBoundary, Loop, Sense};

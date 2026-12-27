@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Synthetic Type 144 trimmed-surface relaxation and solid sewing tests.
 
+use cadmpeg_check::validate::validate_neutral_for_decode;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::topology::{BodyKind, Face, Sense};
-use cadmpeg_ir::validate::validate_neutral_for_decode;
 use cadmpeg_measure::value::Quantity;
 use cadmpeg_measure::{MeasureInput, MeasureOptions, Measurer, Selection};
 

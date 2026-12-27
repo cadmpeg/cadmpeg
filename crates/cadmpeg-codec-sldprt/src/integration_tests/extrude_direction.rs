@@ -549,10 +549,13 @@ fn a_depth_edited_off_its_stored_caps_is_written() {
     let (written, losses) = edit_and_write(decoded, |ir| {
         let value = cadmpeg_ir::scalar::FiniteReal::new(1500.0).expect("a finite depth");
         let unit = Unit::from(UnitSymbol::Mm);
-        ir.edit(&cadmpeg_ir::report::strictness::Strictness::default())
-            .expect("the design edits")
-            .set_dimension(&depth, Literal::Number { value, unit })
-            .expect("the depth is set");
+        cadmpeg_check::edit::Editor::new(
+            ir,
+            &cadmpeg_ir::report::strictness::Strictness::default(),
+        )
+        .expect("the design edits")
+        .set_dimension(&depth, Literal::Number { value, unit })
+        .expect("the depth is set");
     })
     .expect("the depth writes");
     assert!(

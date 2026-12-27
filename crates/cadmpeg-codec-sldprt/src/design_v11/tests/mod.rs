@@ -149,7 +149,7 @@ fn body_ids(ir: &CadIr) -> Vec<String> {
 }
 
 pub(crate) fn assert_no_design_findings(ir: &CadIr) {
-    let report = cadmpeg_ir::validate_neutral(ir).unwrap();
+    let report = cadmpeg_check::validate::validate_neutral(ir).unwrap();
     let design = report
         .findings
         .iter()

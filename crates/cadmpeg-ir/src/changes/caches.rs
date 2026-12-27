@@ -267,7 +267,8 @@ impl CadIr {
         cache_over_levels(records, parameter, &levels, stated)
     }
 
-    pub(super) fn set_dimension(
+    #[doc(hidden)]
+    pub fn set_dimension(
         &mut self,
         parameter: &ParameterId,
         value: Literal,
@@ -308,7 +309,8 @@ impl CadIr {
         self.set_parameter_expression(parameter, Expression::Neutral(Neutral(node)))
     }
 
-    pub(crate) fn set_parameter_expression(
+    #[doc(hidden)]
+    pub fn set_parameter_expression(
         &mut self,
         parameter: &ParameterId,
         expression: Expression,
@@ -351,7 +353,8 @@ impl CadIr {
         self.after_edit([DependencyNode::Parameter(parameter.clone())])
     }
 
-    pub(super) fn set_feature_definition(
+    #[doc(hidden)]
+    pub fn set_feature_definition(
         &mut self,
         feature: &FeatureId,
         definition: FeatureDefinition,

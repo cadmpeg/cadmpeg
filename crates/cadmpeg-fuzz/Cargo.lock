@@ -73,6 +73,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-check"
+version = "0.7.17"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-derive",
+ "cadmpeg-ir",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "cadmpeg-codec-3dxml"
 version = "0.7.17"
 dependencies = [
@@ -98,6 +110,7 @@ dependencies = [
 name = "cadmpeg-codec-catia"
 version = "0.7.17"
 dependencies = [
+ "cadmpeg-check",
  "cadmpeg-core",
  "cadmpeg-derive",
  "cadmpeg-ir",
@@ -149,6 +162,7 @@ name = "cadmpeg-codec-f3d"
 version = "0.7.17"
 dependencies = [
  "cadmpeg-asm",
+ "cadmpeg-check",
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-derive",
@@ -185,6 +199,7 @@ dependencies = [
 name = "cadmpeg-codec-iges"
 version = "0.7.17"
 dependencies = [
+ "cadmpeg-check",
  "cadmpeg-core",
  "cadmpeg-ir",
  "cadmpeg-lower",
@@ -296,6 +311,7 @@ dependencies = [
 name = "cadmpeg-codec-rhino"
 version = "0.7.17"
 dependencies = [
+ "cadmpeg-check",
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
@@ -351,6 +367,7 @@ dependencies = [
 name = "cadmpeg-codec-sldprt"
 version = "0.7.17"
 dependencies = [
+ "cadmpeg-check",
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-derive",
@@ -384,6 +401,7 @@ dependencies = [
 name = "cadmpeg-codec-solidedge"
 version = "0.7.17"
 dependencies = [
+ "cadmpeg-check",
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
@@ -396,6 +414,7 @@ name = "cadmpeg-codec-step"
 version = "0.7.17"
 dependencies = [
  "base64",
+ "cadmpeg-check",
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
@@ -503,6 +522,7 @@ name = "cadmpeg-fuzz"
 version = "0.0.0"
 dependencies = [
  "cadmpeg-asm",
+ "cadmpeg-check",
  "cadmpeg-codec-3dxml",
  "cadmpeg-codec-alibre",
  "cadmpeg-codec-catia",
@@ -576,6 +596,7 @@ dependencies = [
 name = "cadmpeg-lower"
 version = "0.7.17"
 dependencies = [
+ "cadmpeg-check",
  "cadmpeg-core",
  "cadmpeg-ir",
  "serde",

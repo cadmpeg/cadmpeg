@@ -308,7 +308,7 @@ pub(crate) fn set_parameter(
     value: f64,
     unit: UnitSymbol,
 ) {
-    ir.edit(&cadmpeg_ir::report::strictness::Strictness::default())
+    cadmpeg_check::edit::Editor::new(ir, &cadmpeg_ir::report::strictness::Strictness::default())
         .unwrap()
         .set_dimension(
             parameter,

@@ -128,7 +128,8 @@ impl CadIr {
         EvaluationId::mint(candidate).map_err(malformed)
     }
 
-    pub(super) fn set_active_configuration(
+    #[doc(hidden)]
+    pub fn set_active_configuration(
         &mut self,
         scope: &ProductDefinitionId,
         configuration: &ConfigurationId,

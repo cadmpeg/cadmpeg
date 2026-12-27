@@ -582,9 +582,10 @@ pub fn evaluate<R>(
     pop(&mut values)
 }
 
+#[doc(hidden)]
 /// The type of an expression node (§5.13).
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) enum Type {
+pub enum Type {
     Number(Quantity),
     Boolean,
     Text,
@@ -594,7 +595,8 @@ pub(crate) enum Type {
 impl Type {
     /// The type of a parameter of a kind, `None` for a `Native` kind, which
     /// has no §5.13 type.
-    pub(crate) const fn of_kind(kind: &ValueKind) -> Option<Self> {
+    #[doc(hidden)]
+    pub const fn of_kind(kind: &ValueKind) -> Option<Self> {
         match kind {
             ValueKind::Quantity(quantity) => Some(Self::Number(*quantity)),
             ValueKind::Integer => Some(Self::Number(DIMENSIONLESS)),
@@ -799,8 +801,9 @@ enum Check<'a, R = ParameterRef> {
     If(usize),
 }
 
+#[doc(hidden)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ExpressionSite {
+pub enum ExpressionSite {
     Parameter,
     BendAllowance,
     Law,
@@ -822,7 +825,8 @@ const fn bend_quantity(variable: BendVariable) -> Quantity {
 /// # Errors
 ///
 /// Returns why a node does not type-check.
-pub(crate) fn check_types<R>(
+#[doc(hidden)]
+pub fn check_types<R>(
     root: &Node<R>,
     site: ExpressionSite,
     reference: &dyn Fn(&R) -> Result<Type, String>,
@@ -921,7 +925,8 @@ pub(crate) fn check_types<R>(
     Ok(pop(&mut types)?)
 }
 
-pub(crate) fn kind_type(kind: &ValueKind, found: Type) -> Result<(), String> {
+#[doc(hidden)]
+pub fn kind_type(kind: &ValueKind, found: Type) -> Result<(), String> {
     match (kind, found) {
         (ValueKind::Native(name), _) => Err(format!("the kind {name} has no neutral value")),
         (_, Type::Unknown) => Ok(()),

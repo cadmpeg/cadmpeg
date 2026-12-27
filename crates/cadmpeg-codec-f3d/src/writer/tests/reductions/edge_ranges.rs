@@ -66,7 +66,7 @@ fn edge_errors(ir: &CadIr, index: usize) -> Vec<String> {
         .map(|coedge| coedge.id.to_string())
         .collect::<Vec<_>>();
     named.push(edge.to_string());
-    cadmpeg_ir::validate::validate_neutral(ir)
+    cadmpeg_check::validate::validate_neutral(ir)
         .expect("validate the neutral model")
         .findings
         .into_iter()

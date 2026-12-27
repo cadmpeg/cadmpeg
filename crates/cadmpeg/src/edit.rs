@@ -28,6 +28,7 @@ use serde::Serialize;
 use crate::application::document::{DocumentEdit, LoadedDocument};
 use crate::application::refusal::{ApplicationError, ConversionRefusal};
 use crate::design_projection::{self, DesignIndex};
+use cadmpeg_check::edit::Editor;
 
 pub(crate) enum EditRequest<'a> {
     Parameters(&'a [String]),
@@ -263,9 +264,8 @@ fn set_parameters<'a>(
 ) -> Result<CadIr, ApplicationError> {
     let mut document = original.clone();
     let edits = edits.collect::<Vec<_>>();
-    let mut editor = document
-        .edit(&Strictness::default())
-        .map_err(|error| rejected(&error))?;
+    let mut editor =
+        Editor::new(&mut document, &Strictness::default()).map_err(|error| rejected(&error))?;
     for edit in &edits {
         editor
             .set_dimension(&edit.id, edit.literal.clone())
@@ -315,8 +315,7 @@ fn edit_configuration(
     }
     let before = parameter_caches(original, true, true).map_err(|error| rejected(&error))?;
     let mut document = original.clone();
-    document
-        .edit(&Strictness::default())
+    Editor::new(&mut document, &Strictness::default())
         .and_then(|mut editor| editor.set_active_configuration(scope, configuration))
         .map_err(|error| rejected(&error))?;
     let after = parameter_caches(&document, true, false).map_err(|error| rejected(&error))?;

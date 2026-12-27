@@ -1447,7 +1447,7 @@ fn smartpaint_appearances_layers_and_empty_auxiliary_streams_project_cleanly() {
             .any(|loss| loss.code == pending && loss.message.contains(cleared)));
     }
     assert!(
-        cadmpeg_ir::validate::validate_neutral(result.ir())
+        cadmpeg_check::validate::validate_neutral(result.ir())
             .unwrap()
             .is_ok(),
         "decoded scene with SmartPaint appearances and layers validates neutrally"
@@ -1534,7 +1534,7 @@ fn legacy_scene_decodes_embedded_image_assets_and_layers() {
     );
     assert_eq!(result.ir().model.presentation_layers.len(), 1);
     assert_eq!(result.ir().model.presentation_layers[0].name, "Base");
-    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(result.ir())
         .unwrap()
         .is_ok());
 }

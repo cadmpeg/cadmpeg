@@ -150,7 +150,8 @@ impl<'a> ParameterRecords<'a> {
 }
 
 impl CadIr {
-    pub(crate) fn design_feature(&self, id: &FeatureId) -> Result<&Feature, EditError> {
+    #[doc(hidden)]
+    pub fn design_feature(&self, id: &FeatureId) -> Result<&Feature, EditError> {
         self.design
             .features
             .iter()
@@ -158,7 +159,8 @@ impl CadIr {
             .ok_or_else(|| EditError::UnknownFeature(id.clone()))
     }
 
-    pub(crate) fn design_parameter(&self, id: &ParameterId) -> Result<&DesignParameter, EditError> {
+    #[doc(hidden)]
+    pub fn design_parameter(&self, id: &ParameterId) -> Result<&DesignParameter, EditError> {
         self.design
             .parameters
             .iter()

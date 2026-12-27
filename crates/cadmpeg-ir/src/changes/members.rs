@@ -169,7 +169,8 @@ impl CadIr {
             .features)
     }
 
-    pub(super) fn insert_member(
+    #[doc(hidden)]
+    pub fn insert_member(
         &mut self,
         container: &ContainerId,
         index: usize,

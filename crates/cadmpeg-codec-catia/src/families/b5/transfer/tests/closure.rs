@@ -358,7 +358,7 @@ fn reversed_principal_sphere_great_circle_passes_neutral_validation() {
         )
         .expect("transfer the B5 topology"));
     });
-    let report = cadmpeg_ir::validate::validate_neutral(&ir).expect("validate neutral model");
+    let report = cadmpeg_check::validate::validate_neutral(&ir).expect("validate neutral model");
     let geometry_errors: Vec<_> = report
         .findings
         .iter()

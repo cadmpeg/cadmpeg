@@ -241,7 +241,7 @@ fn exhausted_nesting_is_reported() {
 fn serious_findings(ir: &CadIr) -> Vec<cadmpeg_ir::report::check::Finding> {
     let mut ir = ir.clone();
     cadmpeg_ir::examples::add_document_root(&mut ir);
-    cadmpeg_ir::validate::validate_neutral(&ir)
+    cadmpeg_check::validate::validate_neutral(&ir)
         .unwrap()
         .findings
         .into_iter()

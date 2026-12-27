@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Synthetic meshes through [`add_mesh_body`].
 
+use cadmpeg_check::validate::validate_neutral;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::topology::BodyKind;
 use cadmpeg_ir::unknown::part::Cause;
-use cadmpeg_ir::validate::validate_neutral;
 
 use super::{
     add_mesh_body, repair, weld, MeshBrepError, MeshBrepOptions, MeshBrepSummary, MeshInput,

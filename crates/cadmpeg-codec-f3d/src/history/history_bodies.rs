@@ -648,7 +648,7 @@ fn read_kind_from_legacy(
     Ok(ctx
         .scratch(input_bytes, |scratch| {
             let kind = topology.bodies.first().map(|body| body.kind);
-            let valid = cadmpeg_ir::admit_closed_topology(scratch, *topology)?;
+            let valid = cadmpeg_check::validate::admit::admit_closed_topology(scratch, *topology)?;
             Ok(kind.filter(|_| valid).ok_or(Unbuilt::Undecoded))
         })?
         .unwrap_or_else(|limit| Err(Unbuilt::Bounded(limit))))
@@ -695,7 +695,7 @@ fn read_kind_from_lease(
     Ok(ctx
         .scratch(input_bytes, |scratch| {
             let kind = topology.bodies.first().map(|body| body.kind);
-            let valid = cadmpeg_ir::admit_closed_topology(scratch, *topology)?;
+            let valid = cadmpeg_check::validate::admit::admit_closed_topology(scratch, *topology)?;
             Ok(kind.filter(|_| valid).ok_or(Unbuilt::Undecoded))
         })?
         .unwrap_or_else(|limit| Err(Unbuilt::Bounded(limit))))
