@@ -16,11 +16,24 @@ use super::{place, traced};
 
 const RADIUS: f64 = 5.0;
 const GAP: f64 = 1e-6;
-const X: Vector3 = Vector3::new(1.0, 0.0, 0.0);
-const Z: Vector3 = Vector3::new(0.0, 0.0, 1.0);
+const X: Vector3 = Vector3 {
+    x: 1.0,
+    y: 0.0,
+    z: 0.0,
+};
+const Z: Vector3 = Vector3 {
+    x: 0.0,
+    y: 0.0,
+    z: 1.0,
+};
+const ORIGIN: Point3 = Point3 {
+    x: 0.0,
+    y: 0.0,
+    z: 0.0,
+};
 
 fn sphere() -> RevolvedForm {
-    (&SphereSurface::try_new(Point3::default(), Z, X, RADIUS).expect("a sphere")).into()
+    (&SphereSurface::try_new(ORIGIN, Z, X, RADIUS).expect("a sphere")).into()
 }
 
 fn circle(center: Point3, axis: Vector3, reference: Vector3, radius: f64) -> SolvedCurveGeometry {
@@ -35,12 +48,11 @@ fn an_oblique_arc_has_an_image_that_follows_it() {
     let oblique = Vector3::new(half, 0.0, half);
     let across = Vector3::new(half, 0.0, -half);
     let y = Vector3::new(0.0, 1.0, 0.0);
-    let cylinder = CylinderSurface::try_new(Point3::default(), Z, X, RADIUS).expect("a cylinder");
-    let cone = ConeSurface::try_new(Point3::default(), Z, X, RADIUS, 1.0, 0.3).expect("a cone");
-    let torus =
-        TorusSurface::try_new(Point3::default(), Z, X, 3.0 * RADIUS, RADIUS).expect("a torus");
-    let ellipse = EllipseCurve::try_new(Point3::default(), oblique, across, RADIUS / half, RADIUS)
-        .expect("an ellipse");
+    let cylinder = CylinderSurface::try_new(ORIGIN, Z, X, RADIUS).expect("a cylinder");
+    let cone = ConeSurface::try_new(ORIGIN, Z, X, RADIUS, 1.0, 0.3).expect("a cone");
+    let torus = TorusSurface::try_new(ORIGIN, Z, X, 3.0 * RADIUS, RADIUS).expect("a torus");
+    let ellipse =
+        EllipseCurve::try_new(ORIGIN, oblique, across, RADIUS / half, RADIUS).expect("an ellipse");
     // The plane through the center that touches the tube on two sides cuts a
     // torus in two circles.
     let slope = (1.0_f64 / 3.0).asin();
@@ -62,7 +74,7 @@ fn an_oblique_arc_has_an_image_that_follows_it() {
         (
             "sphere",
             sphere(),
-            circle(Point3::default(), oblique, across, RADIUS),
+            circle(ORIGIN, oblique, across, RADIUS),
             [0.2, 2.9],
         ),
         (
@@ -97,11 +109,28 @@ fn an_oblique_arc_has_an_image_that_follows_it() {
 
 #[test]
 fn a_curve_beside_the_surface_or_through_its_pole_has_no_image() {
-    let beside = circle(Point3::default(), Z, X, RADIUS + 0.1);
-    let through = circle(Point3::default(), X, Vector3::new(0.0, 1.0, 0.0), RADIUS);
+    let beside = circle(ORIGIN, Z, X, RADIUS + 0.1);
+    let through = circle(ORIGIN, X, Vector3::new(0.0, 1.0, 0.0), RADIUS);
     for (curve, range) in [(&beside, [0.0, 1.0]), (&through, [0.0, PI])] {
         assert_eq!(traced(Standard, sphere(), curve, range, GAP), Ok(None));
     }
     let to_pole = traced(Standard, sphere(), &through, [0.0, FRAC_PI_2], GAP);
     assert!(to_pole.expect("no limit").is_some());
+}
+
+#[test]
+fn a_curve_beside_a_cone_is_traced_at_its_nearest_points() {
+    const BESIDE: f64 = 1e-3;
+    let cone = ConeSurface::try_new(ORIGIN, Z, X, RADIUS, 1.0, PI / 4.0).expect("a cone");
+    let form = RevolvedForm::from(&cone);
+    let curve = circle(ORIGIN, Z, X, RADIUS + BESIDE);
+    let image = traced(Standard, form, &curve, [0.0, 1.0], GAP)
+        .expect("no limit")
+        .expect("an image");
+    let uv = pcurve_uv(Standard, &image, 0.5).expect("a point").get();
+    let on_curve = curve_point_solved(Standard, &curve, 0.5)
+        .expect("a point")
+        .get();
+    let gap = place(&form, uv).distance(on_curve);
+    assert!((gap - BESIDE * 0.5_f64.sqrt()).abs() <= GAP, "{gap}");
 }

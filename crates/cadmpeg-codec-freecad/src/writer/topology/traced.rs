@@ -53,7 +53,21 @@ fn parameters(form: &RevolvedForm, point: Point3, near: Option<Point2>) -> (Opti
         None => value,
     };
     let (y, side, v) = match form.profile {
-        RevolvedProfile::Ruled { ratio, .. } => (y / ratio, form.radius_at(height), height),
+        RevolvedProfile::Ruled {
+            radius,
+            slope,
+            ratio,
+        } => {
+            let side = form.radius_at(height);
+            // The nearest point of a cone is not at the height of the point.
+            let v = if ratio == 1.0 {
+                let across = x.hypot(y).copysign(side) - radius;
+                slope.mul_add(across, height) / slope.mul_add(slope, 1.0)
+            } else {
+                height
+            };
+            (y / ratio, side, v)
+        }
         RevolvedProfile::Circular { offset, radius } => {
             let side = if offset == 0.0 { radius } else { offset };
             let across = x.hypot(y).copysign(side) - offset;

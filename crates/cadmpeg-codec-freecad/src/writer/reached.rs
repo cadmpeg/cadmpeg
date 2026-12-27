@@ -24,7 +24,7 @@ pub(super) const MAX_GAP_MM: f64 = 1e-2;
 /// The tolerance as a multiple of the gap that it covers.
 const COVER: f64 = 1.1;
 /// The parts of an edge between the points that are measured.
-const PARTS: u32 = 8;
+const PARTS: u32 = 32;
 
 /// The widest gap at each record of an arena, by the place of the record.
 #[derive(Default)]
