@@ -4675,7 +4675,7 @@ pub(crate) fn classify_body_kinds(ir: &mut CadIr) {
             }
         }
     }
-    let mut face_bodies: Lookup<&str, usize> = Lookup::with_capacity_and_hasher(
+    let mut face_bodies: Lookup<&FaceId, usize> = Lookup::with_capacity_and_hasher(
         ir.geometry.faces.len(),
         cadmpeg_ir::index::FastBuildHasher::default(),
     );
@@ -4704,7 +4704,7 @@ pub(crate) fn classify_body_kinds(ir: &mut CadIr) {
             .of_face(face)
             .and_then(|id| body_indices.get(id.as_str()))
         {
-            face_bodies.insert(face.id.as_str(), body);
+            face_bodies.insert(&face.id, body);
             let closed = face
                 .loops
                 .stated()
@@ -4717,20 +4717,12 @@ pub(crate) fn classify_body_kinds(ir: &mut CadIr) {
             }
         }
     }
-    let mut loop_bodies: Lookup<&str, usize> = Lookup::with_capacity_and_hasher(
-        ir.geometry.loops.len(),
-        cadmpeg_ir::index::FastBuildHasher::default(),
-    );
-    for loop_ in &ir.geometry.loops {
-        if let Some(&body) = face_bodies.get(loop_.face.as_str()) {
-            loop_bodies.insert(loop_.id.as_str(), body);
-        }
-    }
+    let loop_bodies = cadmpeg_ir::topology::owners::loop_bodies(&face_bodies, &ir.geometry.loops);
     let mut edge_uses: Vec<Lookup<&str, usize>> = (0..body_count)
         .map(|_| Lookup::with_hasher(cadmpeg_ir::index::FastBuildHasher::default()))
         .collect();
     for coedge in &ir.geometry.coedges {
-        let Some(&body) = loop_bodies.get(coedge.owner_loop.as_str()) else {
+        let Some(&body) = loop_bodies.get(&coedge.owner_loop) else {
             continue;
         };
         *edge_uses[body].entry(coedge.edge.as_str()).or_insert(0) += 1;

@@ -7,7 +7,7 @@ use cadmpeg_core::decode::unique_keys;
 
 use super::{Coedge, Edge, Face, Loop, Region, Shell};
 use crate::document::Topology;
-use crate::ids::{BodyId, FaceId, LoopId, RegionId, ShellId};
+use crate::ids::{BodyId, EdgeId, FaceId, LoopId, RegionId, ShellId};
 use crate::index::FastBuildHasher;
 
 type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
@@ -37,14 +37,15 @@ fn regions_of_bodies(geometry: &Topology) -> Vec<&Region> {
 /// lack a record of its own.
 #[derive(Debug, Clone, Default)]
 pub struct BodyOwners<'a> {
-    shells: FastMap<&'a ShellId, Option<&'a BodyId>>,
+    pub(crate) regions: FastMap<&'a str, &'a BodyId>,
+    pub(crate) shells: FastMap<&'a str, &'a RegionId>,
 }
 
 impl<'a> BodyOwners<'a> {
     /// Indexes `shells` by the bodies of `regions`.
     #[must_use]
     pub fn new(regions: &'a [Region], shells: &'a [Shell]) -> Self {
-        Self::from_refs(regions.iter(), shells.iter())
+        Self::from_refs(regions, shells)
     }
 
     /// Indexes borrowed `shells` by the bodies of borrowed `regions`
@@ -54,15 +55,11 @@ impl<'a> BodyOwners<'a> {
         regions: impl IntoIterator<Item = &'a Region>,
         shells: impl IntoIterator<Item = &'a Shell>,
     ) -> Self {
-        let bodies: FastMap<&RegionId, &'a BodyId> = regions
-            .into_iter()
-            .map(|region| (&region.id, &region.body))
-            .collect();
+        let regions = regions.into_iter();
+        let shells = shells.into_iter();
         Self {
-            shells: shells
-                .into_iter()
-                .map(|shell| (&shell.id, bodies.get(&shell.region).copied()))
-                .collect(),
+            regions: regions.map(|at| (at.id.as_str(), &at.body)).collect(),
+            shells: shells.map(|at| (at.id.as_str(), &at.region)).collect(),
         }
     }
 
@@ -85,7 +82,8 @@ impl<'a> BodyOwners<'a> {
     /// The body that holds `shell`.
     #[must_use]
     pub fn of_shell(&self, shell: &ShellId) -> Option<&'a BodyId> {
-        self.shells.get(shell).copied().flatten()
+        let region = self.shells.get(shell.as_str())?;
+        self.regions.get(region.as_str()).copied()
     }
 
     /// The body that holds `face`.
@@ -106,23 +104,16 @@ impl<'a> BodyOwners<'a> {
             .filter_map(|face| Some((&face.id, self.of_face(face)?)))
             .collect()
     }
-
-    fn shells_of(&self, selects: impl Fn(&BodyId) -> bool) -> FastSet<&'a ShellId> {
-        self.shells
-            .iter()
-            .filter(|(_, body)| body.is_some_and(&selects))
-            .map(|(shell, _)| *shell)
-            .collect()
-    }
 }
 
-/// The body that holds each of `loops`, from the body that holds each face, as
-/// [`BodyOwners::of_faces`] gives it. A loop that no body holds is left out.
+/// What `faces` gives for the face of each of `loops`: the body that holds the
+/// loop where it is [`BodyOwners::of_faces`]. A loop of any other face is left
+/// out.
 #[must_use]
-pub fn loop_bodies<'l, 'a>(
-    faces: &HashMap<&FaceId, &'a BodyId, FastBuildHasher>,
+pub fn loop_bodies<'l, B: Copy>(
+    faces: &HashMap<&FaceId, B, FastBuildHasher>,
     loops: &'l [Loop],
-) -> HashMap<&'l LoopId, &'a BodyId, FastBuildHasher> {
+) -> HashMap<&'l LoopId, B, FastBuildHasher> {
     loops
         .iter()
         .filter_map(|ring| Some((&ring.id, *faces.get(&ring.face)?)))
@@ -138,13 +129,17 @@ enum Level {
     Loop,
     Edge,
     Vertex,
+    Subd,
 }
 
 type OwnerKey<'a> = (Level, &'a str);
 
-/// The bodies that hold each face, edge, and vertex of one or more
-/// topologies. A record that names a missing owner leads to no body, and hides
-/// no body that another owner leads to.
+/// The bodies that hold each face, edge, vertex, and subdivision surface of
+/// one or more topologies, the first owner that names the record first: a shell
+/// before a loop, and a loop before an edge. A record that names a missing
+/// owner leads to no body, and hides no body that another owner leads to. Where
+/// two regions, shells, faces, or loops of one topology have one identity, the
+/// last counts.
 #[derive(Debug, Default)]
 pub struct EntityOwners<'a> {
     parents: FastMap<OwnerKey<'a>, Vec<OwnerKey<'a>>>,
@@ -154,16 +149,21 @@ impl<'a> EntityOwners<'a> {
     /// The owners that the records of all `topologies` state together.
     #[must_use]
     pub fn from_topologies(topologies: &[&'a Topology]) -> Self {
-        let mut owners = Self::default();
-        for topology in topologies {
-            owners.record_refs(
+        let mut topologies = topologies.iter().map(|topology| {
+            Self::from_refs(
                 &topology.regions,
                 &topology.shells,
                 &topology.faces,
                 &topology.loops,
                 &topology.coedges,
                 &topology.edges,
-            );
+            )
+        });
+        let mut owners = topologies.next().unwrap_or_default();
+        for (child, parents) in topologies.flat_map(|other| other.parents) {
+            for parent in parents {
+                owners.state(child, parent);
+            }
         }
         owners
     }
@@ -198,6 +198,10 @@ impl<'a> EntityOwners<'a> {
         )
     }
 
+    fn state_only(&mut self, child: OwnerKey<'a>, parent: OwnerKey<'a>) {
+        self.parents.insert(child, vec![parent]);
+    }
+
     fn state(&mut self, child: OwnerKey<'a>, parent: OwnerKey<'a>) {
         let parents = self.parents.entry(child).or_default();
         if !parents.contains(&parent) {
@@ -215,30 +219,33 @@ impl<'a> EntityOwners<'a> {
         edges: impl IntoIterator<Item = &'a Edge>,
     ) {
         for region in regions {
-            self.state(
+            self.state_only(
                 (Level::Region, region.id.as_str()),
                 (Level::Body, region.body.as_str()),
             );
         }
         for shell in shells {
             let owner = (Level::Shell, shell.id.as_str());
-            self.state(owner, (Level::Region, shell.region.as_str()));
+            self.state_only(owner, (Level::Region, shell.region.as_str()));
             for edge in shell.wire_edges() {
                 self.state((Level::Edge, edge.as_str()), owner);
             }
             for vertex in shell.free_vertices() {
                 self.state((Level::Vertex, vertex.as_str()), owner);
             }
+            for subd in shell.subds() {
+                self.state((Level::Subd, subd.as_str()), owner);
+            }
         }
         for face in faces {
-            self.state(
+            self.state_only(
                 (Level::Face, face.id.as_str()),
                 (Level::Shell, face.shell.as_str()),
             );
         }
         for ring in loops {
             let owner = (Level::Loop, ring.id.as_str());
-            self.state(owner, (Level::Face, ring.face.as_str()));
+            self.state_only(owner, (Level::Face, ring.face.as_str()));
             for vertex in ring.vertices() {
                 self.state((Level::Vertex, vertex.as_str()), owner);
             }
@@ -277,9 +284,16 @@ impl<'a> EntityOwners<'a> {
         self.bodies((Level::Vertex, id))
     }
 
+    /// The bodies that hold the subdivision surface `id`.
+    #[must_use]
+    pub fn of_subd(&self, id: &str) -> Vec<&'a str> {
+        self.bodies((Level::Subd, id))
+    }
+
     fn bodies(&self, record: OwnerKey<'_>) -> Vec<&'a str> {
         let mut seen = FastSet::default();
-        let mut open = self.parents.get(&record).cloned().unwrap_or_default();
+        let owners = |record| self.parents.get(&record).into_iter().flatten().rev();
+        let mut open: Vec<OwnerKey<'a>> = owners(record).copied().collect();
         let mut bodies = Vec::new();
         while let Some(record) = open.pop() {
             if !seen.insert(record) {
@@ -287,8 +301,8 @@ impl<'a> EntityOwners<'a> {
             }
             if record.0 == Level::Body {
                 bodies.push(record.1);
-            } else if let Some(parents) = self.parents.get(&record) {
-                open.extend(parents);
+            } else {
+                open.extend(owners(record));
             }
         }
         bodies
@@ -302,12 +316,31 @@ impl Topology {
         BodyOwners::new(&self.regions, &self.shells)
     }
 
+    /// Each use of an edge by a face or a shell that a body holds: the body and
+    /// the edge, the uses of the faces first.
+    pub fn body_edges(&self) -> impl Iterator<Item = (&BodyId, &EdgeId)> {
+        let owners = self.body_owners();
+        let loops = loop_bodies(&owners.of_faces(&self.faces), &self.loops);
+        let of_faces = (self.coedges.iter())
+            .filter_map(move |coedge| Some((*loops.get(&coedge.owner_loop)?, &coedge.edge)));
+        let of_shells = self.shells.iter().flat_map(move |shell| {
+            let body = owners.of_shell(&shell.id);
+            shell
+                .wire_edges()
+                .filter_map(move |edge| Some((body?, edge)))
+        });
+        of_faces.chain(of_shells)
+    }
+
     /// The faces of the bodies that `selects` accepts, in arena order.
     pub fn faces_of_bodies(
         &self,
         selects: impl Fn(&BodyId) -> bool,
     ) -> impl Iterator<Item = &Face> {
-        let shells = self.body_owners().shells_of(selects);
+        let owners = self.body_owners();
+        let shells: FastSet<&ShellId> = (self.shells.iter().map(|shell| &shell.id))
+            .filter(|shell| owners.of_shell(shell).is_some_and(&selects))
+            .collect();
         self.faces
             .iter()
             .filter(move |face| shells.contains(&face.shell))

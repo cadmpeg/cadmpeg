@@ -34,7 +34,7 @@ use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::edge_range::closure;
-use cadmpeg_ir::geometry::carrier_use::reach_named_carriers;
+use cadmpeg_ir::geometry::carrier_use::reach_bodies;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
@@ -961,13 +961,10 @@ impl<'a> Reduction<'a> {
     fn omit_partial_bodies(&mut self) -> Result<(), CodecError> {
         let geometry = &self.ir.geometry;
         let lists = geometry.child_lists();
-        let (partial, kept): (Vec<_>, Vec<_>) = geometry.bodies.iter().partition(|body| {
-            lists.complete_body_regions(&body.id).is_none_or(|regions| {
-                regions
-                    .iter()
-                    .any(|region| lists.complete_shells(region).is_none())
-            })
-        });
+        let (partial, kept): (Vec<_>, Vec<_>) = geometry
+            .bodies
+            .iter()
+            .partition(|body| lists.complete_body_shells(&body.id).is_none());
         if partial.is_empty() {
             return Ok(());
         }
@@ -1883,7 +1880,7 @@ impl<'a> Reduction<'a> {
         let mut pending = vec![(bodies.as_slice(), None::<Rc<CadIr>>)];
         while let Some((group, whole)) = pending.pop() {
             let records = whole.as_deref().map_or(geometry, |whole| &whole.geometry);
-            let used = used_by(self.ctx, &index, records, group)?;
+            let used = reach_bodies(self.ctx, &index, records, group)?;
             let mut alone = CadIr::empty();
             alone.tolerances = self.ir.tolerances;
             alone.geometry = records.subset(|id| used.contains(id));
@@ -2479,24 +2476,6 @@ fn procedural_reductions(ir: &CadIr) -> Vec<ProceduralReduction> {
     reductions
 }
 
-/// The identities of `bodies` and of every record of `geometry` that they
-/// use, with what the carriers of these are built from.
-fn used_by<'a: 'g, 'g>(
-    ctx: &DecodeContext<'_>,
-    index: &BodyIndex<'a>,
-    geometry: &'g Topology,
-    bodies: impl IntoIterator<Item = &'a BodyId>,
-) -> Result<ReachedIds<'g>, CodecError> {
-    let mut used = ReachedIds::default();
-    for body in bodies {
-        index.walk(UsedRecord::Body(body), |record| {
-            used.insert(record.as_str())
-        });
-    }
-    reach_named_carriers(ctx, geometry, &mut used)?;
-    Ok(used)
-}
-
 macro_rules! for_each_geometry_arena {
     ($apply:ident) => {
         $apply!(
@@ -2643,7 +2622,7 @@ fn retain_bodies(
 ) -> Result<BTreeSet<String>, CodecError> {
     let geometry = &ir.geometry;
     let bodies = geometry.bodies.iter().map(|body| &body.id);
-    let used = used_by(
+    let used = reach_bodies(
         ctx,
         &BodyIndex::new(geometry),
         geometry,

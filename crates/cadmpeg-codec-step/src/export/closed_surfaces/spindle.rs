@@ -53,7 +53,7 @@ impl Builder<'_> {
             .geometry
             .regions
             .iter()
-            .find(|region| region.id == shell.region)?;
+            .rfind(|region| region.id == shell.region)?;
         let body = self.bodies.get(region.body.as_str())?;
         if self.children.stated_shell_faces(&shell.id).len() != 1
             || body.kind != BodyKind::Solid

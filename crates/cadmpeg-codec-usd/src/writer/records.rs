@@ -1389,20 +1389,13 @@ fn complete_faces<'a, 'ir>(
     body: &Body,
 ) -> Option<Vec<Vec<&'a [&'ir cadmpeg_ir::topology::Face]>>> {
     let lists = index.child_lists();
-    let regions = lists.complete_body_regions(&body.id)?;
-    regions
-        .iter()
-        .map(|region| {
-            lists.complete_shells(region).map(|shells| {
-                shells
-                    .iter()
-                    .filter_map(|shell| index.shells(shell.as_str(), StandardIndex))
-                    .map(|shell| lists.stated_shell_faces(&shell.id))
-                    .filter(|faces| !faces.is_empty())
-                    .collect()
-            })
-        })
-        .collect()
+    let faces = |shells: &[ShellId]| {
+        (shells.iter().map(|shell| lists.stated_shell_faces(shell)))
+            .filter(|faces| !faces.is_empty())
+            .collect()
+    };
+    let regions = lists.complete_body_shells(&body.id)?;
+    Some(regions.into_iter().map(faces).collect())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
