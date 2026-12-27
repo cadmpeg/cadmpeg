@@ -734,61 +734,6 @@ fn arc_loop_containment_rejects_crossing_and_touching_segments() {
 }
 
 #[test]
-fn historical_edge_positions_require_a_complete_state_chain() {
-    let mut topology = cadmpeg_f3d_native::history_records::AsmHistoricalTopology {
-        edges: vec![7].into(),
-        vertices: vec![8, 9].into(),
-        points: vec![18, 19].into(),
-        edge_vertices: vec![cadmpeg_f3d_native::history_records::AsmHistoricalEdge {
-            edge: 7,
-            start_vertex: 8,
-            end_vertex: 9,
-        }]
-        .into(),
-        vertex_points: vec![
-            cadmpeg_f3d_native::history_records::AsmHistoricalCarrierBinding {
-                entity: 8,
-                carrier: 18,
-            },
-            cadmpeg_f3d_native::history_records::AsmHistoricalCarrierBinding {
-                entity: 9,
-                carrier: 19,
-            },
-        ]
-        .into(),
-        point_positions: vec![
-            cadmpeg_f3d_native::history_records::AsmHistoricalPoint {
-                point: 18,
-                position: Point3::new(1.0, 2.0, 3.0),
-            },
-            cadmpeg_f3d_native::history_records::AsmHistoricalPoint {
-                point: 19,
-                position: Point3::new(4.0, 5.0, 6.0),
-            },
-        ]
-        .into(),
-        ..cadmpeg_f3d_native::history_records::AsmHistoricalTopology::default()
-    };
-    assert_eq!(
-        crate::design::geometry::historical_entity_positions(
-            cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind::Edge,
-            7,
-            &topology,
-        ),
-        Some(vec![Point3::new(1.0, 2.0, 3.0), Point3::new(4.0, 5.0, 6.0),])
-    );
-    topology.point_positions.pop();
-    assert_eq!(
-        crate::design::geometry::historical_entity_positions(
-            cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind::Edge,
-            7,
-            &topology,
-        ),
-        None
-    );
-}
-
-#[test]
 fn historical_point_membership_respects_conic_domains_and_nurbs_endpoints() {
     let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
     let entity = |geometry| {

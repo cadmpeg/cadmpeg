@@ -4,7 +4,6 @@
 use crate::design::sketches::{neutral_curve, SketchEntityUse, SketchGeometry};
 use cadmpeg_core::convert::{f64_from_index, truncate_f64_to_usize};
 use cadmpeg_core::decode::index_from_u32;
-use cadmpeg_f3d_native::history_records::body_index::CompleteBodyIndex;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 
 use crate::design::trimmed_regions::TrimmedRegions;
@@ -14,12 +13,7 @@ use cadmpeg_core::decode::AtomicWorkPool;
 use cadmpeg_core::decode::{DecodeContext, WorkBudget};
 use cadmpeg_core::matching;
 use cadmpeg_core::CodecError;
-use cadmpeg_f3d_native::history_records::face_points::{FacePoints, VertexPositions};
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
-use cadmpeg_f3d_native::records::{
-    sketch_relations::SketchRelationOperand,
-    topology::extrude_selection::DesignExtrudeSelectionMember,
-};
 use cadmpeg_ir::design::regions::chains::{bounds_area, chains, Chain};
 use cadmpeg_ir::design::regions::linear_form::{LinearForm, Side};
 use cadmpeg_ir::design::regions::nesting::Nesting;
@@ -57,6 +51,7 @@ macro_rules! geometric {
 pub(super) mod counted_incidence;
 mod curve_pieces;
 mod detached_curves;
+pub(super) mod entity_positions;
 pub(super) mod loop_nesting;
 pub(super) mod member_loop_union;
 pub(super) mod profile_notes;
@@ -6144,143 +6139,6 @@ fn on_same_circle(left: &PlanarSegment, right: &PlanarSegment, tolerance: f64) -
         ),
         _ => false,
     }
-}
-
-pub(super) fn historical_member_points_in_state(
-    member: &DesignExtrudeSelectionMember,
-    topology: &cadmpeg_f3d_native::history_records::AsmHistoricalTopology,
-) -> Option<Vec<Point3>> {
-    use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
-
-    let (kind, entity_ref) = match &member.historical {
-        Some(binding) => (binding.kind, binding.entity_ref),
-        None => {
-            let geometry = member.resolved_geometry.as_ref()?;
-            let kind = match geometry {
-                SketchRelationOperand::Point { .. } => AsmHistoricalEntityKind::Point,
-                SketchRelationOperand::Curve { .. } => AsmHistoricalEntityKind::Curve,
-                SketchRelationOperand::Surface { .. } | SketchRelationOperand::Record { .. } => {
-                    return None;
-                }
-            };
-            let Ok(entity_ref) = i64::try_from(member.local_id) else {
-                return None;
-            };
-            (kind, entity_ref)
-        }
-    };
-    historical_entity_positions(kind, entity_ref, topology)
-}
-
-fn historical_entity_positions(
-    kind: cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind,
-    local_id: i64,
-    topology: &cadmpeg_f3d_native::history_records::AsmHistoricalTopology,
-) -> Option<Vec<Point3>> {
-    use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
-
-    let vertices = VertexPositions::new(topology);
-    let mut positions = Vec::new();
-    let mut edge_refs = Vec::new();
-    match kind {
-        AsmHistoricalEntityKind::Coedge => {
-            for coedge in topology
-                .coedge_topology
-                .iter()
-                .filter(|coedge| coedge.coedge == local_id)
-            {
-                edge_refs.push(coedge.edge);
-            }
-        }
-        AsmHistoricalEntityKind::Edge => {
-            edge_refs.push(local_id);
-        }
-        AsmHistoricalEntityKind::Curve => {
-            for binding in topology
-                .edge_curves
-                .iter()
-                .filter(|binding| binding.carrier == Some(local_id))
-            {
-                edge_refs.push(binding.entity);
-            }
-        }
-        AsmHistoricalEntityKind::Loop => {
-            for coedge in topology
-                .coedge_topology
-                .iter()
-                .filter(|coedge| coedge.owner_loop == local_id)
-            {
-                edge_refs.push(coedge.edge);
-            }
-        }
-        AsmHistoricalEntityKind::Pcurve => {
-            for binding in topology
-                .coedge_pcurves
-                .iter()
-                .filter(|binding| binding.carrier == Some(local_id))
-            {
-                if let Some(coedge) = topology
-                    .coedge_topology
-                    .iter()
-                    .find(|coedge| coedge.coedge == binding.entity)
-                {
-                    edge_refs.push(coedge.edge);
-                }
-            }
-        }
-        AsmHistoricalEntityKind::Vertex => {
-            positions.extend(vertices.position(local_id));
-        }
-        AsmHistoricalEntityKind::Point => {
-            for point in topology
-                .point_positions
-                .iter()
-                .filter(|point| point.point == local_id)
-            {
-                positions.push(point.position);
-            }
-        }
-        AsmHistoricalEntityKind::Face => {
-            let points = FacePoints::new(topology).complete(local_id)?;
-            for point in points {
-                positions.push(point);
-            }
-        }
-        AsmHistoricalEntityKind::Surface => {
-            let face_points = FacePoints::new(topology);
-            let mut found = false;
-            for binding in topology
-                .face_surfaces
-                .iter()
-                .filter(|binding| binding.carrier == local_id)
-            {
-                found = true;
-                let points = face_points.complete(binding.entity)?;
-                for point in points {
-                    positions.push(point);
-                }
-            }
-            if !found {
-                return None;
-            }
-        }
-        AsmHistoricalEntityKind::Body
-        | AsmHistoricalEntityKind::Region
-        | AsmHistoricalEntityKind::Shell => {
-            let faces = CompleteBodyIndex::new(topology).relation_faces(kind, local_id)?;
-            let face_points = FacePoints::new(topology);
-            for face in faces {
-                let points = face_points.complete(face)?;
-                for point in points {
-                    positions.push(point);
-                }
-            }
-        }
-    }
-    for edge_ref in edge_refs {
-        positions.extend(vertices.edge_ends(edge_ref)?);
-    }
-    (!positions.is_empty()).then_some(positions)
 }
 
 pub(super) fn point_on_sketch_curve(

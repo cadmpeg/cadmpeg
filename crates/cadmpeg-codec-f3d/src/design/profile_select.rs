@@ -19,11 +19,11 @@ use crate::design::decode::operands::sketch_profiles::{
     profile_member_kind_assumption_loss,
 };
 use crate::design::geometry::counted_incidence::leaves_out_pieces;
+use crate::design::geometry::entity_positions::EntityPositions;
 use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::geometry::{
-    arrangement_region_containing_points, historical_member_points_in_state, point_on_sketch_curve,
-    profile_loops_are_independent, region_containing_points, sketch_entity_endpoints,
-    ProfileGeometryWork,
+    arrangement_region_containing_points, point_on_sketch_curve, profile_loops_are_independent,
+    region_containing_points, sketch_entity_endpoints, ProfileGeometryWork,
 };
 use cadmpeg_core::decode::{index_from_u32, DecodeContext};
 use cadmpeg_core::CodecError;
@@ -5187,20 +5187,13 @@ fn historical_selection_regions(
         else {
             continue;
         };
+        let positions = EntityPositions::new(&topology);
         let mut member_points = Vec::new();
         let mut complete = true;
         for member in members {
-            let points = match historical_member_points_in_state(member, &topology) {
-                Some(points) => Some(points),
-                None => {
-                    if let Some(point) = resolved_selection_member_point(member, sketch, entities) {
-                        let points = vec![point];
-                        Some(points)
-                    } else {
-                        None
-                    }
-                }
-            };
+            let points = positions.of_member(member).or_else(|| {
+                resolved_selection_member_point(member, sketch, entities).map(|point| vec![point])
+            });
             let Some(points) = points else {
                 complete = false;
                 break;
