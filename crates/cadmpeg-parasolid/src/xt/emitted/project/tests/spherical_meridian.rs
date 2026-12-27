@@ -10,20 +10,6 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use crate::test_support::with_decode_context;
 use crate::xt::emitted::project::SphereLineSpan;
 
-fn meridian_poles(interval: [f64; 2], phase: f64, margin: f64) -> Vec<f64> {
-    crate::xt::emitted::project::meridian_poles(interval, phase, margin).collect()
-}
-
-fn assert_close(actual: &[f64], expected: &[f64]) {
-    assert_eq!(actual.len(), expected.len(), "{actual:?} != {expected:?}");
-    for (actual, expected) in actual.iter().zip(expected) {
-        assert!(
-            (actual - expected).abs() < 1.0e-12,
-            "{actual:?} != {expected:?}"
-        );
-    }
-}
-
 fn meridian(longitude: f64, phase: f64) -> (RevolvedForm, SolvedCurveGeometry) {
     let sphere = SphereSurface::try_new(
         Point3::new(0.0, 0.0, 0.0),
@@ -49,11 +35,6 @@ fn meridian(longitude: f64, phase: f64) -> (RevolvedForm, SolvedCurveGeometry) {
     )
 }
 
-fn meridian_line(longitude: f64, phase: f64, at: f64) -> (Point2, Point2) {
-    let (sphere, circle) = meridian(longitude, phase);
-    line_of(&sphere.image(&circle, at).expect("meridian").pcurve)
-}
-
 fn line_of(geometry: &PcurveGeometry) -> (Point2, Point2) {
     let PcurveGeometry::Line(line) = geometry else {
         panic!("{geometry:?} is not a line");
@@ -74,71 +55,6 @@ fn meridian_spans(
         )
         .expect("spans")
     })
-}
-
-fn assert_meridian_preserves_circle(longitude: f64, phase: f64, bounds: &[f64]) {
-    use std::f64::consts::FRAC_PI_2;
-    for pair in bounds.windows(2) {
-        let (origin, direction) = meridian_line(longitude, phase, pair[0].midpoint(pair[1]));
-        for fraction in [0.0, 0.25, 0.5, 0.75, 1.0] {
-            let parameter = pair[0] + fraction * (pair[1] - pair[0]);
-            let u = origin.u + parameter * direction.u;
-            let v = origin.v + parameter * direction.v;
-            assert!(v.abs() <= FRAC_PI_2 + 1.0e-12, "latitude {v} off the chart");
-            let latitude = phase + parameter;
-            let actual = [v.cos() * u.cos(), v.cos() * u.sin(), v.sin()];
-            let expected = [
-                latitude.cos() * longitude.cos(),
-                latitude.cos() * longitude.sin(),
-                latitude.sin(),
-            ];
-            for (actual, expected) in actual.into_iter().zip(expected) {
-                assert!((actual - expected).abs() < 1.0e-12);
-            }
-        }
-    }
-}
-
-#[test]
-fn spherical_meridian_splits_at_every_pole_of_a_long_interval() {
-    use std::f64::consts::{FRAC_PI_2, PI};
-    let expected: Vec<f64> = (0..5)
-        .map(|step| f64::from(step) * PI + FRAC_PI_2)
-        .collect();
-    assert_close(&meridian_poles([0.0, 5.0 * PI], 0.0, 1.0e-10), &expected);
-    let mut bounds = vec![0.0];
-    bounds.extend(&expected);
-    bounds.push(5.0 * PI);
-    assert_meridian_preserves_circle(0.3, 0.0, &bounds);
-}
-
-#[test]
-fn spherical_meridian_keeps_a_pole_within_the_margin_of_an_end() {
-    use std::f64::consts::FRAC_PI_2;
-    let (phase, margin) = (0.4, 1.0e-10);
-    let pole = FRAC_PI_2 - phase;
-    assert_close(&meridian_poles([0.0, 2.0], phase, margin), &[pole]);
-    assert!(meridian_poles([pole - 0.5 * margin, 2.0], phase, margin).is_empty());
-    assert!(meridian_poles([0.0, pole + 0.5 * margin], phase, margin).is_empty());
-}
-
-#[test]
-fn spherical_meridian_fold_crosses_to_the_opposite_longitude_of_either_sign() {
-    use std::f64::consts::TAU;
-    let phase = 0.7;
-    let mut bounds = vec![0.0];
-    bounds.extend(meridian_poles([0.0, TAU], phase, 1.0e-10));
-    bounds.push(TAU);
-    assert_eq!(bounds.len(), 4);
-    for longitude in [-0.3, -0.0, 0.0, 2.5] {
-        assert_meridian_preserves_circle(longitude, phase, &bounds);
-    }
-    let middle = bounds[1].midpoint(bounds[2]);
-    let (origin, direction) = meridian_line(-0.3, phase, middle);
-    assert!((origin.u - (std::f64::consts::PI - 0.3)).abs() < 1.0e-12);
-    assert_eq!(direction.v, -1.0);
-    let (origin, _) = meridian_line(-0.0, phase, middle);
-    assert_eq!(origin.u, std::f64::consts::PI);
 }
 
 #[test]

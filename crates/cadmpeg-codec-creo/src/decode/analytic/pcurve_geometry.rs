@@ -2,13 +2,12 @@
 //! Closed-form pcurves of the analytic carriers, within the Creo limits.
 
 use cadmpeg_ir::geometry::pcurve::image::{CurveImage, Departure};
-use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveGeometry};
+use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
-use cadmpeg_ir::math::Point2;
-use std::f64::consts::{PI, TAU};
+use std::f64::consts::TAU;
 
 use super::edges::{nurbs_control_extent, nurbs_intrinsic_parameter_range};
 
@@ -122,65 +121,25 @@ pub(in crate::decode) fn planar_curve_pcurve(
 }
 
 /// The pieces of `pcurve` over `range` that each keep the latitude of a sphere within its poles.
-/// Another path has one piece.
+/// Another path, and one longer than a turn, has one piece.
 pub(in crate::decode) fn pieces_between_poles(
     surface: &SurfaceGeometry,
     pcurve: PcurveGeometry,
     range: Option<[f64; 2]>,
 ) -> Vec<(PcurveGeometry, Option<[f64; 2]>)> {
-    sphere_meridian_pieces(surface, &pcurve, range).unwrap_or_else(|| vec![(pcurve, range)])
-}
-
-fn sphere_meridian_pieces(
-    surface: &SurfaceGeometry,
-    pcurve: &PcurveGeometry,
-    range: Option<[f64; 2]>,
-) -> Option<Vec<(PcurveGeometry, Option<[f64; 2]>)>> {
-    let (
+    if let (
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(_)),
         PcurveGeometry::Line(line),
         Some([start, end]),
-    ) = (surface, pcurve, range)
-    else {
-        return None;
-    };
-    let (origin, direction) = (line.origin().get(), *line.direction().as_raw());
-    if direction.u != 0.0 || end <= start || (end - start) * direction.v.abs() > TAU + EPS_AGREE {
-        return None;
-    }
-    let latitude = |parameter: f64| origin.v + parameter * direction.v;
-    let half_turn = |parameter: f64| (latitude(parameter) / PI).round();
-    let inset = EPS_AGREE / direction.v.abs();
-    let (first, last) = (half_turn(start + inset), half_turn(end - inset));
-    let step = direction.v.signum();
-    let mut pieces = Vec::new();
-    let mut turn = first;
-    let mut from = start;
-    loop {
-        let to = if turn == last {
-            end
-        } else {
-            ((turn + 0.5 * step) * PI - origin.v) / direction.v
-        };
-        let (origin, direction) = if turn.rem_euclid(2.0) == 0.0 {
-            (Point2::new(origin.u, origin.v - turn * PI), direction)
-        } else {
-            let opposite = if origin.u > 0.0 {
-                origin.u - PI
-            } else {
-                origin.u + PI
-            };
-            (
-                Point2::new(opposite, turn * PI - origin.v),
-                Point2::new(0.0, -direction.v),
-            )
-        };
-        let piece = LinePcurve::try_new(origin, direction).ok()?;
-        pieces.push((PcurveGeometry::Line(piece), Some([from, to])));
-        if turn == last {
-            return Some(pieces);
+    ) = (surface, &pcurve, range)
+    {
+        let turn = (end - start) * line.direction().as_raw().v.abs();
+        if end > start && turn <= TAU + EPS_AGREE {
+            return line
+                .pieces_between_poles([start, end], EPS_AGREE)
+                .map(|(line, range)| (PcurveGeometry::Line(line), Some(range)))
+                .collect();
         }
-        turn += step;
-        from = to;
     }
+    vec![(pcurve, range)]
 }

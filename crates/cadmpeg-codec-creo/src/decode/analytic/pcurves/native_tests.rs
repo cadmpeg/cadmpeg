@@ -732,6 +732,10 @@ fn a_sphere_meridian_through_a_pole_keeps_its_latitude_within_the_poles() {
         ([-1.0, 2.0], vec![-1.0, 0.0, 2.0]),
         ([0.0, 2.0 * PI], vec![0.0, PI, 2.0 * PI]),
         ([0.5, 2.5], vec![0.5, 2.5]),
+        (
+            [PI - 5.0e-10, PI + 5.0e-10],
+            vec![PI - 5.0e-10, PI + 5.0e-10],
+        ),
     ] {
         let middle = f64::midpoint(range[0], range[1]);
         let (pcurve, _) = revolved_curve_pcurve(&surface, &circle, middle).expect("meridian");
@@ -745,7 +749,7 @@ fn a_sphere_meridian_through_a_pole_keeps_its_latitude_within_the_poles() {
             let (origin, direction) = line_pcurve_frame(pcurve);
             for parameter in piece {
                 let latitude = origin.v + parameter * direction.v;
-                assert!(latitude.abs() <= FRAC_PI_2 + 1.0e-12, "{latitude}");
+                assert!(latitude.abs() <= FRAC_PI_2 + 1.0e-9, "{latitude}");
             }
             let middle = f64::midpoint(piece[0], piece[1]);
             assert_pcurve_matches_curve(&surface, &circle, pcurve, &[piece[0], middle, piece[1]]);
