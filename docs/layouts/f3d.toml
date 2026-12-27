@@ -32909,7 +32909,7 @@ name = "entity_kind"
 offset = 89
 type = "u32"
 source = "spec"
-anchor = "Offset 89 stores u32 `8`"
+anchor = "Offset 89 stores the u32 entity kind"
 
 [[record.field]]
 name = "negative_ones"
