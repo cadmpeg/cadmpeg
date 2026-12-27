@@ -5,9 +5,13 @@ use cadmpeg_ir::math::minimum::{narrowed, Minimum};
 
 use super::{f64_from_index, INVERSE_SAMPLE_COUNT, NEAREST_REFINEMENTS};
 
-pub(super) fn sampled_parameter_minima_in<F, K>(
+/// The parameter and value of each sample of the kept knot spans, and of the
+/// refined minimum about each lowest one. `objective` is a squared distance. An
+/// end of a span that lies within `settled` is a minimum as it stands.
+pub(super) fn sampled_parameter_minima<F, K>(
     knots: &[f64],
     domain: [f64; 2],
+    settled: f64,
     mut objective: F,
     mut keep_span: K,
 ) -> Result<Option<Vec<(f64, f64)>>, cadmpeg_core::CodecError>
@@ -47,12 +51,17 @@ where
             samples.push((parameter, distance));
         }
         candidates.extend(samples.iter().copied());
-        for index in 1..INVERSE_SAMPLE_COUNT {
-            if samples[index].1 <= samples[index - 1].1 && samples[index].1 <= samples[index + 1].1
-            {
-                let (parameter, value) = samples[index];
+        for (index, &(parameter, value)) in samples.iter().enumerate() {
+            let [before, after] = [
+                index - usize::from(index > 0),
+                (index + 1).min(INVERSE_SAMPLE_COUNT),
+            ];
+            if before + 1 == after && value <= settled * settled {
+                continue;
+            }
+            if value <= samples[before].1 && value <= samples[after].1 {
                 let found = narrowed(
-                    [samples[index - 1].0, samples[index + 1].0],
+                    [samples[before].0, samples[after].0],
                     Minimum { parameter, value },
                     NEAREST_REFINEMENTS,
                     f64::NEG_INFINITY,

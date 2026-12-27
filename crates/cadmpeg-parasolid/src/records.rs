@@ -23,6 +23,9 @@ pub mod node_type;
 pub use deltas::DeltasRecords;
 pub use primary::{EdgeFrame, PrimaryRead, PrimaryRecords};
 
+/// The node index that a pointer states when it names no node.
+pub(crate) const NULL_XMT: u32 = 1;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BaseVersion {
     V11000,
@@ -180,24 +183,40 @@ pub enum DataType {
 }
 
 impl DataType {
+    const CODES: [(u8, Self); 12] = [
+        (b'u', Self::Byte),
+        (b'c', Self::Char),
+        (b'l', Self::Logical),
+        (b'n', Self::Short),
+        (b'w', Self::Word),
+        (b'd', Self::Integer),
+        (b'p', Self::Pointer),
+        (b'f', Self::Real),
+        (b'i', Self::Interval),
+        (b'v', Self::Vector),
+        (b'b', Self::Box),
+        (b'h', Self::Hvec),
+    ];
+
     fn read(value: &str) -> Option<Self> {
-        Some(match value {
-            "u" => Self::Byte,
-            "c" => Self::Char,
-            "l" => Self::Logical,
-            "n" => Self::Short,
-            "w" => Self::Word,
-            "d" => Self::Integer,
-            "p" => Self::Pointer,
-            "f" => Self::Real,
-            "i" => Self::Interval,
-            "v" => Self::Vector,
-            "b" => Self::Box,
-            "h" => Self::Hvec,
-            "q" => Self::Unestablished(b'q'),
-            "t" => Self::Unestablished(b't'),
-            _ => return None,
-        })
+        let &[code] = value.as_bytes() else {
+            return None;
+        };
+        match code {
+            b'q' | b't' => Some(Self::Unestablished(code)),
+            _ => Self::CODES
+                .iter()
+                .find_map(|&(stated, data_type)| (stated == code).then_some(data_type)),
+        }
+    }
+
+    fn code(self) -> Option<u8> {
+        match self {
+            Self::Unestablished(code) => Some(code),
+            _ => Self::CODES
+                .iter()
+                .find_map(|&(code, data_type)| (data_type == self).then_some(code)),
+        }
     }
 }
 
@@ -343,6 +362,54 @@ impl<'a> BorrowedField<'a> {
             transmit,
         }
     }
+
+    /// Append the descriptor that [`descriptor`] reads.
+    fn write(&self, out: &mut Vec<u8>) -> Option<()> {
+        write_short_string(out, self.name)?;
+        out.extend_from_slice(&self.pointer_class.to_be_bytes());
+        crate::pointer::write(out, self.n_elements.checked_add(1)?)?;
+        if self.pointer_class == 0 {
+            out.extend([1, self.data_type.code()?]);
+        }
+        if self.n_elements == 1 {
+            out.push(u8::from(self.transmit));
+        }
+        Some(())
+    }
+}
+
+/// The edits by which a stream over base 13006 states the fields that schema
+/// 30100 appends to `kind`.
+pub(crate) fn appended_fields(kind: u16) -> Option<Vec<u8>> {
+    let stated = base::fields(BaseVersion::V13006, kind)?.len();
+    let fields = base::assumed_fields(AssumedFieldLists::V30100, kind)?;
+    let mut out = vec![u8::try_from(fields.len()).ok()?];
+    out.extend(std::iter::repeat_n(b'C', stated));
+    for field in fields.get(stated..)? {
+        out.push(b'A');
+        field.write(&mut out)?;
+    }
+    out.push(b'Z');
+    Some(out)
+}
+
+/// The declaration by which a stream over base 13006 states the fields of
+/// schema 30100 for `kind`, a type that the base does not have.
+pub(crate) fn declared_fields(kind: u16, description: &str) -> Option<Vec<u8>> {
+    let fields = base::assumed_fields(AssumedFieldLists::V30100, kind)?;
+    let mut out = vec![u8::try_from(fields.len()).ok()?];
+    write_short_string(&mut out, node_type::name(kind)?)?;
+    write_short_string(&mut out, description)?;
+    for field in fields {
+        field.write(&mut out)?;
+    }
+    Some(out)
+}
+
+fn write_short_string(out: &mut Vec<u8>, text: &str) -> Option<()> {
+    out.push(u8::try_from(text.len()).ok()?);
+    out.extend_from_slice(text.as_bytes());
+    Some(())
 }
 
 fn short_string<'a>(view: &mut View<'a>) -> Option<&'a str> {
