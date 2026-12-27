@@ -248,9 +248,7 @@ fn thread_references_hold(
             | DesignThreadForm::CompactOwnersTrailing
             | DesignThreadForm::StandardOwnersLeading
     ) {
-        let (_, after_designation) = lp_utf16_bounded(bytes, designation_at, 1..=128)?;
-        let (_, after_nominal) = lp_utf16_bounded(bytes, after_designation, 1..=64)?;
-        let (_, after_profile) = lp_utf16_bounded(bytes, after_nominal, 1..=256)?;
+        let (_, after_profile) = thread_texts(bytes, designation_at)?;
         let trailer = after_profile.checked_add(thread_tail::STANDARD_TRAILER)?;
         if construction.form == DesignThreadForm::StandardOwnersLeading {
             let (length_owner, offset_owner, groups) =
@@ -319,9 +317,7 @@ fn extended_standard_face_groups(
     designation_at: usize,
     entries: usize,
 ) -> Option<Vec<u32>> {
-    let (_, after_designation) = lp_utf16_bounded(bytes, designation_at, 1..=128)?;
-    let (_, after_nominal) = lp_utf16_bounded(bytes, after_designation, 1..=64)?;
-    let (_, after_profile) = lp_utf16_bounded(bytes, after_nominal, 1..=256)?;
+    let (_, after_profile) = thread_texts(bytes, designation_at)?;
     let trailer = after_profile.checked_add(thread_tail::STANDARD_TRAILER)?;
     let references = scope
         .reference_members()
@@ -580,15 +576,22 @@ fn thread_form(bytes: &[u8], side_at: usize) -> Option<(ThreadPrefix, usize)> {
     }
 }
 
+/// The designation, the nominal size and the profile name at `at`, and their end.
+fn thread_texts(bytes: &[u8], at: usize) -> Option<([String; 3], usize)> {
+    let (designation, at) = lp_utf16_bounded(bytes, at, 1..=128)?;
+    let (nominal_size, at) = lp_utf16_bounded(bytes, at, 1..=64)?;
+    let (profile, at) = lp_utf16_bounded(bytes, at, 1..=256)?;
+    Some(([designation, nominal_size, profile], at))
+}
+
 pub(super) fn parse_thread_payload(
     bytes: &[u8],
     designation_at: usize,
     expected_form: &ThreadPrefix,
     face_group_record_indices: Vec<u32>,
 ) -> Option<DesignThreadConstruction> {
-    let (designation, after_designation) = lp_utf16_bounded(bytes, designation_at, 1..=128)?;
-    let (nominal_size_text, after_nominal) = lp_utf16_bounded(bytes, after_designation, 1..=64)?;
-    let (profile, after_profile) = lp_utf16_bounded(bytes, after_nominal, 1..=256)?;
+    let ([designation, nominal_size_text, profile], after_profile) =
+        thread_texts(bytes, designation_at)?;
     (|| {
         let extended = match expected_form {
             ThreadPrefix::Extended(prefix) => Some(prefix),
