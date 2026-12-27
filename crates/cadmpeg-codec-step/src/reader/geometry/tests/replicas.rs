@@ -1077,7 +1077,7 @@ fn two_dimensional_replicas_do_not_create_three_dimensional_fallbacks() {
             .message
             .contains("CURVE_REPLICA #71 has invalid")
             || loss.message.contains("CURVE_REPLICA #74 has invalid")));
-        let check = cadmpeg_ir::validate_neutral(decoded.ir()).unwrap();
+        let check = cadmpeg_check::validate::validate_neutral(decoded.ir()).unwrap();
         assert!(
             check
                 .findings

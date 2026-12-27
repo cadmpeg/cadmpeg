@@ -11,7 +11,7 @@ use crate::codec::FormatId;
 use crate::design::feature::OperationFamily;
 use crate::examples::unit_cube;
 use crate::report::strictness::code_name;
-use crate::validate::design::fixture::{id, unresolved};
+use crate::test_support::design::{id, unresolved};
 use crate::CadIr;
 use cadmpeg_core::serde_erase::json;
 

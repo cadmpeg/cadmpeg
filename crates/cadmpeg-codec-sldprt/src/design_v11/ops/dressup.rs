@@ -6,7 +6,7 @@
 //! their text. The edges and the faces are the vectors its lane stores.
 
 use cadmpeg_core::text::decimal_number;
-use cadmpeg_ir::design::construction::{kinds, Construction};
+use cadmpeg_ir::design::construction::{kinds, Construction, Relation};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::{CodecName, NameKind};
@@ -568,7 +568,7 @@ fn walked_draft(reader: &mut Reader<'_>, stored: Option<&DraftOperands>) -> Opti
     };
     let (neutral, normal) = (plane()?, plane()?);
     let members = reader.selection(members);
-    let mut pull = picks::normal_to(normal);
+    let mut pull = picks::whole_through(Relation::Perpendicular, normal);
     pull.resolved = stored.map(|stored| stored.pull_direction);
     if pull.resolved.is_none() {
         reader.out.draft_pulls.push(reader.feature.id.clone());
@@ -914,12 +914,7 @@ fn measured_side(reader: &Reader<'_>, setback: &str, hops: &[Vec<u32>]) -> Optio
             .iter()
             .filter(|identity| identity.values.as_slice() == list.as_slice())
             .filter_map(|identity| {
-                let face = context
-                    .faces
-                    .iter()
-                    .find(|face| face.id == identity.target)?;
-                let surface = context.surfaces.iter().find(|row| row.id == face.surface)?;
-                let geometry = surface.geometry.solved()?;
+                let geometry = context.surface_of(&identity.target)?.geometry.solved()?;
                 let near = |point: [f64; 3]| {
                     let point = millimetres(point)?.get();
                     Some(geometry.signed_distance(point)?.abs() <= EPS_SETBACK)

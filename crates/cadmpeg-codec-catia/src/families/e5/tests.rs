@@ -542,7 +542,7 @@ fn assert_unread_support_transfers(co_facet: Option<&[u8]>) {
         .iter()
         .any(|loss| loss.code == unread && loss.message.starts_with("4 curve supports")));
     let validation =
-        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
 }
 
@@ -678,7 +678,7 @@ pub(super) fn two_sided_square_stream(
 
 fn assert_valid(result: &cadmpeg_ir::codec::DecodeResult) {
     let validation =
-        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
 }
 
@@ -1076,4 +1076,42 @@ fn e5_d8_offset_result_measures_its_section_from_the_base() {
         shifted[at..at + 8].copy_from_slice(&le_f64(1.5));
     }
     assert_eq!(jets(&shifted), 1);
+}
+
+#[test]
+fn a_surface_that_no_face_of_the_result_uses_is_reported() {
+    let mut stream = two_sided_square_stream(1, |_| None);
+    append_e5_record(&mut stream, 0xc9, 120, &e5_circle_stream()[13..113]);
+    let result = decode_part(object_main_catpart(&stream));
+    let geometry = &result.ir().geometry;
+    assert_eq!((geometry.faces.len(), geometry.surfaces.len()), (2, 2));
+    assert_eq!(
+        charges(&result, crate::loss::CatiaLossCode::GeometryE5SurfaceUnused),
+        1
+    );
+}
+
+#[test]
+fn a_record_outside_the_result_charges_no_form_of_the_result() {
+    let mut stream = two_sided_square_stream(1, |_| None);
+    let mut circle = vec![0x81, 0xb2];
+    for value in [0.0, 0.0] {
+        circle.extend_from_slice(&le_f64(value));
+    }
+    for arc in [1_u32, 1] {
+        circle.extend_from_slice(&arc.to_le_bytes());
+    }
+    for value in [2.0, 0.0, 1.0, 1.0] {
+        circle.extend_from_slice(&le_f64(value));
+    }
+    append_e5_record(&mut stream, 0x97, 130, &circle);
+    let result = decode_part(object_main_catpart(&stream));
+    assert_eq!(result.ir().geometry.faces.len(), 2);
+    assert_eq!(
+        charges(
+            &result,
+            crate::loss::CatiaLossCode::GeometryE5ShortCircleRemainder
+        ),
+        0
+    );
 }

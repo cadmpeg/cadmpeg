@@ -2,6 +2,7 @@
 //! Unit tests for stream annotation, hole marker, mass property, property,
 //! sketch picture, and unsupported-construct projection.
 
+use cadmpeg_check::validate::validate_neutral;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
 use cadmpeg_ir::declared_measures::{DeclaredQuantity, MeasureBasis};
@@ -12,7 +13,6 @@ use cadmpeg_ir::pmi::{
     PresentationForm,
 };
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, ProductDefinitionKind};
-use cadmpeg_ir::validate::validate_neutral;
 
 use crate::dialect::Grammar;
 use crate::hsf::structure::Structure;
