@@ -23,9 +23,7 @@ use crate::design::features::tail_flag_assumption_notes;
 use crate::layout::derived_instance_reference::LEN as PLAIN_REFERENCE_LEN;
 use crate::layout::{remove_instance_prefix as prefix, remove_instance_state_run as run};
 use crate::loss::F3dLossCode;
-use crate::metastream::{
-    serializer_magic, MetaStream, PrimaryRecordFrame, RecordIndex, MODERN_SERIALIZER_MAGIC,
-};
+use crate::metastream::{MetaStream, PrimaryRecordFrame, RecordIndex, MODERN_SERIALIZER_MAGIC};
 use cadmpeg_f3d_native::bytes::{
     lp_utf16_bounded_view, lp_utf16_bounded_view_no_control, take_reference,
     TYPED_LOCAL_REFERENCE_LEN,
@@ -211,8 +209,7 @@ pub(crate) fn decode_removals(
         };
         let removals = remove_records(&meta);
         if !removals.is_empty() {
-            let name = super::components::meta_stream_name(&entry.name);
-            let magic = serializer_magic(scan.entry_bytes(&name)?, &name)?;
+            let magic = scan.serializer_magic(&entry.name)?;
             found.push((entry, meta, magic, removals));
         }
     }

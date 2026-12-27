@@ -100,11 +100,10 @@ fn type_table<'a>(
     native: &'a native::F3dNative,
     stream: &str,
 ) -> Vec<&'a records::entity_header::SegmentType> {
-    let segment = stream.strip_suffix("BulkStream.dat");
     let mut rows = native
         .design_types
         .iter()
-        .filter(|row| design_stream(row.id()).strip_suffix("MetaStream.dat") == segment)
+        .filter(|row| ids::are_paired_streams(design_stream(row.id()), stream))
         .collect::<Vec<_>>();
     rows.sort_by_key(|row| row.byte_offset);
     rows

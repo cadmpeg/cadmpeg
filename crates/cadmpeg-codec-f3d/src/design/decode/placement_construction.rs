@@ -171,9 +171,6 @@ pub(crate) fn decode(
         given_up: Vec::new(),
     };
     for entry in &scan.entries {
-        let Some(prefix_name) = entry.name.strip_suffix("MetaStream.dat") else {
-            continue;
-        };
         let Some(meta_view) = scan.entry_view(&entry.name) else {
             continue;
         };
@@ -185,8 +182,10 @@ pub(crate) fn decode(
             continue;
         }
         let meta = scan.parsed_metastream(&entry.name)?;
-        let bulk_name = format!("{prefix_name}BulkStream.dat");
-        let Some(root) = scan.entry_view(&bulk_name) else {
+        let Some((bulk_name, root)) = scan
+            .paired_bulk(&entry.name)
+            .and_then(|bulk| Some((&bulk.name, scan.entry_view(&bulk.name)?)))
+        else {
             continue;
         };
         let frames = primary_record_frames(&meta, root.remaining())?;

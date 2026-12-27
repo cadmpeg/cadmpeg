@@ -516,9 +516,6 @@ pub(crate) fn decode(
         .iter()
         .filter(|entry| scan.is_design_stream(entry, ContainerRole::Metastream))
     {
-        let Some(prefix) = entry.name.strip_suffix("MetaStream.dat") else {
-            continue;
-        };
         let meta = scan.parsed_metastream(&entry.name)?;
         let base = base_form(&meta.types);
         let rows = meta
@@ -530,11 +527,7 @@ pub(crate) fn decode(
         if rows.is_empty() {
             continue;
         }
-        let Some(bulk_entry) = scan
-            .entries
-            .iter()
-            .find(|candidate| candidate.name.strip_prefix(prefix) == Some("BulkStream.dat"))
-        else {
+        let Some(bulk_entry) = scan.paired_bulk(&entry.name) else {
             continue;
         };
         let bytes = scan.entry_bytes(&bulk_entry.name)?;

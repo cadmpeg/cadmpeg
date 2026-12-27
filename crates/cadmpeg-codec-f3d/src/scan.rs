@@ -219,7 +219,7 @@ fn document(
         }
         let bulk = entries
             .iter()
-            .find(|entry| entry.name.strip_prefix(prefix) == Some("BulkStream.dat"))
+            .find(|bulk| cadmpeg_f3d_native::ids::are_paired_streams(&entry.name, &bulk.name))
             .ok_or_else(|| malformed("Fusion timeline BulkStream is absent"))?;
         scan.declared_size(budget, &bulk.name, bulk.declared_size)?;
         let bytes = archive.open(bulk.ordinal)?;

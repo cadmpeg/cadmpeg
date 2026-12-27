@@ -73,11 +73,6 @@ use crate::metastream::{
 
 const EPS_SKETCH_DECODE_LINE_COMPONENTS_E12: f64 = 1.0e-12;
 
-fn entity_meta_scope(bulk_scope: &str) -> Option<String> {
-    let prefix = bulk_scope.strip_suffix("BulkStream.dat")?;
-    Some(format!("{prefix}MetaStream.dat"))
-}
-
 pub(crate) fn decode_sketch_placements(
     scan: &ContainerScan,
     scopes: &[DesignParameterScope],
@@ -209,10 +204,7 @@ pub(crate) fn decode_sketch_placements(
         if scope_placed.contains(&(stream, entity.entity_id.suffix())) {
             continue;
         }
-        let Some(entry_name) = stream
-            .strip_prefix(ids::SCHEME_PREFIX)
-            .and_then(cadmpeg_core::text::percent_decoded)
-        else {
+        let Some(entry_name) = cadmpeg_f3d_native::ids::stream_entry_name(stream) else {
             continue;
         };
         let bytes = scan.entry_bytes(&entry_name)?;
@@ -1569,7 +1561,7 @@ pub(crate) fn decode_entity_headers(
     let mut out = Vec::new();
     let mut entity_modules = HashMap::<&str, HashMap<u64, &str>>::new();
     let types = decode_types(scan)?;
-    let mut legacy_sketch_candidates = HashMap::<String, std::collections::HashSet<u32>>::new();
+    let mut legacy_sketch_candidates = HashMap::<&str, std::collections::HashSet<u32>>::new();
     for design_type in &types {
         if let Some(stream) = native_stream(design_type.id()) {
             for &entity_id in design_type.entities.values() {
@@ -1581,21 +1573,11 @@ pub(crate) fn decode_entity_headers(
             let Some(stream) = native_stream(design_type.id()) else {
                 continue;
             };
-            let Some(prefix) = stream
-                .strip_prefix(ids::SCHEME_PREFIX)
-                .and_then(|name| name.strip_suffix("MetaStream.dat"))
-                .and_then(cadmpeg_core::text::percent_decoded)
-            else {
-                continue;
-            };
-            insert_legacy_candidates(
-                &mut legacy_sketch_candidates,
-                prefix,
+            legacy_sketch_candidates.entry(stream).or_default().extend(
                 design_type
                     .entities
                     .values()
-                    .copied()
-                    .filter_map(|id| u32::try_from(id).ok()),
+                    .filter_map(|&id| u32::try_from(id).ok()),
             );
         }
     }
@@ -1606,7 +1588,7 @@ pub(crate) fn decode_entity_headers(
     {
         let bytes = scan.entry_bytes(&entry.name)?;
         let scope = cadmpeg_f3d_native::ids::native_scope(&entry.name);
-        let meta_scope = entity_meta_scope(&scope);
+        let meta_scope = ids::meta_stream_name(&scope);
         let stream_modules = meta_scope
             .as_ref()
             .and_then(|name| entity_modules.get(name.as_str()));
@@ -1674,10 +1656,9 @@ pub(crate) fn decode_entity_headers(
         // containers have a consecutive same-index pair with the legacy
         // counted member run. Materialize the same ownership abstraction used
         // by later entity-header forms so downstream binding remains uniform.
-        let candidates = entry
-            .name
-            .strip_suffix("BulkStream.dat")
-            .and_then(|prefix| legacy_sketch_candidates.get(prefix));
+        let candidates = meta_scope
+            .as_ref()
+            .and_then(|name| legacy_sketch_candidates.get(name.as_str()));
         let Some(candidates) = candidates.filter(|candidates| !candidates.is_empty()) else {
             continue;
         };
@@ -1742,14 +1723,6 @@ fn insert_entity_module<'a>(
 ) {
     let stream_modules = entity_modules.entry(stream).or_default();
     stream_modules.entry(entity_id).or_insert(module);
-}
-
-fn insert_legacy_candidates(
-    streams: &mut HashMap<String, std::collections::HashSet<u32>>,
-    prefix: String,
-    identities: impl Iterator<Item = u32>,
-) {
-    streams.entry(prefix).or_default().extend(identities);
 }
 
 /// Decode the indexed dynamic-class record headers ([spec §3.1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#31-design-metadata)) that `entities`'

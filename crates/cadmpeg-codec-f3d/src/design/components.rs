@@ -108,9 +108,7 @@ pub(crate) fn project_local_components_with_types(
                 return false;
             }
             let stream_types = types_by_stream.entry(stream).or_insert_with(|| {
-                stream
-                    .strip_prefix("f3d:")
-                    .and_then(cadmpeg_core::text::percent_decoded)
+                cadmpeg_f3d_native::ids::stream_entry_name(stream)
                     .map(|entry| super::decode::meta::stream_types_by_entity(types, &entry))
                     .unwrap_or_default()
             });
