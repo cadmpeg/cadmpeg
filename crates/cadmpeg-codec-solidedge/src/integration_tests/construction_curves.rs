@@ -556,17 +556,28 @@ fn a_symmetric_surface_to_a_key_point_charges_the_sides() {
 }
 
 #[test]
-fn a_partial_or_same_side_second_direction_leaves_the_surface_unread() {
-    for slots in [
-        &[(408, 406)][..],
-        &[(352, 400), (380, 401), (408, 406)][..],
-        &[(128, 404), (352, 400), (380, 401), (408, 406)][..],
+fn an_unread_second_direction_keeps_the_first_and_charges() {
+    let one_side = Span::one_side(*amount(25.0));
+    let total = Span::symmetric(
+        Dimension::Literal(Length::new(25.0).unwrap()),
+        SymmetricMeasure::Total,
+    );
+    for (slots, surface_slots, expected) in [
+        (&[(408, 406)][..], 412, &one_side),
+        (&[][..], 411, &one_side),
+        (&[(352, 400), (380, 401), (408, 406)][..], 412, &one_side),
+        (
+            &[(128, 404), (352, 400), (380, 401), (408, 406)][..],
+            412,
+            &total,
+        ),
     ] {
         let result = decoded(&Parts {
             slots,
-            surface_slots: 412,
+            surface_slots,
             ..Parts::default()
         });
+        assert_eq!(surface_extrusion(&result).1, expected);
         let surface = feature(&result, FIRST_SURFACE);
         assert_eq!(surface.unstated, Some(Unstated::Members));
         assert!(charges(&result, "feature.construction-extrude-unread"));
@@ -574,26 +585,18 @@ fn a_partial_or_same_side_second_direction_leaves_the_surface_unread() {
 }
 
 #[test]
-fn a_truncated_second_slot_and_an_invalid_key_point_are_refused() {
-    for parts in [
-        Parts {
-            surface_slots: 411,
-            ..Parts::default()
-        },
-        Parts {
-            surface_slots: 412,
-            slots: &[(100, 407), (156, 502)],
-            ..Parts::default()
-        },
-    ] {
-        let result = decoded(&parts);
-        assert!(matches!(
-            feature(&result, FIRST_SURFACE).definition.operation,
-            FeatureOperation::Unresolved {
-                family: cadmpeg_ir::design::feature::OperationFamily::Extrude,
-                ..
-            }
-        ));
-        assert!(charges(&result, "feature.construction-extrude-unread"));
-    }
+fn an_invalid_key_point_of_the_first_direction_is_refused() {
+    let result = decoded(&Parts {
+        surface_slots: 412,
+        slots: &[(100, 407), (156, 502)],
+        ..Parts::default()
+    });
+    assert!(matches!(
+        feature(&result, FIRST_SURFACE).definition.operation,
+        FeatureOperation::Unresolved {
+            family: cadmpeg_ir::design::feature::OperationFamily::Extrude,
+            ..
+        }
+    ));
+    assert!(charges(&result, "feature.construction-extrude-unread"));
 }

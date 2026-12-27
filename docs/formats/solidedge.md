@@ -3792,10 +3792,11 @@ body of its own, with no draft and with open ends, and charges
 point charges `feature.key-point-pick-assumed`. With side `3` and a key point,
 the decoder reads a symmetric extent whose limit is that point and charges
 `feature.key-point-sides-assumed`. The decoder does not read an extent through
-all, to the next face, or between planes. Such an operand, a partly stored
-second direction, sides of two directions that are not opposite, or another
-unread operand leaves the operation unresolved, marks the feature members
-unstated and charges `feature.construction-extrude-unread`.
+all, to the next face, or between planes. A second direction with such an
+operand, with a slot that does not read, or with a side that is not opposite to
+the first side is not stated: the operation keeps the first direction. Another
+unread operand leaves the operation unresolved. Each of these cases marks the
+feature members unstated and charges `feature.construction-extrude-unread`.
 
 A construction object with the counted ASCII function name
 `JMIntersectionCurveAssocFunc` stores the curve where the faces of two
@@ -3814,6 +3815,27 @@ intersection of the results of the two features and charges
 steps before the curve. A proxy that does not state this leaves the operation
 unresolved, marks the feature members unstated and charges
 `feature.construction-intersection-unread`.
+
+A construction object with the counted ASCII function name
+`JMSketch3DFeatureRecompute` stores a single-slot header at name end + 88 and a
+`CLSID_JMSketch3D` identifier at + 96. The `CLSID_JMSketch3D` object holds the
+member count `n` (`u32`) at offset 20, a `ceil(n / 8)`-byte bitmap at offset
+24, and `n` `u32` member identifiers after the bitmap. A `CLSID_JLine` member
+holds kind byte `3` at offset 8, start point (`f64[3]`, metres) at 9, unit
+direction (`f64[3]`) at 33, start parameter (`f64`, metres) at 57, and positive
+length (`f64`, metres) at 65. The decoder states a spatial sketch with its
+readable line members, marks any other members unstated, and charges
+`feature.spatial-sketch-assumed`.
+
+A construction object with the counted ASCII function name
+`JMCurveByTableFeatureAssocFunc` stores a single-slot `CLSID_JPointSet`
+identifier at name end + 68 and a single-slot `CLSID_JMCoordinateSystem`
+identifier at + 96. The `CLSID_JPointSet` object stores the point count `n`
+(`u32`) at offset 408 and `n` model-space `f64[3]` points in metres from offset
+412. The decoder states `CurveDefinition::Spline` through those points, closes
+the spline and drops the repeated final point when the endpoints lie within
+`1e-6` mm, keeps the coordinate-system identifier as a native option, and
+charges `feature.curve-by-table-assumed`.
 
 A construction object with the counted ASCII function name
 `JMLoftedSurfaceAssocFunc` stores a lofted surface. Its section list has the

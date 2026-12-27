@@ -19,13 +19,13 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, Length, PositiveLength};
 
+use super::contour::side::thickness_side;
 use super::{code_of, option_key};
 use crate::extents::{output, positive_length, FeatureSlots};
 use crate::feature_list::{feature_id, project_part_functions, Listed};
 use crate::layout::lofted_flange_slots as slots;
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
-use crate::sketches::lofted_thickness_side;
 use crate::sketches::{
     loft_section_words, profile_side_curves, LOFTED_FLANGE_FUNCTION, LOFT_SECTION_STRIDE,
 };
@@ -68,7 +68,9 @@ impl Flange<'_, '_> {
     fn wall_sides(&self, ir: &CadIr, left: bool) -> Result<Vec<WallSide>, String> {
         self.profiles
             .iter()
-            .map(|&profile| lofted_thickness_side(ir, self.cluster, self.types, profile, left))
+            .map(|&profile| {
+                thickness_side(ir, self.cluster, self.types, profile, left).map(|(side, _)| side)
+            })
             .collect()
     }
 

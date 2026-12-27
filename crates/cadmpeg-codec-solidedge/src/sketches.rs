@@ -2045,46 +2045,5 @@ fn has_profile(options: &NativeOptions) -> bool {
     options.keys().any(|key| key.as_str().ends_with(":profile"))
 }
 
-/// The side of a lofted section relative to its first stated sketch curve.
-pub(crate) fn lofted_thickness_side(
-    ir: &CadIr,
-    cluster: &Cluster<'_>,
-    types: &TypeTable,
-    profile: u32,
-    left: bool,
-) -> Result<cadmpeg_ir::design::options::WallSide, String> {
-    use cadmpeg_ir::design::options::WallSide;
-    use cadmpeg_ir::design::regions::chains::{chains, Chain};
-    let stored = profile_side_curves(cluster, types, profile)?;
-    if stored.unread {
-        return Err("a section member does not read".into());
-    }
-    let ends = stored
-        .curves
-        .iter()
-        .map(|(_, curve)| current_members::curve_ends(curve).ok().flatten())
-        .collect::<Option<Vec<_>>>()
-        .ok_or("a section curve has no ends")?;
-    let found = chains(&member_chain::joints(ends));
-    let [Chain::Open(links)] = found.as_slice() else {
-        return Err("the section is not one open chain".into());
-    };
-    let keys = stored
-        .curves
-        .iter()
-        .map(|(key, _)| *key)
-        .collect::<Vec<_>>();
-    let written = written_members(ir, profile, keys.iter().copied());
-    let first = written
-        .first()
-        .ok_or("the section sketch states no curve")?;
-    let orientation = member_chain::orient_open_chain(links, &keys, &[*first], &stored.clockwise)?;
-    Ok(if left ^ orientation.reverse {
-        WallSide::Left
-    } else {
-        WallSide::Right
-    })
-}
-
 #[cfg(test)]
 mod tests;

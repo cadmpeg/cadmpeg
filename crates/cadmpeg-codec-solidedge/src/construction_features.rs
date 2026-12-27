@@ -131,28 +131,49 @@ fn read_direction(
     Ok((side, limit))
 }
 
+/// The limit of the second direction, which runs opposite to `side`. `None`
+/// where the surface stores one direction.
+fn read_second_limit(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    object: &Object<'_>,
+    end: usize,
+    side: f64,
+) -> Result<Option<Limit<Length>>, String> {
+    let mut stored = false;
+    for after in [
+        SECOND_DIRECTION.kind,
+        SECOND_DIRECTION.side,
+        SECOND_DIRECTION.extent,
+    ] {
+        stored |= optional_slot(object, end, after)?.is_some();
+    }
+    if !stored {
+        return Ok(None);
+    }
+    let (other, limit) = read_direction(cluster, types, object, end, &SECOND_DIRECTION)?;
+    if is(side, SIDE_BOTH) || is(other, SIDE_BOTH) || is(side, other) {
+        return Err(format!(
+            "the side values {side} and {other} of the two directions are not opposite"
+        ));
+    }
+    Ok(Some(limit))
+}
+
+/// The span of an extruded surface, whether it runs against the profile
+/// normal, and the reason for a second direction that does not read.
 fn read_span(
     cluster: &Cluster<'_>,
     types: &TypeTable,
     object: &Object<'_>,
     end: usize,
-) -> Result<(Span<Length>, bool), String> {
+) -> Result<(Span<Length>, bool, Option<String>), String> {
     let (side, limit) = read_direction(cluster, types, object, end, &FIRST_DIRECTION)?;
-    let second = [
-        SECOND_DIRECTION.kind,
-        SECOND_DIRECTION.side,
-        SECOND_DIRECTION.extent,
-    ]
-    .map(|after| optional_slot(object, end, after))
-    .into_iter()
-    .collect::<Result<Vec<_>, _>>()?;
-    let span = if second.iter().any(Option::is_some) {
-        let (other, start) = read_direction(cluster, types, object, end, &SECOND_DIRECTION)?;
-        if is(side, SIDE_BOTH) || is(other, SIDE_BOTH) || is(side, other) {
-            return Err(format!(
-                "the side values {side} and {other} of the two directions are not opposite"
-            ));
-        }
+    let (second, unread) = match read_second_limit(cluster, types, object, end, side) {
+        Ok(second) => (second, None),
+        Err(reason) => (None, Some(format!("the second direction: {reason}"))),
+    };
+    let span = if let Some(start) = second {
         Span::Between {
             start: Box::new(start),
             end: Box::new(limit),
@@ -164,7 +185,7 @@ fn read_span(
     } else {
         Span::symmetric_limit(limit)
     };
-    Ok((span, profile_side(side)?.0))
+    Ok((span, profile_side(side)?.0, unread))
 }
 
 fn read_extrude(
@@ -173,8 +194,8 @@ fn read_extrude(
     object: &Object<'_>,
     end: usize,
     ir: &CadIr,
-) -> Result<FeatureOperation, String> {
-    let (span, against) = read_span(cluster, types, object, end)?;
+) -> Read {
+    let (span, against, unread) = read_span(cluster, types, object, end)?;
     let profile = slot(object, end, construction_extrude_slots::PROFILE)?;
     let selection = profiles_selection(
         ir,
@@ -190,7 +211,10 @@ fn read_extrude(
         boolean: Some(Boolean::NewBody),
         ..SolidOutput::new()
     };
-    Ok(extrusion(selection, span, against, output))
+    Ok((
+        extrusion(selection, span, against, output),
+        unread.into_iter().collect(),
+    ))
 }
 
 /// The operation of a construction object, and the reason for each field that it
@@ -375,7 +399,7 @@ fn project_construction(
     let whole = |operation| (operation, Vec::new());
     let (read, assumed, unread, assumption) = match function.as_str() {
         EXTRUDE_FUNCTION => (
-            read_extrude(cluster, types, &object, end, ir).map(whole),
+            read_extrude(cluster, types, &object, end, ir),
             SolidEdgeLossCode::FeatureConstructionExtrudeAssumed,
             SolidEdgeLossCode::FeatureConstructionExtrudeUnread,
             "the extruded surface is read with no draft and with open ends",
