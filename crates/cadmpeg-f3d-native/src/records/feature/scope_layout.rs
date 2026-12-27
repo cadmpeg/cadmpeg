@@ -34,7 +34,8 @@ pub fn assemble_short_closing_previous_history_offset(tail_length: usize) -> Opt
 pub fn assemble_short_closing_slot(tail_length: usize) -> Option<OptionalTailReference> {
     let short = named_tail::LEN - 1 - OptionalTailReference::Null.width();
     OptionalTailReference::ALL.into_iter().find(|slot| {
-        tail_length == short + ASSEMBLE_SHORT_CLOSING_EXTRA + slot.width() + NAMED_TAIL_REFERENCE_WIDTH - 1
+        tail_length
+            == short + ASSEMBLE_SHORT_CLOSING_EXTRA + slot.width() + NAMED_TAIL_REFERENCE_WIDTH - 1
     })
 }
 
@@ -50,7 +51,9 @@ pub fn parameter_scope_tail_length_is_valid(kind: impl AsRef<str>, tail_length: 
                 let references = tail_length.checked_sub(named_tail::LEN);
                 (0..=2).any(|slots| {
                     references
-                        .and_then(|bytes| bytes.checked_sub(slots * (NAMED_TAIL_REFERENCE_WIDTH - 1)))
+                        .and_then(|bytes| {
+                            bytes.checked_sub(slots * (NAMED_TAIL_REFERENCE_WIDTH - 1))
+                        })
                         .is_some_and(|bytes| bytes.is_multiple_of(NAMED_TAIL_REFERENCE_WIDTH))
                 }) || assemble_short_closing_slot(tail_length).is_some()
             }

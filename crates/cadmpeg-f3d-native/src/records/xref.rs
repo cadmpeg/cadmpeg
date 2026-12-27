@@ -42,7 +42,11 @@ impl TryFrom<[[f64; 4]; 4]> for XrefPlacementTransform {
         Ok(Self(
             DesignAffineTransform::try_from_checked(
                 rows,
-                |transform| transform.nearest_rigid(EPS_XREF_PLACEMENT_RIGID_E8).is_some(),
+                |transform| {
+                    transform
+                        .nearest_rigid(EPS_XREF_PLACEMENT_RIGID_E8)
+                        .is_some()
+                },
                 "transform must be a finite proper rigid affine matrix",
             )?
             .chained()?,

@@ -636,9 +636,9 @@ impl TryFrom<DesignExtrudePrologueWire> for DesignExtrudePrologue {
                     DesignExtrudeExtent::SymmetricDistance
                         | DesignExtrudeExtent::SymmetricThroughAll
                 );
-                if distance_tail
-                    .is_some_and(|tail| symmetric == (tail.measurement == DesignExtrudeMeasurement::Sided))
-                {
+                if distance_tail.is_some_and(|tail| {
+                    symmetric == (tail.measurement == DesignExtrudeMeasurement::Sided)
+                }) {
                     return Err("an Extrude measurement word disagrees with its extent".into());
                 }
                 Self::ReferenceAware {
@@ -861,11 +861,13 @@ impl DesignExtrudePrologue {
     }
 
     pub fn direction_face_extend_values(self) -> Option<[u32; 2]> {
-        self.shifted().map(|common| common.direction_face_extend_values)
+        self.shifted()
+            .map(|common| common.direction_face_extend_values)
     }
 
     pub fn side_extent_discriminators(self) -> Option<[u32; 2]> {
-        self.shifted().map(|common| common.side_extent_discriminators)
+        self.shifted()
+            .map(|common| common.side_extent_discriminators)
     }
 
     pub fn direction_reversed(self) -> bool {

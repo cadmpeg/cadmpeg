@@ -316,11 +316,12 @@ pub(super) fn parse_edge_operand(
             recipe_program: parsed.recipe_program,
             recipe_structure,
             two_clause_edge_slot: None,
-            resolution: cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperandResolution {
-                surface_patch_recipe_structure,
-                local_topology_references,
-                ..Default::default()
-            },
+            resolution:
+                cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperandResolution {
+                    surface_patch_recipe_structure,
+                    local_topology_references,
+                    ..Default::default()
+                },
             resolved_axis: None,
             next_record_index: parsed.next_record_index,
             next_byte_offset: parsed.next_byte_offset,

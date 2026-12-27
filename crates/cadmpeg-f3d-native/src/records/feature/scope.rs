@@ -2128,13 +2128,9 @@ fn frame_from_wire<R, T, E: serde::de::Error>(
     make_ref: impl FnOnce(Located<u32>) -> R,
     build: impl FnOnce(SketchPlacementMatrix, u64, Option<R>) -> T,
 ) -> Result<Option<T>, E> {
-    let reference = Located::from_wire(
-        reference,
-        reference_offset,
-        &format!("{prefix}_reference"),
-    )
-    .map_err(E::custom)?
-    .map(make_ref);
+    let reference = Located::from_wire(reference, reference_offset, &format!("{prefix}_reference"))
+        .map_err(E::custom)?
+        .map(make_ref);
     match (transform, transform_offset) {
         (None, None) if reference.is_none() && extras_absent => Ok(None),
         (Some(transform), Some(transform_offset)) => {

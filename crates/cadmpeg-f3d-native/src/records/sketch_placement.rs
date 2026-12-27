@@ -369,9 +369,9 @@ impl DesignSketchPlacement {
         mut matches: impl FnMut(&Self) -> bool,
     ) -> Option<&'a Self> {
         sole(
-            placements
-                .iter()
-                .filter(|placement| native_stream(&placement.id) == Some(stream) && matches(placement)),
+            placements.iter().filter(|placement| {
+                native_stream(&placement.id) == Some(stream) && matches(placement)
+            }),
         )
     }
 
@@ -380,7 +380,9 @@ impl DesignSketchPlacement {
         stream: &str,
         entity: &DesignEntityId,
     ) -> Option<&'a Self> {
-        Self::sole_in_stream(placements, stream, |placement| placement.entity_id == *entity)
+        Self::sole_in_stream(placements, stream, |placement| {
+            placement.entity_id == *entity
+        })
     }
 
     /// The stream and the entity suffix by which the records of the Sketch name

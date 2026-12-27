@@ -687,7 +687,11 @@ impl WorkPointSelectionHeader {
         }
     }
 
-    fn wire_ref(&self, record_index: u32, frame_len: u64) -> serialize::WorkPointSelectionHeaderRef<'_> {
+    fn wire_ref(
+        &self,
+        record_index: u32,
+        frame_len: u64,
+    ) -> serialize::WorkPointSelectionHeaderRef<'_> {
         serialize::WorkPointSelectionHeaderRef {
             class_tag: self.class_tag.as_str(),
             asset_id: &self.asset_id,

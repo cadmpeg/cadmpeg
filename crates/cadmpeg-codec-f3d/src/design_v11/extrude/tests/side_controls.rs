@@ -16,7 +16,11 @@ fn controlled(sides: u32) -> DesignExtrudeScope {
     } else {
         DesignExtrudeExtent::OneSidedThroughAll
     }));
-    let Some(common) = stored.extrude_prologue.as_mut().and_then(|p| p.shifted_mut()) else {
+    let Some(common) = stored
+        .extrude_prologue
+        .as_mut()
+        .and_then(|p| p.shifted_mut())
+    else {
         panic!("reference-aware prologue")
     };
     common.direction_face_extend_values = [sides, 2];

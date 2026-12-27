@@ -600,7 +600,11 @@ fn of_face(mut document: Document, down: bool, operation: u64) -> Document {
     let at = scope.byte_offset() + operation;
     let stored = scope.extrude_mut().unwrap();
     stored.extrude_profile = None;
-    let Some(common) = stored.extrude_prologue.as_mut().and_then(|p| p.shifted_mut()) else {
+    let Some(common) = stored
+        .extrude_prologue
+        .as_mut()
+        .and_then(|p| p.shifted_mut())
+    else {
         panic!("reference-aware prologue")
     };
     common.operation_offset = at;
