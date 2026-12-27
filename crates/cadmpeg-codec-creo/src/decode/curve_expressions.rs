@@ -423,7 +423,7 @@ pub(super) fn transfer_curve_expression_features(
                 },
                 dependencies,
                 native_ref: curve_expression_record_id(record),
-            })?;
+            });
             transferred_parameter_count += 1;
         }
         let helix = crate::curve::expression_helix(ctx, record)?;

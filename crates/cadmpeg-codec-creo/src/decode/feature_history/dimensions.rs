@@ -325,7 +325,7 @@ pub(in super::super) fn transfer_feature_dimensions(
             },
             dependencies: Vec::new(),
             native_ref: feature_sketch_record_id_in_scan(scan, definition),
-        })?;
+        });
     }
     Ok((transferred, relation_parameters))
 }

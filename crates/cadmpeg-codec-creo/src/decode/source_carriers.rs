@@ -302,7 +302,7 @@ impl SourceUnitCarriers {
             .collect()
     }
 
-    pub(super) fn admit_parameter(&mut self, mut parameter: Parameter) -> Result<(), CodecError> {
+    pub(super) fn admit_parameter(&mut self, mut parameter: Parameter) {
         parameter = match Parameter::read(parameter.clone(), self.length_scale_mm) {
             Ok(parameter) => parameter,
             Err(_) => {
@@ -317,7 +317,6 @@ impl SourceUnitCarriers {
             }
         };
         self.parameters.push(parameter);
-        Ok(())
     }
 
     pub(super) fn parameters(&self) -> &[Parameter] {
@@ -1104,12 +1103,8 @@ mod tests {
     #[test]
     fn parameter_length_overflow_drops_value_and_keeps_good_parameter() {
         let mut carriers = SourceUnitCarriers::new(PositiveReal::new(1000.0));
-        carriers
-            .admit_parameter(dimension(1, DimensionValue::Resolved(1.0e306)))
-            .expect("overflowing parameter drops reading instead of failing decode");
-        carriers
-            .admit_parameter(dimension(2, DimensionValue::Resolved(0.05)))
-            .expect("good parameter admitted");
+        carriers.admit_parameter(dimension(1, DimensionValue::Resolved(1.0e306)));
+        carriers.admit_parameter(dimension(2, DimensionValue::Resolved(0.05)));
         assert_eq!(carriers.parameters().len(), 2);
         assert_eq!(carriers.parameters()[0].reading, None);
         assert!(carriers.parameters()[1].reading.is_some());
