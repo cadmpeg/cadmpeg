@@ -3,7 +3,6 @@
 
 use super::super::shared_frames::{marked_record_reference, zeros};
 use super::{Unclaimed, SHEET_METAL_HEADER_SHIFTS};
-use crate::design::scope_owners::referenced_scope_owners;
 use crate::layout::edge_flange_reference_groups_wide as groups;
 use crate::layout::edge_flange_reference_side_v7 as v7_side;
 use crate::layout::hem_common_controls as controls;
@@ -55,8 +54,9 @@ pub(in crate::design::decode::scopes) fn bind_hem_operation_from_parameters(
         return;
     };
     let has_kind = |record_index: u32, expected: &str| {
-        let mut matches = referenced_scope_owners(scope, parameter_owners)
-            .filter(|owner| owner.record_index() == record_index)
+        let mut matches = scope
+            .owners_at(record_index, parameter_owners)
+            .filter(|owner| scope.names_owner(owner))
             .flat_map(|owner| {
                 parameters
                     .iter()
@@ -238,8 +238,7 @@ fn operation(
     let parameter_owners = owners(slots);
     let form = form(view.u32_le()?, &parameter_owners, !control_word)?;
     zeros(&mut view, tail::THICKNESS_COPY - tail::ZERO)?;
-    let thickness_copy_offset = u64_from_index(view.position());
-    let thickness_copy = PositiveReal::new(view.f64_le()?)?;
+    let thickness_copy = Located::read(&mut view, |view| PositiveReal::new(view.f64_le()?))?;
     if control_word && view.u32_le()? != v7_side::RADIUS_CONTROL_CODE_VALUE {
         return None;
     }
@@ -273,8 +272,8 @@ fn operation(
         aggregate_group_record_index: aggregate_group.try_into().ok()?,
         parameter_owners,
         settings_record_index: common.settings,
-        thickness_copy,
-        thickness_copy_offset,
+        thickness_copy: thickness_copy.value,
+        thickness_copy_offset: thickness_copy.offset,
         frame: if control_word {
             DesignHemFrame::VersionSeven
         } else {
@@ -317,8 +316,7 @@ fn fixed_operation(
     let parameter_owners = owners(slots);
     let form = form(view.u32_le()?, &parameter_owners, true)?;
     view.skip(tail::THICKNESS_COPY - tail::ZERO)?;
-    let thickness_copy_offset = u64_from_index(view.position());
-    let thickness_copy = PositiveReal::new(view.f64_le()?)?;
+    let thickness_copy = Located::read(&mut view, |view| PositiveReal::new(view.f64_le()?))?;
     view.skip(tail::RESULT_COUNT - tail::EXTENT_ZERO + FIXED_RESULTS_LEN)?;
     let aggregate_group = unclaimed.required(&mut view)?;
     view.skip(groups::GROUP_COUNT + 4)?;
@@ -332,8 +330,8 @@ fn fixed_operation(
         aggregate_group_record_index: aggregate_group.try_into().ok()?,
         parameter_owners,
         settings_record_index: common.settings,
-        thickness_copy,
-        thickness_copy_offset,
+        thickness_copy: thickness_copy.value,
+        thickness_copy_offset: thickness_copy.offset,
         frame: DesignHemFrame::Fixed,
         form,
         gap_form: None,

@@ -10,7 +10,6 @@ use super::shared_frames::rigid_transform_at;
 use crate::design::decode::operands::entity_selections::parse_entity_selection_frame;
 use crate::design::decode::operands::entity_selections::parse_entity_selection_prefix;
 use crate::design::decode::operands::face_operand_frames::parse_face_operand;
-use crate::design::scope_owners::scope_owners;
 use crate::layout::coil_compact_placement_identity_frame as coil_identity;
 use crate::layout::coil_compact_placement_matrix_frame as coil_matrix;
 use crate::layout::coil_compact_placement_owner_identity_frame as coil_owner_identity;
@@ -884,7 +883,7 @@ pub(super) fn bind_coil_extent_from_parameters(
     let Some(stream) = native_stream(&scope.id) else {
         return;
     };
-    let owned_kinds = scope_owners(scope, parameter_owners).filter_map(|owner| {
+    let owned_kinds = scope.owners_among(parameter_owners).filter_map(|owner| {
         parameters
             .iter()
             .find(|parameter| {

@@ -23,31 +23,29 @@ pub(super) fn local(
     types: &StreamTypes<'_>,
     expected: Option<&str>,
 ) -> Option<Located<u32>> {
-    let offset = u64_from_index(view.position());
-    let mut at = 0;
-    let reference = take_reference(view.unread(), &mut at)?;
-    let (target, inline) = reference.local()?;
-    let target = u32::try_from(target).ok()?;
-    if let Some(inline) = inline {
-        if expected.is_some_and(|guid| !guid.eq_ignore_ascii_case(inline))
-            || types
+    Located::read(view, |view| {
+        let mut at = 0;
+        let reference = take_reference(view.unread(), &mut at)?;
+        let (target, inline) = reference.local()?;
+        let target = u32::try_from(target).ok()?;
+        if let Some(inline) = inline {
+            if expected.is_some_and(|guid| !guid.eq_ignore_ascii_case(inline))
+                || types
+                    .get(u64::from(target))
+                    .is_some_and(|(guid, _)| !guid.eq_ignore_ascii_case(inline))
+            {
+                return None;
+            }
+        }
+        if expected.is_some_and(|expected| {
+            types
                 .get(u64::from(target))
-                .is_some_and(|(guid, _)| !guid.eq_ignore_ascii_case(inline))
-        {
+                .is_some_and(|(guid, _)| !guid.eq_ignore_ascii_case(expected))
+        }) {
             return None;
         }
-    }
-    if expected.is_some_and(|expected| {
-        types
-            .get(u64::from(target))
-            .is_some_and(|(guid, _)| !guid.eq_ignore_ascii_case(expected))
-    }) {
-        return None;
-    }
-    view.skip(at)?;
-    Some(Located {
-        value: target,
-        offset,
+        view.skip(at)?;
+        Some(target)
     })
 }
 

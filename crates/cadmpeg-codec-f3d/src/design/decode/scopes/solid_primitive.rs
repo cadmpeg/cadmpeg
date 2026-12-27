@@ -8,7 +8,6 @@ use super::shared_frames::extrude_operation_at;
 use super::shared_frames::marked_record_reference;
 use super::shared_frames::rigid_transform_at;
 use crate::design::decode::text::fixed_guid_end;
-use crate::design::scope_owners::referenced_scope_owners;
 use crate::layout::extended_prefixed_marked_reference_box_prefix as extended_box;
 use crate::layout::marked_reference_box_prefix as marked_box;
 use crate::layout::named_solid_primitive_prologue as solid_prologue;
@@ -680,7 +679,7 @@ fn primitive_owners<'a, const N: usize>(
 ) -> Option<([&'a DesignParameterOwner; N], bool)> {
     let stream = native_stream(&scope.id)?;
     let mut by_kind = [None; N];
-    for owner in referenced_scope_owners(scope, parameter_owners) {
+    for owner in scope.referenced_owners(parameter_owners) {
         let mut held = parameters.iter().filter(|parameter| {
             parameter.owner_record_index() == Some(owner.record_index())
                 && native_stream(&parameter.id) == Some(stream)
@@ -726,7 +725,7 @@ fn exact_owned_primitive_parameters<'a, const N: usize>(
     parameter_owners: &'a [DesignParameterOwner],
 ) -> Option<[Option<&'a DesignParameterOwner>; N]> {
     let mut owners = [None; N];
-    for owner in referenced_scope_owners(scope, parameter_owners) {
+    for owner in scope.referenced_owners(parameter_owners) {
         let ordinal = usize::try_from(owner.local_ordinal()).ok()?;
         let slot = owners.get_mut(ordinal)?;
         if slot.replace(owner).is_some() {

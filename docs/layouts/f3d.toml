@@ -8354,12 +8354,12 @@ note = "The standard assembly forms use the two tabulated scope-relative locator
 
 [[record.code]]
 path = "crates/cadmpeg-codec-f3d/src/design/assembly.rs"
-contains = 'let (operand_frame, lanes) = of_classes(("430", "262"), Standard, (8, 4, 8));'
+contains = 'of_classes(("430", "262"), Standard),'
 note = "The class-430/262 748-byte Assemble form uses the standard locator-reference offsets."
 
 [[record.code]]
 path = "crates/cadmpeg-codec-f3d/src/design/assembly.rs"
-contains = "locator_offsets: Some([366, 377]),"
+contains = '("283", "264") | ("347", "260") => (Some(VariableReference), Some([366, 377])),'
 note = "The variable-span class-283/264 and class-347/260 Assemble forms use the standard locator-reference offsets and are admitted by class pair."
 
 [[record.code]]
@@ -8374,7 +8374,7 @@ note = "The 732-byte compact assembly form uses the two tabulated scope-relative
 
 [[record.code]]
 path = "crates/cadmpeg-codec-f3d/src/design/assembly.rs"
-contains = 'let (operand_frame, lanes) = of_classes(("430", "262"), Compact, (8, 4, 8));'
+contains = 'of_classes(("430", "262"), Compact),'
 note = "The class-430/262 744-byte Assemble form uses the compact locator-reference offsets."
 
 [[record.code]]

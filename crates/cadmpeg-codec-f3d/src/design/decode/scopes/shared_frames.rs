@@ -218,11 +218,7 @@ impl Members<'_> {
     }
 
     pub(super) fn flag(&mut self) -> Option<bool> {
-        match self.0.u8()? {
-            0 => Some(false),
-            1 => Some(true),
-            _ => None,
-        }
+        super::as_built_joint_code::flag(&mut self.0)
     }
 
     pub(super) fn reference(&mut self) -> Option<Nullable> {

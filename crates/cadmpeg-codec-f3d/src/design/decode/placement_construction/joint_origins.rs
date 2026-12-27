@@ -10,10 +10,12 @@ use cadmpeg_ir::report::loss::LossNote;
 
 const VERSIONS: std::ops::RangeInclusive<u32> = 4..=8;
 
+/// The solved frame that `scope` takes from its placement construction, and
+/// whether that construction has inferred-axis bytes.
 pub(crate) fn solved_frame(
     scope: &DesignParameterScope,
     placements: &[DesignPlacementConstruction],
-) -> Option<DesignJointOriginTransform> {
+) -> Option<(DesignJointOriginTransform, bool)> {
     if scope.kind() != DesignFeatureKind::JointOrigin {
         return None;
     }
@@ -23,12 +25,13 @@ pub(crate) fn solved_frame(
     }
     carrier.fields.matrix.as_ref()?;
     let frame = super::checked_solved_frame(carrier)?;
-    Some(DesignJointOriginTransform {
+    let origin = DesignJointOriginTransform {
         joint_origin_transform: frame.value,
         joint_origin_transform_offset: frame.offset,
         reference: None,
         carrier: None,
-    })
+    };
+    Some((origin, super::has_inferred_axis(carrier)))
 }
 
 fn names_scope(carrier: &DesignPlacementConstruction, scope: u32) -> bool {
@@ -44,12 +47,10 @@ pub(crate) fn bind(
 ) -> Vec<LossNote> {
     let mut losses = Vec::new();
     for scope in scopes {
-        let Some(frame) = solved_frame(scope, placements) else {
+        let Some((frame, inferred_axis)) = solved_frame(scope, placements) else {
             continue;
         };
-        let assumed = super::sole_referenced(scope, placements)
-            .is_some_and(super::has_inferred_axis)
-            .then(|| {
+        let assumed = inferred_axis.then(|| {
                 F3dLossCode::JointOriginInferredAxisAssumed.note(format!(
                     "JointOrigin {} takes the stored frame of a placement construction whose inferred-axis bytes are nonzero (DR-813).",
                     scope.id

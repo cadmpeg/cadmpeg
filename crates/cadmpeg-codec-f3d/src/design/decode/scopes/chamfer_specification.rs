@@ -3,7 +3,6 @@
 
 use super::chamfer_set::spec_owners;
 use super::shared_frames::treatment_scope_prologue;
-use crate::design::scope_owners::scope_owners;
 use crate::design::DesignFeatureFamily;
 use cadmpeg_core::decode::View;
 use cadmpeg_f3d_native::bytes::{take_reference, Reference};
@@ -91,6 +90,7 @@ pub(crate) fn fits_scope(
     };
     is_member(specification.group_record_index)
         && named.into_iter().flatten().all(belongs)
-        && scope_owners(scope, parameter_owners)
+        && scope
+            .owners_among(parameter_owners)
             .all(|owner| named.contains(&Some(owner.record_index())))
 }

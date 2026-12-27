@@ -14,7 +14,6 @@ use crate::design::decode::operands::entity_selections::{
 use crate::design::decode::operands::work_constructions::TRACKED_ENTITY_IDENTITY_TYPE_GUID;
 use crate::design::decode::text::relaxed_guid_end;
 use crate::design::design_feature_family;
-use crate::design::scope_owners::{contiguous_scope_owners, scope_owners};
 use crate::design::DesignFeatureFamily;
 use crate::metastream::next_indexed_record_offset;
 use crate::metastream::IndexedRecordOffsets;
@@ -50,9 +49,7 @@ pub(super) fn exact_rectangular_pattern_construction(
             return None;
         }
         let [u_count, v_count, u_extent, v_extent] =
-            contiguous_scope_owners(scope, parameter_owners)?
-                .try_into()
-                .ok()?;
+            scope.contiguous_owners(parameter_owners)?.try_into().ok()?;
         let exact_count = |value: f64| {
             (value > 0.0 && value <= f64::from(u32::MAX) && value.fract() == 0.0)
                 .then(|| truncate_f64_to_u32(value))
@@ -1364,7 +1361,7 @@ pub(super) fn exact_circular_pattern_construction_with_owners(
             selection_record_index,
             separator_flag_offset,
         } = axis_candidates.into_iter().nth(axis_index)?;
-        let owner_count_candidates = scope_owners(scope, parameter_owners).filter_map(|owner| {
+        let owner_count_candidates = scope.owners_among(parameter_owners).filter_map(|owner| {
             if owner.local_ordinal() != 0
                 || owner.evaluated_value().get() <= 0.0
                 || owner.evaluated_value().get() > f64::from(u32::MAX)
@@ -1396,7 +1393,7 @@ pub(super) fn exact_circular_pattern_construction_with_owners(
         let [(count, count_record_index, count_offset)] = count_candidates.as_slice() else {
             return None;
         };
-        let owner_angle_candidates = scope_owners(scope, parameter_owners).filter_map(|owner| {
+        let owner_angle_candidates = scope.owners_among(parameter_owners).filter_map(|owner| {
             (owner.local_ordinal() == 1).then_some(())?;
             Some((
                 cadmpeg_ir::scalar::NonZeroAngle::new(owner.evaluated_value().get())?,

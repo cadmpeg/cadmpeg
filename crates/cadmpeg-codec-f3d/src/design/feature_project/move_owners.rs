@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::design::scope_owners::referenced_scope_owners;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::parameters::DesignParameterOwner;
 
@@ -13,7 +12,8 @@ pub(crate) fn move_parameter_owners<'a>(
 ) -> Option<(Vec<u32>, bool)> {
     use cadmpeg_f3d_native::records::feature::direct_face::DesignMoveForm;
 
-    let mut values = referenced_scope_owners(scope, owners)
+    let mut values = scope
+        .referenced_owners(owners)
         .map(|owner| {
             (
                 owner.local_ordinal(),

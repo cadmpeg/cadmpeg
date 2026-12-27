@@ -9,7 +9,6 @@ use crate::design::decode::meta::stream_types_by_entity;
 use crate::design::decode::operands::entity_selections::selection_plane_frame;
 use crate::design::decode::operands::face_operand_frames::parse_face_operand;
 use crate::design::decode::scopes::shared_frames::{located_flag, marked_record_reference};
-use crate::design::scope_owners::scope_owners;
 use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
 
 use crate::design::design_feature_family;
@@ -277,12 +276,13 @@ pub(crate) fn bind_mirror_constructions(
         };
         let records = scan.design_record_offsets(&entry.name)?;
         let count =
-            unique_match(scope_owners(&scopes[index], owners).filter(|owner| {
+            unique_match(scopes[index].owners_among(owners).filter(|owner| {
                 owner.local_ordinal() == 0 && owner.evaluated_value().get() == 2.0
             }));
         let inline_count = exact_legacy_mirror_scope_count(bytes, &records, &scopes[index]);
         let tolerance = unique_match(
-            scope_owners(&scopes[index], owners)
+            scopes[index]
+                .owners_among(owners)
                 .filter(|owner| owner.local_ordinal() == 1)
                 .filter_map(|owner| {
                     Some((owner, PositiveReal::try_from(owner.evaluated_value()).ok()?))

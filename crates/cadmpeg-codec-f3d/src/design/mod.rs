@@ -29,7 +29,6 @@ pub(crate) mod profile_select;
 pub(crate) mod profiles;
 mod relation_kinds;
 pub(crate) mod revolutions;
-pub(crate) mod scope_owners;
 pub(crate) mod sketch_curves;
 pub(crate) mod sketch_names;
 pub(crate) mod sketch_project;

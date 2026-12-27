@@ -14,7 +14,6 @@ use crate::design::assembly::{compact_placement_as_built_prefix_shift, AS_BUILT_
 use crate::design::decode::assembly::exact_legacy_as_built_421_alignment;
 use crate::design::decode::assembly::exact_legacy_as_built_421_solved_frame;
 use crate::design::design_feature_family;
-use crate::design::scope_owners::{contiguous_scope_owners, scope_owners};
 use crate::design::DesignFeatureFamily;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
@@ -303,10 +302,9 @@ fn legacy_assembly_alignment(
                 .filter(|value| **value == index)
                 .count()
                 != 1
-                || !scope_owners(scope, parameter_owners).any(|owner| {
-                    usize::try_from(owner.local_ordinal()).ok() == Some(ordinal)
-                        && owner.record_index() == index
-                })
+                || !scope
+                    .owners_at(index, parameter_owners)
+                    .any(|owner| usize::try_from(owner.local_ordinal()).ok() == Some(ordinal))
             {
                 return Ok(None);
             }
@@ -331,7 +329,7 @@ fn legacy_assembly_alignment(
             return Ok(None);
         }
     }
-    let Some(lanes) = contiguous_scope_owners(scope, parameter_owners) else {
+    let Some(lanes) = scope.contiguous_owners(parameter_owners) else {
         return Ok(None);
     };
     let Some((mut alignment, owner_count)) = (|| {

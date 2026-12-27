@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The occurrences that a `CopyPaste` component scope names.
+//! The occurrences that a `CopyPaste` component scope names, and the check of
+//! the native validator on them.
 
 use super::super::component_constructions::exact_copy_paste_component_operation;
 use crate::design::test_support::indexed_record_offsets_for_test;
 use crate::test_support::{indexed_header, push_marked_reference, translation};
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
 use cadmpeg_f3d_native::records::feature::assembly_features::{
     DesignComponentOccurrence, DesignComponentOccurrenceDraft, DesignComponentOccurrencePlacement,
 };
-use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::feature::scope::{
+    DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
+};
 use cadmpeg_f3d_native::records::identity::ReferenceRun;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
@@ -49,7 +53,7 @@ fn occurrence(record_index: u32, placement: Option<Rows>) -> DesignComponentOccu
 }
 
 /// The source and the copied record that a scope with the two stored
-/// placements names.
+/// placements names. The native validator admits each scope that is read.
 fn operands(
     source: Rows,
     copied: Rows,
@@ -96,11 +100,52 @@ fn operands(
     )
     .unwrap()
     .map(|operation| {
-        (
+        let named = (
             operation.source_occurrence_record_index,
             operation.copied_occurrence_record_index,
-        )
+        );
+        if let DesignScopePayloadMut::CopyPaste(slot) = scope.payload_mut() {
+            *slot = Some(operation);
+        }
+        assert_eq!(scope_findings(scope, occurrences), [""; 0]);
+        named
     })
+}
+
+fn scope_findings(
+    scope: DesignParameterScope,
+    occurrences: &[DesignComponentOccurrence],
+) -> Vec<String> {
+    let scope_id = scope.id.clone();
+    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+    {
+        let mut native = crate::test_support::native_fixture::f3d_native_mut(&mut ir);
+        native.design_record_headers.extend(
+            [
+                (RELATION, "345".to_owned().try_into().unwrap(), 100),
+                (SCOPE, scope.class_tag.clone(), scope.byte_offset()),
+            ]
+            .map(
+                |(record_index, class_tag, byte_offset)| DesignRecordHeader {
+                    id: format!("{STREAM}:design-record-header#{record_index}"),
+                    record_index,
+                    class_tag,
+                    byte_offset,
+                },
+            ),
+        );
+        native
+            .design_component_occurrences
+            .extend_from_slice(occurrences);
+        native.design_parameter_scopes.push(scope);
+    }
+    crate::test_support::with_decode_context(|ctx| {
+        crate::validate::validate_native(ctx, &ir).unwrap()
+    })
+    .into_iter()
+    .filter(|finding| finding.entity.as_deref() == Some(scope_id.as_str()))
+    .map(|finding| finding.message)
+    .collect()
 }
 
 #[test]
@@ -152,4 +197,17 @@ fn the_source_is_the_occurrence_at_the_stored_source_placement() {
             "{stored:?}"
         );
     }
+}
+
+#[test]
+fn two_occurrences_at_the_source_placement_name_no_source() {
+    let moved = translation(5.0, 0.0, 0.0);
+    let copied = translation(9.0, 0.0, 0.0);
+    let occurrences = [
+        occurrence(BASE_SOURCE, None),
+        occurrence(MOVED_SOURCE, Some(moved)),
+        occurrence(MOVED_SOURCE + 1, Some(moved)),
+        occurrence(COPIED, Some(copied)),
+    ];
+    assert_eq!(operands(moved, copied, &occurrences), None);
 }

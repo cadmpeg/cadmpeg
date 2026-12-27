@@ -1403,9 +1403,8 @@ pub(super) fn exact_copy_paste_component_operation(
             native_stream(&occurrence.id) == Some(stream)
                 && occurrence.record_index == copied_occurrence_record_index
                 && occurrence.byte_offset() < u64_from_index(relation_at)
-                && occurrence
-                    .transform()
-                    .is_some_and(|frame| frame.value.agrees_with(copied_transform))
+                && occurrence.transform().is_some()
+                && occurrence.stands_at(copied_transform)
         }))?;
         let older = || {
             occurrences.iter().filter(|occurrence| {
@@ -1417,13 +1416,14 @@ pub(super) fn exact_copy_paste_component_operation(
                         .eq_ignore_ascii_case(copied.component_guid.as_str())
             })
         };
-        let source = sole(older().filter(|occurrence| {
-            occurrence
-                .transform()
-                .map_or(SketchPlacementMatrix::IDENTITY, |frame| frame.value)
-                .agrees_with(source_transform)
-        }))
-        .or_else(|| sole(older().filter(|occurrence| occurrence.transform().is_none())))?;
+        let mut at_source = older()
+            .filter(|occurrence| occurrence.stands_at(source_transform))
+            .peekable();
+        let source = if at_source.peek().is_some() {
+            sole(at_source)
+        } else {
+            sole(older().filter(|occurrence| occurrence.transform().is_none()))
+        }?;
         Some(Ok(DesignCopyPasteComponentOperation {
             relation_record_index,
             source_occurrence_record_index: source.record_index,

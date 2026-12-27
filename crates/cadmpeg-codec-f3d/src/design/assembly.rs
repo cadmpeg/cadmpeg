@@ -107,14 +107,7 @@ impl AssemblyScopeGeneration {
             VariableReference, Wide,
         };
         let classes = (scope.class_tag.as_str(), scope.paired_class_tag.as_str());
-        let of_classes = |stated, variant, lanes| {
-            if classes == stated {
-                (Some(variant), Some(lanes))
-            } else {
-                (None, None)
-            }
-        };
-        let as_built = |lanes| (scope.kind() == AsBuilt).then_some(lanes);
+        let of_classes = |stated, variant| (classes == stated).then_some(variant);
         let (operand_frame, lanes, locator_offsets) = match scope.frame_length() {
             378 => (
                 None,
@@ -127,7 +120,7 @@ impl AssemblyScopeGeneration {
             399 => (None, Some((4, 0, 4)), Some([51, 62])),
             422 => (
                 None,
-                as_built((6, 0, 4)),
+                Some((6, 0, 4)),
                 Some([
                     crate::layout::assembly_as_built_scope_422::FIRST_LOCATOR_REFERENCE,
                     crate::layout::assembly_as_built_scope_422::SECOND_LOCATOR_REFERENCE,
@@ -135,7 +128,7 @@ impl AssemblyScopeGeneration {
             ),
             444 => (
                 None,
-                as_built((7, 0, 4)),
+                Some((7, 0, 4)),
                 Some([
                     crate::layout::assembly_as_built_scope_444::FIRST_LOCATOR_REFERENCE,
                     crate::layout::assembly_as_built_scope_444::SECOND_LOCATOR_REFERENCE,
@@ -144,27 +137,26 @@ impl AssemblyScopeGeneration {
             604 => (None, Some((8, 4, 8)), None),
             627 | 637 | 692 => (Some(Standard), Some((4, 0, 4)), Some([366, 377])),
             633 => (Some(Compact), Some((4, 0, 4)), Some([362, 373])),
-            671 => {
-                let (operand_frame, lanes) = of_classes(("406", "261"), Standard, (6, 4, 6));
-                (
-                    operand_frame,
-                    lanes,
-                    Some([
-                        crate::layout::assembly_class_406_261_scope_671::FIRST_LOCATOR_REFERENCE,
-                        crate::layout::assembly_class_406_261_scope_671::SECOND_LOCATOR_REFERENCE,
-                    ]),
-                )
-            }
+            671 => (
+                of_classes(("406", "261"), Standard),
+                Some((6, 4, 6)),
+                Some([
+                    crate::layout::assembly_class_406_261_scope_671::FIRST_LOCATOR_REFERENCE,
+                    crate::layout::assembly_class_406_261_scope_671::SECOND_LOCATOR_REFERENCE,
+                ]),
+            ),
             705 => (Some(Axial), Some((6, 4, 6)), None),
             732 => (Some(Compact), Some((8, 4, 8)), Some([362, 373])),
-            744 => {
-                let (operand_frame, lanes) = of_classes(("430", "262"), Compact, (8, 4, 8));
-                (operand_frame, lanes, Some([362, 373]))
-            }
-            748 => {
-                let (operand_frame, lanes) = of_classes(("430", "262"), Standard, (8, 4, 8));
-                (operand_frame, lanes, Some([366, 377]))
-            }
+            744 => (
+                of_classes(("430", "262"), Compact),
+                Some((8, 4, 8)),
+                Some([362, 373]),
+            ),
+            748 => (
+                of_classes(("430", "262"), Standard),
+                Some((8, 4, 8)),
+                Some([366, 377]),
+            ),
             772 => (Some(Axial), Some((10, 8, 10)), None),
             806 | 861 => (Some(CompactWide), Some((4, 0, 4)), Some([534, 545])),
             850 => (Some(CompactWide), Some((6, 0, 4)), Some([556, 567])),
@@ -173,8 +165,7 @@ impl AssemblyScopeGeneration {
                 if length
                     == u64_from_index(crate::layout::assembly_class_388_266_scope_968::LEN) =>
             {
-                let (operand_frame, lanes) = of_classes(("388", "266"), LegacyClass388, (28, 4, 8));
-                (operand_frame, lanes, Some([
+                (of_classes(("388", "266"), LegacyClass388), Some((28, 4, 8)), Some([
                     crate::layout::assembly_class_388_266_scope_968::OPERAND_PATH_LOCATOR_REFERENCES,
                     crate::layout::assembly_class_388_266_scope_968::OPERAND_PATH_LOCATOR_REFERENCES + 11,
                 ]))
@@ -183,24 +174,27 @@ impl AssemblyScopeGeneration {
                 if length
                     == u64_from_index(crate::layout::assembly_class_383_258_scope_1011::LEN) =>
             {
-                let (operand_frame, lanes) =
-                    of_classes(("383", "258"), LegacyClass383, (20, 8, 12));
-                (operand_frame, lanes, None)
+                (
+                    of_classes(("383", "258"), LegacyClass383),
+                    Some((20, 8, 12)),
+                    None,
+                )
             }
             _ => (None, None, None),
         };
-        if matches!(classes, ("283", "264") | ("347", "260")) {
-            Self {
-                operand_frame: Some(VariableReference),
-                alignment: lanes,
-                locator_offsets: Some([366, 377]),
-            }
-        } else {
-            Self {
-                operand_frame,
-                alignment: lanes,
-                locator_offsets,
-            }
+        let (operand_frame, locator_offsets) = match classes {
+            ("283", "264") | ("347", "260") => (Some(VariableReference), Some([366, 377])),
+            _ => (operand_frame, locator_offsets),
+        };
+        let states_lanes = match scope.frame_length() {
+            422 | 444 => scope.kind() == AsBuilt,
+            671 | 744 | 748 => operand_frame.is_some(),
+            _ => true,
+        };
+        Self {
+            operand_frame,
+            alignment: lanes.filter(|_| states_lanes),
+            locator_offsets,
         }
     }
 
@@ -1866,6 +1860,7 @@ mod tests {
 
     mod frame_conversion;
     mod joint_placed_count;
+    mod scope_lanes;
 
     use cadmpeg_core::decode::DecodeDepth;
 

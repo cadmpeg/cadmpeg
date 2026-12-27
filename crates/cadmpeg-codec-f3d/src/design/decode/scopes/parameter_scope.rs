@@ -50,7 +50,6 @@ use super::extrude::walls::{
 };
 use super::extrude::{exact_extrude_prologue_with_canonical_length, exact_typed_extrude_prologue};
 use super::fillet_set::fillet_set_list;
-use super::fixed_parameters::exact_fixed_chamfer_parameters;
 use super::fixed_parameters::exact_fixed_extrude_parameters;
 use super::fixed_parameters::exact_fixed_fillet_parameters;
 use super::full_round::full_round_list;
@@ -1190,20 +1189,10 @@ fn decode_header_chunk(
         }
         {
             let versions = stream_ctx.chamfer_versions.of_scope(&scope, class_types);
-            let (sets, specification) =
+            let statement =
                 chamfer_statement(bytes, records, &scope, versions, parameter_owners, losses);
-            let specs = sets
-                .iter()
-                .flat_map(|list| list.sets.iter().map(|set| set.spec))
-                .chain(specification.iter().map(|stated| stated.spec));
-            let construction =
-                exact_fixed_chamfer_parameters(bytes, records, &scope, parameter_owners, specs);
             if let scope::DesignScopePayloadMut::Chamfer(slot) = scope.payload_mut() {
-                *slot = cadmpeg_f3d_native::records::feature::chamfer_set::DesignChamferScope {
-                    fixed: construction,
-                    sets,
-                    specification,
-                };
+                *slot = statement;
             }
         }
         if let Some(construction) =

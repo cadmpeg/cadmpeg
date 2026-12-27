@@ -5,7 +5,6 @@ use super::shared_frames::exact_fixed_scalar;
 use super::shared_frames::marked_record_reference;
 use super::shared_frames::FixedScalarFrame;
 use crate::design::design_feature_family;
-use crate::design::scope_owners::{referenced_scope_owners, scope_owners};
 use crate::design::DesignFeatureFamily;
 use crate::layout::current_extrude_operation_fields as extrude_fields;
 use crate::metastream::IndexedRecordOffsets;
@@ -549,7 +548,7 @@ pub(super) fn exact_fixed_chamfer_parameters(
     if design_feature_family(&scope.kind()) != Some(DesignFeatureFamily::Chamfer) {
         return None;
     }
-    if scope_owners(scope, parameter_owners).next().is_some() {
+    if scope.owners_among(parameter_owners).next().is_some() {
         return None;
     }
     let mut lanes = [None; 2];
@@ -634,11 +633,9 @@ pub(super) fn revolve_angle_owner<'a>(
     local_ordinal: u32,
     rule: RevolveAngleRule,
 ) -> Option<&'a DesignParameterOwner> {
-    sole(
-        referenced_scope_owners(scope, parameter_owners).filter(|owner| {
-            record_index.is_none_or(|index| owner.record_index() == index)
-                && owner.local_ordinal() == local_ordinal
-                && rule.admits(owner.evaluated_value().get())
-        }),
-    )
+    sole(scope.referenced_owners(parameter_owners).filter(|owner| {
+        record_index.is_none_or(|index| owner.record_index() == index)
+            && owner.local_ordinal() == local_ordinal
+            && rule.admits(owner.evaluated_value().get())
+    }))
 }

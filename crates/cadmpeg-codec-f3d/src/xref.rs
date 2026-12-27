@@ -44,7 +44,7 @@ use cadmpeg_f3d_native::bytes::{
 };
 use cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID;
 use cadmpeg_f3d_native::records::scene::ROOT_INSTANCE_NAME;
-use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
+use cadmpeg_f3d_native::records::sketch_placement::{placements_agree, SketchPlacementMatrix};
 use cadmpeg_f3d_native::records::{
     feature::{assembly_features::DesignComponentInsertConstruction, scope::DesignParameterScope},
     xref::{DerivedReference, XrefDesign, XrefLocalOwner, XrefPlacementSource, XrefReference},
@@ -724,10 +724,10 @@ pub(crate) fn component_insert_reference<'a>(
                     && source.carrier_record_index == u64::from(construction.carrier_record_index)
             })
             && (kept_placement
-                || reference
-                    .transform
-                    .map(cadmpeg_f3d_native::records::xref::XrefPlacementTransform::rows)
-                    == Some((*construction.transform()).into())
+                || placements_agree(
+                    pose_rows(reference.transform),
+                    construction.transform().rows(),
+                )
                 || legacy_carrier_kept_moved_pose(reference, construction))
     });
     let reference = matches.next()?;
@@ -747,7 +747,6 @@ fn legacy_carrier_kept_moved_pose(
     let kept = pose_rows(details.transform);
     details.carrier_record_index == u64::from(construction.carrier_record_index)
         && details.role.eq_str(construction.neutron_role.as_str())
-        && kept != <[[f64; 4]; 4]>::from(*construction.transform())
         && pose_rows(reference.transform) == kept
 }
 
@@ -1152,8 +1151,9 @@ fn occurrence_transforms_with_precedence(
             if !overridden.insert(*carrier) {
                 continue;
             }
-            if pose_rows(placement.transform) == *transform {
-                placement.transform = Some(*transform);
+            let stored = pose_rows(placement.transform);
+            if placements_agree(stored, *transform) {
+                placement.transform = Some(stored);
             }
         }
         selected.push(placement);
@@ -1184,7 +1184,7 @@ fn superseded_placement_count(
             placement.link_names.iter().any(|name| name == role)
                 && direct.iter().any(|(carrier, transform)| {
                     *carrier == placement.carrier_record_index
-                        && pose_rows(placement.transform) == *transform
+                        && placements_agree(pose_rows(placement.transform), *transform)
                 })
         })
         .count()
@@ -2166,13 +2166,6 @@ fn reference_role_offset(body: &[u8], start: usize) -> Option<usize> {
     at.checked_add(4)
 }
 
-/// Whether a carrier with `matrix`, or with the identity marker in its place,
-/// stores the placement `expected`.
-fn stores_placement(matrix: Option<[[f64; 4]; 4]>, expected: SketchPlacementMatrix) -> bool {
-    SketchPlacementMatrix::try_from(pose_rows(matrix))
-        .is_ok_and(|stored| stored.agrees_with(expected))
-}
-
 pub(crate) fn repeated_target_component_insert(
     bytes: &[u8],
     carrier_at: usize,
@@ -2186,7 +2179,8 @@ pub(crate) fn repeated_target_component_insert(
         relation_at,
         carrier_record_index
     )?);
-    if !stores_placement(transform.map(|(_, matrix)| matrix), expected) {
+    let stored = pose_rows(transform.map(|(_, matrix)| matrix));
+    if !placements_agree(stored, expected.rows()) {
         return Ok(None);
     }
     Ok(Some((
@@ -3674,7 +3668,8 @@ pub(crate) fn legacy_typed_component_insert_carrier(
         return None;
     }
     let (role, role_offset, transform) = legacy_occurrence_placement_details(body)?;
-    stores_placement(transform.map(|(_, matrix)| matrix), expected).then(|| {
+    let stored = pose_rows(transform.map(|(_, matrix)| matrix));
+    placements_agree(stored, expected.rows()).then(|| {
         (
             role.to_string(),
             carrier_at + role_offset,

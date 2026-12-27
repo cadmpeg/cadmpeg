@@ -12,7 +12,6 @@ use crate::design::assembly::{
 use crate::design::decode::joint_motion::JOINT_TYPE_GUID;
 use crate::design::decode::meta::StreamTypes;
 use crate::design::decode::scopes::shared_frames::zeros;
-use crate::design::scope_owners::{contiguous_scope_owners, scope_owners};
 use crate::layout::assembly_version_five_scope as five;
 use crate::layout::assembly_version_four_connector_prefix as four_connector;
 use crate::layout::assembly_version_four_guid_scope as four_guid;
@@ -182,7 +181,7 @@ fn fixed_layout_reads(
             Some(AssemblyOperandFrameVariant::Standard | AssemblyOperandFrameVariant::Compact)
         )
         && layout.operand_path_locator_offsets() == Some(locators)
-        && contiguous_scope_owners(scope, owners).is_some_and(|lanes| {
+        && scope.contiguous_owners(owners).is_some_and(|lanes| {
             layout
                 .alignment_lane_bounds(lanes.len())
                 .and_then(|(start, end)| lanes.get(start..end))
@@ -388,25 +387,28 @@ impl Fields<'_, '_> {
     }
 
     fn reference(&mut self) -> Option<u32> {
-        let at = self.view.position();
-        let target = local_reference_target(
-            self.bytes,
-            at,
-            self.stride == cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN,
-        )?;
-        if target == 0 {
-            return None;
-        }
-        if self.stride == cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN {
-            let (guid, _) =
-                lp_ascii_filtered_view(self.bytes, at.checked_add(9)?, 36..=36, u8::is_ascii)?;
-            let (expected, _) = self.types.get(u64::from(target))?;
-            if !guid.eq_ignore_ascii_case(expected) {
+        Some(self.located_reference()?.value)
+    }
+
+    fn located_reference(&mut self) -> Option<Located<u32>> {
+        let typed = self.stride == cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN;
+        Located::read(&mut self.view, |view| {
+            let at = view.position();
+            let target = local_reference_target(self.bytes, at, typed)?;
+            if target == 0 {
                 return None;
             }
-        }
-        self.view.take(self.stride)?;
-        Some(target)
+            if typed {
+                let (guid, _) =
+                    lp_ascii_filtered_view(self.bytes, at.checked_add(9)?, 36..=36, u8::is_ascii)?;
+                let (expected, _) = self.types.get(u64::from(target))?;
+                if !guid.eq_ignore_ascii_case(expected) {
+                    return None;
+                }
+            }
+            view.take(self.stride)?;
+            Some(target)
+        })
     }
 
     fn guid(&mut self) -> Option<()> {
@@ -432,12 +434,7 @@ impl Fields<'_, '_> {
                 self.view.take(128)?;
                 (transform, at)
             }
-            1 => (
-                std::array::from_fn(|i| std::array::from_fn(|j| f64::from(u8::from(i == j))))
-                    .try_into()
-                    .ok()?,
-                flag_at,
-            ),
+            1 => (SketchPlacementMatrix::IDENTITY, flag_at),
             _ => return None,
         };
         if self.layout.frame_guid {
@@ -527,10 +524,7 @@ fn parse_with_layout(
         fields.reference()?,
     ];
     fields.zero(2)?;
-    let additional_owner_count = Located {
-        offset: u64_from_index(fields.view.position()),
-        value: fields.view.u32_le()?,
-    };
+    let additional_owner_count = Located::read(&mut fields.view, View::u32_le)?;
     fields
         .view
         .counted(u64::from(additional_owner_count.value), stride)?;
@@ -587,20 +581,13 @@ fn parse_with_layout(
         return None;
     }
     fields.zero(8)?;
-    let tail_link_count = Located {
-        offset: u64_from_index(fields.view.position()),
-        value: fields.view.u32_le()?,
-    };
+    let tail_link_count = Located::read(&mut fields.view, View::u32_le)?;
     fields
         .view
         .counted(u64::from(tail_link_count.value), stride)?;
     let mut tail_link_references = Vec::new();
     for _ in 0..tail_link_count.value {
-        let offset = u64_from_index(fields.view.position());
-        tail_link_references.push(Located {
-            value: fields.reference()?,
-            offset,
-        });
+        tail_link_references.push(fields.located_reference()?);
     }
     if tail_link_count.value != 0
         && (tail_link_references.len() != 2
@@ -633,12 +620,11 @@ fn parse_with_layout(
                 let reference = if extra == 0 {
                     None
                 } else {
-                    let offset = u64_from_index(fields.view.position());
-                    let value = fields.reference()?;
-                    if !is_additional_tail(types, value) {
+                    let reference = fields.located_reference()?;
+                    if !is_additional_tail(types, reference.value) {
                         return None;
                     }
-                    Some(Located { value, offset })
+                    Some(reference)
                 };
                 if additional_owner_count.value != 0 && !layout.tail_reference && extra == 0 {
                     return None;
@@ -713,9 +699,7 @@ pub(super) fn alignment(
         grammar.owners[3],
         grammar.owners[1],
     ] {
-        let Some(owner) =
-            sole(scope_owners(scope, owners).filter(|owner| owner.record_index() == index))
-        else {
+        let Some(owner) = scope.sole_owner_at(index, owners) else {
             return Ok(None);
         };
         lanes.push(owner);
@@ -994,7 +978,7 @@ pub(crate) fn valid_alignment(
         .as_ref()
         .map_or(0, |run| run.references.len());
     if (additional != 0 || version_five(scope, types))
-        && scope_owners(scope, owners).count() != 4 + additional
+        && scope.owners_among(owners).count() != 4 + additional
     {
         return false;
     }
@@ -1011,11 +995,11 @@ pub(crate) fn valid_alignment(
                         .reference_members()
                         .values()
                         .any(|index| *index == reference.value)
-                    && sole(
-                        scope_owners(scope, owners)
-                            .filter(|owner| owner.record_index() == reference.value),
-                    )
-                    .is_some_and(|owner| usize::try_from(owner.local_ordinal()) == Ok(4 + ordinal))
+                    && scope
+                        .sole_owner_at(reference.value, owners)
+                        .is_some_and(|owner| {
+                            usize::try_from(owner.local_ordinal()) == Ok(4 + ordinal)
+                        })
             })
     }) {
         return false;
@@ -1058,10 +1042,10 @@ pub(crate) fn valid_alignment(
                 .reference_members()
                 .values()
                 .any(|index| *index == lane.value)
-                && scope_owners(scope, owners)
+                && scope
+                    .owners_at(lane.value, owners)
                     .filter(|owner| {
-                        owner.record_index() == lane.value
-                            && owner.evaluated_value_offset() == lane.offset
+                        owner.evaluated_value_offset() == lane.offset
                             && owner.evaluated_value().get() == value
                     })
                     .count()

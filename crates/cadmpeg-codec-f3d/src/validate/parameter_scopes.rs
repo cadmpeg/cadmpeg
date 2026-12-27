@@ -1368,7 +1368,8 @@ pub(super) fn validate_parameter_scopes(
                                 .occurrence_guid
                                 .as_str()
                                 .eq_ignore_ascii_case(operation.source_occurrence_guid.as_str())
-                            && source.transform().is_none()
+                            && (source.transform().is_none()
+                                || source.stands_at(operation.source_transform))
                     })
                     && copied.is_some_and(|copied| {
                         copied
@@ -1379,8 +1380,8 @@ pub(super) fn validate_parameter_scopes(
                                 .occurrence_guid
                                 .as_str()
                                 .eq_ignore_ascii_case(operation.copied_occurrence_guid.as_str())
-                            && copied.transform().map(|frame| frame.value)
-                                == Some(operation.copied_transform)
+                            && copied.transform().is_some()
+                            && copied.stands_at(operation.copied_transform)
                     })
             }
         };
@@ -1684,7 +1685,7 @@ pub(super) fn validate_parameter_scopes(
             inline
                 || assembly_operand
                 || single_operand_assembly
-                || placement.as_ref() == Some(origin)
+                || placement.is_some_and(|(placement, _)| placement == *origin)
         });
         let work_point_link = valid_work_point_construction(ctx, scope, native_stream)?;
         let work_plane_link = valid_work_plane_construction(ctx, scope, native_stream);

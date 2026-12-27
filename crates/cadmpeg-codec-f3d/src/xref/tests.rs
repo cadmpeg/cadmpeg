@@ -765,6 +765,7 @@ mod legacy_path_pose;
 mod reference_rows;
 
 mod compact_generation;
+mod insert_rounding;
 mod partial_tables;
 mod prefixed_generation;
 

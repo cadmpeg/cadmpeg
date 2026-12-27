@@ -7,7 +7,6 @@ use super::shared_frames::zeros_in;
 use super::shared_frames::MARKED_REFERENCE_LEN;
 use crate::design::decode::text::relaxed_guid_end;
 use crate::design::design_feature_family;
-use crate::design::scope_owners::scope_owners;
 use crate::design::DesignFeatureFamily;
 use crate::layout::draft_operation_prefix as prefix;
 use crate::layout::draft_parting_group_suffix as suffix;
@@ -26,7 +25,6 @@ use cadmpeg_f3d_native::records::feature::direct_face::DesignDraftOperation;
 use cadmpeg_f3d_native::records::feature::direct_face::DesignDraftParting;
 use cadmpeg_f3d_native::records::feature::direct_face::DesignDraftTwoSided;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
-use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_f3d_native::records::parameters::DesignParameterOwner;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -82,10 +80,7 @@ pub(super) fn exact_draft_operation_with_owners(
                     scalar.value_offset,
                 ));
             }
-            let owner = sole(
-                scope_owners(scope, parameter_owners)
-                    .filter(|owner| owner.record_index() == *record_index),
-            )?;
+            let owner = scope.sole_owner_at(*record_index, parameter_owners)?;
             Some((
                 *record_index,
                 owner.local_ordinal(),

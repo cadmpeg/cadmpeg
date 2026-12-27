@@ -2,9 +2,7 @@
 //! Validate Emboss scalar ownership and construction-group membership.
 
 use super::{design_stream, Ctx};
-use crate::design::scope_owners::scope_owners;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
-use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::parameters::{
     DesignParameter, DesignParameterKind, DesignParameterOwner,
 };
@@ -86,9 +84,7 @@ fn links_hold(
         .scalar_owners()
         .iter()
         .all(|(reference, kind)| {
-            let Some(owner) = sole(
-                scope_owners(scope, owners).filter(|owner| owner.record_index() == reference.value),
-            ) else {
+            let Some(owner) = scope.sole_owner_at(reference.value, owners) else {
                 return false;
             };
             let mut matching_parameters = parameters.iter().filter(|parameter| {
