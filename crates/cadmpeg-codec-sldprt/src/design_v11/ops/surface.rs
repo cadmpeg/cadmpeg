@@ -38,23 +38,16 @@ use crate::stored::NATIVE_TO_IR;
 
 const CONTACT_AT_EDGE: u32 = 0x10;
 
-const UNREAD_OUTPUT: SheetOutput = SheetOutput {
-    solid: None,
-    boolean: None,
-};
+const UNREAD_OUTPUT: SheetOutput = SheetOutput::new();
 
 pub(super) fn thicken(mut reader: Reader<'_>) -> FeatureOperation {
     reader.unread("the side and the boolean of a thicken");
     FeatureOperation::Thicken(Box::new(Thicken {
-        faces: reader.stored_faces("the thickened faces"),
         thickness: Some(Thickness::OneSide {
             value: reader.size(&LENGTH, PositiveLength::new, "the thickness of a thicken"),
             side: None,
         }),
-        join: None,
-        boolean: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..Thicken::new(reader.stored_faces("the thickened faces"))
     }))
 }
 
@@ -62,14 +55,10 @@ pub(super) fn offset(mut reader: Reader<'_>) -> FeatureOperation {
     reader.unread("the side of a surface offset");
     FeatureOperation::Offset(Box::new(Offset {
         sets: vec![OffsetSet {
-            faces: reader.stored_faces("the faces of a surface offset"),
             distance: reader.size(&LENGTH, Length::new, "the distance of a surface offset"),
+            ..OffsetSet::new(reader.stored_faces("the faces of a surface offset"))
         }],
-        result: OffsetResult::Copy(UNREAD_OUTPUT),
-        join: None,
-        face_meeting: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..Offset::new(OffsetResult::Copy(UNREAD_OUTPUT))
     }))
 }
 
@@ -91,13 +80,12 @@ fn untrim(mut reader: Reader<'_>) -> FeatureOperation {
     let picks = picks.filter(|_| !stored.is_empty());
     let edges = match picks {
         Some(seeds) if whole_faces == stored.len() => reader.selection(Picks::Rule {
-            terms: vec![RuleTerm {
-                rule: SelectionRule::Of {
+            terms: vec![RuleTerm::new(
+                SelectionRule::Of {
                     kind: NameKind::Edge,
                 },
                 seeds,
-                propagation: None,
-            }],
+            )],
             excluded: Vec::new(),
             resolved: None,
         }),
@@ -114,12 +102,10 @@ fn untrim(mut reader: Reader<'_>) -> FeatureOperation {
         _ => reader.unread_picks("the edges of an untrimmed surface"),
     };
     FeatureOperation::Extend(Box::new(Extend {
-        edges,
         limit: Some(ExtendLimit::Natural),
         method: Some(ExtendMethod::Natural),
-        output: None,
         native_options,
-        source_settings: NativeOptions::new(),
+        ..Extend::new(edges)
     }))
 }
 
@@ -174,33 +160,23 @@ pub(super) fn extend(mut reader: Reader<'_>) -> FeatureOperation {
         reader.unread("the method of a surface extension");
     }
     FeatureOperation::Extend(Box::new(Extend {
-        edges,
         limit,
         method,
-        output: None,
         native_options,
-        source_settings: NativeOptions::new(),
+        ..Extend::new(edges)
     }))
 }
 
 pub(super) fn ruled(mut reader: Reader<'_>) -> FeatureOperation {
     reader.unread("the section and the edges of a ruled surface");
-    FeatureOperation::ImplicitSweep(Box::new(ImplicitSweep {
-        section: ImplicitSection::Native(cadmpeg_core::nonblank_literal!("sldprt:ruled-surface")),
-        spine: None,
-        limits: SpineLimits {
-            start: None,
-            end: None,
-        },
-        solution: None,
-        corner: None,
-        output: SolidOutput {
+    FeatureOperation::ImplicitSweep(Box::new(ImplicitSweep::new(
+        ImplicitSection::Native(cadmpeg_core::nonblank_literal!("sldprt:ruled-surface")),
+        SpineLimits::new(),
+        SolidOutput {
             body: Some(BodyForm::Sheet),
-            boolean: None,
+            ..SolidOutput::new()
         },
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    }))
+    )))
 }
 
 pub(super) fn knit(mut reader: Reader<'_>) -> FeatureOperation {
@@ -210,30 +186,14 @@ pub(super) fn knit(mut reader: Reader<'_>) -> FeatureOperation {
     } else {
         reader.stored_faces("the elements of a knit")
     };
-    FeatureOperation::Knit(Box::new(Knit {
-        elements,
-        tolerance: None,
-        simplify: None,
-        healing: None,
-        federation: None,
-        output: UNREAD_OUTPUT,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    }))
+    FeatureOperation::Knit(Box::new(Knit::new(elements, UNREAD_OUTPUT)))
 }
 
 pub(super) fn boundary_fill(mut reader: Reader<'_>) -> FeatureOperation {
     reader.unread("the merge and the consumed surfaces of an intersect");
     FeatureOperation::BoundaryFill(Box::new(BoundaryFill {
-        tools: reader.unread_picks("the tools of an intersect"),
         cells: vec![reader.unread_picks("the cells an intersect keeps")],
-        regions: None,
-        cap_planar: None,
-        merge: None,
-        tools_after: None,
-        boolean: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..BoundaryFill::new(reader.unread_picks("the tools of an intersect"))
     }))
 }
 
@@ -281,29 +241,27 @@ pub(super) fn patch(mut reader: Reader<'_>) -> FeatureOperation {
             Some(curve) => reader.selection(curve),
             None => reader.unread_picks("the boundary of a patch"),
         };
-        outer.push(PatchEdge { curve, condition });
+        outer.push(PatchEdge {
+            condition,
+            ..PatchEdge::new(curve)
+        });
     }
     let passing = passing_curves(&mut reader);
     if outer.is_empty() {
         reader.unread("the conditions of a patch at its boundary");
         let curve = edge_boundary(&mut reader)
             .unwrap_or_else(|| reader.unread_picks("the boundary of a patch"));
-        outer.push(PatchEdge {
-            curve,
-            condition: None,
-        });
+        outer.push(PatchEdge::new(curve));
     }
     FeatureOperation::Patch(Box::new(Patch {
-        bounds: PatchBounds::Loops {
-            outer,
-            inner: Vec::new(),
-        },
         passing,
-        planar: None,
-        simplified: None,
-        output: UNREAD_OUTPUT,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..Patch::new(
+            PatchBounds::Loops {
+                outer,
+                inner: Vec::new(),
+            },
+            UNREAD_OUTPUT,
+        )
     }))
 }
 
@@ -312,22 +270,18 @@ pub(super) fn planar(mut reader: Reader<'_>) -> FeatureOperation {
     let curve = planar_boundary(&mut reader)
         .unwrap_or_else(|| reader.unread_picks("the boundary of a planar surface"));
     FeatureOperation::Patch(Box::new(Patch {
-        bounds: PatchBounds::Loops {
-            outer: vec![PatchEdge {
-                curve,
-                condition: None,
-            }],
-            inner: Vec::new(),
-        },
-        passing: None,
         planar: Some(Dimension::Literal(true)),
-        simplified: None,
-        output: SheetOutput {
-            solid: Some(Solidify::Sheet),
-            boolean: Some(Boolean::NewBody),
-        },
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..Patch::new(
+            PatchBounds::Loops {
+                outer: vec![PatchEdge::new(curve)],
+                inner: Vec::new(),
+            },
+            SheetOutput {
+                solid: Some(Solidify::Sheet),
+                boolean: Some(Boolean::NewBody),
+                ..SheetOutput::new()
+            },
+        )
     }))
 }
 
@@ -387,9 +341,8 @@ pub(super) fn curve(mut reader: Reader<'_>) -> FeatureOperation {
         }
     };
     FeatureOperation::Curve(Box::new(CurveFeature {
-        definition,
         native_options,
-        source_settings: NativeOptions::new(),
+        ..CurveFeature::new(definition)
     }))
 }
 
@@ -504,16 +457,18 @@ fn helix(reader: &mut Reader<'_>) -> CurveDefinition {
         reader.unread("the radius and the hand of a helix");
     }
     CurveDefinition::Helix(Helix {
-        placement,
         start: Some(HelixStart::Radius {
             radius,
             angle: reader.named_size("D7", &ANGLE, Angle::new),
         }),
-        shape: HelixShape::Helix {
-            law: Some(law),
-            taper,
-        },
         hand,
+        ..Helix::new(
+            placement,
+            HelixShape::Helix {
+                law: Some(law),
+                taper,
+            },
+        )
     })
 }
 

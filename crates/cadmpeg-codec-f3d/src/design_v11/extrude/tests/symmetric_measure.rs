@@ -87,15 +87,7 @@ fn resolve_symmetric_measures_upgrades_from_states_and_keeps_unproven_unstated()
         });
         ext.profile.picks = Picks::Named(
             cadmpeg_ir::design::selection::Members::try_from(vec![
-                cadmpeg_ir::design::selection::Picked {
-                    target: PickTarget::Sketch(sk_id),
-                    context: None,
-                    native: None,
-                    domain: None,
-                    witness: None,
-                    resolved: None,
-                    resolution: None,
-                },
+                cadmpeg_ir::design::selection::Picked::new(PickTarget::Sketch(sk_id)),
             ])
             .unwrap(),
         );
@@ -167,7 +159,14 @@ fn resolve_symmetric_measures_upgrades_from_states_and_keeps_unproven_unstated()
     let records = crate::design_v11::Records::default();
     let mut marks = Vec::new();
     let mut losses = stated_doc.losses.clone();
-    super::resolve_symmetric_measures(&mut ir, &records, Some(&scope_def), &mut marks, &mut losses);
+    super::resolve_symmetric_measures(
+        &mut ir,
+        &records,
+        Some(&scope_def),
+        &cadmpeg_core::decode::ResourceLimits::default(),
+        &mut marks,
+        &mut losses,
+    );
 
     let FeatureOperation::Extrude(resolved_ext) = &ir.design.features[0].definition.operation
     else {

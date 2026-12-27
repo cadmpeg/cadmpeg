@@ -211,12 +211,13 @@ fn decoded(
     let mut source_fidelity =
         cadmpeg_ir::SourceFidelity::with_annotations(annotations, decode_digest);
     source_fidelity.attach_native_unknown_records(&mut ir, "nx", unknowns, ctx)?;
-    body.losses.extend(GivenUpPart::commit_all(
+    GivenUpPart::commit_all(
         given_up,
         ctx,
         &mut ir,
         &mut source_fidelity,
-    )?);
+        &mut body.losses,
+    )?;
     Ok(Decoded {
         ir,
         body,

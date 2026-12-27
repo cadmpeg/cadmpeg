@@ -165,18 +165,12 @@ fn stated_in(
     other: &Datums,
 ) -> (Vec<Feature>, Option<cadmpeg_ir::report::loss::LossNote>) {
     let (mut timeline, _, typed) = part.typed_with(&[("Active", active), ("Other", other)]);
-    let record = |key: &str| DesignConfiguration {
-        id: configuration_id(key),
-        scope: part.ir.design.scopes[0].definition.clone(),
-        name: None,
-        position: None,
-        parent: None,
-        comment: None,
-        overrides: Overrides::default(),
-        active_arrangements: std::collections::BTreeSet::new(),
-        materials: Vec::new(),
-        native_ref: None,
-        unstated: None,
+    let record = |key: &str| {
+        DesignConfiguration::new(
+            configuration_id(key),
+            part.ir.design.scopes[0].definition.clone(),
+            Overrides::default(),
+        )
     };
     let mut configurations = Configurations {
         records: vec![record("Active"), record("Other")],
@@ -607,6 +601,7 @@ fn a_plane_that_constraints_place_states_its_references() {
         };
         let plane = WalkedPlane {
             name: "Plane5".to_owned(),
+            number: None,
             references: vec![
                 reference(PlaneRelation::Angle(angle), 30),
                 reference(PlaneRelation::Coincident, second),
@@ -783,6 +778,7 @@ fn a_plane_through_a_sketch_point_names_the_point() {
     let placed = |sketch, held| {
         let plane = WalkedPlane {
             name: "Plane1".to_owned(),
+            number: None,
             references: vec![WalkedPlaneReference {
                 relation: Some(PlaneRelation::Coincident),
                 entity: Some(WalkedEntity::SketchPoint {

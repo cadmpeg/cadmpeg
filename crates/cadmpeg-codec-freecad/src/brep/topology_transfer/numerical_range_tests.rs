@@ -45,9 +45,9 @@ fn an_occt_endpoint_a_whole_period_off_a_circle_subset_start_maps_to_local_zero(
     let source = CurveId::mint("test:model:curve#circle").unwrap();
     let subset = CurveId::mint("test:model:curve#subset").unwrap();
     let construction = ProceduralCurveId::mint("test:model:construction#subset").unwrap();
-    ir.geometry.curves.push(Curve {
-        id: source.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+    ir.geometry.curves.push(Curve::new(
+        source.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Circle(
             CircleCurve::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
@@ -56,18 +56,14 @@ fn an_occt_endpoint_a_whole_period_off_a_circle_subset_start_maps_to_local_zero(
             )
             .unwrap(),
         )),
-        parameter_range: None,
-        source_object: None,
-    });
-    ir.geometry.curves.push(Curve {
-        id: subset.clone(),
-        geometry: CurveGeometry::Procedural {
+    ));
+    ir.geometry.curves.push(Curve::new(
+        subset.clone(),
+        CurveGeometry::Procedural {
             construction: construction.clone(),
             cache: None,
         },
-        parameter_range: None,
-        source_object: None,
-    });
+    ));
     ir.geometry
         .add_procedural_curve(
             &subset,

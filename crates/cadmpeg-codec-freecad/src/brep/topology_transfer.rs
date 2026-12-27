@@ -700,13 +700,8 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
             return Ok(());
         }
         ir.geometry.bodies.push(Body {
-            id: body_id.clone(),
-            kind,
             transform: (!is_identity(root.transform.transform)).then_some(root.transform.transform),
-            name: None,
-            color: None,
-            visible: None,
-            unstated: None,
+            ..Body::new(body_id.clone(), kind)
         });
         if matches!(
             root_kind,
@@ -826,9 +821,11 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                 self.note_zero_area_face(child, transform)?;
                 face_uses.push(child);
             }
+            if face_uses.is_empty() {
+                return Err(CodecError::malformed(EMPTY_SHELL));
+            }
             let components = self.face_components(&face_uses, transform)?;
             let mut shell_ids = Vec::new();
-            let mut states_member = false;
             for (component_index, component) in components.iter().enumerate() {
                 let component_id = if component_index == 0 {
                     shell_id.clone()
@@ -847,13 +844,11 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                         reversed,
                         &mut wire_edges,
                     )?;
-                    match face {
-                        Some(_) => states_member = true,
-                        None => unstated = Some(Unstated::Members),
+                    if face.is_none() {
+                        unstated = Some(Unstated::Members);
                     }
                 }
                 retain_wire_edges(&ir.geometry.coedges[coedge_start..], &mut wire_edges);
-                states_member |= !wire_edges.is_empty();
                 let mut shell = Shell::with_members(
                     component_id.clone(),
                     region.clone(),
@@ -870,12 +865,9 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                 )?;
                 shell_ids.push(component_id);
             }
-            if !states_member {
-                return Err(cadmpeg_core::CodecError::malformed(EMPTY_SHELL));
-            }
             return Ok(shell_ids);
         }
-        let mut faces = Vec::new();
+        let mut unstated = None;
         let mut wire_edges = Vec::new();
         let coedge_start = ir.geometry.coedges.len();
         match shape.kind() {
@@ -886,15 +878,16 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                     location: 0.into(),
                 };
                 self.note_zero_area_face(&shape_use, transform)?;
-                if let Some(face) = self.append_face(
+                let face = self.append_face(
                     ir,
                     &shell_id,
                     &shape_use,
                     transform,
                     reversed,
                     &mut wire_edges,
-                )? {
-                    faces.push(face);
+                )?;
+                if face.is_none() {
+                    unstated = Some(Unstated::Members);
                 }
             }
             TextShapeKind::Wire => {
@@ -936,15 +929,13 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
             _ => {}
         }
         retain_wire_edges(&ir.geometry.coedges[coedge_start..], &mut wire_edges);
-        if faces.is_empty() && wire_edges.is_empty() {
-            return Err(cadmpeg_core::CodecError::malformed(EMPTY_SHELL));
+        if shape.kind() != TextShapeKind::Face && wire_edges.is_empty() {
+            return Err(CodecError::malformed(EMPTY_SHELL));
         }
-        ir.geometry.shells.push(Shell::with_members(
-            shell_id.clone(),
-            region.clone(),
-            wire_edges,
-            Vec::new(),
-        ));
+        let mut shell =
+            Shell::with_members(shell_id.clone(), region.clone(), wire_edges, Vec::new());
+        shell.unstated = unstated;
+        ir.geometry.shells.push(shell);
         if shape.kind() == TextShapeKind::Wire {
             self.bind_topology(shape.kind(), shape_index, transform, shell_id.as_str())?;
         }
@@ -956,9 +947,6 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
         face_uses: &[&TextShapeUse],
         parent: Located,
     ) -> Result<Vec<Vec<usize>>, CodecError> {
-        if face_uses.is_empty() {
-            return Ok(vec![Vec::new()]);
-        }
         let mut shared = Vec::new();
         for (position, face_use) in face_uses.iter().enumerate() {
             let face_transform = self.compose(parent, self.location(face_use.location)?)?;
@@ -1089,17 +1077,19 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                 );
 
                 ir.geometry.surfaces.push(Surface {
-                    id: SurfaceId::mint(id.as_str().to_owned()).map_err(CodecError::malformed)?,
-                    geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Polygonal(
-                        PolygonalSurface::from_admitted_scaled_deflection(
-                            mesh.vertices(),
-                            triangulation.triangles().to_vec(),
-                            triangulation.deflection,
-                            *deflection_scale,
-                        )
-                        .map_err(|error| CodecError::Malformed(error.to_string()))?,
-                    )),
                     source_object: Some(self.source_association()?),
+                    ..Surface::new(
+                        SurfaceId::mint(id.as_str().to_owned()).map_err(CodecError::malformed)?,
+                        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Polygonal(
+                            PolygonalSurface::from_admitted_scaled_deflection(
+                                mesh.vertices(),
+                                triangulation.triangles().to_vec(),
+                                triangulation.deflection,
+                                *deflection_scale,
+                            )
+                            .map_err(|error| CodecError::Malformed(error.to_string()))?,
+                        )),
+                    )
                 });
             }
             id
@@ -1189,12 +1179,6 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                 let id: CoedgeId = coedge_ids[index].clone();
                 let use_sense = sense(is_reversed(edge_use.orientation) ^ wire_reversed);
                 ir.geometry.coedges.push(Coedge {
-                    id: id.clone(),
-                    owner_loop: loop_id.clone(),
-                    edge: edge.id.clone(),
-                    radial_next: id,
-                    sense: use_sense,
-                    use_curve: None,
                     pcurves: pcurve
                         .into_iter()
                         .map(|(pcurve, edge_interval)| match edge_interval {
@@ -1204,13 +1188,10 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                                 use_sense == Sense::Reversed,
                             )
                             .map_err(CodecError::malformed),
-                            None => Ok(PcurveUse {
-                                pcurve,
-                                isoparametric: None,
-                                parameter_range: None,
-                            }),
+                            None => Ok(PcurveUse::new(pcurve)),
                         })
                         .collect::<Result<Vec<_>, CodecError>>()?,
+                    ..Coedge::new(id.clone(), loop_id.clone(), edge.id.clone(), id, use_sense)
                 });
                 placed_uses.push((edge, use_sense));
             }
@@ -1270,14 +1251,14 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
             )));
         }
         ir.geometry.faces.push(Face {
-            id: face_id.clone(),
-            shell: shell.clone(),
-            surface: surface_id,
-            sense: sense(face_reversed ^ normal_reversed),
-            loops: face_loops,
-            name: None,
-            color: None,
             tolerance: PositiveLength::from_assigned_real(tolerance),
+            ..Face::new(
+                face_id.clone(),
+                shell.clone(),
+                surface_id,
+                sense(face_reversed ^ normal_reversed),
+                face_loops,
+            )
         });
         if first_use {
             self.bind_topology(
@@ -1411,11 +1392,13 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
             end: end.clone(),
         };
         ir.geometry.edges.push(Edge {
-            id: id.clone(),
-            carrier: cadmpeg_ir::topology::EdgeCarrier::from_finite_parts(curve, param_range)
-                .map_err(CodecError::malformed)?,
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(start, end)),
             tolerance: PositiveLength::from_assigned_real(tolerance),
+            ..Edge::new(
+                id.clone(),
+                cadmpeg_ir::topology::EdgeCarrier::from_finite_parts(curve, param_range)
+                    .map_err(CodecError::malformed)?,
+            )
         });
         self.bind_topology(TextShapeKind::Edge, edge_use.shape, transform, id.as_str())?;
         self.edges.insert(key, placed.clone());
@@ -1464,14 +1447,15 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
         };
         let id = Self::polygon_curve_id(edge, ordinal, false)?;
         ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: CurveId::mint(id.as_str().to_owned()).map_err(CodecError::malformed)?,
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Polyline({
-                place_polyline_samples(&mut samples, carrier_transform)?;
-                PolylineCurve::from_scaled_deflection(samples, deflection, scale)
-                    .map_err(|error| CodecError::Malformed(error.to_string()))?
-            })),
             source_object: Some(self.source_association()?),
+            ..Curve::new(
+                CurveId::mint(id.as_str().to_owned()).map_err(CodecError::malformed)?,
+                CurveGeometry::Solved(SolvedCurveGeometry::Polyline({
+                    place_polyline_samples(&mut samples, carrier_transform)?;
+                    PolylineCurve::from_scaled_deflection(samples, deflection, scale)
+                        .map_err(|error| CodecError::Malformed(error.to_string()))?
+                })),
+            )
         });
         if let TextEdgeRepresentation::PolygonPair {
             polygons,
@@ -1484,14 +1468,15 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                 deflection,
             } = self.indexed_polygon(polygons[1], *triangulation)?;
             ir.geometry.curves.push(Curve {
-                parameter_range: None,
-                id: Self::polygon_curve_id(edge, ordinal, true)?,
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Polyline({
-                    place_polyline_samples(&mut samples, carrier_transform)?;
-                    PolylineCurve::from_scaled_deflection(samples, deflection, scale)
-                        .map_err(|error| CodecError::Malformed(error.to_string()))?
-                })),
                 source_object: Some(self.source_association()?),
+                ..Curve::new(
+                    Self::polygon_curve_id(edge, ordinal, true)?,
+                    CurveGeometry::Solved(SolvedCurveGeometry::Polyline({
+                        place_polyline_samples(&mut samples, carrier_transform)?;
+                        PolylineCurve::from_scaled_deflection(samples, deflection, scale)
+                            .map_err(|error| CodecError::Malformed(error.to_string()))?
+                    })),
+                )
             });
         }
         Ok(id)
@@ -1596,11 +1581,10 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
             Some(self.source_association()?),
         ));
         ir.geometry.vertices.push(Vertex {
-            id: vertex_id.clone(),
-            point: point_id,
             tolerance: positive_tolerance(
                 tolerance.get() * uniform_scale(transform.transform)?.get(),
             ),
+            ..Vertex::new(vertex_id.clone(), point_id)
         });
         self.bind_topology(
             TextShapeKind::Vertex,
@@ -1650,10 +1634,8 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                 cache: None,
             });
             ir.geometry.curves.push(Curve {
-                parameter_range: None,
-                id: id.clone(),
-                geometry,
                 source_object,
+                ..Curve::new(id.clone(), geometry)
             });
             if unsolved {
                 let admission = match self.procedural_admission.take() {
@@ -1730,9 +1712,8 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
             let source_object = base.source_object.clone();
             let has_procedural_construction = base.geometry.procedural_construction().is_some();
             ir.geometry.surfaces.push(Surface {
-                id: id.clone(),
-                geometry,
                 source_object,
+                ..Surface::new(id.clone(), geometry)
             });
             if has_procedural_construction {
                 let admission = match self.procedural_admission.take() {

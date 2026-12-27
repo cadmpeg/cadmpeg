@@ -2,6 +2,7 @@
 //! Neutral design values: identities, coordinates, constructions,
 //! selections, and native options.
 
+use cadmpeg_core::json;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{kinds, AxisValue, Construction, FrameValue, PlaneValue};
 use cadmpeg_ir::design::dimension::Dimension;
@@ -176,20 +177,16 @@ pub(super) fn unread<O: MemberOrder>(source: String) -> Option<Selection<O>> {
 }
 
 pub(super) fn boolean_op(record: &Value) -> Option<BooleanOp> {
-    match record.get("operation").and_then(Value::as_str) {
-        Some("join") => Some(BooleanOp::Join),
-        Some("cut") => Some(BooleanOp::Cut),
-        Some("intersect") => Some(BooleanOp::Intersect),
-        _ => None,
-    }
+    let name = record.get("operation")?.as_str()?;
+    let mut operations = super::BOOLEAN_OPS.into_iter();
+    operations
+        .find(|(stated, _)| *stated == name)
+        .map(|(_, op)| op)
 }
 
 pub(super) fn output(record: &Value, bodies: &super::bind::BodyNames) -> SolidOutput {
     let solid_extrude = record["type"] == "extrude"
-        && matches!(
-            record["operation"].as_str(),
-            Some("new_body" | "join" | "cut" | "intersect")
-        )
+        && (record["operation"] == "new_body" || boolean_op(record).is_some())
         && matches!(
             record["profiles"]["type"].as_str(),
             Some("all" | "curves" | "sided_curves")
@@ -218,20 +215,12 @@ pub(super) fn body_targets(record: &Value, bodies: &super::bind::BodyNames) -> T
     else {
         return Targets::unread(Anchor::Input);
     };
-    named_bodies(names, bodies).map_or_else(|| Targets::unread(Anchor::Input), Targets::Selected)
-}
-
-/// The selection of the bodies `names` lists, each as the result of the feature
-/// that makes it. `None` where a name does not say one feature with one body.
-pub(super) fn named_bodies<O: MemberOrder>(
-    names: &[Value],
-    bodies: &super::bind::BodyNames,
-) -> Option<Selection<O>> {
-    let targets = names.iter().map(|name| {
-        let id = bodies.maker(name.as_str()?)?;
-        Some(PickTarget::FeatureResult(feature_id(&id.to_string())))
-    });
-    named(targets.collect::<Option<_>>()?)
+    if names[..] == [json!("*")] {
+        return Targets::unread(Anchor::Input);
+    }
+    bodies
+        .selection(names)
+        .map_or_else(|| Targets::unread(Anchor::Input), Targets::Selected)
 }
 
 pub(super) fn option(value: &Value) -> Option<NativeOption> {
@@ -279,10 +268,9 @@ pub(super) fn options(record: &Value, skip: &[&str]) -> Stated {
 
 #[cfg(test)]
 mod tests {
-    use cadmpeg_core::json;
     use cadmpeg_ir::design::options::BodyForm;
 
-    use super::output;
+    use super::{json, output};
 
     #[test]
     fn solid_extrudes_require_a_known_operation_and_profile() {

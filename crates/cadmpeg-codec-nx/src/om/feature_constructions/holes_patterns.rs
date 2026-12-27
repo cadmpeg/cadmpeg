@@ -92,11 +92,6 @@ pub(crate) enum ResolvedPattern {
     },
 }
 
-fn scale_point(point: FinitePoint3, scale: f64) -> Option<FinitePoint3> {
-    let raw = point.get();
-    FinitePoint3::new(Point3::new(raw.x * scale, raw.y * scale, raw.z * scale))
-}
-
 fn skip_hole_depth_tag(bytes: &[u8], at: &mut usize) -> Option<()> {
     let b0 = *bytes.get(*at)?;
     match b0 {
@@ -201,10 +196,8 @@ pub(crate) fn parse_hole_construction(
             };
             if let Some(pt) = resolve_unique_model(model_tables, link.object_id, |table, idx| {
                 let (bytes, _) = table.object(idx)?;
-                parse_model_point(bytes)
-            })
-            .and_then(|pt| scale_point(pt, length_scale))
-            {
+                parse_model_point(bytes, length_scale)
+            }) {
                 if !package_points.contains(&pt) {
                     package_points.push(pt);
                 }
@@ -511,15 +504,12 @@ fn parse_circular_pattern(
         let Some(axis_link) = ext_links.get(axis_tok.value()) else {
             continue;
         };
-        let Some(mut axis) =
-            resolve_unique_model(model_tables, axis_link.object_id, |table, idx| {
-                let (bytes, _) = table.object(idx)?;
-                parse_axis_object(bytes)
-            })
-        else {
+        let Some(axis) = resolve_unique_model(model_tables, axis_link.object_id, |table, idx| {
+            let (bytes, _) = table.object(idx)?;
+            parse_axis_object(bytes, length_scale)
+        }) else {
             continue;
         };
-        axis.origin = scale_point(axis.origin, length_scale)?;
         let Some(count) = resolve_named_count(count_tok.value(), ext_links, exp_tables) else {
             continue;
         };

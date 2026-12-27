@@ -12,7 +12,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 
 use super::operation::ReadOperation;
-use super::{NamedProperty, PropertyRecord};
+use super::PropertyRecord;
 use crate::loss::FreecadLossCode;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -100,17 +100,13 @@ pub(super) fn read_cleanup(
     ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
 ) -> Result<Option<ReadCleanup>, CodecError> {
-    let refine = match super::unique_named_property(properties, "Refine") {
-        NamedProperty::Present(property) => {
-            Some(required!(super::direct_bool_value(ctx, property)?))
-        }
-        NamedProperty::Absent => None,
-        NamedProperty::Duplicate => return Ok(None),
+    let refine = match super::property(properties, "Refine") {
+        Some(property) => Some(required!(super::direct_bool_value(ctx, property)?)),
+        None => None,
     };
-    let fuzzy = match super::unique_named_property(properties, "FuzzyTolerance") {
-        NamedProperty::Present(property) => Some(required!(read_fuzzy(ctx, property)?)),
-        NamedProperty::Absent => None,
-        NamedProperty::Duplicate => return Ok(None),
+    let fuzzy = match super::property(properties, "FuzzyTolerance") {
+        Some(property) => Some(required!(read_fuzzy(ctx, property)?)),
+        None => None,
     };
     Ok(Some(ReadCleanup { refine, fuzzy }))
 }

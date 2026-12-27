@@ -4,7 +4,6 @@
 use std::f64::consts::TAU;
 use std::ops::Range;
 
-use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_ir::eval::arc_chart::{ArcChart, CoordinateArcs};
 use cadmpeg_ir::geometry::{
     nurbs::{
@@ -19,9 +18,11 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3, UnitVector3};
 
 use crate::chunks::{chunk_at, warn_checksum, warn_direct_checksum, ArchiveVersion, BoundedReader};
-use crate::curves::{decode_embedded_curve, error, exact_nurbs, DecodedCurve};
+use crate::decoded_curve::DecodedCurve;
+use crate::geometry_error::error;
 use crate::geometry_error::GeometryError;
 use crate::loss::Diagnostics;
+use crate::nurbs_join::exact_nurbs;
 use crate::settings::{
     bbox, interval, plane, point, vector as native_vector, MillimeterScale, Plane,
 };
@@ -60,13 +61,6 @@ pub(crate) const SUM_SURFACE: Uuid = Uuid::from_canonical([
 pub(crate) const SUM_SURFACE_LEGACY: Uuid = Uuid::from_canonical([
     0x66, 0x5f, 0x63, 0x31, 0x2a, 0x66, 0x4c, 0xce, 0x81, 0xd0, 0xb5, 0xee, 0xbd, 0x9b, 0x54, 0x17,
 ]);
-
-pub(crate) fn is_procedural_class(uuid: Uuid) -> bool {
-    matches!(
-        uuid,
-        REV_SURFACE | REV_SURFACE_LEGACY | SUM_SURFACE | SUM_SURFACE_LEGACY
-    )
-}
 
 #[derive(Debug, Clone)]
 pub(crate) enum TypedSurface {
@@ -242,13 +236,13 @@ pub(crate) fn plane_parameters(
 }
 
 pub(crate) fn decode(
-    ctx: &DecodeContext<'_>,
     data: &[u8],
     class: Uuid,
     range: Range<usize>,
     scale: MillimeterScale,
     archive: ArchiveVersion,
     depth: usize,
+    embedded: &dyn Fn(&mut BoundedReader<'_>, usize) -> Result<DecodedCurve, GeometryError>,
 ) -> Result<(DecodedSurface, Diagnostics), GeometryError> {
     let mut warnings = Diagnostics::new();
     let mut reader = BoundedReader::new(data, range.start, range.end)?;
@@ -269,9 +263,9 @@ pub(crate) fn decode(
     } else if class == CLIPPING_PLANE_SURFACE {
         read_clipping_plane_surface(data, &mut reader, scale, archive, &mut warnings)?
     } else if matches!(class, REV_SURFACE | REV_SURFACE_LEGACY) {
-        read_revolution(ctx, data, &mut reader, scale, archive, depth)?
+        read_revolution(&mut reader, scale, depth, embedded)?
     } else if matches!(class, SUM_SURFACE | SUM_SURFACE_LEGACY) {
-        read_sum(ctx, data, &mut reader, scale, archive, depth)?
+        read_sum(&mut reader, scale, depth, embedded)?
     } else {
         return Err(GeometryError::unsupported(
             range.start,
@@ -453,12 +447,10 @@ fn read_clipping_participation(reader: &mut BoundedReader<'_>) -> Result<(), Geo
 }
 
 fn read_revolution(
-    ctx: &DecodeContext<'_>,
-    data: &[u8],
     reader: &mut BoundedReader<'_>,
     scale: MillimeterScale,
-    archive: ArchiveVersion,
     depth: usize,
+    embedded: &dyn Fn(&mut BoundedReader<'_>, usize) -> Result<DecodedCurve, GeometryError>,
 ) -> Result<DecodedSurface, GeometryError> {
     let version_offset = reader.position();
     let version = reader.u8()?;
@@ -531,7 +523,7 @@ fn read_revolution(
     })?;
     let turn = RationalArc::circular(angular_interval, parameter_interval)
         .ok_or_else(|| error(reader.position(), "revolution intervals are invalid"))?;
-    let mut child = decode_embedded_curve(ctx, data, reader, scale, archive, depth + 1)?;
+    let mut child = embedded(reader, depth + 1)?;
     let profile = child_nurbs(&mut child, version_offset)?;
     let geometry = revolution_nurbs(
         &profile,
@@ -561,12 +553,10 @@ fn child_nurbs(child: &mut DecodedCurve, offset: usize) -> Result<NurbsCurve, Ge
 }
 
 fn read_sum(
-    ctx: &DecodeContext<'_>,
-    data: &[u8],
     reader: &mut BoundedReader<'_>,
     scale: MillimeterScale,
-    archive: ArchiveVersion,
     depth: usize,
+    embedded: &dyn Fn(&mut BoundedReader<'_>, usize) -> Result<DecodedCurve, GeometryError>,
 ) -> Result<DecodedSurface, GeometryError> {
     let version_offset = reader.position();
     if reader.u8()? >> 4 != 1 {
@@ -594,8 +584,8 @@ fn read_sum(
             .get(),
     );
     bbox(reader)?;
-    let mut first = decode_embedded_curve(ctx, data, reader, scale, archive, depth + 1)?;
-    let mut second = decode_embedded_curve(ctx, data, reader, scale, archive, depth + 1)?;
+    let mut first = embedded(reader, depth + 1)?;
+    let mut second = embedded(reader, depth + 1)?;
     let first_nurbs = child_nurbs(&mut first, version_offset)?;
     let second_nurbs = child_nurbs(&mut second, version_offset)?;
     // The record adds its base vector to the two curves, and the neutral
@@ -624,21 +614,6 @@ fn revolution_nurbs(
     let mut surface = NurbsSurface::revolved(profile, axis_origin, axis, turn, false)
         .map_err(|error| GeometryError::malformed(offset, error.to_string()))?;
     if !transposed {
-        surface.transpose_parameter_axes();
-    }
-    Ok(surface)
-}
-
-pub(crate) fn extrusion_nurbs(
-    start: &NurbsCurve,
-    end: &NurbsCurve,
-    path_domain: FiniteVector<2>,
-    transposed: bool,
-    offset: usize,
-) -> Result<NurbsSurface, GeometryError> {
-    let mut surface = NurbsSurface::ruled(start, end, path_domain.get())
-        .map_err(|error| GeometryError::malformed(offset, error.to_string()))?;
-    if transposed {
         surface.transpose_parameter_axes();
     }
     Ok(surface)

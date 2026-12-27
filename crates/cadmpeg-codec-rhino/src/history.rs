@@ -746,11 +746,8 @@ fn record_keys(records: &[HistoryRecord]) -> Vec<String> {
     records
         .iter()
         .map(|record| {
-            if !record.id.is_nil() && seen.insert(record.id) {
-                format!("{}", record.id)
-            } else {
-                format!("offset-{}", record.source_range.start)
-            }
+            let place = format_args!("offset-{}", record.source_range.start);
+            crate::wire::record_key(&mut seen, record.id, place)
         })
         .collect()
 }

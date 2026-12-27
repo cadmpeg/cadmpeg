@@ -10,7 +10,7 @@
 
 use std::fmt;
 
-mod pretty;
+pub(crate) mod pretty;
 
 pub(crate) use pretty::{PrettyVecRenderer, RenderError};
 

@@ -13,7 +13,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, Length, NonNegativeLength, PositiveLength};
 use cadmpeg_ir::CadIr;
 
-use crate::design::{PmDcUnitDimension, ReadParameter};
+use crate::design::{ParameterIndex, PmDcUnitDimension, ReadParameter};
 use crate::feature::sheet_metal::{style::Style, unfold};
 use crate::feature::FeatureInventory;
 use crate::loss::InventorLossCode;
@@ -29,37 +29,22 @@ pub(super) fn project(
     read: &[ReadParameter],
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let raw = unique_index(parameters.iter().map(|parameter| {
-        (
-            (
-                parameter.identity.segment_token.as_str(),
-                parameter.identity.record_ordinal,
-            ),
-            parameter,
+    let index = ParameterIndex::new(parameters, read);
+    let properties = crate::record_identity::record_index(&inventory.properties);
+    let named = |style: &Style, reference: PmDcReference| {
+        index.at(
+            style.identity.segment_token.as_str(),
+            reference.record_ordinal()?,
         )
-    }));
-    let properties = property_index(inventory);
-    let values = unique_index(
-        read.iter()
-            .filter(|parameter| parameter.number.is_some())
-            .map(|parameter| (parameter.native_ref.as_str(), parameter)),
-    );
-    let length = |style: &Style, reference: PmDcReference| {
-        let parameter = raw
-            .get(&(
-                style.identity.segment_token.as_str(),
-                reference.record_ordinal()?,
-            ))?
-            .as_ref()?;
-        stored_length(values.get(parameter.id().as_str())?.as_ref()?)
     };
+    let length = |style: &Style, reference| stored_length(named(style, reference)?);
     let style_factor = |style: &Style| {
         let parameter = match style_factor_source(parameters, style) {
             FactorSource::Absent => return StyleFactor::Absent,
             FactorSource::Several => return StyleFactor::Unresolved,
             FactorSource::One(parameter) => parameter,
         };
-        match values.get(parameter.id().as_str()).and_then(Option::as_ref) {
+        match index.read(&parameter.id()) {
             Some(ReadParameter {
                 dimension: PmDcUnitDimension::Dimensionless,
                 number: Some(value),
@@ -83,13 +68,8 @@ pub(super) fn project(
             .filter_map(|parameter| Some((parameter.native_ref.as_ref()?.as_str(), parameter))),
     );
     let binding = |style: &Style, reference: PmDcReference| {
-        let parameter = raw
-            .get(&(
-                style.identity.segment_token.as_str(),
-                reference.record_ordinal()?,
-            ))?
-            .as_ref()?;
-        let parameter = design.get(parameter.id().as_str())?.as_ref()?;
+        let read = named(style, reference)?;
+        let parameter = design.get(read.native_ref.as_str())?.as_ref()?;
         (parameter.kind
             == Some(cadmpeg_ir::design::units::ValueKind::Quantity(
                 cadmpeg_ir::design::units::Quantity::LENGTH,
@@ -174,6 +154,59 @@ pub(super) fn project(
                 )),
             );
         }
+        let enum_setting = |reference: PmDcReference, prefix: &str| {
+            reference
+                .record_ordinal()
+                .and_then(|ordinal| {
+                    properties.get(&(style.identity.segment_token.as_str(), ordinal))
+                })
+                .and_then(Option::as_ref)
+                .and_then(|property| crate::feature::sheet_metal::operands::enumeration(property))
+                .and_then(|(family, value)| {
+                    cadmpeg_core::text::NonBlankString::new(format!(
+                        "inventor:{prefix}:{family}:{value}"
+                    ))
+                })
+                .map(|text| {
+                    cadmpeg_ir::design::options::NativeOption::Text(Dimension::Literal(text))
+                })
+        };
+        let length_setting = |reference: PmDcReference| {
+            let value = length(style, reference)?;
+            Some(cadmpeg_ir::design::options::NativeOption::Length(
+                binding(style, reference).map_or(Dimension::Literal(value), Dimension::Parameter),
+            ))
+        };
+        for (key, option) in [
+            (
+                cadmpeg_ir::codec_name!("inventor:corner_relief_form"),
+                enum_setting(style.corner_relief_form, "corner_relief"),
+            ),
+            (
+                cadmpeg_ir::codec_name!("inventor:corner_relief_size"),
+                length_setting(style.corner_relief_size),
+            ),
+            (
+                cadmpeg_ir::codec_name!("inventor:seam_gap"),
+                length_setting(style.seam_gap),
+            ),
+            (
+                cadmpeg_ir::codec_name!("inventor:minimum_remnant"),
+                length_setting(style.minimum_remnant),
+            ),
+            (
+                cadmpeg_ir::codec_name!("inventor:transition_form"),
+                enum_setting(style.transition_form, "transition_form"),
+            ),
+            (
+                cadmpeg_ir::codec_name!("inventor:transition_radius"),
+                length_setting(style.transition_radius),
+            ),
+        ] {
+            if let Some(option) = option {
+                rule.source_settings.insert(key, option);
+            }
+        }
     }
     ir.design.sheet_metal_rules.extend(projected);
     ir.design.sheet_metal_rules.sort_by(|a, b| a.id.cmp(&b.id));
@@ -201,20 +234,6 @@ fn style_factor_source<'a>(
         (Some(parameter), None) => FactorSource::One(parameter),
         (Some(_), Some(_)) => FactorSource::Several,
     }
-}
-
-pub(super) fn property_index(
-    inventory: &FeatureInventory,
-) -> std::collections::HashMap<(&str, u32), Option<&crate::feature::PmDcFeatureProperty>> {
-    unique_index(inventory.properties.iter().map(|property| {
-        (
-            (
-                property.identity.segment_token.as_str(),
-                property.identity.record_ordinal,
-            ),
-            property,
-        )
-    }))
 }
 
 struct DocumentRule<'a> {
@@ -340,26 +359,9 @@ pub(super) fn feature_reliefs(
             .iter()
             .map(|style| (style.identity.segment_token.as_str(), style)),
     );
-    let sources = unique_index(
-        inventory
-            .features
-            .iter()
-            .map(|source| (source.id(), source)),
-    );
-    let properties = property_index(inventory);
-    let raw = unique_index(parameters.iter().map(|parameter| {
-        (
-            (
-                parameter.identity.segment_token.as_str(),
-                parameter.identity.record_ordinal,
-            ),
-            parameter,
-        )
-    }));
-    let values = unique_index(
-        read.iter()
-            .map(|parameter| (parameter.native_ref.as_str(), parameter)),
-    );
+    let sources = crate::record_identity::records_by_id(&inventory.features);
+    let properties = crate::record_identity::record_index(&inventory.properties);
+    let index = ParameterIndex::new(parameters, read);
     for feature in &mut ir.design.features {
         let FeatureOperation::SheetMetal(operation) = &mut feature.definition.operation else {
             continue;
@@ -428,12 +430,7 @@ pub(super) fn feature_reliefs(
             })
             .map(ReliefShape::Native);
         let length = |reference: PmDcReference| {
-            let parameter = raw
-                .get(&(token, reference.record_ordinal()?))
-                .and_then(Option::as_ref)?;
-            let parameter = values
-                .get(parameter.id().as_str())
-                .and_then(Option::as_ref)?;
+            let parameter = index.at(token, reference.record_ordinal()?)?;
             Some((parameter.id.clone(), stored_length(parameter)?))
         };
         let positive = |reference| {

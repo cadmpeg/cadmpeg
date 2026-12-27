@@ -19,6 +19,7 @@ use cadmpeg_ir::document::{CadIr, SourceMeta};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{AnnotationBuilder, StreamName};
+use cadmpeg_parasolid::stream::{description_kind, DescriptionKind};
 use cadmpeg_parasolid::xt::attribute::{
     attribute_facts_with_primary, entity_51_records, entity_51_records_in,
 };
@@ -30,7 +31,6 @@ use cadmpeg_parasolid::xt::identity::{
 };
 use cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout;
 use cadmpeg_parasolid::xt::node_kind::NodeKind;
-use cadmpeg_parasolid::xt::stream::{description_kind, DescriptionKind};
 use cadmpeg_parasolid::xt::transfer::attribute::{
     attach_attributes, stream_attributes, StreamAttributes,
 };
@@ -605,9 +605,9 @@ impl XtHostHooks for SldprtXtHost {
                 continue;
             }
             for (kind, target) in [
-                (NodeKind::Face, &mut self.extras.face_bridge_sequences),
-                (NodeKind::Edge, &mut self.extras.edge_use_sequences),
-                (NodeKind::Vertex, &mut self.extras.vertex_use_sequences),
+                (NodeKind::Face, &mut self.extras.sequences.faces),
+                (NodeKind::Edge, &mut self.extras.sequences.edges),
+                (NodeKind::Vertex, &mut self.extras.sequences.vertices),
             ] {
                 target.extend(
                     graph
@@ -641,9 +641,9 @@ impl XtHostHooks for SldprtXtHost {
         }
         if self.read == SiteRead::Current {
             for sequences in [
-                &mut self.extras.face_bridge_sequences,
-                &mut self.extras.edge_use_sequences,
-                &mut self.extras.vertex_use_sequences,
+                &mut self.extras.sequences.faces,
+                &mut self.extras.sequences.edges,
+                &mut self.extras.sequences.vertices,
             ] {
                 sequences.sort_unstable();
                 sequences.dedup();

@@ -48,9 +48,7 @@ fn side_faces<'a>(reader: &Reader<'a>) -> Option<Vec<Option<&'a Face>>> {
 
 /// The lean of the outward normal of `face` along `travel`.
 fn face_lean(reader: &Reader<'_>, face: &Face, travel: UnitVector3) -> Option<f64> {
-    let mut surfaces = reader.context.surfaces.iter();
-    let surface = surfaces.find(|row| row.id == face.surface)?;
-    let lean = lean(&surface.geometry, travel)?;
+    let lean = lean(&reader.context.surface(face)?.geometry, travel)?;
     Some(if face.sense == Sense::Reversed {
         -lean
     } else {

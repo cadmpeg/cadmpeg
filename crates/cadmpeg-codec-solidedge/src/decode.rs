@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Solid Edge document decode.
 
+use cadmpeg_check::validate::admit::{admit, DRAFT_CORE};
 use cadmpeg_core::decode::{ArenaClass, DecodeContext, DecodeDepth, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
@@ -15,7 +16,7 @@ use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
-use cadmpeg_ir::{admit, CadIr, SourceFidelity, DRAFT_CORE};
+use cadmpeg_ir::{CadIr, SourceFidelity};
 
 use crate::{
     assembly, body_records, brep, container, dialect, embedded, extent_proofs, face_names,
@@ -26,7 +27,8 @@ use cadmpeg_container::compound::{
     CompoundEntry, CompoundSnapshot, CompoundStreamEntry, CompoundStreamId,
 };
 use cadmpeg_parasolid::records::PrimaryRecords;
-use cadmpeg_parasolid::xt::stream::{self, TransmitForm};
+use cadmpeg_parasolid::stream;
+use cadmpeg_parasolid::stream::TransmitForm;
 use cadmpeg_parasolid::{precision, OwnedSchemaToken};
 
 pub(crate) fn decode(
@@ -364,12 +366,7 @@ pub(crate) fn decode(
             &mut body.losses,
         )?;
         untyped_material.charge(&design_bodies, &ir, &mut body.losses);
-        body.losses.extend(GivenUpPart::commit_all(
-            given_up,
-            ctx,
-            &mut ir,
-            &mut fidelity,
-        )?);
+        GivenUpPart::commit_all(given_up, ctx, &mut ir, &mut fidelity, &mut body.losses)?;
         if places_occurrences {
             body.losses.push(
                 SolidEdgeLossCode::AttributesPending

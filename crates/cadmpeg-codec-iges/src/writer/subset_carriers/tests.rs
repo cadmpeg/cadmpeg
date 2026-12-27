@@ -36,19 +36,13 @@ fn subset() -> (CadIr, CurveId) {
     let subset = SubsetCurveConstruction::try_new(source_id.clone(), [2.0, 5.0], true, None)
         .expect("a subset of the source");
     let cache = subset.local_cache(&source).expect("a local cache");
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: source_id,
-        geometry: CurveGeometry::Solved(source),
-        source_object: None,
-    });
+    ir.geometry
+        .curves
+        .push(Curve::new(source_id, CurveGeometry::Solved(source)));
     let id = curve_id("cut");
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: id.clone(),
-        geometry: CurveGeometry::Solved(cache),
-        source_object: None,
-    });
+    ir.geometry
+        .curves
+        .push(Curve::new(id.clone(), CurveGeometry::Solved(cache)));
     ir.geometry
         .add_procedural_curve(
             &id,

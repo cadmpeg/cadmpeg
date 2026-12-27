@@ -77,7 +77,7 @@ fn binary_product_encoding_recovery_keeps_geometry_and_exact_header() {
                 .losses
                 .iter()
                 .any(|loss| loss.code == SatLossCode::HeaderMetadataNoncanonical.kind()));
-            assert!(cadmpeg_ir::validate_neutral(recovered.ir())
+            assert!(cadmpeg_check::validate::validate_neutral(recovered.ir())
                 .unwrap()
                 .is_ok());
         }
@@ -103,7 +103,7 @@ fn text_record_count_metadata_recovery_keeps_geometry_and_exact_header() {
                 .losses
                 .iter()
                 .any(|loss| loss.code == SatLossCode::HeaderMetadataNoncanonical.kind()));
-            assert!(cadmpeg_ir::validate_neutral(recovered.ir())
+            assert!(cadmpeg_check::validate::validate_neutral(recovered.ir())
                 .unwrap()
                 .is_ok());
         }
@@ -128,7 +128,7 @@ fn text_header_metadata_recovery_preserves_geometry_and_exact_header() {
             let header_end = source.match_indices('\n').nth(2).unwrap().0 + 1;
             let recovered = recover_keeping_header(source.as_bytes(), &expected, header_end);
             assert!(!recovered.report().losses.is_empty());
-            assert!(cadmpeg_ir::validate_neutral(recovered.ir())
+            assert!(cadmpeg_check::validate::validate_neutral(recovered.ir())
                 .unwrap()
                 .findings
                 .iter()
@@ -952,7 +952,9 @@ plane-surface $-1 0 0 0 0 0 1 1 0 0 forward_v I I I I #\nEnd-of-ACIS-data\n";
             .data(),
         Some(source.as_slice())
     );
-    assert!(cadmpeg_ir::validate_neutral(result.ir()).unwrap().is_ok());
+    assert!(cadmpeg_check::validate::validate_neutral(result.ir())
+        .unwrap()
+        .is_ok());
 }
 
 #[test]

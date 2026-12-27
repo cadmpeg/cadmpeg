@@ -99,6 +99,17 @@ hides its mesh. An item scoped to one occurrence is assigned to the shared
 carrier once; `layer.item-instance-widened` reports this change of scope.
 `layer.item-without-carrier` names each omitted layer item by kind and identity.
 
+### Saved views
+
+A saved 3D view of a model, which no drawing sheet lists, decodes as a drawing
+record of the kind view: its name, camera, section plane, and what it shows. A
+view names products, occurrences, bodies, and dimensions. Other annotations have
+no neutral member in a view, and `drawing.view-annotations-unnamed` gives their
+number for each view. `drawing.view-count-differs` reports a file that states
+another number of views than it holds. The default view is the source setting
+`step:default_view`, with `drawing.default-view-unstated`. A view without one
+camera keeps its name, and `drawing.fact-unstated` names what is missing.
+
 ### PMI paths and parameter values
 
 A curve-length dimension retains its edge path. Connected occurrence paths use

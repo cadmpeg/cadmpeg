@@ -58,7 +58,7 @@ impl Apex {
 
 pub(super) fn trim(
     ctx: &DecodeContext<'_>,
-    chart: &FaceChart<'_>,
+    chart: &FaceChart<'_, '_>,
     face: &Face,
     face_loops: &[Vec<&Coedge>],
 ) -> Result<Option<(Vec<Trace>, Apex)>, ResourceLimit> {
@@ -197,20 +197,17 @@ pub(super) fn trim(
             loop_: (*loop_id).clone(),
             ring,
             edge: Edge {
-                id: edge_id.clone(),
-                carrier: EdgeCarrier::unbounded(None),
                 ends: Some(EdgeEnds::new(vertex.clone(), vertex.clone())),
                 tolerance: PositiveLength::new(*distance),
+                ..Edge::new(edge_id.clone(), EdgeCarrier::unbounded(None))
             },
-            coedge: Coedge {
-                id: coedge_id.clone(),
-                owner_loop: (*loop_id).clone(),
-                edge: edge_id,
-                radial_next: coedge_id,
-                sense: Sense::Forward,
-                pcurves: Vec::new(),
-                use_curve: None,
-            },
+            coedge: Coedge::new(
+                coedge_id.clone(),
+                (*loop_id).clone(),
+                edge_id,
+                coedge_id,
+                Sense::Forward,
+            ),
             vertex: vertex.clone(),
         },
     )))

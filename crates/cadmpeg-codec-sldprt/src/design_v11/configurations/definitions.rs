@@ -140,8 +140,8 @@ pub(in crate::design_v11) fn project(
                     record.overrides.features.insert(
                         feature_id,
                         FeatureStateOverride {
-                            suppressed: None,
                             definition: Some(definition),
+                            ..FeatureStateOverride::new()
                         },
                     );
                 }
@@ -225,8 +225,8 @@ pub(in crate::design_v11) fn project(
             };
             if definition != *inherited {
                 let state = FeatureStateOverride {
-                    suppressed: None,
                     definition: Some(definition),
+                    ..FeatureStateOverride::new()
                 };
                 let features = &mut record.overrides.features;
                 features.insert(feature.id.clone(), state);

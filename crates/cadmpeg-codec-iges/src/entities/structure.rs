@@ -20,10 +20,10 @@ use crate::parameter::{
     ParameterRecord, ResolvedGroups, TokenValue, TrailingPointerAnalysis,
 };
 use crate::profile::{assembly_item_type, dimension_type, group_type, solid_instance_target_type};
+use cadmpeg_check::draft::{CommitSession, ModelDraft};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::graph::keyed_cycles;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::draft::{CommitSession, ModelDraft};
 use cadmpeg_ir::geometry::{
     nurbs::NurbsCurve, parallel, SolvedCurveGeometry, SolvedSurfaceGeometry,
 };
@@ -1577,19 +1577,17 @@ fn plane_face_draft(
         let coedge_id = crate::ids::coedge(&stem.slot(boundary_index));
 
         ctx.charge_entities(1, "iges_geometry_structure")?;
-        candidate.geometry_mut().coedges.push(Coedge {
-            id: coedge_id.clone(),
-            owner_loop: loop_id.clone(),
-            edge: edge_id,
-            radial_next: coedge_id.clone(),
-            sense: if winding == BoundaryWinding::Reversed {
+        candidate.geometry_mut().coedges.push(Coedge::new(
+            coedge_id.clone(),
+            loop_id.clone(),
+            edge_id,
+            coedge_id.clone(),
+            if winding == BoundaryWinding::Reversed {
                 Sense::Reversed
             } else {
                 Sense::Forward
             },
-            pcurves: Vec::new(),
-            use_curve: None,
-        });
+        ));
         let ring_coedges = vec![coedge_id];
         let Ok(ring) = cadmpeg_ir::topology::LoopRing::new(ring_coedges, Vec::new()) else {
             return Err("legacy plane loop ring is invalid".into());
@@ -1612,14 +1610,14 @@ fn plane_face_draft(
 
     ctx.charge_entities(1, "iges_geometry_structure")?;
     candidate.geometry_mut().faces.push(Face {
-        id: face_id.clone(),
-        shell: shell_id.clone(),
-        surface: crate::ids::surface(&crate::ids::Stem::directory(surface_sequence)),
-        sense: Sense::Forward,
-        loops: face_loops,
-        name: None,
-        color: None,
         tolerance,
+        ..Face::new(
+            face_id.clone(),
+            shell_id.clone(),
+            crate::ids::surface(&crate::ids::Stem::directory(surface_sequence)),
+            Sense::Forward,
+            face_loops,
+        )
     });
     let shell = Shell::new(shell_id.clone(), region_id.clone());
 
@@ -1635,15 +1633,10 @@ fn plane_face_draft(
     ));
 
     ctx.charge_entities(1, "iges_geometry_structure")?;
-    candidate.geometry_mut().bodies.push(Body {
-        id: body_id,
-        kind: BodyKind::Sheet,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
+    candidate
+        .geometry_mut()
+        .bodies
+        .push(Body::new(body_id, BodyKind::Sheet));
     candidate.model_mut().finalize();
     Ok(candidate)
 }
@@ -2195,14 +2188,12 @@ pub(super) fn project(
     let sheet_identity = |record: &'_ ParameterRecord| -> Option<(i64, Vec<u8>)> {
         record.integer(2).zip(record.string(3).map(<[u8]>::to_vec))
     };
-    let mut sheets_by_identity = BTreeMap::<_, usize>::new();
-    for identity in directory
-        .iter()
-        .filter(|entry| entry.entity_type == 406 && entry.form == 33)
-        .filter_map(|entry| sheet_identity(records.get(&entry.sequence)?))
-    {
-        *sheets_by_identity.entry(identity).or_default() += 1;
-    }
+    let unique_sheets = cadmpeg_core::decode::unique_keys(
+        directory
+            .iter()
+            .filter(|entry| entry.entity_type == 406 && entry.form == 33)
+            .filter_map(|entry| sheet_identity(records.get(&entry.sequence)?)),
+    );
     let mut decoded = BTreeSet::new();
     let mut losses = Vec::new();
     let planar_pairs = PlanarPairBudget::new(limits);
@@ -2389,7 +2380,7 @@ pub(super) fn project(
             }
             33 => {
                 let unique_identity = sheet_identity(record)
-                    .is_some_and(|identity| sheets_by_identity.get(&identity) == Some(&1));
+                    .is_some_and(|identity| unique_sheets.contains(&identity));
                 let sole_sheet_id = owners.first().is_some_and(|owner| {
                     records.get(owner).is_some_and(|owner_record| {
                         trailing_groups(trailing_pointer_analysis, owner_record.directory_sequence)

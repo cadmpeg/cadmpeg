@@ -9,7 +9,7 @@ use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use super::{faces_by_inverted_boundary, MeasureSession};
 use crate::body::BodyInput;
 use crate::boundary::EdgeGeometry;
-use crate::canonical::placement::Placement;
+use crate::cached_values::Placement;
 use crate::context::{Eval, Work};
 use crate::edges::measure_edge;
 use crate::face::{FaceInput, FaceResult};

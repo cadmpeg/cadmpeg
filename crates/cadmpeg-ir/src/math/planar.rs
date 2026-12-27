@@ -2,7 +2,7 @@
 //! Planar intersection arithmetic with scaled products.
 
 use super::{
-    sum::{fast_dot, ExactSignedSum},
+    sum::{fast_dot, two_sum, ExactSignedSum},
     Point2,
 };
 use crate::math::portable::Portable;
@@ -174,13 +174,6 @@ fn fast_polygon_area_twice(points: &[Point2]) -> Option<FiniteReal> {
     fn in_safe_range(v: f64) -> bool {
         let a = v.abs();
         a == 0.0 || (SAFE_LOW..=SAFE_HIGH).contains(&a)
-    }
-    #[inline]
-    fn two_sum(a: f64, b: f64) -> (f64, f64) {
-        let s = a + b;
-        let bb = s - a;
-        let e = (a - (s - bb)) + (b - bb);
-        (s, e)
     }
     let n = points.len();
     if !(3..=(1 << 20)).contains(&n) {

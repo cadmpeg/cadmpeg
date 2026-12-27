@@ -699,6 +699,7 @@ fn history_pcurve_use_has_no_invented_parameter_interval() {
         &mut out,
         &records,
         crate::brep::emit::CoedgeDecodeInputs {
+            ctx: &cadmpeg_core::decode::test_support::service_decode_context(),
             token_table: &table,
             save_format_major: None,
         },
@@ -1480,14 +1481,36 @@ fn cacheless_par_int_cur_on_analytic_cylinder_recovers_exact_isoline() {
 
 #[test]
 fn cacheless_two_cylinder_intcurve_fits_approximation_and_names_edge() {
-    let (out, carriers, reach) = two_face_shared_edge_walk(
-        cylinder_record(8, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
-        cylinder_record(9, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 2.0, 0.0]),
-        cacheless_int_int_cur_record(7, 0.0, 1.0),
-        [1.0, 0.0, 2.0],
-        [0.0, 1.0, 3.0_f64.sqrt()],
-        [0.0, 1.0],
-    );
+    let quarter = |range: f64| {
+        two_face_shared_edge_walk(
+            cylinder_record(8, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+            cylinder_record(9, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 2.0, 0.0]),
+            cacheless_int_int_cur_record(7, 0.0, range),
+            [1.0, 0.0, 2.0],
+            [0.0, 1.0, 3.0_f64.sqrt()],
+            [0.0, range],
+        )
+    };
+    let ways_assumed = |out: &AsmBrep| {
+        out.losses()
+            .iter()
+            .filter_map(|loss| match loss {
+                crate::brep::loss::AsmLoss::IntersectionWayAssumed { curves } => Some(*curves),
+                _ => None,
+            })
+            .sum::<usize>()
+    };
+    let (out, _, reach) = quarter(1.0);
+    assert!(reach.curves.contains(&7));
+    assert_eq!(ways_assumed(&out), 1);
+
+    let on = |step: u32| {
+        let (sine, cosine) = (std::f64::consts::FRAC_PI_2 * f64::from(step) / 1000.0).sin_cos();
+        cadmpeg_ir::math::Point3::new(cosine, sine, (4.0 - sine * sine).sqrt())
+    };
+    let length: f64 = (0..1000).map(|step| on(step).distance(on(step + 1))).sum();
+    let (out, carriers, reach) = quarter(length);
+    assert_eq!(ways_assumed(&out), 0);
     assert!(reach.curves.contains(&7));
     assert!(reach.undecoded_carriers.is_empty());
     assert_eq!(out.approximated_procedural_curve_edges.len(), 1);
@@ -1508,9 +1531,10 @@ fn cacheless_two_cylinder_intcurve_fits_approximation_and_names_edge() {
     )
     .unwrap();
     let adm: cadmpeg_ir::eval::admission::EvaluationAdmission<'_, '_> = (&ctx).into();
-    let mid = cadmpeg_ir::eval::decode::curve_point_solved(adm, solved, 0.5)
+    let mid = cadmpeg_ir::eval::decode::curve_point_solved(adm, solved, 0.5 * length)
         .unwrap()
         .get();
+    assert!(mid.x > 0.0 && mid.y > 0.0);
     let r1 = (mid.x * mid.x + mid.y * mid.y).sqrt();
     let r2 = (mid.y * mid.y + mid.z * mid.z).sqrt();
     assert!((r1 - 10.0).abs() < 1e-2 && (r2 - 20.0).abs() < 1e-2);

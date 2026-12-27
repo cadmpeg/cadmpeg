@@ -527,8 +527,8 @@ fn a_cleared_reversal_over_its_stored_caps_is_written_and_named() {
 
 #[test]
 fn a_depth_edited_off_its_stored_caps_is_written() {
+    use cadmpeg_ir::changes::Literal;
     use cadmpeg_ir::design::units::{Unit, UnitSymbol};
-    use cadmpeg_ir::edit::Literal;
 
     let travel = |ir: &cadmpeg_ir::CadIr| {
         let mut features = ir.design.features.iter();
@@ -549,10 +549,13 @@ fn a_depth_edited_off_its_stored_caps_is_written() {
     let (written, losses) = edit_and_write(decoded, |ir| {
         let value = cadmpeg_ir::scalar::FiniteReal::new(1500.0).expect("a finite depth");
         let unit = Unit::from(UnitSymbol::Mm);
-        ir.edit(&cadmpeg_ir::report::strictness::Strictness::default())
-            .expect("the design edits")
-            .set_dimension(&depth, Literal::Number { value, unit })
-            .expect("the depth is set");
+        cadmpeg_check::edit::Editor::new(
+            ir,
+            &cadmpeg_ir::report::strictness::Strictness::default(),
+        )
+        .expect("the design edits")
+        .set_dimension(&depth, Literal::Number { value, unit })
+        .expect("the depth is set");
     })
     .expect("the depth writes");
     assert!(
@@ -830,8 +833,8 @@ fn override_alternate(
         .insert(
             name.clone(),
             ParameterOverride {
-                expression: None,
                 value: Some(ParameterValue::Number(value)),
+                ..ParameterOverride::new()
             },
         );
 }

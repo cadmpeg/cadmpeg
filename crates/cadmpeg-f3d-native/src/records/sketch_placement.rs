@@ -139,6 +139,18 @@ pub struct DesignSketchPlacement {
     pub frame: DesignSketchFrame,
 }
 
+/// Whether two matrices in centimetres are stored copies of one placement:
+/// they differ by no more than the rounding of their entries.
+pub fn placements_agree(left: [[f64; 4]; 4], right: [[f64; 4]; 4]) -> bool {
+    const EPS_ENTRY_REL: f64 = 1.0e-10;
+    Transform::from_matrix(left)
+        .zip(Transform::from_matrix(right))
+        .is_some_and(|(left, right)| {
+            let size = left.translation().norm().max(1.0);
+            left.agrees_with(right, EPS_ENTRY_REL * size, EPS_ENTRY_REL)
+        })
+}
+
 /// A finite affine placement with orthonormal basis columns.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "[[f64; 4]; 4]", into = "[[f64; 4]; 4]")]
@@ -154,6 +166,10 @@ impl SketchPlacementMatrix {
         Transform::from_matrix(self.rows())
             .and_then(Transform::orientation)
             .is_some_and(|sign| sign > 0.0)
+    }
+    /// Whether [`placements_agree`] holds for `self` and `other`.
+    pub fn agrees_with(self, other: Self) -> bool {
+        placements_agree(self.rows(), other.rows())
     }
     pub fn iter(&self) -> std::slice::Iter<'_, [f64; 4]> {
         self.0.iter()

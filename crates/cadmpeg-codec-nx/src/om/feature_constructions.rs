@@ -493,6 +493,7 @@ pub(crate) fn parse_revolve_construction(
     model_tables: &[ModelObjectTable<'_>],
     exp_tables: &[ExpressionObjectTable<'_>],
     curve_oid_to_sketch: &BTreeMap<u32, u64>,
+    length_scale: f64,
 ) -> ResolvedRevolve {
     let mut out = ResolvedRevolve::default();
     if payload.get(1..5) != Some(&STD_FEATURE_HEADER) {
@@ -525,7 +526,7 @@ pub(crate) fn parse_revolve_construction(
                         let axis = ext_links.get(axis_tok.value()).and_then(|link| {
                             resolve_unique_model(model_tables, link.object_id, |table, idx| {
                                 let (bytes, _) = table.object(idx)?;
-                                parse_axis_object(bytes)
+                                parse_axis_object(bytes, length_scale)
                             })
                         });
                         let start_exp =
@@ -826,6 +827,7 @@ pub(crate) fn parse_draft_construction(
     ext_links: &ExtLinkTable,
     model_tables: &[ModelObjectTable<'_>],
     exp_tables: &[ExpressionObjectTable<'_>],
+    length_scale: f64,
     tolerances: &Tolerances,
 ) -> ResolvedDraft {
     let mut out = ResolvedDraft::default();
@@ -851,7 +853,7 @@ pub(crate) fn parse_draft_construction(
             }
         }
         if let Some(plane) = resolve_unique_model(model_tables, link.object_id, |table, idx| {
-            parse_datum_plane(table, idx, tolerances)
+            parse_datum_plane(table, idx, length_scale, tolerances)
         }) {
             if !planes.contains(&plane) {
                 planes.push(plane);
@@ -889,7 +891,7 @@ pub(crate) fn parse_mirror_construction(
             continue;
         };
         if let Some(plane) = resolve_unique_model(model_tables, link.object_id, |table, idx| {
-            parse_datum_plane(table, idx, tolerances)
+            parse_datum_plane(table, idx, length_scale, tolerances)
         }) {
             if !planes.contains(&plane) {
                 planes.push(plane);
