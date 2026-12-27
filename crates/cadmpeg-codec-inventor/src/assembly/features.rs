@@ -26,7 +26,7 @@ use cadmpeg_core::CodecError;
 use serde::{Deserialize, Serialize};
 
 use crate::assembly::changed_solids::{participant_body, PARTICIPANT_BODY_TYPE};
-use crate::assembly::SegmentIndex;
+use crate::assembly::segment_records::SegmentRecords;
 use crate::pmdc::{PmDcReference, PmDcReferenceList};
 use crate::reader::Cursor;
 use crate::record_identity::{RecordIdentity, RecordPayload};
@@ -149,18 +149,9 @@ pub(crate) fn joins(
         items: design.feature_item_records,
         ..FeatureJoins::default()
     };
-    for segment in &document.segments {
-        if segment.kind != SegmentKind::AmDc {
-            continue;
-        }
-        let Some(version) = segment.readable_version() else {
-            continue;
-        };
-        let Some(table) = segment.record_table() else {
-            continue;
-        };
+    for (segment, version, table) in document.readable_tables(&[SegmentKind::AmDc]) {
         let token = segment.pair.token.as_str();
-        let records = SegmentIndex::new(token, Some(version), table);
+        let records = SegmentRecords::new(token, version, &table.records);
         let mut paths: HashMap<u32, Vec<Vec<u32>>> = HashMap::new();
         for record in &table.records {
             if record.type_id != PARTICIPANT_BODY_TYPE {

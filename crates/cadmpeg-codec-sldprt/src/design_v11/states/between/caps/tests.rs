@@ -67,11 +67,11 @@ fn faces_at(ir: &CadIr, z: f64) -> Vec<FaceId> {
 
 fn end_face(producer: i64, end: i64) -> NameEntry {
     NameEntry {
-        name: None,
         native: Some(NativeName {
             codec: cadmpeg_ir::codec_id!("sldprt"),
             value: NativeNameValue::Integers(vec![40, producer, 1, 0, end, 100_000]),
         }),
+        ..NameEntry::new()
     }
 }
 
@@ -101,8 +101,8 @@ fn named_side_faces(sides: &[FaceId]) -> BTreeMap<EntityRef, NameEntry> {
 
 fn held(ir: &CadIr, names: BTreeMap<EntityRef, NameEntry>) -> HeldState {
     HeldState {
-        records: ir.geometry.clone(),
         names,
+        ..HeldState::new(ir.geometry.clone())
     }
 }
 
@@ -183,11 +183,11 @@ fn the_caps_of_an_extrusion_in_its_state_pick_the_regions_they_bound() {
 
 fn side_face(producer: i64, local: i64) -> NameEntry {
     NameEntry {
-        name: None,
         native: Some(NativeName {
             codec: cadmpeg_ir::codec_id!("sldprt"),
             value: NativeNameValue::Integers(vec![74, producer, 1, 0, local]),
         }),
+        ..NameEntry::new()
     }
 }
 

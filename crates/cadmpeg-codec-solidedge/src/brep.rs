@@ -104,6 +104,9 @@ struct Emitted {
     ends: BTreeMap<u32, (Option<[Point3; 2]>, f64)>,
     fit_tolerances: BTreeMap<CurveId, f64>,
     departures: BTreeMap<CurveId, f64>,
+    /// The refined charts of the edge curves that have a support without a
+    /// solved carrier, keyed by curve node.
+    model_charts: BTreeMap<u32, crate::trace::Traced>,
     constructions: Vec<ChartConstruction>,
 }
 
@@ -1287,6 +1290,8 @@ pub(crate) fn project(
         &edges,
         &edge_reads,
     )?;
+    emitted.model_charts =
+        refine_model_charts(ctx, &ir, CarrierSource { nodes, stream }, &emitted)?;
     for edge in edges {
         let (Some(node), Some(Ok(read))) = (nodes.get(&edge).copied(), edge_reads.get(&edge))
         else {
@@ -1774,7 +1779,8 @@ fn emit_chart(
         Err(crate::chart::ChartError::Refusal(error)) => return Err(error),
     };
     let document_linear = ir.tolerances.linear.get();
-    let departure = crate::trace::conform(ctx, nodes, &mut chart, ends, document_linear)?;
+    let on_model = emitted.model_charts.remove(&curve_index);
+    let departure = crate::trace::conform(ctx, nodes, &mut chart, ends, document_linear, on_model)?;
     let sides = chart.supports.map(|support| IntcurveSupportSide {
         surface: Some(resolved_surface(nodes, stream, support)),
         ..IntcurveSupportSide::new()
@@ -2104,6 +2110,69 @@ fn sample_edges(
         }
     }
     Ok(samples)
+}
+
+/// The refined charts of the edge curves that have a support without a solved
+/// carrier, keyed by curve node. One model index serves the whole pass.
+fn refine_model_charts(
+    ctx: &DecodeContext<'_>,
+    ir: &CadIr,
+    source: CarrierSource<'_, '_>,
+    emitted: &Emitted,
+) -> Result<BTreeMap<u32, crate::trace::Traced>, CodecError> {
+    let CarrierSource { nodes, stream } = source;
+    let model = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+    let work = cadmpeg_core::decode::WorkBudget::new(crate::trace::MAX_MODEL_CHART_WORK);
+    let mut charts = BTreeMap::new();
+    for (&curve_index, &(ends, _)) in &emitted.ends {
+        let Some(curve) = nodes.get(&curve_index).copied() else {
+            continue;
+        };
+        let construction = geometry::trim_basis(nodes, curve);
+        if construction.kind() != kind::INTERSECTION
+            || emitted.curves.contains_key(&curve_id(stream, curve_index))
+            || !construction
+                .pointer_array::<2>("surface")
+                .is_some_and(|pair| pair.iter().any(|index| lacks_solved_carrier(nodes, *index)))
+        {
+            continue;
+        }
+        let chart = match crate::chart::project(ctx, nodes, construction) {
+            Ok(chart) => chart,
+            Err(crate::chart::ChartError::Data(_)) => continue,
+            Err(crate::chart::ChartError::Refusal(error)) => return Err(error),
+        };
+        let supports = chart
+            .supports
+            .map(|support| resolved_surface(nodes, stream, support));
+        if let Some(traced) = crate::trace::refine_on_model(
+            ctx,
+            &model,
+            &supports,
+            &chart,
+            ends,
+            ir.tolerances.linear.get(),
+            &work,
+        )? {
+            charts.insert(curve_index, traced);
+        }
+    }
+    Ok(charts)
+}
+
+/// Whether the surface node is of a kind that the reader states as a
+/// construction.
+fn lacks_solved_carrier(nodes: &Nodes<'_>, index: u32) -> bool {
+    nodes.get(&index).is_some_and(|node| {
+        matches!(
+            node.kind(),
+            kind::BLEND_SURF
+                | kind::BLEND_BOUND
+                | kind::OFFSET_SURF
+                | kind::SWEPT_SURF
+                | kind::SPUN_SURF
+        )
+    })
 }
 
 fn ring_vertex(

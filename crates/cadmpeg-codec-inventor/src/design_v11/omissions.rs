@@ -4,6 +4,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use cadmpeg_asm::brep::records::BodyNativeKey;
+use cadmpeg_core::decode::ResourceLimits;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::outputs::unstated_outputs;
@@ -73,7 +74,7 @@ fn sole_asm_keys(body_keys: &[BodyNativeKey]) -> HashMap<&str, u64> {
 }
 
 pub(crate) fn charge(
-    token: NativeToken,
+    (limits, token): (&ResourceLimits, NativeToken),
     ir: &CadIr,
     reads: Reads<'_>,
     (results, bodies): (&[FeatureResult], &HashMap<String, BodyId>),
@@ -89,7 +90,7 @@ pub(crate) fn charge(
         })
     };
     ir.evaluation_resolver().resolve_each(
-        &cadmpeg_core::decode::ResourceLimits::default(),
+        limits,
         |evaluation| {
             let after = evaluation.of.state().and_then(Position::feature);
             after.is_some_and(holds_result)

@@ -123,7 +123,7 @@ fn controller_fillets_state_the_settings_of_padded_flag_runs(decoded: &DecodeRes
 
 fn controller_manifest_feature_families_and_closed_bodies(decoded: &DecodeResult) {
     let ir = decoded.ir();
-    let validation = cadmpeg_ir::validate_neutral(ir).unwrap();
+    let validation = cadmpeg_check::validate::validate_neutral(ir).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     assert!(ir.design.features.len() > 1);
     let operations = ir

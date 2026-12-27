@@ -2,7 +2,7 @@
 //! What the partial loft and the partial sweep share: the native features of
 //! one kind, their source records, and every slot the record fills.
 
-use cadmpeg_core::decode::{unique_index, DecodeContext};
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -11,7 +11,7 @@ use cadmpeg_ir::CadIr;
 
 use super::feature_options::parameter_option;
 use super::operations::boolean;
-use crate::design::{PmDcParameter, ReadParameter};
+use crate::design::{ParameterIndex, PmDcParameter, ReadParameter};
 use crate::feature::operation::BodyBoolean;
 use crate::feature::{
     FeatureInventory, PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind,
@@ -26,10 +26,7 @@ pub(super) struct Operands<'a, P> {
 
 impl<'a, P: Fn(u32) -> Option<&'a PmDcFeatureProperty>> Operands<'a, P> {
     pub(super) fn record(&self, reference: PmDcReference) -> Option<&'a PmDcFeatureProperty> {
-        let ordinal = reference
-            .record_ordinal()
-            .filter(|_| reference.qualified())?;
-        (self.property)(ordinal).filter(|record| {
+        (self.property)(reference.record_ordinal()?).filter(|record| {
             record.identity.segment_token == self.source.identity.segment_token
                 && record.save_version_major == self.source.save_version_major()
         })
@@ -89,35 +86,9 @@ pub(super) fn project<'a, P>(
         parameters,
         reads,
     } = records;
-    let sources = unique_index(
-        inventory
-            .features
-            .iter()
-            .map(|source| (source.id(), source)),
-    );
-    let properties = unique_index(inventory.properties.iter().map(|property| {
-        (
-            (
-                property.identity.segment_token.as_str(),
-                property.identity.record_ordinal,
-            ),
-            property,
-        )
-    }));
-    let parameters = unique_index(parameters.iter().map(|parameter| {
-        (
-            (
-                parameter.identity.segment_token.as_str(),
-                parameter.identity.record_ordinal,
-            ),
-            parameter,
-        )
-    }));
-    let reads = unique_index(
-        reads
-            .iter()
-            .map(|parameter| (parameter.native_ref.as_str(), parameter)),
-    );
+    let sources = crate::record_identity::records_by_id(&inventory.features);
+    let properties = crate::record_identity::record_index(&inventory.properties);
+    let parameters = ParameterIndex::new(parameters, reads);
     for feature in &mut ir.design.features {
         let FeatureOperation::Native {
             kind: native,
@@ -151,17 +122,10 @@ pub(super) fn project<'a, P>(
             continue;
         };
         ctx.charge_entities(1, kind.charge)?;
-        let parameter = |ordinal| {
-            parameters
-                .get(&(token, ordinal))
-                .and_then(Option::as_ref)
-                .and_then(|raw| reads.get(raw.id().as_str()))
-                .and_then(Option::as_ref)
-                .copied()
-        };
+        let parameter = |ordinal| parameters.at(token, ordinal);
         let mut options = native_options.clone();
         for (slot, reference) in source.properties.references().iter().enumerate() {
-            let Some(ordinal) = reference.record_ordinal().filter(|_| reference.qualified()) else {
+            let Some(ordinal) = reference.record_ordinal() else {
                 continue;
             };
             let key = cadmpeg_ir::design::names::CodecName::new(
@@ -169,7 +133,7 @@ pub(super) fn project<'a, P>(
                 &format!("{}_slot_{slot}", kind.word),
             )
             .ok_or_else(|| CodecError::malformed("Inventor feature slot key is blank"))?;
-            let value = parameter(ordinal).map(parameter_option).or_else(|| {
+            let value = parameter(ordinal).and_then(parameter_option).or_else(|| {
                 property(ordinal).and_then(|record| match record.kind {
                     PmDcFeaturePropertyKind::Boolean { value, .. } => {
                         Some(NativeOption::Bool(Dimension::Literal(value)))

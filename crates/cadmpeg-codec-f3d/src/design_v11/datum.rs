@@ -260,7 +260,7 @@ fn offset_parent(source: &mut Source<'_>, distance: &ScalarDimension) -> Option<
         offset_parent_witness(&work_plane(source.scope, &source.read.tolerances)?, value)?;
     let mut pick = match offset_recipe_parent_record(source) {
         Some(record) => read::named(PickTarget::Native { within: None }, record),
-        None => selections::picked(PickTarget::Native { within: None }),
+        None => Picked::new(PickTarget::Native { within: None }),
     };
     pick.witness = Some(witness);
     source.mark(
@@ -471,8 +471,7 @@ fn extra_offset_zero(
 
 fn design_stream(source: &Source<'_>) -> Result<String, &'static str> {
     cadmpeg_f3d_native::ids::native_stream(&source.scope.id)
-        .and_then(|stream| stream.strip_prefix("f3d:"))
-        .and_then(cadmpeg_core::text::percent_decoded)
+        .and_then(cadmpeg_f3d_native::ids::stream_entry_name)
         .ok_or("its stream is not a Design stream")
 }
 
@@ -760,7 +759,7 @@ fn angle_with_one_selection(source: &mut Source<'_>) -> Option<Result<RuleReadin
         };
         let parent = match parent {
             Some(witness) => {
-                let mut pick = selections::picked(PickTarget::Native { within: None });
+                let mut pick = Picked::new(PickTarget::Native { within: None });
                 pick.witness = Some(witness);
                 source.mark(
                     "value.element.value.inputs.1.reference.value.picks.value.0.witness",

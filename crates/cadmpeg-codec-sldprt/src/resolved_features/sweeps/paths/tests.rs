@@ -134,8 +134,11 @@ fn a_closed_spline_is_a_path() {
         false,
     )
     .unwrap();
-    let mut spline = placed(0, [0.0, 0.0], [0.0, 0.0]);
-    spline.geometry = SketchGeometry::nurbs(curve);
+    let spline = Curve {
+        geometry: SketchGeometry::nurbs(curve),
+        ends: Some([Point3::new(0.0, 0.0, 0.0); 2]),
+        ..placed(0, [0.0, 0.0], [1.0, 0.0])
+    };
     let read = ordered(vec![spline], |_| false).unwrap();
     assert_eq!(read.curves.len(), 1);
     assert!(read.orientation_assumed);

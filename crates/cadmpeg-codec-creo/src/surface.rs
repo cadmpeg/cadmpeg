@@ -3299,17 +3299,13 @@ fn row_candidates(
     result.dedup_by_key(|(row, _)| row.offset);
     result
         .retain(|(row, _)| frame_containing(&fields.parameters, row.offset, |span| span).is_none());
-    let mut counts = BTreeMap::<u32, [usize; 2]>::new();
-    for (row, anchored) in &result {
-        let [total, starts] = counts.entry(row.id).or_default();
-        *total += 1;
-        *starts += usize::from(*anchored);
-    }
+    let unique_ids = cadmpeg_core::decode::unique_keys(result.iter().map(|(row, _)| row.id));
+    let anchors = result.iter().filter(|(_, anchored)| *anchored);
+    let unique_anchors = cadmpeg_core::decode::unique_keys(anchors.map(|(row, _)| row.id));
     let mut repeated = Vec::new();
     let mut rows = Vec::new();
     for (row, anchored) in result {
-        let [total, starts] = counts[&row.id];
-        if total == 1 || (anchored && starts == 1) {
+        if unique_ids.contains(&row.id) || (anchored && unique_anchors.contains(&row.id)) {
             rows.push(row);
         } else if anchored {
             repeated.push(row);
@@ -3872,9 +3868,7 @@ fn named_prototype_frames_cached<'a>(
                         field.get(*length..).is_some_and(|remaining| {
                             remaining.is_empty()
                                 || remaining.first() == Some(&psb::token::COMPOUND_CLOSE)
-                                || prototype_block_close(remaining) == Some(0)
-                                || (family == SurfacePrototypeFamily::Cylinder
-                                    && starts_with_prototype_block_close(remaining))
+                                || starts_with_prototype_block_close(remaining)
                         })
                     };
                     if let Some(length) = bounded_local_system_body_len(field, cache)
@@ -3895,7 +3889,13 @@ fn named_prototype_frames_cached<'a>(
                         bounded = true;
                     }
                 }
-                if let Some(close) = prototype_block_close(&payload[value_offset..value_end]) {
+                let body = &payload[value_offset..value_end];
+                let close = prototype_block_close(body).or_else(|| {
+                    (!bounded && position + 1 == named.len())
+                        .then(|| first_prototype_block_close(body))
+                        .flatten()
+                });
+                if let Some(close) = close {
                     value_end = value_offset + close;
                 } else if !bounded && named_vector_length.is_none() {
                     if let Some(compound_close) = psb::tokens(&payload[value_offset..value_end])
@@ -3946,11 +3946,26 @@ fn prototype_block_close(body: &[u8]) -> Option<usize> {
     })
 }
 
-fn starts_with_prototype_block_close(bytes: &[u8]) -> bool {
-    bytes.starts_with(&[0xf1, psb::token::ENTITY_REF])
-        && psb::reference_id(bytes, 2).is_ok_and(|(reference, end)| {
-            reference != 0 && bytes.get(end) == Some(&psb::token::COMPOUND_CLOSE)
+/// Whether `body` starts with an `f1 f7 <nonzero reference> e3` prototype block
+/// close. The bytes after it belong to the row that owns the prototype and to
+/// the rows after that one. The searched range can end before the `e3`.
+fn starts_with_prototype_block_close(body: &[u8]) -> bool {
+    body.starts_with(&[0xf1, psb::token::ENTITY_REF])
+        && psb::reference_id(body, 2).is_ok_and(|(reference, end)| {
+            reference != 0
+                && body
+                    .get(end)
+                    .is_none_or(|byte| *byte == psb::token::COMPOUND_CLOSE)
         })
+}
+
+/// The start of the first prototype block close in the last field of a
+/// prototype.
+fn first_prototype_block_close(body: &[u8]) -> Option<usize> {
+    (0..body.len()).find(|&start| {
+        body.get(start..)
+            .is_some_and(starts_with_prototype_block_close)
+    })
 }
 
 fn bounded_local_system_body_len(body: &[u8], cache: &scalar::ScalarCache) -> Option<usize> {

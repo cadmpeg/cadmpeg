@@ -1027,9 +1027,9 @@ fn project_sheets(
             }
             .and_then(Angle::new);
             items.push(Placed {
-                drawing: view.clone(),
                 position,
                 rotation,
+                ..Placed::new(view.clone())
             });
         }
         let annotation_count = record.count(2 + view_count * width).unwrap_or_default();

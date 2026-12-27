@@ -60,7 +60,7 @@ fn pick() -> Picked {
             surface: Some(InlineSurface::Cylinder(witness)),
             ..Default::default()
         }),
-        ..super::super::selections::picked(PickTarget::Native { within: None })
+        ..Picked::new(PickTarget::Native { within: None })
     }
 }
 
@@ -354,7 +354,7 @@ mod validated {
         crate::test_support::with_decode_context(|ctx| {
             resolve(ctx, &mut ir, &scope, &mut marks, &mut losses).unwrap();
         });
-        let findings = cadmpeg_ir::validate::validate_neutral(&ir)
+        let findings = cadmpeg_check::validate::validate_neutral(&ir)
             .unwrap()
             .findings
             .iter()

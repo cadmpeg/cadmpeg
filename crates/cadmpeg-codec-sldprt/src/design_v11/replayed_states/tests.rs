@@ -10,15 +10,7 @@ use crate::brep::site::Brep;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 
 fn body() -> Body {
-    Body {
-        id: mint::<BodyId>("sldprt:brep:body#42"),
-        kind: BodyKind::Sheet,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    }
+    Body::new(mint::<BodyId>("sldprt:brep:body#42"), BodyKind::Sheet)
 }
 
 fn withheld(record: &str) -> GivenUpPart {

@@ -43,10 +43,12 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::{DecodeParts, GivenUpPart};
 use cadmpeg_ir::CadIr;
 
+use super::segment_records::SegmentRecords;
 use crate::kernel::{decode_kernel_carrier, ActiveCarrierState};
 use crate::loss::InventorLossCode;
 use crate::reader::Cursor;
-use crate::rse::{select_assembly_carrier, withheld_part, RseInventory, SegmentKind};
+use crate::rse::{select_assembly_carrier, withheld_part};
+use crate::rse::{RseInventory, SegmentKind};
 
 pub(crate) const PARTICIPANT_BODY_TYPE: [u8; 16] = [
     0x4e, 0xe1, 0x9b, 0x65, 0xd5, 0x11, 0x40, 0xf3, 0x10, 0x00, 0x25, 0x97, 0x99, 0x49, 0x09, 0xb5,
@@ -75,22 +77,11 @@ pub(crate) struct ChangedSolids {
     pub(crate) unknown_entries: usize,
 }
 
-use super::SegmentIndex;
-
 pub(crate) fn joins(ctx: &DecodeContext<'_>, document: &RseInventory<'_>) -> ChangedSolids {
     let mut result = ChangedSolids::default();
     let mut descriptors: HashMap<u32, (u32, u8)> = HashMap::new();
     let mut ambiguous: HashSet<u32> = HashSet::new();
-    for segment in &document.segments {
-        if segment.kind != SegmentKind::AmBRep {
-            continue;
-        }
-        let Some(version) = segment.version_major() else {
-            continue;
-        };
-        let Some(table) = segment.record_table() else {
-            continue;
-        };
+    for (_, version, table) in document.record_tables(&[SegmentKind::AmBRep]) {
         for record in &table.records {
             if record.type_id != crate::feature::KERNEL_ENTITY_LINK_TYPE {
                 continue;
@@ -114,17 +105,8 @@ pub(crate) fn joins(ctx: &DecodeContext<'_>, document: &RseInventory<'_>) -> Cha
     }
     let mut named: HashSet<u32> = HashSet::new();
     let mut beads: HashSet<u32> = HashSet::new();
-    for segment in &document.segments {
-        if segment.kind != SegmentKind::AmDc {
-            continue;
-        }
-        let Some(version) = segment.readable_version() else {
-            continue;
-        };
-        let Some(table) = segment.record_table() else {
-            continue;
-        };
-        let records = SegmentIndex::new(segment.pair.token.as_str(), Some(version), table);
+    for (segment, version, table) in document.readable_tables(&[SegmentKind::AmDc]) {
+        let records = SegmentRecords::new(segment.pair.token.as_str(), version, &table.records);
         for record in &table.records {
             if record.type_id == PARTICIPANT_BODY_TYPE {
                 match participant_body(ctx, &records, record.payload, version) {
@@ -176,7 +158,7 @@ pub(crate) fn joins(ctx: &DecodeContext<'_>, document: &RseInventory<'_>) -> Cha
     result
 }
 
-fn weldment_body_indices(records: &SegmentIndex<'_>, payload: View<'_>, version: u8) -> Vec<u32> {
+fn weldment_body_indices(records: &SegmentRecords<'_>, payload: View<'_>, version: u8) -> Vec<u32> {
     let mut cursor = Cursor::new(payload);
     let mut indices = Vec::new();
     while cursor.remaining() >= 4 {
@@ -212,9 +194,9 @@ pub(crate) struct ParticipantBodyJoin {
     pub(crate) unknown: usize,
 }
 
-pub(super) fn participant_body(
+pub(crate) fn participant_body(
     ctx: &DecodeContext<'_>,
-    records: &SegmentIndex<'_>,
+    records: &SegmentRecords<'_>,
     payload: View<'_>,
     version: u8,
 ) -> Result<Option<ParticipantBodyJoin>, CodecError> {
@@ -543,13 +525,14 @@ pub(crate) fn emit(
         ctx.charge_entities(1, "project Inventor weld bead body")?;
         root.bodies.push(body.clone());
     }
-    if joined.cosmetic != 0 {
-        losses.push(InventorLossCode::AssemblyCosmeticWeldNative.note(format!(
-            "Retained the cosmetic weld geometry of the weldment as native records: {} body \
-             descriptor(s) at header index 2 state kind 4 and name no solid.",
-            joined.cosmetic
-        )));
-    }
+    losses.extend(
+        InventorLossCode::AssemblyCosmeticWeldNative.counted(joined.cosmetic, |count| {
+            format!(
+                "Retained the cosmetic weld geometry of the weldment as native records: {count} body \
+             descriptor(s) at header index 2 state kind 4 and name no solid."
+            )
+        }),
+    );
     Ok(Some(remainder))
 }
 

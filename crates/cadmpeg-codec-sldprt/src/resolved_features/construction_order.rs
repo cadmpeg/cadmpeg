@@ -93,23 +93,20 @@ pub(crate) fn assign(
                 own.or_else(|| referenced.get(&feature.source_value()?).copied())
             })
             .collect::<Vec<_>>();
-        let mut claims = HashMap::new();
-        for offset in matches.iter().flatten() {
-            *claims.entry(*offset).or_insert(0usize) += 1;
-        }
+        let claimed_once = cadmpeg_core::decode::unique_keys(matches.iter().flatten().copied());
         let positions = matches
             .iter()
             .enumerate()
             .filter_map(|(index, offset)| {
                 let offset = (*offset)?;
-                (claims[&offset] == 1).then_some((index, offset))
+                claimed_once.contains(&offset).then_some((index, offset))
             })
             .collect::<Vec<_>>();
         let unresolved = matches
             .iter()
             .enumerate()
             .filter(|(index, offset)| {
-                !metadata[*index] && !offset.is_some_and(|offset| claims[&offset] == 1)
+                !metadata[*index] && !offset.is_some_and(|offset| claimed_once.contains(&offset))
             })
             .count();
         if unresolved > 0 {
@@ -180,6 +177,15 @@ pub(crate) fn assign(
                 history.features[index].ordinal = ordinal;
             }
             history.features.sort_by_key(|feature| feature.ordinal);
+        } else {
+            losses.push(
+                SldprtLossCode::HistoryConstructionOrderAssumed.note(format!(
+                    "{} keeps the order of siblings: the feature tree does not reach {} of {} features",
+                    history.id,
+                    history.features.len() - order.len(),
+                    history.features.len()
+                )),
+            );
         }
     }
 }
@@ -416,6 +422,29 @@ mod tests {
         assert!(losses[0]
             .message
             .contains("1 unmatched or ambiguous features"));
+    }
+
+    #[test]
+    fn features_that_the_tree_does_not_reach_charge_the_loss() {
+        let mut history = history();
+        history
+            .features
+            .retain(|feature| feature.name != "unmatched");
+        history.features[0].tree_parent = Some(crate::records::TreeParent::Record {
+            record_id: "missing".into(),
+            source_id: None,
+        });
+        let losses = assigned(
+            &mut history,
+            &[lane(&["Boss", "Sketch", "Mirror"])],
+            &HashMap::new(),
+            Some(0),
+        );
+        assert_eq!(losses.len(), 1);
+        assert_eq!(
+            losses[0].code,
+            SldprtLossCode::HistoryConstructionOrderAssumed.kind()
+        );
     }
 
     /// The lane names `Mirror` and `Boss`. A reference between them stands for `Sketch`, whose

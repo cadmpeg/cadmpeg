@@ -181,11 +181,7 @@ fn settle(strip: &Strip, planar: &[usize], length: f64) -> Result<(), &'static s
             FinitePoint3::new(position).expect("point"),
             None,
         ));
-        ir.geometry.vertices.push(Vertex {
-            id: vertex,
-            point,
-            tolerance: None,
-        });
+        ir.geometry.vertices.push(Vertex::new(vertex, point));
     }
     let flat = ReadFlat {
         face: ReadSelection {

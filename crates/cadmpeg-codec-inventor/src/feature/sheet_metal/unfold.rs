@@ -200,31 +200,29 @@ pub(crate) fn admit(
     selections: &mut Vec<Selection>,
     issues: &mut Vec<RecordIssue>,
 ) -> Result<(), CodecError> {
-    for segment in &document.segments {
-        if segment.kind != SegmentKind::PmApp {
-            continue;
-        }
-        let Some(version) = segment.version_major() else {
-            continue;
-        };
-        let Some(table) = segment.record_table() else {
-            continue;
-        };
+    for (segment, version, table) in document.record_tables(&[SegmentKind::PmApp]) {
         let token = segment.pair.token.key();
         for record in &table.records {
-            let sink =
-                crate::record_identity::RecordSink::new(ctx, token, record.type_id, record.ordinal);
             let parsed = match record.type_id {
-                RULE_TYPE if version_supported(version) => sink.admit(
-                    rules,
-                    parse_rule(ctx, record.payload, version),
-                    "admit Inventor unfold rule",
-                ),
+                RULE_TYPE if version_supported(version) => parse_rule(ctx, record.payload, version)
+                    .and_then(|rule| {
+                        crate::record_identity::push_record(
+                            ctx,
+                            rules,
+                            rule,
+                            token,
+                            record,
+                            "admit Inventor unfold rule",
+                        )
+                    }),
                 SELECTION_TYPE => parse_selection(ctx, record.payload).and_then(|selection| {
                     selection.map_or(Ok(()), |selection| {
-                        sink.push(
+                        crate::record_identity::push_record(
+                            ctx,
                             selections,
                             selection,
+                            token,
+                            record,
                             "admit Inventor unfold-rule selection",
                         )
                     })

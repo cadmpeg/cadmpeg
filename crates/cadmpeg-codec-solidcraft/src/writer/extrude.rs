@@ -12,20 +12,19 @@ use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, Sketch};
 use cadmpeg_ir::design::ops::swept::{
     DraftNeutral, Extrude, ExtrudeOption, ExtrudeOrigin, HoleDraft,
 };
-use cadmpeg_ir::design::options::{
-    BodyForm, Boolean, BooleanOp, LoopNesting, ProfileRef, SymmetricMeasure, Targets,
-};
+use cadmpeg_ir::design::options::{BodyForm, Boolean, LoopNesting, ProfileRef, SymmetricMeasure};
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::regions::Arrangement;
-use cadmpeg_ir::design::selection::{
-    Anchor, OrderedSelection, PickTarget, Picked, Picks, SketchRegion,
-};
+use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget, Picked, Picks, SketchRegion};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::Length;
+use cadmpeg_ir::units::UnitVector3;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
 use super::lower::{Lineage, LoweredFeature};
+use crate::history::boolean_name;
 
 const ORIGIN_PLANE_PARALLEL_TOLERANCE: f64 = 1e-6;
 const ORIGIN_PLANE_OFFSET_TOLERANCE: f64 = 1e-9;
@@ -55,7 +54,8 @@ pub(super) fn record(
     }
     let (sketch, sketch_id, profiles) = profile(ir, lineage, &extrude.profile, extrude.loops)?;
     let operation = operation(extrude.output.boolean.as_ref())?;
-    let normal = super::sketch::fixed_normal(sketch);
+    let normal = lineage.fixed_normals.get(&sketch.id);
+    let normal = normal.and_then(|&[x, y, z]| UnitVector3::new(Vector3::new(x, y, z)));
     let Some(Dimension::Literal(reversed)) = extrude.normal_reversal(normal) else {
         return Err(refuse("has an unsupported direction"));
     };
@@ -94,9 +94,16 @@ pub(super) fn record(
                 extent["distance"] = json!(dim(first)?);
                 extent["distance2"] = json!(dim(second)?);
             }
-            (Limit::AtOrigin, Limit::ThroughAll) => {
+            (start @ (Limit::AtOrigin | Limit::ThroughAll), Limit::ThroughAll) => {
                 extent["distance"] = json!("1 mm");
                 extent["through_all"] = json!(true);
+                if matches!(start, Limit::ThroughAll) {
+                    extent["through_all2"] = json!(true);
+                }
+            }
+            (Limit::ThroughAll, Limit::Amount(first)) => {
+                extent["distance"] = json!(dim(first)?);
+                extent["through_all2"] = json!(true);
             }
             (Limit::AtOrigin | Limit::Amount(_), _) => {
                 return Err(refuse("has an unsupported end limit"));
@@ -343,17 +350,12 @@ pub(super) fn profile<'a>(
 }
 
 pub(super) fn operation(boolean: Option<&Boolean>) -> Result<&'static str, CodecError> {
-    let operation = match boolean {
-        Some(Boolean::NewBody) => "new_body",
-        Some(Boolean::Apply { op, .. }) => match op {
-            BooleanOp::Join => "join",
-            BooleanOp::Cut => "cut",
-            BooleanOp::Intersect => "intersect",
-            _ => return Err(refuse("has an unsupported boolean")),
-        },
-        _ => return Err(refuse("has an unsupported boolean")),
-    };
-    Ok(operation)
+    match boolean {
+        Some(Boolean::NewBody) => Some("new_body"),
+        Some(Boolean::Apply { op, .. }) => boolean_name(op),
+        _ => None,
+    }
+    .ok_or_else(|| refuse("has an unsupported boolean"))
 }
 
 pub(super) fn set_targets(
@@ -361,16 +363,9 @@ pub(super) fn set_targets(
     lineage: &Lineage,
     boolean: Option<&Boolean>,
 ) -> Result<(), CodecError> {
-    if let Some(Boolean::Apply {
-        targets: Some(targets),
-        ..
-    }) = boolean
-    {
-        if *targets != Targets::unread(Anchor::Input) {
-            let Targets::Selected(selection) = targets else {
-                return Err(refuse("has unsupported targets"));
-            };
-            result["targets"] = json!(super::body_ops::bodies(lineage, selection)?);
+    if let Some(Boolean::Apply { targets, .. }) = boolean {
+        if let Some(bodies) = super::body_ops::targets(lineage, targets.as_ref())? {
+            result["targets"] = json!(bodies);
         }
     }
     Ok(())

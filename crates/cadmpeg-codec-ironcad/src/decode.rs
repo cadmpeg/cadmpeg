@@ -255,12 +255,13 @@ pub(crate) fn decode(
         && bodies.features.is_empty()
     {
         let mut source_fidelity = SourceFidelity::new(digest);
-        losses.extend(GivenUpPart::commit_all(
+        GivenUpPart::commit_all(
             bodies.given_up,
             ctx,
             &mut ir,
             &mut source_fidelity,
-        )?);
+            &mut losses,
+        )?;
         let mut decoded = Decoded {
             ir,
             body: {
@@ -369,6 +370,7 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> LossNote {
         AsmLoss::PcurveUndecoded { .. } => IronCadLossCode::PcurveUndecoded,
         AsmLoss::UseCurveIntervalInvalid { .. } => IronCadLossCode::UseCurveIntervalInvalid,
         AsmLoss::HelixAxisAssumed { .. } => IronCadLossCode::HelixAxisAssumed,
+        AsmLoss::IntersectionWayAssumed { .. } => IronCadLossCode::IntersectionWayAssumed,
         AsmLoss::TolerantCoedgeExtensionUnsettled { .. }
         | AsmLoss::TolerantCoedgeExtensionTailUnread { .. } => {
             IronCadLossCode::BodyExtensionsRetained
@@ -471,12 +473,7 @@ fn transfer(
         && ir.geometry.points.is_empty()
         && ir.geometry.faces.is_empty());
     let mut source_fidelity = SourceFidelity::with_annotations(annotations.build(), digest);
-    losses.extend(GivenUpPart::commit_all(
-        given_up,
-        ctx,
-        &mut ir,
-        &mut source_fidelity,
-    )?);
+    GivenUpPart::commit_all(given_up, ctx, &mut ir, &mut source_fidelity, &mut losses)?;
     let spans: Option<Vec<ResultSpan>> = results
         .iter()
         .map(|(ordinal, _)| scene.record_spans.get(*ordinal).copied().flatten())

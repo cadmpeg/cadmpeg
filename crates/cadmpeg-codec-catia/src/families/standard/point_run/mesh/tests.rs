@@ -26,7 +26,7 @@ fn assert_valid(model: &PointRunModel) {
     let mut document = model.ir.clone();
     cadmpeg_ir::examples::add_document_root(&mut document);
     document.finalize();
-    let validation = cadmpeg_ir::validate::validate_neutral(&document).expect("validate");
+    let validation = cadmpeg_check::validate::validate_neutral(&document).expect("validate");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
     for coedge in &model.ir.geometry.coedges {
         let partner = model

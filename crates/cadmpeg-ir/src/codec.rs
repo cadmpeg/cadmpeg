@@ -431,7 +431,7 @@ impl DecodeResult {
     /// records up, or stops for any other reason, the document is kept as it
     /// stands and a `decode/normalize.incomplete` Warning names what it left
     /// (interim, inventory gap 20261119-N1-4).
-    fn new(
+    pub(crate) fn new(
         decoded: Decoded,
         format: FormatId,
         demand: impl Into<DecodeDemand>,
@@ -597,7 +597,7 @@ impl DecodeResult {
     /// Under [`ContentDigest::Omit`] the walks write no JSON: each finds what
     /// the written walk finds and stops where it stops, and no digest is
     /// recorded.
-    fn record_content_digest(
+    pub(crate) fn record_content_digest(
         &mut self,
         ctx: &DecodeContext<'_>,
         format: FormatId,
@@ -1181,11 +1181,13 @@ impl<C: CodecBackend + ?Sized> Codec for C {
 }
 
 mod dropped;
-pub(crate) mod loss;
+#[doc(hidden)]
+pub mod loss;
 pub mod member;
 #[doc(hidden)]
 pub mod taken_names;
-mod vertex_tolerance;
+#[doc(hidden)]
+pub mod vertex_tolerance;
 pub mod write;
 
 #[cfg(test)]

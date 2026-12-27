@@ -48,7 +48,7 @@ use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal, PositiveReal};
 use cadmpeg_ir::topology::IncreasingParameterInterval;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
-use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3, UnitVector3};
+use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::CadIr;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
@@ -155,10 +155,8 @@ fn push_derived_curve(
     sequences.record_curve(&id, entry.sequence);
     ctx.charge_entities(1, "iges_geometry_surfaces")?;
     ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: id.clone(),
-        geometry: CurveGeometry::Solved(geometry),
         source_object: Some(source_object(entry)?),
+        ..Curve::new(id.clone(), CurveGeometry::Solved(geometry))
     });
     Ok(id)
 }
@@ -185,12 +183,14 @@ fn push_procedural_surface(
     sequences.record_surface(&surface_id, entry.sequence);
     ctx.charge_entities(1, "iges_geometry_surfaces")?;
     ir.geometry.surfaces.push(Surface {
-        id: surface_id.clone(),
-        geometry: SurfaceGeometry::Procedural {
-            construction: procedural_id.clone(),
-            cache: None,
-        },
         source_object: Some(source_object(entry)?),
+        ..Surface::new(
+            surface_id.clone(),
+            SurfaceGeometry::Procedural {
+                construction: procedural_id.clone(),
+                cache: None,
+            },
+        )
     });
     Ok((surface_id, procedural_id))
 }
@@ -614,12 +614,12 @@ fn split_homogeneous_bezier_span(
     let [left, right] = split(&span.controls, parameter);
     Some((
         HomogeneousBezierSpan {
-            domain: [span.domain[0], cut],
             controls: left,
+            ..HomogeneousBezierSpan::new([span.domain[0], cut])
         },
         HomogeneousBezierSpan {
-            domain: [cut, span.domain[1]],
             controls: right,
+            ..HomogeneousBezierSpan::new([cut, span.domain[1]])
         },
     ))
 }
@@ -671,8 +671,8 @@ fn partition_homogeneous_spans(
         }
         let controls = span.controls.clone();
         let mut current = HomogeneousBezierSpan {
-            domain: span.domain,
             controls,
+            ..HomogeneousBezierSpan::new(span.domain)
         };
         for boundary in interior.iter().copied() {
             let cut = cadmpeg_ir::math::interpolate(domain[0], domain[1], boundary)
@@ -1012,6 +1012,36 @@ fn homogeneous_curve_boundary_matches(
         }
     }
     Some(true)
+}
+
+fn promote_nurbs_periodic_axes(
+    surface: NurbsSurface,
+    u_periodic: bool,
+    v_periodic: bool,
+) -> NurbsSurface {
+    if u_periodic == surface.u_periodic() && v_periodic == surface.v_periodic() {
+        return surface;
+    }
+    let points: Vec<Vec<Point3>> = surface
+        .control_grid()
+        .into_iter()
+        .map(|row| row.into_iter().map(FinitePoint3::get).collect())
+        .collect();
+    let weights = surface.weights().map(|rows| {
+        rows.into_iter()
+            .map(|row| row.into_iter().map(NonZeroReal::get).collect())
+            .collect()
+    });
+    NurbsPoleGrid::from_lanes(points, weights)
+        .and_then(|poles| {
+            NurbsSurface::new(
+                NurbsSurfaceAxis::new(surface.u_degree(), surface.u_knots().to_vec(), u_periodic),
+                NurbsSurfaceAxis::new(surface.v_degree(), surface.v_knots().to_vec(), v_periodic),
+                poles,
+                surface.normal_reversed(),
+            )
+        })
+        .unwrap_or(surface)
 }
 
 fn clamped_seam_is_c1_continuous(
@@ -1757,35 +1787,16 @@ fn stage_type128_entry(
             }
         }
     }
-    if u_periodic != surface.u_periodic() || v_periodic != surface.v_periodic() {
-        let points: Vec<Vec<Point3>> = surface
-            .control_grid()
-            .into_iter()
-            .map(|row| row.into_iter().map(FinitePoint3::get).collect())
-            .collect();
-        let weights = surface.weights().map(|rows| {
-            rows.into_iter()
-                .map(|row| row.into_iter().map(NonZeroReal::get).collect())
-                .collect()
-        });
-        if let Ok(promoted) = NurbsPoleGrid::from_lanes(points, weights).and_then(|poles| {
-            NurbsSurface::new(
-                NurbsSurfaceAxis::new(surface.u_degree(), surface.u_knots().to_vec(), u_periodic),
-                NurbsSurfaceAxis::new(surface.v_degree(), surface.v_knots().to_vec(), v_periodic),
-                poles,
-                surface.normal_reversed(),
-            )
-        }) {
-            surface = promoted;
-        }
-    }
+    surface = promote_nurbs_periodic_axes(surface, u_periodic, v_periodic);
     let surface_id = crate::ids::surface(&crate::ids::Stem::directory(entry.sequence));
 
     ctx.charge_entities(1, "iges_geometry_surfaces")?;
     let surface = Surface {
-        id: surface_id.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
         source_object: Some(source_object(entry)?),
+        ..Surface::new(
+            surface_id.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
+        )
     };
     let [u_lower, u_upper] = u_range.finite_endpoints();
     let [v_lower, v_upper] = v_range.finite_endpoints();
@@ -1989,11 +2000,13 @@ pub(super) fn project(
 
         ctx.charge_entities(1, "iges_geometry_surfaces")?;
         ir.geometry.surfaces.push(Surface {
-            id: crate::ids::surface(&crate::ids::Stem::directory(entry.sequence)),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::new(origin, frame),
-            )),
             source_object: Some(source_object(entry)?),
+            ..Surface::new(
+                crate::ids::surface(&crate::ids::Stem::directory(entry.sequence)),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                    cadmpeg_ir::geometry::analytic::PlaneSurface::new(origin, frame),
+                )),
+            )
         });
         decoded.insert(entry.sequence);
     }
@@ -2154,9 +2167,11 @@ pub(super) fn project(
 
         ctx.charge_entities(1, "iges_geometry_surfaces")?;
         ir.geometry.surfaces.push(Surface {
-            id: surface_id.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
             source_object: Some(source_object(entry)?),
+            ..Surface::new(
+                surface_id.clone(),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
+            )
         });
 
         ctx.charge_entities(1, "iges_geometry_surfaces")?;
@@ -2359,13 +2374,14 @@ pub(super) fn project(
                 directrix_id
             };
             let (surface_id, procedural_id) = push_procedural_surface(ir, sequences, ctx, entry)?;
-            let parameter_interval = FiniteVector::new(source_interval).ok_or_else(|| {
-                CodecError::malformed(
-                    cadmpeg_ir::geometry::legacy_cache::ProceduralGeometryError::Payload(
-                        "Extrusion.parameter_interval is not finite",
-                    ),
-                )
-            })?;
+            let parameter_interval =
+                IncreasingParameterInterval::new(source_interval).ok_or_else(|| {
+                    CodecError::malformed(
+                        cadmpeg_ir::geometry::legacy_cache::ProceduralGeometryError::Payload(
+                            "Extrusion.parameter_interval must be finite and strictly increasing",
+                        ),
+                    )
+                })?;
             let bounds = RecordBounds::try_new([
                 Some(carrier_interval[0]),
                 Some(carrier_interval[1]),
@@ -2487,17 +2503,20 @@ pub(super) fn project(
 
         ctx.charge_entities(1, "iges_geometry_surfaces")?;
         ir.geometry.surfaces.push(Surface {
-            id: surface_id.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
             source_object: Some(source_object(entry)?),
-        });
-        let parameter_interval = FiniteVector::new(source_interval).ok_or_else(|| {
-            CodecError::malformed(
-                cadmpeg_ir::geometry::legacy_cache::ProceduralGeometryError::Payload(
-                    "Extrusion.parameter_interval is not finite",
-                ),
+            ..Surface::new(
+                surface_id.clone(),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
             )
-        })?;
+        });
+        let parameter_interval =
+            IncreasingParameterInterval::new(source_interval).ok_or_else(|| {
+                CodecError::malformed(
+                    cadmpeg_ir::geometry::legacy_cache::ProceduralGeometryError::Payload(
+                        "Extrusion.parameter_interval must be finite and strictly increasing",
+                    ),
+                )
+            })?;
         let directrix_bounds = if entry.transform == 0 {
             carrier_interval
         } else {
@@ -2803,7 +2822,7 @@ pub(super) fn project(
                 continue;
             }
         }
-        let surface = match construction {
+        let mut surface = match construction {
             Ok(nurbs) => nurbs,
             Err(error) => {
                 super::push_geometry_loss(
@@ -2817,6 +2836,38 @@ pub(super) fn project(
                 continue;
             }
         };
+        // A full revolution whose serialized angles carry decimal roundoff short
+        // of 2*pi (beyond ANGULAR_TOLERANCE) still closes smoothly as a periodic
+        // surface when its seam isocurves coincide within Global minimum
+        // resolution and match C1 derivatives across the seam.
+        if !surface.v_periodic() {
+            if let (Some(u_domain), Some(v_domain)) = (
+                cadmpeg_ir::eval::nurbs_domain_knots(
+                    surface.u_degree(),
+                    surface.u_knots(),
+                    surface.u_count(),
+                ),
+                cadmpeg_ir::eval::nurbs_domain_knots(
+                    surface.v_degree(),
+                    surface.v_knots(),
+                    surface.v_count(),
+                ),
+            ) {
+                if surface_boundary_is_closed(
+                    cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(ctx),
+                    &surface,
+                    SurfaceParameterAxis::V,
+                    v_domain,
+                    u_domain,
+                    global.minimum_resolution_mm(),
+                )? == Some(true)
+                    && clamped_seam_is_c1_continuous(&surface, SurfaceParameterAxis::V, v_domain)
+                {
+                    let u_periodic = surface.u_periodic();
+                    surface = promote_nurbs_periodic_axes(surface, u_periodic, true);
+                }
+            }
+        }
         // A placement that is no similarity keeps the poles and states no
         // construction.
         let placed = if entry.transform == 0 {
@@ -2851,9 +2902,11 @@ pub(super) fn project(
 
         ctx.charge_entities(1, "iges_geometry_surfaces")?;
         ir.geometry.surfaces.push(Surface {
-            id: surface_id.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
             source_object: Some(source_object(entry)?),
+            ..Surface::new(
+                surface_id.clone(),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
+            )
         });
         if let Some((procedural_axis, placed_generatrix)) = placed {
             let directrix_bounds = if placed_generatrix.is_some() {
@@ -3093,9 +3146,8 @@ pub(super) fn project(
                 ctx.charge_entities(1, "iges_geometry_surfaces")?;
                 staged.push((
                     Surface {
-                        id: offset_support.clone(),
-                        geometry: SurfaceGeometry::Solved(geometry),
                         source_object: Some(source_object(entry)?),
+                        ..Surface::new(offset_support.clone(), SurfaceGeometry::Solved(geometry))
                     },
                     None,
                 ));
@@ -3104,9 +3156,8 @@ pub(super) fn project(
 
             ctx.charge_entities(1, "iges_geometry_surfaces")?;
             let surface = Surface {
-                id: surface_id,
-                geometry,
                 source_object: Some(source_object(entry)?),
+                ..Surface::new(surface_id, geometry)
             };
 
             ctx.charge_entities(1, "iges_geometry_surfaces")?;

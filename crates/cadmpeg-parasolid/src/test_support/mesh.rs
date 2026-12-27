@@ -27,6 +27,7 @@ pub fn profile() -> crate::xt::encode::EmitterProfile<'static> {
         product_label: "XT",
         derived_seam_curve_prefix: None,
         line_edge_trims: true,
+        exact_edge_pcurves: true,
     }
 }
 
@@ -74,15 +75,7 @@ pub fn mesh_only_body(kind: BodyKind) -> Result<CadIr, FixtureError> {
     ];
     let body = BodyId::mint("test:model:body#mesh").stated("identity grammar")?;
     let mut ir = CadIr::empty();
-    ir.geometry.bodies.push(Body {
-        id: body.clone(),
-        kind,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
+    ir.geometry.bodies.push(Body::new(body.clone(), kind));
     let rows = vertices
         .into_iter()
         .zip(normals)

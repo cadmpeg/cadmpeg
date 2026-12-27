@@ -10,11 +10,10 @@ use crate::assembly::AssemblyDesignRecords;
 use crate::design::scope::{self, BrepSegmentName, BrepSegmentRole};
 use crate::design::{
     base_unit, has_unscaled_base_unit_layout, parse_base_unit, parse_expression_record,
-    parse_parameter, parse_unit_definition, DesignInventory, DocumentDisplayUnits,
-    ASSEMBLY_END_MARKER_TYPE, ASSEMBLY_FEATURE_ITEM_TYPE, ASSEMBLY_ROOT_TYPE, PARAMETER_FULL_TYPE,
-    UNIT_TYPE,
+    parse_parameter, parse_unit_definition, DesignInventory, ASSEMBLY_END_MARKER_TYPE,
+    ASSEMBLY_FEATURE_ITEM_TYPE, ASSEMBLY_ROOT_TYPE, PARAMETER_FULL_TYPE, UNIT_TYPE,
 };
-use crate::record_identity::RecordSink;
+use crate::record_identity::{push_identity, push_record};
 use crate::record_issue::{RecordIssue, RecordIssueFamily};
 use crate::rse::{RseInventory, SegmentKind, SegmentMetaState};
 
@@ -23,17 +22,7 @@ pub(crate) fn inventory(
     document: &RseInventory<'_>,
 ) -> Result<(DesignInventory, AssemblyDesignRecords), CodecError> {
     let mut assembly = AssemblyDesignRecords::default();
-    let mut inventory = DesignInventory {
-        parameters: Vec::new(),
-        expressions: Vec::new(),
-        units: Vec::new(),
-        parameter_tables: Vec::new(),
-        model_roots: Vec::new(),
-        brep_segments: Vec::new(),
-        issues: Vec::new(),
-        opaque_base_units: std::collections::HashMap::default(),
-        display_units: DocumentDisplayUnits::default(),
-    };
+    let mut inventory = DesignInventory::default();
     for segment in &document.segments {
         let role = match segment.kind {
             SegmentKind::PmBRep => BrepSegmentRole::Document,
@@ -48,116 +37,197 @@ pub(crate) fn inventory(
             role,
         });
     }
-    for segment in &document.segments {
-        if !matches!(segment.kind, SegmentKind::PmDc | SegmentKind::AmDc) {
-            continue;
-        }
-        let Some(version) = segment.readable_version() else {
-            continue;
-        };
-        let Some(table) = segment.record_table() else {
-            continue;
-        };
-        let token = segment.pair.token.key();
-        let is_assembly = segment.kind == SegmentKind::AmDc;
+    for (segment, version, table) in
+        document.readable_tables(&[SegmentKind::PmDc, SegmentKind::AmDc])
+    {
         for record in &table.records {
-            let sink = RecordSink::new(ctx, token, record.type_id, record.ordinal);
             let result = if record.type_id == PARAMETER_FULL_TYPE {
-                sink.admit(
-                    &mut inventory.parameters,
-                    parse_parameter(ctx, record.payload, version),
-                    "admit Inventor PmDc parameter record",
-                )
+                parse_parameter(ctx, record.payload, version).and_then(|value| {
+                    push_record(
+                        ctx,
+                        &mut inventory.parameters,
+                        value,
+                        segment.pair.token.key(),
+                        record,
+                        "admit Inventor PmDc parameter record",
+                    )
+                })
             } else if let Some(parsed) =
                 parse_expression_record(record.type_id, record.payload, version)
             {
-                sink.admit(
-                    &mut inventory.expressions,
-                    parsed,
-                    "admit Inventor PmDc expression record",
-                )
-            } else if record.type_id == scope::PARAMETER_TABLE_TYPE && !is_assembly {
-                sink.admit(
-                    &mut inventory.parameter_tables,
-                    scope::parse_parameter_table(ctx, record.payload, version),
-                    "admit Inventor PmDc parameter table record",
-                )
-            } else if record.type_id == scope::MODEL_ROOT_TYPE && !is_assembly {
-                sink.admit(
-                    &mut inventory.model_roots,
-                    scope::parse_model_root(ctx, record.payload, version),
-                    "admit Inventor PmDc model root record",
-                )
-            } else if is_assembly && record.type_id == crate::label::FEATURE_LABEL_TYPE {
-                sink.admit(
-                    &mut assembly.labels,
-                    crate::label::parse_label(ctx, record.payload, version),
-                    "admit Inventor AmDc feature label record",
-                )
-            } else if is_assembly && record.type_id == crate::feature::WORK_PLANE_TYPE {
-                sink.admit(
-                    &mut assembly.work_planes,
-                    crate::feature::parse_work_plane(record.payload, version),
-                    "admit Inventor AmDc work plane record",
-                )
-            } else if is_assembly && record.type_id == crate::sketch::spatial::WORK_AXIS_TYPE {
-                sink.admit(
-                    &mut assembly.work_axes,
-                    crate::feature::parse_work_axis(ctx, record.payload, version),
-                    "admit Inventor AmDc work axis record",
-                )
-            } else if is_assembly && record.type_id == crate::sketch::spatial::WORK_POINT_TYPE {
-                sink.admit(
-                    &mut assembly.work_points,
-                    crate::feature::parse_work_point(ctx, record.payload, version),
-                    "admit Inventor AmDc work point record",
-                )
-            } else if is_assembly && record.type_id == ASSEMBLY_ROOT_TYPE {
-                sink.identity(
+                parsed.and_then(|value| {
+                    push_record(
+                        ctx,
+                        &mut inventory.expressions,
+                        value,
+                        segment.pair.token.key(),
+                        record,
+                        "admit Inventor PmDc expression record",
+                    )
+                })
+            } else if record.type_id == scope::PARAMETER_TABLE_TYPE
+                && segment.kind == SegmentKind::PmDc
+            {
+                scope::parse_parameter_table(ctx, record.payload, version).and_then(|value| {
+                    push_record(
+                        ctx,
+                        &mut inventory.parameter_tables,
+                        value,
+                        segment.pair.token.key(),
+                        record,
+                        "admit Inventor PmDc parameter table record",
+                    )
+                })
+            } else if record.type_id == scope::MODEL_ROOT_TYPE && segment.kind == SegmentKind::PmDc
+            {
+                scope::parse_model_root(ctx, record.payload, version).and_then(|value| {
+                    push_record(
+                        ctx,
+                        &mut inventory.model_roots,
+                        value,
+                        segment.pair.token.key(),
+                        record,
+                        "admit Inventor PmDc model root record",
+                    )
+                })
+            } else if segment.kind == SegmentKind::AmDc
+                && record.type_id == crate::label::FEATURE_LABEL_TYPE
+            {
+                crate::label::parse_label(ctx, record.payload, version).and_then(|value| {
+                    push_record(
+                        ctx,
+                        &mut assembly.labels,
+                        value,
+                        segment.pair.token.key(),
+                        record,
+                        "admit Inventor AmDc feature label record",
+                    )
+                })
+            } else if segment.kind == SegmentKind::AmDc
+                && record.type_id == crate::feature::WORK_PLANE_TYPE
+            {
+                crate::feature::parse_work_plane(record.payload, version).and_then(|value| {
+                    push_record(
+                        ctx,
+                        &mut assembly.work_planes,
+                        value,
+                        segment.pair.token.key(),
+                        record,
+                        "admit Inventor AmDc work plane record",
+                    )
+                })
+            } else if segment.kind == SegmentKind::AmDc
+                && record.type_id == crate::sketch::spatial::WORK_AXIS_TYPE
+            {
+                crate::feature::parse_work_axis(ctx, record.payload, version).and_then(|value| {
+                    push_record(
+                        ctx,
+                        &mut assembly.work_axes,
+                        value,
+                        segment.pair.token.key(),
+                        record,
+                        "admit Inventor AmDc work axis record",
+                    )
+                })
+            } else if segment.kind == SegmentKind::AmDc
+                && record.type_id == crate::sketch::spatial::WORK_POINT_TYPE
+            {
+                crate::feature::parse_work_point(ctx, record.payload, version).and_then(|value| {
+                    push_record(
+                        ctx,
+                        &mut assembly.work_points,
+                        value,
+                        segment.pair.token.key(),
+                        record,
+                        "admit Inventor AmDc work point record",
+                    )
+                })
+            } else if segment.kind == SegmentKind::AmDc && record.type_id == ASSEMBLY_ROOT_TYPE {
+                push_identity(
+                    ctx,
                     &mut assembly.roots,
+                    segment.pair.token.key(),
+                    record,
                     "admit Inventor AmDc browser root record",
                 )
-            } else if is_assembly && record.type_id == ASSEMBLY_END_MARKER_TYPE {
-                sink.identity(
+            } else if segment.kind == SegmentKind::AmDc
+                && record.type_id == ASSEMBLY_END_MARKER_TYPE
+            {
+                push_identity(
+                    ctx,
                     &mut assembly.end_markers,
+                    segment.pair.token.key(),
+                    record,
                     "admit Inventor AmDc end marker record",
                 )
-            } else if is_assembly && record.type_id == ASSEMBLY_FEATURE_ITEM_TYPE {
+            } else if segment.kind == SegmentKind::AmDc
+                && record.type_id == ASSEMBLY_FEATURE_ITEM_TYPE
+            {
                 assembly.feature_item_records += 1;
-                sink.admit(
-                    &mut assembly.feature_items,
-                    parse_feature_item(record.payload, version),
-                    "admit Inventor AmDc feature item record",
-                )
-            } else if is_assembly && record.type_id == scope::PARAMETER_TABLE_TYPE {
-                sink.admit(
-                    &mut assembly.tables,
-                    scope::parse_parameter_table(ctx, record.payload, version),
-                    "admit Inventor AmDc parameter table node record",
-                )
-            } else if is_assembly && record.type_id == crate::sketch::FACE_PLACEMENT_TYPE {
-                sink.admit(
-                    &mut assembly.face_placements,
-                    crate::sketch::parse_face_placement(record.payload, version),
-                    "admit Inventor AmDc face placement record",
-                )
+                parse_feature_item(record.payload, version).and_then(|value| {
+                    push_record(
+                        ctx,
+                        &mut assembly.feature_items,
+                        value,
+                        segment.pair.token.key(),
+                        record,
+                        "admit Inventor AmDc feature item record",
+                    )
+                })
+            } else if segment.kind == SegmentKind::AmDc
+                && record.type_id == scope::PARAMETER_TABLE_TYPE
+            {
+                scope::parse_parameter_table(ctx, record.payload, version).and_then(|value| {
+                    push_record(
+                        ctx,
+                        &mut assembly.tables,
+                        value,
+                        segment.pair.token.key(),
+                        record,
+                        "admit Inventor AmDc parameter table node record",
+                    )
+                })
+            } else if segment.kind == SegmentKind::AmDc
+                && record.type_id == crate::sketch::FACE_PLACEMENT_TYPE
+            {
+                crate::sketch::parse_face_placement(record.payload, version).and_then(|value| {
+                    push_record(
+                        ctx,
+                        &mut assembly.face_placements,
+                        value,
+                        segment.pair.token.key(),
+                        record,
+                        "admit Inventor AmDc face placement record",
+                    )
+                })
             } else if record.type_id == UNIT_TYPE {
-                sink.admit(
-                    &mut inventory.units,
-                    parse_unit_definition(record.payload, version),
-                    "admit Inventor PmDc unit record",
-                )
+                parse_unit_definition(record.payload, version).and_then(|value| {
+                    push_record(
+                        ctx,
+                        &mut inventory.units,
+                        value,
+                        segment.pair.token.key(),
+                        record,
+                        "admit Inventor PmDc unit record",
+                    )
+                })
             } else if let Some((dimension, scale)) = base_unit(record.type_id) {
-                sink.admit(
-                    &mut inventory.units,
-                    parse_base_unit(record.payload, version, dimension, scale),
-                    "admit Inventor PmDc unit record",
-                )
+                parse_base_unit(record.payload, version, dimension, scale).and_then(|value| {
+                    push_record(
+                        ctx,
+                        &mut inventory.units,
+                        value,
+                        segment.pair.token.key(),
+                        record,
+                        "admit Inventor PmDc unit record",
+                    )
+                })
             } else {
                 if has_unscaled_base_unit_layout(record.payload) {
-                    inventory
-                        .opaque_base_units
-                        .insert((token.to_string(), record.ordinal), record.type_id);
+                    inventory.opaque_base_units.insert(
+                        (segment.pair.token.key().to_string(), record.ordinal),
+                        record.type_id,
+                    );
                 }
                 continue;
             };
@@ -168,7 +238,7 @@ pub(crate) fn inventory(
                     RecordIssueFamily::Design {
                         type_id: crate::record_identity::RecordTypeId::from_bytes(record.type_id),
                     },
-                    token,
+                    segment.pair.token.key(),
                     record.ordinal,
                     "admit Inventor PmDc design issue",
                     error,

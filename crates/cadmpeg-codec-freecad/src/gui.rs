@@ -65,6 +65,20 @@ pub(crate) struct Graph {
     pub(crate) given_up: Option<GivenUpPart>,
 }
 
+impl Graph {
+    fn properties_by_name(&self) -> HashMap<&str, HashMap<&str, &GuiPropertyRecord>> {
+        let mut named = HashMap::<_, HashMap<_, _>>::new();
+        for property in &self.properties {
+            named
+                .entry(property.owner.as_str())
+                .or_default()
+                .entry(property.name.as_str())
+                .or_insert(property);
+        }
+        named
+    }
+}
+
 pub(crate) struct GuiSources<'a, 'b> {
     pub(crate) entries: &'a BTreeMap<String, View<'b>>,
     pub(crate) shapes: &'a BTreeMap<String, Vec<u8>>,
@@ -607,6 +621,7 @@ fn transfer_schema_one(
         &mut plan,
         &graph,
         &material_lists,
+        sources,
         &lookups,
         &mut material_losses,
     )?;

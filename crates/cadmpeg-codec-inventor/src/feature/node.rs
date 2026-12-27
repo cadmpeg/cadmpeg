@@ -200,12 +200,17 @@ pub(crate) fn project_model_nodes(
     segments: &[BrepSegmentName],
     first_ordinal: u64,
 ) -> Result<Vec<Node>, CodecError> {
-    let document_roots = crate::design::scope::document_root_counts(roots, segments);
+    let single_documents = cadmpeg_core::decode::unique_keys(
+        roots
+            .iter()
+            .filter(|root| root_role(root, segments) == Some(BrepSegmentRole::Document))
+            .map(|root| root.identity.segment_token.as_str()),
+    );
     let mut nodes = Vec::new();
     let mut ordinal = first_ordinal;
     for root in roots {
         if root_role(root, segments) != Some(BrepSegmentRole::FlatPattern)
-            || document_roots.get(root.identity.segment_token.as_str()) != Some(&1)
+            || !single_documents.contains(root.identity.segment_token.as_str())
         {
             continue;
         }

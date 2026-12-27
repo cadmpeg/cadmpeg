@@ -32,19 +32,7 @@ pub(crate) fn classify(inventory: &SketchInventory) -> EstablishedPolygons<'_> {
         line_relations: HashSet::new(),
         point_relations: HashSet::new(),
     };
-    let entities = inventory
-        .entities
-        .iter()
-        .map(|entity| {
-            (
-                (
-                    entity.identity.segment_token.as_str(),
-                    entity.identity.record_ordinal,
-                ),
-                entity,
-            )
-        })
-        .collect::<HashMap<_, _>>();
+    let entities = crate::record_identity::record_index(&inventory.entities);
     let unusable = inventory
         .entities
         .iter()
@@ -167,7 +155,7 @@ fn regular_sides(
     polygon: &PmDcSketchEntity,
     center: [f64; 2],
     relations: &[&PmDcSketchConstraint],
-    entities: &HashMap<(&str, u32), &PmDcSketchEntity>,
+    entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
     unusable: &HashSet<(&str, u32)>,
 ) -> Option<Boundary> {
     let token = polygon.identity.segment_token.as_str();
@@ -227,7 +215,7 @@ fn regular_sides(
         return None;
     }
     let mut lines = Vec::new();
-    for entity in entities.values() {
+    for entity in entities.values().flatten() {
         if entity.identity.segment_token.as_str() != token || entity.sketch.index() != sketch {
             continue;
         }
@@ -323,10 +311,10 @@ fn operand_line(
     token: &str,
     reference: crate::pmdc::PmDcReference,
     boundary: &Boundary,
-    entities: &HashMap<(&str, u32), &PmDcSketchEntity>,
+    entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
 ) -> Option<u32> {
     let ordinal = reference.record_ordinal()?;
-    let entity = entities.get(&(token, ordinal))?;
+    let entity = (*entities.get(&(token, ordinal))?)?;
     if !matches!(entity.kind, PmDcSketchEntityKind::Line { .. })
         || !boundary.lines.contains(&ordinal)
     {
@@ -339,7 +327,7 @@ fn operand_vertex(
     token: &str,
     reference: crate::pmdc::PmDcReference,
     boundary: &Boundary,
-    entities: &HashMap<(&str, u32), &PmDcSketchEntity>,
+    entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
 ) -> Option<u32> {
     let ordinal = reference.record_ordinal()?;
     let position = point_position(token, reference, entities)?;
@@ -353,9 +341,9 @@ fn operand_vertex(
 fn finite_point(
     token: &str,
     index: u32,
-    entities: &HashMap<(&str, u32), &PmDcSketchEntity>,
+    entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
 ) -> Option<[FiniteReal; 2]> {
-    let entity = entities.get(&(token, index.checked_sub(1)?))?;
+    let entity = (*entities.get(&(token, index.checked_sub(1)?))?)?;
     let PmDcSketchEntityKind::Point { position, .. } = entity.kind else {
         return None;
     };
@@ -365,7 +353,7 @@ fn finite_point(
 fn point_position(
     token: &str,
     reference: crate::pmdc::PmDcReference,
-    entities: &HashMap<(&str, u32), &PmDcSketchEntity>,
+    entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
 ) -> Option<[f64; 2]> {
     finite_point(token, reference.index(), entities).map(|position| position.map(FiniteReal::get))
 }

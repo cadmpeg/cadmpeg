@@ -517,7 +517,7 @@ fn next_face_hole_states_extent_and_assumption() {
     assert!(matches!(hole(&result).extent, Some(Limit::Next)));
     assert!(codes(&result).contains(&"feature.hole-extent-assumed".to_owned()));
     assert!(!codes(&result).contains(&"feature.dressup-unread".to_owned()));
-    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(result.ir())
         .unwrap()
         .is_ok());
 }
@@ -545,7 +545,7 @@ fn side_three_hole_states_both_sides_of_the_profile_plane() {
             result.ir().design.features[0].unstated,
             Some(cadmpeg_ir::topology::Unstated::Members)
         );
-        assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        assert!(cadmpeg_check::validate::validate_neutral(result.ir())
             .unwrap()
             .is_ok());
         let codes = codes(&result);
@@ -623,7 +623,7 @@ fn a_chamfer_of_four_edges_states_four_picks() {
         );
         let mut ir = result.ir().clone();
         ir.source = None;
-        assert!(cadmpeg_ir::validate::validate_neutral(&ir)
+        assert!(cadmpeg_check::validate::validate_neutral(&ir)
             .unwrap()
             .findings
             .iter()

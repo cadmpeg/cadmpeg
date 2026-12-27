@@ -834,9 +834,9 @@ mod projected_brep_output_tests {
         let surface_id = mint::<SurfaceId>("test:model:surface#plane");
         let point_id = mint::<PointId>("test:model:point#free");
         crate::brep::site::Brep {
-            surfaces: vec![Surface {
-                id: surface_id.clone(),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            surfaces: vec![Surface::new(
+                surface_id.clone(),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                     PlaneSurface::try_new(
                         Point3::new(0.0, 0.0, 0.0),
                         Vector3::new(0.0, 0.0, 1.0),
@@ -844,23 +844,18 @@ mod projected_brep_output_tests {
                     )
                     .expect("plane frame"),
                 )),
-                source_object: None,
-            }],
-            faces: vec![Face {
-                id: mint::<FaceId>("test:model:face#plane"),
-                shell: mint::<ShellId>("test:model:shell#one"),
-                surface: surface_id,
-                sense: Sense::Forward,
-                loops: FaceLoops::unspecified(Vec::new()),
-                name: None,
-                color: None,
-                tolerance: None,
-            }],
-            vertices: vec![Vertex {
-                id: mint::<VertexId>("test:model:vertex#free"),
-                point: point_id.clone(),
-                tolerance: None,
-            }],
+            )],
+            faces: vec![Face::new(
+                mint::<FaceId>("test:model:face#plane"),
+                mint::<ShellId>("test:model:shell#one"),
+                surface_id,
+                Sense::Forward,
+                FaceLoops::unspecified(Vec::new()),
+            )],
+            vertices: vec![Vertex::new(
+                mint::<VertexId>("test:model:vertex#free"),
+                point_id.clone(),
+            )],
             points: vec![Point::new(
                 point_id,
                 cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
@@ -880,19 +875,17 @@ mod projected_brep_output_tests {
 
         let mut brep = point_brep();
         for ordinal in 1..32 {
-            brep.vertices.push(Vertex {
-                id: VertexId::mint(format!("test:model:vertex#{ordinal}")).unwrap(),
-                point: brep.points[0].id.clone(),
-                tolerance: None,
-            });
+            brep.vertices.push(Vertex::new(
+                VertexId::mint(format!("test:model:vertex#{ordinal}")).unwrap(),
+                brep.points[0].id.clone(),
+            ));
         }
         brep.vertices.insert(
             1,
-            Vertex {
-                id: mint::<VertexId>("test:model:vertex#missing"),
-                point: mint::<PointId>("test:model:point#missing"),
-                tolerance: None,
-            },
+            Vertex::new(
+                mint::<VertexId>("test:model:vertex#missing"),
+                mint::<PointId>("test:model:point#missing"),
+            ),
         );
         let mut second_face = brep.faces[0].clone();
         second_face.id = mint::<FaceId>("test:model:face#second");

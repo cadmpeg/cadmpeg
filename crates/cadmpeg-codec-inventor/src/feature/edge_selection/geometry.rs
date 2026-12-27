@@ -19,7 +19,9 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
+use super::historical::EdgeKey;
 use super::{is_edge, EdgeName, Selector};
+use crate::units::MM_PER_CM;
 
 use crate::units::{EPS_COARSE, EPS_EXACT, EPS_POINT_MM, MM_PER_CM};
 
@@ -356,19 +358,19 @@ pub(super) fn line(edge: &Record, records: &HashMap<i64, &Record>) -> Option<Edg
 pub(super) fn selected(
     records: &[Record],
     selectors: &[Selector],
-    names: &HashMap<u32, Option<EdgeName>>,
+    names: &HashMap<EdgeKey, Option<EdgeName>>,
     schema: u32,
-) -> HashMap<u32, EdgeGeometry> {
+) -> HashMap<EdgeKey, EdgeGeometry> {
     let by_index = super::records_by_index(records);
     let matches = super::MatchedOwners::of(records, schema, 0, |owner| {
         by_index.get(&owner).is_some_and(|record| is_edge(record))
     });
     let mut out = HashMap::new();
     for selector in selectors {
-        if !matches!(names.get(&selector.source), Some(Some(_))) {
+        if !matches!(names.get(&selector.edge), Some(Some(_))) {
             continue;
         }
-        let Some(owners) = matches.get(selector.source, selector.key) else {
+        let Some(owners) = matches.get(selector.edge.source, selector.key) else {
             continue;
         };
         let mut owners = owners.keys().copied().collect::<Vec<_>>();
@@ -382,7 +384,7 @@ pub(super) fn selected(
         };
         if let Some(first) = samples.first() {
             if samples.iter().all(|sample| first.same_as(sample)) {
-                out.insert(selector.source, first.clone());
+                out.insert(selector.edge, first.clone());
             }
         }
     }

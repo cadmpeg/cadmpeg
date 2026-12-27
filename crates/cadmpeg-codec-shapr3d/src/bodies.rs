@@ -29,6 +29,8 @@ use cadmpeg_parasolid::deltas::replay::MainLine;
 use cadmpeg_parasolid::records::deltas::DeltasEnd;
 use cadmpeg_parasolid::records::node_type::{ATTRIB_DEF, ATT_DEF_ID};
 use cadmpeg_parasolid::records::{DeltasRecords, PrimaryRecords};
+use cadmpeg_parasolid::stream;
+use cadmpeg_parasolid::stream::{description_kind, holds_no_node, DescriptionKind, TransmitForm};
 use cadmpeg_parasolid::xt::attribute::{attribute_facts_with_primary, AttributeUnresolved};
 use cadmpeg_parasolid::xt::driver::{XtHost, XtHostHooks};
 use cadmpeg_parasolid::xt::emitted::project::site::BoundaryCompletion;
@@ -44,9 +46,6 @@ use cadmpeg_parasolid::xt::node_kind::NodeKind;
 use cadmpeg_parasolid::xt::policy::{
     EmittedProjectionHost, IdentityCandidate, ParasolidProjectionPolicy, XtExactness, XtKeySources,
     XtProjectionSite,
-};
-use cadmpeg_parasolid::xt::stream::{
-    self, description_kind, holds_no_node, DescriptionKind, TransmitForm,
 };
 use cadmpeg_parasolid::xt::transfer::attribute::{
     attach_attributes, stream_attributes, StreamAttributes,
@@ -126,12 +125,7 @@ pub(crate) fn decode_bodies(
         source_fidelity.attach_native_unknown_records(ir, "shapr3d", sink.unknowns, ctx)?;
     }
     if !sink.given_up.is_empty() {
-        losses.extend(GivenUpPart::commit_all(
-            sink.given_up,
-            ctx,
-            ir,
-            source_fidelity,
-        )?);
+        GivenUpPart::commit_all(sink.given_up, ctx, ir, source_fidelity, losses)?;
     }
 
     let transferred = !ir.geometry.bodies.is_empty()

@@ -6,7 +6,7 @@ use crate::loss::SldprtLossCode;
 use crate::records::ArchiveParameterClass;
 use crate::test_support::carchive::{
     compound_parameters, declaration, resolved_features_stream, sldprt_with_archive_parameter,
-    sldprt_with_stopped_archive_walk, sldprt_with_version, Written,
+    sldprt_with_resolved_features, sldprt_with_stopped_archive_walk, sldprt_with_version, Written,
 };
 use crate::test_support::container::{make_block, outer_header, scan};
 use crate::test_support::recursion_depth_policy;
@@ -35,6 +35,24 @@ fn a_reconciled_archive_walk_types_the_lane_scalar() {
     );
     assert_eq!(lanes[0].scalars[0].archive_object_id, Some(1));
     assert_eq!(losses.len(), 0);
+}
+
+#[test]
+fn a_parameter_whose_name_no_scalar_takes_charges_a_loss() {
+    let mut stream = resolved_features_stream();
+    let name = [0xff, 0xfe, 0xff, 1, b'A', 0];
+    let at = stream
+        .windows(name.len())
+        .position(|cells| cells == name)
+        .expect("the parameter name");
+    stream[at + 4] = 1;
+    let (lanes, losses) = lanes_of(&sldprt_with_resolved_features(&stream));
+    assert_eq!(lanes[0].scalars.len(), 0);
+    let codes = losses.iter().map(|loss| loss.code.local_code());
+    assert_eq!(
+        codes.collect::<Vec<_>>(),
+        ["feature.input-parameter-without-scalar"]
+    );
 }
 
 #[test]
@@ -304,4 +322,40 @@ fn a_configuration_stream_with_a_kept_walk_is_not_walked_again() {
     };
     assert!(read(true).is_ok());
     assert!(read(false).is_err());
+}
+
+/// The object of a feature can stand in the `Config-N` stream only, with other features in place
+/// in it. The bytes after those are its own there too.
+#[test]
+fn a_configuration_stream_keeps_the_features_that_stand_in_place() {
+    let policy = recursion_depth_policy(0);
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let empty = [0; 6];
+    let (ctx, _) =
+        cadmpeg_core::decode::DecodeContext::from_root_bytes(&empty, &arena, &policy).unwrap();
+    let classes = std::collections::BTreeMap::new();
+    let walk = crate::carchive::walk_configuration(&ctx, &classes, &empty, Some(17000), &[]);
+    let mut walk = walk.unwrap().expect("the stream holds a count");
+    walk.nested_features = vec![crate::carchive::reader::NestedFeature {
+        parent: 33,
+        at: 20,
+        end: 40,
+        headed: false,
+    }];
+    let lane = crate::test_support::history::bare_lane("lane");
+    let mut exact = crate::resolved_features::profiles::ExactProfiles::default();
+    exact.config_walks.insert(lane.id.clone(), Some(walk));
+    let source = outer_header();
+    super::walk_config_lanes(
+        &ctx,
+        &scan(&source),
+        std::slice::from_ref(&lane),
+        &mut exact,
+        &mut super::WalkedPatterns::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        exact.own_spans(&lane.id, 33, 10..20 + 1, |_| 60),
+        [10..20, 40..60]
+    );
 }

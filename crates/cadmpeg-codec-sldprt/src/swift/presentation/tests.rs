@@ -972,11 +972,10 @@ fn a_disagreeing_datum_system_withholds_the_display_datum_systems() {
         visible: None,
         targets: Vec::new(),
         definition: PmiDefinition::DatumSystem {
-            references: vec![cadmpeg_ir::pmi::DatumReference {
-                datum: pmi("G"),
-                precedence: std::num::NonZeroU32::MIN,
-                modifiers: Vec::new(),
-            }],
+            references: vec![cadmpeg_ir::pmi::DatumReference::new(
+                pmi("G"),
+                std::num::NonZeroU32::MIN,
+            )],
         },
         native_ref: None,
         native_options: NativeOptions::new(),
