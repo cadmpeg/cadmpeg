@@ -3659,12 +3659,8 @@ fn decode_typed_scene_elements<P, R>(
     cache: &mut DisplayJtInflations,
     (ctx, unread): (&DecodeContext<'_>, &mut DisplayJtUnreadReasons),
     scene: (&Container, &[DisplayJtSegment], &[DisplayJtDocument]),
-    (admit, type_guid, expected_base_type, charge_label): (
-        fn(&DisplayJtDocument, &DisplayJtSegment) -> JtStep<()>,
-        [u8; 16],
-        Option<u8>,
-        &'static str,
-    ),
+    admit: impl Fn(&DisplayJtDocument, &DisplayJtSegment) -> JtStep<()>,
+    (type_guid, expected_base_type, charge_label): ([u8; 16], Option<u8>, &'static str),
     mut parse: impl FnMut(&[u8]) -> Result<Option<P>, CodecError>,
     mut build: impl FnMut(&DisplayJtSegment, usize, &ParsedJtElement, P) -> R,
 ) -> Result<Vec<R>, CodecError> {
@@ -3809,12 +3805,8 @@ pub(super) fn display_jt_instance_nodes(
         cache,
         (ctx, unread),
         (container, segments, documents),
-        (
-            jt9_compressed_segment,
-            INSTANCE_NODE_TYPE,
-            Some(0),
-            "store DisplayJT instance node",
-        ),
+        jt9_compressed_segment,
+        (INSTANCE_NODE_TYPE, Some(0), "store DisplayJT instance node"),
         |body| Ok(parse_jt9_instance_node_body(body)),
         |segment, ordinal, element, (version, child_object_id)| DisplayJtInstanceNode {
             id: format!("{}-instance-node-{ordinal}", segment.id),
@@ -3838,8 +3830,8 @@ pub(super) fn display_jt_geometric_transform_attributes(
         cache,
         (ctx, unread),
         (container, segments, documents),
+        jt9_compressed_segment,
         (
-            jt9_compressed_segment,
             GEOMETRIC_TRANSFORM_TYPE,
             Some(3),
             "store DisplayJT geometric transform",
@@ -3874,8 +3866,8 @@ pub(super) fn display_jt_material_attributes(
         cache,
         (ctx, unread),
         (container, segments, documents),
+        jt9_compressed_segment,
         (
-            jt9_compressed_segment,
             MATERIAL_ATTRIBUTE_TYPE,
             Some(3),
             "store DisplayJT material attribute",
@@ -3915,12 +3907,8 @@ pub(super) fn display_jt_partition_nodes(
         cache,
         (ctx, unread),
         (container, segments, documents),
-        (
-            pre_jt10_segment,
-            PARTITION_NODE_TYPE,
-            None,
-            "store DisplayJT partition node",
-        ),
+        pre_jt10_segment,
+        (PARTITION_NODE_TYPE, None, "store DisplayJT partition node"),
         |body| parse_jt9_partition_node_body(ctx, body),
         |segment, ordinal, element, node| DisplayJtPartitionNode {
             id: format!("{}-partition-node-{ordinal}", segment.id),
@@ -3951,12 +3939,8 @@ pub(super) fn display_jt_range_lod_nodes(
         cache,
         (ctx, unread),
         (container, segments, documents),
-        (
-            pre_jt10_segment,
-            RANGE_LOD_NODE_TYPE,
-            None,
-            "store DisplayJT range LOD node",
-        ),
+        pre_jt10_segment,
+        (RANGE_LOD_NODE_TYPE, None, "store DisplayJT range LOD node"),
         |body| Ok(parse_jt9_range_lod_node_body(body)),
         |segment, ordinal, element, node| DisplayJtRangeLodNode {
             id: format!("{}-range-lod-node-{ordinal}", segment.id),
@@ -3986,8 +3970,8 @@ pub(super) fn display_jt_tri_strip_shape_nodes(
         cache,
         (ctx, unread),
         (container, segments, documents),
+        jt9_compressed_segment,
         (
-            jt9_compressed_segment,
             TRI_STRIP_SHAPE_NODE_TYPE,
             Some(2),
             "store DisplayJT tri strip shape node",

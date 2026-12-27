@@ -60,7 +60,6 @@ pub(super) struct ParsedExtrefEntry<'a> {
     pub(super) entry_offset: usize,
     pub(super) id_slots: [u32; 4],
     pub(super) handle_bytes: &'a [u8],
-    pub(super) prefix_byte_len: usize,
     pub(super) tail_byte_len: usize,
 }
 
@@ -89,7 +88,6 @@ pub(super) fn parse_record(record: &[u8]) -> Option<(u16, Vec<ParsedExtrefEntry<
             entry_offset,
             id_slots,
             handle_bytes,
-            prefix_byte_len: tail_start.checked_sub(entry_offset)?,
             tail_byte_len: tail_end.checked_sub(tail_start)?,
         });
     }
