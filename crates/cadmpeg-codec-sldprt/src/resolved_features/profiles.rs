@@ -209,6 +209,16 @@ impl ExactProfiles {
         self.word(lane, span, |walk| &walk.turn_ends)
     }
 
+    /// The one flex whose data stands in `span` of the lane `lane`.
+    pub(crate) fn flex(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> Option<&crate::carchive::flex::WalkedFlex> {
+        let flexes = self.walks.get(lane)?.flexes.iter();
+        sole::sole(flexes.filter(|flex| span.contains(&flex.at)))
+    }
+
     pub(crate) fn surface_turn(
         &self,
         lane: &str,
