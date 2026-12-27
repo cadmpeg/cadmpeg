@@ -197,7 +197,8 @@ impl Out {
             notes.push(SldprtLossCode::DesignHoleBodyChainAssumed.note(format!(
                 "{feature}: the scope of the hole names its bodies by identifiers alone, which are \
                  kept as native text. Assumed: they run from the last feature that changed each \
-                 body back to the one that made it, and that one names the body"
+                 body back to the one that made it, that one names the body, and a mirror of \
+                 bodies between them joins its result to the body"
             )));
         }
         for feature in &self.hole_body_ids {
