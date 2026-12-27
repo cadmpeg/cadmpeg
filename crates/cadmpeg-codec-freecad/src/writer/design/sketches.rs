@@ -6,19 +6,17 @@ mod system;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::construction::InputReference;
+use cadmpeg_ir::design::construction::{kinds, Construction};
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::SketchEntityId;
-use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::ops::sketch::{
     AngleOperands, DefiningRole, DistanceAxis, EllipseAxes, EntityDefinition, Operand, Planar,
     PlanarCurve, RadialMeasure, Sketch, SketchEntity, SketchPlane, SketchRelation,
 };
-use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity};
+use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::math::Vector3;
 
-use super::{element, frame_placement, Out};
+use super::{element, frame_placement, picked_plane, principal_pick, Out};
 use crate::builder::FcstdPropertyValue;
 use crate::loss::FreecadLossCode;
 use system::{Carrier, Equation, Locus, Refusal, Straight, System};
@@ -62,7 +60,7 @@ pub(super) struct WrittenSketch {
     pub(super) construction_lines: Vec<SketchEntityId>,
 }
 
-fn principal(entity: PrincipalEntity) -> Option<Frame> {
+pub(super) fn principal(entity: PrincipalEntity) -> Option<Frame> {
     let origin = [0.0; 3];
     match entity {
         PrincipalEntity::XyPlane => Some(Frame {
@@ -102,63 +100,36 @@ fn frame(out: &mut Out<'_>, sketch: &Sketch) -> Option<Frame> {
             y: triple(Vector3::from(resolved.y_axis)),
         });
     }
-    let mut entity = None;
-    for input in &construction.inputs {
-        let Some(InputReference::Picks(selection)) = &input.reference else {
-            continue;
-        };
-        let Picks::Named(members) = &selection.picks else {
-            continue;
-        };
-        for picked in members.as_slice() {
-            entity = entity.or_else(|| match &picked.target {
-                PickTarget::Principal { entity, .. } => Some(*entity),
-                PickTarget::Datum { feature, .. } => out
-                    .ir
-                    .design
-                    .features
-                    .iter()
-                    .find(|candidate| candidate.id == *feature)
-                    .and_then(|datum| match &datum.definition.operation {
-                        FeatureOperation::Datum(datum) => match &datum.element {
-                            DatumElement::Plane(plane) => principal_input(&plane.inputs),
-                            _ => None,
-                        },
-                        _ => None,
-                    }),
-                _ => None,
-            });
-        }
-    }
-    let frame = principal(entity?)?;
+    let frame = match principal_pick(construction).and_then(principal) {
+        Some(frame) => frame,
+        None => plane_frame(picked_plane(out.ir, construction)?)?,
+    };
     out.loss(
         FreecadLossCode::WriterDesignReadingAssumed,
         format!(
-            "FCStd export places sketch {} in the frame of principal plane {entity:?}, because the \
-             sketch states no solved frame",
+            "FCStd export places sketch {} in the frame of the plane it picks, because the sketch \
+             states no solved frame",
             sketch.id
         ),
     );
     Some(frame)
 }
 
-fn principal_input(
-    inputs: &[cadmpeg_ir::design::construction::ConstructionInput],
-) -> Option<PrincipalEntity> {
-    inputs.iter().find_map(|input| {
-        let Some(InputReference::Picks(selection)) = &input.reference else {
-            return None;
-        };
-        let Picks::Named(members) = &selection.picks else {
-            return None;
-        };
-        members
-            .as_slice()
-            .iter()
-            .find_map(|picked| match &picked.target {
-                PickTarget::Principal { entity, .. } => Some(*entity),
-                _ => None,
-            })
+/// The frame of a datum plane: its solved frame, else that of the principal
+/// plane it is.
+fn plane_frame(plane: &Construction<kinds::Plane>) -> Option<Frame> {
+    let Some(resolved) = &plane.resolved else {
+        return principal_pick(plane).and_then(principal);
+    };
+    let origin = resolved.origin.get();
+    let (x, z) = (
+        Vector3::from(resolved.x_axis),
+        Vector3::from(resolved.normal),
+    );
+    Some(Frame {
+        origin: [origin.x, origin.y, origin.z],
+        x: triple(x),
+        y: triple(z.cross(x)),
     })
 }
 
@@ -452,6 +423,8 @@ struct Row {
     driving: bool,
     expression: Option<String>,
     equation: Option<Equation>,
+    /// The other row that the relation needs to hold for the whole line.
+    companion: Option<Box<Row>>,
 }
 
 impl Row {
@@ -463,7 +436,13 @@ impl Row {
             driving: true,
             expression: None,
             equation: Some(equation),
+            companion: None,
         }
+    }
+
+    fn beside(mut self, companion: Self) -> Self {
+        self.companion = Some(Box::new(companion));
+        self
     }
 
     fn xml(&self) -> FcstdPropertyValue {
@@ -539,6 +518,7 @@ fn with_value(mut row: Row, bound: super::parameters::Bound, value: f64) -> Row 
     row.expression = bound.expression;
     if !row.driving {
         row.equation = None;
+        row.companion = None;
     }
     row
 }
@@ -614,7 +594,12 @@ fn relation(
                     13,
                     vec![(Geometry::Element(x), 1), straight_ref(axis)],
                     Equation::OnLine(Locus::At(x, 1), axis),
-                )),
+                )
+                .beside(Row::new(
+                    13,
+                    vec![(Geometry::Element(x), 2), straight_ref(axis)],
+                    Equation::OnLine(Locus::At(x, 2), axis),
+                ))),
                 _ => Err("both operands are sketch axes"),
             }
         }
@@ -771,12 +756,17 @@ fn relation(
             if *doubled == Some(true) {
                 return Err("a doubled distance has no constraint");
             }
-            let bound = measure(out, value).ok_or("the distance value is not read")?;
+            // A distance constraint has no sign, so a negative value turns the
+            // expression that drives it.
+            let mut bound = measure(out, value).ok_or("the distance value is not read")?;
+            if bound.value < 0.0 {
+                bound = bound.negated();
+            }
             let (ra, rb) = (
                 layout.operand(a).ok_or(UNREAD)?,
                 layout.operand(b).ok_or(UNREAD)?,
             );
-            let magnitude = bound.value.abs();
+            let magnitude = bound.value;
             match along {
                 Some(DistanceAxis::Horizontal | DistanceAxis::Vertical) => {
                     let horizontal = matches!(along, Some(DistanceAxis::Horizontal));
@@ -821,6 +811,11 @@ fn relation(
                                 vec![locus_ref(point), straight_ref(line)],
                                 Equation::DistanceToLine(point, line, magnitude),
                             )
+                            .beside(Row::new(
+                                4,
+                                vec![(Geometry::Element(first), 0), straight_ref(line)],
+                                Equation::Parallel(Straight::Line(first), line),
+                            ))
                         }
                         _ => return Err("the operand families take no distance constraint"),
                     };
@@ -906,10 +901,8 @@ fn relation(
             if (current.abs() - bound.value.abs()).abs() > ANGLE_AGREEMENT {
                 return Err("the angle is the supplement of the angle between the line directions");
             }
-            if current < 0.0 {
-                bound.expression = bound
-                    .expression
-                    .map(|expression| format!("-({expression})"));
+            if current * bound.value < 0.0 {
+                bound = bound.negated();
             }
             Ok(with_value(
                 Row::new(
@@ -1091,9 +1084,21 @@ pub(super) fn write(
     for constraint in constraints {
         let id = &constraint.id;
         match relation(out, &layout, &constraint.relation) {
-            Ok(row) => {
-                if let Some(equation) = &row.equation {
-                    if let Err(refusal) = layout.system.admit(equation) {
+            Ok(mut row) => {
+                let companion = row.companion.take();
+                let equations = row
+                    .equation
+                    .iter()
+                    .chain(companion.iter().filter_map(|row| row.equation.as_ref()))
+                    .collect::<Vec<_>>();
+                let admitted = if equations.is_empty() {
+                    Ok(vec![true])
+                } else {
+                    layout.system.admit_all(&equations)
+                };
+                let admitted = match admitted {
+                    Ok(admitted) => admitted,
+                    Err(refusal) => {
                         let reason = match refusal {
                             Refusal::Unsatisfied => "the stored geometry does not satisfy it",
                             Refusal::Redundant => "the written constraints already imply it",
@@ -1105,9 +1110,14 @@ pub(super) fn write(
                         );
                         continue;
                     }
-                }
+                };
                 out.held.insert(id.as_str().to_owned());
-                rows.push(row);
+                rows.extend(
+                    std::iter::once(row)
+                        .chain(companion.map(|row| *row))
+                        .zip(admitted)
+                        .filter_map(|(row, admitted)| admitted.then_some(row)),
+                );
             }
             Err(reason) => out.loss(
                 FreecadLossCode::WriterSketchConstraintNotTransferred,

@@ -332,6 +332,32 @@ impl System {
         (gap - (ra - rb).abs()).abs() < (gap - ra - rb).abs()
     }
 
+    /// Admit the equations of one relation, or none of them. Returns for each
+    /// equation whether it was admitted; `false` marks one that the admitted
+    /// constraints already imply. A relation holds a measured distance only
+    /// where the equation of that distance is admitted.
+    pub(super) fn admit_all(&mut self, equations: &[&Equation]) -> Result<Vec<bool>, Refusal> {
+        let held = self.basis.len();
+        let mut admitted = Vec::new();
+        for equation in equations {
+            match self.admit(equation) {
+                Ok(()) => admitted.push(true),
+                Err(Refusal::Redundant) if !matches!(equation, Equation::DistanceToLine(..)) => {
+                    admitted.push(false);
+                }
+                Err(refusal) => {
+                    self.basis.truncate(held);
+                    return Err(refusal);
+                }
+            }
+        }
+        if admitted.contains(&true) {
+            Ok(admitted)
+        } else {
+            Err(Refusal::Redundant)
+        }
+    }
+
     /// Admit `equation` when the stored geometry satisfies it and its rows
     /// are independent of the admitted rows.
     pub(super) fn admit(&mut self, equation: &Equation) -> Result<(), Refusal> {

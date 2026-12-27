@@ -3885,7 +3885,12 @@ diameter, and angle between two lines. A driven parameter gives a reference
 constraint. The writer admits a driving constraint only when the stored
 geometry satisfies it and its equations are independent of the admitted
 constraints at the stored geometry, because `FreeCAD` refuses to solve a sketch
-with a redundant or conflicting constraint. A native relation has no specified
+with a redundant or conflicting constraint. A line collinear with a sketch axis
+takes one point constraint for each end. A distance between two lines takes the
+distance of one end and a parallel constraint. The writer leaves out a part that
+the admitted constraints imply, and the whole relation where the stored geometry
+does not satisfy a part. A constraint value whose sign is opposite to that of
+its parameter binds to the negated parameter. A native relation has no specified
 constraint and is not written. `fcstd/writer.sketch-constraint-not-transferred`
 names each relation that the sketch does not hold.
 
@@ -3903,17 +3908,24 @@ binds the property or `Constraints[<index>]` to `Parameters.<alias>`.
 |---|---|
 | extrusion, join or new body | `Pad`: `SideType`, `Type`/`Length`, second side `Type2`/`Length2`, through-all as `UpToLast`, next as `UpToFirst`, `Reversed`, start offset as `StartType` `Offset` |
 | extrusion, cut | `Pocket`, with through-all as `ThroughAll` |
-| revolution, join or cut | `Revolution` or `Groove`; the axis is a construction line of the profile (`Axis<k>`) or an attached `PartDesign::Line` at the solved axis |
-| hole | `Hole`: diameter, depth or through-all, counterbore, countersink, flat or angled bottom |
+| revolution, join or cut | `Revolution` or `Groove`; the axis is a construction line of the profile (`Axis<k>`) or an attached `PartDesign::Line` at the solved axis; two angles as `Type` `TwoAngles` with `Angle` and `Angle2`, a symmetric span as `Midplane` with the total `Angle` |
+| hole | `Hole` at each point of its sketch (`BaseProfileType` `1`): diameter, depth or through-all, counterbore, countersink, flat or angled bottom |
 | linear or circular pattern | `LinearPattern` or `PolarPattern` on attached `PartDesign::Line` directions, with count and pitch bound to cells |
 | mirror | `Mirrored` on an origin plane or an attached `PartDesign::Plane` |
 | constant-radius fillet, equal-distance chamfer | `Fillet` or `Chamfer`, suppressed, with no edges |
 
-An extrusion that states no start and owns one more non-driven parameter than
+An extrusion that states no start and owns one more non-driven length than
 its extent reads takes that parameter as a start offset; the stored model gives
 the side of the offset. A pattern whose seed features are not read patterns the
-previous solid feature. Both readings charge
-`fcstd/writer.design-reading-assumed`. A dress-up feature needs edge
+previous solid feature. A feature whose target bodies are not read acts on the
+body that the history builds. Each reading charges
+`fcstd/writer.design-reading-assumed`. An extrusion with a draft, a thin wall, a
+surface result, a fitted profile, an outside cut or a sheet cut, a revolution
+with a thin wall, a surface result or a fitted profile, and a feature that acts
+on another body are not written. A hole is written without its thread, wall
+taper and chamfers, and each charges `fcstd/writer.feature-not-transferred`. A
+plane is a plane of the body origin only where its construction picks that plane
+and changes nothing; each other plane takes its solved frame. A dress-up feature needs edge
 references that only the target engine can resolve: the writer writes it
 suppressed, keeps the source edge picks in its `Label2` description,
 and charges `fcstd/writer.edge-references-unresolved`. Each other feature

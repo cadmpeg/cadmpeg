@@ -65,6 +65,13 @@ impl Bound {
         self
     }
 
+    /// The bound value with the opposite sign.
+    pub(super) fn negated(mut self) -> Self {
+        self.value = -self.value;
+        self.expression = self.expression.map(|expression| format!("-({expression})"));
+        self
+    }
+
     /// The bound value scaled; the expression keeps the cell's unit.
     pub(super) fn scaled(mut self, factor: f64) -> Self {
         self.value *= factor;

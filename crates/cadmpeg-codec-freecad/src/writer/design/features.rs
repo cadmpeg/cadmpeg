@@ -4,29 +4,39 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::construction::{kinds, Construction, InputReference};
+use cadmpeg_ir::design::construction::{kinds, Construction, InputReference, PlaneValue};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId, SketchId};
+use cadmpeg_ir::design::names::{NameKind, TopoName};
 use cadmpeg_ir::design::ops::body::{Pattern, PatternSeeds};
 use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::ops::dressup::{
     ChamferSize, FilletSet, FilletSize, Hole, HoleBottom, HoleHead, HolePositions, HoleShape,
 };
 use cadmpeg_ir::design::ops::shared::{Limit, PatternLayout, RunSides, Spacing, Span};
-use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOrigin, Revolve};
-use cadmpeg_ir::design::options::{Boolean, BooleanOp, SymmetricMeasure};
+use cadmpeg_ir::design::ops::swept::{
+    Extrude, ExtrudeDirection, ExtrudeOption, ExtrudeOrigin, Revolve,
+};
+use cadmpeg_ir::design::options::{
+    BodyForm, Boolean, BooleanOp, SolidOutput, SymmetricMeasure, Targets,
+};
 use cadmpeg_ir::design::parameter::ParameterOwner;
 use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget, Picks, PrincipalEntity};
+use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::math::Vector3;
 
 use super::parameters::Bound;
 use super::sketches::{self, WrittenSketch};
-use super::{frame_placement, Out};
+use super::{frame_placement, picked_plane, principal_pick, Out};
 use crate::loss::FreecadLossCode;
 
 /// `Part::AttachEngineLine` map mode `ObjectZ`.
 const OBJECT_Z: i64 = 18;
+/// `PartDesign::Revolution` and `PartDesign::Groove` `Type` index `TwoAngles`.
+const TWO_ANGLES: i64 = 4;
+/// `PartDesign::Hole` `BaseProfileType` bit that places a hole at each point.
+const PROFILE_POINTS: i64 = 1;
 
 /// Whether the operation adds or removes solid material.
 pub(super) fn is_solid(operation: &FeatureOperation) -> bool {
@@ -57,6 +67,8 @@ pub(super) struct History {
     /// Sketch features in timeline order, with the feature name.
     pending: Vec<(SketchId, String)>,
     solids: BTreeMap<FeatureId, String>,
+    /// The body that holds each written solid feature.
+    owners: BTreeMap<FeatureId, usize>,
     last_solid: Option<FeatureId>,
 }
 
@@ -153,8 +165,14 @@ impl History {
                 .is_none_or(|body| out.bodies[body].tip.is_some()),
             Some(Boolean::Apply {
                 op: BooleanOp::Join | BooleanOp::Cut,
-                ..
-            }) => self.current.is_none(),
+                targets,
+            }) => {
+                if let Some(reason) = self.other_target(out, targets.as_ref(), feature) {
+                    Self::omit(out, feature, reason);
+                    return Ok(None);
+                }
+                self.current.is_none()
+            }
             Some(Boolean::Apply { .. }) => {
                 out.loss(
                     FreecadLossCode::WriterFeatureNotTransferred,
@@ -167,6 +185,48 @@ impl History {
             self.current = Some(out.new_body(&label(feature))?);
         }
         Ok(self.current)
+    }
+
+    /// Why the feature cannot act on the current body, or `None`. A
+    /// `PartDesign` feature acts on the body that holds it.
+    fn other_target(
+        &self,
+        out: &mut Out<'_>,
+        targets: Option<&Targets>,
+        feature: &Feature,
+    ) -> Option<&'static str> {
+        const OTHER: &str = "it acts on a body other than the one the history builds";
+        let current = self.current?;
+        let selection = match targets? {
+            Targets::All => return (out.bodies.len() > 1).then_some(OTHER),
+            Targets::Selected(selection) => selection,
+        };
+        let owners = named(selection)
+            .iter()
+            .map(|picked| match &picked.target {
+                PickTarget::Feature(id)
+                | PickTarget::FeatureResult(id)
+                | PickTarget::Entity(TopoName::Generated {
+                    kind: NameKind::Body,
+                    feature: id,
+                    ..
+                }) => self.owners.get(id).copied(),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        if owners.iter().flatten().any(|owner| *owner != current) {
+            return Some(OTHER);
+        }
+        if owners.is_empty() || owners.contains(&None) {
+            out.loss(
+                FreecadLossCode::WriterDesignReadingAssumed,
+                format!(
+                    "FCStd export applies {} to {}, because its target bodies are not read",
+                    feature.id, out.bodies[current].name
+                ),
+            );
+        }
+        None
     }
 
     /// The written sketch `id` in `body`, writing it on first use.
@@ -219,6 +279,7 @@ impl History {
         out.bodies[body].tip = Some(name.clone());
         out.held.insert(feature.id.as_str().to_owned());
         self.solids.insert(feature.id.clone(), name.clone());
+        self.owners.insert(feature.id.clone(), body);
         Ok(name)
     }
 
@@ -253,14 +314,14 @@ impl History {
             }
             FeatureOperation::Datum(datum) => {
                 let principal = match &datum.element {
-                    DatumElement::Plane(plane) => principal_of(&plane.inputs),
+                    DatumElement::Plane(plane) => principal_pick(plane).is_some(),
                     DatumElement::Points(points) => {
-                        points.iter().find_map(|point| principal_of(&point.inputs))
+                        points.iter().all(|point| principal_pick(point).is_some())
                     }
-                    DatumElement::Axis(axis) => principal_of(&axis.inputs),
-                    DatumElement::Frame(frame) => principal_of(&frame.inputs),
+                    DatumElement::Axis(axis) => principal_pick(axis).is_some(),
+                    DatumElement::Frame(frame) => principal_pick(frame).is_some(),
                 };
-                if principal.is_some() {
+                if principal {
                     out.held.insert(feature.id.as_str().to_owned());
                 } else {
                     Self::omit(out, feature, "a datum feature has no PartDesign object; the sketches it places keep its solved frame");
@@ -365,6 +426,21 @@ impl History {
                 ..
             })
         );
+        if let Some(reason) = solid_only(&extrude.output) {
+            Self::omit(out, feature, reason);
+            return Ok(());
+        }
+        let option = extrude.options().find_map(|option| match option {
+            ExtrudeOption::Origin => None,
+            ExtrudeOption::Draft => Some("the writer has no form for the draft of an extrusion"),
+            ExtrudeOption::Fit | ExtrudeOption::Outside | ExtrudeOption::SheetCut => {
+                Some("a fitted profile, an outside cut or a sheet cut has no Pad or Pocket form")
+            }
+        });
+        if let Some(reason) = option {
+            Self::omit(out, feature, reason);
+            return Ok(());
+        }
         let Some(sketch_id) = profile_sketch(&extrude.profile) else {
             Self::omit(out, feature, "the profile is not a sketch");
             return Ok(());
@@ -579,6 +655,18 @@ impl History {
                 ..
             })
         );
+        if let Some(reason) = solid_only(&revolve.output) {
+            Self::omit(out, feature, reason);
+            return Ok(());
+        }
+        if revolve.fit.is_some() {
+            Self::omit(
+                out,
+                feature,
+                "a fitted profile has no Revolution or Groove form",
+            );
+            return Ok(());
+        }
         let Some(sketch_id) = profile_sketch(&revolve.profile) else {
             Self::omit(out, feature, "the profile is not a sketch");
             return Ok(());
@@ -587,7 +675,7 @@ impl History {
             Self::omit(out, feature, "the axis is not read");
             return Ok(());
         };
-        let (angle, angle2, side) = match &revolve.span {
+        let (angle, angle2, midplane) = match &revolve.span {
             Some(Span::Between { start, end }) => {
                 let end = match end.as_ref() {
                     Limit::Amount(amount) => Self::bind(out, amount),
@@ -598,9 +686,9 @@ impl History {
                     return Ok(());
                 };
                 match start.as_ref() {
-                    Limit::AtOrigin => (end, None, 0),
+                    Limit::AtOrigin => (end, None, false),
                     Limit::Amount(amount) => match Self::bind(out, amount) {
-                        Some(start) => (end, Some(start), 1),
+                        Some(start) => (end, Some(start), false),
                         None => {
                             Self::omit(out, feature, "the second revolution angle is not read");
                             return Ok(());
@@ -623,7 +711,7 @@ impl History {
                     1.0
                 };
                 match Self::bind(out, amount) {
-                    Some(bound) => (bound.scaled(scale), None, 2),
+                    Some(bound) => (bound.scaled(scale), None, true),
                     None => {
                         Self::omit(out, feature, "the revolution angle is not read");
                         return Ok(());
@@ -655,12 +743,20 @@ impl History {
             return Ok(());
         }
         let (sketch_name, construction) = (sketch.name.clone(), sketch.construction_lines.clone());
-        let picked_line = axis_entity(axis);
+        // A later step of the construction turns the picked line, so the
+        // solved axis holds the direction then.
+        let picked_line = axis_entity(axis).filter(|_| axis.after.is_empty());
+        let mut reversed = axis.inputs.iter().any(|input| input.reversed == Some(true));
         let reference =
             match picked_line.and_then(|line| construction.iter().position(|id| *id == line)) {
                 Some(k) => (sketch_name.clone(), vec![format!("Axis{k}")]),
                 None => match axis_line(out, body, axis, &label(feature))? {
-                    Some(line) => (line, vec![String::new()]),
+                    Some(line) => {
+                        // The datum line runs along the solved direction,
+                        // which holds each reversal.
+                        reversed = false;
+                        (line, vec![String::new()])
+                    }
                     None => {
                         Self::omit(
                             out,
@@ -671,7 +767,6 @@ impl History {
                     }
                 },
             };
-        let reversed = axis.inputs.iter().any(|input| input.reversed == Some(true));
         let name = self.solid(
             out,
             body,
@@ -684,7 +779,22 @@ impl History {
         )?;
         out.link_sub(&name, "Profile", &sketch_name, &[])?;
         out.link_sub(&name, "ReferenceAxis", &reference.0, &reference.1)?;
-        out.enumeration(&name, "SideType", side)?;
+        out.enumeration(&name, "Type", if angle2.is_some() { TWO_ANGLES } else { 0 })?;
+        out.boolean(&name, "Midplane", midplane)?;
+        if let Some(resolved) = &axis.resolved {
+            let origin = resolved.origin.get();
+            let direction = triple(Vector3::from(resolved.direction));
+            out.vector(&name, "Base", [origin.x, origin.y, origin.z])?;
+            out.vector(
+                &name,
+                "Axis",
+                if reversed {
+                    direction.map(|component| 0.0 - component)
+                } else {
+                    direction
+                },
+            )?;
+        }
         out.bound(&name, "Angle", "App::PropertyAngle", &angle.degrees())?;
         if let Some(angle2) = angle2 {
             out.bound(&name, "Angle2", "App::PropertyAngle", &angle2.degrees())?;
@@ -762,7 +872,7 @@ impl History {
             out,
             Some(&Boolean::Apply {
                 op: BooleanOp::Cut,
-                targets: None,
+                targets: hole.targets.clone(),
             }),
             feature,
         )?
@@ -794,6 +904,12 @@ impl History {
         let sketch = sketch.name.clone();
         let name = self.solid(out, body, feature, "PartDesign::Hole")?;
         out.link_sub(&name, "Profile", &sketch, &[])?;
+        out.integer(
+            &name,
+            "BaseProfileType",
+            "App::PropertyInteger",
+            PROFILE_POINTS,
+        )?;
         out.bound(&name, "Diameter", "App::PropertyLength", &diameter)?;
         match &depth {
             Some(depth) => {
@@ -801,6 +917,20 @@ impl History {
                 out.bound(&name, "Depth", "App::PropertyLength", depth)?;
             }
             None => out.enumeration(&name, "DepthType", 1)?,
+        }
+        for (stated, part) in [
+            (hole.thread.is_some(), "thread"),
+            (bore.taper.is_some(), "wall taper"),
+            (bore.near_chamfer.is_some(), "entry chamfer"),
+            (bore.neck_chamfer.is_some(), "neck chamfer"),
+            (bore.far_chamfer.is_some(), "exit chamfer"),
+        ] {
+            if stated {
+                out.loss(
+                    FreecadLossCode::WriterFeatureNotTransferred,
+                    format!("FCStd export writes hole {} without its {part}", feature.id),
+                );
+            }
         }
         match &bore.head {
             None | Some(HoleHead::Plain) => {}
@@ -1127,16 +1257,34 @@ impl History {
     }
 }
 
+/// Why an output is not the solid that a `PartDesign` feature makes, or `None`.
+fn solid_only(output: &SolidOutput) -> Option<&'static str> {
+    match &output.body {
+        None | Some(BodyForm::Solid) => None,
+        Some(BodyForm::Thin(_)) => Some("a thin wall has no PartDesign form"),
+        Some(BodyForm::Sheet) => Some("a surface result has no PartDesign form"),
+    }
+}
+
 /// The parameter of `feature` that is an unstated start offset: the one
-/// non-driven owned parameter that the extrusion does not read.
+/// non-driven owned length that the extrusion does not read.
 fn unstated_offset(out: &mut Out<'_>, feature: &Feature, extrude: &Extrude) -> Option<Bound> {
     let mut read = BTreeSet::new();
-    if let Some(Span::Between { start, end }) = &extrude.span {
-        for limit in [start.as_ref(), end.as_ref()] {
-            if let Limit::Amount(Dimension::Parameter(id) | Dimension::Negated(id)) = limit {
-                read.insert(id.clone());
+    let mut reads = |amount: &Dimension<_>| {
+        if let Dimension::Parameter(id) | Dimension::Negated(id) = amount {
+            read.insert(id.clone());
+        }
+    };
+    match &extrude.span {
+        Some(Span::Between { start, end }) => {
+            for limit in [start.as_ref(), end.as_ref()] {
+                if let Limit::Amount(amount) = limit {
+                    reads(amount);
+                }
             }
         }
+        Some(Span::Symmetric { amount, .. }) => amount.iter().for_each(reads),
+        None => {}
     }
     let candidates = out
         .ir
@@ -1145,6 +1293,7 @@ fn unstated_offset(out: &mut Out<'_>, feature: &Feature, extrude: &Extrude) -> O
         .iter()
         .filter(|parameter| {
             matches!(&parameter.owner, Some(ParameterOwner::Feature(owner)) if *owner == feature.id)
+                && parameter.kind == Some(ValueKind::Quantity(Quantity::LENGTH))
                 && !read.contains(&parameter.id)
                 && !matches!(
                     parameter.definition,
@@ -1216,27 +1365,7 @@ fn offset_side(
             feature.id
         ),
     );
-    Bound {
-        value: -offset.value,
-        expression: offset.expression.map(|expression| format!("-{expression}")),
-        driven: offset.driven,
-    }
-}
-
-fn principal_of(
-    inputs: &[cadmpeg_ir::design::construction::ConstructionInput],
-) -> Option<PrincipalEntity> {
-    inputs.iter().find_map(|input| match &input.reference {
-        Some(InputReference::Picks(selection)) => {
-            named(selection)
-                .iter()
-                .find_map(|picked| match &picked.target {
-                    PickTarget::Principal { entity, .. } => Some(*entity),
-                    _ => None,
-                })
-        }
-        _ => None,
-    })
+    offset.negated()
 }
 
 fn axis_entity(axis: &Construction<kinds::Axis>) -> Option<SketchEntityId> {
@@ -1292,39 +1421,38 @@ fn axis_line(
 
 /// The mirror plane: a body origin plane, else a `PartDesign::Plane` at the
 /// solved plane.
+/// Whether the solved `plane` lies in the principal plane `entity`.
+fn is_principal(plane: &PlaneValue, entity: PrincipalEntity, linear: f64) -> bool {
+    /// The largest cosine between a normal and an axis of its plane.
+    const ANGULAR: f64 = 1e-9;
+    let Some(frame) = sketches::principal(entity) else {
+        return false;
+    };
+    let normal = triple(Vector3::from(plane.normal));
+    let origin = plane.origin.get();
+    dot(frame.x, normal).abs() <= ANGULAR
+        && dot(frame.y, normal).abs() <= ANGULAR
+        && dot([origin.x, origin.y, origin.z], normal).abs() <= linear
+}
+
+/// The plane of a mirror: a plane of the body origin where the construction
+/// is that plane, else a datum plane at the solved plane.
 fn mirror_plane(
     out: &mut Out<'_>,
     body: usize,
     plane: &Construction<kinds::Plane>,
     label: &str,
 ) -> Result<Option<(String, String)>, CodecError> {
-    let principal = principal_of(&plane.inputs).or_else(|| {
-        plane
-            .inputs
-            .iter()
-            .find_map(|input| match &input.reference {
-                Some(InputReference::Picks(selection)) => {
-                    named(selection)
-                        .iter()
-                        .find_map(|picked| match &picked.target {
-                            PickTarget::Datum { feature, .. } => out
-                                .ir
-                                .design
-                                .features
-                                .iter()
-                                .find(|candidate| candidate.id == *feature)
-                                .and_then(|datum| match &datum.definition.operation {
-                                    FeatureOperation::Datum(datum) => match &datum.element {
-                                        DatumElement::Plane(plane) => principal_of(&plane.inputs),
-                                        _ => None,
-                                    },
-                                    _ => None,
-                                }),
-                            _ => None,
-                        })
-                }
-                _ => None,
-            })
+    let mut plane = plane;
+    if plane.resolved.is_none() && principal_pick(plane).is_none() {
+        let Some(picked) = picked_plane(out.ir, plane) else {
+            return Ok(None);
+        };
+        plane = picked;
+    }
+    let principal = principal_pick(plane).filter(|entity| match &plane.resolved {
+        Some(resolved) => is_principal(resolved, *entity, out.ir.tolerances.linear.get()),
+        None => true,
     });
     let role = match principal {
         Some(PrincipalEntity::XyPlane) => Some("XY_Plane"),

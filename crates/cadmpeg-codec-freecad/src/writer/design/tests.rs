@@ -3,6 +3,8 @@
 
 use super::*;
 
+mod lowering;
+
 #[test]
 fn an_object_name_is_an_identifier_from_the_label() {
     assert_eq!(object_name("Boss-Extrude1"), "Boss_Extrude1");

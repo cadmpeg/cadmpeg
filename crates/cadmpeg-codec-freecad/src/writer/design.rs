@@ -16,9 +16,15 @@ mod sketches;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::construction::{
+    kinds, Construction, ConstructionKind, InputReference, Relation, Subject,
+};
 use cadmpeg_ir::design::container::{Container, OrderedKind};
+use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::refs::Member;
+use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
@@ -45,6 +51,70 @@ struct Body {
     group: Vec<String>,
     /// The last solid feature, which is the next feature's base and the tip.
     tip: Option<String>,
+}
+
+/// The one pick that a construction takes unchanged. An offset, an angle, a
+/// reversal, a second input or a later step makes another element of it.
+fn unmodified_pick<K: ConstructionKind>(construction: &Construction<K>) -> Option<&PickTarget> {
+    let [input] = construction.inputs.as_slice() else {
+        return None;
+    };
+    let coincident = input
+        .role
+        .as_ref()
+        .is_none_or(|role| role.subject == Subject::Whole && role.relation == Relation::Coincident);
+    let Some(InputReference::Picks(selection)) = &input.reference else {
+        return None;
+    };
+    let Picks::Named(members) = &selection.picks else {
+        return None;
+    };
+    let [picked] = members.as_slice() else {
+        return None;
+    };
+    (coincident
+        && construction.after.is_empty()
+        && input.value.is_none()
+        && input.reversed != Some(true)
+        && picked.context.is_none())
+    .then_some(&picked.target)
+}
+
+/// The principal entity that a construction takes unchanged.
+fn principal_pick<K: ConstructionKind>(construction: &Construction<K>) -> Option<PrincipalEntity> {
+    match unmodified_pick(construction)? {
+        PickTarget::Principal {
+            entity,
+            container: None,
+        } => Some(*entity),
+        _ => None,
+    }
+}
+
+/// The datum plane that a construction takes unchanged.
+fn picked_plane<'a, K: ConstructionKind>(
+    ir: &'a CadIr,
+    construction: &Construction<K>,
+) -> Option<&'a Construction<kinds::Plane>> {
+    let PickTarget::Datum {
+        feature,
+        part: None,
+    } = unmodified_pick(construction)?
+    else {
+        return None;
+    };
+    let datum = ir
+        .design
+        .features
+        .iter()
+        .find(|candidate| candidate.id == *feature)?;
+    match &datum.definition.operation {
+        FeatureOperation::Datum(datum) => match &datum.element {
+            DatumElement::Plane(plane) => Some(plane),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 /// The output document state shared by the design writer's parts.
@@ -194,6 +264,20 @@ impl Out<'_> {
     /// An enumeration value by its index in the property's fixed list.
     fn enumeration(&mut self, object: &str, name: &str, index: i64) -> Result<(), CodecError> {
         self.integer(object, name, "App::PropertyEnumeration", index)
+    }
+
+    fn vector(&mut self, object: &str, name: &str, value: [f64; 3]) -> Result<(), CodecError> {
+        let [x, y, z] = value.map(|component| component.to_string());
+        self.property(
+            object,
+            name,
+            "App::PropertyVector",
+            element(
+                "PropertyVector",
+                &[("valueX", x), ("valueY", y), ("valueZ", z)],
+                vec![],
+            ),
+        )
     }
 
     fn link(&mut self, object: &str, name: &str, target: &str) -> Result<(), CodecError> {
