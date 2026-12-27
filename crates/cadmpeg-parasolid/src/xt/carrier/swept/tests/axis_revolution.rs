@@ -47,24 +47,21 @@ fn revolution_model_with_profile(
     let offset_construction = ProceduralSurfaceId::mint("test:nx:procedural#revolution-offset")
         .expect("identity grammar");
     let mut ir = CadIr::empty();
-    ir.geometry.curves.push(Curve {
-        id: profile.clone(),
-        geometry: CurveGeometry::Solved(profile_geometry),
-        parameter_range: None,
-        source_object: None,
-    });
+    ir.geometry.curves.push(Curve::new(
+        profile.clone(),
+        CurveGeometry::Solved(profile_geometry),
+    ));
     for (id, construction) in [
         (&revolution, &revolution_construction),
         (&offset, &offset_construction),
     ] {
-        ir.geometry.surfaces.push(Surface {
-            id: id.clone(),
-            geometry: SurfaceGeometry::Procedural {
+        ir.geometry.surfaces.push(Surface::new(
+            id.clone(),
+            SurfaceGeometry::Procedural {
                 construction: construction.clone(),
                 cache: None,
             },
-            source_object: None,
-        });
+        ));
     }
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
         revolution_construction,

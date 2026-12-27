@@ -8,7 +8,7 @@ use super::{
     EntitySelectionPathResolution, ScopedExtrudeProfileResolution,
 };
 use crate::design::extrude_travel::ExtrudeTravel;
-use crate::design::geometry::ring_assumptions::RingAssumptions;
+use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 use crate::design::sketches::Sketch;
 use crate::loss::F3dLossCode;
@@ -250,8 +250,8 @@ pub(super) fn resolve_stale(
         return Ok(None);
     };
     if !initial.identity_unique
-        || initial.assumptions != RingAssumptions::NONE
-        || work.assumed_flags().into_iter().any(|assumed| assumed)
+        || initial.assumptions != ProfileNotes::NONE
+        || work.assumed() != ProfileNotes::NONE
         || !super::region_outline::rings_are_boundaries(&stored.region, &rings, &initial.regions)
     {
         return Ok(None);
@@ -298,6 +298,7 @@ pub(super) fn certified_regions_bounded_by(
         regions,
         scoped.entities,
         scoped.linear_tolerance,
+        scoped.profile_work,
         scoped.ctx,
     )? {
         return Ok(None);
@@ -332,6 +333,7 @@ fn stored_entry_losses(
                         use_,
                         scoped.entities,
                         scoped.linear_tolerance,
+                        Some(scoped.profile_work),
                     )
                 })
         });
@@ -346,6 +348,7 @@ fn stored_entry_losses(
                 regions,
                 scoped.entities,
                 scoped.linear_tolerance,
+                scoped.profile_work,
                 scoped.ctx,
             )? {
                 enters = true;

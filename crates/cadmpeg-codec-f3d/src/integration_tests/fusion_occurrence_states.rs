@@ -104,10 +104,7 @@ fn check_poses(
             let instance = OccurrencePath(
                 items
                     .iter()
-                    .map(|item| PathStep {
-                        occurrence: StepRef::Occurrence(created[item].clone()),
-                        configuration: None,
-                    })
+                    .map(|item| PathStep::new(StepRef::Occurrence(created[item].clone())))
                     .collect(),
             );
             let Some((_, pose)) = steps.iter().rev().find(|(from, _)| *from <= after) else {

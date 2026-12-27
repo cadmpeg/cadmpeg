@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::value_unwritable;
+use cadmpeg_ir::declared_measures::DeclaredTarget;
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::geometry::pcurve::{
@@ -50,7 +51,7 @@ use cadmpeg_ir::CadIr;
 use cadmpeg_lower::solved_form_pcurves::{redrawn_pcurves, RedrawnPcurves};
 
 use crate::dialect::StepSchema;
-use crate::loss::StepLossCode;
+use crate::loss::{measure_not_written, told, StepLossCode};
 
 mod occurrences;
 
@@ -1020,6 +1021,17 @@ impl Image {
         }
         let unscaled = stretch_tolerances(geometry, |id| self.transforms.get(id).copied());
         let mut losses = Vec::new();
+        ir.model.declared_measures.retain(|measure| {
+            let own = !matches!(&measure.target, DeclaredTarget::Bodies { bodies }
+                if bodies.iter().any(|body| self.bodies.contains(body.as_str())));
+            if !own {
+                losses.push(measure_not_written(
+                    measure,
+                    "a target body is written as its image under a scale or a reflection",
+                ));
+            }
+            own
+        });
         losses.extend(value_unwritable(
             "STEP",
             "drops the tolerance of these records, which the scale of their body moves out of the \
@@ -1034,16 +1046,13 @@ impl Image {
                     Carrier::Surface(_) | Carrier::Curve(_) => return false,
                 })
             })?;
-            losses.push(StepLossCode::ProceduralReducedToCarrier.note(format!(
-                "{} procedural definition(s) of bodies under a scale or a reflection were reduced \
-                 to their placed solved carriers: {}",
-                self.released.len(),
-                self.released
-                    .iter()
-                    .map(String::as_str)
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )));
+            losses.extend(told(
+                StepLossCode::ProceduralReducedToCarrier,
+                "procedural definition(s)",
+                "of bodies under a scale or a reflection were reduced to their placed solved \
+                 carriers",
+                &self.released,
+            ));
         }
         Ok(losses)
     }

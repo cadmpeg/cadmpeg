@@ -4,6 +4,8 @@
 //! block, and the pick points of its one edge record
 //! (`docs/formats/sldprt.md` §2, sheet metal).
 
+use crate::sheet_classes::BEND_CLASS;
+use crate::sheet_classes::EDGE_FLANGE_CLASS;
 use std::collections::HashMap;
 use std::f64::consts::PI;
 
@@ -12,7 +14,6 @@ use cadmpeg_core::decode::View;
 use super::component_paths::is_profile_feature_object;
 use super::lane_objects::{before, from_object};
 use super::selections::component_vector_markers;
-use super::sheet_classes::{BEND_CLASS, EDGE_FLANGE_CLASS};
 use crate::records::{Feature, FeatureHistory, FeatureInputLane};
 use crate::sole::unanimous;
 

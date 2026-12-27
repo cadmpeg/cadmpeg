@@ -1,25 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Void shells of a solid, from the side that their display triangles face.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{RegionId, ShellId};
-use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::topology::shell_volume::{turn_about, ShellVolume};
 use cadmpeg_ir::topology::BodyKind;
 use cadmpeg_ir::Annotations;
 
-use crate::families::standard::shell_gauge::{face_triangle_map, Triangle};
+use crate::closed_shell::{ClosedShell, Triangle};
+use crate::families::standard::shell_gauge::face_triangle_map;
 
-const INSIDE_TURN: f64 = 0.5;
-
-struct ClosedShell<'a> {
+struct Component<'a> {
     shell: usize,
     region: usize,
-    groups: Vec<&'a [Triangle]>,
-    volume: f64,
-    bounds: [[f64; 3]; 2],
+    closed: ClosedShell<'a>,
 }
 
 pub(crate) fn nest(ir: &mut CadIr, annotations: &mut Annotations) {
@@ -66,7 +62,7 @@ fn nested_voids(ir: &CadIr) -> Vec<(usize, usize, usize)> {
         .enumerate()
         .map(|(index, shell)| (&shell.id, index))
         .collect::<HashMap<_, _>>();
-    let mut groups = HashMap::<&ShellId, Option<Vec<&[Triangle]>>>::new();
+    let mut groups = HashMap::<&ShellId, Option<Vec<Cow<'_, [Triangle]>>>>::new();
     for face in &geometry.faces {
         let known = groups
             .entry(&face.shell)
@@ -74,7 +70,7 @@ fn nested_voids(ir: &CadIr) -> Vec<(usize, usize, usize)> {
         match triangles.get(&face.id) {
             Some(group) => {
                 if let Some(known) = known {
-                    known.push(group);
+                    known.push(Cow::Borrowed(group.as_slice()));
                 }
             }
             None => *known = None,
@@ -91,78 +87,27 @@ fn nested_voids(ir: &CadIr) -> Vec<(usize, usize, usize)> {
                 else {
                     return None;
                 };
-                closed_shell(*shells.get(id)?, region, groups.remove(id)??)
+                let faces = groups.remove(id)??;
+                Some(Component {
+                    shell: *shells.get(id)?,
+                    region,
+                    closed: ClosedShell::new(faces)?,
+                })
             })
             .collect::<Vec<_>>();
-        for void in closed.iter().filter(|shell| shell.volume < 0.0) {
-            let Some(point) = void.point() else {
-                continue;
-            };
-            let exterior = closed
+        let (exteriors, inward): (Vec<_>, Vec<_>) = closed
+            .iter()
+            .partition(|component| component.closed.volume() > 0.0);
+        for void in inward {
+            let around = exteriors
                 .iter()
-                .filter(|shell| shell.volume > 0.0 && shell.encloses(void, point))
-                .min_by(|left, right| left.volume.total_cmp(&right.volume));
-            if let Some(exterior) = exterior {
-                voids.push((void.shell, void.region, exterior.region));
+                .map(|exterior| (&exterior.closed, exterior.region));
+            if let Some(exterior) = void.closed.shells_around(around).first() {
+                voids.push((void.shell, void.region, *exterior));
             }
         }
     }
     voids
-}
-
-fn closed_shell(shell: usize, region: usize, groups: Vec<&[Triangle]>) -> Option<ClosedShell<'_>> {
-    let mut volume = ShellVolume::default();
-    let mut bounds = [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]];
-    for triangle in groups.iter().copied().flatten() {
-        let ring = triangle.map(|[x, y, z]| Point3::new(x, y, z));
-        volume.add_face(&[ring], None)?;
-        for corner in triangle {
-            for axis in 0..3 {
-                bounds[0][axis] = bounds[0][axis].min(corner[axis]);
-                bounds[1][axis] = bounds[1][axis].max(corner[axis]);
-            }
-        }
-    }
-    (!volume.is_flat()).then_some(ClosedShell {
-        shell,
-        region,
-        groups,
-        volume: volume.signed()?,
-        bounds,
-    })
-}
-
-impl ClosedShell<'_> {
-    fn triangles(&self) -> impl Iterator<Item = &Triangle> {
-        self.groups.iter().copied().flatten()
-    }
-
-    fn point(&self) -> Option<Point3> {
-        self.triangles()
-            .map(|triangle| {
-                let [a, b, c] = triangle.map(|[x, y, z]| Point3::new(x, y, z));
-                let area = b.vector_from(a).cross(c.vector_from(a)).norm();
-                (area, triangle)
-            })
-            .max_by(|left, right| left.0.total_cmp(&right.0))
-            .map(|(_, [a, b, c])| {
-                let [x, y, z] = [0, 1, 2].map(|axis| (a[axis] + b[axis] + c[axis]) / 3.0);
-                Point3::new(x, y, z)
-            })
-    }
-
-    fn encloses(&self, inner: &Self, point: Point3) -> bool {
-        let boxed = (0..3).all(|axis| {
-            self.bounds[0][axis] <= inner.bounds[0][axis]
-                && self.bounds[1][axis] >= inner.bounds[1][axis]
-        });
-        let turns = || {
-            self.triangles()
-                .map(|triangle| turn_about(triangle.map(Point3::from), point))
-                .sum::<f64>()
-        };
-        boxed && turns() > INSIDE_TURN
-    }
 }
 
 #[cfg(test)]

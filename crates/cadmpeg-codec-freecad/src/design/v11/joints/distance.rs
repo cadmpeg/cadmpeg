@@ -23,9 +23,9 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::topology::{EdgeCarrier, Face};
 
+use crate::brep::topology_transfer::TopologyOccurrence;
 use crate::loss::FreecadLossCode;
 use crate::native::{LinkTarget, ObjectRecord, PropertyRecord};
-use crate::topology_transfer::TopologyOccurrence;
 
 const DEPTH: usize = 16;
 
@@ -271,10 +271,8 @@ pub(super) fn restatement(
                 motion: JointMotion::Planar { axis: FrameAxis::Z },
                 axes: None,
                 offset: JointOffset {
-                    x: None,
-                    y: None,
                     z: Some(length(distance, true)?),
-                    angle: None,
+                    ..JointOffset::new()
                 },
                 limits: Vec::new(),
                 drives: Vec::new(),

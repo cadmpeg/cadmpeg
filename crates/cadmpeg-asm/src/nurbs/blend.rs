@@ -250,8 +250,8 @@ fn read_rolling_ball_side(
     } else if let Some(value) = cur.take_long() {
         match nullable_embedded_pcurve(cur) {
             Some(tertiary) => Some(RollingBallSideExtension {
-                value,
                 pcurve: tertiary.value(),
+                ..RollingBallSideExtension::new(value)
             }),
             None => {
                 cur.set_pos(extension_start);
@@ -266,17 +266,19 @@ fn read_rolling_ball_side(
         return Some(Ok(SideRead::Uncached));
     };
     Some(Ok(SideRead::Carried(Box::new(RollingBallSide {
-        support_kind,
         surface: surface.value(),
         curve,
         pcurve,
-        location: Point3::new(
-            location[0] * LEN_TO_MM,
-            location[1] * LEN_TO_MM,
-            location[2] * LEN_TO_MM,
-        ),
         secondary_pcurve,
         extension,
+        ..RollingBallSide::new(
+            support_kind,
+            Point3::new(
+                location[0] * LEN_TO_MM,
+                location[1] * LEN_TO_MM,
+                location[2] * LEN_TO_MM,
+            ),
+        )
     }))))
 }
 

@@ -2,7 +2,7 @@
 //! The values that anchors and instances name: a resource that names an
 //! anchor, and an occurrence that the REFERENCE section binds to one.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::graph;
@@ -51,12 +51,6 @@ impl From<CodecError> for ResolveError {
 pub(super) struct BoundedExpansions {
     pub(super) anchors: BTreeMap<String, String>,
     pub(super) records: BTreeMap<u64, String>,
-}
-
-#[derive(Default)]
-pub(super) struct ExpansionOmissions {
-    pub(super) anchors: BTreeSet<String>,
-    pub(super) records: BTreeSet<u64>,
 }
 
 #[derive(Debug)]
@@ -399,6 +393,7 @@ fn node_payload(value: &Value) -> u64 {
 
 pub(super) struct AnchorResolver<'a, 'ctx, 'arena> {
     anchors: &'a BTreeMap<String, Value>,
+    omitted_anchors: &'a BTreeMap<String, usize>,
     memo: BTreeMap<&'a str, (Value, usize, u64)>,
     pub(super) limits: ExpansionLimits<&'a str>,
     budget: &'ctx DecodeContext<'arena>,
@@ -407,15 +402,28 @@ pub(super) struct AnchorResolver<'a, 'ctx, 'arena> {
 impl<'a, 'ctx, 'arena> AnchorResolver<'a, 'ctx, 'arena> {
     pub(super) fn new(
         anchors: &'a BTreeMap<String, Value>,
+        omitted_anchors: &'a BTreeMap<String, usize>,
         payload_limit: u64,
         budget: &'ctx DecodeContext<'arena>,
     ) -> Self {
         Self {
             anchors,
+            omitted_anchors,
             memo: BTreeMap::new(),
             limits: ExpansionLimits::new("anchor", payload_limit),
             budget,
         }
+    }
+
+    /// The bound of a value that names an omitted anchor.
+    fn omitted(&self, value: &Value) -> Option<String> {
+        let Value::Resource(uri) = value else {
+            return None;
+        };
+        let name = uri.strip_prefix('#')?;
+        self.omitted_anchors
+            .contains_key(name)
+            .then(|| omitted_anchor_bound(format_args!("a value"), name))
     }
 
     fn named(&self, value: &Value) -> Option<(&'a str, &'a Value)> {
@@ -434,6 +442,9 @@ impl<'a, 'ctx, 'arena> AnchorResolver<'a, 'ctx, 'arena> {
     ) -> Result<(Value, usize, usize), ResolveError> {
         let _nested = self.budget.enter_nested("step_anchor_reference")?;
         self.limits.count_item_nodes(1)?;
+        if let Some(bound) = self.omitted(value) {
+            return Err(ResolveError::Bounded(bound));
+        }
         if let Some((name, source)) = self.named(value) {
             if let Some((value, nodes, octets)) = self.memo.get(name) {
                 if *nodes > nodes_left {
@@ -527,6 +538,9 @@ impl<'a> NameExpansion for AnchorResolver<'a, '_, '_> {
     }
 
     fn leaf(&self, value: &Value) -> Leaf<&'a str> {
+        if let Some(bound) = self.omitted(value) {
+            return Leaf::Bounded(bound);
+        }
         match self.named(value) {
             Some((name, _)) => Leaf::Expanded {
                 name,
@@ -546,7 +560,11 @@ impl<'a> NameExpansion for AnchorResolver<'a, '_, '_> {
     }
 }
 
-const OMITTED_ANCHOR_TAIL: &str = ">, omitted at its expansion limit";
+const OMITTED_ANCHOR_TAIL: &str = ">, which is omitted";
+
+fn omitted_anchor_bound(subject: std::fmt::Arguments<'_>, anchor: &str) -> String {
+    format!("{subject} names anchor <{anchor}{OMITTED_ANCHOR_TAIL}")
+}
 
 pub(super) fn omitted_anchor_named(bound: &str) -> Option<&str> {
     let (_, anchor) = bound
@@ -558,7 +576,7 @@ pub(super) fn omitted_anchor_named(bound: &str) -> Option<&str> {
 pub(super) struct ReferenceResolver<'a, 'ctx, 'arena> {
     bindings: BTreeMap<ReferenceName, &'a str>,
     anchors: &'a BTreeMap<String, Value>,
-    omitted_anchors: &'a BTreeSet<String>,
+    omitted_anchors: &'a BTreeMap<String, usize>,
     stack: Vec<ReferenceName>,
     used: BTreeMap<ReferenceName, (usize, u64)>,
     pub(super) limits: ExpansionLimits<ReferenceName>,
@@ -569,7 +587,7 @@ impl<'a, 'ctx, 'arena> ReferenceResolver<'a, 'ctx, 'arena> {
     pub(super) fn new(
         references: &'a [ReferenceEntry],
         anchors: &'a BTreeMap<String, Value>,
-        omitted_anchors: &'a BTreeSet<String>,
+        omitted_anchors: &'a BTreeMap<String, usize>,
         payload_limit: u64,
         budget: &'ctx DecodeContext<'arena>,
     ) -> Self {
@@ -585,10 +603,6 @@ impl<'a, 'ctx, 'arena> ReferenceResolver<'a, 'ctx, 'arena> {
             limits: ExpansionLimits::new("external reference", payload_limit),
             budget,
         }
-    }
-
-    fn omitted_anchor_bound(key: ReferenceName, fragment: &str) -> String {
-        format!("REFERENCE {key} names anchor <{fragment}{OMITTED_ANCHOR_TAIL}")
     }
 
     fn clone_leaf(&mut self, value: &Value) -> Result<Value, ResolveError> {
@@ -613,9 +627,10 @@ impl<'a, 'ctx, 'arena> ReferenceResolver<'a, 'ctx, 'arena> {
         if self.stack.contains(&key) {
             return self.clone_leaf(&Value::Omitted);
         }
-        if self.omitted_anchors.contains(fragment) {
-            return Err(ResolveError::Bounded(Self::omitted_anchor_bound(
-                key, fragment,
+        if self.omitted_anchors.contains_key(fragment) {
+            return Err(ResolveError::Bounded(omitted_anchor_bound(
+                format_args!("REFERENCE {key}"),
+                fragment,
             )));
         }
         let Some(anchor) = self.anchors.get(fragment) else {
@@ -691,8 +706,11 @@ impl NameExpansion for ReferenceResolver<'_, '_, '_> {
         let Some(("", fragment)) = uri.split_once('#') else {
             return Leaf::Replaced;
         };
-        if self.omitted_anchors.contains(fragment) {
-            return Leaf::Bounded(Self::omitted_anchor_bound(name, fragment));
+        if self.omitted_anchors.contains_key(fragment) {
+            return Leaf::Bounded(omitted_anchor_bound(
+                format_args!("REFERENCE {name}"),
+                fragment,
+            ));
         }
         if !self.anchors.contains_key(fragment) {
             return Leaf::Replaced;

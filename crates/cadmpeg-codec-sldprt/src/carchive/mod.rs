@@ -20,15 +20,16 @@ use std::sync::Arc;
 use crate::archive::{ClassIndexScan, ObjectStream};
 use cadmpeg_core::decode::{DecodeContext, View};
 
+pub(crate) type WalkedFields = BTreeMap<u32, usize>;
+
 #[cfg(test)]
 mod tests;
 
-pub(crate) mod declaration;
 mod layered_map;
 pub(crate) mod reader;
 pub(crate) mod references;
 pub(crate) mod rules;
-pub(crate) mod word;
+pub(crate) mod start_blocks;
 
 use layered_map::LayeredMap;
 
@@ -141,7 +142,7 @@ pub(crate) struct Walk {
     pub(crate) hole_targets: Vec<(u32, usize, usize)>,
     pub(crate) cabinet_tails: Vec<reader::CabinetTail>,
     /// Where the suppression flag of each feature stands, by the number of the feature.
-    pub(crate) block_flags: crate::resolved_features::suppression::WalkedFields,
+    pub(crate) block_flags: WalkedFields,
     pub(crate) scale_tails: Vec<reader::ScaleTail>,
     pub(crate) macro_meshes: Vec<(u32, u32)>,
     pub(crate) layout_assumptions: Vec<String>,

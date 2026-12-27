@@ -62,7 +62,7 @@ pub fn intersect_first_edge(ir: &mut CadIr) -> EdgeId {
     let context = IntcurveSupportContext::without_discontinuities(
         [0, 1].map(|side| IntcurveSupportSide {
             surface: Some(ir.geometry.surfaces[side].id.clone()),
-            pcurve: None,
+            ..IntcurveSupportSide::new()
         }),
         [0.0, 1.0],
     )

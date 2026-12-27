@@ -2290,7 +2290,10 @@ fn embedded_surface_curve_from_parts(
         }
         SurfaceCurveFamilyKind::Parametric => {
             EmbeddedSurfaceCurve::Parametric(layout.try_map_flags(|(flag, second_flag)| {
-                Some(ParametricSurfaceCurveFlags { flag, second_flag })
+                Some(ParametricSurfaceCurveFlags {
+                    second_flag,
+                    ..ParametricSurfaceCurveFlags::new(flag)
+                })
             })?)
         }
         SurfaceCurveFamilyKind::Skin => EmbeddedSurfaceCurve::Skin(layout.try_map_flags(single)?),
