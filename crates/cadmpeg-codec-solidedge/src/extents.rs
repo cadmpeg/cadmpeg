@@ -1138,13 +1138,12 @@ pub(crate) fn project(
                     && profiles.iter().all(|profile| {
                         crate::sketches::profile_is_closed_complete(cluster, types, *profile)
                     });
-                let mut closure_unread = false;
                 if let FeatureOperation::Extrude(extrude) = &mut operation {
                     let ends = open_join::extrusion_ends(extrude.span.as_ref());
                     let target = &mut extrude.native_options;
                     let open = open_side::state(side, object.id, !cut, target, losses);
                     if open && !cut && active_older.contains(&object_id) {
-                        closure_unread = !open_join::state(object, &run, ends, target, losses);
+                        open_join::state(object, &run, ends, target, losses);
                     }
                 }
                 if profile_side_unread {
@@ -1210,10 +1209,7 @@ pub(crate) fn project(
                         )),
                     );
                 }
-                Ok((
-                    operation,
-                    unread > 0 || profile_side_unread || has_draft || closure_unread,
-                ))
+                Ok((operation, unread > 0 || profile_side_unread || has_draft))
             };
             let revolved = |losses: &mut Vec<LossNote>| {
                 let stored = end
@@ -1258,7 +1254,6 @@ pub(crate) fn project(
                 };
                 revolve(cluster, types, object, end, selection, &run, losses).map(
                     |mut operation| {
-                        let mut closure_unread = false;
                         if let FeatureOperation::Revolve(ref mut definition) = operation {
                             let profiles = stored.as_slice();
                             let side =
@@ -1267,11 +1262,10 @@ pub(crate) fn project(
                             let target = &mut definition.native_options;
                             let open = open_side::state(side, object.id, true, target, losses);
                             if open && !cut && active_older.contains(&object_id) {
-                                closure_unread =
-                                    !open_join::state(object, &run, ends, target, losses);
+                                open_join::state(object, &run, ends, target, losses);
                             }
                         }
-                        (operation, closure_unread)
+                        (operation, false)
                     },
                 )
             };

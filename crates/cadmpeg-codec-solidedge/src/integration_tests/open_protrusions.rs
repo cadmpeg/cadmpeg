@@ -7,7 +7,6 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
-use cadmpeg_ir::topology::Unstated;
 
 use crate::loss::SolidEdgeLossCode;
 use crate::test_support::legacy::{open_extent_document, OpenExtent};
@@ -153,7 +152,10 @@ fn a_face_for_each_selected_curve_and_end_states_closure_on_the_stored_side() {
         assert_closure(&result, true);
         assert_eq!(text(&result, "open-profile-side"), Some(expected));
         assert_box(&result, false);
-        assert_eq!(losses(&result, SolidEdgeLossCode::FeatureExtentUnread), 0);
+        assert_eq!(
+            losses(&result, SolidEdgeLossCode::FeatureOpenProfileClosureUnread),
+            0
+        );
     }
 }
 
@@ -164,9 +166,12 @@ fn unread_or_different_face_counts_keep_the_operands_and_a_refusal() {
         let result = decode(&extent(PROTRUSION, &line(), &tail));
         assert_closure(&result, false);
         assert_eq!(text(&result, "open-profile-side"), Some("left"));
-        assert_eq!(losses(&result, SolidEdgeLossCode::FeatureExtentUnread), 1);
+        assert_eq!(
+            losses(&result, SolidEdgeLossCode::FeatureOpenProfileClosureUnread),
+            1
+        );
         let feature = &result.ir().design.features[0];
-        assert_eq!(feature.unstated, Some(Unstated::Members));
+        assert_eq!(feature.unstated, None);
         let FeatureOperation::Extrude(extrude) = &feature.definition.operation else {
             panic!("expected extrude");
         };
@@ -186,7 +191,10 @@ fn an_edge_geometry_class_does_not_supply_a_created_face() {
     tail[9..15].copy_from_slice(&[0x74, 0x0c, 0x54, 0x25, 0x15, 0x3a]);
     let result = decode(&extent(PROTRUSION, &line(), &tail));
     assert_closure(&result, false);
-    assert_eq!(losses(&result, SolidEdgeLossCode::FeatureExtentUnread), 1);
+    assert_eq!(
+        losses(&result, SolidEdgeLossCode::FeatureOpenProfileClosureUnread),
+        1
+    );
 }
 
 #[test]
@@ -212,7 +220,7 @@ fn partial_and_full_turns_use_their_end_face_counts() {
             let result = decode(&form);
             assert_closure(&result, expected);
             assert_eq!(
-                losses(&result, SolidEdgeLossCode::FeatureExtentUnread),
+                losses(&result, SolidEdgeLossCode::FeatureOpenProfileClosureUnread),
                 usize::from(!expected)
             );
         }
@@ -301,7 +309,10 @@ fn an_unbounded_extent_keeps_its_box_without_a_closure_guess() {
     let result = decode(&form);
     assert_box(&result, true);
     assert_closure(&result, false);
-    assert_eq!(losses(&result, SolidEdgeLossCode::FeatureExtentUnread), 1);
+    assert_eq!(
+        losses(&result, SolidEdgeLossCode::FeatureOpenProfileClosureUnread),
+        1
+    );
 }
 
 #[test]
@@ -317,7 +328,10 @@ fn current_or_suppressed_features_do_not_get_older_result_options() {
         assert_closure(&result, false);
         assert_box(&result, false);
         assert_eq!(text(&result, "open-profile-side"), Some("left"));
-        assert_eq!(losses(&result, SolidEdgeLossCode::FeatureExtentUnread), 0);
+        assert_eq!(
+            losses(&result, SolidEdgeLossCode::FeatureOpenProfileClosureUnread),
+            0
+        );
     }
 }
 
@@ -335,7 +349,10 @@ fn cutouts_and_closed_profiles_keep_their_existing_reading() {
         assert_closure(&result, false);
         assert_box(&result, false);
         assert_eq!(text(&result, "open-profile-side"), side);
-        assert_eq!(losses(&result, SolidEdgeLossCode::FeatureExtentUnread), 0);
+        assert_eq!(
+            losses(&result, SolidEdgeLossCode::FeatureOpenProfileClosureUnread),
+            0
+        );
         let baseline = decode(&extent(function, &members, &[]));
         assert_eq!(
             result.ir().design.features[0].definition.operation,

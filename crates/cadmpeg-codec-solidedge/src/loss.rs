@@ -110,6 +110,7 @@ pub(crate) enum SolidEdgeLossCode {
     FeatureOpenProfileSideAssumed,
     FeatureBodyBoxAssumed,
     FeatureOpenProfileClosureAssumed,
+    FeatureOpenProfileClosureUnread,
     FeatureKeyPointPickAssumed,
     FeatureKeyPointSidesAssumed,
     FeatureLimitPlanesAssumed,
@@ -517,6 +518,10 @@ impl SolidEdgeLossCode {
             Self::FeatureOpenProfileClosureAssumed => (
                 "feature.open-profile-closure-assumed",
                 LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::FeatureOpenProfileClosureUnread => (
+                "feature.open-profile-closure-unread",
+                LossTaxonomy::MetadataNotTransferred,
             ),
             Self::FeatureBodyBoxAssumed => {
                 ("feature.body-box-assumed", LossTaxonomy::DecodeDiagnostic)

@@ -1757,7 +1757,8 @@ body close the profile on its stated side. It states the native text
 `feature.open-profile-closure-assumed` (DR-TODO). The specific earlier faces
 remain unresolved. A different count, an unread face list or an extent without
 a finite amount leaves the closure unresolved. The decoder keeps the profile,
-side and extent and reports the reason with `feature.extent-unread`.
+side and extent and reports the reason with
+`feature.open-profile-closure-unread`.
 
 An object of the older class `PartObject` (§4.2) can end with a box whose sides
 are parallel to the model axes. The box has two forms. The long form has 84 bytes.

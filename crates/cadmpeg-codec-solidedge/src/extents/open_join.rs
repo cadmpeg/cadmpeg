@@ -39,14 +39,14 @@ fn amount<T>(span: &Span<T>) -> Option<&T> {
     }
 }
 
-/// Retain each readable result and return whether the face list states a closure.
+/// Retain each readable result of the older feature.
 pub(super) fn state(
     object: &Object<'_>,
     run: &ProfileRun<'_>,
     ends: Option<usize>,
     target: &mut NativeOptions,
     losses: &mut Vec<LossNote>,
-) -> bool {
+) {
     let sides = run.geometry.iter().try_fold(0_usize, |count, profile| {
         count.checked_add(profile.curves.len())
     });
@@ -72,7 +72,7 @@ pub(super) fn state(
         } else {
             "the listed face count differs from the profile curves and ends"
         };
-        losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
+        losses.push(SolidEdgeLossCode::FeatureOpenProfileClosureUnread.note(format!(
             "feature object {:#x}: {reason}; open-profile closure stays unresolved; the feature keeps its profiles, side and extent",
             object.id
         )));
@@ -91,7 +91,6 @@ pub(super) fn state(
             object.id
         )));
     }
-    closure
 }
 
 fn corners(object: &Object<'_>) -> Option<[FinitePoint3; 2]> {
