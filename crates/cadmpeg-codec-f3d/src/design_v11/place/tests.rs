@@ -600,6 +600,97 @@ fn a_mirror_step_states_its_seed_its_plane_and_its_result() {
     }
 }
 
+/// The component that holds seed and copy is turned by 90 degrees about z and
+/// stands at x = 30 mm in the component of the feature.
+#[test]
+fn a_mirror_in_a_placed_component_states_its_plane_in_the_component_of_the_feature() {
+    let mut document =
+        Document::new([mirror_step(Some("c"), "d", [-1.0, 1.0, -1.0], 8.0)]).occurrences(&["a"]);
+    let holder = ProductDefinitionId::mint("f3d:model:component#holder").unwrap();
+    let part = ProductDefinitionId::mint("f3d:model:component#part").unwrap();
+    document.occurrences[0].prototype = holder.clone();
+    document.occurrences[0].transform = Transform::affine([
+        [0.0, -1.0, 0.0, 30.0],
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ]);
+    let mut definition = ProductDefinition::new(holder, Storage::Embedded);
+    for key in ["c", "d"] {
+        definition.occurrences.push(occurrence(key));
+        document
+            .occurrences
+            .push(Occurrence::new(occurrence(key), part.clone(), None));
+    }
+    document.definitions.push(definition);
+    document
+        .definitions
+        .push(ProductDefinition::new(part, Storage::Embedded));
+    let stated = document.stated();
+    assert!(noted_with(
+        &stated,
+        F3dLossCode::FeatureMirrorPlaneFrameAssumed,
+        "the placement of that component"
+    ));
+    let FeatureOperation::MirrorComponents(mirror) = stated.operation else {
+        panic!("expected a component mirror")
+    };
+    let plane = mirror.plane.resolved.expect("the mirror plane");
+    assert_eq!(
+        plane.origin.get(),
+        cadmpeg_ir::math::Point3::new(30.0, 50.0, 0.0)
+    );
+    assert_eq!(*plane.normal.as_raw(), Vector3::new(0.0, 1.0, 0.0));
+}
+
+#[test]
+fn a_mirror_across_a_work_plane_of_another_component_names_that_component() {
+    use super::super::body::tests::mirror_plane_placement::{
+        owner, placed_at, with_part, PART_UUID, ROOT_UUID,
+    };
+    use super::super::body::tests::{datum, picks, work_plane};
+    use cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut;
+    use cadmpeg_ir::design::construction::InputReference;
+    use cadmpeg_ir::design::selection::PickContext;
+    for (uuid, context) in [
+        (PART_UUID, Some(PickContext::Occurrence(placed_at("part")))),
+        (ROOT_UUID, None),
+    ] {
+        let mut step = mirror_step(Some("a"), "b", [-1.0, 1.0, -1.0], 8.0);
+        if let DesignScopePayloadMut::DerivedInstance(Some(stored)) = step.payload_mut() {
+            let mirror = stored.component_mirror.as_mut().unwrap();
+            mirror.plane.as_mut().unwrap().identity = Some(900);
+        }
+        let mut plane = work_plane(901);
+        plane.product_owner = Some(owner(uuid));
+        let mut document = with_part(Document::new([step, plane]), false, &["part", "a", "b"]);
+        let seed = ProductDefinitionId::mint("f3d:model:component#seed").unwrap();
+        for occurrence in &mut document.occurrences[1..] {
+            occurrence.prototype = seed.clone();
+        }
+        document
+            .definitions
+            .push(ProductDefinition::new(seed, Storage::Embedded));
+        document
+            .records
+            .design_types
+            .push(crate::test_support::origin_types::plane_row(
+                "f3d:Design/MetaStream.dat",
+                900,
+            ));
+        let FeatureOperation::MirrorComponents(mirror) = document.stated().operation else {
+            panic!("expected a component mirror")
+        };
+        let Some(InputReference::Picks(selection)) = &mirror.plane.inputs[0].reference else {
+            panic!("expected a picked plane")
+        };
+        let [pick] = picks(selection) else {
+            panic!("one plane")
+        };
+        assert_eq!(pick.target, datum(&work_plane(901)));
+        assert_eq!(pick.context, context);
+    }
+}
+
 #[test]
 fn a_mirror_step_without_a_seed_places_its_occurrence() {
     let stated = Document::new([mirror_step(None, "b", [-1.0, 1.0, -1.0], 8.0)])

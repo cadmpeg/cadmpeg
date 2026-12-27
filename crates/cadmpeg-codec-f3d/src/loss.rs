@@ -365,7 +365,8 @@ pub(crate) enum F3dLossCode {
     FeatureRevolveAxisSenseAssumed,
     FeatureMirrorPlaneWorkPlaneAssumed,
     /// The plane of a component mirror is read in the component that contains
-    /// the seed, and the axes of seed and copy do not confirm it.
+    /// the seed, and the axes of seed and copy do not confirm it, or that
+    /// component is placed in the component of the feature.
     FeatureMirrorPlaneFrameAssumed,
     FeatureMirrorOriginPlaneFrameAssumed,
     FeatureMirrorWorkPlaneFrameAssumed,

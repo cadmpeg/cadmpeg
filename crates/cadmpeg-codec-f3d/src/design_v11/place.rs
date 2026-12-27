@@ -22,6 +22,7 @@ use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::transform::Transform;
 
 use super::body::{input, Source, MM_PER_CM};
 use super::joint::Places;
@@ -553,25 +554,35 @@ fn mirror(
     if !placed.complete() || !source.read.places_occurrence(result) {
         return None;
     }
-    let Some(seed) = source
-        .read
-        .component(placed.mirror_seed.as_ref()?, source.component)
-    else {
+    let seed_occurrence = placed.mirror_seed.as_ref()?;
+    let Some(seed) = source.read.component(seed_occurrence, source.component) else {
         source.unread.push(SEED);
         return None;
     };
-    let resolved = step
+    let framed = step
         .plane
         .as_ref()
         .and_then(|plane| Frame::from(plane.placement).plane(&source.read.tolerances))
         .filter(|plane| mirrors(construction, plane));
+    let holder = source
+        .read
+        .holder_placement(seed_occurrence, source.component);
+    let moved = holder != Some(Transform::identity());
+    let confirmed = framed
+        .as_ref()
+        .is_some_and(|plane| turns(construction, plane));
+    let resolved = framed
+        .zip(holder)
+        .and_then(|(plane, holder)| super::pattern_layouts::placed(plane, Some(holder)));
     if step.plane.is_some() && resolved.is_none() {
         source.unstated("the position of the mirror plane");
     }
-    if resolved
-        .as_ref()
-        .is_some_and(|plane| !turns(construction, plane))
-    {
+    if resolved.is_some() && moved {
+        source.assume(
+            F3dLossCode::FeatureMirrorPlaneFrameAssumed,
+            "the frame of the mirror plane is read in the component that contains the mirrored component, and the placement of that component takes it into the component of the feature (DR-4625)",
+        );
+    } else if resolved.is_some() && !confirmed {
         source.assume(
             F3dLossCode::FeatureMirrorPlaneFrameAssumed,
             "the axes of the mirrored component and of its copy do not confirm the mirror plane; its frame is read in the component that contains the mirrored component (DR-4625)",

@@ -1763,6 +1763,18 @@ impl<'a> Read<'a> {
         })
     }
 
+    /// The placement of the component that contains `occurrence` in the
+    /// component `component` of a feature.
+    pub(super) fn holder_placement(
+        &self,
+        occurrence: &OccurrenceId,
+        component: Option<&'a ProductDefinitionId>,
+    ) -> Option<cadmpeg_ir::transform::Transform> {
+        self.scope
+            .places
+            .holder_placement(occurrence, component.unwrap_or(self.scope.definition))
+    }
+
     pub(super) fn datum(&self, plane: &DesignParameterScope) -> Option<Picked> {
         let feature = crate::record_ids::neutral_feature_id(plane);
         self.features.contains(&feature).then(|| {
@@ -2367,9 +2379,9 @@ impl<'a> Read<'a> {
 
     /// The pick of the plane that the record `record` selects by its entity
     /// identity `identity`, in a feature of `component`, or of the definition
-    /// of the scope: an origin plane of that component, or a work plane. A
-    /// component without a naming-space UUID stands for the root component of
-    /// the stream.
+    /// of the scope: an origin plane of that component, or a work plane, with
+    /// the context of a plane of another component. A component without a
+    /// naming-space UUID stands for the root component of the stream.
     pub(super) fn identified_plane(
         &self,
         scope: &'a DesignParameterScope,
@@ -2391,7 +2403,12 @@ impl<'a> Read<'a> {
         if let Some(entity @ OriginEntity::Plane(_)) = entity {
             return Some(origin_pick(record, entity));
         }
-        self.constructed_plane(scope, stream, identity)
+        let pick = self.constructed_plane(scope, stream, identity)?;
+        let plane = self.work_plane_for_identity(scope, identity)?;
+        Some(Picked {
+            context: self.datum_context(plane, component),
+            ..pick
+        })
     }
 
     /// The pick of the work plane at the record after `identity`, where the
