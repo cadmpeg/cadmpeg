@@ -112,7 +112,7 @@ fn adjacent_planar_faces_round_trip_shared_edge_and_domains() {
         assert_ne!(uses[0].sense, uses[1].sense);
         assert_eq!(uses[0].radial_next, uses[1].id);
         assert_eq!(uses[1].radial_next, uses[0].id);
-        assert!(cadmpeg_ir::validate_neutral(decoded.ir())
+        assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
             .expect("validate the neutral model")
             .is_ok());
     }
@@ -178,7 +178,8 @@ fn closed_solid_with_a_reversed_surface_face_decodes_as_one_joined_solid() {
         assert_eq!(first.radial_next, second.id);
         assert_eq!(second.radial_next, first.id);
     }
-    let validation = cadmpeg_ir::validate_neutral(&decoded).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(&decoded).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:?}", validation.findings);
     assert!(
         losses
@@ -232,7 +233,7 @@ fn planar_tetrahedron_round_trips_as_closed_solid() {
             .coedges
             .iter()
             .all(|coedge| coedge.radial_next != coedge.id));
-        assert!(cadmpeg_ir::validate_neutral(decoded.ir())
+        assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
             .expect("validate the neutral model")
             .is_ok());
     }
@@ -278,7 +279,7 @@ fn multiple_brep_objects_round_trip_in_one_archive() {
         assert_eq!(decoded.ir().geometry.bodies.len(), 2, "{version:?}");
         assert_eq!(decoded.ir().geometry.faces.len(), 3, "{version:?}");
         assert_eq!(decoded.ir().geometry.edges.len(), 10, "{version:?}");
-        assert!(cadmpeg_ir::validate_neutral(decoded.ir())
+        assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
             .expect("validate the neutral model")
             .is_ok());
     }
@@ -354,7 +355,7 @@ fn brep_and_free_geometry_round_trip_in_one_archive() {
                 origin.z == 3.0
             })
         ));
-        assert!(cadmpeg_ir::validate_neutral(decoded.ir())
+        assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
             .expect("validate the neutral model")
             .is_ok());
     }
@@ -508,7 +509,8 @@ fn reversed_face_of_a_consistent_shell_keeps_its_shared_edge() {
     );
     let senses = shared_edge_senses(&decoded);
     assert_ne!(senses[0], senses[1]);
-    let validation = cadmpeg_ir::validate_neutral(&decoded).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(&decoded).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:?}", validation.findings);
     assert!(
         losses
@@ -823,7 +825,7 @@ fn unspecified_hole_loop_listed_before_outer_resolves_by_uv_containment() {
         loop_area(outer) > loop_area(&inner[0]),
         "outer loop ({expected_outer:?}) must enclose the inner loop"
     );
-    assert!(cadmpeg_ir::validate_neutral(decoded.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
         .expect("validate neutral model")
         .is_ok());
 }

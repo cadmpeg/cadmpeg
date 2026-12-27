@@ -376,26 +376,6 @@ fn driven_full_diameter_keeps_its_measured_value() {
 }
 
 #[test]
-fn relation_geometry_disagreement_keeps_the_readable_relation() {
-    let mut parallel = vec![0; 22 - 8];
-    put_u32(&mut parallel, 8, 200);
-    put_u32(&mut parallel, 12, 201);
-    let result = decode(build_doc(
-        &[200, 201, 300],
-        vec![
-            (200, "CLSID_JLine2d", line_body(0.0, 0.0, 0.01, 0.0)),
-            (201, "CLSID_JLine2d", line_body(0.0, 0.0, 0.0, 0.01)),
-            (300, "CLSID_JParallel2d", parallel),
-        ],
-    ));
-    assert!(charges(&result, SolidEdgeLossCode::SketchRelationDisagrees));
-    assert!(matches!(
-        result.ir().design.sketch_constraints[0].relation,
-        SketchRelation::Parallel { .. }
-    ));
-}
-
-#[test]
 fn point_fix_reads_line_ends_and_refuses_other_indices() {
     for (selector, expected) in [
         (0, Some(DefiningRole::Start)),

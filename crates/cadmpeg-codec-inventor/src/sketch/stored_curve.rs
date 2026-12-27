@@ -27,6 +27,26 @@ pub(crate) struct StoredCurve<P> {
     pub(crate) terminal_value: FiniteReal,
 }
 
+impl<P> StoredCurve<P> {
+    /// The knot domain of a polynomial B-spline that is clamped at both ends.
+    pub(crate) fn clamped_domain(&self) -> Option<[FiniteReal; 2]> {
+        let degree = usize::try_from(self.degree).ok()?;
+        let (knots, poles) = (&self.knots, self.poles.len());
+        if degree == 0
+            || poles == 0
+            || knots.len() != poles + degree + 1
+            || self.weight_value != 0
+            || !self.weights.is_empty()
+            || !knots.windows(2).all(|pair| pair[0] <= pair[1])
+        {
+            return None;
+        }
+        let [first, last] = [knots[degree], knots[poles]];
+        (first < last && knots[0] == first && knots[poles + degree] == last)
+            .then_some([first, last])
+    }
+}
+
 pub(super) fn width(cursor: &mut Cursor<'_>) -> Result<(), CodecError> {
     if cursor.u32("stored curve scalar width")? != SCALAR_WIDTH_VALUE {
         return Err(CodecError::NotImplemented(

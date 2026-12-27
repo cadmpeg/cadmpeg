@@ -4,6 +4,7 @@
 
 use std::io::Cursor;
 
+use cadmpeg_check::validate::validate_neutral;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::body::{SplitMode, SplitTool};
 use cadmpeg_ir::design::ops::dressup::FilletSet;
@@ -13,7 +14,6 @@ use cadmpeg_ir::design::options::{Boolean, Targets};
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{MemberOrder, Members, Picked, Picks, Selection};
 use cadmpeg_ir::report::Severity;
-use cadmpeg_ir::validate::validate_neutral;
 use cadmpeg_ir::{Codec, DecodeOptions};
 
 use crate::loss::F3dLossCode;
@@ -285,8 +285,8 @@ fn f3z_archive_member_features_emit_states_and_resolve_brep_picks() {
 
 #[test]
 fn without_stored_states_emits_no_resolved_historical_picks_and_validates() {
+    use cadmpeg_check::validate::validate_neutral_for_decode;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDemand, DecodePolicy, Product};
-    use cadmpeg_ir::validate::validate_neutral_for_decode;
 
     let options = DecodeOptions {
         demand: DecodeDemand::everything().without(Product::StoredStates),

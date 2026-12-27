@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::shared_frames::zeros_in;
-use crate::design::decode::scopes::shared_frames::{marked_reference_run, MARKED_REFERENCE_LEN};
+use crate::design::decode::scopes::shared_frames::MARKED_REFERENCE_LEN;
 use crate::design::decode::text::fixed_relaxed_guid_text;
 use crate::layout::replace_face_fixed_prefix as layout;
 use crate::layout::replace_face_flagged_prefix as flagged;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::reference_run;
+use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_f3d_native::records::feature::surface_ops::DesignReplaceFaceOperation;
 
@@ -20,7 +21,7 @@ pub(super) fn exact_replace_face_operation(
     let Some(frame) = frame(bytes, scope) else {
         return Ok(None);
     };
-    let Some((identity, _)) = fixed_relaxed_guid_text(bytes, frame.identity_at)? else {
+    let Some((identity, _)) = fixed_relaxed_guid_text(bytes, frame.identity_at) else {
         return Ok(None);
     };
     let copy = |run: &[u8]| -> Result<Vec<u32>, CodecError> {
@@ -79,8 +80,8 @@ fn frame<'a>(bytes: &'a [u8], scope: &DesignParameterScope) -> Option<ReplaceFac
         _ => return None,
     };
     let mut view = View::over_retained(bytes.get(groups_at..)?);
-    let replacements = marked_reference_run(&mut view)?;
-    let targets = marked_reference_run(&mut view)?;
+    let replacements = reference_run(&mut view, false)?;
+    let targets = reference_run(&mut view, false)?;
     let identity_at = bytes.len().checked_sub(view.remaining())?;
     let (_, after_identity) = crate::design::decode::text::fixed_guid_ascii(bytes, identity_at)?;
     (bytes.get(after_identity..)? == [0, 0, 0]).then_some(ReplaceFaceFrame {

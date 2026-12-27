@@ -2154,9 +2154,9 @@ fn read_faces(
     })
 }
 
-/// The mesh of one filled cache slot, or nothing with a loss where the slot
-/// does not hold one.
-fn read_mesh_slot(
+/// The mesh of one filled cache slot, or nothing where the slot holds a null
+/// object. A slot that holds anything else is empty with a loss.
+pub(crate) fn read_mesh_slot(
     bytes: &[u8],
     object: &Chunk,
     archive: ArchiveVersion,
@@ -2170,6 +2170,9 @@ fn read_mesh_slot(
     else {
         return Ok(None);
     };
+    if class.class_uuid == Uuid::nil() {
+        return Ok(None);
+    }
     if !supported_mesh(class.class_uuid) {
         warnings.push_coded(DEGRADED, format_args!("{label} has wrong class"));
         return Ok(None);
@@ -2928,6 +2931,8 @@ mod tests {
     use crate::loss::Diagnostics;
     use crate::settings::{BoundingBox, Interval};
     use crate::test_support::class_userdata;
+    use crate::test_support::test_archive::packed_array;
+    use crate::test_support::test_dump::{crc_chunk, crc_chunk_excluding};
     use crate::wire::Uuid;
     use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::units::FiniteVector;
@@ -2938,36 +2943,20 @@ mod tests {
     }
 
     fn anonymous(body: &[u8]) -> Vec<u8> {
-        let mut bytes = 0x4000_8000_u32.to_le_bytes().to_vec();
-        bytes.extend_from_slice(&i64::try_from(body.len() + 4).expect("length").to_le_bytes());
-        bytes.extend_from_slice(body);
-        bytes.extend_from_slice(&crc32fast::hash(body).to_le_bytes());
-        bytes
+        crc_chunk(ArchiveVersion::V5, crate::wire::ANONYMOUS, body)
     }
 
-    fn anonymous_mixed(parts: &[(&[u8], bool)]) -> Vec<u8> {
-        let body = parts
-            .iter()
-            .flat_map(|(bytes, _)| bytes.iter().copied())
-            .collect::<Vec<_>>();
-        let mut checksum = crc32fast::Hasher::new();
-        for (bytes, nested) in parts {
-            if !nested {
-                checksum.update(bytes);
-            }
-        }
-        let mut bytes = 0x4000_8000_u32.to_le_bytes().to_vec();
-        bytes.extend_from_slice(&i64::try_from(body.len() + 4).expect("length").to_le_bytes());
-        bytes.extend_from_slice(&body);
-        bytes.extend_from_slice(&checksum.finalize().to_le_bytes());
-        bytes
-    }
-
-    fn packed_array(count: i32, records: &[u8]) -> Vec<u8> {
-        let mut body = vec![0x10];
-        body.extend_from_slice(&count.to_le_bytes());
-        body.extend_from_slice(records);
-        anonymous(&body)
+    /// An anonymous chunk of `direct` and then `nested`, whose own checksum the
+    /// chunk leaves out.
+    fn anonymous_mixed(direct: &[u8], nested: &[&[u8]]) -> Vec<u8> {
+        let body = [direct, &nested.concat()].concat();
+        let children = direct.len()..body.len();
+        crc_chunk_excluding(
+            ArchiveVersion::V5,
+            crate::wire::ANONYMOUS,
+            &body,
+            std::slice::from_ref(&children),
+        )
     }
 
     fn region_face_side(index: i32, region: i32, face: i32, direction: i32) -> Vec<u8> {
@@ -2999,7 +2988,7 @@ mod tests {
         let mut header = 1_i32.to_le_bytes().to_vec();
         header.extend(0_i32.to_le_bytes());
         header.extend(count.to_le_bytes());
-        anonymous_mixed(&[(&header, false), (entries, true)])
+        anonymous_mixed(&header, &[entries])
     }
 
     fn region_topology_v6_payload() -> Vec<u8> {
@@ -3016,7 +3005,7 @@ mod tests {
         let region_array = region_array(&region, 1);
         let mut header = 1_i32.to_le_bytes().to_vec();
         header.extend(0_i32.to_le_bytes());
-        anonymous_mixed(&[(&header, false), (&side_array, true), (&region_array, true)])
+        anonymous_mixed(&header, &[&side_array, &region_array])
     }
 
     fn region_topology_userdata_descriptor(range: Range<usize>) -> ClassUserdata {
@@ -3056,71 +3045,26 @@ mod tests {
     }
 
     fn class_wrapper_for(class_uuid: Uuid, data: &[u8]) -> Vec<u8> {
-        let mut uuid = 0x0002_fffb_u32.to_le_bytes().to_vec();
-        uuid.extend_from_slice(&20_i64.to_le_bytes());
-        uuid.extend(class_uuid.to_wire());
-        uuid.extend_from_slice(&crc32fast::hash(&class_uuid.to_wire()).to_le_bytes());
-        let mut class_data = 0x0002_fffc_u32.to_le_bytes().to_vec();
-        class_data.extend_from_slice(&i64::try_from(data.len() + 4).expect("length").to_le_bytes());
-        class_data.extend_from_slice(data);
-        class_data.extend_from_slice(&crc32fast::hash(data).to_le_bytes());
-        let mut end = 0x8002_7fff_u32.to_le_bytes().to_vec();
-        end.extend_from_slice(&0_i64.to_le_bytes());
-        let mut body = uuid;
-        body.extend(class_data);
-        body.extend(end);
-        let mut wrapper = 0x0002_7ffa_u32.to_le_bytes().to_vec();
-        wrapper.extend_from_slice(&i64::try_from(body.len()).expect("length").to_le_bytes());
-        wrapper.extend(body);
-        wrapper
-    }
-
-    fn long_chunk(typecode: u32, body: &[u8]) -> Vec<u8> {
-        let mut bytes = typecode.to_le_bytes().to_vec();
-        bytes.extend_from_slice(&i64::try_from(body.len() + 4).expect("length").to_le_bytes());
-        bytes.extend_from_slice(body);
-        bytes.extend_from_slice(&crc32fast::hash(body).to_le_bytes());
-        bytes
+        crate::test_support::test_dump::class_wrapper(
+            ArchiveVersion::V5,
+            class_uuid.to_wire(),
+            data,
+        )
     }
 
     fn mesh_class_wrapper_with_userdata() -> Vec<u8> {
-        let class_uuid = crate::mesh::ON_MESH;
-        let item_uuid = crate::mesh::V5_MESH_DOUBLE_VERTICES;
-        let uuid = long_chunk(0x0002_fffb, &class_uuid.to_wire());
-        let class_data = long_chunk(0x0002_fffc, &[]);
-
-        let mut header_body = class_uuid.to_wire().to_vec();
-        header_body.extend(item_uuid.to_wire());
-        header_body.extend(1_i32.to_le_bytes());
-        header_body.extend([0_u8; 16 * 8]);
-        header_body.extend(Uuid::nil().to_wire());
-        header_body.push(0);
-        header_body.extend(50_i32.to_le_bytes());
-        header_body.extend(202_400_i32.to_le_bytes());
-        let header = long_chunk(0x0002_fff9, &header_body);
-        let payload = anonymous(&[0]);
-        let mut userdata_body = vec![0x22];
-        userdata_body.extend(header);
-        userdata_body.extend(payload);
-        let mut userdata = 0x0002_7ffd_u32.to_le_bytes().to_vec();
-        userdata.extend_from_slice(
-            &i64::try_from(userdata_body.len() + 4)
-                .expect("length")
-                .to_le_bytes(),
+        use crate::test_support::test_dump;
+        let class = crate::mesh::ON_MESH.to_wire();
+        let userdata = test_dump::class_userdata_v2_with_class_and_item_direct_payload(
+            ArchiveVersion::V5,
+            class,
+            crate::mesh::V5_MESH_DOUBLE_VERTICES.to_wire(),
+            Uuid::nil().to_wire(),
+            50,
+            202_400,
+            &[0],
         );
-        userdata.extend(userdata_body);
-        userdata.extend_from_slice(&crc32fast::hash(&[0x22]).to_le_bytes());
-
-        let mut end = 0x8002_7fff_u32.to_le_bytes().to_vec();
-        end.extend_from_slice(&0_i64.to_le_bytes());
-        let mut body = uuid;
-        body.extend(class_data);
-        body.extend(userdata);
-        body.extend(end);
-        let mut wrapper = 0x0002_7ffa_u32.to_le_bytes().to_vec();
-        wrapper.extend_from_slice(&i64::try_from(body.len()).expect("length").to_le_bytes());
-        wrapper.extend(body);
-        wrapper
+        test_dump::class_wrapper_with_userdata(ArchiveVersion::V5, class, &[], &userdata)
     }
 
     fn raw_child(base_type: RawBrepBaseType) -> RawBrepCarrier {
@@ -3429,7 +3373,7 @@ mod tests {
 
     #[test]
     fn raw_array_crc_mismatch_warns_and_consumes_wrapper() {
-        let mut bytes = packed_array(0, &[]);
+        let mut bytes = packed_array(&[]);
         let crc = bytes.len() - 1;
         bytes[crc] ^= 1;
         let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("reader");
@@ -3555,7 +3499,7 @@ mod tests {
     fn mesh_side_wrapper_retains_nested_class_userdata() {
         let presence = [1_u8];
         let wrapper = mesh_class_wrapper_with_userdata();
-        let bytes = anonymous_mixed(&[(&presence, false), (&wrapper, true)]);
+        let bytes = anonymous_mixed(&presence, &[&wrapper]);
         let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("reader");
         let mut warnings = Diagnostics::new();
         let (slots, _) = read_one_face_sides(read_mesh_sides, &bytes, &mut reader, &mut warnings)
