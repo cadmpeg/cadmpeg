@@ -2783,17 +2783,20 @@ mod tests {
         use super::{Reduction, SketchShapes};
         use cadmpeg_ir::codec::write::MissingStateForm;
         use cadmpeg_ir::design::construction::{
-            Construction, ConstructionInput, FrameValue, InputReference, InputRole,
+            Construction, ConstructionInput, FrameValue, InputReference, InputRole, Relation,
+            Subject,
         };
         use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
         use cadmpeg_ir::design::evaluation::EvaluationStatus;
         use cadmpeg_ir::design::feature::FeatureOperation;
-        use cadmpeg_ir::design::ids::{ContainerId, FeatureId, ProductDefinitionId, SketchId};
+        use cadmpeg_ir::design::ids::{ContainerId, FeatureId, SketchId};
         use cadmpeg_ir::design::ops::sketch::{Sketch, SketchPlane, SketchSolve};
         use cadmpeg_ir::design::refs::Member;
         use cadmpeg_ir::design::scope::DesignScope;
-        use cadmpeg_ir::design::selection::{PickTarget, PrincipalEntity};
-        use cadmpeg_ir::ids::BodyId;
+        use cadmpeg_ir::design::selection::{
+            Anchor, Members, PickTarget, Picked, Picks, PrincipalEntity, Selection,
+        };
+        use cadmpeg_ir::ids::{BodyId, Identity, ProductDefinitionId};
         use cadmpeg_ir::math::{Point3, Vector3};
         use cadmpeg_ir::topology::{Body, BodyKind};
         use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
@@ -2814,14 +2817,24 @@ mod tests {
             origin: FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
             x_axis: UnitVector3::new(Vector3::new(1.0, 0.0, 0.0)).unwrap(),
             y_axis: UnitVector3::new(Vector3::new(0.0, 1.0, 0.0)).unwrap(),
+            z_axis: UnitVector3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
         };
         let xy_input = ConstructionInput {
-            role: InputRole::Reference,
-            reference: InputReference::Pick(PickTarget::Principal {
-                entity: PrincipalEntity::XyPlane,
-                container: None,
+            role: Some(InputRole {
+                subject: Subject::Whole,
+                relation: Relation::Coincident,
             }),
-            resolved: None,
+            reference: Some(InputReference::Picks(Selection::new(
+                Anchor::Input,
+                Picks::Named(
+                    Members::new(vec![Picked::new(PickTarget::Principal {
+                        entity: PrincipalEntity::XyPlane,
+                        container: None,
+                    })])
+                    .expect("one pick"),
+                ),
+            ))),
+            ..ConstructionInput::new()
         };
         let make_sketch = |name: &str, placed_feature: bool| {
             let fid = FeatureId::mint(format!("test:feature#{name}")).unwrap();
@@ -2853,8 +2866,7 @@ mod tests {
                 })),
                 SketchSolve::new(EvaluationStatus::Current),
             );
-            sketch.native_ref =
-                Some(cadmpeg_ir::ids::NativeObjectId::mint(format!("test:native:{name}")).unwrap());
+            sketch.native_ref = Some(Identity::mint(format!("test:native:{name}")).unwrap());
             (fid, feat, sketch)
         };
         let (fid_a, feat_a, sketch_a) = make_sketch("a", false);

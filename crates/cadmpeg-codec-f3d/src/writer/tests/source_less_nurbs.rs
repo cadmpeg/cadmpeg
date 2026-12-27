@@ -1367,12 +1367,8 @@ fn nonlinear_pcurve_with_mismatched_edge_range_is_omitted() {
         )
         .unwrap(),
     );
-    let (bytes, report) = cadmpeg_ir::codec::Codec::encode(
-        &F3dCodec,
-        &source_less,
-        &cadmpeg_ir::codec::EncodeOptions::default(),
-    )
-    .expect("encode with omitted mismatched pcurve");
+    let (report, bytes) =
+        round_trip::write_reported(&source_less, "encode with omitted mismatched pcurve");
     assert!(
         report
             .losses

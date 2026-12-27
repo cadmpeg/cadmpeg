@@ -94,6 +94,6 @@ fn two_matching_insert_references_return_ambiguous() {
     let stream = &references[0].placement_source.as_ref().unwrap().stream;
     assert!(matches!(
         component_insert_reference(&references, stream, &construction),
-        super::super::InsertReferenceMatch::Ambiguous
+        super::super::InsertReferenceMatch::Ambiguous(_)
     ));
 }

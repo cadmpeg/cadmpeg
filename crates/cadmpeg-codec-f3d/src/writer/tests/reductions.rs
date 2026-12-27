@@ -804,12 +804,7 @@ fn cacheless_intersection_curve_is_fitted_and_keeps_its_faces() {
         construction,
         cache: None,
     };
-    let (bytes, report) = cadmpeg_ir::codec::Codec::encode(
-        &crate::F3dCodec,
-        &ir,
-        &cadmpeg_ir::codec::EncodeOptions::default(),
-    )
-    .expect("encode cube with cacheless intersection");
+    let (report, decoded) = write(&ir);
     assert!(
         report.losses.iter().any(
             |loss| loss.code == F3dLossCode::WriterProceduralReduced.kind()
@@ -818,14 +813,6 @@ fn cacheless_intersection_curve_is_fitted_and_keeps_its_faces() {
         "{:#?}",
         report.losses
     );
-    let decoded = cadmpeg_ir::codec::Codec::decode(
-        &crate::F3dCodec,
-        &mut std::io::Cursor::new(bytes),
-        &cadmpeg_ir::codec::DecodeOptions::default(),
-    )
-    .expect("decode cube with fitted intersection")
-    .into_parts()
-    .0;
     assert_eq!(decoded.geometry.faces.len(), 6);
     assert_eq!(decoded.geometry.bodies.len(), 1);
     assert_eq!(

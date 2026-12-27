@@ -652,10 +652,11 @@ mod tests {
     use super::*;
     use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
     use cadmpeg_ir::design::expr::{AddOp, Expression, Neutral, Node};
-    use cadmpeg_ir::design::ids::{FeatureId, ProductDefinitionId};
+    use cadmpeg_ir::design::ids::FeatureId;
     use cadmpeg_ir::design::parameter::{DesignParameter, ParameterOwner, ParameterValue};
     use cadmpeg_ir::design::scope::DesignScope;
-    use cadmpeg_ir::design::units::{Unit, UnitSymbol, ValueKind};
+    use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
+    use cadmpeg_ir::ids::ProductDefinitionId;
     use cadmpeg_ir::scalar::{FiniteReal, Length};
 
     #[test]
@@ -677,16 +678,17 @@ mod tests {
                 owner,
                 position: None,
                 name: Some(cadmpeg_core::text::NonBlankString::new(name).unwrap()),
-                kind: Some(ValueKind::Quantity(mm.quantity().clone())),
+                kind: Some(ValueKind::Quantity(Quantity::LENGTH)),
                 unit: Some(mm.clone()),
                 definition,
                 value: Some(ParameterValue::Number(FiniteReal::new(value).unwrap())),
                 display: None,
                 tolerance: None,
-                general_tolerance_key: None,
-                favorite: None,
+                decimals: None,
                 comment: None,
-                driving_of: None,
+                native_options: BTreeMap::new(),
+                source_settings: BTreeMap::new(),
+                native_ref: None,
             }
         };
         let doc_x = mk_param(
