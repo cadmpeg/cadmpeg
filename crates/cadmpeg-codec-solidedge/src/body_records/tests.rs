@@ -167,12 +167,11 @@ fn a_named_record_keeps_its_name_and_ordinal() {
 }
 
 #[test]
-fn an_owner_whose_bodies_state_no_creator_is_no_second_design_owner() {
+fn a_body_from_a_source_body_states_no_creator() {
     let absorbing = absorbing_record(0x96, (7, 9), &[5, 6, 7], &GROUPS);
-    assert_eq!(
-        records(&part_owner_bodies(1, &[absorbing])),
-        Some(Vec::new())
-    );
+    let bodies = records(&part_owner_bodies(1, &[absorbing])).unwrap();
+    assert_eq!(bodies.len(), 1);
+    assert_eq!(bodies[0].creator, None);
 }
 
 #[test]
