@@ -273,41 +273,33 @@ impl<'ir> NurbsChart<'ir> {
                 cadmpeg_ir::geometry::nurbs::SurfaceParameterAxis::V
             };
             let end = |at: f64| {
-                eval.work.evaluate(eval.ctx, |admission| {
+                eval.charge(1)?;
+                let curve = eval.work.evaluate(eval.ctx, |admission| {
                     cadmpeg_ir::eval::nurbs_surface_isocurve(admission, self.surface, fixed, at)
                         .map_err(cadmpeg_ir::eval::EvaluationFailure::<Point3>::ResourceLimit)?
                         .ok_or(cadmpeg_ir::eval::EvaluationFailure::NoValue)
-                })
+                });
+                if eval.work.exhausted() {
+                    Err(eval.work.exhaustion())
+                } else {
+                    curve
+                }
             };
             let [low, high] = self.domain[axis];
             let first = match end(low) {
                 Ok(curve) => curve,
-                Err(failure)
-                    if matches!(
-                        failure,
-                        MeasureFailure::Unavailable {
-                            reason: UnavailableReason::EvaluationNoValue,
-                            ..
-                        }
-                    ) =>
-                {
-                    continue
-                }
+                Err(MeasureFailure::Unavailable {
+                    reason: UnavailableReason::EvaluationNoValue,
+                    ..
+                }) => continue,
                 Err(failure) => return Err(failure),
             };
             let last = match end(high) {
                 Ok(curve) => curve,
-                Err(failure)
-                    if matches!(
-                        failure,
-                        MeasureFailure::Unavailable {
-                            reason: UnavailableReason::EvaluationNoValue,
-                            ..
-                        }
-                    ) =>
-                {
-                    continue
-                }
+                Err(MeasureFailure::Unavailable {
+                    reason: UnavailableReason::EvaluationNoValue,
+                    ..
+                }) => continue,
                 Err(failure) => return Err(failure),
             };
             let placement = self.placement;

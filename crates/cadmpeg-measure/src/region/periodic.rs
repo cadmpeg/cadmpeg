@@ -83,7 +83,7 @@ pub(super) fn crossings_below(
 }
 
 fn encloses(points: &[[f64; 2]], point: [f64; 2], period: f64) -> Outcome<bool> {
-    if !(period.is_finite() && period > 0.0) || !point[0].is_finite() || !point[1].is_finite() {
+    if !(period.is_finite() && period > 0.0 && point[0].is_finite() && point[1].is_finite()) {
         return Err(crate::failure::Missing {
             reason: UnavailableReason::EvaluationNonFinite,
             entity: None,
