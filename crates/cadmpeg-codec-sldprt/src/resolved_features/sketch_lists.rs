@@ -114,8 +114,8 @@ const F64_MINUS_THOUSAND: [u8; 8] = [0, 0, 0, 0, 0, 0x40, 0x8f, 0xc0];
 /// Where a spline's u32 knot count stands after its second f64 `-1000`.
 const SPLINE_KNOT_COUNT: usize = 62;
 /// The u32 after the eight zero bytes that follow a spline's second f64
-/// `-1000`: `13` where the spline has tangency controls.
-const KNOT_WORDS: [u32; 2] = [9, 13];
+/// `-1000`: `13` where the spline has tangency controls. Bit 1 of `15` is open item DI-5389.
+const KNOT_WORDS: [u32; 3] = [9, 13, 15];
 const CONTROL_POINT_LEN: usize = 24;
 
 /// The head form of a sketch record (`docs/formats/sldprt.md`, "Sketch
@@ -1337,7 +1337,7 @@ fn read_spatial_spline(payload: &[u8], fields: usize) -> Result<SplineRecord<3>,
     }
     let word = View::u32_le_at(payload, add(at, 8)?).ok_or(TRUNCATED)?;
     if bytes(at, 8)? != [0; 8] || !KNOT_WORDS.contains(&word) {
-        return Err("no eight zero bytes and u32 9 or 13 follow the two f64 -1000");
+        return Err("no eight zero bytes and u32 9, 13 or 15 follow the two f64 -1000");
     }
     at = add(at, SPLINE_KNOT_COUNT)?;
     let knot_count = u32_at(at)?;

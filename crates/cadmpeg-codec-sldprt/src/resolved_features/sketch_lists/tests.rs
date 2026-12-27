@@ -174,6 +174,25 @@ fn a_spline_whose_interior_fit_point_lies_off_the_curve_conflicts() {
     assert!(spline_conflict(&payload, record).contains("passes off a fit point"));
 }
 
+/// `docs/formats/sldprt.md` §2.3 gives the words that can stand before the knots of a spline.
+#[test]
+fn a_spline_reads_with_each_word_that_the_layout_admits_before_its_knots() {
+    let (mut payload, _, record) = spline_sample(&[0.0, 0.0, 0.0, 1.0, 1.0, 1.0], 0);
+    let ends = [(-1000.0_f64).to_le_bytes(); 2].concat();
+    let ends = memchr::memmem::find(&payload, &ends).unwrap();
+    let word = ends + 16 + 8;
+    assert_eq!(payload[word..word + 4], 9_u32.to_le_bytes());
+    for admitted in [9_u32, 13, 15] {
+        payload[word..word + 4].copy_from_slice(&admitted.to_le_bytes());
+        let spline = read(&payload, record, &millimetres);
+        assert!(matches!(spline, Some(Ok(_))), "{admitted}");
+    }
+    for other in [0_u32, 11] {
+        payload[word..word + 4].copy_from_slice(&other.to_le_bytes());
+        assert!(spline_conflict(&payload, record).contains("9, 13 or 15"));
+    }
+}
+
 fn head_word(payload: &mut [u8], at: usize, word: u16) {
     payload[at + head::SCHEMA..at + head::SCHEMA + 2].copy_from_slice(&word.to_le_bytes());
 }
