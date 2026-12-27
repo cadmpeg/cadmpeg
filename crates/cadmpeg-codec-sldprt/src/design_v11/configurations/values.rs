@@ -6,11 +6,11 @@ use std::collections::{BTreeMap, HashSet};
 
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::design::configuration::{Overrides, ParameterOverride};
-use cadmpeg_ir::design::edit::Formulas;
 use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, Neutral, Node};
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
 use cadmpeg_ir::design::units::UnitSymbol;
+use cadmpeg_ir::edit::Formulas;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 

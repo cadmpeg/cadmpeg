@@ -6,11 +6,12 @@ use std::collections::{HashMap, HashSet};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::configuration::{DesignConfiguration, ParameterOverride};
-use cadmpeg_ir::design::edit::{evaluate, kind_value, EditError};
 use cadmpeg_ir::design::expr::{Expression, Neutral};
+use cadmpeg_ir::design::expr_eval::{evaluate, kind_value};
 use cadmpeg_ir::design::ids::{ConfigurationId, ParameterId};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterValue};
 use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::queries::EditError;
 use cadmpeg_ir::report::strictness::Strictness;
 
 use super::carriers::{history_value, scalar_number, write_scalar};

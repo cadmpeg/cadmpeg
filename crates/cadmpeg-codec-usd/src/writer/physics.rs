@@ -25,6 +25,7 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::physics::solver::SolverTarget;
 use cadmpeg_ir::physics::{ColliderShape, MassProperties, PhysicsTarget};
+use cadmpeg_ir::products::Occurrence;
 use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
@@ -33,6 +34,10 @@ use super::text::{float, floats, quoted, Names};
 use super::Writer;
 
 pub(super) const PHYSICS: &str = "Physics";
+const MESH_COLLISION: &str = "PhysicsMeshCollisionAPI";
+/// The rounding of a frame that a source states with six digits.
+const ROTATION_TOLERANCE: f64 = 1e-5;
+
 fn density_scale(length: f64) -> f64 {
     length.powi(3)
 }
@@ -76,6 +81,8 @@ pub(super) struct Plan {
     occurrence_velocities: BTreeMap<OccurrenceId, Velocity>,
     body_velocities: BTreeMap<BodyId, Velocity>,
     colliders: BTreeMap<BodyId, PrimPhysics>,
+    /// What only the mesh prims of a body state of its collider.
+    approximations: BTreeMap<BodyId, PrimPhysics>,
     materials: BTreeMap<PhysicalMaterialId, String>,
     primitives: BTreeMap<ColliderId, Primitive>,
     occurrence_primitives: BTreeMap<OccurrenceId, Vec<ColliderId>>,
@@ -83,6 +90,8 @@ pub(super) struct Plan {
     written_primitives: BTreeSet<ColliderId>,
     unshaped_primitives: Vec<ColliderId>,
     pub(super) unwritten_inertias: Vec<MassPropertiesId>,
+    /// The schemas on a definition that has no prim, by definition.
+    pub(super) unplaced: BTreeMap<ProductDefinitionId, BTreeSet<String>>,
     pub(super) joints: Vec<Feature>,
     joint_settings: BTreeMap<String, PrimPhysics>,
     material_settings: BTreeMap<PhysicalMaterialId, PrimPhysics>,
@@ -103,8 +112,10 @@ fn schemas(names: &[&str]) -> String {
     )
 }
 
+/// The rotation of `transform`, which can also scale uniformly. `None` where
+/// it shears, mirrors or scales unequally.
 fn quaternion(transform: &Transform) -> Option<[f64; 4]> {
-    let (rotation, _scale) = transform.scaled_rigid(f64::INFINITY)?;
+    let (rotation, _scale) = transform.scaled_rigid(ROTATION_TOLERANCE)?;
     Some(rotation.quaternion())
 }
 
@@ -169,7 +180,8 @@ impl Plan {
         self.has_placeholders
     }
 
-    pub(super) fn new(ir: &CadIr, length: f64) -> Self {
+    /// `root` is the occurrence that the writer makes for the root definition.
+    pub(super) fn new(ir: &CadIr, length: f64, root: Option<&Occurrence>) -> Self {
         let model = &ir.model;
         let mut occurrences: BTreeMap<OccurrenceId, PrimPhysics> = BTreeMap::new();
         let mut bodies: BTreeMap<BodyId, PrimPhysics> = BTreeMap::new();
@@ -186,7 +198,7 @@ impl Plan {
             })
             .collect();
         let mut by_definition: BTreeMap<_, Vec<_>> = BTreeMap::new();
-        for o in &model.occurrences {
+        for o in model.occurrences.iter().chain(root) {
             by_definition.entry(&o.prototype).or_default().push(&o.id);
         }
         let collider_targets: BTreeMap<_, _> = model
@@ -201,13 +213,11 @@ impl Plan {
             .rev()
             .map(|a| (&a.id, &a.root.entity))
             .collect();
+        let mut unplaced: BTreeMap<ProductDefinitionId, BTreeSet<String>> = BTreeMap::new();
         let mut add = |target: &PhysicsTarget, schema: &str, lines: Vec<String>| {
-            let collision = matches!(
-                schema,
-                "PhysicsCollisionAPI" | "PhysicsMeshCollisionAPI" | "MaterialBindingAPI"
-            ) || crate::schema::physx::holder(
-                crate::schema::physx::split(schema).0,
-            ) == Some(crate::schema::physx::Holder::Collision);
+            let collision = matches!(schema, "PhysicsCollisionAPI" | "MaterialBindingAPI")
+                || crate::schema::physx::holder(crate::schema::physx::split(schema).0)
+                    == Some(crate::schema::physx::Holder::Collision);
             let entry = match target {
                 PhysicsTarget::Occurrence { occurrence } => {
                     occurrences.entry(occurrence.clone()).or_default()
@@ -217,7 +227,12 @@ impl Plan {
                 }
                 PhysicsTarget::Body { body } => bodies.entry(body.clone()).or_default(),
                 PhysicsTarget::Definition { definition } => {
-                    for &occurrence in by_definition.get(definition).into_iter().flatten() {
+                    let Some(placed) = by_definition.get(definition) else {
+                        let schemas = unplaced.entry(definition.clone()).or_default();
+                        schemas.insert(schema.to_owned());
+                        return;
+                    };
+                    for &occurrence in placed {
                         let entry = occurrences.entry(occurrence.clone()).or_default();
                         entry.0.push(schemas(&[schema]));
                         entry.1.extend(lines.iter().cloned());
@@ -335,6 +350,7 @@ impl Plan {
         let mut definition_primitives: BTreeMap<ProductDefinitionId, Vec<ColliderId>> =
             BTreeMap::new();
         let mut unshaped_primitives = Vec::new();
+        let mut approximations: BTreeMap<BodyId, PrimPhysics> = BTreeMap::new();
         for collider in &model.colliders {
             let approximation = match &collider.shape {
                 ColliderShape::Exact => None,
@@ -387,14 +403,16 @@ impl Plan {
             }
             add(&collider.target.entity, "PhysicsCollisionAPI", lines);
             if let Some(approximation) = approximation {
-                add(
-                    &collider.target.entity,
-                    "PhysicsMeshCollisionAPI",
-                    vec![format!(
-                        "uniform token physics:approximation = {}",
-                        quoted(approximation)
-                    )],
-                );
+                let lines = vec![format!(
+                    "uniform token physics:approximation = {}",
+                    quoted(approximation)
+                )];
+                if let PhysicsTarget::Body { body } = &collider.target.entity {
+                    let stated = (vec![schemas(&[MESH_COLLISION])], lines);
+                    approximations.entry(body.clone()).or_insert(stated);
+                } else {
+                    add(&collider.target.entity, MESH_COLLISION, lines);
+                }
             }
             if let Some(material) = collider.material.as_ref().and_then(|id| materials.get(id)) {
                 add(
@@ -474,6 +492,7 @@ impl Plan {
             occurrence_velocities,
             body_velocities,
             colliders,
+            approximations,
             materials,
             primitives,
             occurrence_primitives,
@@ -481,6 +500,7 @@ impl Plan {
             written_primitives: BTreeSet::new(),
             unshaped_primitives,
             unwritten_inertias,
+            unplaced,
             joints,
             joint_settings,
             material_settings,
@@ -575,8 +595,21 @@ impl Plan {
         out
     }
 
+    /// The bodies that a rigid body, a mass or a velocity acts on.
+    pub(super) fn body_targets(&self) -> impl Iterator<Item = &BodyId> {
+        self.bodies.keys()
+    }
+
+    pub(super) fn collider_targets(&self) -> impl Iterator<Item = &BodyId> {
+        self.colliders.keys()
+    }
+
     pub(super) fn collider(&self, id: &BodyId) -> PrimPhysics {
         self.colliders.get(id).cloned().unwrap_or_default()
+    }
+
+    pub(super) fn approximation(&self, id: &BodyId) -> Option<&PrimPhysics> {
+        self.approximations.get(id)
     }
 }
 
@@ -944,6 +977,7 @@ impl Writer<'_, '_> {
             )]
         };
         metadata.extend(settings_schemas);
+        metadata.extend(super::display_name(feature.name.as_deref(), &name));
         self.prim_head(&format!("def {joint_type}"), &name, &metadata);
         self.out.open();
         self.target_paths.insert(
@@ -1268,7 +1302,9 @@ impl Writer<'_, '_> {
                 .get(&scene.id)
                 .cloned()
                 .unwrap_or_default();
-            self.prim_head("def PhysicsScene", &name, &settings_schemas);
+            let mut metadata = settings_schemas;
+            metadata.extend(super::display_name(scene.name.as_deref(), &name));
+            self.prim_head("def PhysicsScene", &name, &metadata);
             self.out.open();
             if let Some(direction) = scene.gravity_direction {
                 let direction = cadmpeg_ir::math::Vector3::from(direction);
@@ -1307,6 +1343,7 @@ impl Writer<'_, '_> {
                 .unwrap_or_default();
             let mut metadata = vec!["prepend apiSchemas = [\"PhysicsMaterialAPI\"]".to_owned()];
             metadata.extend(settings_schemas);
+            metadata.extend(super::display_name(material.name.as_deref(), &name));
             self.prim_head("def Material", &name, &metadata);
             self.out.open();
             for line in &settings_lines {

@@ -44,11 +44,16 @@ fn pattern_of(constraints: &[Stated<Planar>], key: &str) -> SketchPattern<Planar
     }
 }
 
-fn circular(angle: f64, instances: &[(&str, f64)]) -> SketchConstraintDefinition {
+fn circular(
+    angle: f64,
+    step: CircularStep,
+    instances: &[(&str, f64)],
+) -> SketchConstraintDefinition {
     SketchConstraintDefinition::CircularPattern {
         pattern: SketchCircularPattern {
             center: eid("pc"),
             angle: Angle::new(angle).unwrap(),
+            step,
             angle_parameter: None,
             count_parameter: None,
             seed: vec![eid("s0")],
@@ -73,6 +78,7 @@ fn a_circular_pattern_spans_its_angle_or_steps_onto_its_seed() {
                 "turn",
                 circular(
                     2.0 * PI,
+                    CircularStep::PerInstance,
                     &[("s1", FRAC_PI_2), ("s2", PI), ("s3", 3.0 * FRAC_PI_2)],
                 ),
             ),
@@ -80,17 +86,23 @@ fn a_circular_pattern_spans_its_angle_or_steps_onto_its_seed() {
                 "rounded",
                 circular(
                     2.0 * PI + 5.0e-9,
+                    CircularStep::PerInstance,
                     &[("s1", FRAC_PI_2), ("s2", PI), ("s3", 3.0 * FRAC_PI_2)],
                 ),
             ),
             (
                 "arc",
-                circular(FRAC_PI_2, &[("s1", FRAC_PI_4), ("s2", FRAC_PI_2)]),
+                circular(
+                    FRAC_PI_2,
+                    CircularStep::PerGap,
+                    &[("s1", FRAC_PI_4), ("s2", FRAC_PI_2)],
+                ),
             ),
             (
                 "closed",
                 circular(
                     2.0 * PI,
+                    CircularStep::PerGap,
                     &[
                         ("s1", FRAC_PI_2),
                         ("s2", PI),
@@ -172,9 +184,11 @@ fn a_circular_pattern_spans_its_angle_or_steps_onto_its_seed() {
 #[test]
 fn a_suppressed_instance_of_a_circular_pattern_has_no_entities_and_counts() {
     use std::f64::consts::{FRAC_PI_2, PI};
-    let SketchConstraintDefinition::CircularPattern { mut pattern } =
-        circular(2.0 * PI, &[("s1", FRAC_PI_2), ("s2", PI)])
-    else {
+    let SketchConstraintDefinition::CircularPattern { mut pattern } = circular(
+        2.0 * PI,
+        CircularStep::PerInstance,
+        &[("s1", FRAC_PI_2), ("s2", PI)],
+    ) else {
         panic!("expected a circular pattern")
     };
     pattern.instances.push(SketchCircularPatternInstance {

@@ -153,6 +153,27 @@ impl Locations {
         })
     }
 
+    pub(super) fn same_without_identity_datums(
+        &self,
+        tables: Tables<'_>,
+        left: Located,
+        right: Located,
+    ) -> bool {
+        let Some(left) = self.identities[left.identity]
+            .0
+            .without_identity_datums(tables.locations)
+        else {
+            return false;
+        };
+        let Some(right) = self.identities[right.identity]
+            .0
+            .without_identity_datums(tables.locations)
+        else {
+            return false;
+        };
+        left == right
+    }
+
     pub(super) fn admit(
         &mut self,
         ctx: &DecodeContext<'_>,

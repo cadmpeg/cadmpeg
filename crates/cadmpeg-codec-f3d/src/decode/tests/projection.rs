@@ -225,36 +225,39 @@ fn mesh_texture_ids_resolve_through_design_table_order() {
     assert_eq!(
         with_test_ctx(|ctx| mesh_texture_assignments(ctx, Some(&[0, 2, 1, 3, 2]), &textures, 5))
             .expect("texture assignments"),
-        vec![
-            TessellationTextureAssignment {
-                source_id: Some("resource:first".into()),
-                texture: first,
-                triangles: vec![2],
-            },
-            TessellationTextureAssignment {
-                source_id: Some("resource:second".into()),
-                texture: second,
-                triangles: vec![1, 4],
-            },
-            TessellationTextureAssignment {
-                source_id: Some("resource:third".into()),
-                texture: AssetId::mint("synthetic:test:id#asset:first").expect("identity grammar"),
-                triangles: vec![3],
-            },
-        ]
+        (
+            vec![
+                TessellationTextureAssignment {
+                    source_id: Some("resource:first".into()),
+                    texture: first,
+                    triangles: vec![2],
+                },
+                TessellationTextureAssignment {
+                    source_id: Some("resource:second".into()),
+                    texture: second,
+                    triangles: vec![1, 4],
+                },
+                TessellationTextureAssignment {
+                    source_id: Some("resource:third".into()),
+                    texture: AssetId::mint("synthetic:test:id#asset:first")
+                        .expect("identity grammar"),
+                    triangles: vec![3],
+                },
+            ],
+            0
+        )
     );
-    assert!(matches!(
-        with_test_ctx(|ctx| mesh_texture_assignments(
-            ctx,
-            Some(&[2]),
-            &[(
-                "resource:only".into(),
-                AssetId::mint("synthetic:test:id#asset:only").expect("identity grammar")
-            )],
-            1,
-        )),
-        Err(cadmpeg_core::CodecError::Malformed(_))
-    ));
+    let only = AssetId::mint("synthetic:test:id#asset:only").expect("identity grammar");
+    let assigned = |numbers: &[u32]| {
+        let textures = [("resource:only".into(), only.clone())];
+        let (assigned, unresolved) =
+            with_test_ctx(|ctx| mesh_texture_assignments(ctx, Some(numbers), &textures, 2))
+                .unwrap();
+        let triangles = assigned.into_iter().flat_map(|texture| texture.triangles);
+        (triangles.collect::<Vec<_>>(), unresolved)
+    };
+    assert_eq!(assigned(&[2, 1]), (vec![1], 1));
+    assert_eq!(assigned(&[1]), (vec![], 2));
 }
 
 #[test]

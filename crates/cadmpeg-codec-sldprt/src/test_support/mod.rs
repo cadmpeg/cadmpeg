@@ -312,7 +312,7 @@ pub(crate) fn set_parameter(
         .unwrap()
         .set_dimension(
             parameter,
-            cadmpeg_ir::design::edit::Literal::Number {
+            cadmpeg_ir::edit::Literal::Number {
                 value: cadmpeg_ir::scalar::FiniteReal::new(value).expect("a finite value"),
                 unit: Unit::from(unit),
             },

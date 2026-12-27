@@ -43,11 +43,25 @@ class RecordLiterals(unittest.TestCase):
             "Edge::new(g::<A, B>(x), carrier)",
         )
 
+    def test_a_value_that_is_matched_is_still_a_literal(self) -> None:
+        self.assertEqual(
+            fixed("matches!(Edge { id, carrier, name: None, uses: vec![] }, Edge { .. })"),
+            "matches!(Edge::new(id, carrier), Edge { .. })",
+        )
+        self.assertEqual(
+            fixed("let e: Edge = f(Edge { id, carrier, name: None, uses: vec![] });"),
+            "let e: Edge = f(Edge::new(id, carrier));",
+        )
+
     def test_other_uses_of_the_name_stay(self) -> None:
         for source in (
             "let Edge { id, carrier, name, uses } = edge;",
             "match e { Edge { id, carrier, name, uses } => id }",
             "Some(Edge { id, carrier, name, uses }) = held",
+            "let K { a: Some(Edge { id, carrier, name: None, uses }), } = &held else { return };",
+            "matches!(held, None | Some(Edge { id: 1, carrier, name: None, uses }) if id)",
+            "match e { K { a: Edge { id, carrier, name, uses } } => id }",
+            "match e { K { a: Some(Edge { id, carrier, name, uses }), .. } if id => id }",
             "Edge { id, ..edge }",
             "Edge { name: None, ..Edge::new(id, carrier) }",
             "struct Edge { id: A, carrier: B, name: C, uses: D }",

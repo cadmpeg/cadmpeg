@@ -809,10 +809,9 @@ fn a_sheet_metal_radius_is_an_equation_of_the_thickness() {
     };
     assert_eq!(
         **first,
-        Node::Reference(ParameterRef {
-            target: RefTarget::Parameter(thickness.id.clone()),
-            through: None
-        })
+        Node::Reference(ParameterRef::new(RefTarget::Parameter(
+            thickness.id.clone()
+        )))
     );
     assert!(matches!(
         rest.as_slice(),

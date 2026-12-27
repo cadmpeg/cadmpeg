@@ -50,6 +50,8 @@ pub(super) fn validate_dimension_recipe_records<'a>(
     let native = ctx.native;
     let companions_by_index = &ctx.companions_by_index;
     let mut dimension_recipe_ids = HashSet::new();
+    let edge_recipe_tails =
+        design::decode::dimension_frames::EdgeRecipeTails::new(&native.design_edge_operands);
     for record in &native.design_dimension_recipe_records {
         let native_stream = design_stream(&record.id);
         let companion = companions_by_index.get(&(native_stream, record.companion_record_index));
@@ -82,10 +84,7 @@ pub(super) fn validate_dimension_recipe_records<'a>(
         }
         let references_match = decoded_references == record.references;
         let edge_operands_match =
-            design::decode::dimension_frames::dimension_recipe_matching_edge_operand_ids(
-                record,
-                &native.design_edge_operands,
-            ) == record.matching_edge_operand_ids;
+            edge_recipe_tails.matching_ids(record) == record.matching_edge_operand_ids;
         let recipe_frame_matches = recipe.is_some_and(|recipe| {
             design_stream(&recipe.id) == native_stream
                 && record

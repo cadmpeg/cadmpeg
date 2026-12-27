@@ -2,15 +2,12 @@
 //! Bind bounded-face nodes to complete historical face boundaries.
 
 use super::cache::SnapshotCache;
-#[cfg(test)]
-use super::topology_cache::KeyStatus;
-use super::topology_cache::SortedTable;
 use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
 use cadmpeg_core::matching;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_f3d_native::history_records::keyed_rows::LazyKeyedRows;
 use cadmpeg_f3d_native::history_records::{
     AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalRelation, AsmHistoricalTopology,
-    PagedSlots,
 };
 use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
 use cadmpeg_f3d_native::records::feature::scope_layout::sole;
@@ -115,12 +112,11 @@ struct BoundaryRecipe<'a> {
 }
 
 struct RecipeSource {
-    faces: PagedSlots,
-    faces_order: OnceLock<Option<Vec<usize>>>,
-    face_loops: SortedTable<AsmHistoricalRelation>,
-    loop_coedges: SortedTable<AsmHistoricalRelation>,
-    coedges: SortedTable<AsmHistoricalCoedge>,
-    edge_vertices: SortedTable<AsmHistoricalEdge>,
+    faces: LazyKeyedRows<i64>,
+    face_loops: LazyKeyedRows<AsmHistoricalRelation>,
+    loop_coedges: LazyKeyedRows<AsmHistoricalRelation>,
+    coedges: LazyKeyedRows<AsmHistoricalCoedge>,
+    edge_vertices: LazyKeyedRows<AsmHistoricalEdge>,
     edge_endpoint_values: OnceLock<Option<Vec<[i64; 2]>>>,
 }
 
@@ -129,12 +125,11 @@ type BoundarySlots = Box<[OnceLock<Option<Box<FaceBoundaryData>>>]>;
 impl RecipeSource {
     fn new(topology: &AsmHistoricalTopology) -> Self {
         Self {
-            faces: topology.faces.clone(),
-            faces_order: OnceLock::new(),
-            face_loops: SortedTable::new(&topology.face_loops),
-            loop_coedges: SortedTable::new(&topology.loop_coedges),
-            coedges: SortedTable::new(&topology.coedge_topology),
-            edge_vertices: SortedTable::new(&topology.edge_vertices),
+            faces: LazyKeyedRows::new(&topology.faces),
+            face_loops: LazyKeyedRows::new(&topology.face_loops),
+            loop_coedges: LazyKeyedRows::new(&topology.loop_coedges),
+            coedges: LazyKeyedRows::new(&topology.coedge_topology),
+            edge_vertices: LazyKeyedRows::new(&topology.edge_vertices),
             edge_endpoint_values: OnceLock::new(),
         }
     }
@@ -143,52 +138,15 @@ impl RecipeSource {
         self.face_loops.ensure_dense();
         self.loop_coedges.ensure_dense();
         self.coedges.ensure_dense();
-        self.edge_vertices.ensure_dense();
         self.edge_endpoint_values.get_or_init(|| {
-            self.edge_vertices.has_dense().then(|| {
+            self.edge_vertices.ensure_dense().then(|| {
                 self.edge_vertices
-                    .rows
+                    .rows()
                     .iter()
                     .map(|row| [row.start_vertex, row.end_vertex])
                     .collect()
             })
         });
-    }
-
-    fn faces_order(&self) -> Option<&[usize]> {
-        self.faces_order
-            .get_or_init(|| {
-                (!self.faces.in_key_order()).then(|| {
-                    let mut order: Vec<usize> = (0..self.faces.len()).collect();
-                    order.sort_by_key(|&index| self.faces[index]);
-                    order
-                })
-            })
-            .as_deref()
-    }
-
-    fn face_rank(&self, face: i64) -> Option<usize> {
-        if let Some(order) = self.faces_order() {
-            let mut pos = order
-                .binary_search_by_key(&face, |&index| self.faces[index])
-                .ok()?;
-            while pos > 0 && self.faces[order[pos - 1]] == face {
-                pos -= 1;
-            }
-            return Some(pos);
-        }
-        if let [flat] = self.faces.pages() {
-            let mut pos = flat.binary_search(&face).ok()?;
-            while pos > 0 && flat[pos - 1] == face {
-                pos -= 1;
-            }
-            return Some(pos);
-        }
-        let mut pos = self.faces.binary_search(&face).ok()?;
-        while pos > 0 && self.faces[pos - 1] == face {
-            pos -= 1;
-        }
-        Some(pos)
     }
 
     fn compute_face_boundary(
@@ -302,7 +260,7 @@ impl LazyBoundaries {
     fn data_at(&self, rank: usize, face: i64) -> Option<&FaceBoundaryData> {
         let slots = self.slots.get_or_init(|| {
             self.source.ensure_dense();
-            (0..self.source.faces.len())
+            (0..self.source.faces.rows().len())
                 .map(|_| OnceLock::new())
                 .collect()
         });
@@ -316,7 +274,7 @@ impl LazyBoundaries {
     }
 
     fn data(&self, face: i64) -> Option<&FaceBoundaryData> {
-        let rank = self.source.face_rank(face)?;
+        let rank = self.source.faces.first_rank(face)?;
         self.data_at(rank, face)
     }
 
@@ -383,10 +341,10 @@ impl LazyEdgeFaces {
     fn csr(&self) -> &Csr<i64> {
         self.built.get_or_init(|| {
             self.source.ensure_dense();
-            let mut pairs = Vec::with_capacity(self.source.coedges.rows.len());
-            if self.source.faces_order().is_none() {
+            let mut pairs = Vec::with_capacity(self.source.coedges.rows().len());
+            if self.source.faces.rows().in_key_order() {
                 let mut prev: Option<(i64, usize)> = None;
-                for (rank, &face) in self.source.faces.iter().enumerate() {
+                for (rank, &face) in self.source.faces.rows().iter().enumerate() {
                     let first_rank = match prev {
                         Some((last_face, first)) if last_face == face => first,
                         _ => {
@@ -401,7 +359,7 @@ impl LazyEdgeFaces {
                     }
                 }
             } else {
-                for &face in &self.source.faces {
+                for &face in self.source.faces.rows() {
                     if let Some(data) = self.boundaries.data(face) {
                         for &edge in &data.edges {
                             pairs.push((edge, face));
@@ -427,8 +385,8 @@ struct VertexMaps {
 impl VertexMaps {
     fn build(source: &RecipeSource, boundaries: &LazyBoundaries) -> Self {
         source.ensure_dense();
-        let mut ve_pairs = Vec::with_capacity(source.edge_vertices.rows.len() * 2);
-        for row in &source.edge_vertices.rows {
+        let mut ve_pairs = Vec::with_capacity(source.edge_vertices.rows().len() * 2);
+        for row in source.edge_vertices.rows() {
             ve_pairs.push((row.start_vertex, row.edge));
             if row.end_vertex != row.start_vertex {
                 ve_pairs.push((row.end_vertex, row.edge));
@@ -452,10 +410,10 @@ impl VertexMaps {
         }
         let vertex_edges = Csr::from_sorted_pairs(dedup_ve);
 
-        let mut corner_pairs = Vec::with_capacity(source.coedges.rows.len());
-        if source.faces_order().is_none() {
+        let mut corner_pairs = Vec::with_capacity(source.coedges.rows().len());
+        if source.faces.rows().in_key_order() {
             let mut prev: Option<(i64, usize)> = None;
-            for (rank, &face) in source.faces.iter().enumerate() {
+            for (rank, &face) in source.faces.rows().iter().enumerate() {
                 let first_rank = match prev {
                     Some((last_face, first)) if last_face == face => first,
                     _ => {
@@ -468,7 +426,7 @@ impl VertexMaps {
                 }
             }
         } else {
-            for &face in &source.faces {
+            for &face in source.faces.rows() {
                 if let Some(data) = boundaries.data(face) {
                     RecipeSource::compute_face_corners(face, data, &mut corner_pairs);
                 }
@@ -1442,8 +1400,8 @@ mod prh16b_tests {
     }
 
     #[test]
-    fn value_lazy_endpoints_and_single_probe_sole_handle_dense_unsorted_and_duplicates() {
-        use super::{LazyEndpoints, RecipeSource, SortedTable};
+    fn edge_ends_are_those_of_the_sole_row_in_any_table_order() {
+        use super::{LazyEndpoints, RecipeSource};
         use cadmpeg_f3d_native::history_records::{
             AsmHistoricalEdge, AsmHistoricalTopology, SharedVec,
         };
@@ -1456,29 +1414,6 @@ mod prh16b_tests {
                 end_vertex: i + 1,
             })
             .collect();
-        let sorted_vec = SharedVec::from(rows.clone());
-        let sorted_table = SortedTable::new(&sorted_vec);
-        // Before dense build
-        for i in 0..128 {
-            assert_eq!(
-                sorted_table.sole(1000 + i * 2).map(|r| r.start_vertex),
-                Some(i)
-            );
-            assert_eq!(sorted_table.sole(1000 + i * 2 + 1), None);
-        }
-        // After dense RankBlock build
-        sorted_table.ensure_dense();
-        assert!(sorted_table.has_dense());
-        for i in 0..128 {
-            assert_eq!(
-                sorted_table.sole(1000 + i * 2).map(|r| r.start_vertex),
-                Some(i)
-            );
-            assert_eq!(sorted_table.sole(1000 + i * 2 + 1), None);
-        }
-        assert_eq!(sorted_table.sole(999), None);
-        assert_eq!(sorted_table.sole(2000), None);
-
         // Duplicate key + unsorted order
         rows.push(AsmHistoricalEdge {
             edge: 1020,
@@ -1504,14 +1439,6 @@ mod prh16b_tests {
             assert_eq!(endpoints.get(1000), Some([0, 1]));
             assert_eq!(endpoints.get(1020), None);
             assert_eq!(endpoints.get(1021), None);
-            assert!(matches!(
-                source.edge_vertices.sole_status(1020),
-                super::KeyStatus::Duplicate
-            ));
-            assert!(matches!(
-                source.edge_vertices.sole_status(1021),
-                super::KeyStatus::Absent
-            ));
             source.ensure_dense();
             assert_eq!(endpoints.get(1000), Some([0, 1]));
             assert_eq!(endpoints.get(1020), None);
@@ -1613,13 +1540,13 @@ mod prh16b_tests {
 
         // LazyBoundaries triggers ensure_dense() on first access.
         let data = boundaries.data(1).expect("face 1 boundary");
-        assert!(source.edge_vertices.has_dense());
+        assert!(source.edge_vertices.ensure_dense());
         assert!(source
             .edge_endpoint_values
             .get()
             .is_some_and(Option::is_some));
 
-        // Verify dense flat endpoints match SortedTable::sole for present/absent/out-of-range keys.
+        // Verify dense flat endpoints match LazyKeyedRows::sole for present/absent/out-of-range keys.
         for edge_id in [999, 1000, 1005, 1079, 1080, 9999] {
             assert_eq!(
                 endpoints.get(edge_id),

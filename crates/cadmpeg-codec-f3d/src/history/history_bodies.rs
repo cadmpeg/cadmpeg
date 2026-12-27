@@ -6,18 +6,18 @@ use std::collections::hash_map::Entry;
 use std::sync::Arc;
 
 use cadmpeg_asm::history::{
-    ArchiveKey, ArchiveLease, ArchivedRecord, ChunkSummary, ExecutionAuthority, MemoryLedger,
-    MemoryReservation, RevisionMeta,
+    materialize_slots, ArchiveKey, ArchiveLease, ArchivedRecord, ChunkSummary, ExecutionAuthority,
+    MemoryLedger, MemoryReservation, RevisionMeta,
 };
 use cadmpeg_asm::kernel_header::KernelHeader;
 use cadmpeg_core::decode::{u64_from_index, work_units, DecodeContext, ResourceLimit, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::document::Topology;
-use cadmpeg_ir::geometry::{
-    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
+use cadmpeg_ir::geometry::{CurveGeometry, SurfaceGeometry};
+use cadmpeg_ir::topology::body_reach::{
+    has_solved_geometry, is_self_contained, BodyIndex, UsedRecord,
 };
-use cadmpeg_ir::topology::body_reach::{is_self_contained, BodyIndex, UsedRecord};
 use cadmpeg_ir::topology::BodyKind;
 
 use super::archive_pool::{subtype_table_from_lease, HistoryArchivePool};
@@ -462,56 +462,8 @@ pub(super) fn materialize_hashed_table<'a>(
     versions: &FastMap<i64, i64>,
     archive: &'a cadmpeg_f3d_native::history_records::archive::HistoricalRecordArchive,
 ) -> Option<Vec<&'a cadmpeg_asm::sab::Record>> {
-    if versions.is_empty() {
-        return None;
-    }
-    let mut pairs: Vec<(i64, i64)> = versions.iter().map(|(&slot, &rev)| (slot, rev)).collect();
-    pairs.sort_unstable_by_key(|&(slot, _)| slot);
-    let mut records = Vec::with_capacity(pairs.len());
-    for (slot, rev) in pairs {
-        let record = archive.get(rev)?;
-        if i64::try_from(record.index).ok() != Some(slot) {
-            return None;
-        }
-        for token in record.tokens.iter() {
-            let cadmpeg_asm::sab::Token::Ref(reference) = token else {
-                continue;
-            };
-            if *reference >= 0 && !versions.contains_key(reference) {
-                return None;
-            }
-        }
-        records.push(record);
-    }
-    Some(records)
-}
-
-fn materialize_hashed_table_from_lease(
-    versions: &FastMap<i64, i64>,
-    lease: &ArchiveLease<'_>,
-    ledger: &MemoryLedger,
-    authority: ExecutionAuthority,
-) -> Option<Vec<ArchivedRecord>> {
-    if versions.is_empty() {
-        return None;
-    }
-    let archive = lease.archive();
-    let mut pairs: Vec<(i64, i64)> = versions.iter().map(|(&slot, &rev)| (slot, rev)).collect();
-    pairs.sort_unstable_by_key(|&(slot, _)| slot);
-    let mut records = Vec::with_capacity(pairs.len());
-    for (slot, rev) in pairs {
-        let key = archive.record_key(rev)?;
-        if archive.slot_of(key)?.get() != slot {
-            return None;
-        }
-        for &target in archive.nonneg_refs(key) {
-            if !versions.contains_key(&target.get()) {
-                return None;
-            }
-        }
-        records.push(lease.materialize_as(key, ledger, authority).ok()?);
-    }
-    Some(records)
+    let live = |slot| versions.contains_key(&slot);
+    cadmpeg_asm::history::materialize_record_refs(versions, live, |revision| archive.get(revision))
 }
 
 fn body_record_closure_from_lease(
@@ -548,11 +500,8 @@ fn body_record_closure_from_lease(
     let mut incoming_containers: FastMap<i64, Vec<i64>> = FastMap::default();
     let mut incoming_attribs: FastMap<i64, Vec<i64>> = FastMap::default();
     for (&slot, &rev) in versions {
-        let key = archive.record_key(rev)?;
+        let key = archive.key_at_slot(rev, slot)?;
         let meta = archive.meta(key)?;
-        if meta.resolved_slot().get() != slot {
-            return None;
-        }
         for &target in archive.nonneg_refs(key) {
             if !versions.contains_key(&target.get()) {
                 return None;
@@ -631,18 +580,10 @@ fn body_record_closure_from_lease(
         }
     }
 
-    let mut slots: Vec<i64> = visited.into_iter().collect();
-    slots.sort_unstable();
-    let mut records = Vec::with_capacity(slots.len());
-    for slot in slots {
-        let rev = versions.get(&slot)?;
-        let key = archive.record_key(*rev)?;
-        if archive.slot_of(key)?.get() != slot {
-            return None;
-        }
-        records.push(lease.materialize_as(key, ledger, authority).ok()?);
-    }
-    Some(records)
+    materialize_slots(visited, |slot| {
+        let key = archive.key_at_slot(*versions.get(&slot)?, slot)?;
+        lease.materialize_as(key, ledger, authority).ok()
+    })
 }
 
 fn decode_kind_table(
@@ -731,7 +672,13 @@ fn read_kind_from_lease(
         None => Ok(None),
     };
     let decoded = match decoded {
-        Ok(None) => match materialize_hashed_table_from_lease(versions, lease, ledger, authority) {
+        Ok(None) => match cadmpeg_asm::history::materialize_archived_records(
+            versions,
+            |slot| versions.contains_key(&slot),
+            lease,
+            ledger,
+            authority,
+        ) {
             Some(table) => {
                 let refs: Vec<&_> = table.iter().map(ArchivedRecord::as_record).collect();
                 decode_kind_table(ctx, &refs, (header, &subtypes, input_bytes), slot)?
@@ -765,40 +712,6 @@ enum Extract {
     NotClosed,
 }
 
-fn solve(topology: &mut Topology) -> bool {
-    for surface in &mut topology.surfaces {
-        surface.source_object = None;
-        if let SurfaceGeometry::Procedural { cache, .. } = &mut surface.geometry {
-            let Some(cache) = cache.take() else {
-                return false;
-            };
-            surface.geometry = SurfaceGeometry::Solved(cache);
-        }
-        if matches!(
-            surface.geometry,
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. })
-        ) {
-            return false;
-        }
-    }
-    for curve in &mut topology.curves {
-        curve.source_object = None;
-        if let CurveGeometry::Procedural { cache, .. } = &mut curve.geometry {
-            let Some(cache) = cache.take() else {
-                return false;
-            };
-            curve.geometry = CurveGeometry::Solved(cache);
-        }
-        if matches!(
-            curve.geometry,
-            CurveGeometry::Solved(SolvedCurveGeometry::Unknown { .. })
-        ) {
-            return false;
-        }
-    }
-    true
-}
-
 fn extract(
     ctx: &DecodeContext<'_>,
     geometry: &Topology,
@@ -812,12 +725,28 @@ fn extract(
         return Ok(Extract::Absent);
     };
     let reached = BodyIndex::new(geometry).reach(UsedRecord::Body(&root.id));
-    let mut topology = geometry.subset(|id| reached.contains(id));
-    if !solve(&mut topology) {
+    if !has_solved_geometry(geometry, &reached) {
         return Ok(Extract::Absent);
     }
     if !is_self_contained(ctx, geometry, &reached)? {
         return Ok(Extract::NotClosed);
+    }
+    let mut topology = geometry.subset(|id| reached.contains(id));
+    for surface in &mut topology.surfaces {
+        surface.source_object = None;
+        if let SurfaceGeometry::Procedural { cache, .. } = &mut surface.geometry {
+            if let Some(cache) = cache.take() {
+                surface.geometry = SurfaceGeometry::Solved(cache);
+            }
+        }
+    }
+    for curve in &mut topology.curves {
+        curve.source_object = None;
+        if let CurveGeometry::Procedural { cache, .. } = &mut curve.geometry {
+            if let Some(cache) = cache.take() {
+                curve.geometry = CurveGeometry::Solved(cache);
+            }
+        }
     }
     Ok(Extract::Nest(Box::new(topology)))
 }

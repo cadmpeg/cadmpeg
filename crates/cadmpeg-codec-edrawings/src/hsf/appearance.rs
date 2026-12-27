@@ -1666,13 +1666,14 @@ fn resolve_segment_textures(
         out.push(ResolvedTexture {
             asset_id: asset_id.clone(),
             texture_ref: TextureRef {
-                asset_guid: TextureAssetId::Asset(asset_id),
-                slot: "generic_diffuse".to_owned(),
-                schema: "UnifiedBitmapSchema".to_owned(),
                 paths: vec![tex_name],
-                urn: None,
-                mapping,
                 bump,
+                ..TextureRef::new(
+                    TextureAssetId::Asset(asset_id),
+                    "generic_diffuse".to_owned(),
+                    "UnifiedBitmapSchema".to_owned(),
+                    mapping,
+                )
             },
         });
     }
@@ -1698,20 +1699,8 @@ fn build_texture_mapping(
     notes: &mut BTreeMap<String, usize>,
 ) -> TextureMap2d {
     let mut mapping = TextureMap2d {
-        map_channel: None,
-        uvw_source: None,
-        u_offset: None,
-        v_offset: None,
-        u_scale: None,
-        v_scale: None,
-        rotation: None,
-        repeat_u: None,
-        repeat_v: None,
-        real_world_offset_x: None,
-        real_world_offset_y: None,
-        real_world_scale_x: None,
-        real_world_scale_y: None,
         coordinates: Some(cadmpeg_core::nonblank_const!("uv")),
+        ..TextureMap2d::new()
     };
     if let Some(m) = matrix {
         let [r0, r1, r2, r3, r4, r5, r6, r7, _, tx, ty, _] = m.map(f64::from);
@@ -1771,7 +1760,7 @@ fn build_bump(xml: Option<&XmlMaterial>, notes: &mut BTreeMap<String, usize>) ->
         depth: xml
             .bump_strength
             .and_then(|m| Length::new(m * super::shape::MILLIMETRES_PER_METRE)),
-        normal_scale: None,
+        ..BumpMap::new()
     })
 }
 
@@ -1987,9 +1976,9 @@ impl AppearanceContext<'_> {
                     continue;
                 }
                 appearances.push(ArrangementAppearance {
-                    path,
                     appearance: instance_appearance,
                     transparency,
+                    ..ArrangementAppearance::new(path)
                 });
             }
             if appearances.is_empty() {
@@ -2024,10 +2013,9 @@ fn occurrence_path(
     let mut cursor = Some(node_index);
     while let Some(idx) = cursor {
         let occ = occ_by_node.get(&idx)?;
-        steps.push(PathStep {
-            occurrence: StepRef::Occurrence(occ.occurrence_id.clone()),
-            configuration: None,
-        });
+        steps.push(PathStep::new(StepRef::Occurrence(
+            occ.occurrence_id.clone(),
+        )));
         cursor = occ.parent_node;
     }
     if steps.is_empty() {
