@@ -623,7 +623,7 @@ impl<'a> DimensionRecord<'a, '_> {
         }
         let stated = self.profile.entities().find(|entity| {
             entity.geometry_ref.as_deref() == Some(self.relation.id.as_str())
-                && circular(entity).is_some()
+                && entity.geometry.circular().is_some()
         });
         let named = match (stated, self.marker(0)) {
             (Some(entity), _) => Some(entity.id().clone()),
@@ -899,16 +899,6 @@ fn point_dimension(
     }
 }
 
-fn circular(entity: &SketchEntity) -> Option<(Point2, f64)> {
-    match entity.geometry.definition() {
-        SketchGeometryDefinition::Circle { center, radius }
-        | SketchGeometryDefinition::Arc { center, radius, .. } => {
-            Some((center.get(), radius.get()))
-        }
-        _ => None,
-    }
-}
-
 fn solver_line_entity(
     relation: &FeatureInputRelationInstance,
     index: usize,
@@ -994,7 +984,10 @@ fn repeated_dimensioned_circular_entities(
         {
             return false;
         }
-        circular(entity).is_some_and(|(_, radius)| same_dimension_length(radius, expected_radius))
+        entity
+            .geometry
+            .circular()
+            .is_some_and(|(_, radius)| same_dimension_length(radius, expected_radius))
     };
     let mut count = 0usize;
     for entity in sketch_entities {
@@ -1526,7 +1519,7 @@ fn relation_line_point_marker<'a>(
 
 /// Whether a circle or an arc has this center and this radius.
 pub(super) fn is_circular_at(entity: &SketchEntity, center: GridPoint, radius: f64) -> bool {
-    circular(entity).is_some_and(|(at, own)| {
+    entity.geometry.circular().is_some_and(|(at, own)| {
         center.touches(quantize(at, QUANTUM)) && same_dimension_length(own, radius)
     })
 }
@@ -1566,7 +1559,10 @@ fn unique_dimensioned_circle_entity(
         sketch_entities,
     };
     let dimensioned = sole(profile.entities().filter(|entity| {
-        circular(entity).is_some_and(|(_, radius)| same_dimension_length(radius, expected))
+        entity
+            .geometry
+            .circular()
+            .is_some_and(|(_, radius)| same_dimension_length(radius, expected))
     }))?;
     Some(dimensioned.id().clone())
 }

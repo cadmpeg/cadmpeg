@@ -403,6 +403,7 @@ pub(crate) fn project_spatial_relation_bindings(
     );
     for lane in lanes {
         let lane_key = lane.key();
+        let ids = LaneIds::new(lane);
         for relation in &lane.relation_instances {
             let Some(sketch) = sketches_by_feature.get(relation.feature_ref.as_str()) else {
                 continue;
@@ -451,6 +452,7 @@ pub(crate) fn project_spatial_relation_bindings(
                 relation.offset
             );
             let projected = SpatialSketchConstraint {
+                driving: relation_driving(relation, &ids),
                 id: match SpatialSketchConstraintId::mint(id_text) {
                     Ok(id) => id,
                     Err(_) => continue,
@@ -2383,7 +2385,6 @@ pub(crate) fn project_relation_bindings_with_cache(
                     operands,
                 }
             };
-            let has_display_scalar = relation_display_scalar_for_parameter(relation, ids).is_some();
             let Ok(definition) =
                 crate::design_read::relations::SketchConstraintDefinition::try_from(definition)
             else {
@@ -2400,10 +2401,7 @@ pub(crate) fn project_relation_bindings_with_cache(
                 },
                 sketch: (*sketch).clone(),
                 definition,
-                driving: relation
-                    .parameter_scalar_ref()
-                    .map(|_| true)
-                    .or_else(|| has_display_scalar.then_some(false)),
+                driving: relation_driving(relation, ids),
                 native_ref: Some(relation.id.clone()),
             };
             if let Some(index) = existing {
@@ -2757,6 +2755,17 @@ fn relation_display_scalar<'a>(
             .filter_map(|scalar_id| ids.first_scalar(scalar_id))
             .filter(|scalar| scalar.role == FeatureInputScalarRole::Display),
     )
+}
+
+/// Whether the dimension of a relation drives its sketch: it does when the
+/// relation holds the scalar of a parameter, and it measures when it holds the
+/// scalar of a display alone.
+fn relation_driving(relation: &FeatureInputRelationInstance, ids: &LaneIds<'_>) -> Option<bool> {
+    let displayed = || relation_display_scalar_for_parameter(relation, ids).map(|_| false);
+    relation
+        .parameter_scalar_ref()
+        .map(|_| true)
+        .or_else(displayed)
 }
 
 pub(super) fn relation_display_scalar_for_parameter<'a>(

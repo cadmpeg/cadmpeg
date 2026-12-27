@@ -10,7 +10,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::{Face, FaceLoops, Sense};
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
-use super::{contradicted, placed_axis, unstated_axis};
+use super::Groups;
 use crate::brep::attrib::NativeIdentity;
 
 const PATTERN: u32 = 30;
@@ -54,34 +54,28 @@ impl Solid {
         });
     }
 
-    fn contradict(&self, centre: [f64; 3]) -> bool {
+    fn groups<T>(&self, read: impl FnOnce(Groups<'_>) -> T) -> T {
         let (wrapped, native) = self.lists();
-        contradicted(
-            &z_axis(centre),
+        read(Groups::new(
             PATTERN,
             &wrapped,
             &native,
             &self.faces,
             &self.surfaces,
-        )
+        ))
+    }
+
+    fn contradict(&self, centre: [f64; 3]) -> bool {
+        self.groups(|groups| groups.contradicted(&z_axis(centre)))
     }
 
     fn place(&self, centre: [f64; 3]) -> Option<Point3> {
-        let (wrapped, native) = self.lists();
-        placed_axis(
-            &z_axis(centre),
-            PATTERN,
-            &wrapped,
-            &native,
-            &self.faces,
-            &self.surfaces,
-        )
-        .map(|axis| axis.origin.get())
+        let axis = self.groups(|groups| groups.placed_axis(&z_axis(centre)))?;
+        Some(axis.origin.get())
     }
 
     fn state(&self) -> Option<(Point3, Vector3)> {
-        let (wrapped, native) = self.lists();
-        unstated_axis(PATTERN, &wrapped, &native, &self.faces, &self.surfaces).map(|axis| {
+        self.groups(|groups| groups.unstated_axis()).map(|axis| {
             let point = axis.origin.get();
             let direction = *axis.direction.as_raw();
             let along = Vector3::new(point.x, point.y, point.z).dot(direction);

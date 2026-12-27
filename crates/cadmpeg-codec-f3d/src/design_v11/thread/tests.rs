@@ -349,7 +349,7 @@ fn inch_table_physical_scalars_and_tpi_use_design_centimetres() {
         "modeled": false, "angle": 60.0, "face_group_record_indices": [10]
     }))
     .unwrap();
-    let projected = spec(&construction, None);
+    let projected = spec(&construction, None, None);
     for (actual, expected) in [
         (projected.major_diameter, 12.7),
         (projected.minor_diameter, 11.0),

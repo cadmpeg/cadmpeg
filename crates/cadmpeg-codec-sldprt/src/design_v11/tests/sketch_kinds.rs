@@ -263,6 +263,7 @@ fn a_spatial_sketch_is_the_operation_of_its_timeline_feature() {
             .unwrap(),
         sketch: spatial.clone(),
         definition: kind.try_into().unwrap(),
+        driving: None,
         native_ref: None,
     };
     read.spatial_sketch_constraints = vec![

@@ -397,6 +397,13 @@ fn a_record_without_a_class_between_the_wall_and_the_flange_keeps_the_sheet() {
         let between = format!(r#"<Feature Name="Between" Type="{kind}" id="34"/>"#);
         let typed = typed_flange_past(&between, [0.0, 10.0], (&key, &value));
         assert_eq!(typed.flange.width, Some(FlangeWidth::Full), "{kind}");
+        assert_eq!(
+            codes(&typed),
+            [
+                SldprtLossCode::DesignSheetFlangeReliefUnread.kind(),
+                SldprtLossCode::DesignSheetFlangeSheetAssumed.kind(),
+            ]
+        );
     }
 }
 

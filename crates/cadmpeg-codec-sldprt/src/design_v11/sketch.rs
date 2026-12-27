@@ -80,7 +80,7 @@ use super::profile_check;
 
 mod curves;
 mod helpers;
-mod points;
+pub(super) mod points;
 pub(super) mod records;
 mod relations;
 pub(super) mod spatial;
@@ -134,7 +134,7 @@ pub(super) struct Sketches {
     pub(super) unstyled_texts: Vec<(SketchEntityId, &'static str)>,
     pub(super) unbound: Vec<SketchConstraintId>,
     pub(super) unplaced: Vec<SketchConstraintId>,
-    pub(super) ambiguous: Vec<String>,
+    pub(super) ambiguous: Vec<points::AmbiguousText>,
     pub(super) single_point: Vec<SketchConstraintId>,
     pub(super) native_relations: Vec<SketchConstraintId>,
     pub(super) helpers: Helpers,
@@ -927,8 +927,6 @@ fn restate(
     sketch_entities.extend(points.minted(&record.id));
     let mut constraints = Vec::new();
     let mut minted = Minted::default();
-    let mut references = Vec::new();
-    let mut bound = Vec::new();
     let at = match holder {
         Holder::Ordered(_) => Anchor::Input,
         Holder::Unordered | Holder::Block => Anchor::Current,
@@ -962,14 +960,8 @@ fn restate(
         if points.unplaced(&stated.places()) {
             out.unplaced.push(constraint.id.clone());
         }
-        if let Some((parameter, quantity, parameter_minted)) = binding {
-            if constraint.driving == Some(false) && context.entries.contains(&parameter) {
-                references.push(parameter.clone());
-            }
-            bound.push((parameter, quantity));
-            if let Some(parameter) = parameter_minted {
-                minted.push(parameter);
-            }
+        if let Some(binding) = binding {
+            minted.bind(binding, constraint.driving, context, out);
         }
         constraints.extend(
             statement.constraints(
@@ -984,9 +976,7 @@ fn restate(
             ),
         );
     }
-    out.bound.extend(bound);
     out.driven.extend(minted.parameters);
-    out.references.extend(references);
     let dimension_circles = settle(entities, readings, &mut constraints);
     let left_out = dimension_circles
         .iter()
@@ -1288,7 +1278,7 @@ fn reading(
     let stored = entities
         .iter()
         .filter(|candidate| !built(candidate))
-        .filter_map(|candidate| Some((*candidate, carrier(&candidate.geometry)?)))
+        .filter_map(|candidate| Some((*candidate, candidate.geometry.circular()?)))
         .collect::<Vec<_>>();
     let repeated = stored
         .iter()
@@ -1311,7 +1301,7 @@ fn reading(
     let placement = record.resolved_placement();
     if let Some(frame) = placement {
         let (_, normal, _) = frame;
-        let at = model_point(frame, center);
+        let at = model_point(frame, [center.u, center.v]);
         if surfaces
             .iter()
             .any(|surface| on_cylinder(surface, [normal.x, normal.y, normal.z], at, radius))
@@ -1341,7 +1331,7 @@ fn reading(
     })
 }
 
-fn one_carrier(candidates: &[(&sketches::SketchEntity, ([f64; 2], f64))]) -> Option<Candidate> {
+fn one_carrier(candidates: &[(&sketches::SketchEntity, (Point2, f64))]) -> Option<Candidate> {
     let (first, at) = candidates.first()?;
     candidates
         .iter()
@@ -1352,17 +1342,13 @@ fn one_carrier(candidates: &[(&sketches::SketchEntity, ([f64; 2], f64))]) -> Opt
         })
 }
 
-fn same_carrier((a, a_radius): ([f64; 2], f64), (b, b_radius): ([f64; 2], f64)) -> bool {
-    near(a, b) && (a_radius - b_radius).abs() <= LINEAR_RESOLUTION_MM
+fn same_carrier((a, a_radius): (Point2, f64), (b, b_radius): (Point2, f64)) -> bool {
+    (a.u - b.u).hypot(a.v - b.v) <= LINEAR_RESOLUTION_MM
+        && (a_radius - b_radius).abs() <= LINEAR_RESOLUTION_MM
 }
 
-fn near(a: [f64; 2], b: [f64; 2]) -> bool {
-    (a[0] - b[0]).hypot(a[1] - b[1]) <= LINEAR_RESOLUTION_MM
-}
-
-fn passes_through(geometry: &sketches::SketchGeometry, point: [f64; 2]) -> bool {
-    carrier(geometry).is_some()
-        && geometry.passes_through(Point2::new(point[0], point[1]), LINEAR_RESOLUTION_MM)
+fn passes_through(geometry: &sketches::SketchGeometry, point: Point2) -> bool {
+    geometry.circular().is_some() && geometry.passes_through(point, LINEAR_RESOLUTION_MM)
 }
 
 fn settle(
@@ -1578,22 +1564,9 @@ fn built(entity: &sketches::SketchEntity) -> bool {
         .is_some_and(|carrier| carrier.starts_with(RELATION_INSTANCE_ID_PREFIX))
 }
 
-fn dimension_circle(entity: &sketches::SketchEntity) -> Option<([f64; 2], f64)> {
-    match entity.geometry.definition() {
-        Geometry::Circle { center, radius } if built(entity) => {
-            Some(([center.u, center.v], radius.get()))
-        }
-        _ => None,
-    }
-}
-
-fn carrier(geometry: &sketches::SketchGeometry) -> Option<([f64; 2], f64)> {
-    match geometry.definition() {
-        Geometry::Circle { center, radius } | Geometry::Arc { center, radius, .. } => {
-            Some(([center.u, center.v], radius.get()))
-        }
-        _ => None,
-    }
+fn dimension_circle(entity: &sketches::SketchEntity) -> Option<(Point2, f64)> {
+    let circle = matches!(entity.geometry.definition(), Geometry::Circle { .. }) && built(entity);
+    circle.then(|| entity.geometry.circular())?
 }
 
 fn needed_state_zero<'a>(

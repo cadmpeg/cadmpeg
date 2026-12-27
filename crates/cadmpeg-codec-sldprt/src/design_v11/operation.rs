@@ -50,7 +50,7 @@ pub(super) fn operation(
         return unresolved(family);
     }
     if let Some(plane) = principal_planes.of(feature) {
-        return principal_plane(plane);
+        return datum(DatumElement::Plane(principal(principal_entity(plane))));
     }
     match classify(feature) {
         Some(class) => family(feature, class).map_or_else(|| native(feature), unresolved),
@@ -61,8 +61,14 @@ pub(super) fn operation(
 /// The datum of the Origin feature (§6.2): one point coincident with the
 /// definition's principal origin.
 pub(super) fn origin() -> FeatureOperation {
+    datum(DatumElement::Points(vec![principal(
+        PrincipalEntity::Origin,
+    )]))
+}
+
+fn datum(element: DatumElement) -> FeatureOperation {
     FeatureOperation::Datum(Box::new(Datum {
-        element: DatumElement::Points(vec![principal(PrincipalEntity::Origin)]),
+        element,
         link: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
@@ -78,17 +84,6 @@ pub(super) fn principal_entity(plane: PrincipalPlane) -> PrincipalEntity {
         PrincipalPlane::Top => PrincipalEntity::XzPlane,
         PrincipalPlane::Right => PrincipalEntity::YzPlane,
     }
-}
-
-/// The datum of a built-in reference plane (§6.2): one plane coincident
-/// with the definition's principal plane.
-fn principal_plane(plane: PrincipalPlane) -> FeatureOperation {
-    FeatureOperation::Datum(Box::new(Datum {
-        element: DatumElement::Plane(principal(principal_entity(plane))),
-        link: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    }))
 }
 
 pub(super) fn principal<K: ConstructionKind>(entity: PrincipalEntity) -> Construction<K> {

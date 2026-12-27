@@ -784,18 +784,12 @@ pub(super) fn rib(mut reader: Reader<'_>) -> FeatureOperation {
     reader.unread("the side, the direction and the extent of a rib");
     let boolean = match source_boolean(reader.record) {
         Some(SourceBoolean::NewBody) => Some(Boolean::NewBody),
-        Some(SourceBoolean::Apply(op)) => Some(Boolean::Apply {
-            op,
-            targets: Some(Targets::unread(Anchor::Input)),
-        }),
+        Some(SourceBoolean::Apply(op)) => reader.boolean(Some(&op), true),
         None if reader.record.properties.contains_key("Operation") => {
             reader.unread("the operation of a rib");
             None
         }
-        None => Some(Boolean::Apply {
-            op: BooleanOp::Join,
-            targets: Some(Targets::unread(Anchor::Input)),
-        }),
+        None => reader.boolean(Some(&BooleanOp::Join), true),
     };
     FeatureOperation::Rib(Box::new(Rib {
         profile: profile.unwrap_or_else(|| reader.unread_picks("the sketch of a rib")),

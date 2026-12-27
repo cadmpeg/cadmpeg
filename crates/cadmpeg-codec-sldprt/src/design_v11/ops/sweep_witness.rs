@@ -10,14 +10,14 @@
 //! of the three.
 
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
-use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::units::UnitVector3;
 
 use super::Reader;
 use crate::records;
-use crate::resolved_features::helix::axial_sweep;
+use crate::resolved_features::helix::{axial_sweep, pole_lines};
 
+/// In millimetres and in radians.
 const EPS_LINE_PAIR: f64 = 1.0e-4;
 const MIN_LINE_CHANGE: f64 = 1.0e-2;
 const MIN_LINE_RATIO: f64 = 1.0e-2;
@@ -29,20 +29,7 @@ pub(super) fn follows_helix(reader: &Reader<'_>, path: &records::Feature) -> Opt
     let fit = context.read.objects.helix_fits.get(&path.id)?;
     let source = reader.record.source_value()?;
     let (mut told, mut unread) = (false, false);
-    for identity in context.names.identities() {
-        if identity.values.get(1) != Some(&source) {
-            continue;
-        }
-        let surface = context
-            .faces
-            .iter()
-            .find(|face| face.id == identity.target)
-            .and_then(|face| context.surfaces.iter().find(|row| row.id == face.surface));
-        let Some(SolvedSurfaceGeometry::Nurbs(nurbs)) =
-            surface.and_then(|surface| surface.geometry.solved())
-        else {
-            continue;
-        };
+    for nurbs in context.nurbs_of(source) {
         let axis = (fit.origin, fit.axis);
         let lines = lines_along(nurbs, axis, fit.pitch.get());
         match lines.and_then(|lines| together(&lines, axis)) {
@@ -61,21 +48,7 @@ fn lines_along(
 ) -> Option<Vec<Vec<Point3>>> {
     let axis = UnitVector3::normalized(axis)?;
     let [u, v] = [true, false].map(|along_v| {
-        let (u, v) = (surface.u_count(), surface.v_count());
-        let (across, along) = if along_v { (u, v) } else { (v, u) };
-        let line = |at: usize| {
-            (0..along)
-                .map(|step| {
-                    let pole = if along_v {
-                        surface.pole(at, step)
-                    } else {
-                        surface.pole(step, at)
-                    };
-                    pole.map(FinitePoint3::get)
-                })
-                .collect::<Option<Vec<_>>>()
-        };
-        let lines = (0..across).map(line).collect::<Option<Vec<_>>>()?;
+        let lines = pole_lines(surface, along_v)?;
         lines
             .iter()
             .all(|line| runs_along(line, (origin, axis), pitch))
@@ -133,24 +106,24 @@ fn pair([first, second]: [&[Point3]; 2], (origin, axis): (Point3, UnitVector3)) 
             return None;
         }
         let angle = axis.as_raw().dot(from.cross(to)).atan2(from.dot(to));
-        angle.is_finite().then_some([far / near, angle, high - low])
+        angle.is_finite().then_some([near, far, angle, high - low])
     };
     let mut relations = first.iter().zip(second).map(relation);
-    let start = relations.next()??;
+    let [at_near, at_far, at_angle, at_height] = relations.next()??;
     let mut change = 0.0_f64;
     for next in relations {
-        let [ratio, angle, height] = next?;
-        let turned = (angle - start[1]).abs();
+        let [near, far, angle, height] = next?;
+        let turned = (angle - at_angle).abs();
         change = change
-            .max((ratio - start[0]).abs())
+            .max((far * at_near - at_far * near).abs() / at_near.max(at_far))
             .max(turned.min(std::f64::consts::TAU - turned))
-            .max((height - start[2]).abs());
+            .max((height - at_height).abs());
     }
     if change >= MIN_LINE_CHANGE {
         return Some(Pair::Apart);
     }
     (change <= EPS_LINE_PAIR).then_some(Pair::Together {
-        telling: (start[0] - 1.0).abs() >= MIN_LINE_RATIO,
+        telling: (at_far / at_near - 1.0).abs() >= MIN_LINE_RATIO,
     })
 }
 
