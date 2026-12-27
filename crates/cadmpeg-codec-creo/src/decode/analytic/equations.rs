@@ -671,6 +671,9 @@ const POLYNOMIAL_ERROR_FACTOR: f64 = 5.0;
 struct PolynomialRoot {
     value: f64,
     error: f64,
+    /// The error of `value` as the point of the bisection or division that gave
+    /// it. It differs from `error` for a station that is not certified as a root.
+    position_error: f64,
     certified: bool,
     stationary: bool,
     multiple: bool,
@@ -736,6 +739,7 @@ fn real_polynomial_roots(
         let roots = vec![PolynomialRoot {
             value,
             error,
+            position_error: error,
             certified: true,
             stationary: false,
             multiple: false,
@@ -861,11 +865,13 @@ fn real_polynomial_roots(
         } else {
             (value - complete_lower).max(complete_upper - value)
         };
+        let error = (0.5 * (upper - lower).abs())
+            .max(coefficient_error)
+            .max(cancellation_bound(value));
         roots.push(PolynomialRoot {
             value,
-            error: (0.5 * (upper - lower).abs())
-                .max(coefficient_error)
-                .max(cancellation_bound(value)),
+            error,
+            position_error: error,
             certified: true,
             stationary: false,
             multiple: false,
@@ -1435,12 +1441,10 @@ pub(in crate::decode) fn intersect_two_planes_with_torus(
     });
     let mut points = Vec::new();
     for root in real_polynomial_roots(ctx, &polynomial)? {
-        // The error of a root that is not certified spans every root, not a rounding.
-        let error = if root.certified { root.error } else { 0.0 };
         let point = std::array::from_fn(|index| {
             let offset = root.value * direction[index];
             let coordinate = line_origin[index] + offset;
-            let coordinate_bound = direction[index].abs() * error
+            let coordinate_bound = direction[index].abs() * root.position_error
                 + cancellation_bound(line_origin[index].abs() + offset.abs());
             if coordinate.abs() <= coordinate_bound {
                 return 0.0;

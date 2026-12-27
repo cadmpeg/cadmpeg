@@ -178,8 +178,9 @@ fn recognizes_only_affine_cylindrical_helix_programs() {
 fn helix_radius(program: &[u8]) -> Option<f64> {
     let mut payload =
         b"\xe0\x00entity(crv_fr_eqn)\0\xe3\xe0\x01id\0\x07\xe0\x0aexpression\0\xf8".to_vec();
-    payload
-        .push(u8::try_from(program.iter().filter(|byte| **byte == 0).count()).expect("line count"));
+    payload.push(
+        u8::try_from(program.split_inclusive(|byte| *byte == 0).count()).expect("line count"),
+    );
     payload.extend_from_slice(program);
     let [record] = expression_records(&payload).try_into().ok()?;
     expression_helix(&record).map(|helix| helix.radius.get())
@@ -221,7 +222,7 @@ fn a_curve_equation_line_outside_utf_8_leaves_the_other_lines() {
 #[test]
 fn a_parameter_row_reads_a_packed_curve_id_as_its_topology_row_does() {
     let mut payload = b"topol_ref_data\0".to_vec();
-    for id in [&[0xc0, 0x40, 0x00][..], &[21]] {
+    for id in [&[21][..], &[0xc0, 0x40, 0x00]] {
         payload.extend_from_slice(id);
         payload.extend_from_slice(&[0, 4, 1, 0xf6, 0xff, 1, 2]);
         payload.extend_from_slice(id);
@@ -236,14 +237,14 @@ fn a_parameter_row_reads_a_packed_curve_id_as_its_topology_row_does() {
     .expect("parameter records");
     assert_eq!(
         rows.iter().map(|row| row.id).collect::<Vec<_>>(),
-        [16_384, 21]
+        [21, 16_384]
     );
     assert_eq!(
         records
             .iter()
             .map(|record| (record.curve_id, record.type_byte, record.body.as_slice()))
             .collect::<Vec<_>>(),
-        [(16_384, 0, &[0xff][..]), (21, 0, &[0xff][..])]
+        [(21, 0, &[0xff][..]), (16_384, 0, &[0xff][..])]
     );
 }
 

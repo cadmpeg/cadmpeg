@@ -86,13 +86,10 @@ fn decode_names_no_cap_for_a_solve_block_another_seed_solved() {
         y=2\0SOLVE\0y*y-4=0\0FOR y\0"
             .to_vec(),
     );
-    assert_eq!(
-        losses,
-        [
-            "1 active curve-equation simultaneous-solve block(s) retain their ordered equations \
-          and unknowns without solved values or derived curves."
-        ]
-    );
+    let [loss] = losses.as_slice() else {
+        panic!("one loss names the unsolved block: {losses:?}");
+    };
+    assert!(loss.ends_with(": 7 (byte 178)"), "{loss}");
 }
 
 #[test]
@@ -156,29 +153,23 @@ fn decode_retains_prohibited_curve_expression_strings_without_values() {
         ),
         1
     );
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.code.category() == cadmpeg_ir::report::loss::LossCategory::DesignIntent
-            && loss.severity == cadmpeg_ir::report::Severity::Warning
-            && loss.message.contains(
-                "1 active curve-equation record(s) containing prohibited datum-curve constructs \
-                 were not evaluated",
-            )
-    }));
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.code.category() == cadmpeg_ir::report::loss::LossCategory::DesignIntent
-            && loss.severity == cadmpeg_ir::report::Severity::Warning
-            && loss.message.contains(
-                "1 prohibited datum-curve construct(s) across active curve-equation records were \
-                 not evaluated",
-            )
-    }));
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.message.contains(
-            "1 active curve-equation record(s) containing prohibited datum-curve constructs"
-        )));
+    for code in [
+        crate::loss::CreoLossCode::CurveExpressionProhibited,
+        crate::loss::CreoLossCode::CurveExpressionKindProhibited,
+    ] {
+        let losses = result.report().losses.iter();
+        let [loss] = losses
+            .filter(|loss| loss.code == code.kind())
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("one loss under {code:?}");
+        };
+        assert_eq!(
+            loss.code.category(),
+            cadmpeg_ir::report::loss::LossCategory::DesignIntent
+        );
+        assert_eq!(loss.severity, cadmpeg_ir::report::Severity::Warning);
+    }
     assert_eq!(
         native.fields().unwrap()["assignments"][4]["expression"],
         "rtos(123.456,2)"

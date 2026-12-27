@@ -117,7 +117,10 @@ fn decode_retains_repeated_sketch_snapshots_with_offset_identities() {
         loss.code == CreoLossCode::SectionSegmentGeometryUnresolved.kind()
             && loss.code.category() == cadmpeg_ir::report::loss::LossCategory::Geometry
             && loss.severity == cadmpeg_ir::report::Severity::Warning
-            && loss.message.ends_with(" (4)")
+            && design
+                .sketches
+                .iter()
+                .all(|sketch| loss.message.contains(&format!("{} (2)", sketch.id)))
     }));
     let validation =
         cadmpeg_ir::validate_neutral_with_source_fidelity(result.ir(), result.source_fidelity())

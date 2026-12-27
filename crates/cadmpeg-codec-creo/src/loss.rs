@@ -188,7 +188,7 @@ pub(crate) enum CreoLossCode {
     InlineFrameReadingsCapped,
     SectionSignBranchesCapped,
     CurveExpressionTextCapped,
-    CurveExpressionTextNotUtf8,
+    CurveExpressionTextNotUnicode,
     TocScanCapped,
     AssemblyComponentsExternal,
     AssemblyConfigurationNameAssumed,
@@ -387,7 +387,7 @@ impl CreoLossCode {
             Self::InlineFrameReadingsCapped => "geometry.inline-frame-readings-capped",
             Self::SectionSignBranchesCapped => "section.sign-branches-capped",
             Self::CurveExpressionTextCapped => "curve-expression.text-capped",
-            Self::CurveExpressionTextNotUtf8 => "curve-expression.text-not-utf8",
+            Self::CurveExpressionTextNotUnicode => "curve-expression.text-not-unicode",
             Self::TocScanCapped => "container.toc-scan-capped",
             Self::AssemblyComponentsExternal => "assembly.components-external",
             Self::AssemblyConfigurationNameAssumed => "assembly.configuration-name-assumed",
@@ -562,7 +562,7 @@ impl CreoLossCode {
             | Self::InlineFrameReadingsCapped
             | Self::SectionSignBranchesCapped
             | Self::CurveExpressionTextCapped
-            | Self::CurveExpressionTextNotUtf8
+            | Self::CurveExpressionTextNotUnicode
             | Self::TocScanCapped
             | Self::AssemblyMemberTableIncomplete
             | Self::AssemblyMemberTableUnread
@@ -739,7 +739,7 @@ impl CreoLossCode {
             | Self::CurveExpressionKindProhibited
             | Self::SectionSignBranchesCapped
             | Self::CurveExpressionTextCapped
-            | Self::CurveExpressionTextNotUtf8 => LossTaxonomy::FeatureHistoryRetained,
+            | Self::CurveExpressionTextNotUnicode => LossTaxonomy::FeatureHistoryRetained,
             Self::AssemblyComponentsExternal | Self::AssemblyMemberReferenceUnresolved => {
                 LossTaxonomy::AssemblyComponentsExternal
             }
@@ -859,6 +859,8 @@ mod tests {
                 "geometry.angular-endpoint-literal-unresolved",
                 "geometry.cylinder-rotation-envelope-unresolved",
                 "geometry.cylinder-point-outline-assumed",
+                "geometry.plane-outline-assumed",
+                "geometry.cylinder-position-assumed",
                 "geometry.active-boundary-plane-unresolved",
                 "geometry.revolution-carrier-unresolved",
                 "geometry.revolution-boundary-interval-unresolved",
@@ -971,6 +973,7 @@ mod tests {
                 "geometry.inline-frame-readings-capped",
                 "section.sign-branches-capped",
                 "curve-expression.text-capped",
+                "curve-expression.text-not-unicode",
                 "container.toc-scan-capped",
                 "assembly.components-external",
                 "assembly.configuration-name-assumed",

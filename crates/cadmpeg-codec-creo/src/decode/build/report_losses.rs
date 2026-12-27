@@ -84,7 +84,7 @@ pub(super) fn push_unevaluated_expression_losses(losses: &mut Vec<LossNote>, sca
             constructs,
         ),
         (
-            CreoLossCode::CurveExpressionTextNotUtf8,
+            CreoLossCode::CurveExpressionTextNotUnicode,
             "U+FFFD replaces the bytes that are not UTF-8 in the lines of these curve equations",
             replaced,
         ),
