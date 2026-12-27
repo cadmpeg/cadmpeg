@@ -3,10 +3,12 @@
 
 use super::super::{in_own_frame, parse_scope_sketch_placement};
 use crate::design::test_support::indexed_record_offsets_for_test;
+use crate::loss::F3dLossCode;
 use crate::test_support::{indexed_header, push_marked_reference, translation};
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement;
+use cadmpeg_ir::report::loss::LossNote;
 
 const SCOPE: u32 = 60;
 const FRAME: u32 = 70;
@@ -28,8 +30,12 @@ fn push_rows(bytes: &mut Vec<u8>, rows: [[f64; 4]; 4]) {
 }
 
 /// The placement of a Sketch whose scope names a 329-byte frame on a face, and
-/// whose own frame record has `zeros` zero bytes before its matrix.
-fn placed(zeros: usize, own_lead: u8) -> (DesignSketchPlacement, usize) {
+/// whose own frame record has `zeros` zero bytes before the matrix `own_rows`.
+fn placed(
+    zeros: usize,
+    own_lead: u8,
+    own_rows: [[f64; 4]; 4],
+) -> (DesignSketchPlacement, usize, Vec<LossNote>) {
     let mut bytes = Vec::new();
     indexed_header(&mut bytes, *b"301", FRAME);
     bytes.resize(55, 0);
@@ -47,7 +53,7 @@ fn placed(zeros: usize, own_lead: u8) -> (DesignSketchPlacement, usize) {
     indexed_header(&mut bytes, *b"305", OWN);
     bytes.push(own_lead);
     bytes.resize(own + 11 + zeros, 0);
-    push_rows(&mut bytes, at_foot());
+    push_rows(&mut bytes, own_rows);
     bytes.push(0);
     push_marked_reference(&mut bytes, SKETCH);
     indexed_header(&mut bytes, *b"306", OWN + 1);
@@ -59,14 +65,17 @@ fn placed(zeros: usize, own_lead: u8) -> (DesignSketchPlacement, usize) {
     let of_scope = parse_scope_sketch_placement(&bytes, &scope, SCOPE, &name, &records)
         .expect("the frame of the scope");
     assert_eq!(*of_scope.transform(), on_face());
-    let placement = in_own_frame(&bytes, of_scope, u64_from_index(entity), &records);
-    (placement, own)
+    let mut losses = Vec::new();
+    let entity = u64_from_index(entity);
+    let placement = in_own_frame(&bytes, of_scope, entity, &records, &mut losses);
+    (placement, own, losses)
 }
 
 #[test]
 fn a_sketch_with_a_scope_frame_is_placed_by_its_own_frame() {
     for (zeros, length) in [(10, 161), (11, 162)] {
-        let (placement, own) = placed(zeros, 0);
+        let (placement, own, losses) = placed(zeros, 0, at_foot());
+        assert!(losses.is_empty());
         assert_eq!(*placement.transform(), at_foot());
         assert_eq!(placement.byte_offset(), u64_from_index(own));
         assert_eq!(placement.frame_length(), length);
@@ -87,9 +96,27 @@ fn a_sketch_with_a_scope_frame_is_placed_by_its_own_frame() {
 #[test]
 fn a_sketch_whose_own_frame_is_not_read_keeps_the_frame_of_its_scope() {
     for zeros in [10, 11] {
-        let (placement, _) = placed(zeros, 1);
+        let (placement, _, losses) = placed(zeros, 1, at_foot());
+        assert!(losses.is_empty());
         assert_eq!(*placement.transform(), on_face());
         assert_eq!(placement.scope_record_index, Some(SCOPE));
         assert!(!placement.member_run_head());
+    }
+}
+
+#[test]
+fn a_sketch_whose_own_frame_has_another_plane_or_other_axes_keeps_the_frame_of_its_scope() {
+    let turned = [
+        [0.0, -1.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 2.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    for own_rows in [translation(3.5, 1.25, 2.5), turned] {
+        let (placement, _, losses) = placed(11, 0, own_rows);
+        assert_eq!(*placement.transform(), on_face());
+        assert!(!placement.member_run_head());
+        assert_eq!(losses.len(), 1);
+        assert_eq!(losses[0].code, F3dLossCode::SketchOriginAssumed.kind());
     }
 }

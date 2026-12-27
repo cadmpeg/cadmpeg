@@ -6,7 +6,9 @@ use crate::loss::named_records::NamedRecords;
 use cadmpeg_core::decode::{u64_from_index, unique_index};
 use cadmpeg_f3d_native::bytes::{lp_utf16_bounded, lp_utf16_bounded_view};
 
-use cadmpeg_f3d_native::records::sketch_placement::{DesignSketchFrame, DesignSketchFrameForm};
+use cadmpeg_f3d_native::records::sketch_placement::{
+    placements_agree, DesignSketchFrame, DesignSketchFrameForm,
+};
 
 use crate::layout::sketch_typed_compact_member_head as typed_compact;
 use cadmpeg_core::container::ContainerRole;
@@ -191,7 +193,7 @@ pub(crate) fn decode_sketch_placements(
         {
             let entity_at = entity_offsets.remove(&(stream_scope.as_str(), entity_id.suffix()));
             if let Some(entity_at) = entity_at.flatten() {
-                placement = in_own_frame(bytes, placement, entity_at, records);
+                placement = in_own_frame(bytes, placement, entity_at, records, losses);
             }
             placement.id = design_record_id(
                 &entry.name,
@@ -963,21 +965,48 @@ fn parse_member_run_head_placement(
     })
 }
 
+/// Whether `own` and `scope` have the same axes and the same plane.
+fn frames_share_plane(own: &[[f64; 4]; 4], scope: &[[f64; 4]; 4]) -> bool {
+    let depth = own
+        .iter()
+        .zip(scope)
+        .take(3)
+        .map(|(own, scope)| (own[3] - scope[3]) * scope[2])
+        .sum::<f64>();
+    let mut beside = *own;
+    for (row, scope) in beside.iter_mut().zip(scope).take(3) {
+        row[3] = scope[3] + depth * scope[2];
+    }
+    placements_agree(beside, *scope)
+}
+
 /// `placement` with the frame that the Sketch stores for its own coordinates.
-/// The frame of a scope can have another origin.
+/// The frame of a scope can have another origin in the same plane.
 fn in_own_frame(
     bytes: &[u8],
     placement: DesignSketchPlacement,
     entity_byte_offset: u64,
     records: &IndexedRecordOffsets,
+    losses: &mut Vec<LossNote>,
 ) -> DesignSketchPlacement {
     let own =
         parse_member_run_head_placement(bytes, entity_byte_offset, &placement.entity_id, records);
     match own {
-        Some(own) => DesignSketchPlacement {
-            scope_record_index: placement.scope_record_index,
-            ..own
-        },
+        Some(own) if frames_share_plane(own.transform(), placement.transform()) => {
+            DesignSketchPlacement {
+                scope_record_index: placement.scope_record_index,
+                ..own
+            }
+        }
+        Some(own) => {
+            losses.push(F3dLossCode::SketchOriginAssumed.note(format!(
+                "Sketch {} stores its own frame in record {} with other axes or another plane than the placement frame {} of its scope; the frame of the scope places it.",
+                placement.entity_id.as_str(),
+                own.record_index,
+                placement.record_index
+            )));
+            placement
+        }
         None => placement,
     }
 }
