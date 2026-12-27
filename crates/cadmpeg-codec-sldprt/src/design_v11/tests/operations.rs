@@ -35,6 +35,7 @@ mod deleted_faces;
 mod drafts;
 mod extensions;
 mod fillet_sizes;
+mod flexes;
 mod helix;
 mod patches;
 mod projected_curves;

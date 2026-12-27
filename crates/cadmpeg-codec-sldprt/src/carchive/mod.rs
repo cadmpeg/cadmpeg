@@ -25,6 +25,7 @@ pub(crate) type WalkedFields = BTreeMap<u32, usize>;
 #[cfg(test)]
 mod tests;
 
+pub(crate) mod flex;
 mod layered_map;
 pub(crate) mod reader;
 pub(crate) mod references;
@@ -102,6 +103,7 @@ pub(crate) struct Walk {
     /// that end starts.
     pub(crate) turn_faces: Vec<(usize, Option<reader::WalkedEntity>)>,
     pub(crate) surface_turns: Vec<(usize, u32)>,
+    pub(crate) flexes: Vec<flex::WalkedFlex>,
     pub(crate) reference_lists: Vec<references::ReferenceList>,
     pub(crate) chamfers: Vec<reader::WalkedChamfer>,
     pub(crate) combine_words: Vec<(usize, u32)>,
@@ -453,6 +455,7 @@ fn finish(
         })
     });
     let numbered = numbered.collect();
+    let flexes = flex::flexes(&r);
     let walk = Walk {
         top_references: Vec::new(),
         numbered,
@@ -487,6 +490,7 @@ fn finish(
         turn_ends: r.turn_ends,
         turn_faces: r.turn_faces,
         surface_turns: r.surface_turns,
+        flexes,
         chamfers: r.chamfers,
         combine_words: r.combine_words,
         mesh_sources: r.mesh_sources,

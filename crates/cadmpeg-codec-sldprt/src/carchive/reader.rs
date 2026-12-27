@@ -2535,6 +2535,9 @@ impl<'b> Reader<'b> {
                 },
             );
         }
+        if BODY_CLASSES.contains(&&*class) {
+            self.ends.insert(at, self.p);
+        }
         if ENTITY_CLASSES.contains(&&*class) {
             let entity = self.entity(&class, at, &value).or_else(|| {
                 BODY_CLASSES

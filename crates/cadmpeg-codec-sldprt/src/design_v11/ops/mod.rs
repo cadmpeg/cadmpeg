@@ -8,6 +8,7 @@ pub(super) mod datum;
 mod draft_witness;
 mod dressup;
 mod extrude;
+mod flex;
 mod hole;
 mod offset_witness;
 mod pattern;
@@ -113,6 +114,8 @@ pub(super) struct Out {
     fillet_distances: Vec<FeatureId>,
     /// The helices whose axis and start follow from their words.
     helix_frames: Vec<FeatureId>,
+    /// The flexes with a trim plane outside their bodies.
+    flex_trims: Vec<FeatureId>,
 }
 
 impl Out {
@@ -342,6 +345,15 @@ impl Out {
                 "{} scales store center word 1, which is read as the model origin; the reading \
                  is assumed until stored parts settle it (EV-249): {}",
                 self.origin_centers.len(),
+                NamedCount::of(features)
+            )));
+        }
+        if !self.flex_trims.is_empty() {
+            let features = self.flex_trims.iter();
+            notes.push(SldprtLossCode::DesignFlexTrimNative.note(format!(
+                "{} flexes have a trim plane outside their bodies, whose distance is a native \
+                 option: {}",
+                self.flex_trims.len(),
                 NamedCount::of(features)
             )));
         }
@@ -818,7 +830,7 @@ fn read(family: OperationFamily, reader: Reader<'_>) -> Option<FeatureOperation>
         OperationFamily::Combine => Some(body::combine(reader)),
         OperationFamily::DeleteBodies => Some(body::delete_bodies(reader)),
         OperationFamily::DeleteFaces => Some(body::delete_faces(reader)),
-        OperationFamily::Flex => Some(body::flex(reader)),
+        OperationFamily::Flex => Some(flex::flex(reader)),
         OperationFamily::MoveFaces => Some(body::move_faces(reader)),
         OperationFamily::ReplaceFaces => Some(body::replace_faces(reader)),
         OperationFamily::Split => Some(body::split(reader)),
