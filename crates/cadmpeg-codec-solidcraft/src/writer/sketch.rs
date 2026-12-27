@@ -2143,7 +2143,7 @@ pub(super) fn record(
             }
             _ => {}
         }
-        relations.push(&entry.relation);
+        relations.push((&entry.relation, &entry.native_options));
     }
     if !outputs.is_empty() {
         check_output_points(&outputs, &entities, &curves, &fixed_points)?;
@@ -2167,7 +2167,7 @@ pub(super) fn record(
     )?;
     let copied: Vec<_> = relations
         .iter()
-        .filter_map(|relation| match relation {
+        .filter_map(|(relation, _)| match relation {
             SketchRelation::Pattern(pattern) => Some(pattern.as_ref()),
             _ => None,
         })
@@ -2175,7 +2175,7 @@ pub(super) fn record(
     pattern::join_copies(&copied, &entities, &points.0, &mut welds);
     points.weld(&welds, &mut entities, &mut curves);
     let mut patterns = Vec::new();
-    for relation in relations {
+    for (relation, native_options) in relations {
         if let SketchRelation::Pattern(pattern) = relation {
             let ctx = Construct {
                 source,
@@ -2195,7 +2195,7 @@ pub(super) fn record(
             origin_index,
             id,
             relation,
-            &entry.native_options,
+            native_options,
             &mut constraints,
         ) {
             Err(CodecError::NotImplemented(reason)) if names_an_axis(relation) => {

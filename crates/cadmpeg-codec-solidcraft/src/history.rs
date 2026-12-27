@@ -1314,7 +1314,7 @@ fn linked_angle(scope: &Scope, expr: &Value, stored: f64) -> Option<Dimension<An
 fn decode_profile(
     record: &Value,
     sketch: u64,
-    sketch_entities: &[SketchEntity],
+    sketch_entities: &[SketchEntity<Planar>],
 ) -> Option<cadmpeg_ir::design::selection::Selection<cadmpeg_ir::design::selection::Ordered>> {
     use cadmpeg_ir::design::selection::{BoundaryUse, PickTarget, SketchRegion};
     let profiles = record.get("profiles");
@@ -1425,7 +1425,7 @@ fn extrude(
     scope: &Scope,
     sketches: &BTreeMap<u64, SketchUse>,
     bodies: &bind::BodyNames,
-    sketch_entities: &[SketchEntity],
+    sketch_entities: &[SketchEntity<Planar>],
 ) -> Option<FeatureOperation> {
     let sketch = record.get("sketch")?.as_u64()?;
     if record.get("thin").is_some_and(|thin| !thin.is_null()) || !sketches.contains_key(&sketch) {
@@ -1692,7 +1692,7 @@ fn revolve(
     scope: &Scope,
     sketches: &BTreeMap<u64, SketchUse>,
     bodies: &bind::BodyNames,
-    sketch_entities: &[SketchEntity],
+    sketch_entities: &[SketchEntity<Planar>],
 ) -> Option<FeatureOperation> {
     let sketch = record.get("sketch")?.as_u64()?;
     let SketchUse {

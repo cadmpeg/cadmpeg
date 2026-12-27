@@ -601,7 +601,7 @@ mod tests {
             .unwrap()
             .id
             .clone();
-        ir.edit(&Strictness::default())
+        Editor::new(&mut ir, &Strictness::default())
             .unwrap()
             .set_dimension(
                 &width,
@@ -655,7 +655,7 @@ mod tests {
             .unwrap()
             .id
             .clone();
-        ir.edit(&Strictness::default())
+        Editor::new(&mut ir, &Strictness::default())
             .unwrap()
             .set_dimension(
                 &width,
