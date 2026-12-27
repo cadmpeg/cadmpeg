@@ -358,17 +358,8 @@ fn support(
     let context = reader.context;
     let faces = context
         .names
-        .identities()
-        .iter()
-        .chain(context.names.wrapped())
-        .filter(|identity| identity.values.as_slice() == list)
-        .filter_map(|identity| {
-            let face = context
-                .faces
-                .iter()
-                .find(|face| face.id == identity.target)?;
-            context.surfaces.iter().find(|row| row.id == face.surface)
-        })
+        .faces_of(list)
+        .filter_map(|face| context.surface_of(face))
         .map(|surface| match surface.geometry.solved() {
             Some(SolvedSurfaceGeometry::Plane(plane)) => {
                 Some((plane.origin().get(), *plane.frame().axis()))

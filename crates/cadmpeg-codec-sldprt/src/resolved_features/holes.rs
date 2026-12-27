@@ -18,7 +18,7 @@ use crate::classification::FeatureClass;
 use crate::design_read::nodes::Node;
 use crate::records::classify;
 use crate::records::FeatureInputLane;
-use crate::sole::{sole, unanimous};
+use crate::sole::{same_ends, sole, unanimous};
 use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
@@ -799,10 +799,9 @@ pub(crate) fn outlined_hole<'a>(
             && (left.v - right.v).abs() <= DISPLAY_DIMENSION_TOLERANCE_MM
     };
     let has_line = |first: Point2, second: Point2| {
-        lines.iter().any(|(start, end)| {
-            (same_point(start.get(), first) && same_point(end.get(), second))
-                || (same_point(start.get(), second) && same_point(end.get(), first))
-        })
+        lines
+            .iter()
+            .any(|(start, end)| same_ends([start.get(), end.get()], [first, second], same_point))
     };
     let has_point_pair = |first: Point2, second: Point2| {
         points.iter().any(|point| same_point(point.get(), first))

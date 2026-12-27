@@ -605,9 +605,9 @@ impl XtHostHooks for SldprtXtHost {
                 continue;
             }
             for (kind, target) in [
-                (NodeKind::Face, &mut self.extras.face_bridge_sequences),
-                (NodeKind::Edge, &mut self.extras.edge_use_sequences),
-                (NodeKind::Vertex, &mut self.extras.vertex_use_sequences),
+                (NodeKind::Face, &mut self.extras.sequences.faces),
+                (NodeKind::Edge, &mut self.extras.sequences.edges),
+                (NodeKind::Vertex, &mut self.extras.sequences.vertices),
             ] {
                 target.extend(
                     graph
@@ -641,9 +641,9 @@ impl XtHostHooks for SldprtXtHost {
         }
         if self.read == SiteRead::Current {
             for sequences in [
-                &mut self.extras.face_bridge_sequences,
-                &mut self.extras.edge_use_sequences,
-                &mut self.extras.vertex_use_sequences,
+                &mut self.extras.sequences.faces,
+                &mut self.extras.sequences.edges,
+                &mut self.extras.sequences.vertices,
             ] {
                 sequences.sort_unstable();
                 sequences.dedup();

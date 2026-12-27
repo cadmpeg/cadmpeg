@@ -1,10 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-mod encode_sets;
-
-use crate::test_support::wire;
-use cadmpeg_core::serde_erase::json;
-
 use super::{
     target::{Catalog, DialectFree, ResolvedWrite, TargetRequest},
     ArenaCoverage, ArenaDisposition, ArenaDispositions, CadirEncoder, Consumption, EditSupport,
@@ -13,17 +8,19 @@ use super::{
 };
 use crate::codec::write::test_support::CATALOG_WRITE_TARGETS;
 use crate::codec::FormatId;
-use crate::examples::{directed_subd_sum, unit_cube};
+use crate::examples::unit_cube;
 use crate::report::check::{Check, Finding, ValidationReport};
 use crate::report::export::FidelityResolution;
 use crate::report::strictness::{code_name, Strictness};
 use crate::report::Severity;
 use crate::schema::{EntityKind, EntitySchema};
 use crate::source_fidelity::SourceFidelity;
-use crate::validate::validate_neutral;
+use crate::test_support::wire;
 use crate::CadIr;
 use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth};
+use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::CodecError;
+mod encode_sets;
 
 mod dropped_records;
 mod session;
@@ -276,19 +273,6 @@ fn cadir_encoder_writes_a_repeated_id_once() {
         .find(|point| point.id == original.id)
         .unwrap();
     assert_eq!(kept, &original);
-}
-
-#[test]
-fn cadir_encoder_census_matches_validation_counts() {
-    let ir = directed_subd_sum().unwrap();
-    let validation_counts = validate_neutral(&ir)
-        .expect("validate the neutral model")
-        .entity_counts;
-    let plan = CadirEncoder
-        .plan(EncodeInput::new(&ir, None))
-        .expect("plan CADIR export");
-
-    assert_eq!(plan.report().census.counts, validation_counts);
 }
 
 const NEUTRAL_ENCODER: CoverageEncoder = CoverageEncoder(ArenaCoverage::Complete);
@@ -788,7 +772,7 @@ fn a_writer_reports_the_members_its_target_does_not_hold() {
     use crate::design::feature::Driver;
     use crate::design::refs::ConfigurationRef;
     use crate::products::{GeneratedFrom, Occurrence, Representation, RepresentationRef};
-    use crate::validate::design::fixture;
+    use crate::test_support::design as fixture;
 
     let mut ir = fixture::document();
     let part = ir.model.product_definitions[0].id.clone();

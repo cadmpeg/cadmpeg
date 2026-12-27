@@ -112,7 +112,7 @@ fn decode(bytes: &[u8], demand: DecodeDemand) -> DecodeResult {
         ..DecodeOptions::default()
     };
     let result = F3dCodec.decode(&mut Cursor::new(bytes), &options).unwrap();
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+    let validation = cadmpeg_check::validate::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     result
 }
