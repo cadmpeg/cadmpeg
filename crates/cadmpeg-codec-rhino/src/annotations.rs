@@ -14,7 +14,7 @@ use cadmpeg_ir::unknown::part::{Cause, GivenUpPart};
 use serde::Serialize;
 
 use crate::chunks::{chunk_at, ArchiveVersion, BoundedReader, FramingError};
-use crate::class_wrapper::{ClassUserdata, UserdataDescriptor};
+use crate::class_wrapper::{userdata_records, ClassUserdata, UserdataSource};
 use crate::container::Scan;
 use crate::loss::RhinoLossCode;
 use crate::objects::ObjectDescriptor;
@@ -754,13 +754,13 @@ pub(crate) fn install(
             class,
             AnnotationClass::Modern { leader: false } | AnnotationClass::Legacy { leader: false }
         ) {
-            if let Some(extra) = object
-                .userdata
-                .iter()
-                .filter_map(UserdataDescriptor::known)
-                .find(|userdata| {
-                    userdata.class_uuid == V5_TEXT_EXTRA && userdata.item_uuid == V5_TEXT_EXTRA
-                })
+            if let Some(extra) = userdata_records(
+                &object.userdata,
+                V5_TEXT_EXTRA,
+                V5_TEXT_EXTRA,
+                UserdataSource::Any,
+            )
+            .next()
             {
                 match parse_v5_text_extra(scan.data, extra, scan.archive) {
                     Ok(value) => v5_text_extra = Some(value),

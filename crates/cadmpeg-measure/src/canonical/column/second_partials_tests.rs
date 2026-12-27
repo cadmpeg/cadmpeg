@@ -9,7 +9,7 @@ use super::{
     nurbs_curve_second_derivative_cached, nurbs_surface_second_partials_fast, CurveSpanCache,
 };
 use crate::budget::{PassAllowance, WorkProfile};
-use crate::canonical::placement::Placement;
+use crate::cached_values::Placement;
 use crate::context::Eval;
 use crate::test_support::builders::{service_context, Builder};
 

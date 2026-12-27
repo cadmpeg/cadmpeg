@@ -600,11 +600,22 @@ fn a_loft_whose_cap_a_later_feature_consumed_or_copied_is_proved_by_its_state() 
         assert!(loft_result(&later, 17, [19, 23], legacy_curves, no_points).is_none());
         assert!(matches!(proof(Some(&later), None), Err(Unproved::Result)));
         assert!(matches!(proof(None, None), Err(Unproved::Result)));
-        let states = FixedStates::holding(legacy_model());
+        let states = FixedStates::holding(unmerged());
         assert!(proof(Some(&later), Some(&states)).is_ok());
         assert!(proof(None, Some(&states)).is_ok());
         assert_eq!(*states.asked.borrow(), [17, 17]);
     }
+}
+
+#[test]
+fn a_new_body_loft_whose_own_state_holds_a_face_of_another_feature_is_not_proved() {
+    let later = consumed_cap();
+    let states = FixedStates::holding(legacy_model());
+    assert!(matches!(
+        proof(Some(&later), Some(&states)),
+        Err(Unproved::Result)
+    ));
+    assert!(proof(Some(&legacy_model()), Some(&states)).is_ok());
 }
 
 #[test]

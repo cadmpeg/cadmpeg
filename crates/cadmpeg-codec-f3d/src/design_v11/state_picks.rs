@@ -20,6 +20,7 @@ use crate::history::brep_source::{entity_brep_source, historical_brep_source};
 use crate::loss::F3dLossCode;
 use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::unique_index;
+use cadmpeg_core::decode::ResourceLimits;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
@@ -38,7 +39,6 @@ use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
 use cadmpeg_ir::design::anchored::AnchoredStates;
 use cadmpeg_ir::design::construction::{kinds, Construction, ConstructionKind, InputReference};
 use cadmpeg_ir::design::container::Container;
-use cadmpeg_ir::design::evaluation::StateBase;
 use cadmpeg_ir::design::feature::{FeatureOperation, StoredOrigin};
 use cadmpeg_ir::design::ids::{ConfigurationId, ContainerId, FeatureId, ParameterId};
 use cadmpeg_ir::design::names::{NameKind, NativeNameValue, TopoName};
@@ -99,11 +99,12 @@ pub(crate) fn resolve(
     ir: &mut CadIr,
     records: &Records,
     request: &ScopePickRequest<'_>,
+    limits: &ResourceLimits,
     marks: &mut Vec<Mark>,
     losses: &mut Vec<LossNote>,
 ) -> Result<BTreeSet<FeatureId>, CodecError> {
     let mut cleared = BTreeSet::new();
-    for picks in resolve_scopes(ir, records, std::slice::from_ref(request))? {
+    for picks in resolve_scopes(ir, records, std::slice::from_ref(request), limits)? {
         cleared.extend(picks.settle(marks, losses));
     }
     Ok(cleared)
@@ -113,6 +114,7 @@ pub(crate) fn resolve_scopes(
     ir: &mut CadIr,
     records: &Records,
     requests: &[ScopePickRequest<'_>],
+    limits: &ResourceLimits,
 ) -> Result<Vec<ScopePicks>, CodecError> {
     let metas: Vec<Option<ScopeMeta>> = requests
         .iter()
@@ -127,6 +129,7 @@ pub(crate) fn resolve_scopes(
 
     let derivations = DerivationSources::new(records);
     let document = DocumentTables {
+        limits,
         geometry: &ir.geometry,
         base: requests
             .iter()
@@ -209,7 +212,8 @@ fn resolve_disjoint(
     let walks = Schedule::at_once(workers).map_owned(tasks, |((request, meta), owned)| {
         let mut walked = Walked::default();
         let states = meta.zip(document.base.as_ref()).and_then(|(meta, base)| {
-            ScopeStates::build(base, scopes, evaluations, request.scope_definition, meta)
+            let definition = request.scope_definition;
+            ScopeStates::build(base, scopes, evaluations, definition, meta, document.limits)
         });
         let Some(states) = states else {
             if stores_no_state(scopes, evaluations, request.scope_definition) {
@@ -392,6 +396,7 @@ impl GivenUp {
 }
 
 struct DocumentTables<'a> {
+    limits: &'a ResourceLimits,
     geometry: &'a Topology,
     base: Option<BaseGeometry<'a>>,
     records: &'a Records,
@@ -2540,11 +2545,12 @@ impl ScopeMeta {
 
 impl<'a> ScopeStates<'a> {
     fn build(
-        base: &'a BaseGeometry<'a>,
+        base: &'a BaseGeometry<'_>,
         scopes: &[cadmpeg_ir::design::scope::DesignScope],
         evals: &'a [cadmpeg_ir::design::evaluation::Evaluation],
         scope_def: &ProductDefinitionId,
         meta: ScopeMeta,
+        limits: &ResourceLimits,
     ) -> Option<Self> {
         Self::build_with_workers(
             base,
@@ -2552,16 +2558,18 @@ impl<'a> ScopeStates<'a> {
             evals,
             scope_def,
             meta,
+            limits,
             cadmpeg_core::parallelism(),
         )
     }
 
     fn build_with_workers(
-        base: &'a BaseGeometry<'a>,
+        base: &'a BaseGeometry<'_>,
         scopes: &[cadmpeg_ir::design::scope::DesignScope],
         evals: &'a [cadmpeg_ir::design::evaluation::Evaluation],
         scope_def: &ProductDefinitionId,
         meta: ScopeMeta,
+        limits: &ResourceLimits,
         workers: usize,
     ) -> Option<Self> {
         if stores_no_state(scopes, evals, scope_def) {
@@ -2620,78 +2628,31 @@ impl<'a> ScopeStates<'a> {
             }
         }
 
-        let eval_by_id: FastMap<&str, usize> = scope_evals
+        let mut chains = cadmpeg_ir::queries::state_view::StateChains::new(
+            scope_evals.iter().copied(),
+            scope
+                .current
+                .iter()
+                .map(|state| (&scope.definition, &state.at, &state.at)),
+        );
+        let starts = scope_evals
             .iter()
             .enumerate()
-            .map(|(idx, eval)| (eval.id.as_str(), idx))
-            .collect();
-        let parent: Vec<Option<usize>> = scope_evals
-            .iter()
-            .map(|eval| {
-                eval.content
-                    .as_ref()
-                    .and_then(|content| match &content.base {
-                        StateBase::Evaluation(base_id) => eval_by_id.get(base_id.as_str()).copied(),
-                        _ => None,
-                    })
-            })
-            .collect();
-        let mut visit_state = vec![0u8; scope_evals.len()];
-        let mut resolvable = vec![false; scope_evals.len()];
-        let mut order = Vec::with_capacity(scope_evals.len());
-        let mut stack = Vec::new();
-        for start in 0..scope_evals.len() {
-            if !matches!(scope_evals[start].of, Evaluated::State(_)) || visit_state[start] != 0 {
-                continue;
-            }
-            stack.push((start, false));
-            while let Some((idx, expanded)) = stack.pop() {
-                if expanded {
-                    if visit_state[idx] == 1 {
-                        let can_resolve = match &scope_evals[idx].content {
-                            Some(content) => match &content.base {
-                                StateBase::Empty | StateBase::Current(_) => true,
-                                StateBase::Evaluation(_) => {
-                                    parent[idx].is_some_and(|p| resolvable[p])
-                                }
-                            },
-                            None => false,
-                        };
-                        resolvable[idx] = can_resolve;
-                        visit_state[idx] = 2;
-                        if can_resolve {
-                            order.push(idx);
-                        }
-                    }
-                    continue;
-                }
-                if visit_state[idx] != 0 {
-                    continue;
-                }
-                visit_state[idx] = 1;
-                stack.push((idx, true));
-                if let Some(p) = parent[idx] {
-                    if visit_state[p] == 0 {
-                        stack.push((p, false));
-                    }
-                }
-            }
-        }
+            .filter_map(|(idx, eval)| matches!(eval.of, Evaluated::State(_)).then_some(idx));
+        let order = chains.bottom_up(starts, limits);
         let mut remaining_uses = vec![0usize; scope_evals.len()];
-        for &idx in &order {
-            if let Some(p) = parent[idx] {
+        for &(_, base, _) in &order {
+            if let Some(p) = base {
                 remaining_uses[p] += 1;
             }
         }
         let mut resolved_evals: Vec<Option<LiveState>> = vec![None; scope_evals.len()];
-        for idx in order {
+        for (idx, base, root) in order {
             let Some(content) = &scope_evals[idx].content else {
                 continue;
             };
-            let base_state = match &content.base {
-                StateBase::Empty => Some(LiveState::default()),
-                StateBase::Current(pos) => extents.get(&PosKey::of(pos)).cloned(),
-                StateBase::Evaluation(_) => parent[idx].and_then(|bidx| {
+            let base_state = match base {
+                Some(bidx) => {
                     remaining_uses[bidx] -= 1;
                     let want_output = matches!(scope_evals[bidx].of, Evaluated::State(_));
                     if remaining_uses[bidx] == 0 && !want_output {
@@ -2699,7 +2660,11 @@ impl<'a> ScopeStates<'a> {
                     } else {
                         resolved_evals[bidx].clone()
                     }
-                }),
+                }
+                None => match root {
+                    Some(at) => extents.get(&PosKey::of(at)).cloned(),
+                    None => Some(LiveState::default()),
+                },
             };
             let Some(mut live) = base_state else {
                 continue;
@@ -4017,8 +3982,8 @@ impl FeatureWalker<'_, '_> {
                 if candidates.len() >= 2 {
                     candidates.truncate(16);
                     return Some(PickResolution::Unresolved(UnresolvedPick {
-                        reason: UnresolvedPickReason::MultipleCandidates,
                         candidates: Some(candidates),
+                        ..UnresolvedPick::new(UnresolvedPickReason::MultipleCandidates)
                     }));
                 }
             }
@@ -4039,8 +4004,8 @@ impl FeatureWalker<'_, '_> {
                 }
             }
             return Some(PickResolution::Unresolved(UnresolvedPick {
-                reason: unresolved_reason(unresolved.reason),
                 candidates: (!candidates.is_empty()).then_some(candidates),
+                ..UnresolvedPick::new(unresolved_reason(unresolved.reason))
             }));
         }
         let (EntityKind::Edge, slots, _) = self.slots.resolve(key, expected)? else {
@@ -4061,8 +4026,8 @@ impl FeatureWalker<'_, '_> {
             .edge_slot_candidates(stored, self.prefix, source, slots[0]);
         if candidates.len() > 1 {
             return Some(PickResolution::Unresolved(UnresolvedPick {
-                reason: UnresolvedPickReason::MultipleCandidates,
                 candidates: Some(candidates),
+                ..UnresolvedPick::new(UnresolvedPickReason::MultipleCandidates)
             }));
         }
         if candidates.is_empty()
@@ -4070,15 +4035,13 @@ impl FeatureWalker<'_, '_> {
                 .states
                 .edge_slot_in_other_state(stored, self.prefix, source, slots[0])
         {
-            return Some(PickResolution::Unresolved(UnresolvedPick {
-                reason: UnresolvedPickReason::DifferentEvaluation,
-                candidates: None,
-            }));
+            return Some(PickResolution::Unresolved(UnresolvedPick::new(
+                UnresolvedPickReason::DifferentEvaluation,
+            )));
         }
-        Some(PickResolution::Unresolved(UnresolvedPick {
-            reason: UnresolvedPickReason::NotFound,
-            candidates: None,
-        }))
+        Some(PickResolution::Unresolved(UnresolvedPick::new(
+            UnresolvedPickReason::NotFound,
+        )))
     }
 
     fn resolve_together<O: MemberOrder>(
@@ -5887,7 +5850,7 @@ fn order_loft_edge_picks(
     };
     let mut index_remap = FastMap::with_capacity_and_hasher(
         links.len(),
-        cadmpeg_ir::index::FastBuildHasher::default(),
+        cadmpeg_ir::identity_hash::FastBuildHasher::default(),
     );
     let mut old_picks = std::mem::take(picks);
     for (new_idx, link) in links.iter().enumerate() {
@@ -5910,15 +5873,7 @@ trait NativePlaceholder {
 
 impl NativePlaceholder for Picked {
     fn native_placeholder() -> Self {
-        Self {
-            target: PickTarget::Native { within: None },
-            context: None,
-            native: None,
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
-        }
+        Self::new(PickTarget::Native { within: None })
     }
 }
 

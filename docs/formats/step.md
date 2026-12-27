@@ -354,15 +354,18 @@ one of these target namespaces:
 The [edition-5 schema](https://standards.iso.org/iso/ts/10303/-4442/ed-5/tech/xml-schema/domain_model/DomainModel.xsd)
 is the governing declaration of that edition.
 
-CADIR decision: alternate-encoding detection accepts a BO-Model or Domain Model
-marker only when the XML document element has local name `Uos` and its root
-start tag binds one of the published namespace URIs of that model with an
-`xmlns` attribute. The namespace URI is compared as an exact value. A prefix
-spelling, `xsi:schemaLocation`, filename, XML declaration, text, comment,
-attribute value, or namespace declaration on a child element does not identify
-either exchange. The codec refuses a Domain Model document as
-`step:ap242-domain-model-xml` and reads none of its graph. XML validation and
-schema selection remain outside this bounded marker check.
+CADIR decision: detection accepts a BO-Model or Domain Model marker only when
+the XML document element has local name `Uos` and its root start tag binds one
+of the published namespace URIs of that model with an `xmlns` attribute. The
+namespace URI is compared as an exact value. A prefix spelling,
+`xsi:schemaLocation`, filename, XML declaration, text, comment, attribute
+value, or namespace declaration on a child element does not identify either
+exchange. The codec decodes a BO-Model document as `step:ap242-bo-model-xml`
+and a Domain Model document as `step:ap242-domain-model-xml` for header
+metadata, product definitions, assembly occurrences, placement transforms, and
+external part references (`Storage::External`). Unsupported root elements and
+relationship types record `step/decode.opaque-record-preserved`. Full XML Schema
+validation remains outside this bounded reader.
 
 The BO-Model XML identity system is local to each XML document. In the common
 schema, `uid` has XML Schema type `ID` and `uidRef` has type `IDREF`; they
@@ -397,19 +400,54 @@ navigation in an existing assembly; it does not create or replace the target
 assembly. The practice's Part 28 XML EER scope exclusion also means that an
 ordinary BO-Model `uid`/`uidRef` reference is not an EER.
 
-CADIR decision: the STEP codec classifies a document by its published BO-Model
-namespace and refuses it as an alternate encoding. It does not discover a
-same-stem XML file or infer an association from `FILE_NAME`, filename suffix,
-XML prefix, `Uos`, XML `uid`, XML `Id`, text value, or serialization order. It
-does not compose a BO-Model graph with a Part 21 graph and does not let XML
-values override Part 21 values. A caller that composes the documents must
-provide the explicit resource binding, the declared XML schema edition, an
-identity map for the domain fields it chooses to connect, and a conflict
-policy. CADIR retains both source graphs and source identities. No source
-representation has default precedence. A neutral value is projected only
-when the caller's mapping identifies one semantic field and the source values
-agree. A missing mapping or conflicting values retains both source values,
-emits a composition conflict, and selects no neutral value.
+CADIR decision: the STEP codec classifies and decodes a BO-Model or Domain
+Model XML document independently by its published namespace, recording
+`xml_schema_model` (`bo_model` or `domain_model`), `xml_schema_version`
+(`10303-3001-ed-1`, `10303-3001-ed-2`, `10303-4442-ed-1`, `10303-4442-ed-3`,
+`10303-4442-ed-4`, or `10303-4442-ed-5`), and `xml_root_namespace` separately
+from any AP edition. It reads
+`Uos/Header` metadata, `Part`/`PartVersion`/`PartView` definitions,
+`NextAssemblyOccurrenceUsage` and `PromissoryUsage` assembly edges,
+`CartesianTransformation` and `AxisPlacement` placement transforms scaled by
+`ExchangeContext.DefaultUnit`, and external file links from
+`ExternalGeometricModel`, `DigitalFile`, `FileLocations`, and
+`DocumentAssignment`. When the XML arrives in a ZIP package (`.stpxZ` or
+`.stpA`), external Part 21 references are resolved strictly from supplied
+archive members relative to the root XML member's directory, rejecting URI
+schemes, absolute paths, NUL bytes, queries/fragments, directory escapes
+(including backslash and percent-encoded traversal), and self-references. Each
+referenced Part 21 member is opened under the session archive limits, decoded
+once with a distinct identity scope, and attached to its referencing
+`ProductDefinition` as `Storage::File { document, source: Some(...) }` without
+duplicating bodies. Host filesystem paths are never read. Missing, unsafe,
+non-Part-21, or standalone unresolved external references keep the assembly
+structure (`Storage::External`) and report `step/container.reference-unresolved`
+naming the unresolved resource. For AP242 Domain Model XML semantic PMI
+(ISO/TS 10303-4442, separate from Part 21 AP242 edition 4), the reader also
+decodes `DiameterSize` (nominal and plus/minus or range limits scaled to
+millimetres, with optional dimension modifiers), `Datum` / `DatumFeature`
+(retaining datum letter identifications), `DatumSystem` / `DatumReferenceFrame`
+(preserving exact primary/secondary/tertiary datum precedence order and datum
+modifiers, both referenced and inline), and `PositionTolerance` (zone magnitude
+scaled to millimetres, cylindrical/spherical zone form, datum-system reference,
+and tolerance modifiers). Cross-file PMI targets expressed through
+`ShapeElement`, `DatumFeature`, `ExternalElementReference`, or
+`ExternalGeometricModel` resolve against already-opened linked Part 21 archive
+members by Part 21 entity label (`#id`), `ANCHOR` name, or unique face name
+into the member's rescoped `FaceId` or `SurfaceId` (or `ProductDefinitionId`
+for part-level references). Unresolved, missing, unsafe, or ambiguous
+cross-file targets remain `PmiTarget::External` or `PmiTarget::Unresolved` and
+report `step/container.reference-unresolved` without guessing a face;
+unrecognized tolerance or size subtypes report
+`step/decode.opaque-record-preserved`, malformed or negative magnitudes report
+`step/pmi.tolerance-magnitude-unread`, unresolved datum systems report
+`step/pmi.datum-system-unresolved`, and unresolved unit references report
+`step/pmi.length-unit-unresolved`. The codec does not discover a same-stem XML
+file or infer an association from `FILE_NAME`, filename suffix, XML prefix,
+`Uos`, XML `uid`, XML `Id`, text value, or serialization order. A caller that
+composes separate documents outside a package must provide the explicit
+resource binding, the declared XML schema edition, an identity map for the
+domain fields it chooses to connect, and a conflict policy.
 
 CADIR decision: a source holds one Part 21 exchange in one of three forms. The
 first form that the source has applies:
@@ -460,6 +498,31 @@ the archive has:
 An index that names several files, and an archive with several Part 21 members
 and neither of the first two roots, are refused with the names of those files.
 An archive with no root is not a STEP package. An encrypted root is refused.
+
+Callers that need to inspect or choose among declared roots use
+`StepCodec::list_archive_roots`, `StepCodec::inspect_root`, and
+`StepCodec::decode_root`. `list_archive_roots` returns an `ArchiveRoots` value
+whose `source` identifies whether the source is a single stream, an Annex A.4
+archive (`ISO-10303.p21`), a `stpa.ini` index, or a scanned archive. For ZIP
+archives, it reads only the archive directory, `stpa.ini` when present, and
+bounded leading prefixes of the declared roots under `InspectOptions::limits`,
+classifying each member as Part 21, AP242 BO-Model XML, AP242 Domain Model XML,
+recognized-but-unsupported Part 28 XML or Part 26 HDF5, unrecognized, missing,
+or unreadable. Repeated root names in `stpa.ini` are separated into
+`ArchiveRoots::duplicates`.
+
+Without a selected root, `inspect` and `decode` keep the ambiguity refusal for
+multi-root archives (`NotImplemented`), while refusing repeated names in
+`stpa.ini` as malformed and missing sole roots as malformed. With a selected
+root name, `inspect_root` and `decode_root` enforce the same archive safety
+and resource limits, resolve relative `REFERENCE` and `ANCHOR` URIs from the
+selected root's directory, keep unselected roots out of the selected product
+tree, and report each excluded declared root with `step/container.root-excluded`
+(naming both the excluded and selected roots). Requesting an unsafe path, a
+name not declared as a root, a declared root absent from the archive, or a root
+from an archive whose `stpa.ini` repeats names returns `Malformed`; requesting
+a recognized but unsupported encoding returns `UnsupportedDialect`; calling
+`inspect_root` or `decode_root` on a bare or GZIP stream returns `WrongFormat`.
 
 A Part 21 ZIP container uses PKZIP 2.04g compression. It admits stored and
 Deflate entries. PKZIP 2.04g excludes encryption, Unicode filename support,
@@ -857,6 +920,16 @@ The writer's supported schema identifiers are:
 | `AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 3 1 4 }`                                    | AP242 edition 2      |
 | `AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 4 1 4 }`                                    | AP242 edition 3      |
 
+The reader also recognizes the AP242 edition 4 identifier
+`AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 7 1 4 }` as
+the read-only dialect row `step:ap242-e4`. No write target exists for edition 4
+yet. The reader uses the shared Part 21 grammar and AP242 entity vocabulary;
+entities introduced in edition 4 (such as tessellated B-rep shells, hybrid
+B-rep representations, UUID attributes, and edition-4 PMI entities) are not yet
+decoded and remain named opaque records reported with
+`decode.opaque-record-preserved`. The nearest-strategy fallback for
+`step:unknown` remains AP242 edition 3.
+
 `AUTOMOTIVE_DESIGN_CC2` is the schema name of the AP214 committee draft. Its
 schema identity is AP214, with or without an object identifier. The object
 identifier of the committee draft is `{ 1 2 10303 214 -1 1 5 4 }`. The fifth
@@ -872,9 +945,10 @@ edition between the Edition 1 module (`442 1`) and the Edition 2 module
 (`442 3`).
 
 For the CADIR AP242 edition report, the first identifier must have the exact
-long-form name and one of the exact numeric object identifiers in the table, or
-the ISO/TS 10303-442:2018 identifier `{ 1 0 10303 442 2 1 4 }`, which reports
-Edition 2. An AP242 identifier with no object identifier, an ASN.1 named object
+long-form name and one of the exact numeric object identifiers in the table,
+the edition 4 identifier `{ 1 0 10303 442 7 1 4 }`, or the ISO/TS
+10303-442:2018 identifier `{ 1 0 10303 442 2 1 4 }`, which reports Edition 2.
+An AP242 identifier with no object identifier, an ASN.1 named object
 identifier, or another numeric object identifier reports an unspecified
 edition. ASCII case differences compare equal. Later identifiers do not
 override the first identifier's report.
@@ -1245,11 +1319,22 @@ statement stands. The repetition gives up neither the file nor the DATA
 section.
 
 CADIR decision: a DATA statement with a reference that names no instance and
-no REFERENCE binding is given up as a `data_record` part over its exact
-source with `record.unreadable`. An ANCHOR or DATA item whose expansion
+no REFERENCE binding, or with a resource value that names no anchor outside
+its name attribute, is given up as a `data_record` part over its exact
+source with `record.unreadable`. Each entry of an ANCHOR or REFERENCE section
+is a part of its own, up to its semicolon: an entry that breaks the grammar,
+and an anchor that names no stated instance or value, are given up as an
+`anchor_record` or `reference_record` part with `record.unreadable`. The
+first entry of a repeated anchor name or reference integer stands, and a copy
+of it is left out or given up as a repeated DATA statement is. A REFERENCE
+entry whose integer names a DATA instance is given up, and the instance
+stands. A value instance, an EXPRESS constant, and an ANCHOR, REFERENCE, or
+SIGNATURE section at an implementation level that forbids it are read as in
+`4;3`, and each kind charges one `step/parse.implementation-level-unverified`
+loss. An ANCHOR or DATA item whose expansion
 exceeds its bound is given up as an `anchor_record` or `data_record` part
-with `record.undecoded`. An item that exceeds its bound
-only because it names an omitted anchor drops with the part of that anchor.
+with `record.undecoded`. An item that names an omitted
+anchor drops with the part of that anchor.
 An anchor or record that needs a given-up statement drops with that part, and
 its exact source is retained as an omitted statement. The part names each
 dropped statement by the id of its omitted statement
@@ -1518,12 +1603,22 @@ heights, and the section radius is affine in the height, so the net is the
 surface exactly as a point set. `v` stays the height over the axis. The `u`
 parameter runs over the four quarter arcs and is not the section angle, so
 the pcurves a face stores in the cone's chart are not written for a net
-surface: the writer omits them with `pcurve.on-elliptical-cone-net`, and the
-face boundary stays exact through the 3D edge curves. The heights cover the
-vertices and three interior points of each edge of every face on the cone,
-each end widened by a quarter of the span and by a thousandth of the section
-radius, and stopped halfway between its face and the apex, or at the apex
-itself when the face reaches it. The first pole
+surface or for a surface written over the net: the writer omits them with
+`pcurve.on-elliptical-cone-net`, and the face boundary stays exact through the
+3D edge curves. A `RECTANGULAR_TRIMMED_SURFACE` over the net states the `u`
+parameters of its two section angles, and its heights end where the net ends.
+The net is a B-spline, over which ISO 10303-42 admits only a trim whose values
+run in the direction that `usense` states, so the net starts outside every part
+that such a trim keeps. Where parts of one cone leave no such start, the writer
+states the net without the trim that passes over its start and reports
+`geometry.procedural-reduced-to-carrier`.
+The heights cover the vertices, sample points and spline poles of each edge of
+every face on the cone and on a surface constructed over it. The writer takes
+the points of a face on a replica back through the transformation, and widens
+the heights by the distance of an offset. A part of the cone without edges gives
+its own range of heights. Each end is widened by a quarter of the span and by a
+thousandth of the section radius, and stopped halfway between its face and the
+apex, or at the apex itself when the face reaches it. The first pole
 keeps clear of the ellipse's axes and of the face vertices. The written
 normal of the net is `du x dv`; it opposes the cone's normal on a span that
 lies beyond the apex.
@@ -1531,6 +1626,11 @@ lies beyond the apex.
 A cone under a placement, and a span that crosses the apex where the section
 radius changes sign, state no net: the writer emits the circular
 `CONICAL_SURFACE` with `geometry.elliptical-cone-reduced`.
+
+ISO 10303-42 admits one or two members in the `associated_geometry` of a
+`SURFACE_CURVE`. Where three or more pcurves belong to one edge record, as at an
+edge of three faces of a sheet, the writer states the first two and reports the
+others with `pcurve.beyond-two`.
 
 A carrier that only constructs other geometry is not a shape loss when the file
 holds that geometry. The writer charges
@@ -1567,8 +1667,19 @@ values have endpoint multiplicity `degree + 1`, interior multiplicity `degree`,
 and a control count that forms an integral number of degree-sized spans.
 ISO 10303-42 admits a multiplicity of `degree + 1` at the two end knots only and
 of at most `degree` at an interior knot. The writer states an interior join of
-multiplicity `degree + 1` between two equal poles, or between two equal rows or
-columns of poles, as one pole and the multiplicity `degree`.
+multiplicity `degree + 1` between two poles at one place, or between two such
+rows or columns of poles, as the first pole and the multiplicity `degree`. Poles
+are at one place within 0.01 mm, and within `1e-9` in a parameter plane. Two
+such poles with weights in one ratio scale the weights of all poles after the
+join by that ratio. Weights that depart from one ratio
+by a share count as a distance of twice that share of the extent of the poles. A
+curve, a surface or a pcurve with an interior join of poles further apart, or
+with a weight that is not positive, has no STEP record: the writer leaves the
+carrier out and reports it. Such a join parts the carrier in pieces, and each
+piece has a record. An edge, a face or a pcurve use that lies on one piece is
+written over that piece, with the parameters of the carrier. The writer finds
+the piece of a face from the pcurves of its bounds, or else from points of its
+edges. An edge or a face that passes over the join is left out.
 Complex `B_SPLINE_CURVE` and `B_SPLINE_SURFACE` records use the same defaults
 when one of these subtype leaves is present. Rational weight aggregates have
 the same shape as their control-point aggregates.
@@ -2756,15 +2867,39 @@ CADIR export decision: Open CASCADE builds a right-handed frame from the axes
 of a `CARTESIAN_TRANSFORMATION_OPERATOR_3D`, so it turns a body that the
 operator reflects. It also ignores the operator's `scale` or applies its
 inverse to the body and to the local origin. The writer therefore states a body
-under a similarity that is not a proper rigid motion by its image, in every
-schema: the points, curves, surfaces and pcurves are placed, the parameters of
-a line and of each parameter range take the scale, a reflection reverses each
-loop, and the body has no `MAPPED_ITEM`. A procedural carrier is then written
-as its placed solved carrier, charged `geometry.procedural-reduced-to-carrier`.
-A body with a carrier that has no exact image, such as a procedural surface
-without a solved form, keeps the operator. The writer charges
-`placement.transformation-operator` for each such body and for each occurrence
-with an operator, because a reader can place them wrongly.
+or an occurrence under a similarity that is not a proper rigid motion without
+that operator, in every schema:
+
+- **Bodies:** points, curves, surfaces and pcurves are placed, the parameters
+  of a line and of each parameter range take the scale, a reflection reverses
+  each loop, and the body has no `MAPPED_ITEM`. A procedural carrier with a
+  solved form is written as its placed solved carrier, charged
+  `geometry.procedural-reduced-to-carrier`. A procedural surface without a
+  solved form whose construction has an exact similarity image (`linear_sweep`,
+  `extrusion`, `axis_revolution`, `revolution`, `offset`, `parallel_offset`,
+  and `subset`) places its construction directly: its directrix or support
+  carrier is placed, its sweep direction and axis transform (negating the
+  revolved axis under a reflection to keep rotation angles unchanged), and an
+  offset distance scales and flips sign when a reflection reverses the placed
+  support normal.
+- **Occurrences:** each occurrence whose similarity transform `T` is not proper
+  rigid factors as `T = R * S`, where `R` is proper rigid and `S` is
+  `diag(s, s, s)` or `diag(s, s, -s)` (reflection across the prototype's XY
+  plane). The occurrence is written as a rigid `ITEM_DEFINED_TRANSFORMATION`
+  for `R` referencing a variant `PRODUCT_DEFINITION` whose cloned bodies carry
+  the placed image under `S` (deduplicated across occurrences of the same
+  prototype that share the same `(s, reflected)` factor). `S` propagates
+  recursively to nested child occurrences so every assembly level uses rigid
+  placements, and prototype definitions left unreferenced after splitting are
+  pruned. Appearance bindings, presentation layers, source attributes, and
+  compatible PMI targets are remapped onto the variant's cloned entities.
+  Occurrences carrying nested transform overrides, external storage, or cyclic
+  references remain unsplit.
+
+A body with a carrier that has no exact image (such as a subdivision surface or
+an opaque procedural surface without a solved form), or an unsplit similarity
+occurrence, keeps `CARTESIAN_TRANSFORMATION_OPERATOR_3D` where the schema
+supports it and charges `placement.transformation-operator` at Info.
 
 ISO 10303-41 §23.4.4 defines `CONTEXT_DEPENDENT_SHAPE_REPRESENTATION` as the
 association of a shape-representation relationship with a product-definition
@@ -3104,8 +3239,9 @@ without a placement. The writer reports each other measure with
 a basis that is not a validation value, a state target, a target that names
 no bodies or does not resolve, a product definition that is not written,
 bodies that are not all bodies of one product definition, or a target body
-that is not written, is written in a placement, or whose items are outside
-the definition's shape representations. It reports the precision of a written
+that is not written, is written in a placement or as its image under a scale
+or a reflection, since a measure of bodies holds in their own coordinates, or
+whose items are outside the definition's shape representations. It reports the precision of a written
 measure with `validation.declared-measure-precision-omitted`.
 
 A shape representation contains at least one representation item. In a
@@ -3966,7 +4102,9 @@ with no relationship and is reported.
 A value format is the one that the source states, or `NR2 x.y` with the digits
 of the written nominal as `x` and the decimals of the one presentation that
 depicts the dimension as `y`. The text of the source is not written where a
-presentation states other decimals.
+presentation states other decimals. An angle has no value format: its decimals
+are those of the shown degrees, and the nominal is in radians. The dimension
+reports the format.
 
 A presentation with one part is an annotation occurrence, and any other is a
 `DRAUGHTING_CALLOUT`. A leader with a path is a `LEADER_DIRECTED_CALLOUT`, and a

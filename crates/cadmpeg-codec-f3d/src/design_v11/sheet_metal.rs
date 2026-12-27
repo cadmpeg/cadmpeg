@@ -174,21 +174,23 @@ pub(super) fn rules(
                 )));
             }
             entry.insert(SheetMetalRule {
-                id,
-                scope: definition.clone(),
                 name,
                 thickness: thickness.map(Dimension::Literal),
-                bend: BendSpec {
-                    radius: radius.map(Dimension::Literal),
-                    radius_side: radius.map(|_| RadiusSide::Inside),
-                    relief,
-                },
                 allowance: stored
                     .k_factor
                     .map(|factor| BendAllowance::KFactor(Dimension::Literal(factor))),
                 native_options,
-                source_settings: NativeOptions::new(),
                 native_ref: native_record_id(stored.named_by.to_owned()),
+                ..SheetMetalRule::new(
+                    id,
+                    definition.clone(),
+                    BendSpec {
+                        radius: radius.map(Dimension::Literal),
+                        radius_side: radius.map(|_| RadiusSide::Inside),
+                        relief,
+                        ..BendSpec::new()
+                    },
+                )
             });
         }
     }
@@ -207,10 +209,8 @@ fn rule_bend_radius(settings: &DesignSheetMetalSettings) -> Option<NonNegativeLe
 
 fn sheet_metal(kind: SheetMetalKind, native_options: NativeOptions) -> FeatureOperation {
     FeatureOperation::SheetMetal(Box::new(SheetMetal {
-        kind,
-        allowance: None,
         native_options,
-        source_settings: NativeOptions::new(),
+        ..SheetMetal::new(kind)
     }))
 }
 
@@ -901,20 +901,20 @@ pub(super) fn edge_flange(
     }
     sheet_metal(
         SheetMetalKind::Flange(Flange {
-            edges,
             height,
             angle,
             width,
-            bend: BendSpec {
-                radius,
-                radius_side: Some(RadiusSide::Inside),
-                relief: None,
-            },
             rule,
             height_datum,
             position,
-            corner: None,
-            outline: None,
+            ..Flange::new(
+                edges,
+                BendSpec {
+                    radius,
+                    radius_side: Some(RadiusSide::Inside),
+                    ..BendSpec::new()
+                },
+            )
         }),
         native_options,
     )
@@ -1053,8 +1053,6 @@ pub(super) fn hem(stored: &DesignHemOperation, source: &mut Source<'_>) -> Featu
     };
     sheet_metal(
         SheetMetalKind::Hem(Hem {
-            edges,
-            form,
             side: Some(if stored.flipped {
                 HemSide::OppositeFace
             } else {
@@ -1065,6 +1063,7 @@ pub(super) fn hem(stored: &DesignHemOperation, source: &mut Source<'_>) -> Featu
                 SheetMetalHemBendPosition::Tangent => BendPosition::TangentToSide,
             }),
             rule: rule(Some(stored.settings_record_index), source),
+            ..Hem::new(edges, form)
         }),
         native_options,
     )
@@ -1657,23 +1656,12 @@ pub(super) fn convert(
         source.unstated("the thickness");
     }
     FeatureOperation::SheetMetal(Box::new(SheetMetal {
-        kind: SheetMetalKind::Convert(Convert {
-            body,
-            fixed,
-            thickness: thickness.map(Dimension::Literal),
-            from: ConvertFrom::ThinSolid,
-            rips: Vec::new(),
-            bend: BendSpec {
-                radius: None,
-                radius_side: None,
-                relief: None,
-            },
-            keep_solid: None,
-            rule: made.map(|(_, rule)| rule),
-        }),
-        allowance: None,
-        native_options: NativeOptions::new(),
         source_settings,
+        ..SheetMetal::new(SheetMetalKind::Convert(Convert {
+            thickness: thickness.map(Dimension::Literal),
+            rule: made.map(|(_, rule)| rule),
+            ..Convert::new(body, fixed, ConvertFrom::ThinSolid, BendSpec::new())
+        }))
     }))
 }
 

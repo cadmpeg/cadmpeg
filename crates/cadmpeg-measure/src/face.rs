@@ -2,6 +2,7 @@
 //! The measurement of one face: carrier, boundary, region, area, lengths,
 //! box and orientation.
 
+use crate::edges::box_value;
 use crate::FastMap;
 use std::collections::BTreeSet;
 
@@ -14,15 +15,17 @@ mod nurbs_box;
 mod pole;
 mod readings;
 
+use crate::area::loop_shape_with_bases;
+use crate::boundary::declared_normal;
+use crate::boundary::EdgeGeometry;
 use crate::boundary::{FaceFrame, LoopKind, ResolvedFace, ResolvedLoop};
-use crate::canonical::placement::Placement;
+use crate::cached_values::Placement;
 use crate::canonical::surface::{Chart, FaceSpanBases};
 use crate::canonical::{Carrier, Sources};
 use crate::context::{Eval, Work};
-use crate::edges::EdgeGeometry;
 use crate::extent::{
     angular_sweep, axial_range, boundary_parameter_ranges, parameter_ranges, sphere_extent,
-    torus_sweep,
+    torus_sweep, ExtentTarget,
 };
 use crate::failure::{settle, Measure, Missing, Outcome};
 use crate::flux::{
@@ -30,12 +33,10 @@ use crate::flux::{
     SOLID_COMPONENTS,
 };
 use crate::geom::Aabb;
-use crate::orientation::{declared_normal, face_orientation, opposite};
+use crate::orientation::{face_orientation, opposite};
 use crate::owners::Owners;
 use crate::reason::{CaveatCode, UnavailableReason};
-use crate::region::{
-    classify, loop_shape_with_bases, winding, FiniteContext, LoopShape, Region, RegionInput,
-};
+use crate::region::{classify, winding, FiniteContext, LoopShape, Region, RegionInput};
 use crate::report::{
     CarrierMeasures, CarrierParameters, Caveat, CoedgeMeasures, FaceMeasures, FaceOrientation,
     FaceQuantities, ListedOrder, LoopMeasures, LoopRole, RegionRule, StatusTally, Witness,
@@ -44,8 +45,7 @@ use crate::report::{
 use crate::select::SurfaceKind;
 use crate::tolerance::{allowance, model_tolerance};
 use crate::value::{
-    measured, BoundaryBox, BoxKind, BoxValue, Errors, Method, Point, Quantity, Range, Scalar,
-    Sweep, Unavailable, Unit,
+    measured, BoxKind, BoxValue, Errors, Method, Quantity, Range, Scalar, Sweep, Unavailable, Unit,
 };
 pub(crate) use readings::Verdict;
 use readings::{face_area, AreaInput, Readings};
@@ -612,7 +612,7 @@ impl<'ir> FaceInput<'_, 'ir> {
                 },
             ),
             (chart, region) => {
-                let boundary_edges = self.boundary_aabb(&coedges, &boundary);
+                let boundary_edges = self.boundary_aabb(face, &coedges, &boundary);
                 let mut samples = [None, None];
                 let mut dual = false;
                 if let (Ok(chart @ Chart::Nurbs(_)), Ok(region), Ok(boundary), Ok((edges, error))) =
@@ -735,6 +735,8 @@ impl<'ir> FaceInput<'_, 'ir> {
                 eval,
                 &ExtentInput {
                     id,
+                    owners,
+                    face,
                     chart: &chart,
                     boundary: &boundary,
                     region: &region,
@@ -1140,6 +1142,7 @@ impl<'ir> FaceInput<'_, 'ir> {
 
     fn boundary_aabb(
         &self,
+        face: &Face,
         coedges: &[&'ir cadmpeg_ir::topology::Coedge],
         boundary: &Outcome<Boundary<'ir>>,
     ) -> Result<(Option<Aabb>, f64), Missing> {
@@ -1149,6 +1152,9 @@ impl<'ir> FaceInput<'_, 'ir> {
             aabb = Some(aabb.map_or(other, |aabb| aabb.union(other)));
         };
         for coedge in coedges {
+            if FaceFrame::is_seam(self.owners, face, coedge) {
+                continue;
+            }
             let Some(edge) = self.edges.get(coedge.edge.as_str()) else {
                 continue;
             };
@@ -1188,7 +1194,7 @@ impl<'ir> FaceInput<'_, 'ir> {
             tau_b,
             alpha,
         } = basis;
-        let (edges, numeric_error) = match self.boundary_aabb(coedges, boundary) {
+        let (edges, numeric_error) = match self.boundary_aabb(face, coedges, boundary) {
             Ok(found) => found,
             Err(missing) => return (Readings::single(missing.quantity()), [None, None]),
         };
@@ -1467,6 +1473,8 @@ struct BoxBasis {
 
 struct ExtentInput<'a, 'ir> {
     id: &'a str,
+    owners: &'a Owners<'a, 'ir>,
+    face: &'ir Face,
     chart: &'a Outcome<Chart<'ir>>,
     boundary: &'a Outcome<Boundary<'ir>>,
     region: &'a Outcome<Region>,
@@ -1689,10 +1697,10 @@ fn extent_quantities(
     Ok(extents)
 }
 
-fn sphere_readings(
+fn sphere_readings<'ir>(
     eval: &Eval<'_, '_>,
-    input: &ExtentInput<'_, '_>,
-    chart: &Chart<'_>,
+    input: &ExtentInput<'_, 'ir>,
+    chart: &Chart<'ir>,
     radius: f64,
 ) -> Result<(Readings<Range>, Readings<Sweep>), ResourceLimit> {
     let id = input.id;
@@ -1720,11 +1728,15 @@ fn sphere_readings(
         let found = settle(
             sphere_extent(
                 eval,
-                chart,
-                &boundary.resolved,
-                &closed.membership,
-                complement,
-                tolerance,
+                &ExtentTarget {
+                    owners: input.owners,
+                    face: input.face,
+                    chart,
+                    resolved: &boundary.resolved,
+                    membership: &closed.membership,
+                    complement,
+                    tolerance,
+                },
             )
             .map_err(|failure| failure.at(id)),
         )?;
@@ -1773,10 +1785,10 @@ fn sphere_readings(
     ))
 }
 
-fn torus_readings(
+fn torus_readings<'ir>(
     eval: &Eval<'_, '_>,
-    input: &ExtentInput<'_, '_>,
-    chart: &Chart<'_>,
+    input: &ExtentInput<'_, 'ir>,
+    chart: &Chart<'ir>,
     major: f64,
     minor: f64,
 ) -> Result<Readings<Sweep>, ResourceLimit> {
@@ -1799,11 +1811,15 @@ fn torus_readings(
             match settle(
                 torus_sweep(
                     eval,
-                    chart,
-                    &boundary.resolved,
-                    &closed.membership,
-                    complement,
-                    tolerance,
+                    &ExtentTarget {
+                        owners: input.owners,
+                        face: input.face,
+                        chart,
+                        resolved: &boundary.resolved,
+                        membership: &closed.membership,
+                        complement,
+                        tolerance,
+                    },
                 )
                 .map_err(|failure| failure.at(id)),
             )? {
@@ -1882,24 +1898,6 @@ fn declared(face: &Face, loop_id: &cadmpeg_ir::ids::LoopId) -> crate::report::De
             crate::report::DeclaredRole::Unspecified
         }
     }
-}
-
-pub(crate) fn box_value(aabb: Aabb, kind: BoxKind, boundary: Option<Aabb>) -> Option<BoxValue> {
-    let min = Point::new(aabb.min_point())?.value;
-    let max = Point::new(aabb.max_point())?.value;
-    let boundary = match boundary {
-        Some(boundary) => Some(BoundaryBox {
-            min: Point::new(boundary.min_point())?.value,
-            max: Point::new(boundary.max_point())?.value,
-        }),
-        None => None,
-    };
-    Some(BoxValue {
-        min,
-        max,
-        kind,
-        boundary,
-    })
 }
 
 fn radius_of(carrier: &CarrierMeasures) -> Option<f64> {

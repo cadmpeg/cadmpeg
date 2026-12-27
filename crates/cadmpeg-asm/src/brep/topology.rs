@@ -168,13 +168,8 @@ pub(super) fn keep_faces_and_carriers_dense(
             {
                 if let Some(procedural) = decodes.procedural_surface(ctx, &surf_rec.tokens) {
                     let procedural = procedural?;
-                    if procedural.has_unprojected_native_fields()
-                        && !procedural_surface_defs.contains_key(&surf_ref)
-                    {
-                        count_kind(
-                            &mut out.stats.other_record_kinds,
-                            super::stats::SURFACE_FIELDS_UNPROJECTED,
-                        );
+                    if !procedural_surface_defs.contains_key(&surf_ref) {
+                        out.stats.count_dropped_fields(&procedural);
                     }
                     procedural_surface_defs.insert(surf_ref, procedural);
                 }
@@ -200,13 +195,8 @@ pub(super) fn keep_faces_and_carriers_dense(
                 || decodes.procedural_surface(ctx, &surf_rec.tokens),
             ) {
                 let procedural = procedural?;
-                if procedural.has_unprojected_native_fields()
-                    && !procedural_surface_defs.contains_key(&surf_ref)
-                {
-                    count_kind(
-                        &mut out.stats.other_record_kinds,
-                        super::stats::SURFACE_FIELDS_UNPROJECTED,
-                    );
+                if !procedural_surface_defs.contains_key(&surf_ref) {
+                    out.stats.count_dropped_fields(&procedural);
                 }
                 procedural_surface_defs.insert(surf_ref, procedural);
             }

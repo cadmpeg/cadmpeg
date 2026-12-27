@@ -87,9 +87,8 @@ fn open_cylinder(side_curves: [(&str, [f64; 2], [f64; 2], f64); 4]) -> CadIr {
             .find(|coedge| keyed(coedge.id.as_str(), key))
             .expect("the side coedge")
             .pcurves = vec![PcurveUse {
-            pcurve: id.as_str().try_into().expect("valid identity"),
             isoparametric: Some(true),
-            parameter_range: None,
+            ..PcurveUse::new(id.as_str().try_into().expect("valid identity"))
         }];
     }
     ir.finalize();
@@ -610,7 +609,7 @@ fn a_cylinder_face_with_a_slanted_parameter_curve_keeps_its_model_space_boundary
     );
     let omitted = charged_kind(&losses, &IgesLossCode::WriterPcurveOmitted.kind());
     assert_eq!(omitted.len(), 4, "{losses:#?}");
-    let read = decoded_with(&bytes, &["iges/topology.boundary-winding-unresolved"]);
+    let read = decoded_with(&bytes, &[]);
     assert_eq!(read.geometry.faces.len(), 2);
     let side = read
         .geometry

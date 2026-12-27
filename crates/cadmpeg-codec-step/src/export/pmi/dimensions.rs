@@ -67,6 +67,7 @@ impl<'a> Writer<'_, 'a> {
                     self.charges
                         .reduced(annotation, "a part of the path that a length follows");
                 }
+                self.charge_named(annotation, &path);
                 self.semantic_aspect(&path)
             });
             Ok((shape, path, ends))
@@ -275,7 +276,8 @@ impl<'a> Writer<'_, 'a> {
             _ => false,
         };
         if assumed {
-            self.charges.assumed_kinds.insert(annotation.id.as_str());
+            self.charges
+                .assumed(annotation, "or restated characteristic");
         }
         let name = string(name);
         let path = path.map(|path| format!(",{path}")).unwrap_or_default();
@@ -407,7 +409,14 @@ impl<'a> Writer<'_, 'a> {
         nominal: Option<PmiValue>,
     ) -> Vec<Ref> {
         let id = annotation.id.as_str();
-        let format = self.formats.remove(id);
+        let mut format = self.formats.remove(id);
+        if format.is_some() && nominal.is_some_and(|value| value.quantity == PmiQuantity::Angle) {
+            self.charges.reduced(
+                annotation,
+                "the value format of an angle, which is shown in another unit than it is written in",
+            );
+            format = None;
+        }
         let mut qualifiers = Vec::new();
         if let Some(Tolerance::SingleLimit(side)) = dimension.tolerance {
             if nominal.is_some() {
@@ -468,14 +477,16 @@ impl<'a> Writer<'_, 'a> {
         items
     }
 
+    fn fit_restated(&mut self, annotation: &'a PmiAnnotation, why: &'static str) {
+        let ids = self.restated.entry(why).or_default();
+        ids.insert(annotation.id.as_str());
+    }
+
     fn orientation(&mut self, direction: &NonzeroVector<3>) -> Option<Ref> {
         let [x, y, z] = *direction.as_raw();
-        let along = cadmpeg_ir::math::Vector3::new(x, y, z).unit()?;
-        let across = [(1.0, 0.0, 0.0), (0.0, 1.0, 0.0)]
-            .into_iter()
-            .map(|(x, y, z)| cadmpeg_ir::math::Vector3::new(x, y, z))
-            .find(|axis| axis.dot(along).abs() < 0.9)?;
-        let axis = cadmpeg_ir::units::UnitVector3::new(along.cross(across).unit()?)?;
+        let along =
+            cadmpeg_ir::units::UnitVector3::normalized(cadmpeg_ir::math::Vector3::new(x, y, z))?;
+        let axis = along.derived_reference();
         let emitter = &mut self.b.emitter;
         let origin = geometry::point(emitter, cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0));
         let axis = geometry::direction(emitter, axis.into());
@@ -521,7 +532,7 @@ impl<'a> Writer<'_, 'a> {
                 deviations,
             }) => {
                 if mate.is_some() {
-                    self.charges.fit_restated(
+                    self.fit_restated(
                         annotation,
                         "leaves out the fit of the mating feature of these dimensions",
                     );
@@ -535,7 +546,7 @@ impl<'a> Writer<'_, 'a> {
                     deviations,
                     Some(FitDeviations::Cell(_) | FitDeviations::Own(_))
                 ) {
-                    self.charges.fit_restated(
+                    self.fit_restated(
                         annotation,
                         "leaves out the origin of the deviations of these fits",
                     );

@@ -5,7 +5,7 @@ use std::borrow::BorrowMut;
 use std::collections::{BTreeMap, HashMap};
 use std::hash::BuildHasher;
 
-use crate::index::identities::FastBuildHasher;
+use crate::identity_hash::FastBuildHasher;
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_core::CodecError;
@@ -865,7 +865,8 @@ impl<'ctx, D: BorrowMut<CadIr>> CommitSession<'ctx, D> {
             .unknown_namespace
             .ok_or_else(|| CodecError::malformed("candidate admission needs a source namespace"))?;
         let annotations = changes.base();
-        let reuse = allowed == crate::validate::admit::RHINO_DRAFT && candidate.native.0.is_empty();
+        let reuse =
+            allowed == crate::validate::admit::ANNOTATED_DRAFT && candidate.native.0.is_empty();
         let (mut state, unused) = match self.state.admission.take() {
             Some(state) if reuse && state.annotations_admitted => (Some(state), None),
             other => (None, other),
@@ -958,7 +959,8 @@ impl<'ctx, D: BorrowMut<CadIr>> CommitSession<'ctx, D> {
     }
 
     /// Admit staged model appends after in-place editing of their new suffix.
-    /// Both Rhino routes retain the shared core. Other check sets rebuild facts.
+    /// `ANNOTATED_DRAFT` and `DRAFT_CORE` retain the shared core. Other check
+    /// sets rebuild facts.
     pub fn admit_appended(
         &mut self,
         annotations: &Annotations,
@@ -976,11 +978,10 @@ impl<'ctx, D: BorrowMut<CadIr>> CommitSession<'ctx, D> {
             .state
             .unknown_namespace
             .ok_or_else(|| CodecError::malformed("candidate admission needs a source namespace"))?;
-        let reuse = allowed == crate::RHINO_DRAFT || allowed == crate::RHINO_INSTANCE;
-        let mut state =
-            self.state.admission.take().filter(|state| {
-                reuse && (allowed != crate::RHINO_DRAFT || state.annotations_admitted)
-            });
+        let reuse = allowed == crate::ANNOTATED_DRAFT || allowed == crate::DRAFT_CORE;
+        let mut state = self.state.admission.take().filter(|state| {
+            reuse && (allowed != crate::ANNOTATED_DRAFT || state.annotations_admitted)
+        });
         let local = if let Some(admitted) = &mut state {
             let mut suffix = annotations.sparse_transaction();
             macro_rules! select_annotations {
@@ -1035,7 +1036,7 @@ impl<'ctx, D: BorrowMut<CadIr>> CommitSession<'ctx, D> {
                 }
             }
             if let Some(admitted) = &mut state {
-                admitted.annotations_admitted = allowed == crate::RHINO_DRAFT
+                admitted.annotations_admitted = allowed == crate::ANNOTATED_DRAFT
                     || admitted.annotation_owners_resolve(annotations);
             }
             self.state.admission = state;

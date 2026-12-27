@@ -264,13 +264,16 @@ pub(crate) fn read_extrude(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Ste
     let draft = ctx
         .param_literal(step, 2)
         .and_then(TypedValue::as_angle_rad)
-        .filter(|rad| rad.abs() > 0.0)
         .and_then(Angle::new)
-        .map(|angle| ExtrudeDraft {
-            end: Some(Dimension::Literal(angle)),
-            start: None,
-            neutral: None,
-            holes: None,
+        .and_then(|a| {
+            ExtrudeDraft::for_span(
+                span.as_ref(),
+                Some(Dimension::Literal(a)),
+                None,
+                false,
+                None,
+                None,
+            )
         });
 
     let mode = ctx
@@ -400,21 +403,20 @@ pub(crate) fn read_extrude(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Ste
     }
 
     let extrude = Extrude {
-        profile,
         loops: has_inner_loops.then_some(LoopNesting::Alternate),
         direction,
         origin,
         span,
         draft,
-        fit: None,
-        outside: None,
-        sheet_cut: None,
-        output: SolidOutput {
-            body: Some(BodyForm::Solid),
-            boolean,
-        },
         native_options,
-        source_settings: NativeOptions::new(),
+        ..Extrude::new(
+            profile,
+            SolidOutput {
+                body: Some(BodyForm::Solid),
+                boolean,
+                ..SolidOutput::new()
+            },
+        )
     };
 
     let mut outcome =
@@ -501,10 +503,8 @@ pub(crate) fn read_delete(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Step
                 .build_set_selection(ctx.names, &body_ids, TargetKind::Body);
         let mut outcome =
             StepOutcome::new(FeatureOperation::DeleteBodies(Box::new(DeleteBodies {
-                bodies,
                 retain: Some(Retention::DeleteSelected),
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
+                ..DeleteBodies::new(bodies)
             })));
         if unresolved > 0 {
             outcome = outcome.with_loss(Shapr3dLossCode::HistoryReferenceUnresolved.note(format!(
@@ -518,12 +518,9 @@ pub(crate) fn read_delete(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Step
         let (faces, unresolved) =
             ctx.refs
                 .build_set_selection(ctx.names, &face_ids, TargetKind::Face);
-        let mut outcome = StepOutcome::new(FeatureOperation::DeleteFaces(Box::new(DeleteFaces {
-            faces,
-            heal: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-        })))
+        let mut outcome = StepOutcome::new(FeatureOperation::DeleteFaces(Box::new(
+            DeleteFaces::new(faces),
+        )))
         .with_loss(Shapr3dLossCode::HistoryOptionPartial.note(format!(
             "Delete step `{}` face-delete mapping and face-healing behavior are not established",
             step.id
@@ -614,7 +611,7 @@ pub(crate) fn read_transform(ctx: &mut HistoryContext<'_>, step: &StepNode) -> S
     };
     let transformation = Transformation {
         steps,
-        resolved: None,
+        ..Transformation::new()
     };
 
     if !bodies.is_empty() && faces.is_empty() && edges.is_empty() {
@@ -631,11 +628,9 @@ pub(crate) fn read_transform(ctx: &mut HistoryContext<'_>, step: &StepNode) -> S
         };
         let mut outcome = StepOutcome::new(FeatureOperation::TransformBodies(Box::new(
             TransformBodies {
-                bodies: body_sel,
-                transformation,
                 mode: Some(mode),
                 native_options,
-                source_settings: NativeOptions::new(),
+                ..TransformBodies::new(body_sel, transformation)
             },
         )));
         outcome.extra_losses = losses;
@@ -655,10 +650,8 @@ pub(crate) fn read_transform(ctx: &mut HistoryContext<'_>, step: &StepNode) -> S
             ctx.refs
                 .build_set_selection(ctx.names, &faces, TargetKind::Face);
         let mut outcome = StepOutcome::new(FeatureOperation::MoveFaces(Box::new(MoveFaces {
-            faces: face_sel,
-            transformation,
             native_options,
-            source_settings: NativeOptions::new(),
+            ..MoveFaces::new(face_sel, transformation)
         })));
         outcome.extra_losses = losses;
         if unresolved > 0 {

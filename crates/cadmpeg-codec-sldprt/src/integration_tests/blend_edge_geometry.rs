@@ -12,8 +12,8 @@ use cadmpeg_ir::design::ops::dressup::FilletSet;
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
 
 use super::assert_valid;
+use crate::layout::identity_reference_header::MARKER_VALUE;
 use crate::loss::SldprtLossCode;
-use crate::resolved_features::selections::COMPACT_EDGE_VECTOR_MARKER;
 use crate::test_support::container::{make_block, sldprt_with_body};
 use crate::test_support::history::resolved_feature_classes_with_ids;
 use crate::test_support::parasolid::triangle_body;
@@ -74,7 +74,7 @@ fn unstated_input_state_emits_blend_edge_geometry_unavailable_only_when_stored_s
     payload.extend_from_slice(&2u32.to_le_bytes());
     payload.extend_from_slice(&0x0204u32.to_le_bytes());
     payload.extend_from_slice(&7u32.to_le_bytes());
-    payload.extend_from_slice(&COMPACT_EDGE_VECTOR_MARKER);
+    payload.extend_from_slice(&MARKER_VALUE);
     payload.extend_from_slice(&[0, 0]);
     for face_id in [1u32, 2u32] {
         payload.extend_from_slice(&0x8002u16.to_le_bytes());

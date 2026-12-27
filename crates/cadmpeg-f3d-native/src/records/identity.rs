@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Record primitives every design-record family states: entity identity, located values, counted runs and the shared affine transform.
 
+use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_ir::transform::Transform;
 use serde::{Deserialize, Deserializer, Serialize};
 pub(super) const IDENTITY_MATRIX: [[f64; 4]; 4] = [
@@ -100,6 +101,20 @@ impl<T, O> Located<T, O> {
             (Some(value), Some(offset)) => Ok(Some(Self { value, offset })),
             _ => Err(format!("{field} and {field}_offset must occur together")),
         }
+    }
+}
+
+impl<T> Located<T> {
+    /// Read one value of `view` with `read`, and keep its offset.
+    pub fn read<'a>(
+        view: &mut View<'a>,
+        read: impl FnOnce(&mut View<'a>) -> Option<T>,
+    ) -> Option<Self> {
+        let offset = u64_from_index(view.position());
+        Some(Self {
+            offset,
+            value: read(view)?,
+        })
     }
 }
 
@@ -345,6 +360,17 @@ pub(super) fn deserialize_absent_u64_offset<'de, D: Deserializer<'de>>(
     Ok((offset != 0).then_some(offset))
 }
 
+/// The largest translation, in centimetres, of a pose in a chain of component
+/// placements. Below it the millimetre value and each product of the chain are
+/// finite.
+const LARGEST_CHAINED_TRANSLATION: f64 = 1.0e150;
+
+/// Whether a pose in centimetres can stand in a chain of component placements.
+pub fn is_chainable(rows: &[[f64; 4]; 4]) -> bool {
+    rows.iter()
+        .all(|row| row[3].abs() <= LARGEST_CHAINED_TRANSLATION)
+}
+
 /// A finite row-major affine placement.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "[[f64; 4]; 4]", into = "[[f64; 4]; 4]")]
@@ -354,6 +380,12 @@ impl DesignAffineTransform {
     pub(super) const IDENTITY: Self = Self(IDENTITY_MATRIX);
     pub(super) fn rows(self) -> [[f64; 4]; 4] {
         self.0
+    }
+
+    pub(super) fn chained(self) -> Result<Self, String> {
+        is_chainable(&self.0)
+            .then_some(self)
+            .ok_or_else(|| "transform must have a translation of at most 1e150 cm".into())
     }
 }
 

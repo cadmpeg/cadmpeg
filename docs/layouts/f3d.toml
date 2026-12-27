@@ -8354,12 +8354,12 @@ note = "The standard assembly forms use the two tabulated scope-relative locator
 
 [[record.code]]
 path = "crates/cadmpeg-codec-f3d/src/design/assembly.rs"
-contains = '748 => ((class_tag == "430" && paired_class_tag == "262").then_some(Standard), Some((8, 4, 8)), Some([366, 377])),'
+contains = 'of_classes(("430", "262"), Standard),'
 note = "The class-430/262 748-byte Assemble form uses the standard locator-reference offsets."
 
 [[record.code]]
 path = "crates/cadmpeg-codec-f3d/src/design/assembly.rs"
-contains = "alignment: AssemblyAlignmentLanes::Variable(lanes), locator_offsets: Some([366, 377]),"
+contains = '("283", "264") | ("347", "260") => (Some(VariableReference), Some([366, 377])),'
 note = "The variable-span class-283/264 and class-347/260 Assemble forms use the standard locator-reference offsets and are admitted by class pair."
 
 [[record.code]]
@@ -8374,7 +8374,7 @@ note = "The 732-byte compact assembly form uses the two tabulated scope-relative
 
 [[record.code]]
 path = "crates/cadmpeg-codec-f3d/src/design/assembly.rs"
-contains = '744 => ((class_tag == "430" && paired_class_tag == "262").then_some(Compact), Some((8, 4, 8)), Some([362, 373])),'
+contains = 'of_classes(("430", "262"), Compact),'
 note = "The class-430/262 744-byte Assemble form uses the compact locator-reference offsets."
 
 [[record.code]]
@@ -13105,11 +13105,25 @@ source = "spec"
 anchor = "offset 20 stores `u8 1`, offsets 21 through 35 are zero"
 
 [[record.field]]
-name = "zero_run_15"
+name = "prologue_zero_run_8"
 offset = 21
-type = "bytes[15]"
+type = "bytes[8]"
 source = "spec"
-anchor = "offsets 21 through 35 are zero"
+anchor = "offsets 21 through 28 are zero"
+
+[[record.field]]
+name = "prologue_flag"
+offset = 29
+type = "u8"
+source = "spec"
+anchor = "offset 29 stores `u8 0` or `u8 1`"
+
+[[record.field]]
+name = "prologue_zero_run_6"
+offset = 30
+type = "bytes[6]"
+source = "spec"
+anchor = "offsets 30 through 35 are zero"
 
 [[record.field]]
 name = "shared_metadata_marker"
@@ -63257,7 +63271,7 @@ kind = "byte"
 section = "3.1"
 anchor = "The class-323/263 two-sided through-all Extrude prefix is 140 bytes"
 size = 140
-parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/extrude/compact_through_all.rs"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/extrude/through_all.rs"
 note = "Offsets are relative to the primary indexed header. The complete frame is 474 bytes; its nine-reference table count is at offset 262."
 
 [[record.field]]

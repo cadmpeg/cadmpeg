@@ -740,6 +740,7 @@ pub(crate) fn generated_design_bulkstream() -> (Vec<u8>, Vec<(u64, u64)>) {
     lp_utf16(&mut out, node_guid);
     out.extend_from_slice(&[0, 1, 1]);
     out.extend_from_slice(&985u64.to_le_bytes());
+    out.extend_from_slice(&[0, 0]);
     records.push((
         277,
         u64::try_from(out.len()).expect("synthetic Design record offset"),
@@ -1186,12 +1187,15 @@ pub(crate) fn generated_design_base_feature_bulkstream() -> (Vec<u8>, Vec<(u64, 
     let scope_offset = u64::try_from(out.len()).expect("synthetic Base Feature scope offset");
 
     let mut scope = scope_head(scope_record);
-    scope.resize(138, 0);
+    scope[20] = 1;
+    scope.resize(36, 0);
+    push_reference_u64(&mut scope, 985);
+    scope.extend_from_slice(&[0; 16]);
+    lp_utf16(&mut scope, "00000000-0000-0000-0000-000000000000");
+    scope.extend_from_slice(&[0; 3]);
     scope.extend_from_slice(&1_u32.to_le_bytes());
-    scope.push(1);
-    scope.extend_from_slice(&985_u32.to_le_bytes());
-    scope.extend_from_slice(&[0; 6]);
-    close_scope(&mut scope, "Base Feature", 267, scope_record);
+    push_reference_u64(&mut scope, 985);
+    close_scope(&mut scope, "Base Feature", 271, scope_record);
     out.extend_from_slice(&scope);
     records.push((u64::from(scope_record), scope_offset));
 

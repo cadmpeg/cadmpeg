@@ -4,12 +4,13 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_asm::brep::annotations::annotate;
-use cadmpeg_asm::brep::loss::{retain_records, unmapped_support_charts, AsmLoss, RetainedKind};
+use cadmpeg_asm::brep::loss::{retain_records, settle_losses, AsmLoss, RetainedKind};
 use cadmpeg_asm::brep::transfer::transfer_into_ir;
 use cadmpeg_asm::brep::{decode_with_header, AsmBrep, DecodePurpose};
 use cadmpeg_asm::kernel_header::KernelHeader;
 use cadmpeg_asm::sab;
 use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationBuilder;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
@@ -146,11 +147,8 @@ pub(crate) fn decode_part_with_facts<'a>(
         },
         None => None,
     };
-    let own_version = match container.stream(ctx, VERSION_STREAM) {
-        Ok(stream) => crate::references::version(stream),
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => None,
-    };
+    let own_version =
+        readable(container.stream(ctx, VERSION_STREAM))?.and_then(crate::references::version);
     let expected_version_kind = if history
         .as_ref()
         .is_some_and(|h| h.parameters.iter().any(|p| p.name == "AD_Thickness"))
@@ -254,12 +252,13 @@ pub(crate) fn decode_part_with_facts<'a>(
     if let Some(note) = container.undecoded_streams_loss(ctx, &carried) {
         decoded.body.losses.insert(undecoded_at, note);
     }
-    decoded.body.losses.extend(GivenUpPart::commit_all(
+    GivenUpPart::commit_all(
         withheld,
         ctx,
         &mut decoded.ir,
         &mut decoded.source_fidelity,
-    )?);
+        &mut decoded.body.losses,
+    )?;
     Ok(decoded)
 }
 
@@ -356,7 +355,13 @@ fn from_kernel(
             )));
         }
     }
-    for (name, value) in header.state_tolerances(&mut ir.tolerances) {
+    header.state_tolerances(&mut ir.tolerances);
+    for field in header.unreadable_product_fields() {
+        losses.push(AlibreLossCode::HeaderMetadataUnresolved.note(format!(
+            "SAB_DATA binary header {field} is unreadable; independent records retained"
+        )));
+    }
+    for (name, value) in header.refused_tolerances() {
         losses.push(AlibreLossCode::HeaderToleranceUnresolved.note(format!(
             "header {name} tolerance {value} does not yield a positive finite IR value; keeping the default"
         )));
@@ -371,11 +376,11 @@ fn from_kernel(
                 .note("the stream framed but its records decoded no surfaces, points, or faces"),
         );
     }
-    losses.extend(remainder.losses().iter().filter_map(kernel_loss));
-    losses.extend(
-        unmapped_support_charts(&ir.geometry.procedural_curves)
-            .map(|message| AlibreLossCode::GeometrySupportChartUnresolved.note(message)),
-    );
+    losses.extend(settle_losses(
+        remainder.losses(),
+        &ir.geometry.procedural_curves,
+        kernel_loss,
+    ));
     let mut coverage = cadmpeg_ir::report::decode::Coverage::default();
     coverage.record(crate::coverage::UNKNOWN_RECORDS, remainder.unknowns.len());
     coverage.record(
@@ -437,21 +442,20 @@ fn from_kernel(
     })
 }
 
-fn kernel_loss(loss: &AsmLoss<'_>) -> Option<LossNote> {
+fn kernel_loss(loss: &AsmLoss<'_>) -> LossNote {
     let code = match loss {
         AsmLoss::RecordRetained(kind) => match kind {
             RetainedKind::Vertex => AlibreLossCode::VertexToleranceUnresolved,
             RetainedKind::Edge => AlibreLossCode::EdgeToleranceUnresolved,
             RetainedKind::Shell => AlibreLossCode::TopologyShellUnprojected,
             RetainedKind::Unnamed => AlibreLossCode::SourceRecordNameUnresolved,
-            RetainedKind::Carrier => return None,
         },
         AsmLoss::FaceBoundaryUnstated(_) => AlibreLossCode::TopologyFaceBoundaryUnstated,
         AsmLoss::FacesWithoutSurface { .. } => AlibreLossCode::TopologyFacesNotEmitted,
         AsmLoss::SurfaceUndecoded { .. }
         | AsmLoss::SurfaceDelegatedToMesh { .. }
         | AsmLoss::SurfaceCacheUntyped { .. } => AlibreLossCode::GeometryProceduralSurfaceUntyped,
-        AsmLoss::SurfaceFieldsUnprojected { .. } => {
+        AsmLoss::SurfaceFieldsUnprojected { .. } | AsmLoss::BlendSupportPartial { .. } => {
             AlibreLossCode::GeometryProceduralSurfaceFieldsUnprojected
         }
         AsmLoss::CurveUndecoded { .. } => AlibreLossCode::GeometryProceduralCurveUndecoded,
@@ -459,10 +463,14 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> Option<LossNote> {
         AsmLoss::PcurveUndecoded { .. } => AlibreLossCode::GeometryPcurveUndecoded,
         AsmLoss::UseCurveIntervalInvalid { .. } => AlibreLossCode::GeometryUseCurveIntervalInvalid,
         AsmLoss::HelixAxisAssumed { .. } => AlibreLossCode::GeometryHelixAxisAssumed,
-        AsmLoss::BlendSupportPartial { .. }
-        | AsmLoss::TolerantCoedgeExtensionUnsettled { .. }
-        | AsmLoss::TolerantCoedgeExtensionTailUnread { .. }
-        | AsmLoss::RecordsUnread { .. } => return None,
+        AsmLoss::TolerantCoedgeExtensionUnsettled { .. }
+        | AsmLoss::TolerantCoedgeExtensionTailUnread { .. } => {
+            AlibreLossCode::SourceRecordExtensionsUnprojected
+        }
+        AsmLoss::RecordsUnread(_) => AlibreLossCode::SourceStreamsUndecoded,
+        AsmLoss::UnmappedSupportChart { .. } | AsmLoss::SupportPcurveDropped { .. } => {
+            AlibreLossCode::GeometrySupportChartUnresolved
+        }
     };
-    Some(code.note(loss.to_string()))
+    code.note(loss.to_string())
 }

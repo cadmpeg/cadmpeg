@@ -83,15 +83,15 @@ fn distance_owner(
             .all(|parameter| parameter.source_kind() == kind)
             .then_some(false);
     }
-    if sources.parameter_owners.iter().any(|owner| {
-        owner.record_index() == index
-            && owner.scope_record_index() == scope.record_index
-            && native_stream(owner.id()) == stream
-            && !sources.parameters.iter().any(|parameter| {
+    if scope
+        .owners_at(index, sources.parameter_owners)
+        .any(|owner| {
+            !sources.parameters.iter().any(|parameter| {
                 native_stream(&parameter.id) == stream
                     && parameter.record_index == owner.parameter_record_index()
             })
-    }) {
+        })
+    {
         return Some(false);
     }
     types
@@ -214,10 +214,7 @@ fn operation(
     if frame.u8()? != 1 {
         return None;
     }
-    let operation = Located {
-        offset: u64_from_index(frame.position()),
-        value: frame.u32_le()?,
-    };
+    let operation = Located::read(&mut frame, View::u32_le)?;
     let carrier_slot = slot(frame, scope, types, CARRIER_GUID, &[0]);
     let settings_slot = slot(frame, scope, types, SETTINGS_GUID, &[1, 2, 3]);
     if settings_slot
@@ -236,19 +233,13 @@ fn operation(
                 .ok()?
                 .checked_sub(carrier_layout::CARRIER_REFERENCE)?,
         )?;
-        let value = Located {
-            offset: u64_from_index(control.position()),
-            value: control.u32_le()?,
-        };
+        let value = Located::read(&mut control, View::u32_le)?;
         (control.u8()? == 0).then_some(value)
     });
     let inline_thickness = carrier_slot.as_ref().and_then(|(_, after_carrier)| {
         let mut thickness = frame;
         thickness.seek(*after_carrier)?;
-        Some(Located {
-            offset: u64_from_index(*after_carrier),
-            value: PositiveReal::new(thickness.f64_le()?)?,
-        })
+        Located::read(&mut thickness, |view| PositiveReal::new(view.f64_le()?))
     });
     let carrier = carrier_slot.map(|(carrier, _)| carrier);
     let settings = settings_slot.map(|(settings, _)| settings);

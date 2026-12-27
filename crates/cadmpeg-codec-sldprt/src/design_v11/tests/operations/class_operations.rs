@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::carchive::walk_of;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation as Operation;
 use cadmpeg_ir::design::names::NameKind;
@@ -72,10 +73,8 @@ fn the_named_bodies_of_a_feature_keep_the_stored_ones_as_native_text() {
     let body = |producer| Some(WalkedEntity::Body(Some(vec![74, producer, 7, 0, 1])));
     let (first, second) = (after("Combine1"), after("Delete1"));
     let mut exact = ExactProfiles::default();
-    exact.insert_entities(
-        &lane.id,
-        vec![(first, body(42)), (first + 1, body(43)), (second, body(43))],
-    );
+    walk_of(&mut exact, &lane.id).entities =
+        vec![(first, body(42)), (first + 1, body(43)), (second, body(43))];
     lane.body_selections.push(FeatureInputBodySelection {
         id: "bodies".into(),
         parent: lane.id.clone(),
@@ -155,7 +154,7 @@ fn a_body_that_a_face_without_a_list_names_is_that_of_its_feature() {
     for (producer, known) in [(42, true), (99, false)] {
         let mut exact = ExactProfiles::default();
         let body = WalkedEntity::BodyBy(Box::new(face(producer)));
-        exact.insert_entities(&lane.id, vec![(at, Some(body))]);
+        walk_of(&mut exact, &lane.id).entities = vec![(at, Some(body))];
         let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
         objects.witnessed.exact_profiles = &exact;
         let (timeline, _, _) = typed_timeline_with(&ir, &native, None, objects);
@@ -195,7 +194,7 @@ fn a_combine_that_names_no_tool_does_not_state_an_empty_tool_list() {
     let at = usize::try_from(name.unwrap().offset).unwrap() + 1;
     let mut exact = ExactProfiles::default();
     let target = WalkedEntity::Body(Some(vec![74, 42, 7, 0, 1]));
-    exact.insert_entities(&lane.id, vec![(at, Some(target))]);
+    walk_of(&mut exact, &lane.id).entities = vec![(at, Some(target))];
     let records = &native.feature_histories[0].features;
     let record = records.iter().find(|record| record.name == "Combine1");
     let record = &record.unwrap().id;
@@ -251,7 +250,8 @@ fn a_thin_revolve_states_its_wall_and_keeps_its_second_length() {
     let at = usize::try_from(name.unwrap().offset).unwrap();
     for wall in [Some(0), Some(1), Some(2), Some(3), None] {
         let mut exact = ExactProfiles::default();
-        exact.insert_thin_walls(&lane.id, wall.map(|wall| (at, wall)).into_iter().collect());
+        walk_of(&mut exact, &lane.id).thin_walls =
+            wall.map(|wall| (at, wall)).into_iter().collect();
         let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
         objects.witnessed.exact_profiles = &exact;
         let (mut timeline, entries, _) = typed_timeline_with(&ir, &native, None, objects);
@@ -320,7 +320,7 @@ fn a_revolve_takes_the_mid_plane_end_of_its_object() {
         (vec![], false),
     ] {
         let mut exact = ExactProfiles::default();
-        exact.insert_turn_ends(&lane.id, ends);
+        walk_of(&mut exact, &lane.id).turn_ends = ends;
         let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
         objects.witnessed.exact_profiles = &exact;
         let (timeline, _, _) = typed_timeline_with(&ir, &native, None, objects);
@@ -379,7 +379,7 @@ fn a_body_split_names_its_tools_and_its_bodies() {
             items,
         });
         let mut exact = ExactProfiles::default();
-        exact.insert_reference_lists(&lane.id, lists.collect());
+        walk_of(&mut exact, &lane.id).reference_lists = lists.collect();
         let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
         objects.witnessed.exact_profiles = &exact;
         let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);
@@ -438,10 +438,8 @@ fn a_mesh_feature_takes_the_mesh_of_the_feature_that_it_names() {
     .unwrap();
     let mut exact = ExactProfiles::default();
     let lane = &native.feature_input_lanes[0].id;
-    exact.insert_mesh_sources(
-        lane,
-        vec![(25, MeshSource::Held), (30, MeshSource::Feature(25))],
-    );
+    walk_of(&mut exact, lane).mesh_sources =
+        vec![(25, MeshSource::Held), (30, MeshSource::Feature(25))];
     let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
     objects.witnessed.exact_profiles = &exact;
     let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);
@@ -480,7 +478,7 @@ fn combine_operation(stated: &str, word: Option<u32>) -> Option<BooleanOp> {
     let name = lane.names.iter().find(|name| name.value == "Combine1");
     let at = usize::try_from(name.unwrap().offset).unwrap();
     let mut exact = ExactProfiles::default();
-    exact.insert_combine_words(&lane.id, word.map(|word| (at, word)).into_iter().collect());
+    walk_of(&mut exact, &lane.id).combine_words = word.map(|word| (at, word)).into_iter().collect();
     let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
     objects.witnessed.exact_profiles = &exact;
     let (timeline, _, _) = typed_timeline_with(&ir, &native, None, objects);
@@ -597,7 +595,7 @@ fn the_options_of_a_sweep_state_its_wall_its_circle_and_its_law() {
             options: options.map(|(diameter_m, thin)| WalkedSweepOptions { thin, diameter_m }),
             curve,
         };
-        exact.insert_sweeps(&native.feature_input_lanes[0].id, vec![sweep]);
+        walk_of(&mut exact, &native.feature_input_lanes[0].id).sweeps = vec![sweep];
         let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
         objects.witnessed.exact_profiles = &exact;
         let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);
@@ -669,7 +667,7 @@ fn the_lists_of_a_fillet_state_its_edges_or_its_face_sets() {
             .into_iter()
             .map(|members| WalkedList { at, members })
             .collect();
-        exact.insert_fillet_lists(&lane.id, lists);
+        walk_of(&mut exact, &lane.id).fillet_lists = lists;
         let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
         objects.witnessed.exact_profiles = &exact;
         let (timeline, _, _) = typed_timeline_with(&ir, &native, None, objects);
@@ -803,7 +801,7 @@ fn the_edge_list_of_a_fillet_goes_before_a_scan_with_an_unnamed_edge() {
         let edges = vec![Some(WalkedEntity::Edge(edge(42)))];
         let lists = [edges, vec![], vec![], vec![], vec![None]].into_iter();
         let lists = lists.map(|members| WalkedList { at, members });
-        exact.insert_fillet_lists(&lane.id, lists.filter(|_| listed).collect());
+        walk_of(&mut exact, &lane.id).fillet_lists = lists.filter(|_| listed).collect();
         native.feature_input_lanes = vec![lane];
         let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
         objects.witnessed.exact_profiles = &exact;
@@ -966,11 +964,11 @@ fn a_fillet_has_one_set_for_each_radius_dimension_of_its_edges() {
             name: (*name).to_owned(),
             edge: edge(side),
         });
-        exact.insert_edge_radii(&lane.id, radii.collect());
+        walk_of(&mut exact, &lane.id).edge_radii = radii.collect();
         let edges = (1..=3).map(edge).collect();
         let lists = [edges, vec![], middle, vec![], vec![None; names.len()]].into_iter();
         let lists = lists.map(|members| WalkedList { at, members });
-        exact.insert_fillet_lists(&lane.id, lists.collect());
+        walk_of(&mut exact, &lane.id).fillet_lists = lists.collect();
         let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
         objects.witnessed.exact_profiles = &exact;
         let (timeline, _, _) = typed_timeline_with(&ir, &native, None, objects);
@@ -1015,7 +1013,7 @@ fn the_merge_word_of_a_loft_states_its_operation() {
     ] {
         let mut exact = ExactProfiles::default();
         let merges = word.map(|word| ("Loft1".to_owned(), word));
-        exact.insert_loft_merges(&lane.id, merges.into_iter().collect());
+        walk_of(&mut exact, &lane.id).loft_merges = merges.into_iter().collect();
         let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
         objects.witnessed.exact_profiles = &exact;
         let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);
@@ -1081,7 +1079,7 @@ fn the_lists_of_a_chamfer_go_before_a_scan_with_an_unnamed_edge() {
         let at = usize::try_from(name.unwrap().offset).unwrap() + 1;
         let mut exact = ExactProfiles::default();
         let lists = lists.into_iter().map(|members| WalkedList { at, members });
-        exact.insert_fillet_lists(&lane.id, lists.collect());
+        walk_of(&mut exact, &lane.id).fillet_lists = lists.collect();
         native.feature_input_lanes = vec![lane];
         let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
         objects.witnessed.exact_profiles = &exact;
@@ -1133,14 +1131,14 @@ fn the_reference_face_of_a_chamfer_comes_from_its_listed_edges() {
     ] {
         let mut exact = ExactProfiles::default();
         let lists = lists.into_iter().map(|members| WalkedList { at, members });
-        exact.insert_fillet_lists(&lane.id, lists.collect());
+        walk_of(&mut exact, &lane.id).fillet_lists = lists.collect();
         let chamfer = WalkedChamfer {
             name: "Chamfer1".to_owned(),
             selected: Vec::new(),
             edge: edge.clone(),
             reference: Some(1),
         };
-        exact.insert_chamfers(&lane.id, vec![chamfer]);
+        walk_of(&mut exact, &lane.id).chamfers = vec![chamfer];
         let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
         objects.witnessed.exact_profiles = &exact;
         let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);
@@ -1180,7 +1178,7 @@ fn a_shell_removes_the_faces_of_its_first_list() {
     let removed = |members: Vec<Option<WalkedEntity>>| {
         let mut exact = ExactProfiles::default();
         let lists = [members, vec![]].map(|members| WalkedList { at, members });
-        exact.insert_fillet_lists(&lane.id, lists.into());
+        walk_of(&mut exact, &lane.id).fillet_lists = lists.into();
         let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
         objects.witnessed.exact_profiles = &exact;
         let (timeline, _, _) = typed_timeline_with(&ir, &native, None, objects);

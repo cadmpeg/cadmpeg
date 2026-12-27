@@ -3,6 +3,7 @@
 
 use super::{Datums, Offset, OffsetReference, Plane};
 use crate::records::{Feature, FeatureInputLane, FeatureInputName, ObjectId};
+use crate::resolved_features::stream_votes::StreamVotes;
 use crate::test_support::datums::{frame, placed, plane_record, storing};
 use crate::test_support::history::history;
 use crate::test_support::records::{feature_lane, input_name};
@@ -442,7 +443,11 @@ fn an_axis_that_names_a_repeated_plane_id_has_no_line() {
             ..Datums::default()
         };
         datums
-            .place(&[history(records)], std::slice::from_ref(&lane))
+            .place(
+                &[history(records)],
+                std::slice::from_ref(&lane),
+                &mut StreamVotes::default(),
+            )
             .unwrap();
         assert_eq!(datums.axes["axis"].planes, Some([30, 31]));
         datums.axes["axis"].line
@@ -452,4 +457,14 @@ fn an_axis_that_names_a_repeated_plane_id_has_no_line() {
         Some((Point3::new(2.0, 3.0, 0.0), Vector3::new(0.0, 0.0, 1.0)))
     );
     assert_eq!(line(Some(plane_record("again", 30, 3, None))), None);
+}
+
+#[test]
+fn one_plane_stored_far_from_the_origin_may_differ_in_its_last_digits() {
+    let apart = |at: f64| {
+        let stored = [at, at + 1.0e-6].map(|z| frame([0.0, 0.0, z], Z, X));
+        super::same_plane(stored[0], stored[1])
+    };
+    assert!(apart(10_000.0));
+    assert!(!apart(0.0));
 }

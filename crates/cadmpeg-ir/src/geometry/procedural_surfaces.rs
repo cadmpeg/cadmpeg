@@ -4,8 +4,8 @@
 use super::blends::RollingBallJetStations;
 use super::helix::HelixSurfaceConstruction;
 use super::legacy_cache::{
-    clear_revision_form_tolerance, write_contract_tolerance, CacheContractError, FitTolerance,
-    LegacyCache, LegacyCacheSlot, RevisionCacheWrite, ToleranceWrite, NO_LEGACY_SLOT,
+    write_contract_tolerance, CacheContractError, FitTolerance, LegacyCache, LegacyCacheSlot,
+    RevisionCacheWrite, ToleranceWrite, NO_LEGACY_SLOT,
 };
 use super::revision_forms::{
     RevisionCacheForm, RevisionCompoundLoftConstruction, RevisionG2BlendConstruction,
@@ -34,6 +34,7 @@ use serde::{Deserialize, Serialize};
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 #[cfg_attr(feature = "schema", schemars(bound = "R: JsonSchema + Serialize"))]
+#[derive(cadmpeg_derive::Identities)]
 pub enum ExactSpline<R = f64> {
     /// Pre-revision record. Its U and V ranges are the construction's
     /// `parameter_ranges`.
@@ -64,6 +65,7 @@ pub enum ExactSpline<R = f64> {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[derive(cadmpeg_derive::Identities)]
 pub enum ProceduralSurfaceDefinition {
     /// Exact native NURBS surface with retained parameter fields.
     Exact(super::surface_payloads::ExactSurfacePayload),
@@ -516,11 +518,10 @@ impl ProceduralSurfaceDefinition {
         if let Self::VariableBlend(payload) = self {
             return payload.construction().cache.fit_tolerance();
         }
-        match self.revision_cache() {
-            Some(RevisionCacheForm::SolvedCache { fit_tolerance }) => Some(*fit_tolerance),
-            Some(RevisionCacheForm::Parameterization(_)) => None,
-            None => self.legacy_cache().map(|cache| cache.fit_tolerance()),
-        }
+        self.revision_cache().map_or_else(
+            || self.legacy_cache().map(|cache| cache.fit_tolerance()),
+            RevisionCacheForm::fit_tolerance,
+        )
     }
 
     /// Change the effective fit tolerance without permitting a parameterized
@@ -532,15 +533,10 @@ impl ProceduralSurfaceDefinition {
         if let Self::VariableBlend(payload) = self {
             return payload.write_cache_fit_tolerance(value);
         }
-        if self.owns_revision_cache() {
-            return match value {
-                Some(value) => self
-                    .write_revision_fit_tolerance(ToleranceWrite::State(value))
-                    .into_set_result(),
-                None => clear_revision_form_tolerance(self.revision_cache()),
-            };
-        }
-        self.set_legacy_cache(value.map(LegacyCache::new))
+        self.write_revision_fit_tolerance(ToleranceWrite::State(value))
+            .or_legacy(value.is_some(), || {
+                self.set_legacy_cache(value.map(LegacyCache::new))
+            })
     }
 
     pub(super) fn scale_cache_fit_tolerance(
@@ -550,15 +546,11 @@ impl ProceduralSurfaceDefinition {
         if let Self::VariableBlend(payload) = self {
             return payload.scale_cache_fit_tolerance(scale);
         }
-        match self.write_revision_fit_tolerance(ToleranceWrite::Scale(scale)) {
-            RevisionCacheWrite::Written | RevisionCacheWrite::Parameterized => Ok(()),
-            RevisionCacheWrite::NoForm => self
-                .legacy_cache_slot_mut()
-                .map_or(Ok(()), |mut slot| slot.scale_fit_tolerance(scale)),
-            RevisionCacheWrite::InvalidValue(value) => {
-                Err(CacheContractError::InvalidValue { value })
-            }
-        }
+        self.write_revision_fit_tolerance(ToleranceWrite::Scale(scale))
+            .or_legacy(false, || {
+                self.legacy_cache_slot_mut()
+                    .map_or(Ok(()), |mut slot| slot.scale_fit_tolerance(scale))
+            })
     }
 }
 
@@ -596,6 +588,7 @@ pub(super) fn set_variable_blend_cache(
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum TaperSurfaceKind<R = f64, V = Vector3> {
     /// Standard taper without a subtype-specific tail.
     Standard {},

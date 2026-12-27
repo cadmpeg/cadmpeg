@@ -69,8 +69,10 @@ use cadmpeg_ir::design::selection::{
 use cadmpeg_ir::design::stated_relation::Statement;
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::ids::{Identity, ProductDefinitionId};
+use cadmpeg_ir::math::planar::same_circle;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::native::native_record_id;
+use cadmpeg_ir::string_values::string_values;
 use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::units::FinitePoint2;
 
@@ -98,9 +100,9 @@ use relations::{native_name, native_options, Minted, Relations};
 use crate::design_read::nodes::{Node, Profile, Role};
 use crate::design_read::sketches::{self, SketchGeometryDefinition as Geometry};
 use crate::design_read::spatial_sketches;
+use crate::frame::Frame;
 use crate::history::project::sketch::{BlockInPlane, BlockPlane};
 use crate::loss::SldprtLossCode;
-use crate::resolved_features::transforms::Frame;
 use crate::resolved_features::RELATION_INSTANCE_ID_PREFIX;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
@@ -135,6 +137,7 @@ pub(super) struct Sketches {
     pub(super) unplaced: Vec<SketchConstraintId>,
     pub(super) ambiguous: Vec<String>,
     pub(super) single_point: Vec<SketchConstraintId>,
+    pub(super) not_applied: Vec<SketchConstraintId>,
     pub(super) native_relations: Vec<SketchConstraintId>,
     pub(super) helpers: Helpers,
     pub(super) repeated: Vec<Repeated>,
@@ -449,26 +452,19 @@ fn block_instances(records: &Records<'_>, out: &mut Sketches) {
             };
         }
         let entity = |id, definition, roles| SketchEntity {
-            id,
-            sketch: block.host.clone(),
-            definition,
             roles,
-            construction: None,
-            centerline: None,
-            native: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
             native_ref: native_record_id(block.node.native_ref.clone()),
+            ..SketchEntity::new(id, block.host.clone(), definition)
         };
         let turn = block.placed.filter(|placed| !placed.mirrored);
         out.entities.push(entity(
             block.id.clone(),
             EntityDefinition::Defined {
                 form: Box::new(EntityForm::BlockInstance(BlockInstance {
-                    block: block.block.clone(),
                     angle: turn.map(|placed| Dimension::Literal(placed.angle)),
                     scale: turn.map(|placed| Dimension::Literal(placed.scale.into())),
                     placement: block.placed.map(|placed| placed.transform),
+                    ..BlockInstance::new(block.block.clone())
                 })),
                 solved: None,
             },
@@ -668,22 +664,20 @@ fn outside(
         };
         restate(&id, record, context, holder, out)?;
         owners.push(Feature {
-            unstated: None,
             name: source
                 .and_then(|node| node.name.clone())
                 .or_else(|| record.name.clone()),
             suppressed: source.map(|node| Dimension::Literal(node.suppressed)),
-            definition: DesignDefinition {
-                operation: FeatureOperation::Sketch(record.id.clone()),
-                assembly: None,
-                refine: None,
-                fuzzy_tolerance: None,
-            },
-            placement: None,
-            component: None,
-            driven_by: None,
             native_ref: source.and_then(|node| native_record_id(node.native_ref.clone())),
-            id,
+            ..Feature::new(
+                id,
+                DesignDefinition {
+                    operation: FeatureOperation::Sketch(record.id.clone()),
+                    assembly: None,
+                    refine: None,
+                    fuzzy_tolerance: None,
+                },
+            )
         });
     }
     let restated = out
@@ -707,22 +701,20 @@ fn outside(
             });
         spatial::restate(&id, record, context, &Anchor::Current, out);
         owners.push(Feature {
-            unstated: None,
             name: source
                 .and_then(|node| node.name.clone())
                 .or_else(|| record.name.clone()),
             suppressed: source.map(|node| Dimension::Literal(node.suppressed)),
-            definition: DesignDefinition {
-                operation: FeatureOperation::SpatialSketch(record.id.clone()),
-                assembly: None,
-                refine: None,
-                fuzzy_tolerance: None,
-            },
-            placement: None,
-            component: None,
-            driven_by: None,
             native_ref: source.and_then(|node| native_record_id(node.native_ref.clone())),
-            id,
+            ..Feature::new(
+                id,
+                DesignDefinition {
+                    operation: FeatureOperation::SpatialSketch(record.id.clone()),
+                    assembly: None,
+                    refine: None,
+                    fuzzy_tolerance: None,
+                },
+            )
         });
     }
     Ok(owners)
@@ -820,6 +812,12 @@ fn restate(
         texts,
         ..
     } = context.records.planar(&record.id).unwrap_or(&unread);
+    let (not_applied, relations) = relations
+        .iter()
+        .copied()
+        .partition::<Vec<_>, _>(|constraint| constraint.definition.not_applied());
+    out.not_applied
+        .extend(not_applied.iter().map(|constraint| constraint.id.clone()));
     let mut sketch_entities = Vec::with_capacity(entities.len());
     let mut outside_profile = Vec::new();
     let forms = entities
@@ -893,34 +891,26 @@ fn restate(
             }
         }
         sketch_entities.push(SketchEntity {
-            id: entity.id().clone(),
-            sketch: record.id.clone(),
-            definition,
             roles: points.roles(entity.id()),
             construction: if entity.construction_read() {
                 Some(entity.construction)
             } else {
                 (entity.construction || outside || reading.is_some()).then_some(true)
             },
-            centerline: None,
-            native: None,
             native_options,
-            source_settings: NativeOptions::new(),
             native_ref: entity.native_ref.clone().and_then(native_record_id),
+            ..SketchEntity::new(entity.id().clone(), record.id.clone(), definition)
         });
     }
     sketch_entities.extend(endpoint_points.iter().filter_map(|point| {
         Some(SketchEntity {
-            id: point.id().clone(),
-            sketch: record.id.clone(),
-            definition: EntityDefinition::Free(point.geometry.planar_curve()?),
             roles: points.roles(point.id()),
-            construction: None,
-            centerline: None,
-            native: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
             native_ref: point.native_ref.clone().and_then(native_record_id),
+            ..SketchEntity::new(
+                point.id().clone(),
+                record.id.clone(),
+                EntityDefinition::Free(point.geometry.planar_curve()?),
+            )
         })
     }));
     sketch_entities.extend(points.minted(&record.id));
@@ -1071,24 +1061,19 @@ fn restate(
     out.repeated.extend(repeated);
     out.built_lines.extend(built);
     out.records.push(Sketch {
-        loops: Vec::new(),
-        id: record.id.clone(),
-        owner: owner.clone(),
         name: record.name.clone(),
-        plane: match holder {
-            Holder::Block => SketchPlane::Block,
-            Holder::Ordered(_) | Holder::Unordered => {
-                SketchPlane::Placed(Box::new(placement(record.placement, holder)))
-            }
-        },
-        origin: None,
-        solve: SketchSolve {
-            state: None,
-            status: EvaluationStatus::Current,
-        },
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
         native_ref: record.native_ref.clone().and_then(native_record_id),
+        ..Sketch::new(
+            record.id.clone(),
+            owner.clone(),
+            match holder {
+                Holder::Block => SketchPlane::Block,
+                Holder::Ordered(_) | Holder::Unordered => {
+                    SketchPlane::Placed(Box::new(placement(record.placement, holder)))
+                }
+            },
+            SketchSolve::new(EvaluationStatus::Current),
+        )
     });
     out.stored.insert(
         record.id.clone(),
@@ -1191,11 +1176,7 @@ fn placement(
         },
         None => ConstructionInput {
             role: None,
-            reference: Some(InputReference::Picks(Selection {
-                at: anchor,
-                picks: Picks::Unread,
-                native: None,
-            })),
+            reference: Some(InputReference::Picks(Selection::new(anchor, Picks::Unread))),
             value: None,
             reversed: None,
         },
@@ -1223,11 +1204,10 @@ fn in_principal_plane(frame: &FrameValue, entity: PrincipalEntity) -> bool {
 }
 
 pub(super) fn selection(picks: Vec<Picked>) -> Result<OrderedSelection, &'static str> {
-    Ok(Selection {
-        at: Anchor::Input,
-        picks: Picks::Named(Members::new(picks)?),
-        native: None,
-    })
+    Ok(Selection::new(
+        Anchor::Input,
+        Picks::Named(Members::new(picks)?),
+    ))
 }
 
 fn endpoint_points(entities: &[&sketches::SketchEntity]) -> Vec<sketches::SketchEntity> {
@@ -1352,11 +1332,11 @@ fn one_carrier(candidates: &[(&sketches::SketchEntity, ([f64; 2], f64))]) -> Opt
 }
 
 fn same_carrier((a, a_radius): ([f64; 2], f64), (b, b_radius): ([f64; 2], f64)) -> bool {
-    near(a, b) && (a_radius - b_radius).abs() <= LINEAR_RESOLUTION_MM
-}
-
-fn near(a: [f64; 2], b: [f64; 2]) -> bool {
-    (a[0] - b[0]).hypot(a[1] - b[1]) <= LINEAR_RESOLUTION_MM
+    same_circle(
+        (a.into(), a_radius),
+        (b.into(), b_radius),
+        LINEAR_RESOLUTION_MM,
+    )
 }
 
 fn passes_through(geometry: &sketches::SketchGeometry, point: [f64; 2]) -> bool {
@@ -1446,35 +1426,21 @@ impl RelationNames {
     }
 
     fn refresh(&mut self, at: usize, relation: &SketchRelation<Planar>) {
-        fn collect(value: serde_json::Value, strings: &mut HashSet<String>) {
-            match value {
-                serde_json::Value::String(text) => {
-                    strings.insert(text);
-                }
-                serde_json::Value::Array(items) => {
-                    for item in items {
-                        collect(item, strings);
-                    }
-                }
-                serde_json::Value::Object(fields) => {
-                    for (_, field) in fields {
-                        collect(field, strings);
-                    }
-                }
-                _ => {}
-            }
-        }
         for old in self.strings[at].drain() {
             if let Some(found) = self.positions.get_mut(&old) {
                 found.remove(&at);
             }
         }
-        let Ok(value) = cadmpeg_core::serde_erase::to_json_value(relation) else {
+        let strings = &mut self.strings[at];
+        let read = string_values(relation, &mut |text| {
+            strings.insert(text.to_owned());
+        });
+        if read.is_err() {
+            self.strings[at].clear();
             self.unknown.insert(at);
             return;
-        };
+        }
         self.unknown.remove(&at);
-        collect(value, &mut self.strings[at]);
         for text in &self.strings[at] {
             self.positions.entry(text.clone()).or_default().insert(at);
         }
@@ -1734,18 +1700,11 @@ mod tests {
                 .try_into()
                 .unwrap(),
             );
-            let entity = cadmpeg_ir::design::ops::sketch::SketchEntity {
-                id: source.id().clone(),
-                sketch: definition.clone(),
-                definition: EntityDefinition::Free(source.geometry.planar_curve().unwrap()),
-                roles: Vec::new(),
-                construction: None,
-                centerline: None,
-                native: None,
-                native_options: cadmpeg_ir::design::options::NativeOptions::new(),
-                source_settings: cadmpeg_ir::design::options::NativeOptions::new(),
-                native_ref: None,
-            };
+            let entity = cadmpeg_ir::design::ops::sketch::SketchEntity::new(
+                source.id().clone(),
+                definition.clone(),
+                EntityDefinition::Free(source.geometry.planar_curve().unwrap()),
+            );
             out.entities.push(entity);
             read_entities.push(source);
         }

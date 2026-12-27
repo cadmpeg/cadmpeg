@@ -1,0 +1,141 @@
+// SPDX-License-Identifier: Apache-2.0
+//! CC0 Fusion saves with one damaged field. The scope of the field stays, and
+//! the decode reports what it gives up.
+
+use crate::loss::F3dLossCode;
+use crate::test_support::native_fixture::{decode_full, f3d_native};
+use cadmpeg_f3d_native::native::F3dNative;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_ir::report::loss::LossNote;
+
+const DESIGN: &str = "FusionAssetName[Active]/FusionDesignSegmentType1/BulkStream.dat";
+
+fn read(archive: &[u8]) -> (F3dNative, Vec<LossNote>) {
+    let result = decode_full(archive);
+    (f3d_native(result.ir()), result.report().losses.clone())
+}
+
+fn damaged(archive: &[u8], at: u64, value: &[u8]) -> (F3dNative, Vec<LossNote>) {
+    let at = usize::try_from(at).unwrap();
+    read(&crate::test_support::zip_fixture::with_member(
+        archive,
+        DESIGN,
+        |payload| {
+            let mut edited = payload.to_vec();
+            assert_ne!(edited[at..at + value.len()], *value);
+            edited[at..at + value.len()].copy_from_slice(value);
+            edited
+        },
+    ))
+}
+
+fn scope<'a>(native: &'a F3dNative, kind: &str) -> Option<&'a DesignParameterScope> {
+    native
+        .design_parameter_scopes
+        .iter()
+        .find(|scope| scope.kind_name() == kind)
+}
+
+fn reports(losses: &[LossNote], code: F3dLossCode) -> bool {
+    losses.iter().any(|loss| loss.code == code.kind())
+}
+
+#[test]
+fn a_mirror_without_a_readable_count_keeps_its_plane_and_its_seeds() {
+    let archive = include_bytes!("../../../../corpus/f3d/mirror_body_root_plane.f3d");
+    let (native, _) = read(archive);
+    let stored = scope(&native, "Mirror")
+        .and_then(DesignParameterScope::mirror_construction)
+        .expect("a mirror");
+    let count = stored.count_record_index.as_ref().expect("a count");
+    let (native, losses) = damaged(archive, count.offset, &3.0_f64.to_le_bytes());
+    let kept = scope(&native, "Mirror")
+        .and_then(DesignParameterScope::mirror_construction)
+        .expect("the mirror without its count");
+    assert!(kept.count_record_index.is_none());
+    assert_eq!(kept.seed_group_record_index, stored.seed_group_record_index);
+    assert_eq!(
+        kept.plane_group_record_index,
+        stored.plane_group_record_index
+    );
+    assert_eq!(kept.plane_frame, stored.plane_frame);
+    assert_eq!(kept.stitch_tolerance, stored.stitch_tolerance);
+    assert!(losses.iter().any(|loss| loss.message.contains("the count")));
+}
+
+#[test]
+fn a_stitch_with_an_unreadable_tolerance_stays_on_the_timeline() {
+    let archive = include_bytes!("../../../../corpus/f3d/stitch_closed_box.f3d");
+    let (native, _) = read(archive);
+    let stored = scope(&native, "SurfaceStitch").expect("a stitch");
+    let operation = stored.surface_stitch_operation().expect("its operation");
+    let (native, _) = damaged(archive, operation.gap_tolerance_offset, &[0; 8]);
+    let kept = scope(&native, "SurfaceStitch").expect("the stitch");
+    assert_eq!(kept.surface_stitch_operation(), None);
+    assert_eq!(kept.reference_members(), stored.reference_members());
+}
+
+#[test]
+fn a_feature_record_without_a_scope_frame_is_reported() {
+    let archive = include_bytes!("../../../../corpus/f3d/stitch_closed_box.f3d");
+    let (native, losses) = read(archive);
+    let code = F3dLossCode::FeatureScopeEnvelopeUnparsed;
+    assert!(!reports(&losses, code), "{losses:#?}");
+    let at = scope(&native, "SurfaceStitch")
+        .expect("a stitch")
+        .reference_count_offset();
+    let (native, losses) = damaged(archive, at, &u32::MAX.to_le_bytes());
+    assert!(scope(&native, "SurfaceStitch").is_none());
+    assert!(reports(&losses, code), "{losses:#?}");
+}
+
+#[test]
+fn a_sketch_scope_without_a_readable_placement_is_reported() {
+    let archive = include_bytes!("../../../../corpus/f3d/sketch_origins.f3d");
+    let (native, losses) = read(archive);
+    let code = F3dLossCode::SketchPlacementUnprojected;
+    assert!(!reports(&losses, code), "{losses:#?}");
+    let placement = native
+        .design_sketch_placements
+        .iter()
+        .find(|placement| placement.transform_offset().is_some())
+        .expect("a stored sketch matrix");
+    let count = native.design_sketch_placements.len();
+    let (native, losses) = damaged(
+        archive,
+        placement.transform_offset().unwrap(),
+        &f64::NAN.to_le_bytes(),
+    );
+    assert_eq!(native.design_sketch_placements.len() + 1, count);
+    assert!(reports(&losses, code), "{losses:#?}");
+}
+
+#[test]
+fn a_class_tag_inside_another_record_is_no_unread_feature() {
+    const UNREGISTERED: u32 = 0x00fe_dcba;
+    let archive = include_bytes!("../../../../corpus/f3d/timeline_position_suppressed.f3d");
+    let (native, losses) = read(archive);
+    let code = F3dLossCode::PositionEnvelopeUnparsed;
+    assert!(!reports(&losses, code), "{losses:#?}");
+    let at = usize::try_from(
+        scope(&native, "Position")
+            .expect("a position")
+            .byte_offset(),
+    );
+    let at = at.unwrap();
+    let (kept, losses) = read(&crate::test_support::zip_fixture::with_member(
+        archive,
+        DESIGN,
+        |payload| {
+            let mut edited = payload.to_vec();
+            for _ in 0..2 {
+                edited.extend(&payload[at..at + 7]);
+                edited.extend(UNREGISTERED.to_le_bytes());
+                edited.extend([0; 21]);
+            }
+            edited
+        },
+    ));
+    assert!(scope(&kept, "Position").is_some());
+    assert!(!reports(&losses, code), "{losses:#?}");
+}

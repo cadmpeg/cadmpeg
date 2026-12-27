@@ -426,12 +426,9 @@ impl ValueFormat {
         let trimmed = body.contains("..");
         Some(Self {
             number: NumberFormat {
-                prefix: None,
-                suffix: None,
                 decimals: Some(places.trim().parse().ok()?),
                 trim_zeros: Some(trimmed),
-                round_to: None,
-                unit_shown: None,
+                ..NumberFormat::new()
             },
             whole: whole == 1 && body.starts_with(' ') && !trimmed,
         })

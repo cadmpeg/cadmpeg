@@ -6,21 +6,23 @@ use std::f64::consts::TAU;
 
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
+use cadmpeg_ir::eval::foot::{nearest_starts, surface_foot, FootAxis, FootJet, FootSearch};
 use cadmpeg_ir::eval::jet_section::rolling_ball_jet_section;
+use cadmpeg_ir::eval::swept::{offset_base, offset_keeps_sides};
 use cadmpeg_ir::eval::{finite_or_refusal, ModelSurfaceEvaluator, SurfacePartials};
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
-use cadmpeg_ir::geometry::pcurve::trace::parameter_rate;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
     ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
 };
-use cadmpeg_ir::index::ModelIndex;
+use cadmpeg_ir::ids::CurveId;
+use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
-const FOOT_STEPS: usize = 24;
-const FOOT_SETTLED_MM: f64 = 1.0e-9;
-// resource-cap: MAX_OFFSET_SUPPORTS = 2
-const MAX_OFFSET_SUPPORTS: usize = 64;
+const FOOT_STEPS: usize = 40;
+const FOOT_TRIALS: usize = 8;
 const DIFFERENCE_STEP: f64 = 1.0e-5;
 const CURVE_SEEDS: usize = 32;
 const TURN_SEEDS: usize = 16;
@@ -37,17 +39,6 @@ pub(crate) struct Foot {
     pub(crate) normal: Vector3,
     pub(crate) uv: Point2,
     pub(crate) partials: [Vector3; 2],
-}
-
-impl Foot {
-    const fn surface_partials(&self) -> SurfacePartials {
-        let [du, dv] = self.partials;
-        SurfacePartials {
-            point: self.point,
-            du,
-            dv,
-        }
-    }
 }
 
 #[derive(Clone, Copy)]
@@ -96,6 +87,7 @@ enum Carrier<'index, 'ir> {
         evaluator: ModelSurfaceEvaluator<'index, 'ir>,
         lanes: [Lane; 2],
         direct: Option<Direct<'ir>>,
+        base: Option<ModelSurfaceEvaluator<'index, 'ir>>,
     },
 }
 
@@ -114,13 +106,7 @@ struct Still {
 }
 
 impl<'index, 'ir> Support<'index, 'ir> {
-    pub(crate) fn new(
-        index: &'index ModelIndex<'ir>,
-        surface: &'ir Surface,
-        construction: impl Fn(&Surface) -> Option<&'ir ProceduralSurface>,
-        resolve: impl Fn(&cadmpeg_ir::ids::SurfaceId) -> Option<&'ir Surface>,
-        curve: impl Fn(&cadmpeg_ir::ids::CurveId) -> Option<&'ir SolvedCurveGeometry>,
-    ) -> Option<Self>
+    pub(crate) fn new(index: &'index ModelIndex<'ir>, surface: &'ir Surface) -> Option<Self>
     where
         'ir: 'index,
     {
@@ -133,75 +119,72 @@ impl<'index, 'ir> Support<'index, 'ir> {
             Some(SolvedSurfaceGeometry::Unknown { .. }) | None => {}
             Some(solved) => return Some(of(Carrier::Solved(solved))),
         }
-        let mut direct = construction(surface)
-            .map(ProceduralSurface::definition)
-            .filter(|stated| matches!(stated, ProceduralSurfaceDefinition::RollingBallJet(_)))
+        let (base, distance) = offset_base(index, &surface.id)?;
+        let offset = base.id != surface.id;
+        let stated = base
+            .geometry
+            .procedural_construction()
+            .and_then(|id| index.procedural_surfaces(id.as_str(), StandardIndex))
+            .map(ProceduralSurface::definition);
+        let curve = |id: &CurveId| index.curves(id.as_str(), StandardIndex)?.geometry.solved();
+        let mut direct = stated
+            .filter(|stated| {
+                !offset && matches!(stated, ProceduralSurfaceDefinition::RollingBallJet(_))
+            })
             .map(Direct::Jet);
-        let mut charted = surface;
-        let mut offset_layers = 0usize;
-        let mut first_offset_distance = 0.0_f64;
-        let lanes = loop {
-            let definition = construction(charted)?.definition();
-            match definition {
-                ProceduralSurfaceDefinition::Offset(offset) => {
-                    if offset_layers == 0 {
-                        first_offset_distance = offset.distance().get();
-                    }
-                    offset_layers += 1;
-                    if offset_layers > MAX_OFFSET_SUPPORTS {
-                        return None;
-                    }
-                    charted =
-                        resolve(offset.support()).filter(|support| support.id != charted.id)?;
-                }
-                ProceduralSurfaceDefinition::Extrusion(extrusion) => {
-                    let along = curve_domain(curve(extrusion.directrix())?)?;
-                    break [Lane::Interval(along, CURVE_SEEDS), Lane::Ruling];
-                }
-                ProceduralSurfaceDefinition::LinearSweep(sweep) => {
-                    break [curve_lane(curve(sweep.directrix())?)?, Lane::Ruling];
-                }
-                ProceduralSurfaceDefinition::AxisRevolution(sweep) => {
-                    break [Lane::Turn, curve_lane(curve(sweep.directrix())?)?];
-                }
-                ProceduralSurfaceDefinition::Revolution(sweep) => {
-                    let along = match sweep.parameter_interval() {
-                        Some(interval) => Lane::Interval(interval.endpoints(), CURVE_SEEDS),
-                        None => curve_lane(curve(sweep.directrix())?)?,
-                    };
-                    let turn = sweep
-                        .angular_parameter_interval()
-                        .unwrap_or(sweep.angular_interval());
-                    let mut lanes = [along, Lane::Interval(turn.endpoints(), CURVE_SEEDS)];
-                    if *sweep.transposed() {
-                        lanes.reverse();
-                    }
-                    break lanes;
-                }
-                ProceduralSurfaceDefinition::RollingBallJet(jet) => {
-                    let (first, last) = jet.stations().first().zip(jet.stations().last())?;
-                    break [
-                        Lane::Interval([first.knot.get(), last.knot.get()], CURVE_SEEDS),
-                        Lane::Interval([0.0, 1.0], BALL_SEEDS),
-                    ];
-                }
-                _ => return None,
-            }
-            if let Some(solved @ SolvedSurfaceGeometry::Nurbs(nurbs)) = charted.geometry.solved() {
-                if offset_layers == 1 {
-                    direct = Some(Direct::Offset(solved, first_offset_distance));
-                }
+        let lanes =
+            if let Some(solved @ SolvedSurfaceGeometry::Nurbs(nurbs)) = base.geometry.solved() {
+                direct = offset.then_some(Direct::Offset(solved, distance));
                 let [along, across] = nurbs_domain(nurbs);
-                break [
+                [
                     Lane::Interval(along?, CURVE_SEEDS),
                     Lane::Interval(across?, BALL_SEEDS),
-                ];
-            }
-        };
+                ]
+            } else {
+                match stated? {
+                    ProceduralSurfaceDefinition::Extrusion(extrusion) => {
+                        let along = curve_domain(curve(extrusion.directrix())?)?;
+                        [Lane::Interval(along, CURVE_SEEDS), Lane::Ruling]
+                    }
+                    ProceduralSurfaceDefinition::LinearSweep(sweep) => {
+                        [curve_lane(curve(sweep.directrix())?)?, Lane::Ruling]
+                    }
+                    ProceduralSurfaceDefinition::AxisRevolution(sweep) => {
+                        [Lane::Turn, curve_lane(curve(sweep.directrix())?)?]
+                    }
+                    ProceduralSurfaceDefinition::Revolution(sweep) => {
+                        let along = match sweep.parameter_interval() {
+                            Some(interval) => Lane::Interval(interval.endpoints(), CURVE_SEEDS),
+                            None => curve_lane(curve(sweep.directrix())?)?,
+                        };
+                        let turn = sweep
+                            .angular_parameter_interval()
+                            .unwrap_or(sweep.angular_interval());
+                        let mut lanes = [along, Lane::Interval(turn.endpoints(), CURVE_SEEDS)];
+                        if *sweep.transposed() {
+                            lanes.reverse();
+                        }
+                        lanes
+                    }
+                    ProceduralSurfaceDefinition::RollingBallJet(jet) => {
+                        let (first, last) = jet.stations().first().zip(jet.stations().last())?;
+                        [
+                            Lane::Interval([first.knot.get(), last.knot.get()], CURVE_SEEDS),
+                            Lane::Interval([0.0, 1.0], BALL_SEEDS),
+                        ]
+                    }
+                    _ => return None,
+                }
+            };
         Some(of(Carrier::Construction {
             lanes,
             evaluator: ModelSurfaceEvaluator::new(index, &surface.id)?,
             direct,
+            base: if offset {
+                Some(ModelSurfaceEvaluator::new(index, &base.id)?)
+            } else {
+                None
+            },
         }))
     }
 
@@ -304,14 +287,11 @@ impl<'index, 'ir> Support<'index, 'ir> {
         point: Point3,
         near: Option<Foot>,
     ) -> Result<Option<Foot>, ResourceLimit> {
-        let near = near.map(|foot| (foot.uv, foot.surface_partials()));
+        let near = near.map(|foot| foot.uv);
         let start = match &self.carrier {
             Carrier::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) if near.is_none() => {
-                match cadmpeg_ir::eval::nurbs_surface_parameter_near_point(ctx, nurbs, point, None)?
-                {
-                    Some(uv) => self.partials(ctx, uv.get())?.map(|at| (uv.get(), at)),
-                    None => None,
-                }
+                cadmpeg_ir::eval::nurbs_surface_parameter_near_point(ctx, nurbs, point, None)?
+                    .map(cadmpeg_ir::units::FinitePoint2::get)
             }
             Carrier::Solved(SolvedSurfaceGeometry::Nurbs(_)) | Carrier::Construction { .. } => near,
             Carrier::Solved(solved) => {
@@ -345,7 +325,7 @@ impl<'index, 'ir> Support<'index, 'ir> {
         Ok(found)
     }
 
-    pub(super) fn foot_at(
+    pub(crate) fn foot_at(
         &self,
         ctx: &DecodeContext<'_>,
         uv: Point2,
@@ -378,9 +358,30 @@ impl<'index, 'ir> Support<'index, 'ir> {
         }
     }
 
+    fn axes(&self) -> [FootAxis; 2] {
+        match &self.carrier {
+            Carrier::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
+                FootAxis::over_nurbs(nurbs).unwrap_or([FootAxis::Free; 2])
+            }
+            _ => self
+                .bounds()
+                .map(|ends| ends.map_or(FootAxis::Free, FootAxis::between)),
+        }
+    }
+
     pub(super) fn periods(&self) -> [Option<f64>; 2] {
         const TURN: Option<f64> = Some(TAU);
         match &self.carrier {
+            Carrier::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
+                let [u_bounds, v_bounds] = nurbs_domain(nurbs);
+                let span = |bounds: Option<[f64; 2]>, periodic: bool| {
+                    bounds.filter(|_| periodic).map(|[low, high]| high - low)
+                };
+                [
+                    span(u_bounds, nurbs.u_periodic()),
+                    span(v_bounds, nurbs.v_periodic()),
+                ]
+            }
             Carrier::Solved(
                 SolvedSurfaceGeometry::Cylinder(_)
                 | SolvedSurfaceGeometry::Cone(_)
@@ -413,7 +414,7 @@ impl<'index, 'ir> Support<'index, 'ir> {
         &self,
         ctx: &DecodeContext<'_>,
         point: Point3,
-    ) -> Result<Vec<(Point2, SurfacePartials)>, ResourceLimit> {
+    ) -> Result<Vec<Point2>, ResourceLimit> {
         let seeds = match self.seeds.get() {
             Some(seeds) => seeds,
             None => {
@@ -435,79 +436,66 @@ impl<'index, 'ir> Support<'index, 'ir> {
                 ..
             }
         );
-        let mut nearest = Vec::<(f64, (Point2, SurfacePartials))>::new();
-        for (uv, at) in seeds {
+        let starts = seeds.iter().map(|(uv, at)| {
             let mut arm = point.vector_from(at.point);
             if let Some(ruling) = at.dv.unit().filter(|_| ruled) {
                 arm = arm - ruling.scale(arm.dot(ruling));
             }
-            let distance = arm.norm();
-            let place = nearest.partition_point(|(known, _)| *known <= distance);
-            if place < TRIED_SEEDS {
-                nearest.insert(place, (distance, (*uv, *at)));
-                nearest.truncate(TRIED_SEEDS);
-            }
-        }
-        Ok(nearest.into_iter().map(|(_, seed)| seed).collect())
+            (arm.norm(), *uv)
+        });
+        Ok(nearest_starts(starts, TRIED_SEEDS))
     }
 
     fn descend(
         &self,
         ctx: &DecodeContext<'_>,
         point: Point3,
-        (mut uv, mut at): (Point2, SurfacePartials),
+        start: Point2,
     ) -> Result<Option<Foot>, ResourceLimit> {
-        let bounds = self.bounds();
-        for _ in 0..FOOT_STEPS {
-            let Some(next) = bounded_step(uv, [at.du, at.dv], point.vector_from(at.point), bounds)
-            else {
-                return Ok(None);
-            };
-            let moved = at.du.scale(next.u - uv.u) + at.dv.scale(next.v - uv.v);
-            uv = next;
-            if moved.norm() <= FOOT_SETTLED_MM {
-                let point = at.point.translated(moved, 1.0);
-                return Ok(self.foot_from(uv, SurfacePartials { point, ..at }));
-            }
-            let Some(reached) = self.partials(ctx, uv)? else {
-                return Ok(None);
-            };
-            at = reached;
-        }
-        Ok(None)
+        let Some(seed) = FiniteReal::new(start.u).zip(FiniteReal::new(start.v)) else {
+            return Ok(None);
+        };
+        let search = FootSearch {
+            axes: self.axes(),
+            steps: FOOT_STEPS,
+            trials: FOOT_TRIALS,
+            reach: 0.0,
+        };
+        let foot = surface_foot(&search, point, seed.into(), |[u, v], _| {
+            let at = self.partials(ctx, Point2::new(u.get(), v.get()))?;
+            Ok::<_, ResourceLimit>(at.and_then(|at| {
+                Some(FootJet {
+                    partials: FiniteVector3::new(at.du)
+                        .zip(FiniteVector3::new(at.dv))
+                        .map(Into::into),
+                    ..FootJet::new(FinitePoint3::new(at.point)?)
+                })
+            }))
+        })?;
+        let found = foot.filter(|foot| foot.settled).and_then(|foot| {
+            let [u, v] = foot.parameters;
+            let [du, dv] = foot.partials?;
+            let point = foot.point.get();
+            let (du, dv) = (du.get(), dv.get());
+            self.foot_from(
+                Point2::new(u.get(), v.get()),
+                SurfacePartials { point, du, dv },
+            )
+        });
+        let (
+            Some(found),
+            Carrier::Construction {
+                base: Some(base), ..
+            },
+        ) = (&found, &self.carrier)
+        else {
+            return Ok(found);
+        };
+        let below = construction_partials(ctx, base, self.bounds(), found.uv)?;
+        let kept =
+            below.is_none_or(|below| offset_keeps_sides([below.du, below.dv], found.partials));
+        Ok(kept.then_some(*found))
     }
-}
-
-fn bounded_step(
-    uv: Point2,
-    [du, dv]: [Vector3; 2],
-    arm: Vector3,
-    bounds: [Option<[f64; 2]>; 2],
-) -> Option<Point2> {
-    let [step_u, step_v] = match parameter_rate([du, dv], arm) {
-        Some(step) => [step.u, step.v],
-        None if du.norm() > dv.norm() => [along(arm, du)?, 0.0],
-        None => [0.0, along(arm, dv)?],
-    };
-    let free = Point2::new(uv.u + step_u, uv.v + step_v);
-    let u = clamped(free.u, bounds[0]);
-    if u != free.u {
-        let rest = arm - du.scale(u - uv.u);
-        let v = uv.v + along(rest, dv).unwrap_or(0.0);
-        return Some(Point2::new(u, clamped(v, bounds[1])));
-    }
-    let v = clamped(free.v, bounds[1]);
-    if v != free.v {
-        let rest = arm - dv.scale(v - uv.v);
-        let u = uv.u + along(rest, du).unwrap_or(0.0);
-        return Some(Point2::new(clamped(u, bounds[0]), v));
-    }
-    Some(free)
-}
-
-fn along(arm: Vector3, partial: Vector3) -> Option<f64> {
-    let squared = partial.dot(partial);
-    (squared > 0.0).then(|| arm.dot(partial) / squared)
 }
 
 fn nurbs_domain(nurbs: &NurbsSurface) -> [Option<[f64; 2]>; 2] {
@@ -654,10 +642,6 @@ fn difference_steps(bounds: [Option<[f64; 2]>; 2], uv: Point2) -> Option<[[f64; 
     };
     let [along, across] = [interval(uv.u, bounds[0]?), interval(uv.v, bounds[1]?)];
     (along[0] < along[1] && across[0] < across[1]).then_some([along, across])
-}
-
-fn clamped(value: f64, bounds: Option<[f64; 2]>) -> f64 {
-    bounds.map_or(value, |[low, high]| value.clamp(low, high))
 }
 
 fn grid([low, high]: [f64; 2], step: usize, steps: usize) -> f64 {

@@ -7,7 +7,7 @@ pub mod records;
 use identities::{hash_str, FlatStrMap};
 use std::collections::HashMap;
 
-pub use identities::{FastBuildHasher, IdentityHasher};
+use crate::identity_hash::FastBuildHasher;
 use std::sync::OnceLock;
 
 use crate::appearance::Appearance;
@@ -274,7 +274,7 @@ macro_rules! define_model_index {
             curve_use_hulls: OnceLock<HashMap<&'a str, Option<[f64; 2]>, FastBuildHasher>>,
             edge_ranges: OnceLock<HashMap<&'a str, Option<crate::units::FiniteVector<2>>, FastBuildHasher>>,
             vertex_positions: OnceLock<HashMap<&'a str, (Point3, Option<f64>), FastBuildHasher>>,
-            single_use_edges: OnceLock<HashMap<&'a str, bool, FastBuildHasher>>,
+            single_use_edges: OnceLock<HashMap<&'a str, (), FastBuildHasher>>,
             child_lists: OnceLock<crate::topology::ChildLists<'a>>,
             procedural: OnceLock<ProceduralLookups<'a>>,
             identities: OnceLock<IdentityUniverse<'a>>,
@@ -488,15 +488,9 @@ macro_rules! define_model_index {
             /// Whether exactly one coedge of the model uses `edge`.
             pub fn edge_has_one_use(&self, edge: &str) -> bool {
                 self.single_use_edges.get_or_init(|| {
-                    let mut single = HashMap::default();
-                    for coedge in &self.ir.geometry.coedges {
-                        single
-                            .entry(coedge.edge.as_str())
-                            .and_modify(|single| *single = false)
-                            .or_insert(true);
-                    }
-                    single
-                }).get(edge) == Some(&true)
+                    let coedges = self.ir.geometry.coedges.iter();
+                    cadmpeg_core::decode::unique_entries(coedges.map(|coedge| (coedge.edge.as_str(), ())))
+                }).contains_key(edge)
             }
 
             fn identity_universe(&self) -> &IdentityUniverse<'a> {

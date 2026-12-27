@@ -3,6 +3,7 @@
 
 use super::parameter_scope::ParameterScopeSources;
 use super::point_data::POINT_DATA_TYPE_GUID;
+use super::shared_frames::zeros;
 use super::sheet_metal_rule::{local, rule_values, typed};
 use crate::design::decode::meta::StreamTypes;
 use crate::metastream::IndexedRecordOffsets;
@@ -35,7 +36,7 @@ fn recipe<'a>(
     if !guid.eq_ignore_ascii_case(SELECTION_TYPE) {
         return None;
     }
-    let zeros = match version {
+    let zero_run = match version {
         2 => 10,
         3 => 11,
         _ => return None,
@@ -43,7 +44,8 @@ fn recipe<'a>(
     let (start, end) = records.frames(selection).next()?;
     let mut view = View::over_retained(bytes).child(start, end)?;
     view.skip(INDEXED_HEADER)?;
-    if view.take(zeros)?.iter().any(|byte| *byte != 0) || view.u8()? > 1 {
+    zeros(&mut view, zero_run)?;
+    if view.u8()? > 1 {
         return None;
     }
     let recipe = local(&mut view, types, None)?.value;

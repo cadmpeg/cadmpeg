@@ -181,16 +181,7 @@ fn boundary_pcurves_report_fit_tolerance_beyond_chart_and_linear_resolution() {
         p_id.clone(),
         ProceduralCurveDefinition::Intersection {
             context: IntcurveSupportContext::try_new(
-                [
-                    IntcurveSupportSide {
-                        surface: None,
-                        pcurve: None,
-                    },
-                    IntcurveSupportSide {
-                        surface: None,
-                        pcurve: None,
-                    },
-                ],
+                [IntcurveSupportSide::new(), IntcurveSupportSide::new()],
                 [0.0, 1.0],
                 [Vec::new(), Vec::new(), Vec::new()],
             )
@@ -202,21 +193,17 @@ fn boundary_pcurves_report_fit_tolerance_beyond_chart_and_linear_resolution() {
     let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) = test_curve() else {
         panic!("test curve");
     };
-    model.curves.push(Curve {
-        id: c_id.clone(),
-        source_object: None,
-        geometry: CurveGeometry::Procedural {
+    model.curves.push(Curve::new(
+        c_id.clone(),
+        CurveGeometry::Procedural {
             construction: p_id,
             cache: Some(SolvedCurveGeometry::Nurbs(nurbs)),
         },
-        parameter_range: None,
-    });
-    model.edges.push(Edge {
-        id: e_id.clone(),
-        carrier: EdgeCarrier::new(Some(c_id), None).unwrap(),
-        ends: None,
-        tolerance: None,
-    });
+    ));
+    model.edges.push(Edge::new(
+        e_id.clone(),
+        EdgeCarrier::new(Some(c_id), None).unwrap(),
+    ));
     let line = PcurveGeometry::Line(
         LinePcurve::try_new(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)).unwrap(),
     );
@@ -240,33 +227,16 @@ fn boundary_pcurves_report_fit_tolerance_beyond_chart_and_linear_resolution() {
         metadata: PcurveMetadata::general(None, None, Some(FitTolerance::try_new(0.25).unwrap())),
     });
     model.coedges.push(Coedge {
-        id: ce_id.clone(),
-        owner_loop: l_id,
-        edge: e_id,
-        radial_next: ce_id,
-        sense: Sense::Forward,
         pcurves: vec![
-            PcurveUse {
-                pcurve: pc_exceeds,
-                isoparametric: None,
-                parameter_range: None,
-            },
-            PcurveUse {
-                pcurve: pc_covered,
-                isoparametric: None,
-                parameter_range: None,
-            },
-            PcurveUse {
-                pcurve: pc_cylinder,
-                isoparametric: None,
-                parameter_range: None,
-            },
+            PcurveUse::new(pc_exceeds),
+            PcurveUse::new(pc_covered),
+            PcurveUse::new(pc_cylinder),
         ],
-        use_curve: None,
+        ..Coedge::new(ce_id.clone(), l_id, e_id, ce_id, Sense::Forward)
     });
 
     let mut counts = ApproximationCounts::default();
-    counts.boundary_pcurves(&model);
+    counts.boundary_pcurves(&cadmpeg_ir::index::records::TopologyRecords::new(&model));
     let notes = counts.take_notes();
     assert_eq!(notes.len(), 1);
     assert_eq!(
@@ -290,9 +260,9 @@ fn measured_model(
 ) -> Topology {
     let mut model = Topology::default();
     for id in PLANE_SUPPORTS {
-        model.surfaces.push(Surface {
-            id: SurfaceId::mint(id).unwrap(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        model.surfaces.push(Surface::new(
+            SurfaceId::mint(id).unwrap(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                 PlaneSurface::try_new(
                     Point3::new(0.0, 0.0, 0.0),
                     Vector3::new(0.0, 0.0, 1.0),
@@ -300,8 +270,7 @@ fn measured_model(
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        });
+        ));
     }
     let procedural_id = mint::<ProceduralCurveId>("sldprt:brep:proc#1");
     let [first, second] = sides;
@@ -313,10 +282,12 @@ fn measured_model(
                     IntcurveSupportSide {
                         surface: first.0,
                         pcurve: first.1,
+                        ..IntcurveSupportSide::new()
                     },
                     IntcurveSupportSide {
                         surface: second.0,
                         pcurve: second.1,
+                        ..IntcurveSupportSide::new()
                     },
                 ],
                 [0.0, 1.0],
@@ -327,15 +298,13 @@ fn measured_model(
             cache: tolerance.map(|tolerance| LegacyCache::try_new(tolerance).unwrap()),
         },
     ));
-    model.curves.push(Curve {
-        id: mint::<CurveId>("sldprt:brep:crv#1"),
-        source_object: None,
-        geometry: CurveGeometry::Procedural {
+    model.curves.push(Curve::new(
+        mint::<CurveId>("sldprt:brep:crv#1"),
+        CurveGeometry::Procedural {
             construction: procedural_id,
             cache: Some(SolvedCurveGeometry::Nurbs(chart)),
         },
-        parameter_range: None,
-    });
+    ));
     model
 }
 
@@ -526,14 +495,13 @@ fn a_side_whose_support_surface_has_no_value_keeps_its_lane_unresolved() {
         ],
         Some(FIT_TOLERANCE_MM),
     );
-    model.surfaces.push(Surface {
-        id: SurfaceId::mint(UNSOLVED_SUPPORT).unwrap(),
-        geometry: SurfaceGeometry::Procedural {
+    model.surfaces.push(Surface::new(
+        SurfaceId::mint(UNSOLVED_SUPPORT).unwrap(),
+        SurfaceGeometry::Procedural {
             construction: mint::<ProceduralSurfaceId>("sldprt:brep:procsurf#1"),
             cache: None,
         },
-        source_object: None,
-    });
+    ));
     assert_eq!(measured_messages(&model), [unresolved_note(1)]);
 }
 
@@ -627,9 +595,9 @@ fn a_support_surface_distance_over_the_linear_resolution_states_the_deviation() 
 fn intersection_side_pcurves_match_across_serial_and_parallel_worker_counts() {
     let mut model = Topology::default();
     let surface_id = SurfaceId::mint(PLANE_SUPPORTS[0]).unwrap();
-    model.surfaces.push(Surface {
-        id: surface_id.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+    model.surfaces.push(Surface::new(
+        surface_id.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
             PlaneSurface::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
@@ -637,8 +605,7 @@ fn intersection_side_pcurves_match_across_serial_and_parallel_worker_counts() {
             )
             .unwrap(),
         )),
-        source_object: None,
-    });
+    ));
     for index in 0..24 {
         let proc_id = ProceduralCurveId::mint(format!("sldprt:brep:proc#{index}")).unwrap();
         let curve_id = CurveId::mint(format!("sldprt:brep:crv#{index}")).unwrap();
@@ -660,11 +627,9 @@ fn intersection_side_pcurves_match_across_serial_and_parallel_worker_counts() {
                         IntcurveSupportSide {
                             surface: Some(surface_id.clone()),
                             pcurve: Some(chord_lane(offset)),
+                            ..IntcurveSupportSide::new()
                         },
-                        IntcurveSupportSide {
-                            surface: None,
-                            pcurve: None,
-                        },
+                        IntcurveSupportSide::new(),
                     ],
                     [0.0, 1.0],
                     [Vec::new(), Vec::new(), Vec::new()],
@@ -674,15 +639,13 @@ fn intersection_side_pcurves_match_across_serial_and_parallel_worker_counts() {
                 cache: Some(LegacyCache::try_new(FIT_TOLERANCE_MM).unwrap()),
             },
         ));
-        model.curves.push(Curve {
-            id: curve_id,
-            source_object: None,
-            geometry: CurveGeometry::Procedural {
+        model.curves.push(Curve::new(
+            curve_id,
+            CurveGeometry::Procedural {
                 construction: proc_id,
                 cache: Some(SolvedCurveGeometry::Nurbs(pcurve)),
             },
-            parameter_range: None,
-        });
+        ));
     }
     let measure = |workers| {
         let solves = ReplaySolves::default();

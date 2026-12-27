@@ -5,7 +5,6 @@ use crate::design::decode::placement_construction::work_planes::{
     ANGLE_REF_TYPE, TANGENT_REF_TYPE,
 };
 use cadmpeg_ir::design::construction::Construction;
-use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -43,10 +42,8 @@ mod tests;
 
 fn datum(element: DatumElement, native_options: NativeOptions) -> FeatureOperation {
     FeatureOperation::Datum(Box::new(Datum {
-        element,
-        link: None,
         native_options,
-        source_settings: BTreeMap::default(),
+        ..Datum::new(element)
     }))
 }
 
@@ -263,7 +260,7 @@ fn offset_parent(source: &mut Source<'_>, distance: &ScalarDimension) -> Option<
         offset_parent_witness(&work_plane(source.scope, &source.read.tolerances)?, value)?;
     let mut pick = match offset_recipe_parent_record(source) {
         Some(record) => read::named(PickTarget::Native { within: None }, record),
-        None => selections::picked(PickTarget::Native { within: None }),
+        None => Picked::new(PickTarget::Native { within: None }),
     };
     pick.witness = Some(witness);
     source.mark(
@@ -395,7 +392,7 @@ fn offset_known_parent(source: &Source<'_>, distance: f64) -> Option<Picked> {
         DesignWorkPlaneInput::SketchProfile(profile) => {
             if !source.read.sole_type(&stream, record).is_some_and(|design_type| {
                 design_type.version == 0
-                    && design_type.type_guid.as_str().eq_ignore_ascii_case(
+                    && design_type.is_type(
                         crate::design::decode::operands::work_constructions::SKETCH_PROFILE_TYPE_GUID,
                     )
             }) {
@@ -474,8 +471,7 @@ fn extra_offset_zero(
 
 fn design_stream(source: &Source<'_>) -> Result<String, &'static str> {
     cadmpeg_f3d_native::ids::native_stream(&source.scope.id)
-        .and_then(|stream| stream.strip_prefix("f3d:"))
-        .and_then(cadmpeg_core::text::percent_decoded)
+        .and_then(cadmpeg_f3d_native::ids::stream_entry_name)
         .ok_or("its stream is not a Design stream")
 }
 
@@ -763,7 +759,7 @@ fn angle_with_one_selection(source: &mut Source<'_>) -> Option<Result<RuleReadin
         };
         let parent = match parent {
             Some(witness) => {
-                let mut pick = selections::picked(PickTarget::Native { within: None });
+                let mut pick = Picked::new(PickTarget::Native { within: None });
                 pick.witness = Some(witness);
                 source.mark(
                     "value.element.value.inputs.1.reference.value.picks.value.0.witness",

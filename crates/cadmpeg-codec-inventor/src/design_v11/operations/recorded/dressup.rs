@@ -43,34 +43,32 @@ pub(super) fn fillet(sets: &[FilletSet]) -> Projected<FeatureOperation> {
                             let mut points = Vec::new();
                             for (point, radius, _) in &set.stations {
                                 points.push(new::ValueStation {
-                                    at: new::StationAt::Point(Construction::<kinds::Point> {
+                                    value: Some(Dimension::Literal(*radius)),
+                                    ..new::ValueStation::new(new::StationAt::Point(Construction::<
+                                        kinds::Point,
+                                    > {
                                         resolved: Some(*point),
                                         inputs: Vec::new(),
                                         after: Vec::new(),
                                         solution: None,
                                         mode: None,
                                         resolved_in: BTreeMap::default(),
-                                    }),
-                                    value: Some(Dimension::Literal(*radius)),
+                                    }))
                                 });
                             }
                             new::FilletSize::Variable(new::Stations {
                                 points,
-                                law: None,
-                                chain_start: None,
+                                ..new::Stations::new()
                             })
                         }),
-                        profile: None,
-                        weight: None,
+                        ..new::FilletSection::new()
                     },
                     spine: None,
                     hold: [None, None],
                 })
             })
             .collect::<Projected<_>>()?,
-        controls: new::BlendControls::default(),
-        native_options: BTreeMap::default(),
-        source_settings: BTreeMap::default(),
+        ..new::Fillet::new(new::BlendControls::default())
     })))
 }
 
@@ -129,15 +127,12 @@ pub(super) fn chamfer(
     let flip = reference.is_none().then_some(Dimension::Literal(flip));
     Ok(FeatureOperation::Chamfer(Box::new(new::Chamfer {
         sets: vec![new::ChamferSet {
-            edges: selections::set(selections::edges(edges)?)?,
             size,
             reference,
             flip,
-            measure: None,
+            ..new::ChamferSet::new(selections::set(selections::edges(edges)?)?)
         }],
-        controls: new::BlendControls::default(),
-        native_options: BTreeMap::default(),
-        source_settings: BTreeMap::default(),
+        ..new::Chamfer::new(new::BlendControls::default())
     })))
 }
 
@@ -178,13 +173,12 @@ pub(super) fn draft(
             faces: Some(selections::faces(faces)?),
             fixed,
             angle: Some(new::DraftAngle::One(Dimension::Literal(angle))),
+            ..new::DraftSet::new()
         }],
         pull: Some(swept::direction(NonzeroVector3::from(pull))?),
         neutral,
-        parting: None,
-        steps: None,
         native_options,
-        source_settings: BTreeMap::default(),
+        ..new::Draft::new()
     })))
 }
 
@@ -211,22 +205,17 @@ pub(super) fn shell(
     overrides: &[(FaceRead, PositiveLength, String)],
 ) -> Projected<FeatureOperation> {
     Ok(FeatureOperation::Shell(Box::new(new::ShellFeature {
-        bodies: None,
-        removed: selections::faces(removed)?,
         thickness: Some(shell_wall(thickness, direction)),
         faces: overrides
             .iter()
             .map(|(faces, value, _)| {
                 Ok(new::FaceThickness {
-                    faces: selections::faces(faces)?,
                     thickness: Some(Dimension::Literal(*value)),
+                    ..new::FaceThickness::new(selections::faces(faces)?)
                 })
             })
             .collect::<Projected<_>>()?,
-        join: None,
-        face_meeting: None,
-        native_options: BTreeMap::default(),
-        source_settings: BTreeMap::default(),
+        ..new::ShellFeature::new(selections::faces(removed)?)
     })))
 }
 
@@ -236,7 +225,6 @@ pub(super) fn thicken(
     controls: Option<(u16, u16)>,
 ) -> Projected<FeatureOperation> {
     Ok(FeatureOperation::Thicken(Box::new(new::Thicken {
-        faces: selections::faces(faces)?,
         thickness: Some(match controls.map(|c| c.0) {
             Some(2) => Thickness::Symmetric(Dimension::Literal(thickness)),
             Some(side) => Thickness::OneSide {
@@ -249,7 +237,6 @@ pub(super) fn thicken(
             },
             None => wall(thickness),
         }),
-        join: None,
         boolean: Some(if controls.is_some_and(|c| c.1 == 1) {
             cadmpeg_ir::design::options::Boolean::NewBody
         } else {
@@ -264,8 +251,7 @@ pub(super) fn thicken(
                 )),
             }
         }),
-        native_options: BTreeMap::default(),
-        source_settings: BTreeMap::default(),
+        ..new::Thicken::new(selections::faces(faces)?)
     })))
 }
 
@@ -276,22 +262,25 @@ pub(super) fn offset(
 ) -> Projected<FeatureOperation> {
     Ok(FeatureOperation::Offset(Box::new(new::Offset {
         sets: vec![new::OffsetSet {
-            faces: selections::faces(faces)?,
             distance: Some(Dimension::Literal(distance)),
+            ..new::OffsetSet::new(selections::faces(faces)?)
         }],
-        result: if unread_controls {
+        ..new::Offset::new(if unread_controls {
             new::OffsetResult::Copy(SheetOutput {
                 solid: Some(Solidify::Sheet),
                 boolean: Some(Boolean::NewBody),
+                ..SheetOutput::new()
             })
         } else {
             new::OffsetResult::Move {}
-        },
-        join: None,
-        face_meeting: None,
-        native_options: BTreeMap::default(),
-        source_settings: BTreeMap::default(),
+        })
     })))
+}
+
+pub(super) fn delete_faces(faces: &FaceRead) -> Projected<FeatureOperation> {
+    Ok(FeatureOperation::DeleteFaces(Box::new(
+        body_ops::DeleteFaces::new(selections::faces(faces)?),
+    )))
 }
 
 pub(super) fn move_faces(
@@ -299,18 +288,18 @@ pub(super) fn move_faces(
     direction: UnitVector3,
     distance: Length,
 ) -> Projected<FeatureOperation> {
-    Ok(FeatureOperation::MoveFaces(Box::new(body_ops::MoveFaces {
-        faces: selections::faces(faces)?,
-        transformation: body_ops::Transformation {
-            steps: vec![body_ops::TransformStep::Translate {
-                direction: swept::direction(NonzeroVector3::from(direction))?,
-                distance: Some(Dimension::Literal(distance)),
-            }],
-            resolved: None,
-        },
-        native_options: BTreeMap::default(),
-        source_settings: BTreeMap::default(),
-    })))
+    Ok(FeatureOperation::MoveFaces(Box::new(
+        body_ops::MoveFaces::new(
+            selections::faces(faces)?,
+            body_ops::Transformation {
+                steps: vec![body_ops::TransformStep::Translate {
+                    direction: swept::direction(NonzeroVector3::from(direction))?,
+                    distance: Some(Dimension::Literal(distance)),
+                }],
+                ..body_ops::Transformation::new()
+            },
+        ),
+    )))
 }
 
 pub(super) fn hole(hole: &Hole) -> Projected<FeatureOperation> {
@@ -323,10 +312,7 @@ pub(super) fn hole(hole: &Hole) -> Projected<FeatureOperation> {
         resolved_in: BTreeMap::default(),
     };
     Ok(FeatureOperation::Hole(Box::new(new::Hole {
-        positions: new::HolePositions::Placed(hole.points.iter().map(center).collect()),
-        start: None,
         direction: Some(swept::direction(NonzeroVector3::from(hole.direction))?),
-        shape: new::HoleShape::Bore(bore(&hole.head, hole.diameter)),
         extent: match &hole.end {
             HoleEnd::Blind(length) => Some(Limit::Amount(Dimension::Literal(
                 Length::new(length.get()).ok_or("the length is invalid")?,
@@ -343,28 +329,23 @@ pub(super) fn hole(hole: &Hole) -> Projected<FeatureOperation> {
                 far: None,
             }),
         },
-        standard: None,
         thread: hole.thread.as_ref().map(|fields| new::ThreadSpec {
             standard: fields.standard.as_ref().map(|standard| new::StandardSize {
-                standard: standard.clone(),
-                kind: None,
                 size: fields.designation.clone().map(Dimension::Literal),
                 class: fields.class.clone(),
+                ..new::StandardSize::new(standard.clone())
             }),
-            major_diameter: None,
             minor_diameter: fields.minor_diameter.map(Dimension::Literal),
-            pitch_diameter: None,
             pitch: fields.pitch.map(Dimension::Literal),
-            hand: None,
-            length: None,
-            modeled: None,
+            ..new::ThreadSpec::new()
         }),
         targets: Some(cadmpeg_ir::design::options::Targets::unread(
             cadmpeg_ir::design::selection::Anchor::Input,
         )),
-        series: Vec::new(),
-        native_options: BTreeMap::default(),
-        source_settings: BTreeMap::default(),
+        ..new::Hole::new(
+            new::HolePositions::Placed(hole.points.iter().map(center).collect()),
+            new::HoleShape::Bore(bore(&hole.head, hole.diameter)),
+        )
     })))
 }
 
@@ -379,8 +360,8 @@ fn bore(head: &HoleHead, diameter: PositiveLength) -> new::Bore {
         HoleHead::Countersink { diameter, angle } => (
             new::HoleHead::Countersink(new::Cone {
                 diameter: Some(Dimension::Literal(diameter)),
-                depth: None,
                 angle: Some(Dimension::Literal(angle)),
+                ..new::Cone::new()
             }),
             None,
         ),
@@ -406,11 +387,8 @@ fn bore(head: &HoleHead, diameter: PositiveLength) -> new::Bore {
     new::Bore {
         diameter: Some(Dimension::Literal(diameter)),
         head: Some(head),
-        taper: None,
         bottom,
-        near_chamfer: None,
-        neck_chamfer: None,
-        far_chamfer: None,
+        ..new::Bore::new()
     }
 }
 
@@ -421,25 +399,16 @@ pub(super) fn thread(
     standard: Option<&NonBlankString>,
     designation: Option<&NonBlankString>,
 ) -> Projected<FeatureOperation> {
-    Ok(FeatureOperation::Thread(Box::new(new::Thread {
-        face: selections::faces(face)?,
-        start: None,
-        spec: new::ThreadSpec {
+    Ok(FeatureOperation::Thread(Box::new(new::Thread::new(
+        selections::faces(face)?,
+        new::ThreadSpec {
             standard: standard.map(|standard| new::StandardSize {
-                standard: standard.clone(),
-                kind: None,
                 size: designation.cloned().map(Dimension::Literal),
-                class: None,
+                ..new::StandardSize::new(standard.clone())
             }),
             major_diameter: diameter.map(Dimension::Literal),
-            minor_diameter: None,
-            pitch_diameter: None,
             pitch: pitch.map(Dimension::Literal),
-            hand: None,
-            length: None,
-            modeled: None,
+            ..new::ThreadSpec::new()
         },
-        native_options: BTreeMap::default(),
-        source_settings: BTreeMap::default(),
-    })))
+    ))))
 }

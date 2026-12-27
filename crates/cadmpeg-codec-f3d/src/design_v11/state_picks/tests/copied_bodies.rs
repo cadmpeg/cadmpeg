@@ -201,12 +201,7 @@ fn the_source_of_a_moved_body_resolves_in_the_input_state() {
         tessellations: Vec::new(),
         origin: StoredOrigin::Linked(Box::new(Link {
             source: Some(selections::selection(picks).unwrap()),
-            document: None,
-            transform: None,
-            scale: None,
-            associative: None,
-            state: None,
-            native_ref: None,
+            ..Link::new()
         })),
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),

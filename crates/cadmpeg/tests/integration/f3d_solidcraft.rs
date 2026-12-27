@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use cadmpeg_test_support::solidcraft;
-#[cfg(feature = "step")]
-use std::collections::BTreeMap;
 use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -131,8 +129,7 @@ fn rectangle_ir() -> CadIr {
                 container: None,
             },
         ))),
-        value: None,
-        reversed: None,
+        ..ConstructionInput::new()
     }];
     if plane.resolved.is_none() {
         plane.resolved = Some(design::frame(UnitVector3::Z_AXIS));
@@ -164,10 +161,7 @@ fn rectangle_ir() -> CadIr {
                 .collect(),
         ),
     };
-    let reference = Node::Reference(ParameterRef {
-        target: RefTarget::Parameter(width),
-        through: None,
-    });
+    let reference = Node::Reference(ParameterRef::new(RefTarget::Parameter(width)));
     let expression = Node::add(
         Node::mul(number(2.0, None::<UnitSymbol>), MulOp::Multiply, reference),
         AddOp::Add,
@@ -318,6 +312,7 @@ fn multi_config_ir() -> CadIr {
             value: Some(ParameterValue::Number(
                 FiniteReal::new(35.0).unwrap_or_else(|| panic!("35 is not finite")),
             )),
+            ..ParameterOverride::new()
         },
     );
     ir.design
@@ -335,11 +330,8 @@ fn stale_geometry_ir() -> CadIr {
     let body = ir.geometry.bodies[0].id.clone();
     let timeline = ir.design.containers[0].id().clone();
     ir.design.scopes[0].current = vec![CurrentState {
-        at: Position::Start(timeline),
         bodies: vec![body],
-        poses: BTreeMap::new(),
-        status: EvaluationStatus::Current,
-        native_ref: None,
+        ..CurrentState::new(Position::Start(timeline), EvaluationStatus::Current)
     }];
     let scope = ir.design.scopes[0].definition.clone();
     let base = configuration_id("base");

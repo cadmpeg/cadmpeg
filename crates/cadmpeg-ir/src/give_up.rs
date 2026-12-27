@@ -24,15 +24,15 @@ use cadmpeg_core::CodecError;
 use serde::Serialize;
 
 use crate::annotations::Removed;
-use crate::design::edit::listed::ListedBodies;
 use crate::design::evaluation::StateDelta;
 use crate::design::feature::FeatureOperation;
 use crate::design::refs::{EntityRef, Member, RecordRef};
 use crate::document::{ArenaHome, ArenaName, CadIr, Topology};
+use crate::identity_hash::FastBuildHasher;
 use crate::ids::{BodyId, ProductDefinitionId};
-use crate::index::identities::FastBuildHasher;
 use crate::native_refs;
 use crate::products::RepresentationContent;
+use crate::queries::listed::ListedBodies;
 use crate::report::loss::LossNote;
 use crate::schema::{ArenaRecord, EntitySchema};
 use crate::source_fidelity::SourceFidelity;
@@ -1245,7 +1245,7 @@ fn orphans(
 }
 
 fn unreached(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<BTreeSet<String>, CodecError> {
-    let mut unreached = crate::validate::carriers_parameterization::unreached_carriers(ctx, ir)?;
+    let mut unreached = crate::queries::carrier_use::unreached_carriers(ctx, ir)?;
     if ir.fragment {
         return Ok(unreached);
     }
@@ -1770,7 +1770,7 @@ fn withdrawn(
     delta: &StateDelta,
     gone: &BTreeSet<String>,
 ) -> Result<Withdrawn, CodecError> {
-    use crate::design::edit::states::{ids, reached, record_refs, select};
+    use crate::queries::entities::{ids, reached, record_refs, select};
 
     let named = |owner: Option<&ProductDefinitionId>| {
         owner.is_some_and(|owner| gone.contains(owner.as_str()))
@@ -1832,8 +1832,7 @@ fn withdrawn(
         .iter()
         .map(|body| body.id.clone())
         .partition(|body| bodies.contains(body.as_str()));
-    let malformed =
-        |error: crate::design::edit::EditError| CodecError::Malformed(error.to_string());
+    let malformed = |error: crate::queries::EditError| CodecError::Malformed(error.to_string());
     let kept = reached(&every, &staying).map_err(malformed)?;
     let leaving: BTreeSet<String> = reached(&every, &leaving)
         .map_err(malformed)?

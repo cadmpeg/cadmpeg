@@ -47,6 +47,7 @@ pub mod document;
 #[doc(hidden)]
 pub mod draft;
 pub mod drawings;
+pub mod edit;
 #[doc(hidden)]
 pub mod eval;
 pub mod examples;
@@ -54,6 +55,7 @@ pub mod geometry;
 pub(crate) mod give_up;
 pub mod hash;
 
+pub mod identity_hash;
 pub mod ids;
 #[doc(hidden)]
 pub mod index;
@@ -61,6 +63,7 @@ pub mod math;
 pub mod members;
 pub mod native;
 pub mod native_refs;
+mod normalize;
 mod one_zero;
 pub mod part21;
 pub mod physics;
@@ -70,6 +73,8 @@ pub mod presentation;
 pub mod process;
 pub mod products;
 mod provenance;
+#[doc(hidden)]
+pub mod queries;
 pub mod references;
 pub mod report;
 pub mod scalar;
@@ -134,7 +139,7 @@ pub use unknown::{NativeUnknownRecord, UnknownRecord};
 #[doc(hidden)]
 pub use validate::admit::{
     admit, admit_closed_topology, admit_with_annotations, admits_with_additional_native_identities,
-    Admission, CATIA_ADMISSION, DRAFT_CORE, RHINO_DRAFT, RHINO_INSTANCE,
+    Admission, ANNOTATED_DRAFT, DRAFT_CORE,
 };
 pub use validate::{validate_neutral, validate_neutral_with_source_fidelity};
 
@@ -260,3 +265,6 @@ pub mod reference_walk;
 /// Reproducible document fragments and stable finding signatures.
 #[doc(hidden)]
 pub mod repro;
+/// The strings that a serialized value holds.
+#[doc(hidden)]
+pub mod string_values;

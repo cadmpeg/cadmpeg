@@ -17,7 +17,7 @@ use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{
     EntityDefinition, Planar, PlanarCurve, SketchEntity, SketchLoop,
 };
-use cadmpeg_ir::design::options::NativeOptions;
+use cadmpeg_ir::design::regions::nesting::Nesting;
 use cadmpeg_ir::design::selection::{BoundaryUse, PickTarget};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
@@ -319,28 +319,18 @@ fn shape(records: &Records<'_>, text: &ReadFeature, source: &Source<'_>) -> Resu
     let mut used = BTreeSet::new();
     for output in &text.outputs {
         let body = records.stored.bodies(output.as_str()).ok_or(MISSING)?;
-        if body.unstated.is_some() {
-            return Err(MISSING);
-        }
         let first = faces.len();
-        for region in records.stored.children().stated_body_regions(output) {
-            if region.unstated.is_some() {
-                return Err(MISSING);
+        let shells = records.stored.children().complete_body_shells(output);
+        for shell in shells.ok_or(MISSING)?.into_iter().flatten() {
+            let shell = records.stored.shells(shell.as_str()).ok_or(MISSING)?;
+            if !shell.members.is_empty() {
+                return Err(NOT_FACES);
             }
-            for shell in region.stated_shells() {
-                let shell = records.stored.shells(shell.as_str()).ok_or(MISSING)?;
-                if shell.unstated.is_some() {
-                    return Err(MISSING);
+            for face in records.stored.children().stated_shell_faces(&shell.id) {
+                if faces.len() >= MAX_TEXT_FACES {
+                    return Err("it has more faces than one sketch states");
                 }
-                if !shell.members.is_empty() {
-                    return Err(NOT_FACES);
-                }
-                for face in records.stored.children().stated_shell_faces(&shell.id) {
-                    if faces.len() >= MAX_TEXT_FACES {
-                        return Err("it has more faces than one sketch states");
-                    }
-                    faces.push(rings(records, face, &mut used)?);
-                }
+                faces.push(rings(records, face, &mut used)?);
             }
         }
         placed_alike(
@@ -414,16 +404,11 @@ fn rings<'a>(
 }
 
 fn outer(rings: &[Ring]) -> Result<usize, Reason> {
-    let mut candidates = rings.iter().enumerate().filter(|(index, ring)| {
-        !rings
-            .iter()
-            .enumerate()
-            .any(|(other, reaching)| other != *index && ring.leaves_out(reaching))
-    });
-    match (candidates.next(), candidates.next()) {
-        (Some((index, _)), None) => Ok(index),
-        _ => Err("the outer loop of a face of its stored shape is not certain"),
-    }
+    Nesting::new(rings.len(), |outer, inner| {
+        !rings[outer].leaves_out(&rings[inner])
+    })
+    .outermost()
+    .ok_or("the outer loop of a face of its stored shape is not certain")
 }
 
 fn ring<'a>(
@@ -699,21 +684,12 @@ fn outline(text: &ReadFeature, shape: Shape, source: &Source<'_>) -> Result<Outl
                 ))
                 .map_err(CodecError::malformed)?;
                 boundary.push(BoundaryUse {
-                    entity: entity.clone(),
-                    fragment: None,
                     reversed: Some(reversed),
+                    ..BoundaryUse::new(entity.clone())
                 });
                 entities.push(SketchEntity {
-                    id: entity,
-                    sketch: sketch.clone(),
-                    definition: EntityDefinition::Free(curve),
-                    roles: Vec::new(),
                     construction: Some(false),
-                    centerline: None,
-                    native: None,
-                    native_options: NativeOptions::new(),
-                    source_settings: NativeOptions::new(),
-                    native_ref: None,
+                    ..SketchEntity::new(entity, sketch.clone(), EntityDefinition::Free(curve))
                 });
             }
             loops.push(SketchLoop::Boundary(boundary));

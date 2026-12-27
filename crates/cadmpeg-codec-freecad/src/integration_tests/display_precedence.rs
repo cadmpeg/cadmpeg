@@ -98,10 +98,7 @@ fn target(decoded: &DecodeResult, face: bool, path: &[&str]) -> InstanceTarget<A
         path: (!path.is_empty()).then(|| {
             OccurrencePath(
                 path.iter()
-                    .map(|object| PathStep {
-                        occurrence: StepRef::Occurrence(occurrence(decoded, object)),
-                        configuration: None,
-                    })
+                    .map(|object| PathStep::new(StepRef::Occurrence(occurrence(decoded, object))))
                     .collect(),
             )
         }),

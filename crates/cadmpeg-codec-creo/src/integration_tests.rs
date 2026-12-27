@@ -378,6 +378,24 @@ mod recovery;
 
 mod principal_units;
 
+fn unresolved_rotation_losses(
+    losses: &[cadmpeg_ir::report::loss::LossNote],
+    id: u32,
+) -> Vec<&cadmpeg_ir::report::loss::LossNote> {
+    losses
+        .iter()
+        .filter(|loss| {
+            [
+                crate::loss::CreoLossCode::CylinderRotationFrameUnresolved.kind(),
+                crate::loss::CreoLossCode::RevolutionCarrierUnresolved.kind(),
+                crate::loss::CreoLossCode::CylinderRotationEnvelopeUnresolved.kind(),
+            ]
+            .contains(&loss.code)
+                && loss.message.starts_with(&format!("Cylinder {id} "))
+        })
+        .collect()
+}
+
 #[test]
 fn compact_rotation_cylinder_decode_and_validation_share_admission() {
     let body = [
@@ -462,9 +480,10 @@ fn compact_rotation_cylinder_decode_and_validation_share_admission() {
                     assert_eq!(*cylinder.frame().axis().as_raw(), [0.0, -1.0, 0.0].into());
                 }
             } else {
-                assert!(result.report().losses.iter().any(|loss| {
-                    loss.code == crate::loss::CreoLossCode::CylinderRotationFrameUnresolved.kind()
-                }));
+                for id in [9, 11] {
+                    let losses = unresolved_rotation_losses(&result.report().losses, id);
+                    assert_eq!(losses.len(), 1, "{section} {losses:#?}");
+                }
                 for id in [9, 11] {
                     assert!(!result.ir().geometry.surfaces.iter().any(|surface| {
                         surface.id.as_str() == format!("creo:{namespace}:surface#{id}")
@@ -668,12 +687,61 @@ fn floating_cylinder_instances_share_bounded_frame_admission() {
                 }
             }
             if refusal != 0 {
-                assert!(result.report().losses.iter().any(|loss| {
-                    loss.code == crate::loss::CreoLossCode::CylinderRotationFrameUnresolved.kind()
-                }));
+                for id in [9, 11] {
+                    let losses = unresolved_rotation_losses(&result.report().losses, id);
+                    assert_eq!(losses.len(), 1, "{section} {losses:#?}");
+                }
             }
         }
     }
+}
+
+#[test]
+fn a_complete_rotation_frame_wins_over_a_coordinate_axis_frame() {
+    use crate::surface::cylinder_frame_readers::{
+        bounded_rotation_cylinder_frame, bounded_rotation_envelope,
+    };
+    let mut envelope = vec![0x18, 0x41, 0xe0, 0, 0, 0, 0, 0, 0, 0x12, 0x2f, 0x10, 0];
+    // The outline is 2^-13 off the patch, so the row has no complete-row reading.
+    envelope.extend([0x41, 0x20, 0, 0, 0, 0, 0, 0, 0x18]);
+    envelope.extend([0x41, 0xe0, 0, 0, 0, 0, 0, 0]);
+    envelope.extend([0x2f, 0, 0, 0x2f, 0, 0, 0x2f, 0x10, 0]);
+    let (bounds, corners, _) =
+        bounded_rotation_envelope(&envelope, &crate::scalar::ScalarCache::default())
+            .expect("coordinate-axis envelope");
+    let identity = cadmpeg_ir::units::FiniteVector::new([
+        1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0,
+    ])
+    .expect("finite frame");
+    let coordinate_axis = bounded_rotation_cylinder_frame(bounds, corners, identity, 2.0)
+        .expect("coordinate-axis frame");
+    assert_eq!(coordinate_axis.length().expect("bounded frame").get(), 4.5);
+
+    let mut payload = b"srf_array\0\xf8\x01".to_vec();
+    payload.extend([9, 0x24, 4, 0xf6, 0, 0]);
+    payload.extend(envelope);
+    payload.extend(b"\xe0\x00srf_prim_ptr(cylinder)\0\xe3\xe0\x02local_sys\0\xf9\x04\x03");
+    payload.extend([0x0f, 0x18, 0x19, 0x80, 0, 0, 0, 0, 0, 0]);
+    payload.extend([0x18, 0x0f, 0x18]);
+    payload.extend([0x32, 0x80, 0, 0, 0, 0, 0, 0, 0x18, 0x0f]);
+    payload.extend([0x18, 0x18, 0x18]);
+    payload.extend(b"\xe0\x02radius\0\x2f\x00\x00\xe1crv_array\0\xf3\xf8\0");
+    let result = decode(build_prt("c", &[("ND:0:VisibGeom:0", payload)]));
+    assert_valid(&result);
+    assert!(unresolved_rotation_losses(&result.report().losses, 9).is_empty());
+    let native = result
+        .ir()
+        .native
+        .namespace_any("creo")
+        .expect("native Creo");
+    let row = native.arenas()["surface_parameters"][0]
+        .fields()
+        .expect("surface parameter fields");
+    assert_eq!(
+        row["positional_cylinder_frame"]["length"],
+        cadmpeg_core::json!(3.5),
+        "{row:#?}"
+    );
 }
 
 #[test]

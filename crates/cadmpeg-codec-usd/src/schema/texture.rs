@@ -5,11 +5,9 @@
 
 use cadmpeg_ir::math::portable::Portable;
 
+use crate::schema::shading::{source, Source, MAX_CONNECTION_HOPS};
 use crate::schema::{attribute, Issues};
 use crate::stage::{Prim, Stage};
-
-// resource-cap: MAX_NETWORK_HOPS = 4
-const MAX_NETWORK_HOPS: usize = 16;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SlotKind {
@@ -110,6 +108,9 @@ pub(crate) struct Texture {
     pub(crate) transform: Transform2d,
     pub(crate) mapped: bool,
     pub(crate) repeat: [bool; 2],
+    unstated_wraps: Vec<String>,
+    scale: [f64; 4],
+    bias: [f64; 4],
 }
 
 impl Texture {
@@ -123,7 +124,48 @@ impl Texture {
             transform: Transform2d::IDENTITY,
             mapped: true,
             repeat: [true, true],
+            unstated_wraps: Vec::new(),
+            scale: [1.0; 4],
+            bias: [0.0; 4],
         }
+    }
+
+    /// Reads the wrap mode along each image axis. A texture states only
+    /// whether the image repeats or its edge does.
+    fn wrap(&mut self, stage: &Stage<'_>, node: &Prim<'_>, inputs: [&str; 2], issues: &mut Issues) {
+        for (repeat, input) in self.repeat.iter_mut().zip(inputs) {
+            let Some(mode) = text(stage, node, input, issues) else {
+                continue;
+            };
+            *repeat = !matches!(mode.as_str(), "clamp" | "black" | "constant");
+            if !matches!(mode.as_str(), "repeat" | "periodic" | "clamp") {
+                self.unstated_wraps.push(format!("{input} ({mode})"));
+            }
+        }
+    }
+
+    /// The shader inputs whose effect on a `kind` input the texture does not
+    /// state: a wrap mode, and a scale and bias of the texels.
+    pub(crate) fn approximated(&self, kind: SlotKind) -> Vec<String> {
+        let mut out = self.unstated_wraps.clone();
+        let read = match self.channel {
+            Some('g') => 1..2,
+            Some('b') => 2..3,
+            Some('a') => 3..4,
+            None if kind != SlotKind::Scalar => 0..3,
+            Some(_) | None => 0..1,
+        };
+        let (scale, bias) = (&self.scale[read.clone()], &self.bias[read]);
+        let is = |values: &[f64], stated: f64| values.iter().all(|value| *value == stated);
+        if kind == SlotKind::Normal && is(scale, 2.0) && is(bias, -1.0) {
+            return out;
+        }
+        for (input, values, neutral) in [("inputs:scale", scale, 1.0), ("inputs:bias", bias, 0.0)] {
+            if !is(values, neutral) {
+                out.push(input.to_owned());
+            }
+        }
+        out
     }
 }
 
@@ -131,21 +173,16 @@ fn shader_id(prim: &Prim<'_>, issues: &mut Issues) -> Option<String> {
     crate::schema::token(prim, "info:id", issues)
 }
 
-fn source<'s, 'l>(
+/// The `Shader` prim and its output that drive property `name` of `prim`.
+fn driver<'s, 'l>(
     stage: &'s Stage<'l>,
     prim: &'s Prim<'l>,
     name: &str,
 ) -> Option<(&'s Prim<'l>, String)> {
-    let (mut owner, mut property) = (prim, name.to_owned());
-    for _ in 0..MAX_NETWORK_HOPS {
-        let target = owner.connections(&property).into_iter().next()?;
-        let (next, next_property) = stage.find_property(&target)?;
-        if next_property.starts_with("outputs:") && next.type_name() == Some("Shader") {
-            return Some((next, next_property.to_owned()));
-        }
-        (owner, property) = (next, next_property.to_owned());
+    match source(stage, prim, name) {
+        Source::Output { shader, output, .. } => Some((shader, output)),
+        _ => None,
     }
-    None
 }
 
 fn value(
@@ -154,20 +191,13 @@ fn value(
     name: &str,
     issues: &mut Issues,
 ) -> Option<(crate::text::value::Typed, Option<usize>)> {
-    let (mut owner, mut property) = (prim, name.to_owned());
-    for _ in 0..MAX_NETWORK_HOPS {
-        match owner.connections(&property).into_iter().next() {
-            None => {
-                let value = attribute(owner, &property, issues)?;
-                return Some((value, owner.attribute_layer(&property)));
-            }
-            Some(target) => {
-                let (next, next_property) = stage.find_property(&target)?;
-                (owner, property) = (next, next_property.to_owned());
-            }
-        }
-    }
-    None
+    let (owner, property) = match source(stage, prim, name) {
+        Source::Property(owner, property) => (owner, property),
+        Source::Output { shader, output, .. } => (shader, output),
+        Source::Missing | Source::Endless => return None,
+    };
+    let value = attribute(owner, &property, issues)?;
+    Some((value, owner.attribute_layer(&property)))
 }
 
 fn text(stage: &Stage<'_>, prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Option<String> {
@@ -196,10 +226,6 @@ fn reals<const N: usize>(
     value.numbers()?.try_into().ok()
 }
 
-fn repeats(mode: Option<&str>) -> bool {
-    !matches!(mode, Some("clamp" | "black" | "constant"))
-}
-
 fn channel(output: &str) -> Option<char> {
     match output.strip_prefix("outputs:")? {
         "r" => Some('r'),
@@ -216,19 +242,19 @@ pub(crate) fn connected(
     name: &str,
     issues: &mut Issues,
 ) -> Option<Texture> {
-    let (mut node, mut output) = source(stage, shader, name)?;
+    let (mut node, mut output) = driver(stage, shader, name)?;
     let mut extracted = None;
-    for _ in 0..MAX_NETWORK_HOPS {
+    for _ in 0..MAX_CONNECTION_HOPS {
         let id = shader_id(node, issues)?;
         if id.starts_with("ND_normalmap") {
-            (node, output) = source(stage, node, "inputs:in")?;
+            (node, output) = driver(stage, node, "inputs:in")?;
         } else if id.starts_with("ND_extract_") {
             let index = reals::<1>(stage, node, "inputs:index", issues).map_or(0.0, |[i]| i);
             extracted = ['r', 'g', 'b', 'a']
                 .into_iter()
                 .zip([0.0, 1.0, 2.0, 3.0])
                 .find_map(|(channel, at)| (at == index).then_some(channel));
-            (node, output) = source(stage, node, "inputs:in")?;
+            (node, output) = driver(stage, node, "inputs:in")?;
         } else {
             break;
         }
@@ -238,10 +264,13 @@ pub(crate) fn connected(
         let (file, layer) = asset(stage, node, "inputs:file", issues)?;
         let mut texture = Texture::new(id, file, layer);
         texture.channel = channel(&output);
-        texture.repeat = [
-            repeats(text(stage, node, "inputs:wrapS", issues).as_deref()),
-            repeats(text(stage, node, "inputs:wrapT", issues).as_deref()),
-        ];
+        texture.wrap(stage, node, ["inputs:wrapS", "inputs:wrapT"], issues);
+        if let Some(scale) = reals(stage, node, "inputs:scale", issues) {
+            texture.scale = scale;
+        }
+        if let Some(bias) = reals(stage, node, "inputs:bias", issues) {
+            texture.bias = bias;
+        }
         coordinates(stage, node, "inputs:st", &mut texture, issues);
         return Some(texture);
     }
@@ -250,10 +279,12 @@ pub(crate) fn connected(
         let tiled = id.starts_with("ND_tiledimage_");
         let mut texture = Texture::new(id, file, layer);
         texture.channel = extracted;
-        texture.repeat = [
-            repeats(text(stage, node, "inputs:uaddressmode", issues).as_deref()),
-            repeats(text(stage, node, "inputs:vaddressmode", issues).as_deref()),
-        ];
+        texture.wrap(
+            stage,
+            node,
+            ["inputs:uaddressmode", "inputs:vaddressmode"],
+            issues,
+        );
         if tiled {
             if let Some(scale) = reals(stage, node, "inputs:uvtiling", issues) {
                 texture.transform.scale = scale;
@@ -274,7 +305,7 @@ fn operand(
     unauthored: f64,
     issues: &mut Issues,
 ) -> Option<(&'static str, [f64; 2])> {
-    let (connected, stated) = if source(stage, node, "inputs:in1").is_some() {
+    let (connected, stated) = if driver(stage, node, "inputs:in1").is_some() {
         ("inputs:in1", "inputs:in2")
     } else {
         ("inputs:in2", "inputs:in1")
@@ -290,10 +321,11 @@ fn transform(
     node: &Prim<'_>,
     id: &str,
     issues: &mut Issues,
-) -> Option<(Transform2d, &'static str)> {
+) -> Option<(Transform2d, bool, &'static str)> {
     let mut transform = Transform2d::IDENTITY;
+    let mut exact = true;
     let input = match id {
-        "UsdTransform2d" => {
+        "UsdTransform2d" | "ND_UsdTransform2d" => {
             if let Some(scale) = reals(stage, node, "inputs:scale", issues) {
                 transform.scale = scale;
             }
@@ -321,9 +353,53 @@ fn transform(
             }
             "inputs:in"
         }
+        "ND_place2d_vector2" => {
+            (transform, exact) = placed(stage, node, issues)?;
+            "inputs:texcoord"
+        }
         _ => return None,
     };
-    Some((transform, input))
+    Some((transform, exact, input))
+}
+
+/// The transform of a `MaterialX` `place2d` node, which divides by its scale
+/// about its pivot. Reads no node whose scale has a zero.
+fn placed(stage: &Stage<'_>, node: &Prim<'_>, issues: &mut Issues) -> Option<(Transform2d, bool)> {
+    let mut pair = |name: &str, unauthored: f64| {
+        reals::<2>(stage, node, name, issues).unwrap_or([unauthored; 2])
+    };
+    let pivot = pair("inputs:pivot", 0.0);
+    let offset = pair("inputs:offset", 0.0);
+    let scale = pair("inputs:scale", 1.0);
+    if scale.contains(&0.0) {
+        return None;
+    }
+    let [turn] = reals(stage, node, "inputs:rotate", issues).unwrap_or([0.0]);
+    let [order] = reals(stage, node, "inputs:operationorder", issues).unwrap_or([0.0]);
+    let scaling = Transform2d {
+        scale: scale.map(|scale| 1.0 / scale),
+        ..Transform2d::IDENTITY
+    };
+    let rotation = Transform2d {
+        rotation: 0.0 - turn,
+        ..Transform2d::IDENTITY
+    };
+    let shift = |by: [f64; 2]| Transform2d {
+        translation: by,
+        ..Transform2d::IDENTITY
+    };
+    let away = |by: [f64; 2]| shift(by.map(|value| 0.0 - value));
+    let steps = if order == 0.0 {
+        [scaling, rotation, away(offset)]
+    } else {
+        [away(offset), rotation, scaling]
+    };
+    let mut placed = (away(pivot), true);
+    for step in steps.iter().chain([&shift(pivot)]) {
+        let (next, exact) = step.after(&placed.0);
+        placed = (next, placed.1 && exact);
+    }
+    Some(placed)
 }
 
 fn coordinates(
@@ -333,15 +409,15 @@ fn coordinates(
     texture: &mut Texture,
     issues: &mut Issues,
 ) {
-    let Some((mut reader, _)) = source(stage, node, name) else {
+    let Some((mut reader, _)) = driver(stage, node, name) else {
         return;
     };
-    for _ in 0..MAX_NETWORK_HOPS {
+    for _ in 0..MAX_CONNECTION_HOPS {
         let Some(id) = shader_id(reader, issues) else {
             return;
         };
         match id.as_str() {
-            "UsdPrimvarReader_float2" => {
+            "UsdPrimvarReader_float2" | "ND_UsdPrimvarReader_vector2" => {
                 texture.coordinates = text(stage, reader, "inputs:varname", issues);
                 return;
             }
@@ -359,13 +435,13 @@ fn coordinates(
                 return;
             }
             other => {
-                let Some((inner, input)) = transform(stage, reader, other, issues) else {
+                let Some((inner, stated, input)) = transform(stage, reader, other, issues) else {
                     break;
                 };
                 let (transform, exact) = texture.transform.after(&inner);
                 texture.transform = transform;
-                texture.mapped &= exact;
-                let Some((next, _)) = source(stage, reader, input) else {
+                texture.mapped &= exact && stated;
+                let Some((next, _)) = driver(stage, reader, input) else {
                     return;
                 };
                 reader = next;

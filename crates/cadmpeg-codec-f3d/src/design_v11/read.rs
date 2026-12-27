@@ -993,7 +993,7 @@ impl<'a> Read<'a> {
     pub(super) fn sole_type(&self, stream: &str, record: u32) -> Option<&'a SegmentTypeData> {
         let mut types = self.index.design_types.iter().filter(|design_type| {
             native_stream(design_type.id()).is_some_and(|scope| {
-                crate::design::decode::meta::meta_scope_matches_bulk(scope, stream)
+                cadmpeg_f3d_native::ids::meta_stream_pairs_entry(scope, stream)
             }) && design_type
                 .entities
                 .values()
@@ -1153,20 +1153,14 @@ impl<'a> Read<'a> {
     }
 
     fn identifies_a_design_record(&self, scope: &'a DesignParameterScope, record: u32) -> bool {
-        let stream = native_stream(&scope.id)
-            .and_then(|stream| stream.strip_prefix("f3d:"))
-            .and_then(cadmpeg_core::text::percent_decoded);
+        let stream = native_stream(&scope.id).and_then(cadmpeg_f3d_native::ids::stream_entry_name);
         self.entity(scope, record)
             .zip(stream)
             .and_then(|(selection, stream)| {
                 self.sole_type(&stream, selection.identity_record_index())
             })
             .is_some_and(|identity| {
-                identity.version == 0
-                    && identity
-                        .type_guid
-                        .as_str()
-                        .eq_ignore_ascii_case(TRACKED_ENTITY_IDENTITY_TYPE_GUID)
+                identity.version == 0 && identity.is_type(TRACKED_ENTITY_IDENTITY_TYPE_GUID)
             })
     }
 
@@ -1285,10 +1279,9 @@ impl<'a> Read<'a> {
                         .and_then(|selected| selected.member_evidence.get(ordinal))
                         .and_then(Option::as_ref)
                     {
-                        pick.resolution = Some(PickResolution::Unresolved(UnresolvedPick {
-                            reason: unresolved_reason(unresolved.reason),
-                            candidates: None,
-                        }));
+                        pick.resolution = Some(PickResolution::Unresolved(UnresolvedPick::new(
+                            unresolved_reason(unresolved.reason),
+                        )));
                     }
                     return vec![pick];
                 };
@@ -1429,21 +1422,16 @@ impl<'a> Read<'a> {
         let picks = match together {
             None => Picks::Named(seeds),
             Some(together) => Picks::Rule {
-                terms: vec![RuleTerm {
-                    rule: SelectionRule::Native(cadmpeg_ir::codec_name!("f3d:operand_group")),
+                terms: vec![RuleTerm::new(
+                    SelectionRule::Native(cadmpeg_ir::codec_name!("f3d:operand_group")),
                     seeds,
-                    propagation: None,
-                }],
+                )],
                 excluded: Vec::new(),
                 resolved: Some(together),
             },
         };
         let at = self.face_state_anchor(scope, group).unwrap_or(selection.at);
-        Some(Selection {
-            at,
-            picks,
-            native: None,
-        })
+        Some(Selection::new(at, picks))
     }
 
     fn together(
@@ -1464,7 +1452,7 @@ impl<'a> Read<'a> {
                 let held = Self::input(scope, selected.state_id, selected.entity, *slot)?;
                 Some(Picked {
                     witness: Some(held.witness.clone()),
-                    ..selections::picked(PickTarget::Native { within: None })
+                    ..Picked::new(PickTarget::Native { within: None })
                 })
             })
             .collect::<Option<_>>()
@@ -1543,10 +1531,7 @@ impl<'a> Read<'a> {
         } = self.scope;
         let target = places.path(occurrence, definition)?;
         Some(PickContext::InContext {
-            assembly: DefinitionRef {
-                definition: definition.clone(),
-                configuration: None,
-            },
+            assembly: DefinitionRef::new(definition.clone()),
             own: component
                 .and_then(|component| places.placement(component, definition).ok().flatten()),
             target: Some(target),
@@ -1643,10 +1628,7 @@ impl<'a> Read<'a> {
         match below {
             Some(below) => PickContext::Occurrence(OccurrencePath(below)),
             None => PickContext::InContext {
-                assembly: DefinitionRef {
-                    definition: self.scope.definition.clone(),
-                    configuration: None,
-                },
+                assembly: DefinitionRef::new(self.scope.definition.clone()),
                 own,
                 target: (!target.0.is_empty()).then_some(target),
             },
@@ -1824,13 +1806,8 @@ impl<'a> Read<'a> {
         component: Option<&ProductDefinitionId>,
     ) -> Option<Picked> {
         Some(Picked {
-            target: PickTarget::Component,
             context: Some(PickContext::Occurrence(self.path(occurrence, component)?)),
-            native: None,
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
+            ..Picked::new(PickTarget::Component)
         })
     }
 
@@ -2312,10 +2289,7 @@ impl<'a> Read<'a> {
         if home == own {
             return None;
         }
-        let whole = |definition: &ProductDefinitionId| DefinitionRef {
-            definition: definition.clone(),
-            configuration: None,
-        };
+        let whole = |definition: &ProductDefinitionId| DefinitionRef::new(definition.clone());
         let Ok(target) = places.placement(home, definition) else {
             return Some(PickContext::Definition(whole(home)));
         };
@@ -2980,7 +2954,7 @@ impl<'a> Read<'a> {
     ) -> Option<Selection<O>> {
         let single_pick = |target: PickTarget| match member_record {
             Some(record) => named(target, record),
-            None => selections::picked(target),
+            None => Picked::new(target),
         };
         let picks = match profile {
             DesignSelectedProfile::Sketch(sketch) => {
@@ -2991,14 +2965,14 @@ impl<'a> Read<'a> {
             DesignSelectedProfile::Entities(entities) => entities
                 .iter()
                 .map(|id| {
-                    let pick = || selections::picked(PickTarget::SketchEntity(id.clone()));
+                    let pick = || Picked::new(PickTarget::SketchEntity(id.clone()));
                     self.entity_ids.contains(id).then(pick)
                 })
                 .collect::<Option<_>>()?,
             DesignSelectedProfile::SpatialEntities(entities) => entities
                 .iter()
                 .map(|id| {
-                    let pick = || selections::picked(PickTarget::SpatialSketchEntity(id.clone()));
+                    let pick = || Picked::new(PickTarget::SpatialSketchEntity(id.clone()));
                     self.spatial_entity_ids.contains(id).then(pick)
                 })
                 .collect::<Option<_>>()?,
@@ -3006,9 +2980,8 @@ impl<'a> Read<'a> {
                 .iter()
                 .map(|piece| {
                     let pick = || {
-                        let mut pick = selections::picked(PickTarget::SpatialSketchEntity(
-                            piece.entity.clone(),
-                        ));
+                        let mut pick =
+                            Picked::new(PickTarget::SpatialSketchEntity(piece.entity.clone()));
                         pick.domain = piece
                             .interval
                             .map(|[start, end]| PickDomain::EdgeInterval { start, end });
@@ -3048,7 +3021,7 @@ impl<'a> Read<'a> {
                 (self.sketches.contains(sketch)
                     && uses.all(|usage| self.entity_ids.contains(&usage.entity)))
                 .then(|| {
-                    selections::picked(PickTarget::SketchRegion {
+                    Picked::new(PickTarget::SketchRegion {
                         sketch: sketch.clone(),
                         region: region.clone(),
                     })
@@ -3519,7 +3492,7 @@ pub(super) fn named(target: PickTarget, record: impl Into<i64>) -> Picked {
             codec: cadmpeg_ir::codec_id!("f3d"),
             value: NativeNameValue::Integers(vec![record.into()]),
         }),
-        ..selections::picked(target)
+        ..Picked::new(target)
     }
 }
 
@@ -3702,11 +3675,10 @@ mod tests {
         let sketch = SketchId::mint("f3d:model:sketch#1").unwrap();
         let line = SketchEntityId::mint("f3d:model:sketch-entity#1").unwrap();
         let mut document = Document::new([scope(DesignFeatureKind::Revolve)]);
-        document.sketches.records = vec![Sketch {
-            id: sketch.clone(),
-            owner: FeatureId::mint("f3d:model:feature#sketch").unwrap(),
-            name: None,
-            plane: SketchPlane::Placed(Box::new(Construction::new(
+        document.sketches.records = vec![Sketch::new(
+            sketch.clone(),
+            FeatureId::mint("f3d:model:feature#sketch").unwrap(),
+            SketchPlane::Placed(Box::new(Construction::new(
                 Vec::new(),
                 Some(FrameValue {
                     origin: FinitePoint3::ZERO,
@@ -3715,31 +3687,16 @@ mod tests {
                     z_axis: UnitVector3::X_AXIS,
                 }),
             ))),
-            origin: None,
-            solve: SketchSolve {
-                state: None,
-                status: EvaluationStatus::Current,
-            },
-            loops: Vec::new(),
-            native_options: BTreeMap::default(),
-            source_settings: BTreeMap::default(),
-            native_ref: None,
-        }];
-        document.sketches.entities = vec![SketchEntity {
-            id: line.clone(),
+            SketchSolve::new(EvaluationStatus::Current),
+        )];
+        document.sketches.entities = vec![SketchEntity::new(
+            line.clone(),
             sketch,
-            definition: EntityDefinition::Free(PlanarCurve::Line {
+            EntityDefinition::Free(PlanarCurve::Line {
                 start: FinitePoint2::new(Point2::new(3.0, 5.0)).unwrap(),
                 end: FinitePoint2::new(Point2::new(3.0, 1.0)).unwrap(),
             }),
-            roles: Vec::new(),
-            construction: None,
-            centerline: None,
-            native: None,
-            native_options: BTreeMap::default(),
-            source_settings: BTreeMap::default(),
-            native_ref: None,
-        }];
+        )];
         with_read(&document, &BTreeSet::new(), |read| {
             let pick = named(PickTarget::SketchEntity(line.clone()), 1);
             assert_eq!(

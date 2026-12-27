@@ -691,8 +691,9 @@ fn encode_pbr_userdata(
     header_body.push(0);
     let archive_i32 = i32::try_from(archive_version.value()).unwrap_or(80);
     header_body.extend(archive_i32.to_le_bytes());
-    let writer_i32 = i32::try_from(super::OPENNURBS_WRITER_VERSION).unwrap_or(0);
-    header_body.extend(writer_i32.to_le_bytes());
+    let writer_u32 = u32::try_from(super::opennurbs_writer_version(archive_version))
+        .map_err(|_| CodecError::Malformed("the writer version exceeds u32".into()))?;
+    header_body.extend(writer_u32.to_le_bytes());
     let header_chunk = super::crc_chunk(TCODE_CLASS_USERDATA_HEADER, &header_body)?;
 
     let mut body = vec![CLASS_USERDATA_VERSION];

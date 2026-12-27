@@ -4,6 +4,7 @@
 
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_ir::design::regions::nesting::Nesting;
+use cadmpeg_ir::math::period::nearest_turn;
 use cadmpeg_ir::math::planar::{bounds, encloses};
 use cadmpeg_ir::math::portable::Portable;
 
@@ -96,7 +97,7 @@ fn size([u, v]: [Uv; 2]) -> f64 {
     (u[1] - u[0]).max(v[1] - v[0])
 }
 
-fn trim_curve(curve: &TrimCurve, range: [Uv; 2]) -> Result<Nurbs<2>, String> {
+fn trim_curve(curve: &TrimCurve) -> Result<Nurbs<2>, String> {
     let degree = usize::try_from(curve.degree).map_err(|_| "a trim degree overflows")?;
     if degree == 0 {
         return Err("a trim curve has degree zero".to_owned());
@@ -126,9 +127,9 @@ fn trim_curve(curve: &TrimCurve, range: [Uv; 2]) -> Result<Nurbs<2>, String> {
         .domain()
         .filter(|[low, high]| low < high)
         .ok_or("a trim curve has an empty domain")?;
-    let nurbs = match curve.range {
-        None => nurbs,
-        Some(range) if range == domain => nurbs,
+    match curve.range {
+        None => Ok(nurbs),
+        Some(range) if range == domain => Ok(nurbs),
         Some([low, high]) => {
             let slack = RANGE_SLACK * (domain[1] - domain[0]);
             if !(low < high && domain[0] - slack <= low && high <= domain[1] + slack) {
@@ -136,19 +137,9 @@ fn trim_curve(curve: &TrimCurve, range: [Uv; 2]) -> Result<Nurbs<2>, String> {
             }
             nurbs
                 .segment(low.max(domain[0]), high.min(domain[1]))
-                .ok_or("a trim range does not select a part of its curve")?
+                .ok_or_else(|| "a trim range does not select a part of its curve".to_owned())
         }
-    };
-    let slack = RANGE_SLACK * size(range);
-    let inside = samples(&nurbs).iter().all(|point| {
-        (0..2).all(|axis| {
-            range[axis][0] - slack <= point[axis] && point[axis] <= range[axis][1] + slack
-        })
-    });
-    if !inside {
-        return Err("a trim curve leaves the parameter range of the patch".to_owned());
     }
-    Ok(nurbs)
 }
 
 fn samples(curve: &Nurbs<2>) -> Vec<Uv> {
@@ -183,21 +174,27 @@ fn end(curve: &Nurbs<2>) -> Option<Uv> {
     curve.point_at(curve.domain()?[1])
 }
 
-fn trim_loops(patch: &PatchData, range: [Uv; 2]) -> Result<Vec<Vec<Nurbs<2>>>, String> {
-    if patch.trims.iter().map(Vec::len).sum::<usize>() > MAX_TRIM_CURVES {
+/// Whether `loops` can trim a patch whose parameter range is `range`: each
+/// curve is in the range, and each loop closes.
+pub(crate) fn check_trims(loops: &[Vec<Nurbs<2>>], range: [Uv; 2]) -> Result<(), String> {
+    let slack = RANGE_SLACK * size(range);
+    let closure = LOOP_CLOSURE * size(range);
+    if loops.iter().map(Vec::len).sum::<usize>() > MAX_TRIM_CURVES {
         return Err(format!(
             "the patch has more than {MAX_TRIM_CURVES} trim curves"
         ));
     }
-    let closure = LOOP_CLOSURE * size(range);
-    let mut loops = Vec::new();
-    for (index, curves) in patch.trims.iter().enumerate() {
-        let curves = curves
-            .iter()
-            .map(|curve| trim_curve(curve, range))
-            .collect::<Result<Vec<_>, _>>()?;
-        if curves.is_empty() {
-            continue;
+    if loops.is_empty() {
+        return Err("the trim loops hold no curve".to_owned());
+    }
+    for (index, curves) in loops.iter().enumerate() {
+        let inside = curves.iter().flat_map(samples).all(|point| {
+            (0..2).all(|axis| {
+                range[axis][0] - slack <= point[axis] && point[axis] <= range[axis][1] + slack
+            })
+        });
+        if !inside {
+            return Err("a trim curve leaves the parameter range of the patch".to_owned());
         }
         for (position, curve) in curves.iter().enumerate() {
             let next = &curves[(position + 1) % curves.len()];
@@ -208,11 +205,18 @@ fn trim_loops(patch: &PatchData, range: [Uv; 2]) -> Result<Vec<Vec<Nurbs<2>>>, S
                 return Err(format!("trim loop {index} does not close"));
             }
         }
-        loops.push(curves);
     }
-    if loops.is_empty() {
-        return Err("the trim loops hold no curve".to_owned());
-    }
+    Ok(())
+}
+
+fn trim_loops(patch: &PatchData, range: [Uv; 2]) -> Result<Vec<Vec<Nurbs<2>>>, String> {
+    let loops = patch
+        .trims
+        .iter()
+        .filter(|curves| !curves.is_empty())
+        .map(|curves| curves.iter().map(trim_curve).collect())
+        .collect::<Result<Vec<Vec<_>>, String>>()?;
+    check_trims(&loops, range)?;
     Ok(loops)
 }
 
@@ -240,6 +244,23 @@ pub(crate) fn reversed_loop(curves: &[Nurbs<2>]) -> Option<Vec<Nurbs<2>>> {
     curves.iter().rev().map(Nurbs::reversed).collect()
 }
 
+/// The nesting of closed `polygons`, none of them empty, in a parameter
+/// plane that repeats with `periods`.
+pub(crate) fn nesting(polygons: &[Vec<Uv>], periods: [Option<f64>; 2]) -> Nesting {
+    let reaches: Vec<[Uv; 2]> = polygons.iter().map(|polygon| bounds(polygon)).collect();
+    Nesting::new(polygons.len(), |outer, inner| {
+        let [low, high] = reaches[outer];
+        let mut probe = polygons[inner][SPAN_SAMPLES / 2 % polygons[inner].len()];
+        for axis in 0..2 {
+            if let Some(period) = periods[axis] {
+                let middle = low[axis].midpoint(high[axis]);
+                probe[axis] = nearest_turn(probe[axis], middle, period);
+            }
+        }
+        !outside([low, high], probe) && encloses(polygons[outer].iter().copied(), probe)
+    })
+}
+
 type FaceLoops = Vec<Vec<Nurbs<2>>>;
 
 /// The faces that `loops` bound by the even-odd rule: each loop at an even
@@ -259,15 +280,7 @@ fn faces(loops: Vec<Vec<Nurbs<2>>>, same_sense: bool) -> Result<(Vec<FaceLoops>,
     {
         return Err(format!("trim loop {index} encloses no area"));
     }
-    let probes: Vec<Uv> = polygons
-        .iter()
-        .map(|polygon| polygon[SPAN_SAMPLES / 2 % polygon.len()])
-        .collect();
-    let reaches: Vec<[Uv; 2]> = polygons.iter().map(|polygon| bounds(polygon)).collect();
-    let nesting = Nesting::new(loops.len(), |outer, inner| {
-        !outside(reaches[outer], probes[inner])
-            && encloses(polygons[outer].iter().copied(), probes[inner])
-    });
+    let nesting = nesting(&polygons, [None; 2]);
     let depth = |index: usize| nesting.around(index).len();
     let mut assumed = false;
     let mut oriented = Vec::with_capacity(loops.len());

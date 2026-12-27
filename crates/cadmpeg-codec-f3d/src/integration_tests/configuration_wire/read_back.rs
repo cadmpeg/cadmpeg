@@ -571,12 +571,9 @@ fn generator_spells_references_to_renamed_parameters_in_configuration_cells() {
         height_source,
         ParameterOverride {
             expression: Some(Expression::Neutral(Neutral(Node::Reference(
-                ParameterRef {
-                    target: RefTarget::Parameter(width),
-                    through: None,
-                },
+                ParameterRef::new(RefTarget::Parameter(width)),
             )))),
-            value: None,
+            ..ParameterOverride::new()
         },
     );
 
@@ -732,7 +729,7 @@ fn generator_preserves_a_rule_association_when_its_entry_moves() {
 fn patch_keeps_the_production_suppression_of_an_unbound_base_feature() {
     use std::io::Write;
 
-    use crate::layout::base_feature_wide_zero_body as layout;
+    use crate::layout::base_feature_wide_shifted_zero_body as layout;
     use crate::test_support::configuration_table::{root_record, with_root_segment_in};
     use crate::test_support::streams_fixture::{
         generated_design_base_feature_bulkstream, generated_design_base_feature_metastream,
@@ -741,11 +738,7 @@ fn patch_keeps_the_production_suppression_of_an_unbound_base_feature() {
     let (mut bulk, records) = generated_design_base_feature_bulkstream();
     let (index, start) = *records.last().unwrap();
     let start = usize::try_from(start).unwrap();
-    bulk[start + layout::ZERO_BODY_MARKER] = 1;
-    bulk[start + 29] = 1;
-    bulk[start + layout::SHARED_METADATA_MARKER] = 1;
-    bulk[start + layout::SHARED_METADATA_RECORD..start + layout::SHARED_METADATA_RECORD + 8]
-        .copy_from_slice(&985u64.to_le_bytes());
+    bulk[start + layout::PROLOGUE_FLAG] = 1;
     let mut metadata = generated_design_base_feature_metastream(&records);
     let prior = b"00000000-0000-0000-0000-000000001400";
     let at = metadata
@@ -905,7 +898,7 @@ fn patch_grows_a_feature_column_for_an_inactive_override() {
         feature.clone(),
         FeatureStateOverride {
             suppressed: Some(suppressed),
-            definition: None,
+            ..FeatureStateOverride::new()
         },
     );
     let (back, losses) = write_and_decode(&ir, Some(source.source_fidelity()));

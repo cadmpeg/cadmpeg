@@ -750,7 +750,7 @@ fn decode_protein_entry<'a>(
     let mut untyped_distance_properties = 0usize;
     let mut untyped_distance_textures = Vec::new();
     let source = protein_source(ctx, scan, &entry.name);
-    let losses: Vec<_> = source
+    let mut losses: Vec<_> = source
         .iter()
         .filter_map(|source| source.recovery_loss(&entry.name))
         .collect();
@@ -824,12 +824,25 @@ fn decode_protein_entry<'a>(
             )?);
         }
         let records = outcome.records;
+        let catalog = appearances_from_schema_records(&records)?;
+        losses.extend(
+            catalog
+                .unresolved_texture_messages()
+                .map(|message| F3dLossCode::MaterialTextureUnresolved.note(message)),
+        );
         let AppearanceCatalog {
             appearances: mut decoded,
             untyped_distances,
             untyped_distance_textures: untyped,
+            ambiguous_textures,
             ..
-        } = appearances_from_schema_records(&records)?;
+        } = catalog;
+        if !ambiguous_textures.is_empty() {
+            losses.push(F3dLossCode::MaterialTextureAmbiguous.note(format!(
+                "{} Protein texture GUID(s) name textures that differ; the first of each was used",
+                ambiguous_textures.len()
+            )));
+        }
         untyped_distance_properties = untyped_distances;
         untyped_distance_textures = untyped;
         phys_defs.extend(physical_materials_from_schema_records(
@@ -1403,11 +1416,6 @@ fn appearances_from_schema_records(
             &record.guid,
         )?))
     })?;
-    if let Some(guid) = catalog.ambiguous_textures.first() {
-        return Err(CodecError::malformed(format_args!(
-            "Protein texture asset {guid} has conflicting payloads"
-        )));
-    }
     if let Some(guid) = catalog.invalid_transparencies.first() {
         return Err(CodecError::malformed(format_args!(
             "Protein asset {guid} generic_transparency must be a scalar in [0, 1]"
@@ -1826,9 +1834,7 @@ fn body_presentation_versions(
         .types
         .iter()
         .filter(|row| {
-            row.type_guid.as_str().eq_ignore_ascii_case(
-                cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_GUID,
-            )
+            row.is_type(cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_GUID)
         })
         .flat_map(|row| {
             let version = row.version;
@@ -1851,9 +1857,7 @@ fn collect_body_appearances(
         .types
         .iter()
         .filter(|row| {
-            row.type_guid.as_str().eq_ignore_ascii_case(
-                cadmpeg_f3d_native::records::presentation::BREP_CONTAINER_TYPE_GUID,
-            )
+            row.is_type(cadmpeg_f3d_native::records::presentation::BREP_CONTAINER_TYPE_GUID)
         })
         .flat_map(|row| row.entities.values().copied())
         .collect::<BTreeSet<u64>>();
@@ -2824,12 +2828,9 @@ fn resolve_body_physical_materials(
             materials_by_id
                 .entry(material_id.clone())
                 .or_insert_with(|| PhysicalMaterial {
-                    id: material_id.clone(),
                     name: phys_def.name.clone(),
                     density: phys_def.density,
-                    static_friction: None,
-                    dynamic_friction: None,
-                    restitution: None,
+                    ..PhysicalMaterial::new(material_id.clone())
                 });
             let mass_id = cadmpeg_f3d_native::ids::body_mass_properties_id(&body);
             mass_by_body

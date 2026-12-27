@@ -87,15 +87,7 @@ pub(super) fn thickness_side(
     let Some(&first) = written.first() else {
         return Err("the sketch of the profile states no curve".to_owned());
     };
-    let curved_cw: BTreeSet<u32> = curves
-        .iter()
-        .filter(|(member, curve)| {
-            matches!(curve, PlanarCurve::Arc { .. } | PlanarCurve::Ellipse { .. })
-                && clockwise.contains(member)
-        })
-        .map(|(member, _)| *member)
-        .collect();
-    let Walk { against, assumed } = walk_chain(&chain, &member_keys, &[first], &curved_cw)?;
+    let Walk { against, assumed } = walk_chain(&chain, &member_keys, &[first], &clockwise)?;
     let side = if left ^ against {
         WallSide::Left
     } else {

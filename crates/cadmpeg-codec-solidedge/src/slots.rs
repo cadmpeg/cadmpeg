@@ -6,7 +6,9 @@ use cadmpeg_core::decode::View;
 use cadmpeg_ir::math::Vector3;
 
 use crate::layout::double_value;
-use crate::psm::{Cluster, TypeTable};
+use crate::psm::{Cluster, Object, TypeTable};
+
+use ScalarSlot::{Double, JDim, Measure};
 
 pub(crate) const EPS_CODE: f64 = 1e-9;
 pub(crate) const TAG_ONE: u32 = 0x10;
@@ -47,23 +49,68 @@ pub(crate) fn typed_list1_slot(bytes: &[u8], at: usize) -> Option<u32> {
         .then(|| View::u32_le_at(bytes, at.checked_add(12)?))?
 }
 
-pub(crate) fn scalar_object(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Option<f64> {
+pub(crate) fn named<'a, 't>(
+    cluster: &Cluster<'a>,
+    types: &'t TypeTable,
+    id: u32,
+    what: &str,
+) -> Result<(Object<'a>, &'t str), String> {
     if id == 0 {
-        return None;
+        return Err(format!("the {what} slot names no object"));
     }
-    let target = cluster.object(id)?;
-    match types.class_name(target.form, target.flags) {
-        Some(DOUBLE_CLASS) => double_object(cluster, types, id),
-        Some(DIMENSION_CLASS) => crate::dimension::value(target.bytes),
-        _ => None,
-    }
+    let object = cluster
+        .object(id)
+        .ok_or_else(|| format!("the {what} object {id:#x} is not in the cluster"))?;
+    let class = types
+        .class_name(object.form, object.flags)
+        .ok_or_else(|| format!("the {what} object {id:#x} has no class"))?;
+    Ok((object, class))
+}
+
+pub(crate) fn real_at(object: &Object<'_>, at: usize, what: &str) -> Result<f64, String> {
+    View::f64_le_at(object.bytes, at)
+        .filter(|value| value.is_finite())
+        .ok_or_else(|| format!("the {what} object does not hold a finite value"))
+}
+
+/// The value of a `CLSID_JDim` (§7.1).
+pub(crate) fn dimension_value(object: &Object<'_>, what: &str) -> Result<f64, String> {
+    crate::dimension::value(object.bytes)
+        .ok_or_else(|| format!("the {what} object is not a readable dimension"))
+}
+
+/// The class of the object that a scalar slot names: a `JDouble`, a dimension,
+/// or either of them.
+#[derive(Clone, Copy)]
+pub(crate) enum ScalarSlot {
+    Double,
+    JDim,
+    Measure,
+}
+
+pub(crate) fn scalar_object(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Option<f64> {
+    scalar_value(cluster, types, id, "", Measure).ok()
 }
 
 pub(crate) fn double_object(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Option<f64> {
-    cluster
-        .object_of_class(types, id, DOUBLE_CLASS)
-        .and_then(|target| View::f64_le_at(target.bytes, double_value::VALUE))
-        .filter(|value| value.is_finite())
+    scalar_value(cluster, types, id, "", Double).ok()
+}
+
+/// The value of the object `id` that a scalar slot of `kind` names (§6.1,
+/// §7.1).
+pub(crate) fn scalar_value(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    id: u32,
+    what: &str,
+    kind: ScalarSlot,
+) -> Result<f64, String> {
+    let (found, class) = named(cluster, types, id, what)?;
+    match (class, kind) {
+        (DOUBLE_CLASS, Double | Measure) => real_at(&found, double_value::VALUE, what),
+        (DIMENSION_CLASS, JDim | Measure) => dimension_value(&found, what),
+        _ => Err(format!("the {what} object is of class {class}")),
+    }
 }
 
 pub(crate) fn vec3_at(bytes: &[u8], at: usize) -> Option<Vector3> {

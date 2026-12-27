@@ -113,6 +113,7 @@ pub(crate) enum F3dLossCode {
     PlacementConstructionUntyped,
     WorkPlaneFrameUnbound,
     WorkPlaneInferredAxisAssumed,
+    JointOriginInferredAxisAssumed,
     WorkPlaneConstructionUnread,
     WorkPlaneThreePointUnchecked,
     WorkPlaneOffsetParentUnread,
@@ -196,6 +197,7 @@ pub(crate) enum F3dLossCode {
     SketchGeometryGroupMemberUnlisted,
     SketchGeometryGroupMemberUnbacklinked,
     ComponentInsertUnplaced,
+    ComponentInsertCurrentPoseAssumed,
     ComponentInsertOrderUnknown,
     ComponentInsertContainerAssumed,
     ComponentInsertLegacyFrameAssumed,
@@ -225,6 +227,7 @@ pub(crate) enum F3dLossCode {
     AssemblyLinkedMemberUnjoined,
     AssemblyAlignmentPartial,
     AssemblyJointOriginEnvelopeMatrixDiscarded,
+    AssemblyJointOriginFramesDisagree,
     AssemblyJointOriginIdentityMarkerDiscarded,
     AssemblyJointMotionUndecoded,
     AssemblyJointRestUnprojected,
@@ -274,6 +277,7 @@ pub(crate) enum F3dLossCode {
     AssemblyAdditionalOwnerMotionAssumed,
     AssemblyTailSlotUnverified,
     AssemblyScopeGrammarUnread,
+    AssemblyJointClaimedTwice,
     AssemblyOperandNestedPathRetained,
     AssemblyOperandPathWordAssumed,
     AssemblyLocatorPrefixFrameAssumed,
@@ -460,6 +464,7 @@ pub(crate) enum F3dLossCode {
     FeatureChamferSetConflict,
     /// A Chamfer set list is read with an assumption on its layout: class versions that select no known layout that fits it, or another assumed part of DR-460 or DR-1125.
     FeatureChamferSetLayoutAssumed,
+    FeatureChamferSetListUnread,
     EmbossControlsNative,
     FeatureShellAuxiliaryReferencesNative,
     EmbossPrefixUnparsed,
@@ -471,6 +476,8 @@ pub(crate) enum F3dLossCode {
     /// those of version 2.
     MeshCombineVersionAssumed,
     FeatureScopeEnvelopeSuperseded,
+    /// A record of a registered feature type has no admitted scope frame.
+    FeatureScopeEnvelopeUnparsed,
     ParameterUnprojected,
     ParameterTrailerFlagUninterpreted,
     /// Decoded parameters set the uninterpreted header flag at offset 21.
@@ -489,6 +496,8 @@ pub(crate) enum F3dLossCode {
     ParameterOwnerUnparsed,
     ParameterUnitUntyped,
     MaterialDistanceUnitUntyped,
+    MaterialTextureUnresolved,
+    MaterialTextureAmbiguous,
     FaceAppearanceAmbiguous,
     FaceAppearanceUnresolved,
     FaceAppearanceUnread,
@@ -997,6 +1006,12 @@ pub(crate) enum F3dLossCode {
     DesignIntentUndecoded,
     DesignIntentUnreadable,
     BodyDisplayNameAmbiguous,
+    BodyMapUnread,
+    BodyMapBlobUnmatched,
+    BodySelectorAmbiguous,
+    BodyOwnersUnread,
+    BodyPresentationUnread,
+    BodyVisibilityAmbiguous,
     BodyDisplayNameAssumed,
     BodyPresentationOwnerUnresolved,
     BodyPhysicalMaterialUnresolved,
@@ -1106,6 +1121,7 @@ impl F3dLossCode {
             Self::PlacementConstructionUntyped => "placement.construction-untyped",
             Self::WorkPlaneFrameUnbound => "work-plane.frame-unbound",
             Self::WorkPlaneInferredAxisAssumed => "work-plane.inferred-axis-assumed",
+            Self::JointOriginInferredAxisAssumed => "joint-origin.inferred-axis-assumed",
             Self::WorkPlaneConstructionUnread => "work-plane.construction-unread",
             Self::WorkPlaneThreePointUnchecked => "work-plane.three-point-unchecked",
             Self::WorkPlaneOffsetParentUnread => "work-plane.offset-parent-unread",
@@ -1185,6 +1201,9 @@ impl F3dLossCode {
                 "sketch.geometry-group-member-unbacklinked"
             }
             Self::ComponentInsertUnplaced => "assembly.component-insert-unplaced",
+            Self::ComponentInsertCurrentPoseAssumed => {
+                "assembly.component-insert-current-pose-assumed"
+            }
             Self::ComponentInsertOrderUnknown => "assembly.component-insert-order-unknown",
             Self::ComponentInsertContainerAssumed => "assembly.component-insert-container-assumed",
             Self::ComponentDefinitionRevised => "assembly.component-definition-revised",
@@ -1214,6 +1233,7 @@ impl F3dLossCode {
             Self::AssemblyJointOriginEnvelopeMatrixDiscarded => {
                 "assembly.joint-origin-envelope-matrix-discarded"
             }
+            Self::AssemblyJointOriginFramesDisagree => "assembly.joint-origin-frames-disagree",
             Self::AssemblyJointOriginIdentityMarkerDiscarded => {
                 "assembly.joint-origin-identity-marker-discarded"
             }
@@ -1263,6 +1283,7 @@ impl F3dLossCode {
             }
             Self::AssemblyTailSlotUnverified => "assembly.tail-slot-unverified",
             Self::AssemblyScopeGrammarUnread => "assembly.scope-grammar-unread",
+            Self::AssemblyJointClaimedTwice => "assembly.joint-claimed-twice",
             Self::AssemblyOperandNestedPathRetained => "assembly.operand-nested-path-retained",
             Self::AssemblyLocatorPrefixFrameAssumed => "assembly.locator-prefix-frame-assumed",
             Self::AssemblyOperandPathWordAssumed => "assembly.operand-path-word-assumed",
@@ -1491,7 +1512,9 @@ impl F3dLossCode {
             Self::FeatureFilletSetConflict => "feature.fillet-set-conflict",
             Self::FeatureChamferSetConflict => "feature.chamfer-set-conflict",
             Self::FeatureChamferSetLayoutAssumed => "feature.chamfer-set-layout-assumed",
+            Self::FeatureChamferSetListUnread => "feature.chamfer-set-list-unread",
             Self::FeatureScopeEnvelopeSuperseded => "feature.scope-envelope-superseded",
+            Self::FeatureScopeEnvelopeUnparsed => "feature.scope-envelope-unparsed",
             Self::FeaturePointDirectionInputsUnrepresented => {
                 "feature.point-direction-inputs-unrepresented"
             }
@@ -1547,6 +1570,8 @@ impl F3dLossCode {
             Self::ParameterOwnerUnparsed => "parameter.owner-unparsed",
             Self::ParameterUnitUntyped => "parameter.unit-untyped",
             Self::MaterialDistanceUnitUntyped => "material.distance-unit-untyped",
+            Self::MaterialTextureUnresolved => "material.texture-unresolved",
+            Self::MaterialTextureAmbiguous => "material.texture-ambiguous",
             Self::FaceAppearanceAmbiguous => "material.face-appearance-ambiguous",
             Self::FaceAppearanceUnresolved => "material.face-appearance-unresolved",
             Self::FaceAppearanceUnread => "material.face-appearance-unread",
@@ -2201,6 +2226,12 @@ impl F3dLossCode {
             Self::DesignIntentUndecoded => "design.intent-undecoded",
             Self::DesignIntentUnreadable => "design.intent-unreadable",
             Self::BodyDisplayNameAmbiguous => "design.body-display-name-ambiguous",
+            Self::BodyMapUnread => "design.body-map-unread",
+            Self::BodyMapBlobUnmatched => "design.body-map-blob-unmatched",
+            Self::BodySelectorAmbiguous => "geometry.body-selector-ambiguous",
+            Self::BodyOwnersUnread => "design.body-owners-unread",
+            Self::BodyPresentationUnread => "design.body-presentation-unread",
+            Self::BodyVisibilityAmbiguous => "design.body-visibility-ambiguous",
             Self::BodyDisplayNameAssumed => "design.body-display-name-assumed",
             Self::BodyPresentationOwnerUnresolved => "design.body-presentation-owner-unresolved",
             Self::BodyPhysicalMaterialUnresolved => "design.body-physical-material-unresolved",
@@ -2379,6 +2410,7 @@ impl F3dLossCode {
             | Self::BodyReferenceTailUntyped
             | Self::WorkPlaneFrameUnbound
             | Self::WorkPlaneInferredAxisAssumed
+            | Self::JointOriginInferredAxisAssumed
             | Self::WorkPlaneConstructionUnread
             | Self::WorkPlaneThreePointUnchecked
             | Self::WorkPlaneOffsetParentUnread
@@ -2450,6 +2482,7 @@ impl F3dLossCode {
             | Self::SketchGeometryGroupMemberUnlisted
             | Self::SketchGeometryGroupMemberUnbacklinked
             | Self::ComponentInsertUnplaced
+            | Self::ComponentInsertCurrentPoseAssumed
             | Self::ComponentInsertOrderUnknown
             | Self::ComponentInsertContainerAssumed
             | Self::ComponentInsertLegacyFrameAssumed
@@ -2472,6 +2505,7 @@ impl F3dLossCode {
             | Self::ComponentReferenceContextAssumed
             | Self::AssemblyAlignmentPartial
             | Self::AssemblyJointOriginEnvelopeMatrixDiscarded
+            | Self::AssemblyJointOriginFramesDisagree
             | Self::AssemblyJointOriginIdentityMarkerDiscarded
             | Self::AssemblyLinkedMemberUnjoined
             | Self::AssemblyJointUnprojected
@@ -2514,6 +2548,7 @@ impl F3dLossCode {
             | Self::AssemblyAdditionalOwnerMotionAssumed
             | Self::AssemblyTailSlotUnverified
             | Self::AssemblyScopeGrammarUnread
+            | Self::AssemblyJointClaimedTwice
             | Self::AssemblyOperandNestedPathRetained
             | Self::AssemblyLocatorPrefixFrameAssumed
             | Self::AssemblyOperandPathWordAssumed
@@ -2648,7 +2683,9 @@ impl F3dLossCode {
             | Self::FeatureFilletSetConflict
             | Self::FeatureChamferSetConflict
             | Self::FeatureChamferSetLayoutAssumed
+            | Self::FeatureChamferSetListUnread
             | Self::FeatureScopeEnvelopeSuperseded
+            | Self::FeatureScopeEnvelopeUnparsed
             | Self::ParameterUnprojected
             | Self::ParameterOwnerUnparsed
             | Self::ParameterOwnerUnrecognized
@@ -2666,6 +2703,8 @@ impl F3dLossCode {
             | Self::ParameterOwnerUnstored
             | Self::ParameterUnitUntyped
             | Self::MaterialDistanceUnitUntyped
+            | Self::MaterialTextureUnresolved
+            | Self::MaterialTextureAmbiguous
             | Self::FaceAppearanceAmbiguous
             | Self::BodyOpacityNative
             | Self::BodyDisplayAssumed
@@ -3056,6 +3095,12 @@ impl F3dLossCode {
             | Self::ContainerDirectoryRecovered
             | Self::UnindexedRecordsRetained
             | Self::BodyDisplayNameAmbiguous
+            | Self::BodyMapUnread
+            | Self::BodyMapBlobUnmatched
+            | Self::BodySelectorAmbiguous
+            | Self::BodyOwnersUnread
+            | Self::BodyPresentationUnread
+            | Self::BodyVisibilityAmbiguous
             | Self::BodyDisplayNameAssumed
             | Self::WorkPlaneDisplayNameAmbiguous
             | Self::WorkPlaneDisplayNameUndecoded
@@ -3368,6 +3413,7 @@ impl F3dLossCode {
             | Self::BaseFlangeSideAssumed
             | Self::WorkPlaneFrameUnbound
             | Self::WorkPlaneInferredAxisAssumed
+            | Self::JointOriginInferredAxisAssumed
             | Self::WorkPlaneConstructionUnread
             | Self::WorkPlaneThreePointUnchecked
             | Self::WorkPlaneOffsetParentUnread
@@ -3437,7 +3483,9 @@ impl F3dLossCode {
             | Self::FeatureFilletSetConflict
             | Self::FeatureChamferSetConflict
             | Self::FeatureChamferSetLayoutAssumed
+            | Self::FeatureChamferSetListUnread
             | Self::FeatureScopeEnvelopeSuperseded
+            | Self::FeatureScopeEnvelopeUnparsed
             | Self::ParameterUnprojected
             | Self::ParameterOwnerUnrecognized
             | Self::ParameterTrailerFlagUninterpreted
@@ -3752,6 +3800,7 @@ impl F3dLossCode {
             | Self::FeaturePatternInstanceSearchCapped
             | Self::AssemblyAlignmentPartial
             | Self::AssemblyJointOriginEnvelopeMatrixDiscarded
+            | Self::AssemblyJointOriginFramesDisagree
             | Self::AssemblyJointOriginIdentityMarkerDiscarded
             | Self::AssemblyLinkedMemberUnjoined
             | Self::AssemblyJointUnprojected
@@ -3794,6 +3843,7 @@ impl F3dLossCode {
             | Self::AssemblyAdditionalOwnerMotionAssumed
             | Self::AssemblyTailSlotUnverified
             | Self::AssemblyScopeGrammarUnread
+            | Self::AssemblyJointClaimedTwice
             | Self::AssemblyOperandNestedPathRetained
             | Self::AssemblyLocatorPrefixFrameAssumed
             | Self::AssemblyOperandPathWordAssumed
@@ -3801,7 +3851,9 @@ impl F3dLossCode {
             | Self::AssemblyRootPathIdentitiesNative
             | Self::HistoryOnlyBodyOmitted
             | Self::ConsumedBodyEndAssumed => LossTaxonomy::FeatureHistoryRetained,
-            Self::MaterialDistanceUnitUntyped => LossTaxonomy::MaterialNotTransferred,
+            Self::MaterialDistanceUnitUntyped
+            | Self::MaterialTextureUnresolved
+            | Self::MaterialTextureAmbiguous => LossTaxonomy::MaterialNotTransferred,
             Self::FaceAppearanceAmbiguous
             | Self::BodyOpacityNative
             | Self::BodyDisplayAssumed
@@ -3827,6 +3879,7 @@ impl F3dLossCode {
             | Self::LocalOccurrenceExpansionLimit
             | Self::LocalOccurrenceUnplaced
             | Self::ComponentInsertUnplaced
+            | Self::ComponentInsertCurrentPoseAssumed
             | Self::ComponentInsertOrderUnknown
             | Self::ComponentInsertContainerAssumed
             | Self::ComponentInsertLegacyFrameAssumed
@@ -3880,6 +3933,12 @@ impl F3dLossCode {
             | Self::MeshAttributeNotTransferred
             | Self::TsplineRadialMapUnresolved
             | Self::BodyDisplayNameAmbiguous
+            | Self::BodyMapUnread
+            | Self::BodyMapBlobUnmatched
+            | Self::BodySelectorAmbiguous
+            | Self::BodyOwnersUnread
+            | Self::BodyPresentationUnread
+            | Self::BodyVisibilityAmbiguous
             | Self::BodyDisplayNameAssumed
             | Self::WorkPlaneDisplayNameAmbiguous
             | Self::WorkPlaneDisplayNameUndecoded => LossTaxonomy::AttributesNotTransferred,
@@ -3958,6 +4017,9 @@ impl F3dLossCode {
     const fn strict_floor(self) -> Option<Severity> {
         match self {
             Self::SketchOwnerConflict
+            | Self::BodyMapBlobUnmatched
+            | Self::BodyMapUnread
+            | Self::BodySelectorAmbiguous
             | Self::DesignIntentUnreadable
             | Self::ContainerDirectoryRecovered => Some(Severity::Warning),
             _ => None,
@@ -3997,7 +4059,10 @@ mod tests {
     use super::F3dLossCode;
     use std::collections::BTreeSet;
 
-    const FLOOR_CODES: [F3dLossCode; 3] = [
+    const FLOOR_CODES: [F3dLossCode; 6] = [
+        F3dLossCode::BodyMapBlobUnmatched,
+        F3dLossCode::BodyMapUnread,
+        F3dLossCode::BodySelectorAmbiguous,
         F3dLossCode::SketchOwnerConflict,
         F3dLossCode::DesignIntentUnreadable,
         F3dLossCode::ContainerDirectoryRecovered,
@@ -4105,6 +4170,7 @@ mod tests {
                 "placement.construction-untyped",
                 "work-plane.frame-unbound",
                 "work-plane.inferred-axis-assumed",
+                "joint-origin.inferred-axis-assumed",
                 "work-plane.construction-unread",
                 "work-plane.three-point-unchecked",
                 "work-plane.offset-parent-unread",
@@ -4173,6 +4239,7 @@ mod tests {
                 "sketch.geometry-group-member-unlisted",
                 "sketch.geometry-group-member-unbacklinked",
                 "assembly.component-insert-unplaced",
+                "assembly.component-insert-current-pose-assumed",
                 "assembly.component-insert-order-unknown",
                 "assembly.component-insert-container-assumed",
                 "assembly.legacy-insert-frame-assumed",
@@ -4197,6 +4264,7 @@ mod tests {
                 "assembly.linked-member-unjoined",
                 "assembly.alignment-partial",
                 "assembly.joint-origin-envelope-matrix-discarded",
+                "assembly.joint-origin-frames-disagree",
                 "assembly.joint-origin-identity-marker-discarded",
                 "assembly.joint-motion-undecoded",
                 "assembly.joint-rest-unprojected",
@@ -4240,6 +4308,7 @@ mod tests {
                 "assembly.additional-owner-motion-assumed",
                 "assembly.tail-slot-unverified",
                 "assembly.scope-grammar-unread",
+                "assembly.joint-claimed-twice",
                 "assembly.operand-nested-path-retained",
                 "assembly.operand-path-word-assumed",
                 "assembly.locator-prefix-frame-assumed",
@@ -4405,6 +4474,7 @@ mod tests {
                 "feature.fillet-set-conflict",
                 "feature.chamfer-set-conflict",
                 "feature.chamfer-set-layout-assumed",
+                "feature.chamfer-set-list-unread",
                 "feature.emboss-controls-native",
                 "feature.shell-auxiliary-references-native",
                 "feature.emboss-prefix-unparsed",
@@ -4414,6 +4484,7 @@ mod tests {
                 "feature.mesh-cut-side-assumed",
                 "feature.mesh-combine-version-assumed",
                 "feature.scope-envelope-superseded",
+                "feature.scope-envelope-unparsed",
                 "parameter.unprojected",
                 "parameter.trailer-flag-uninterpreted",
                 "parameter.header-flag-uninterpreted",
@@ -4431,6 +4502,8 @@ mod tests {
                 "parameter.owner-unparsed",
                 "parameter.unit-untyped",
                 "material.distance-unit-untyped",
+                "material.texture-unresolved",
+                "material.texture-ambiguous",
                 "material.face-appearance-ambiguous",
                 "material.face-appearance-unresolved",
                 "material.face-appearance-unread",
@@ -4888,6 +4961,12 @@ mod tests {
                 "design.intent-undecoded",
                 "design.intent-unreadable",
                 "design.body-display-name-ambiguous",
+                "design.body-map-unread",
+                "design.body-map-blob-unmatched",
+                "geometry.body-selector-ambiguous",
+                "design.body-owners-unread",
+                "design.body-presentation-unread",
+                "design.body-visibility-ambiguous",
                 "design.body-display-name-assumed",
                 "design.body-presentation-owner-unresolved",
                 "design.body-physical-material-unresolved",

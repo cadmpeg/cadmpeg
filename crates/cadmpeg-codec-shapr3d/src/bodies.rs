@@ -29,6 +29,8 @@ use cadmpeg_parasolid::deltas::replay::MainLine;
 use cadmpeg_parasolid::records::deltas::DeltasEnd;
 use cadmpeg_parasolid::records::node_type::{ATTRIB_DEF, ATT_DEF_ID};
 use cadmpeg_parasolid::records::{DeltasRecords, PrimaryRecords};
+use cadmpeg_parasolid::stream;
+use cadmpeg_parasolid::stream::{description_kind, holds_no_node, DescriptionKind, TransmitForm};
 use cadmpeg_parasolid::xt::attribute::{attribute_facts_with_primary, AttributeUnresolved};
 use cadmpeg_parasolid::xt::driver::{XtHost, XtHostHooks};
 use cadmpeg_parasolid::xt::emitted::project::site::BoundaryCompletion;
@@ -44,9 +46,6 @@ use cadmpeg_parasolid::xt::node_kind::NodeKind;
 use cadmpeg_parasolid::xt::policy::{
     EmittedProjectionHost, IdentityCandidate, ParasolidProjectionPolicy, XtExactness, XtKeySources,
     XtProjectionSite,
-};
-use cadmpeg_parasolid::xt::stream::{
-    self, description_kind, holds_no_node, DescriptionKind, TransmitForm,
 };
 use cadmpeg_parasolid::xt::transfer::attribute::{
     attach_attributes, stream_attributes, StreamAttributes,
@@ -126,12 +125,7 @@ pub(crate) fn decode_bodies(
         source_fidelity.attach_native_unknown_records(ir, "shapr3d", sink.unknowns, ctx)?;
     }
     if !sink.given_up.is_empty() {
-        losses.extend(GivenUpPart::commit_all(
-            sink.given_up,
-            ctx,
-            ir,
-            source_fidelity,
-        )?);
+        GivenUpPart::commit_all(sink.given_up, ctx, ir, source_fidelity, losses)?;
     }
 
     let transferred = !ir.geometry.bodies.is_empty()
@@ -1085,25 +1079,13 @@ fn decode_one_body(
     for body in &mut geometry.bodies {
         apply_source_overrides(body, source);
     }
-    let body_by_region: BTreeMap<String, BodyId> = geometry
-        .regions
-        .iter()
-        .map(|region| (region.id.as_str().to_owned(), region.body.clone()))
-        .collect();
-    let body_by_shell: BTreeMap<String, BodyId> = geometry
-        .shells
-        .iter()
-        .filter_map(|shell| {
-            let body = body_by_region.get(shell.region.as_str())?.clone();
-            Some((shell.id.as_str().to_owned(), body))
-        })
-        .collect();
-    let mut faces_by_body: BTreeMap<String, Vec<(FaceId, Option<i64>)>> = BTreeMap::new();
+    let owners = geometry.body_owners();
+    let mut faces_by_body: BTreeMap<&str, Vec<(FaceId, Option<i64>)>> = BTreeMap::new();
     for face in &geometry.faces {
         let node_id = host.face_node_ids.get(face.id.as_str()).copied();
-        if let Some(body_id) = body_by_shell.get(face.shell.as_str()) {
+        if let Some(body_id) = owners.of_face(face) {
             faces_by_body
-                .entry(body_id.as_str().to_owned())
+                .entry(body_id.as_str())
                 .or_default()
                 .push((face.id.clone(), node_id));
         }

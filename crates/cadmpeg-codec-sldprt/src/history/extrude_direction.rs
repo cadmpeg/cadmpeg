@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Finite B-rep witnesses for implicit extrusion travel.
 
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::cell::OnceCell;
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::WorkBudget;
+use cadmpeg_ir::design::regions::linear_form::Side;
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::planar::ray_crosses;
@@ -15,7 +17,7 @@ use cadmpeg_ir::topology::{Face, Sense};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FinitePoint2;
 
-use crate::resolved_features::transforms::Frame;
+use crate::frame::Frame;
 
 const EPS_CARRIER_DISTANCE: f64 = 1.0e-6;
 const EPS_BOUNDARY_DISTANCE: f64 = 1.0e-4;
@@ -257,15 +259,8 @@ fn verdict(swept: &Swept, witness: &Witness, work: &WorkBudget) -> Option<bool> 
         .reversed_join()
         .then(|| witness.solid.span(swept.origin, normal))
         .flatten()
-        .and_then(|(lowest, highest)| {
-            if lowest >= -EPS_SOLID_SIDE && highest > EPS_SOLID_SIDE {
-                Some(false)
-            } else if highest <= EPS_SOLID_SIDE && lowest < -EPS_SOLID_SIDE {
-                Some(true)
-            } else {
-                None
-            }
-        });
+        .and_then(|(lowest, highest)| Side::of([lowest, highest], EPS_SOLID_SIDE).positive())
+        .map(|ahead| !ahead);
     if let Some(holds) = side {
         return work.charge().then_some(holds);
     }
@@ -439,34 +434,12 @@ fn evidence(
     if !work.charge_by(indexing_work) {
         return None;
     }
-    let surfaces: HashMap<_, _> = geometry
-        .surfaces
-        .iter()
-        .map(|s| (&s.id, &s.geometry))
-        .collect();
+    let records = TopologyRecords::new(geometry);
     let owners = geometry.body_owners();
     let body_transforms: HashMap<_, _> = geometry
         .bodies
         .iter()
         .map(|b| (&b.id, b.transform.unwrap_or_else(Transform::identity)))
-        .collect();
-    let loops: HashMap<_, _> = geometry.loops.iter().map(|l| (&l.id, l)).collect();
-    let coedges: HashMap<_, _> = geometry.coedges.iter().map(|c| (&c.id, c)).collect();
-    let edges: HashMap<_, _> = geometry.edges.iter().map(|e| (&e.id, e)).collect();
-    let vertices: HashMap<_, _> = geometry
-        .vertices
-        .iter()
-        .map(|v| (&v.id, &v.point))
-        .collect();
-    let points: HashMap<_, _> = geometry
-        .points
-        .iter()
-        .map(|p| (&p.id, p.position().get()))
-        .collect();
-    let curves: HashMap<_, _> = geometry
-        .curves
-        .iter()
-        .map(|c| (&c.id, &c.geometry))
         .collect();
     let mut result = Vec::new();
     let solid_work = WorkBudget::new(MAX_WITNESS_WORK);
@@ -490,8 +463,8 @@ fn evidence(
         };
         for coedge in face_loops
             .iter()
-            .filter_map(|lid| loops.get(lid))
-            .flat_map(|loop_| loop_.coedges())
+            .filter_map(|lid| records.loops(lid.as_str()))
+            .flat_map(cadmpeg_ir::topology::Loop::coedges)
         {
             if solid.unknown {
                 break;
@@ -500,16 +473,19 @@ fn evidence(
                 solid.unknown = true;
                 break;
             }
-            let Some(edge) = coedges.get(coedge).and_then(|c| edges.get(&c.edge)) else {
+            let Some(edge) = records
+                .coedges(coedge.as_str())
+                .and_then(|c| records.edges(c.edge.as_str()))
+            else {
                 solid.unknown = true;
                 continue;
             };
             if let Some(ends) = edge.ends.as_ref() {
                 for vertex in [&ends.start, &ends.end] {
-                    match vertices
-                        .get(vertex)
-                        .and_then(|point| points.get(point))
-                        .and_then(|point| transform.apply_point(*point))
+                    match records
+                        .vertices(vertex.as_str())
+                        .and_then(|v| records.points(v.point.as_str()))
+                        .and_then(|point| transform.apply_point(point.position().get()))
                     {
                         Some(point) => solid.points.push(point.get()),
                         None => solid.unknown = true,
@@ -519,8 +495,8 @@ fn evidence(
             }
             match edge
                 .curve()
-                .and_then(|c| curves.get(c))
-                .and_then(|c| c.solved())
+                .and_then(|c| records.curves(c.as_str()))
+                .and_then(|c| c.geometry.solved())
             {
                 Some(SolvedCurveGeometry::Circle(circle)) => solid.circle(
                     &transform,
@@ -549,8 +525,10 @@ fn evidence(
                 _ => solid.unknown = true,
             }
         }
-        let Some(SolvedSurfaceGeometry::Plane(plane)) =
-            surfaces.get(&face.surface).and_then(|s| s.solved())
+        let Some(SolvedSurfaceGeometry::Plane(plane)) = records
+            .surfaces(face.surface.as_str())
+            .map(|s| &s.geometry)
+            .and_then(|s| s.solved())
         else {
             continue;
         };
@@ -576,7 +554,7 @@ fn evidence(
         };
         for lid in face_loops {
             let polygon = (|| {
-                let loop_ = loops.get(lid)?;
+                let loop_ = records.loops(lid.as_str())?;
                 let mut polygon = Vec::new();
                 let mut first = None;
                 let mut previous = None;
@@ -584,11 +562,15 @@ fn evidence(
                     if !work.charge() {
                         return None;
                     }
-                    let coedge = coedges.get(cid)?;
-                    let edge = edges.get(&coedge.edge)?;
+                    let coedge = records.coedges(cid.as_str())?;
+                    let edge = records.edges(coedge.edge.as_str())?;
                     let (a, b) = edge.ends.as_ref()?.along(coedge.sense);
-                    let ap = transform.apply_point(*points.get(vertices.get(a)?)?)?.get();
-                    let bp = transform.apply_point(*points.get(vertices.get(b)?)?)?.get();
+                    let place = |vertex: &cadmpeg_ir::ids::VertexId| {
+                        let point = records.vertices(vertex.as_str())?.point.as_str();
+                        let point = records.points(point)?.position().get();
+                        Some(transform.apply_point(point)?.get())
+                    };
+                    let (ap, bp) = (place(a)?, place(b)?);
                     cap.vertices.extend([ap, bp]);
                     if previous.is_some_and(|p| p != a) {
                         return None;
@@ -596,7 +578,7 @@ fn evidence(
                     first.get_or_insert(a);
                     previous = Some(b);
                     if !matches!(
-                        curves.get(edge.curve()?)?.solved(),
+                        records.curves(edge.curve()?.as_str())?.geometry.solved(),
                         Some(SolvedCurveGeometry::Line(_))
                     ) {
                         return None;

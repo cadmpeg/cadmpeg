@@ -5,8 +5,9 @@ use cadmpeg_ir::geometry::{Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::CadIr;
 
+use crate::loss::StepLossCode;
 use crate::test_support::exchange::{decode_source, export, written_step};
-use crate::test_support::reports_loss;
+use crate::test_support::{has_loss, reports_loss};
 use crate::StepSchema;
 
 fn whole_patch_sheet() -> CadIr {
@@ -14,21 +15,17 @@ fn whole_patch_sheet() -> CadIr {
     use cadmpeg_ir::topology::{Body, BodyKind, Face, FaceLoops, Region, Sense, Shell};
     let id = |kind: &str| format!("test:model:{kind}#sheet");
     let mut ir = CadIr::empty();
-    ir.geometry.surfaces.push(Surface {
-        id: SurfaceId::mint(id("surface")).unwrap(),
-        geometry: SurfaceGeometry::Solved(crate::test_support::curve_bounded::unit_square_patch()),
-        source_object: None,
-    });
-    ir.geometry.faces.push(Face {
-        id: FaceId::mint(id("face")).unwrap(),
-        shell: ShellId::mint(id("shell")).unwrap(),
-        surface: SurfaceId::mint(id("surface")).unwrap(),
-        sense: Sense::Forward,
-        loops: FaceLoops::unspecified(Vec::new()),
-        name: None,
-        color: None,
-        tolerance: None,
-    });
+    ir.geometry.surfaces.push(Surface::new(
+        SurfaceId::mint(id("surface")).unwrap(),
+        SurfaceGeometry::Solved(crate::test_support::curve_bounded::unit_square_patch()),
+    ));
+    ir.geometry.faces.push(Face::new(
+        FaceId::mint(id("face")).unwrap(),
+        ShellId::mint(id("shell")).unwrap(),
+        SurfaceId::mint(id("surface")).unwrap(),
+        Sense::Forward,
+        FaceLoops::unspecified(Vec::new()),
+    ));
     ir.geometry.shells.push(Shell::new(
         ShellId::mint(id("shell")).unwrap(),
         RegionId::mint(id("region")).unwrap(),
@@ -38,15 +35,10 @@ fn whole_patch_sheet() -> CadIr {
         BodyId::mint(id("body")).unwrap(),
         vec![ShellId::mint(id("shell")).unwrap()],
     ));
-    ir.geometry.bodies.push(Body {
-        id: BodyId::mint(id("body")).unwrap(),
-        kind: BodyKind::Sheet,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
+    ir.geometry.bodies.push(Body::new(
+        BodyId::mint(id("body")).unwrap(),
+        BodyKind::Sheet,
+    ));
     ir.finalize();
     ir
 }
@@ -117,6 +109,62 @@ fn a_whole_patch_keeps_its_side() {
             assert_eq!(upward(decode_source(text).ir()), upward(&ir));
         }
     }
+}
+
+#[test]
+fn a_sheet_that_ends_as_a_shell_reports_no_opposite_normal() {
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+    use cadmpeg_ir::geometry::surface_payloads::SubsetSurfaceConstruction;
+    use cadmpeg_ir::geometry::{ProceduralSurface, SolvedSurfaceGeometry};
+    let loss = crate::loss::StepLossCode::FaceNormalNotWritten.kind();
+    let mut ir = whole_patch_sheet();
+    ir.geometry.surfaces[0].geometry =
+        SurfaceGeometry::Solved(crate::test_support::curve_bounded::patch_with_touching_corners());
+    ir.geometry.faces[0].sense = cadmpeg_ir::topology::Sense::Reversed;
+    let (text, report) = written_step(&ir, StepSchema::Ap214);
+    assert_eq!(text.matches("= GEOMETRIC_SET(").count(), 1, "{text}");
+    assert!(report.losses.iter().any(|note| note.code == loss));
+
+    let part = ProceduralSurface::new(
+        "test:model:procedural_surface#part".try_into().unwrap(),
+        ProceduralSurfaceDefinition::Subset(
+            SubsetSurfaceConstruction::try_new(
+                SurfaceId::mint("test:model:surface#support").unwrap(),
+                [[0.0, 1.0], [0.0, 1.0]],
+                Some(true),
+                Some(true),
+                None,
+            )
+            .unwrap(),
+        ),
+        None,
+    );
+    for (id, geometry) in [
+        (
+            "test:model:surface#support",
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
+        ),
+        (
+            "test:model:surface#part",
+            SurfaceGeometry::Procedural {
+                construction: part.id.clone(),
+                cache: None,
+            },
+        ),
+    ] {
+        ir.geometry
+            .surfaces
+            .push(Surface::new(SurfaceId::mint(id).unwrap(), geometry));
+    }
+    ir.geometry.procedural_surfaces.push(part);
+    let mut face = ir.geometry.faces[0].clone();
+    face.id = cadmpeg_ir::ids::FaceId::mint("test:model:face#part").unwrap();
+    face.surface = SurfaceId::mint("test:model:surface#part").unwrap();
+    ir.geometry.faces.push(face);
+    ir.finalize();
+    let (text, report) = written_step(&ir, StepSchema::Ap214);
+    assert_eq!(text.matches("= GEOMETRIC_SET(").count(), 0, "{text}");
+    assert!(report.losses.iter().all(|note| note.code != loss));
 }
 
 fn records(text: &str) -> std::collections::HashMap<u64, (&str, &str)> {
@@ -496,9 +544,8 @@ fn a_named_or_pcurve_bearing_curve_bounded_face_keeps_the_sheet_a_shell() {
         panic!("one coedge: {:#?}", with_pcurve.geometry.coedges);
     };
     coedge.pcurves.push(PcurveUse {
-        pcurve,
-        isoparametric: None,
         parameter_range: Some(DirectedParameterRange::new([0.0, 1.0]).unwrap()),
+        ..PcurveUse::new(pcurve)
     });
     let text = export(&with_pcurve);
     assert_eq!(text.matches("= GEOMETRIC_SET(").count(), 0, "{text}");
@@ -542,11 +589,7 @@ fn disc_split_into_two_edges() -> CadIr {
         FinitePoint3::new(Point3::new(-5.0, 0.0, 0.0)).unwrap(),
         None,
     ));
-    geometry.vertices.push(Vertex {
-        id: middle.clone(),
-        point,
-        tolerance: None,
-    });
+    geometry.vertices.push(Vertex::new(middle.clone(), point));
     let half = std::f64::consts::PI;
     geometry.edges[edge_index].carrier =
         EdgeCarrier::new(Some(circle.clone()), Some([0.0, half])).unwrap();
@@ -717,10 +760,9 @@ fn implicit_outer_composite_sheet(support: cadmpeg_ir::geometry::SolvedSurfaceGe
         boundary_pcurves.clear();
         std::mem::replace(boundaries, vec![composite.clone()])
     });
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: composite,
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Composite {
+    ir.geometry.curves.push(Curve::new(
+        composite,
+        CurveGeometry::Solved(SolvedCurveGeometry::Composite {
             segments: CompositeCurveSegments::try_from(
                 segments
                     .into_iter()
@@ -734,8 +776,7 @@ fn implicit_outer_composite_sheet(support: cadmpeg_ir::geometry::SolvedSurfaceGe
             .unwrap(),
             self_intersect: None,
         }),
-        source_object: None,
-    });
+    ));
     for coedge in &mut ir.geometry.coedges {
         coedge.pcurves.clear();
     }
@@ -1115,4 +1156,63 @@ fn a_curve_bounded_face_whose_loop_uses_an_edge_twice_is_not_a_set_member() {
     assert_eq!(ir.geometry.edges.len(), 1);
     assert_eq!(ir.geometry.coedges.len(), 2);
     assert_no_set_member_for_an_edge_without_a_vertex(&ir);
+}
+
+/// Three faces that meet at one edge, each with a pcurve for its use.
+#[test]
+fn a_surface_curve_holds_at_most_two_pcurves() {
+    use cadmpeg_ir::ids::{CoedgeId, FaceId, LoopId, PcurveId};
+
+    let mut ir = decode_source(include_bytes!("../../../tests/fixtures/ap214_sheet.p21"))
+        .into_parts()
+        .0;
+    let model = &mut ir.geometry;
+    let (face, loop_) = (model.faces[0].clone(), model.loops[0].clone());
+    let (coedges, pcurve) = (model.coedges.clone(), model.pcurves[0].clone());
+    for copy in 1..=2 {
+        let id = |kind: &str, index: usize| format!("test:model:{kind}#{copy}-{index}");
+        let mut face = face.clone();
+        face.id = FaceId::mint(id("face", 0)).expect("identity grammar");
+        face.name = None;
+        let mut pcurve = pcurve.clone();
+        pcurve.id = PcurveId::mint(id("pcurve", 0)).expect("identity grammar");
+        let mut loop_ = loop_.clone();
+        loop_.id = LoopId::mint(id("loop", 0)).expect("identity grammar");
+        loop_.face = face.id.clone();
+        face.loops = cadmpeg_ir::topology::FaceLoops::unspecified(vec![loop_.id.clone()]);
+        let mut ring = Vec::new();
+        for (index, coedge) in coedges.iter().enumerate() {
+            let mut coedge = coedge.clone();
+            coedge.id = CoedgeId::mint(id("coedge", index)).expect("identity grammar");
+            coedge.radial_next = coedge.id.clone();
+            coedge.owner_loop = loop_.id.clone();
+            for use_ in &mut coedge.pcurves {
+                use_.pcurve = pcurve.id.clone();
+            }
+            ring.push(coedge.id.clone());
+            model.coedges.push(coedge);
+        }
+        loop_
+            .replace_ring(ring, Vec::new())
+            .expect("the ring of a copy");
+        model.faces.push(face);
+        model.loops.push(loop_);
+        model.pcurves.push(pcurve);
+    }
+
+    let (text, report) = written_step(&ir, StepSchema::Ap214);
+    let curve = text
+        .lines()
+        .find(|line| line.contains("SURFACE_CURVE("))
+        .expect("the curve of the shared edge");
+    assert_eq!(curve.matches('#').count(), 1 + 1 + 2, "{curve}");
+    assert!(
+        has_loss(
+            &report.losses,
+            StepLossCode::PcurveBeyondTwo.kind(),
+            &["test:model:pcurve#2-0"]
+        ),
+        "{:?}",
+        report.losses
+    );
 }
