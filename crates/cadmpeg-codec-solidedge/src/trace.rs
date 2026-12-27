@@ -17,12 +17,10 @@ use cadmpeg_ir::units::FinitePoint3;
 use crate::carrier;
 use crate::carrier::Nodes;
 use crate::chart::Chart;
+use crate::polyline::{halve, Middle};
 
 // resource-cap: MAX_SNAP_ITERATIONS = 4
 const MAX_SNAP_ITERATIONS: usize = 64;
-
-// resource-cap: MAX_TRACE_POINTS = 4
-const MAX_TRACE_POINTS: usize = 16_384;
 
 // resource-cap: MAX_TRACE_DEPTH = 4
 const MAX_TRACE_DEPTH: u32 = 16;
@@ -204,61 +202,41 @@ pub(crate) fn refine(
             }
         }
     }
-    let mut refined_points = vec![snapped[0]];
-    let mut refined_parameters = vec![working_parameters[0]];
-    let mut departure = 0.0_f64;
-    for index in 1..snapped.len() {
-        let mut pending = vec![(
-            working_parameters[index - 1],
-            snapped[index - 1],
-            working_parameters[index],
-            snapped[index],
-            0_u32,
-        )];
-        while let Some((start, from, end, to, depth)) = pending.pop() {
-            let chord = Point3::new(
-                0.5 * (from.x + to.x),
-                0.5 * (from.y + to.y),
-                0.5 * (from.z + to.z),
-            );
-            let middle = 0.5 * (start + end);
+    let Some(mut halved) = halve(
+        &working_parameters,
+        &snapped,
+        target,
+        MAX_TRACE_DEPTH,
+        |span| {
+            let chord = span.chord_middle();
             let Some(moved) = snap(ctx, supports, chord, reach, &mut seeds)? else {
-                return Ok(None);
+                return Ok(Middle::Refuse);
             };
-            let span = to.vector_from(from);
-            let along = moved.vector_from(from).dot(span);
-            let inside = along > 0.0 && along < span.dot(span) && middle > start && middle < end;
-            let distance = moved.distance(chord);
-            if distance <= target {
-                departure = departure.max(distance);
-            } else if !inside {
-                return Ok(None);
-            } else if depth >= MAX_TRACE_DEPTH
-                || refined_points.len() + pending.len() + (snapped.len() - 1 - index) + 2
-                    >= MAX_TRACE_POINTS
-            {
-                departure = departure.max(distance);
+            let line = span.to.vector_from(span.from);
+            let along = moved.vector_from(span.from).dot(line);
+            let inside = along > 0.0 && along < line.dot(line) && span.divides();
+            Ok(if inside || moved.distance(chord) <= target {
+                Middle::At(moved)
             } else {
-                pending.push((middle, moved, end, to, depth + 1));
-                pending.push((start, from, middle, moved, depth + 1));
-                continue;
-            }
-            refined_points.push(to);
-            refined_parameters.push(end);
-        }
-    }
+                Middle::Refuse
+            })
+        },
+    )?
+    else {
+        return Ok(None);
+    };
     let range = [
-        refined_parameters[0],
-        refined_parameters[refined_parameters.len() - 1],
+        halved.parameters[0],
+        halved.parameters[halved.parameters.len() - 1],
     ];
-    refined_points[0] = restore[0];
-    let last = refined_points.len() - 1;
-    refined_points[last] = restore[1];
-    let Some(curve) = rebuild(refined_points, &refined_parameters) else {
+    halved.points[0] = restore[0];
+    let last = halved.points.len() - 1;
+    halved.points[last] = restore[1];
+    let Some(curve) = rebuild(halved.points, &halved.parameters) else {
         return Ok(None);
     };
     let departure = self::departure(ctx, supports, &curve)?
-        .unwrap_or(departure)
+        .unwrap_or(halved.departure)
         .max(vertex_gap);
     Ok(Some(Traced {
         curve,

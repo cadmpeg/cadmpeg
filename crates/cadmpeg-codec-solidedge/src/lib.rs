@@ -48,6 +48,7 @@ mod partition;
 mod parts_lite;
 mod patterns;
 mod placement;
+mod polyline;
 mod proxy;
 mod psm;
 mod reference_planes;

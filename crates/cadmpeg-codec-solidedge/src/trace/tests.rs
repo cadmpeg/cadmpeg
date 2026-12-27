@@ -1,4 +1,5 @@
-use super::{departure, refine, MAX_TRACE_POINTS};
+use super::{departure, refine};
+use crate::polyline::MAX_POINTS;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
@@ -170,8 +171,8 @@ fn refinement_stops_at_the_point_limit_and_states_the_departure() {
         .expect("evaluation")
         .expect("refined");
     let points = traced.curve.control_points().len();
-    assert!(points <= MAX_TRACE_POINTS);
-    assert!(points > MAX_TRACE_POINTS / 2);
+    assert!(points <= MAX_POINTS);
+    assert!(points > MAX_POINTS / 2);
     assert!(traced.departure > target);
     ctx.finish_session().expect("session");
 }
