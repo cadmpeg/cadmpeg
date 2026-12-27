@@ -796,6 +796,47 @@ fn a_lost_curve_that_two_parts_do_not_share_keeps_the_native_profile() {
     }
 }
 
+/// A curve of the lower half of the right part ends at the lost curve, so the
+/// rings of the right half count two pieces of it.
+#[test]
+fn a_lost_curve_that_one_part_lists_in_pieces_leaves_the_outline() {
+    let whole = |ordinals: &[[u32; 2]]| {
+        let lower = [
+            (BOTTOM, false, [2, 2]),
+            (RIGHT, false, [1, 2]),
+            (SECOND, false, [1, 1]),
+            (DIVIDER, true, ordinals[0]),
+        ];
+        let mut upper = vec![
+            (RIGHT, false, [2, 2]),
+            (TOP, false, [1, 2]),
+            (SECOND, true, [1, 1]),
+        ];
+        upper.extend(ordinals[1..].iter().map(|piece| (DIVIDER, true, *piece)));
+        move |form| {
+            bind(Case {
+                form,
+                loops: &[(true, &OUTLINE)],
+                parts: &[&LEFT_PART, &lower, &upper],
+                tracked: Vec::new(),
+                profile: &[],
+                ..Case::default()
+            })
+        }
+    };
+    for form in [Form::Nested, Form::CurveSelection] {
+        whole(&[[1, 2], [2, 2]])(form).assert_outline(Some("{115, 118}"));
+        for open in [
+            &[[1, 2]][..],
+            &[[1, 2], [1, 2]],
+            &[[1, 3], [3, 3]],
+            &[[1, 2], [2, 3]],
+        ] {
+            whole(open)(form).assert_native();
+        }
+    }
+}
+
 const CUT: u64 = 121;
 const BACK: u64 = 124;
 

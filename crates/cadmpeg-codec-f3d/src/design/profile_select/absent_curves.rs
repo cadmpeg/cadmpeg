@@ -31,7 +31,8 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 /// The entries of the curves inside the area of `region` that do not lie
 /// between two parts, each with the position of its ring. The first region
 /// does not name these curves. A curve between two parts is listed in both
-/// directions, and an absent curve piece by piece.
+/// directions, and an absent curve piece by piece, or in all of its pieces in
+/// each direction: the ring of each part has its own piece count.
 fn one_sided_curves<'a>(
     region: &'a StoredRegion,
     held: &HeldCurves<'_>,
@@ -66,9 +67,19 @@ fn one_sided_curves<'a>(
         }
         along.sort_unstable();
         against.sort_unstable();
-        along != against
+        along != against && !(are_whole(&along) && are_whole(&against))
     });
     inner.into_values().flatten().collect()
+}
+
+/// Whether sorted entries name each piece of their curve once.
+fn are_whole(pieces: &[[u32; 2]]) -> bool {
+    pieces.first().is_some_and(|[_, count]| {
+        pieces
+            .iter()
+            .copied()
+            .eq((1..=*count).map(|ordinal| [ordinal, *count]))
+    })
 }
 
 /// Whether the curves can lie in pairs along cuts into the parts: a ring that
