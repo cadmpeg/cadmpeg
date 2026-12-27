@@ -27,6 +27,7 @@ use crate::validate::type_table;
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
 use cadmpeg_f3d_native::records::feature::scope::{
     DesignJointOriginTransform, DesignParameterScope,
@@ -39,7 +40,7 @@ use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_f3d_native::{ids, records};
 use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 pub(super) fn extrude_limit_faces_hold<'a>(
     scope: &DesignParameterScope,
@@ -1927,7 +1928,7 @@ pub(super) fn validate_parameter_scopes(
 
 pub(super) fn deleted_members_hold(
     scope: &records::feature::scope::DesignParameterScope,
-    records_by_index: &HashMap<(&str, u32), &records::decal::DesignRecordHeader>,
+    records_by_index: &FastMap<(&str, u32), &records::decal::DesignRecordHeader>,
     native_stream: &str,
 ) -> bool {
     scope.deleted_members.as_ref().is_none_or(|deleted| {

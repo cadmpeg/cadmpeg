@@ -26,7 +26,7 @@ use crate::records::FeatureSource;
 use crate::records::ObjectId;
 use crate::records::{FeatureInputLane, FeatureInputName, SketchInputEntity, SketchInputKind};
 use crate::sole::{sole, unanimous};
-use crate::stored::{triple, NATIVE_TO_IR};
+use crate::stored::{millimetres, triple, NATIVE_TO_IR};
 use cadmpeg_core::decode::index_from_u64;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::decode::View;
@@ -717,11 +717,7 @@ pub(super) fn temporary_axis_reference(
             }
             *scalar = value;
         }
-        let origin = cadmpeg_ir::units::FinitePoint3::new(Point3::new(
-            frame[3] * NATIVE_TO_IR,
-            frame[4] * NATIVE_TO_IR,
-            frame[5] * NATIVE_TO_IR,
-        ))?;
+        let origin = millimetres([frame[3], frame[4], frame[5]])?;
         let direction = square_sum_unit_direction([frame[6], frame[7], frame[8]])?;
         let tail = payload.get(declaration + temporary_axis::LEN..end)?;
         let compact = tail.get(axis_compact_end::ZERO..axis_compact_end::PROLOGUE)

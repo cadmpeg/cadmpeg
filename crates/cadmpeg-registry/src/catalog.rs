@@ -533,6 +533,9 @@ mod tests {
         if cfg!(feature = "3dxml") {
             expected.push("3dxml");
         }
+        if cfg!(feature = "scdoc") {
+            expected.push("scdoc");
+        }
         expected.sort_unstable();
         assert_eq!(
             tie.candidates()

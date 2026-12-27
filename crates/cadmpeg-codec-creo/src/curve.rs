@@ -7736,7 +7736,9 @@ fn two_chart_mode_sample_count(
     let mut token_count = 0usize;
     let mut angle = false;
     while cursor < body.len() {
-        angle |= scalar::sweep::angle(*body.get(cursor)?).is_some_and(|_| body[cursor] != 0x12);
+        let head = *body.get(cursor)?;
+        angle |=
+            scalar::sweep::angle(head).is_some_and(|_| head != 0x12) || matches!(head, 0xec | 0xee);
         let (value, repeat, end) =
             two_chart_scalar_run(body, cursor, slots, previous, cache, mode)?;
         slots = slots.checked_add(repeat)?;
