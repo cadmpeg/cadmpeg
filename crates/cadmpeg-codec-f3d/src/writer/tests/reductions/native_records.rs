@@ -1352,6 +1352,43 @@ fn a_class_tag_selects_its_row_in_the_table_of_its_own_segment() {
     assert_eq!(decoded.sketch_relations.len(), 1);
 }
 
+/// A record number counts the records of one B-rep stream.
+#[test]
+fn wires_of_two_streams_can_have_one_record_number() {
+    use crate::test_support::body_map_fixture::{f3d_with_model_breps, ModelBlob};
+
+    let smbh = crate::test_support::smbh_geometry_fixture::synthetic_wire_body_smbh();
+    let archive = f3d_with_model_breps(&["a.smbh", "b.smbh"].map(|basename| ModelBlob {
+        basename,
+        smbh: &smbh,
+        selector: 42,
+    }));
+    let (mut ir, _, _) = crate::test_support::native_fixture::decode_full(&archive).into_parts();
+    let ids = {
+        let wires = &f3d_native(&ir).wire_topologies;
+        assert_eq!(wires.len(), 2);
+        assert_eq!(wires[0].record_index, wires[1].record_index);
+        [wires[0].id(), wires[1].id()]
+    };
+    assert_ne!(ids[0], ids[1]);
+
+    let findings =
+        crate::test_support::with_decode_context(|ctx| crate::validate::validate_native(ctx, &ir))
+            .expect("validate the native namespace");
+    assert!(
+        findings.iter().all(|finding| (finding.entity.as_deref())
+            .is_none_or(|entity| !ids.iter().any(|id| id == entity))),
+        "{findings:#?}"
+    );
+
+    ir.source = None;
+    let (report, decoded) = write_with_report(&ir);
+    for id in &ids {
+        assert_no_loss_naming(&report, id);
+    }
+    assert_eq!(f3d_native(&decoded).wire_topologies.len(), 2);
+}
+
 #[test]
 fn face_metadata_of_a_missing_face_is_found_and_dropped_alone() {
     use cadmpeg_asm::brep::records::FaceSidedness;

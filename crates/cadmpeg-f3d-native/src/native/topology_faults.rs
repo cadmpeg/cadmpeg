@@ -14,7 +14,7 @@ pub enum TopologyFault {
     /// The document holds no record that the metadata names.
     Target,
     /// An earlier metadata record of the same arena has the same target, or
-    /// the same native index for a wire.
+    /// is the same record for a wire.
     Shared,
     /// Transform hints of a body that has no transform.
     Untransformed,
@@ -67,13 +67,13 @@ pub fn topology_faults(
             fault(TopologyFault::Untransformed, hints.id());
         }
     }
-    let mut indices = HashSet::new();
+    let mut wires = HashSet::new();
     for wire in &native.wire_topologies {
         let Some(shell) = records.shells(wire.shell.as_str()) else {
             fault(TopologyFault::Target, wire.id());
             continue;
         };
-        if !indices.insert(wire.record_index) {
+        if !wires.insert(wire.id()) {
             fault(TopologyFault::Shared, wire.id());
         }
         let held = match &wire.members {

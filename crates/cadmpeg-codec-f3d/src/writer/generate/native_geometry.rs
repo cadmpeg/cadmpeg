@@ -3628,9 +3628,9 @@ fn native_nurbs_1d<const D: usize>(
     bytes: &mut Vec<u8>,
     (degree, periodic): (u32, bool),
     knots: &[f64],
-    poles: &[([f64; D], Option<f64>)],
+    rational: bool,
+    poles: impl Iterator<Item = ([f64; D], Option<f64>)>,
 ) -> Result<(), CodecError> {
-    let rational = poles.iter().any(|(_, weight)| weight.is_some());
     native_ident(bytes, if rational { "nurbs" } else { "nubs" })?;
     native_i64(bytes, i64::from(degree));
     native_enum(bytes, if periodic { 2 } else { 0 });
@@ -3641,8 +3641,8 @@ fn native_nurbs_1d<const D: usize>(
     )?;
     native_nurbs_knots(bytes, knots)?;
     for (point, weight) in poles {
-        for value in point.iter().chain(weight) {
-            native_f64(bytes, *value);
+        for value in point.into_iter().chain(weight) {
+            native_f64(bytes, value);
         }
     }
     Ok(())
@@ -3653,22 +3653,18 @@ pub(super) fn native_nurbs_curve(
     curve: &NurbsCurve,
 ) -> Result<(), CodecError> {
     let native = |point: Point3| [point.x, point.y, point.z].map(|value| value / LEN_TO_MM);
-    let poles = match curve.pole_rows() {
-        NurbsPoles3::Polynomial { points } => points
-            .iter()
-            .map(|pole| (native(pole.get()), None))
-            .collect::<Vec<_>>(),
-        NurbsPoles3::Rational { points } => points
-            .iter()
-            .map(|pole| (native(pole.point.get()), Some(pole.weight.get())))
-            .collect(),
-    };
-    native_nurbs_1d(
-        bytes,
-        (curve.degree(), curve.periodic()),
-        curve.knots(),
-        &poles,
-    )
+    let form = (curve.degree(), curve.periodic());
+    match curve.pole_rows() {
+        NurbsPoles3::Polynomial { points } => {
+            let poles = points.iter().map(|pole| (native(pole.get()), None));
+            native_nurbs_1d(bytes, form, curve.knots(), false, poles)
+        }
+        NurbsPoles3::Rational { points } => {
+            let poles =
+                (points.iter()).map(|pole| (native(pole.point.get()), Some(pole.weight.get())));
+            native_nurbs_1d(bytes, form, curve.knots(), true, poles)
+        }
+    }
 }
 
 fn native_pcurve_knot_domain(
@@ -5517,22 +5513,18 @@ fn native_nurbs_pcurve_block(
 }
 
 fn native_nurbs_pcurve_payload(bytes: &mut Vec<u8>, nurbs: &PcurveNurbs) -> Result<(), CodecError> {
-    let poles = match nurbs.pole_rows() {
-        PcurveNurbsPoles::Polynomial { points } => points
-            .iter()
-            .map(|pole| ([pole.u, pole.v], None))
-            .collect::<Vec<_>>(),
-        PcurveNurbsPoles::Rational { points } => points
-            .iter()
-            .map(|pole| ([pole.point.u, pole.point.v], Some(pole.weight.get())))
-            .collect(),
-    };
-    native_nurbs_1d(
-        bytes,
-        (nurbs.degree(), nurbs.periodic()),
-        nurbs.knots(),
-        &poles,
-    )
+    let form = (nurbs.degree(), nurbs.periodic());
+    match nurbs.pole_rows() {
+        PcurveNurbsPoles::Polynomial { points } => {
+            let poles = points.iter().map(|pole| ([pole.u, pole.v], None));
+            native_nurbs_1d(bytes, form, nurbs.knots(), false, poles)
+        }
+        PcurveNurbsPoles::Rational { points } => {
+            let poles =
+                (points.iter()).map(|pole| ([pole.point.u, pole.point.v], Some(pole.weight.get())));
+            native_nurbs_1d(bytes, form, nurbs.knots(), true, poles)
+        }
+    }
 }
 
 fn native_nurbs_knot_counts(bytes: &mut Vec<u8>, knots: [&[f64]; 2]) -> Result<(), CodecError> {

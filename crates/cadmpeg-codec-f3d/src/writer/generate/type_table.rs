@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The one type table of the generated Design segment.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::ids::design_segment;
@@ -42,12 +42,12 @@ pub(super) fn unite(native: &mut F3dNative) -> Result<(), CodecError> {
             let ordinal = same.unwrap_or(united.len());
             match same {
                 Some(at) => {
-                    let mut entities = united[at].entities.values().copied().collect::<Vec<_>>();
-                    for entity in row.entities.values() {
-                        if !entities.contains(entity) {
-                            entities.push(*entity);
-                        }
-                    }
+                    let mut seen = HashSet::new();
+                    let entities = (united[at].entities.values())
+                        .chain(row.entities.values())
+                        .copied()
+                        .filter(|entity| seen.insert(*entity))
+                        .collect();
                     united[at].set_entities(ReferenceRun::unlocated(entities));
                 }
                 None => united.push(row),
