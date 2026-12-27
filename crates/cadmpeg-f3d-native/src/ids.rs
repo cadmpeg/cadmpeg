@@ -676,6 +676,11 @@ pub fn stream_entry_name(stream: &str) -> Option<String> {
 const META_STREAM: &str = "MetaStream.dat";
 const BULK_STREAM: &str = "BulkStream.dat";
 
+/// Whether an entry name or a native stream is that of a `MetaStream.dat`.
+pub fn is_meta_stream(name: &str) -> bool {
+    name.ends_with(META_STREAM)
+}
+
 /// The name or native stream of the `MetaStream.dat` beside a `BulkStream.dat`.
 pub fn meta_stream_name(bulk: &str) -> Option<String> {
     Some(format!("{}{META_STREAM}", bulk.strip_suffix(BULK_STREAM)?))

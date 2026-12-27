@@ -296,6 +296,9 @@ pub(crate) fn decode(
         given_up: Vec::new(),
     };
     for entry in &scan.entries {
+        if !cadmpeg_f3d_native::ids::is_meta_stream(&entry.name) {
+            continue;
+        }
         let Some(meta_view) = scan.entry_view(&entry.name) else {
             continue;
         };
