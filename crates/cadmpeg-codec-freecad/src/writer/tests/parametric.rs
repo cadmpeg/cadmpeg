@@ -962,7 +962,7 @@ fn append_annulus(ir: &mut cadmpeg_ir::CadIr, offset: f64) {
 fn a_profile_with_a_hole_is_written_as_a_history() {
     let mut ir = authored_design(false);
     append_annulus(&mut ir, 0.0);
-    super::super::parametric::plan(&ir).expect("a ring is one area");
+    parametric_plan(&ir).expect("a ring is one area");
     let decoded = check_native_redecode(&encoded(&ir));
     assert_eq!(
         decoded.design.sketch_entities.len(),
