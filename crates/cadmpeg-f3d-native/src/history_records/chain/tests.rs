@@ -1721,7 +1721,10 @@ fn memberships_apply_rejects_invalid_body_design_links() {
     absent.rows.body_design_links.removed.push(42);
     let mut membership = membership::Memberships::default();
     let mut topo = AsmHistoricalTopology::default();
-    assert!(absent.apply_topology_sorted(&mut topo).is_err());
+    assert_eq!(
+        absent.apply_topology_sorted(&mut topo),
+        Err(AsmTransitionError::RemovedRowAbsent)
+    );
     assert_eq!(
         membership.apply(&absent),
         Err(AsmTransitionError::RemovedRowAbsent)
@@ -1743,9 +1746,30 @@ fn memberships_apply_rejects_invalid_body_design_links() {
         },
     ];
     let mut topo = AsmHistoricalTopology::default();
-    assert!(unsorted.apply_topology_sorted(&mut topo).is_err());
+    assert_eq!(
+        unsorted.apply_topology_sorted(&mut topo),
+        Err(AsmTransitionError::UnsortedFamily)
+    );
     assert_eq!(
         membership.apply(&unsorted),
         Err(AsmTransitionError::UnsortedFamily)
     );
+}
+
+#[test]
+fn a_first_state_is_bodiless_only_where_its_bodies_are_read() {
+    let oldest = |history: &mut AsmHistory, alter: fn(&mut AsmDeltaState)| {
+        let mut states = history.states.iter_mut();
+        alter(states.find(|state| state.state_id == 0).expect("the state"));
+        history.invalidate_all_caches();
+    };
+    let mut history = chain();
+    assert_eq!(history.bodiless_start(), None);
+    oldest(&mut history, |state| {
+        let transition = state.transition.as_mut().expect("a transition");
+        transition.topology.bodies.inserted.clear();
+    });
+    assert_eq!(history.bodiless_start(), Some("state-0"));
+    oldest(&mut history, |state| state.transition = None);
+    assert_eq!(history.bodiless_start(), None);
 }

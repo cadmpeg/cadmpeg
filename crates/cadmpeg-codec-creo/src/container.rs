@@ -389,6 +389,7 @@ impl SurfaceScan {
 }
 
 pub(crate) struct PlaneScan {
+    pub(crate) nonvisible_frames: Vec<crate::datum::plane_frames::StoredPlane>,
     pub(crate) datum_boundary_planes: Vec<crate::datum::boundary_planes::BoundaryPlane>,
     pub(crate) local_systems: Vec<PlaneLocalSystem>,
     pub(crate) cross_section_local_systems: Vec<PlaneLocalSystem>,
@@ -1925,8 +1926,8 @@ fn datum_planes(
     collect_section_records_result(
         datum_sections(),
         |bytes| {
-            let mut planes = datum::planes(bytes);
-            if let Some(plane) = datum::named_plane(bytes) {
+            let mut planes = datum::planes(bytes, losses);
+            if let Some(plane) = datum::named_plane(bytes, losses) {
                 planes.push(plane);
             }
             Ok(planes)
@@ -3258,7 +3259,7 @@ pub(crate) fn scan_bytes<'a>(
     let vertex_orbits = topology::vertex_orbits(&half_edges)?;
     let mut face_components = topology::face_components(&curve_topology_rows)?;
     topology::extend_component_curves(&mut face_components, &joined_topology_rows);
-    let datum_planes = datum_planes(sections, &mut local_work_cap_losses)?;
+    let mut datum_planes = datum_planes(sections, &mut local_work_cap_losses)?;
     let feature_operation_states = feature_operation_states(sections)?;
     let model_dimensions = model_dimensions(sections)?;
     let feature_operations = feature::operations::project_states(&feature_operation_states);
@@ -3303,6 +3304,12 @@ pub(crate) fn scan_bytes<'a>(
     let surface_merge_replay_affected_ids =
         feature::rows::surface_merge_replay_affected_ids(&feature_rows, &feature_affected_ids)?;
     let feature_loop_restore_directions = feature::rows::loop_restore_directions(&feature_rows);
+    let mut nonvisible_plane_frames = collect_section_records_result(
+        nonvisible_geometry_sections.iter(),
+        |bytes| Ok(datum::plane_frames::scan(bytes, &mut local_work_cap_losses)),
+        |plane, base| plane.row.offset += base,
+        |plane| plane.row.offset,
+    )?;
     let nonvisible_plane_envelopes = plane_envelopes_for_section_rows(
         ctx,
         nonvisible_geometry_sections.iter(),
@@ -3345,6 +3352,41 @@ pub(crate) fn scan_bytes<'a>(
             &feature_operations,
             &section_owner_ranges,
         ));
+    let mut agrees = |feature_id, id, offset, frame| {
+        if !feature_rows.iter().any(|row| {
+            row.feature_id == feature_id
+                && row.root_schema_class == Some(feature::schema::SchemaClass::DatumPlane)
+        }) {
+            return true;
+        }
+        let agrees = feature_definitions
+            .iter()
+            .filter(|definition| definition.identity.owner_feature_id() == Some(feature_id))
+            .filter_map(placement::unique_complete_local_system)
+            .all(|values| datum::plane_frames::definition_agrees(frame, values.get()));
+        if !agrees {
+            datum::plane_frames::note(
+                &mut local_work_cap_losses,
+                id,
+                offset,
+                datum::plane_frames::Refusal::FrameDefinition,
+            );
+        }
+        agrees
+    };
+    datum_planes.retain(|plane| {
+        plane
+            .stored_frame()
+            .is_some_and(|frame| agrees(plane.feature_id, plane.id, plane.offset_in_payload, frame))
+    });
+    nonvisible_plane_frames.retain(|plane| {
+        agrees(
+            plane.row.feature_id,
+            plane.row.id,
+            plane.row.offset,
+            plane.frame,
+        )
+    });
     let mut relation_dimension_symbols = ExternalRelationSymbols::default();
     for dimension in feature_definitions
         .iter()
@@ -3460,6 +3502,7 @@ pub(crate) fn scan_bytes<'a>(
             legacy_carriers: legacy_geometry.carriers,
         },
         planes: PlaneScan {
+            nonvisible_frames: nonvisible_plane_frames,
             datum_boundary_planes,
             local_systems: plane_local_systems,
             cross_section_local_systems: cross_section_plane_local_systems,

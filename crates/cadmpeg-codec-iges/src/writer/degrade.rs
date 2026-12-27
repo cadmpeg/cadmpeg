@@ -82,6 +82,44 @@ pub(super) fn synthesize_dropping(
     ir: &CadIr,
     version: crate::IgesVersion,
 ) -> Result<Synthesis, CodecError> {
+    let Dropped {
+        parts,
+        mut losses,
+        split_bodies,
+        mut documents,
+    } = parts_dropping(ctx, token, ir, version)?;
+    match super::joined_parts(ctx, token, ir, parts, version) {
+        Ok(mut synthesis) => {
+            losses.append(&mut synthesis.losses);
+            synthesis.losses = losses;
+            synthesis.split_bodies = split_bodies;
+            Ok(synthesis)
+        }
+        Err(error) if ends_the_write(&error) => Err(error),
+        Err(error) => {
+            let last = documents.pop();
+            for document in &documents {
+                losses.extend(omitted_records(document, &error));
+            }
+            let last = last.as_deref().unwrap_or(ir);
+            empty_file(ctx, token, last, version, &error, losses)
+        }
+    }
+}
+
+pub(super) struct Dropped<'ir> {
+    documents: Vec<Cow<'ir, CadIr>>,
+    pub(super) parts: Vec<super::WrittenPart>,
+    pub(super) losses: Vec<LossNote>,
+    pub(super) split_bodies: BTreeMap<cadmpeg_ir::ids::BodyId, cadmpeg_ir::ids::BodyId>,
+}
+
+pub(super) fn parts_dropping<'ir>(
+    ctx: &DecodeContext<'_>,
+    token: NativeToken,
+    ir: &'ir CadIr,
+    version: crate::IgesVersion,
+) -> Result<Dropped<'ir>, CodecError> {
     let (complete, mut dropped) = super::complete_topology(ctx, ir, version)?;
     let mut pending = vec![complete];
     let mut documents = Vec::new();
@@ -133,7 +171,8 @@ pub(super) fn synthesize_dropping(
                 continue;
             }
             if parts.is_empty() && pending.is_empty() {
-                return empty_file(ctx, token, &document, version, &unwritten.error, dropped);
+                dropped.extend(omitted_records(&document, &unwritten.error));
+                break;
             }
             dropped.extend(omitted_records(&document, &unwritten.error));
             continue;
@@ -150,7 +189,8 @@ pub(super) fn synthesize_dropping(
             && smaller.geometry.bodies.len() == document.geometry.bodies.len()
         {
             if parts.is_empty() && pending.is_empty() {
-                return empty_file(ctx, token, &document, version, &unwritten.error, dropped);
+                dropped.extend(omitted_records(&document, &unwritten.error));
+                break;
             }
             dropped.extend(omitted_records(&document, &unwritten.error));
             continue;
@@ -158,22 +198,21 @@ pub(super) fn synthesize_dropping(
         dropped.append(&mut notes);
         pending.push(Cow::Owned(smaller));
     }
-    let error = match super::joined_parts(ctx, token, ir, parts, version) {
-        Ok(mut synthesis) => {
-            dropped.append(&mut synthesis.losses);
-            synthesis.losses = dropped;
-            synthesis.split_bodies = split_bodies;
-            return Ok(synthesis);
-        }
-        Err(error) if ends_the_write(&error) => return Err(error),
-        Err(error) => error,
-    };
-    let last = documents.pop();
-    for document in &documents {
-        dropped.extend(omitted_records(document, &error));
+    if parts.is_empty() {
+        let mut empty = ir.clone();
+        empty.geometry = cadmpeg_ir::document::Topology::default();
+        parts.push(
+            super::written_part(ctx, token, &empty, version)
+                .map_err(|unwritten| unwritten.error)?,
+        );
+        documents.push(Cow::Owned(empty));
     }
-    let last = last.as_deref().unwrap_or(ir);
-    empty_file(ctx, token, last, version, &error, dropped)
+    Ok(Dropped {
+        parts,
+        losses: dropped,
+        split_bodies,
+        documents,
+    })
 }
 
 fn without_free_carriers(ir: &CadIr, unwritten: &Unwritten) -> Option<(CadIr, Vec<LossNote>)> {
