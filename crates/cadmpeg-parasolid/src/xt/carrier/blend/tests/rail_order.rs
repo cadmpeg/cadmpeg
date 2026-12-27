@@ -598,6 +598,87 @@ fn only_a_new_blend_on_solved_supports_takes_its_rail_order_before_completion() 
     );
 }
 
+/// The blend between two planes, and the blend of the ball that is larger by
+/// one between the planes that lie one farther from the same spine. No face
+/// lies on the second blend.
+fn blend_with_its_offset() -> CadIr {
+    let mut ir = blend_between_planes(Vector3::new(0.0, 0.0, 1.0));
+    for (name, normal) in [
+        ("first-farther", Vector3::new(1.0, 0.0, 0.0)),
+        ("second-farther", Vector3::new(0.0, 1.0, 0.0)),
+    ] {
+        ir.geometry.surfaces.push(Surface::new(
+            id!(SurfaceId, name),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                PlaneSurface::try_new(
+                    Point3::new(-normal.x, -normal.y, 0.0),
+                    normal,
+                    Vector3::new(0.0, 0.0, 1.0),
+                )
+                .unwrap(),
+            )),
+        ));
+    }
+    let construction = id!(ProceduralSurfaceId, "offset-construction");
+    ir.geometry.surfaces.push(Surface::new(
+        id!(SurfaceId, "offset-blend"),
+        SurfaceGeometry::Procedural {
+            construction: construction.clone(),
+            cache: None,
+        },
+    ));
+    let support = |name: &str, reversed| {
+        Some(BlendSupport {
+            surface: id!(SurfaceId, name),
+            reversed,
+        })
+    };
+    ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
+        construction,
+        ProceduralSurfaceDefinition::Blend(
+            BlendSurfacePayload::try_new(
+                [
+                    support("first-farther", true),
+                    support("second-farther", false),
+                ],
+                Some(id!(CurveId, "spine")),
+                BlendRadiusLaw::constant(-RADIUS - 1.0).unwrap(),
+                BlendCrossSection::Circular,
+                CacheContract::from_form(None),
+            )
+            .unwrap(),
+        ),
+        None,
+    ));
+    ir
+}
+
+#[test]
+fn the_offset_of_a_reordered_blend_takes_the_same_rail_order() {
+    crate::test_support::with_decode_context(|ctx| {
+        let mut ir = blend_with_its_offset();
+        super::super::state_solved_blend_supports_in_rail_order(ctx, &mut ir, 0).unwrap();
+        let first_supports: Vec<_> = ir
+            .geometry
+            .procedural_surfaces
+            .iter()
+            .map(|procedural| match procedural.definition() {
+                ProceduralSurfaceDefinition::Blend(payload) => {
+                    payload.supports()[0].as_ref().unwrap().surface.clone()
+                }
+                _ => panic!("the fixture's constructions are blends"),
+            })
+            .collect();
+        assert_eq!(
+            first_supports,
+            [
+                id!(SurfaceId, "second-plane"),
+                id!(SurfaceId, "second-farther")
+            ]
+        );
+    });
+}
+
 /// The lane at the section parameter `s` after the derived lanes that raise
 /// the tolerance of their curve took the rail that is nearer to it, and the
 /// supports of the blend their rail order.
