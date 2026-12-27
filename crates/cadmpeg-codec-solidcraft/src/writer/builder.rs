@@ -232,11 +232,14 @@ fn feature(
             }
             Some(_) => Err(refuse("a primitive has a parameterized angular range")),
         };
-    let lat_ok = |latitudes: Option<&[Option<Dimension<cadmpeg_ir::scalar::Angle>>; 2]>, lo, hi| {
-        let Some([a, b]) = latitudes else {
+    let lat_ok = |latitudes: Option<&[Option<Dimension<cadmpeg_ir::scalar::Angle>>; 2]>,
+                  lo,
+                  hi|
+     -> Result<bool, CodecError> {
+        let Some([low, high]) = latitudes else {
             return Ok(true);
         };
-        Ok(angle_ok(a.as_ref(), Some(lo))? && angle_ok(b.as_ref(), Some(hi))?)
+        Ok(angle_ok(low.as_ref(), Some(lo))? && angle_ok(high.as_ref(), Some(hi))?)
     };
     let partial = || {
         refuse(format!(

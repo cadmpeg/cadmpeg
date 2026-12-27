@@ -1337,7 +1337,7 @@ fn constraint(
             operands,
             values,
         } if kind.as_str() == "solidcraft:arc_length" => {
-            let ([operand], [ScalarDimension::Length(length)]) =
+            let ([operand], [cadmpeg_ir::design::construction::ScalarDimension::Length(length)]) =
                 (operands.as_slice(), values.as_slice())
             else {
                 return Err(refuse("arc_length has unsupported operands or values"));

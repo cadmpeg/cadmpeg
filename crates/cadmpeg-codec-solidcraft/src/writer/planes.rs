@@ -376,14 +376,14 @@ pub(super) fn origin_plane(entity: PrincipalEntity) -> Result<LoweredPlane, Code
         PrincipalEntity::YzPlane => "YZ",
         _ => return Err(refuse("does not reference a principal plane")),
     };
-    let frame = crate::history::origin_plane(name)
+    let (origin, x_axis, normal) = crate::history::origin_plane(name)
         .ok_or_else(|| refuse("does not reference a principal plane"))?;
     Ok(LoweredPlane {
         plane: json!({"type": "origin", "name": name}),
         frame: PlaneFrame {
-            origin: frame.origin,
-            x_axis: frame.x,
-            normal: frame.normal(),
+            origin,
+            x_axis,
+            normal,
         },
     })
 }

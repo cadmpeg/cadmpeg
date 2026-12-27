@@ -18,12 +18,19 @@ mod assembly;
 mod bind;
 mod constraints;
 mod expr;
-pub(crate) use expr::is_reserved_name;
 pub(crate) mod make;
 pub(crate) mod names;
 mod operations;
 mod sketch;
-pub(crate) use sketch::origin_plane;
+
+pub(crate) fn is_reserved_name(name: &str) -> bool {
+    expr::is_reserved_name(name)
+}
+
+pub(crate) fn origin_plane(name: &str) -> Option<([f64; 3], [f64; 3], [f64; 3])> {
+    let frame = sketch::origin_plane(name)?;
+    Some((frame.origin, frame.x, frame.normal()))
+}
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};

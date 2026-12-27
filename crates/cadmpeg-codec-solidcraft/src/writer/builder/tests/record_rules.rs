@@ -763,7 +763,7 @@ fn fully_frozen_history_does_not_report_features_as_written() {
     let feature = cadmpeg_ir::design::feature::Feature::new(
         feature_id.clone(),
         cadmpeg_ir::design::feature::FeatureDefinition::new(FeatureOperation::Native {
-            kind: cadmpeg_core::text::NonBlankString::new("other:feature").unwrap(),
+            kind: cadmpeg_ir::codec_name!("other:feature"),
             marker: None,
             native_options: cadmpeg_ir::design::options::NativeOptions::new(),
             source_settings: cadmpeg_ir::design::options::NativeOptions::new(),
