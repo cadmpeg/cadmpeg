@@ -34,12 +34,15 @@ use cadmpeg_ir::design::construction::{
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::{ContainerId, FeatureId};
-use cadmpeg_ir::design::ops::shared::{Alignment, Joint, JointConnector, JointKind};
+use cadmpeg_ir::design::ops::shared::{
+    Alignment, Joint, JointConnector, JointKind, TangentContact,
+};
 use cadmpeg_ir::design::selection::{
     Anchor, OrderedSelection, PickContext, PickTarget, Picked, Witness,
 };
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::parallel;
+use cadmpeg_ir::geometry::analytic::CylinderSurface;
+use cadmpeg_ir::geometry::{parallel, InlineSurface};
 use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::native::bytes::NativeBytes;
@@ -109,6 +112,12 @@ const ONE: u32 = 1;
 const AXIAL_COMPACT_TAILS: [u32; 3] = [0, 1, 3];
 /// The `u32` word at offset 52 of a tangent relation (§9.7).
 const TANGENT_TAIL: u32 = 4;
+/// Offset of the `f64` clearance/offset in metres inside a tangent relation (§9.7).
+const TANGENT_OFFSET: usize = 24;
+/// Cylinder pick tag byte and radius-vector offset inside `CLSID_JMembassy` (§9.7).
+const CYLINDER_TAG: u8 = 23;
+const CYLINDER_RADIUS_VECTOR: usize = 71;
+const CYLINDER_PICK_LEN: usize = 95;
 /// Bit of a planar relation's flags that marks opposed plane normals (§9.7).
 const OPPOSED_FLAG: u32 = 0x2;
 /// Bit of a planar relation's flags that marks a free (floating) offset (§9.7).
@@ -232,6 +241,29 @@ fn axis_pick(bytes: &[u8]) -> Option<LocalPick> {
     Some((point, stored_unit(direction)?))
 }
 
+fn cylinder_pick(bytes: &[u8]) -> Option<(LocalPick, f64)> {
+    if bytes.len() < CYLINDER_PICK_LEN
+        || View::u16_le_at(bytes, assembly_axis_pick::MARKER)? != assembly_axis_pick::MARKER_VALUE
+        || *bytes.get(assembly_axis_pick::TAG)? != CYLINDER_TAG
+    {
+        return None;
+    }
+    let point = vec3_at(bytes, assembly_axis_pick::POINT)?;
+    let direction = vec3_at(bytes, assembly_axis_pick::DIRECTION)?;
+    let radius_vec = Vector3::from(vec3_at(bytes, CYLINDER_RADIUS_VECTOR)?);
+    let axis = stored_unit(direction)?;
+    let radius_dir = UnitVector3::normalized(radius_vec)?;
+    if axis.as_raw().dot(*radius_dir.as_raw()).abs() > EPS_UNIT_VEC {
+        return None;
+    }
+    let radius_mm = radius_vec.norm() * MM_PER_M;
+    if !radius_mm.is_finite() || radius_mm <= EPS_COINCIDENT_MM {
+        return None;
+    }
+    let point = FinitePoint3::new(Point3::from(point.map(|value| value * MM_PER_M)))?;
+    Some(((point, axis), radius_mm))
+}
+
 type LocalPick = (FinitePoint3, UnitVector3);
 
 enum TypedRelation {
@@ -254,6 +286,11 @@ enum TypedRelation {
         occurrences: [OccurrenceId; 2],
         axes: [LocalPick; 2],
         distance_mm: f64,
+    },
+    TangentCylinder {
+        occurrences: [OccurrenceId; 2],
+        cylinders: [(LocalPick, f64); 2],
+        contact: TangentContact,
     },
 }
 
@@ -402,6 +439,48 @@ fn typed_joint(typed: &TypedRelation) -> Result<Joint, CodecError> {
                 },
             ))
         }
+        TypedRelation::TangentCylinder {
+            occurrences,
+            cylinders,
+            contact,
+        } => {
+            let mut connectors = Vec::with_capacity(2);
+            for (occurrence, &((origin, axis), radius_mm)) in occurrences.iter().zip(cylinders) {
+                let ref_dir = ReferenceRule::SOLID_EDGE_PLANE.direction(axis);
+                let surface = CylinderSurface::try_new(
+                    origin.get(),
+                    *axis.as_raw(),
+                    *ref_dir.as_raw(),
+                    radius_mm,
+                )
+                .map_err(CodecError::malformed)?;
+                let pick = Picked {
+                    context: Some(PickContext::Occurrence(
+                        [occurrence.clone()].into_iter().collect(),
+                    )),
+                    witness: Some(Witness {
+                        point: Some(origin),
+                        direction: Some(axis),
+                        surface: Some(InlineSurface::Cylinder(surface)),
+                        ..Witness::default()
+                    }),
+                    ..Picked::new(PickTarget::Native { within: None })
+                };
+                connectors.push(JointConnector::Entity(OrderedSelection::one(
+                    Anchor::Current,
+                    pick,
+                )));
+            }
+            let connectors: [JointConnector; 2] = connectors
+                .try_into()
+                .map_err(|_| CodecError::malformed("expected two cylinder connectors"))?;
+            Ok(Joint::new(
+                connectors,
+                JointKind::Tangent {
+                    contact: Some(*contact),
+                },
+            ))
+        }
     }
 }
 
@@ -545,6 +624,47 @@ fn verify_axial(
             distance_mm: offset_mm,
         })
     }
+}
+
+fn verify_tangent(
+    cluster: &Cluster<'_>,
+    placements: &Placements,
+    operands: &[OperandRecord],
+) -> Result<TypedRelation, &'static str> {
+    let [first, second] = operands else {
+        return Err("operand count is not two");
+    };
+    let (Some(occ1), Some(occ2)) = (&first.occurrence, &second.occurrence) else {
+        return Err("missing occurrence");
+    };
+    let local = |operand: &OperandRecord| {
+        operand
+            .pick
+            .and_then(|id| cluster.object(id))
+            .and_then(|object| cylinder_pick(object.bytes))
+            .ok_or("unreadable cylinder pick")
+    };
+    let cylinders = [local(first)?, local(second)?];
+    let placed1 = placed_pick(placements, first, cylinders[0].0)?;
+    let placed2 = placed_pick(placements, second, cylinders[1].0)?;
+    let (_, distance) =
+        parallel::lines(placed1, placed2, EPS_PARALLEL_SINE).ok_or("non-parallel axes")?;
+    let r1 = cylinders[0].1;
+    let r2 = cylinders[1].1;
+    let contact = if (distance - (r1 + r2)).abs() <= EPS_COINCIDENT_MM {
+        TangentContact::Outside
+    } else if (r1 - r2).abs() > EPS_COINCIDENT_MM
+        && (distance - (r1 - r2).abs()).abs() <= EPS_COINCIDENT_MM
+    {
+        TangentContact::Inside
+    } else {
+        return Err("non-tangent cylinders");
+    };
+    Ok(TypedRelation::TangentCylinder {
+        occurrences: [occ1.clone(), occ2.clone()],
+        cylinders,
+        contact,
+    })
 }
 
 /// One relation as the native arena states it.
@@ -1063,10 +1183,26 @@ fn placement(
             check_len(bytes, assembly_tangent::LEN, "tangent relation")?;
             record.operands = pair(cluster, types, placements, bytes)?;
             record.kind = "tangent";
+            let offset_mm = real(bytes, TANGENT_OFFSET)? * MM_PER_M;
+            record.offset = Some(offset_mm);
             record.suppressed = relation_suppressed(bytes, assembly_tangent::ONE, &mut notes)?;
             record.flags = Some(word(bytes, assembly_tangent::FLAGS)?);
             record.dimension = Some(word(bytes, assembly_tangent::DIMENSION)?);
             expect_word(bytes, assembly_tangent::TAIL, TANGENT_TAIL, &mut notes)?;
+            if record.suppressed == Some(true) {
+                untyped_reason = Some(UntypedReason::Suppressed);
+            } else if record.operands.iter().any(|op| op.reference == 0) {
+                untyped_reason = Some(UntypedReason::RefPlane);
+            } else if record.suppressed.is_none() {
+                untyped_reason = Some(UntypedReason::UnknownState);
+            } else if offset_mm.abs() > EPS_ZERO_OFFSET_MM {
+                untyped_reason = Some(UntypedReason::NonZeroOffset);
+            } else {
+                match verify_tangent(cluster, placements, &record.operands) {
+                    Ok(verified) => typed = Some(verified),
+                    Err(reason) => untyped_reason = Some(UntypedReason::VerificationFailed(reason)),
+                }
+            }
         }
     }
     if typed.is_none() && untyped_reason.is_none() {

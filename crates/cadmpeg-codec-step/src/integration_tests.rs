@@ -16,6 +16,7 @@ mod partial_geometry;
 mod plant_units;
 mod pmi_scope;
 mod presentation_units;
+mod saved_views;
 mod schema_module_edition;
 mod spindle_sheets;
 mod tessellated_parts;

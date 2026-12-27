@@ -350,6 +350,9 @@ pub(crate) enum Operation {
         faces: FaceRead,
         distance: Length,
     },
+    DeleteFaces {
+        faces: FaceRead,
+    },
     MoveFaces {
         faces: FaceRead,
         direction: UnitVector3,
@@ -468,6 +471,7 @@ impl Operation {
             Self::Shell { removed: faces, .. }
             | Self::Thicken { faces, .. }
             | Self::OffsetFaces { faces, .. }
+            | Self::DeleteFaces { faces }
             | Self::MoveFaces { faces, .. }
             | Self::Draft { faces, .. }
             | Self::Thread { face: faces, .. } => Some(faces),
@@ -506,6 +510,7 @@ impl Operation {
                 .collect(),
             Self::Thicken { faces, .. }
             | Self::OffsetFaces { faces, .. }
+            | Self::DeleteFaces { faces }
             | Self::MoveFaces { faces, .. }
             | Self::Draft { faces, .. }
             | Self::Thread { face: faces, .. } => vec![faces],
@@ -595,6 +600,7 @@ impl Operation {
             | Self::Shell { .. }
             | Self::Thicken { .. }
             | Self::OffsetFaces { .. }
+            | Self::DeleteFaces { .. }
             | Self::MoveFaces { .. }
             | Self::Hole(_)
             | Self::Thread { .. }
@@ -636,6 +642,7 @@ impl Operation {
             Self::Shell { .. } => OperationFamily::Shell,
             Self::Thicken { .. } => OperationFamily::Thicken,
             Self::OffsetFaces { .. } => OperationFamily::Offset,
+            Self::DeleteFaces { .. } => OperationFamily::DeleteFaces,
             Self::MoveFaces { .. } => OperationFamily::MoveFaces,
             Self::Hole(_) => OperationFamily::Hole,
             Self::Thread { .. } => OperationFamily::Thread,
@@ -664,6 +671,7 @@ impl Operation {
                 | Self::WallWithUnreadAttachment { .. }
                 | Self::BendWithUnreadLine { .. }
                 | Self::Shell { .. }
+                | Self::DeleteFaces { .. }
                 | Self::Thicken { .. }
                 | Self::OffsetFaces {
                     unread_controls: true,
@@ -741,6 +749,7 @@ impl Operation {
             Self::SplitFace { .. } => "split_face",
             Self::MoveBody { .. } => "move_body",
             Self::MoveFaces { .. } => "move_face",
+            Self::DeleteFaces { .. } => "delete_face",
             Self::Pattern {
                 law: PatternLaw::Linear { .. },
                 ..

@@ -2,7 +2,6 @@
 //! Text reads shared by Design record decoders.
 
 use cadmpeg_core::decode::View;
-use cadmpeg_core::CodecError;
 
 pub(in crate::design::decode) fn class_tag_from_view(
     value: &str,
@@ -58,22 +57,13 @@ pub(in crate::design::decode) fn unbraced_guid(
 pub(in crate::design::decode) fn fixed_relaxed_guid_text(
     bytes: &[u8],
     count_at: usize,
-) -> Result<
-    Option<(
-        cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText,
-        usize,
-    )>,
-    CodecError,
-> {
-    let Some((guid, end)) = fixed_guid_ascii(bytes, count_at) else {
-        return Ok(None);
-    };
-    let guid = std::str::from_utf8(&guid)
-        .map_err(|_| CodecError::malformed("validated F3D relaxed GUID is not ASCII"))?;
-    let text = guid.to_owned();
-    let value = cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::try_from(text)
-        .map_err(CodecError::malformed)?;
-    Ok(Some((value, end)))
+) -> Option<(
+    cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText,
+    usize,
+)> {
+    let (guid, end) = fixed_guid_ascii(bytes, count_at)?;
+    let guid = guid.map(char::from).into_iter().collect::<String>();
+    Some((guid.try_into().ok()?, end))
 }
 
 /// Read an LP-UTF16 occurrence key: a positive decimal key or an exact
@@ -81,21 +71,16 @@ pub(in crate::design::decode) fn fixed_relaxed_guid_text(
 pub(in crate::design::decode) fn occurrence_key_text(
     bytes: &[u8],
     count_at: usize,
-) -> Result<
-    Option<(
-        cadmpeg_f3d_native::records::mesh::DesignOccurrenceKey,
-        usize,
-    )>,
-    CodecError,
-> {
+) -> Option<(
+    cadmpeg_f3d_native::records::mesh::DesignOccurrenceKey,
+    usize,
+)> {
     if let Some((key, end)) = cadmpeg_f3d_native::bytes::lp_utf16_bounded(bytes, count_at, 1..=9) {
         if cadmpeg_f3d_native::records::mesh::DesignOccurrenceKey::is_decimal_key(&key) {
-            let key = cadmpeg_f3d_native::records::mesh::DesignOccurrenceKey::try_from(key)
-                .map_err(CodecError::malformed)?;
-            return Ok(Some((key, end)));
+            return Some((key.try_into().ok()?, end));
         }
     }
-    Ok(fixed_relaxed_guid_text(bytes, count_at)?.map(|(guid, end)| (guid.into(), end)))
+    fixed_relaxed_guid_text(bytes, count_at).map(|(guid, end)| (guid.into(), end))
 }
 
 pub(in crate::design::decode) fn fixed_guid_end(bytes: &[u8], count_at: usize) -> Option<usize> {
