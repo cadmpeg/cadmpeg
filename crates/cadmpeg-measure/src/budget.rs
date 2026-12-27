@@ -299,14 +299,14 @@ pub(crate) struct Memo {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-pub(crate) enum MemoKey {
+enum MemoKey {
     Reused(Reusable),
     Frame((usize, Placement), u64),
     Column((usize, Placement), u64),
     Grid((usize, Placement), usize),
 }
 
-pub(crate) enum Insert {
+enum Insert {
     Reused(Reusable, Kept),
     Frame((usize, Placement), f64, CanalFrame),
     Column((usize, Placement), f64, Box<CanalColumn>),
@@ -354,64 +354,9 @@ pub(crate) struct Record {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum CanalEntry {
+enum CanalEntry {
     Frame(CanalFrame),
     Column(CanalColumn),
-}
-
-pub(crate) trait CanalValue: Copy {
-    const OVERWRITE: bool;
-
-    fn memo_key(canal: (usize, Placement), t: u64) -> MemoKey;
-    fn from_entry(entry: CanalEntry) -> Option<Self>;
-    fn into_entry(self) -> CanalEntry;
-    fn into_insert(self, canal: (usize, Placement), t: f64) -> Insert;
-}
-
-impl CanalValue for CanalFrame {
-    const OVERWRITE: bool = false;
-
-    fn memo_key(canal: (usize, Placement), t: u64) -> MemoKey {
-        MemoKey::Frame(canal, t)
-    }
-
-    fn from_entry(entry: CanalEntry) -> Option<Self> {
-        match entry {
-            CanalEntry::Frame(frame) => Some(frame),
-            CanalEntry::Column(column) => Some(column.centre()),
-        }
-    }
-
-    fn into_entry(self) -> CanalEntry {
-        CanalEntry::Frame(self)
-    }
-
-    fn into_insert(self, canal: (usize, Placement), t: f64) -> Insert {
-        Insert::Frame(canal, t, self)
-    }
-}
-
-impl CanalValue for CanalColumn {
-    const OVERWRITE: bool = true;
-
-    fn memo_key(canal: (usize, Placement), t: u64) -> MemoKey {
-        MemoKey::Column(canal, t)
-    }
-
-    fn from_entry(entry: CanalEntry) -> Option<Self> {
-        match entry {
-            CanalEntry::Column(column) => Some(column),
-            CanalEntry::Frame(_) => None,
-        }
-    }
-
-    fn into_entry(self) -> CanalEntry {
-        CanalEntry::Column(self)
-    }
-
-    fn into_insert(self, canal: (usize, Placement), t: f64) -> Insert {
-        Insert::Column(canal, t, Box::new(self))
-    }
 }
 
 #[derive(Default)]
@@ -422,9 +367,23 @@ struct ReusedColumns {
 }
 
 impl ReusedColumns {
-    fn get<V: CanalValue>(&self, canal: (usize, Placement), t: u64) -> Option<V> {
+    fn entry(&self, canal: (usize, Placement), t: u64) -> Option<CanalEntry> {
         let canal = self.canals.iter().position(|known| *known == canal)?;
-        V::from_entry(self.columns.get(&(canal, t)).copied()?)
+        self.columns.get(&(canal, t)).copied()
+    }
+
+    fn frame(&self, canal: (usize, Placement), t: u64) -> Option<CanalFrame> {
+        match self.entry(canal, t)? {
+            CanalEntry::Frame(frame) => Some(frame),
+            CanalEntry::Column(column) => Some(column.centre()),
+        }
+    }
+
+    fn column(&self, canal: (usize, Placement), t: u64) -> Option<CanalColumn> {
+        match self.entry(canal, t)? {
+            CanalEntry::Column(column) => Some(column),
+            CanalEntry::Frame(_) => None,
+        }
     }
 
     fn grid(&self, canal: (usize, Placement), support: usize) -> Option<FootGrid> {
@@ -435,8 +394,8 @@ impl ReusedColumns {
     fn holds(&self, key: MemoKey) -> bool {
         match key {
             MemoKey::Reused(_) => false,
-            MemoKey::Frame(canal, t) => self.get::<CanalFrame>(canal, t).is_some(),
-            MemoKey::Column(canal, t) => self.get::<CanalColumn>(canal, t).is_some(),
+            MemoKey::Frame(canal, t) => self.frame(canal, t).is_some(),
+            MemoKey::Column(canal, t) => self.column(canal, t).is_some(),
             MemoKey::Grid(canal, support) => self.grid(canal, support).is_some(),
         }
     }
@@ -547,8 +506,8 @@ impl<'pass> ItemBudget<'pass> {
                 Insert::Reused(call, value) => {
                     self.write().reused.insert(call, value);
                 }
-                Insert::Frame(canal, t, frame) => self.keep_canal(canal, t, frame),
-                Insert::Column(canal, t, column) => self.keep_canal(canal, t, *column),
+                Insert::Frame(canal, t, frame) => self.keep_canal_frame(canal, t, frame),
+                Insert::Column(canal, t, column) => self.keep_canal_column(canal, t, *column),
                 Insert::Grid(canal, support, grid) => self.keep_foot_grid(canal, support, grid),
             }
         }
@@ -623,14 +582,25 @@ impl<'pass> ItemBudget<'pass> {
         Ok(value)
     }
 
-    pub(crate) fn known_canal<V: CanalValue>(
+    pub(crate) fn known_canal_frame(
         &self,
         canal: (usize, Placement),
         t: f64,
-    ) -> Option<V> {
+    ) -> Option<CanalFrame> {
         let bits = t.to_bits();
-        self.known_column_value(V::memo_key(canal, bits), |columns| {
-            columns.get::<V>(canal, bits)
+        self.known_column_value(MemoKey::Frame(canal, bits), |columns| {
+            columns.frame(canal, bits)
+        })
+    }
+
+    pub(crate) fn known_canal_column(
+        &self,
+        canal: (usize, Placement),
+        t: f64,
+    ) -> Option<CanalColumn> {
+        let bits = t.to_bits();
+        self.known_column_value(MemoKey::Column(canal, bits), |columns| {
+            columns.column(canal, bits)
         })
     }
 
@@ -650,7 +620,16 @@ impl<'pass> ItemBudget<'pass> {
         })
     }
 
-    pub(crate) fn keep_canal<V: CanalValue>(&self, canal: (usize, Placement), t: f64, value: V) {
+    pub(crate) fn keep_canal_frame(&self, canal: (usize, Placement), t: f64, frame: CanalFrame) {
+        self.keep_entry(canal, t, CanalEntry::Frame(frame));
+    }
+
+    pub(crate) fn keep_canal_column(&self, canal: (usize, Placement), t: f64, column: CanalColumn) {
+        self.keep_entry(canal, t, CanalEntry::Column(column));
+    }
+
+    fn keep_entry(&self, canal: (usize, Placement), t: f64, entry: CanalEntry) {
+        let overwrite = matches!(entry, CanalEntry::Column(_));
         let mut memo = self.write();
         let reused = &mut memo.columns;
         let position = reused.canal(canal);
@@ -658,17 +637,21 @@ impl<'pass> ItemBudget<'pass> {
         if let Some(canal_idx) = position {
             let key = (canal_idx, t.to_bits());
             let present = reused.columns.contains_key(&key);
-            if V::OVERWRITE || !present {
+            if overwrite || !present {
                 if !present && reused.columns.len() >= MAX_REUSED_CANAL_COLUMNS {
                     reused.columns.clear();
                     self.clears.set(self.clears.get() + 1);
                     kept = false;
                 }
-                reused.columns.insert(key, value.into_entry());
+                reused.columns.insert(key, entry);
             }
         }
         if let Some(ahead) = &self.ahead {
-            ahead.keep(value.into_insert(canal, t), kept);
+            let insert = match entry {
+                CanalEntry::Frame(frame) => Insert::Frame(canal, t, frame),
+                CanalEntry::Column(column) => Insert::Column(canal, t, Box::new(column)),
+            };
+            ahead.keep(insert, kept);
         }
     }
 

@@ -770,7 +770,7 @@ impl<'ir> CanalChart<'ir> {
     fn section(&self, eval: &Eval<'_, '_>, t: f64) -> Measure<Section> {
         if let Some(column) = eval
             .work
-            .known_canal::<CanalColumn>((self.blend, self.placement), t)
+            .known_canal_column((self.blend, self.placement), t)
         {
             return Ok(Section::Column(column));
         }
@@ -786,19 +786,19 @@ impl<'ir> CanalChart<'ir> {
         let column = self.column_of(eval, t, frame, &cache)?;
         if eval.work.refused_nothing(eval.ctx) {
             eval.work
-                .keep_canal((self.blend, self.placement), t, column);
+                .keep_canal_column((self.blend, self.placement), t, column);
         }
         Ok(column)
     }
 
     pub(crate) fn cached_frame(&self, eval: &Eval<'_, '_>, t: f64) -> Measure<Frame> {
         let canal = (self.blend, self.placement);
-        if let Some(frame) = eval.work.known_canal::<CanalFrame>(canal, t) {
+        if let Some(frame) = eval.work.known_canal_frame(canal, t) {
             return Ok(frame);
         }
         let frame = self.frame(eval, t, [None, None])?;
         if eval.work.refused_nothing(eval.ctx) {
-            eval.work.keep_canal(canal, t, frame);
+            eval.work.keep_canal_frame(canal, t, frame);
         }
         Ok(frame)
     }
@@ -1777,7 +1777,7 @@ mod tests {
         assert_eq!(target_pass.used(), expected_work);
         assert!(!target_slice.admits(&ctx, &stale));
         assert!(target_slice
-            .known_canal::<CanalFrame>((canal.blend, canal.placement), 0.45)
+            .known_canal_frame((canal.blend, canal.placement), 0.45)
             .is_some());
     }
 

@@ -95,6 +95,9 @@ mod contact_track;
 mod depth;
 pub mod end_order;
 mod fast_nurbs;
+pub use fast_nurbs::{
+    acceptance_for as nurbs_acceptance_for, ACCEPTANCE_UNIT as NURBS_ACCEPTANCE_UNIT,
+};
 /// Nearest-point search on a curve or surface from a seed.
 pub mod foot;
 pub mod model_surface_point;
