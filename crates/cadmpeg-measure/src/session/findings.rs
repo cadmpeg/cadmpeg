@@ -49,7 +49,7 @@ use super::{
 use crate::body::{closure, BodyInput};
 use crate::boundary::EdgeGeometry;
 use crate::budget::{ItemKind, PassAllowance};
-use crate::canonical::placement::Placement;
+use crate::cached_values::Placement;
 use crate::context::{Eval, Work};
 use crate::edges::measure_edge;
 use crate::face::{FaceInput, FaceNeeds, FaceResult, Verdict};
@@ -897,7 +897,7 @@ mod tests {
     use cadmpeg_ir::topology::Sense;
 
     use crate::budget::{ItemBudget, ItemKind, PassAllowance};
-    use crate::canonical::placement::Placement;
+    use crate::cached_values::Placement;
     use crate::context::{Eval, Work};
     use crate::edges::measure_edge;
     use crate::face::FaceInput;
@@ -1482,7 +1482,7 @@ mod tests {
             edges: &edges,
             fidelity: None,
             body: owners.face_body(face),
-            placement: Ok(crate::canonical::placement::Placement::identity()),
+            placement: Ok(crate::cached_values::Placement::identity()),
             flux_origin: Some(Point3::new(0.0, 0.0, 0.0)),
         };
         let eval_cf = Eval {
