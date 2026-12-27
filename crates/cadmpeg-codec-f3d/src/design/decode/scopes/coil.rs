@@ -903,37 +903,29 @@ pub(super) fn bind_coil_extent_from_parameters(
                     native_stream(&parameter.id) == Some(stream)
                         && parameter.record_index == owner.parameter_record_index()
                 })
-                .map(|parameter| (owner.local_ordinal(), parameter.source_kind().as_str()))
+                .map(|parameter| parameter.source_kind().as_str())
         });
-    let mut sorted = [(0, ""); 5];
+    let mut kinds = [""; 5];
     let mut count = 0usize;
     for kind in owned_kinds {
-        if count == sorted.len() {
+        let Some(slot) = kinds.get_mut(count) else {
             return;
-        }
-        sorted[count] = kind;
+        };
+        *slot = kind;
         count += 1;
     }
-    sorted[..count].sort_unstable_by_key(|left| left.0);
-    let mut kinds = [""; 5];
-    for (index, (_, source_kind)) in sorted[..count].iter().enumerate() {
-        kinds[index] = source_kind;
-    }
+    kinds[..count].sort_unstable();
     let extent = match &kinds[..count] {
-        ["Diameter", "SectionSize", "TaperAngle", "Revolutions", "Height"]
-        | ["Diameter", "SectionSize", "TaperAngle", "Height", "Revolutions"] => {
+        ["Diameter", "Height", "Revolutions", "SectionSize", "TaperAngle"] => {
             Some(DesignCoilExtent::RevolutionsHeight)
         }
-        ["Diameter", "SectionSize", "TaperAngle", "Revolutions", "Pitch"]
-        | ["Diameter", "SectionSize", "TaperAngle", "Pitch", "Revolutions"] => {
+        ["Diameter", "Pitch", "Revolutions", "SectionSize", "TaperAngle"] => {
             Some(DesignCoilExtent::RevolutionsPitch)
         }
-        ["Diameter", "SectionSize", "TaperAngle", "Height", "Pitch"]
-        | ["Diameter", "SectionSize", "TaperAngle", "Pitch", "Height"] => {
+        ["Diameter", "Height", "Pitch", "SectionSize", "TaperAngle"] => {
             Some(DesignCoilExtent::HeightPitch)
         }
-        ["Diameter", "SectionSize", "Revolutions", "Pitch"]
-        | ["Diameter", "SectionSize", "Pitch", "Revolutions"] => Some(DesignCoilExtent::Spiral),
+        ["Diameter", "Pitch", "Revolutions", "SectionSize"] => Some(DesignCoilExtent::Spiral),
         _ => None,
     };
     if let Some(extent) = extent {
