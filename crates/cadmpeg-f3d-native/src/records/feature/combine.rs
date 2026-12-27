@@ -103,40 +103,61 @@ mod external_version_columns {
         "external_version_urn_offset"
     );
 
-    #[allow(clippy::struct_field_names)]
     #[derive(Deserialize)]
     struct Wire {
-        #[serde(default, deserialize_with = "deserialize_property_key")]
-        external_property_key: Option<DesignRelaxedGuidText>,
-        #[serde(default, deserialize_with = "deserialize_property_key_offset")]
-        external_property_key_offset: Option<u64>,
-        #[serde(default, deserialize_with = "deserialize_version_urn")]
-        external_version_urn: Option<String>,
-        #[serde(default, deserialize_with = "deserialize_version_urn_offset")]
-        external_version_urn_offset: Option<u64>,
+        #[serde(
+            rename = "external_property_key",
+            default,
+            deserialize_with = "deserialize_property_key"
+        )]
+        property_key: Option<DesignRelaxedGuidText>,
+        #[serde(
+            rename = "external_property_key_offset",
+            default,
+            deserialize_with = "deserialize_property_key_offset"
+        )]
+        property_key_offset: Option<u64>,
+        #[serde(
+            rename = "external_version_urn",
+            default,
+            deserialize_with = "deserialize_version_urn"
+        )]
+        version_urn: Option<String>,
+        #[serde(
+            rename = "external_version_urn_offset",
+            default,
+            deserialize_with = "deserialize_version_urn_offset"
+        )]
+        version_urn_offset: Option<u64>,
     }
 
-    #[allow(clippy::struct_field_names)]
     #[derive(Serialize)]
     struct WireRef<'a> {
-        external_property_key: &'a DesignRelaxedGuidText,
-        external_property_key_offset: u64,
-        external_version_urn: &'a str,
-        external_version_urn_offset: u64,
+        #[serde(rename = "external_property_key")]
+        property_key: &'a DesignRelaxedGuidText,
+        #[serde(rename = "external_property_key_offset")]
+        property_key_offset: u64,
+        #[serde(rename = "external_version_urn")]
+        version_urn: &'a str,
+        #[serde(rename = "external_version_urn_offset")]
+        version_urn_offset: u64,
     }
 
-    #[allow(clippy::ref_option)]
-    pub(super) fn serialize<S: serde::Serializer>(
-        version: &Option<DesignExternalVersion>,
+    pub(super) fn serialize<V, S: serde::Serializer>(
+        version: &V,
         serializer: S,
-    ) -> Result<S::Ok, S::Error> {
+    ) -> Result<S::Ok, S::Error>
+    where
+        for<'a> &'a V: IntoIterator<Item = &'a DesignExternalVersion>,
+    {
         version
-            .as_ref()
+            .into_iter()
+            .next()
             .map(|version| WireRef {
-                external_property_key: &version.property_key.value,
-                external_property_key_offset: version.property_key.offset,
-                external_version_urn: &version.version_urn.value,
-                external_version_urn_offset: version.version_urn.offset,
+                property_key: &version.property_key.value,
+                property_key_offset: version.property_key.offset,
+                version_urn: &version.version_urn.value,
+                version_urn_offset: version.version_urn.offset,
             })
             .serialize(serializer)
     }
@@ -146,10 +167,10 @@ mod external_version_columns {
     ) -> Result<Option<DesignExternalVersion>, D::Error> {
         let wire = Wire::deserialize(deserializer)?;
         match (
-            wire.external_property_key,
-            wire.external_property_key_offset,
-            wire.external_version_urn,
-            wire.external_version_urn_offset,
+            wire.property_key,
+            wire.property_key_offset,
+            wire.version_urn,
+            wire.version_urn_offset,
         ) {
             (None, None, None, None) => Ok(None),
             (Some(key), Some(key_offset), Some(urn), Some(urn_offset)) => {

@@ -34,11 +34,14 @@ mod transform_columns {
         transform_offset: Option<u64>,
     }
 
-    #[allow(clippy::ref_option)]
-    pub(super) fn serialize<S: serde::Serializer>(
-        frame: &Option<Located<SketchPlacementMatrix>>,
+    pub(super) fn serialize<F, S: serde::Serializer>(
+        frame: &F,
         serializer: S,
-    ) -> Result<S::Ok, S::Error> {
+    ) -> Result<S::Ok, S::Error>
+    where
+        for<'a> &'a F: IntoIterator<Item = &'a Located<SketchPlacementMatrix>>,
+    {
+        let frame = frame.into_iter().next();
         Wire {
             transform: frame.map(|frame| frame.value),
             transform_offset: frame.map(|frame| frame.offset),

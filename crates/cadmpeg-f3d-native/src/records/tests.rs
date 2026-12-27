@@ -88,7 +88,7 @@ fn a_sketch_relation_locates_every_reference() {
         "return_members": [4, 3], "return_member_offsets": [60, 70],
         "raw_bytes": cadmpeg_ir::native::bytes::NativeBytes::from([0u8; 80].to_vec())
     });
-    serde_json::from_value::<SketchRelation>(wire.clone()).unwrap();
+    cadmpeg_core::serde_erase::json::from_value::<SketchRelation>(wire.clone()).unwrap();
     for column in [
         "member_offsets",
         "return_member_offsets",
@@ -99,7 +99,7 @@ fn a_sketch_relation_locates_every_reference() {
             fields.remove(column);
         }
         assert!(
-            serde_json::from_value::<SketchRelation>(missing).is_err(),
+            cadmpeg_core::serde_erase::json::from_value::<SketchRelation>(missing).is_err(),
             "{column}"
         );
     }
