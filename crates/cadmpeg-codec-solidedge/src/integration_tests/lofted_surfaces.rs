@@ -434,9 +434,10 @@ fn lofted_flange_keeps_sections_thickness_side_and_inside_radius() {
         assert!((section_length - 80.0).abs() < 1e-9);
         let inner = radius.get();
         let outer = inner + thickness.get();
-        assert!((inner * std::f64::consts::FRAC_PI_2 - 4.71238898038469).abs() < 1e-9);
+        assert!((inner * std::f64::consts::FRAC_PI_2 - 4.712_388_980_384_69).abs() < 1e-9);
         assert!(
-            (std::f64::consts::FRAC_PI_4 * (outer * outer - inner * inner) - 12.566370614359172)
+            (std::f64::consts::FRAC_PI_4 * (outer * outer - inner * inner)
+                - 12.566_370_614_359_172)
                 .abs()
                 < 1e-9
         );
@@ -550,8 +551,8 @@ fn construction_loft_keeps_section_lengths_and_sheet_area() {
         };
         let frame = plane.resolved.as_ref().unwrap();
         let origin = frame.origin.get();
-        let x = frame.x_axis.get();
-        let y = frame.y_axis.get();
+        let x = frame.x_axis.as_raw();
+        let y = frame.y_axis.as_raw();
         let entity = result
             .ir()
             .design
@@ -582,7 +583,7 @@ fn construction_loft_keeps_section_lengths_and_sheet_area() {
     assert!((delta[1] - 1.0).abs() < 1e-9);
     assert!((delta[2] - 10.0).abs() < 1e-9);
     let slant = delta[1].hypot(delta[2]);
-    assert!((50.0 * slant - 502.4937810560445).abs() < 1e-9);
+    assert!((50.0 * slant - 502.493_781_056_044_5).abs() < 1e-9);
 }
 
 #[test]

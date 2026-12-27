@@ -19,8 +19,8 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, Length, PositiveLength};
 
-use super::{code_of, option_key, positive};
-use crate::extents::{output, FeatureSlots};
+use super::{code_of, option_key};
+use crate::extents::{output, positive_length, FeatureSlots};
 use crate::feature_list::{feature_id, project_part_functions, Listed};
 use crate::layout::lofted_flange_slots as slots;
 use crate::loss::SolidEdgeLossCode;
@@ -142,8 +142,7 @@ impl Flange<'_, '_> {
             sections.push(Section::new(SectionForm::Profile(selection)));
         }
         let metres = self.value(slots::THICKNESS, "thickness")?;
-        let thickness =
-            positive(metres).ok_or_else(|| format!("the thickness {metres} is not positive"))?;
+        let thickness = positive_length(metres, "thickness")?;
         Ok((sections, thickness))
     }
 
