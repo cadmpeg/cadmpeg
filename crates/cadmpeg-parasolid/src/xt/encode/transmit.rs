@@ -14,6 +14,7 @@
 //! family. A model shape with no transmit record returns
 //! [`CodecError::NotImplemented`].
 
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -344,12 +345,7 @@ struct Owners<'a> {
     points: BTreeMap<&'a PointId, &'a VertexId>,
     surfaces: BTreeMap<&'a SurfaceId, &'a FaceId>,
     curves: BTreeMap<&'a CurveId, &'a EdgeId>,
-    edges: BTreeMap<&'a EdgeId, &'a cadmpeg_ir::topology::Edge>,
-    surfaces_by_id: BTreeMap<&'a SurfaceId, &'a cadmpeg_ir::geometry::Surface>,
-    definitions: BTreeMap<&'a ProceduralSurfaceId, &'a ProceduralSurfaceDefinition>,
-    lines: BTreeMap<&'a CurveId, bool>,
-    procedural_curves:
-        BTreeMap<&'a cadmpeg_ir::ids::ProceduralCurveId, &'a cadmpeg_ir::geometry::ProceduralCurve>,
+    records: TopologyRecords<'a>,
 }
 
 impl<'a> Owners<'a> {
@@ -373,37 +369,7 @@ impl<'a> Owners<'a> {
             points,
             surfaces,
             curves,
-            edges: model.edges.iter().map(|edge| (&edge.id, edge)).collect(),
-            surfaces_by_id: model
-                .surfaces
-                .iter()
-                .map(|surface| (&surface.id, surface))
-                .collect(),
-            definitions: model
-                .procedural_surfaces
-                .iter()
-                .rev()
-                .map(|p| (&p.id, p.definition()))
-                .collect(),
-            lines: model
-                .curves
-                .iter()
-                .rev()
-                .map(|c| {
-                    (
-                        &c.id,
-                        matches!(
-                            c.geometry,
-                            CurveGeometry::Solved(SolvedCurveGeometry::Line(_))
-                        ),
-                    )
-                })
-                .collect(),
-            procedural_curves: model
-                .procedural_curves
-                .iter()
-                .map(|procedural| (&procedural.id, procedural))
-                .collect(),
+            records: TopologyRecords::new(model),
         }
     }
 }
@@ -1102,25 +1068,20 @@ impl FinInterval {
 }
 
 pub(super) struct FinIntervals<'a> {
-    pcurves: BTreeMap<&'a PcurveId, &'a Pcurve>,
+    records: TopologyRecords<'a>,
     uses: UseIntervals<'a, 'static, 'static>,
 }
 
 impl<'a> FinIntervals<'a> {
     pub(super) fn new(ir: &'a CadIr) -> Self {
         Self {
-            pcurves: ir
-                .geometry
-                .pcurves
-                .iter()
-                .map(|pcurve| (&pcurve.id, pcurve))
-                .collect(),
+            records: TopologyRecords::new(&ir.geometry),
             uses: UseIntervals::new(ir, EvaluationAdmission::Standard, LINEAR_RESOLUTION_MM),
         }
     }
 
     pub(super) fn pcurve(&self, use_: &PcurveUse) -> Option<&'a Pcurve> {
-        self.pcurves.get(&use_.pcurve).copied()
+        self.records.pcurves(use_.pcurve.as_str())
     }
 
     pub(super) fn of(
@@ -1166,13 +1127,6 @@ impl<'a> FinIntervals<'a> {
 
 fn allocate_pcurves(sources: &mut Sources<'_>, index: &ModelIndex<'_>) -> Result<(), CodecError> {
     let fin_intervals = FinIntervals::new(sources.ir);
-    let surfaces: BTreeMap<&SurfaceId, &cadmpeg_ir::geometry::Surface> = sources
-        .ir
-        .geometry
-        .surfaces
-        .iter()
-        .map(|surface| (&surface.id, surface))
-        .collect();
     let mut extents: BTreeMap<&PcurveId, [f64; 2]> = BTreeMap::new();
     let mut derived: BTreeMap<&CoedgeId, [f64; 2]> = BTreeMap::new();
     for (coedge, use_) in sources
@@ -1253,10 +1207,12 @@ fn allocate_pcurves(sources: &mut Sources<'_>, index: &ModelIndex<'_>) -> Result
             .get(&coedge.owner_loop)
             .ok_or_else(|| CodecError::malformed("XT transmit loop names no face surface"))?
             .clone();
-        let surface = *surfaces
-            .get(&surface_id)
+        let surface = sources
+            .owners
+            .records
+            .surfaces(surface_id.as_str())
             .ok_or_else(|| CodecError::malformed("XT transmit face names a missing surface"))?;
-        let unit_class = support_pcurve_unit_class(&sources.owners, &surfaces, &surface.geometry);
+        let unit_class = support_pcurve_unit_class(&sources.owners, &surface.geometry);
         let stated = use_interval(use_, Some(pcurve));
         if let Some(carrier) = sources.pcurve_carriers.get(&pcurve.id) {
             if carrier.unit_class != unit_class {
@@ -1402,9 +1358,8 @@ fn surface_curve_plan(
         range,
     }) = sources
         .owners
-        .procedural_curves
-        .get(construction)
-        .copied()
+        .records
+        .procedural_curves(construction.as_str())
         .and_then(|procedural| SurfaceCurveRecord::of(procedural.definition()))
     else {
         return Ok(None);
@@ -1414,14 +1369,13 @@ fn surface_curve_plan(
     }
     let Some(surface) = sources
         .owners
-        .surfaces_by_id
-        .get(surface_id)
+        .records
+        .surfaces(surface_id.as_str())
         .map(|surface| &surface.geometry)
     else {
         return Ok(None);
     };
-    let unit_class =
-        support_pcurve_unit_class(&sources.owners, &sources.owners.surfaces_by_id, surface);
+    let unit_class = support_pcurve_unit_class(&sources.owners, surface);
     let basis = build_pcurve_carrier(pcurve, construction, unit_class, interval, sources)?;
     let trim = if range == interval {
         None
@@ -1554,13 +1508,19 @@ impl PcurveUnits {
     }
 }
 
-fn support_pcurve_unit_class(
-    owners: &Owners<'_>,
-    surfaces: &BTreeMap<&SurfaceId, &cadmpeg_ir::geometry::Surface>,
-    surface: &SurfaceGeometry,
-) -> PcurveUnits {
-    let definitions = |id: &ProceduralSurfaceId| owners.definitions.get(id).copied();
-    let surface_of = |id: &SurfaceId| surfaces.get(id).map(|surface| &surface.geometry);
+fn support_pcurve_unit_class(owners: &Owners<'_>, surface: &SurfaceGeometry) -> PcurveUnits {
+    let definitions = |id: &ProceduralSurfaceId| {
+        owners
+            .records
+            .procedural_surfaces(id.as_str())
+            .map(cadmpeg_ir::geometry::ProceduralSurface::definition)
+    };
+    let surface_of = |id: &SurfaceId| {
+        owners
+            .records
+            .surfaces(id.as_str())
+            .map(|surface| &surface.geometry)
+    };
     let surface =
         crate::xt::carrier::offset::parameterization_support(surface, &definitions, &surface_of)
             .unwrap_or(surface);
@@ -1568,7 +1528,14 @@ fn support_pcurve_unit_class(
         SurfaceGeometry::Procedural { construction, .. } => definitions(construction),
         SurfaceGeometry::Solved(_) => None,
     };
-    let line = |id: &CurveId| owners.lines.get(id).copied().unwrap_or(false);
+    let line = |id: &CurveId| {
+        owners.records.curves(id.as_str()).is_some_and(|curve| {
+            matches!(
+                curve.geometry,
+                CurveGeometry::Solved(SolvedCurveGeometry::Line(_))
+            )
+        })
+    };
     let (class, v_scale) = match definition {
         Some(ProceduralSurfaceDefinition::LinearSweep(sweep)) => (
             u8::from(!line(sweep.directrix())),
@@ -1594,9 +1561,7 @@ fn pcurve_unit_class(surface: &SurfaceGeometry) -> PcurveUnits {
 
 fn unattached_coedge_supports(ir: &CadIr) -> BTreeSet<(&CurveId, &SurfaceId)> {
     let model = &ir.geometry;
-    let face_surfaces = (model.faces.iter().map(|face| (&face.id, &face.surface))).collect();
-    let loop_surfaces =
-        cadmpeg_ir::topology::owners::loops_from_faces(&face_surfaces, &model.loops);
+    let records = TopologyRecords::new(model);
     let edge_curves: BTreeMap<_, _> = model
         .edges
         .iter()
@@ -1609,7 +1574,7 @@ fn unattached_coedge_supports(ir: &CadIr) -> BTreeSet<(&CurveId, &SurfaceId)> {
         .filter_map(|coedge| {
             Some((
                 *edge_curves.get(&coedge.edge)?,
-                *loop_surfaces.get(&coedge.owner_loop)?,
+                &records.coedge_surface(coedge)?.id,
             ))
         })
         .collect()
@@ -1624,13 +1589,9 @@ fn support_lane_values(
         let lane = lanes[side]?;
         let surface = sources
             .owners
-            .surfaces_by_id
-            .get(chart.supports[side].as_ref()?)?;
-        let unit_class = support_pcurve_unit_class(
-            &sources.owners,
-            &sources.owners.surfaces_by_id,
-            &surface.geometry,
-        );
+            .records
+            .surfaces(chart.supports[side].as_ref()?.as_str())?;
+        let unit_class = support_pcurve_unit_class(&sources.owners, &surface.geometry);
         Some(
             lane.iter()
                 .map(|point| serialized_pcurve_uv(unit_class, sources.profile, [point.u, point.v]))
@@ -1882,10 +1843,10 @@ fn write_fins(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecErro
         let loop_xmt = need(&sources.indices.loops, &coedge.owner_loop, "loop")?;
         let step = ring_steps.get(&xmt).copied();
         let (forward, backward) = step.unwrap_or((Some(xmt), Some(xmt)));
-        let edge = *sources
+        let edge = sources
             .owners
-            .edges
-            .get(&coedge.edge)
+            .records
+            .edges(coedge.edge.as_str())
             .ok_or_else(|| CodecError::malformed("XT transmit coedge has no edge"))?;
         let edge_xmt = need(&sources.indices.edges, &edge.id, "edge")?;
         let fins = need_fins(&sources.fins.edges, &edge.id)?;
@@ -2589,9 +2550,9 @@ fn procedural_surface_plan(
 ) -> Result<SurfacePlan, CodecError> {
     let record = sources
         .owners
-        .definitions
-        .get(construction)
-        .copied()
+        .records
+        .procedural_surfaces(construction.as_str())
+        .map(cadmpeg_ir::geometry::ProceduralSurface::definition)
         .map_or(Err(NoRecord::Kind), SurfaceRecord::of);
     match record {
         Ok(SurfaceRecord::Blend {
@@ -2631,7 +2592,7 @@ fn derived_refusal(
 }
 
 fn states_curve(sources: &Sources<'_>, id: &CurveId) -> bool {
-    sources.owners.lines.contains_key(id)
+    sources.owners.records.curves(id.as_str()).is_some()
 }
 
 pub(super) fn restated_sweep_length(sweep: &LinearSweepSurfaceConstruction) -> Option<f64> {
@@ -2715,7 +2676,12 @@ fn offset_plan(
     surface: &SurfaceId,
     offset: &OffsetSurfaceConstruction,
 ) -> Result<SurfacePlan, CodecError> {
-    if !sources.owners.surfaces_by_id.contains_key(offset.support()) {
+    if sources
+        .owners
+        .records
+        .surfaces(offset.support().as_str())
+        .is_none()
+    {
         return Err(derived_refusal(
             sources,
             surface,

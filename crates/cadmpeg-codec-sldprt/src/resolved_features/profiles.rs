@@ -297,9 +297,18 @@ impl ExactProfiles {
         next: impl Fn(usize) -> usize,
     ) -> Vec<std::ops::Range<usize>> {
         let nested = self.slice(lane, |walk| &walk.nested_features);
-        let own = nested
+        let around = nested
             .iter()
-            .filter(|own| !own.headed && (own.at..own.end).contains(&span.start));
+            .filter(|own| (own.at..own.end).contains(&span.start));
+        // The data of a datum can stand after the ends of the objects that hold the datum.
+        let datum = around
+            .clone()
+            .filter(|own| own.headed)
+            .max_by_key(|own| own.at);
+        let own = around.filter(|own| {
+            let within = datum.is_none_or(|datum| own.at > datum.at || own.end >= datum.end);
+            !own.headed && within
+        });
         let end = own.map(|own| own.end).min();
         let within = |at: usize| end.map_or(at, |end| at.min(end));
         let mut spans = Vec::new();
@@ -310,7 +319,7 @@ impl ExactProfiles {
             child.parent == feature
                 && last.contains(&child.at)
                 && last.end <= child.end
-                && end.is_none_or(|end| child.end < end)
+                && (child.headed || end.is_none_or(|end| child.end < end))
         }) {
             if own {
                 spans.push(last.start..child.at);
@@ -429,6 +438,20 @@ impl ExactProfiles {
         Some(faces)
     }
 
+    /// The faces that the components in `span` of the lane `lane` name, in stream order. A
+    /// component that names something else, or whose reference the walk did not read, gives none.
+    pub(crate) fn faces_among(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> Option<Vec<&crate::carchive::reader::WalkedEntity>> {
+        let held = in_span(&self.through(lane, span)?.entities, span, |(end, _), at| {
+            *end <= at
+        });
+        let held = held.iter().filter_map(|(_, entity)| entity.as_ref());
+        Some(held.filter(|entity| entity.names_face()).collect())
+    }
+
     pub(crate) fn entities_in(
         &self,
         lane: &str,
@@ -524,6 +547,19 @@ impl ExactProfiles {
     ) -> Option<&[crate::carchive::reader::WalkedPlaneReference]> {
         sole::sole_in(&self.walks.get(lane)?.plane_references, |held| {
             held.name == name
+        })
+        .map(|held| &held.references[..])
+    }
+
+    /// The references of the one plane with the object number `number` that the walk of the lane
+    /// `lane` read.
+    pub(crate) fn numbered_plane(
+        &self,
+        lane: &str,
+        number: u32,
+    ) -> Option<&[crate::carchive::reader::WalkedPlaneReference]> {
+        sole::sole_in(&self.walks.get(lane)?.plane_references, |held| {
+            held.number == Some(number)
         })
         .map(|held| &held.references[..])
     }

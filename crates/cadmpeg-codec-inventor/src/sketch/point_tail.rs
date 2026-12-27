@@ -58,11 +58,9 @@ impl PmDcSketchEntityPayload {
 }
 
 pub(crate) fn paired_association_loss(count: usize) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    (count != 0).then(|| {
-        InventorLossCode::SketchPairedAssociationUnprojected.note(format!(
+    InventorLossCode::SketchPairedAssociationUnprojected.counted(count, |count| format!(
             "{count} Inventor sketch-point paired association(s) remain native; the operands are not two projected lines, or one projected line and one projected circle, that both carry the stored point."
         ))
-    })
 }
 
 const PAIRED_ON_CURVE_CM: f64 = 1.0e-6;
