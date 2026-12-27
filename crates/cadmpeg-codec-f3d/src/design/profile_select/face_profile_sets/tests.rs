@@ -1075,3 +1075,23 @@ fn a_capped_search_keeps_the_profile_native_with_a_loss() {
     assert!(losses[0].message.contains(GROUP));
     assert_eq!(profile_faces(&feature), None);
 }
+
+#[test]
+fn coincident_faces_do_not_repeat_a_cap_of_a_third_of_their_area() {
+    let side = 0.02;
+    let square = |faces: Faces, face, z| faces.rectangle(face, (0.0, 0.0), (side, side), z);
+    let cap = square(Faces::new(), 10, -2.0).topology;
+    let stacked = |count: i64| {
+        (1..=count)
+            .fold(Faces::new(), |faces, face| square(faces, face, 0.0))
+            .topology
+    };
+    assert_eq!(
+        caps(&stacked(1), &cap, &[10], 2.0, 1, &[]),
+        Reading::Selected(vec![1])
+    );
+    assert_eq!(
+        caps(&stacked(3), &cap, &[10], 2.0, 3, &[]),
+        Reading::Disputed
+    );
+}

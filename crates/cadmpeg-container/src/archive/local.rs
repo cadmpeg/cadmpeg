@@ -50,12 +50,12 @@ pub(super) fn recover(
 fn read(walk: &mut View<'_>) -> Option<EntryRecord> {
     let bytes = walk.unread();
     let local = LocalHeader::read(bytes)?;
-    let name = decode_name(bytes.get(local.name())?, local.flags & 0x800 != 0);
+    let name = decode_name(bytes.get(local.name())?, local.is_utf8());
     let start = u64_from_index(walk.read_len());
     let mut record = EntryRecord {
         name,
         compression: ZipCompression::of(local.method),
-        encrypted: local.flags & 1 != 0,
+        encrypted: local.is_encrypted(),
         flags: local.flags,
         crc32: local.crc32,
         compressed_size: u64::from(local.compressed),
@@ -67,7 +67,7 @@ fn read(walk: &mut View<'_>) -> Option<EntryRecord> {
             start,
             end: start + u64_from_index(local.name().end),
         }),
-        utf8_name: local.flags & 0x800 != 0,
+        utf8_name: local.is_utf8(),
         local_header_error: None,
         metadata_error: None,
         unreadable_range: None,

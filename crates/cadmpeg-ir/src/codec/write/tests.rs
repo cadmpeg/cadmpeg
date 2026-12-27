@@ -70,8 +70,10 @@ fn cadir_encoder_drops_a_record_past_the_document_bound() {
         )
         .unwrap();
     let stub = crate::NativeUnknownRecord {
-        id: crate::ids::UnknownId::mint("test:source:part#holder").unwrap(),
         links: vec![crate::ids::Identity::new(PAST).unwrap()],
+        ..crate::NativeUnknownRecord::new(
+            crate::ids::UnknownId::mint("test:source:part#holder").unwrap(),
+        )
     };
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     ir.set_native_unknowns(&ctx, "test", std::slice::from_ref(&stub))
@@ -131,32 +133,24 @@ fn cadir_encoder_drops_the_records_its_scope_excludes() {
     const ON_CONFIGURATION: &str = "synthetic:test:attribute#large";
     const ON_DOCUMENT: &str = "synthetic:test:attribute#part-number";
     let attribute = |id: &str, entity: AttributeTarget, values| SourceAttribute {
-        id: crate::ids::AttributeId::mint(id).unwrap(),
-        target: entity.into(),
-        name: "Part Number".into(),
         values,
+        ..SourceAttribute::new(
+            crate::ids::AttributeId::mint(id).unwrap(),
+            entity.into(),
+            "Part Number".into(),
+        )
     };
     let mut ir = unit_cube().expect("valid unit cube fixture");
     ir.design
         .parameters
         .push(crate::design::parameter::DesignParameter {
-            id: crate::design::ids::ParameterId::mint(PARAMETER).unwrap(),
-            scope: crate::ids::ProductDefinitionId::mint("synthetic:test:product-definition#root")
-                .unwrap(),
-            owner: None,
-            position: None,
-            name: None,
             kind: Some(crate::design::units::ValueKind::Text),
-            unit: None,
-            definition: crate::design::parameter::ParameterDefinition::Driven,
-            value: None,
-            display: None,
-            tolerance: None,
-            decimals: None,
-            comment: None,
-            native_options: std::collections::BTreeMap::new(),
-            source_settings: std::collections::BTreeMap::new(),
-            native_ref: None,
+            ..crate::design::parameter::DesignParameter::new(
+                crate::design::ids::ParameterId::mint(PARAMETER).unwrap(),
+                crate::ids::ProductDefinitionId::mint("synthetic:test:product-definition#root")
+                    .unwrap(),
+                crate::design::parameter::ParameterDefinition::Driven,
+            )
         });
     ir.model.attributes.extend([
         attribute(
@@ -283,18 +277,13 @@ fn reported_lowering() -> crate::report::export::LoweringReport {
     };
     let trigger = crate::design::ids::FeatureId::mint("test:design:feature#boss").unwrap();
     LoweringReport {
-        features: vec![FeatureLowering {
-            source_feature: trigger.clone(),
-            source_name: None,
-            source_operation: FeatureOperationKind::Typed(
-                crate::design::feature::OperationFamily::Extrude,
-            ),
-            outcome: LoweringOutcome::Frozen,
-            target_features: Vec::new(),
-        }],
+        features: vec![FeatureLowering::new(
+            trigger.clone(),
+            FeatureOperationKind::Typed(crate::design::feature::OperationFamily::Extrude),
+            LoweringOutcome::Frozen,
+        )],
         freeze_boundaries: vec![FreezeBoundary {
             boundary_targets: vec![cadmpeg_core::text::NonBlankString::new("Boss").unwrap()],
-            trigger_feature: trigger,
             frozen_features: vec![crate::design::ids::FeatureId::mint(
                 "test:design:feature#sketch",
             )
@@ -311,7 +300,9 @@ fn reported_lowering() -> crate::report::export::LoweringReport {
                 "test:design:feature#hole",
             )
             .unwrap()],
+            ..FreezeBoundary::new(trigger)
         }],
+        ..LoweringReport::new()
     }
 }
 
@@ -624,35 +615,21 @@ fn coverage_losses(ir: &CadIr, coverage: ArenaCoverage) -> Vec<crate::report::lo
 fn an_omitted_design_sketch_arena_is_charged() {
     use crate::design::evaluation::EvaluationStatus;
     use crate::design::ops::sketch::{Sketch, SketchPlane, SketchSolve, SpatialSketch};
-    use crate::design::options::NativeOptions;
 
-    let solve = || SketchSolve {
-        state: None,
-        status: EvaluationStatus::Current,
-    };
+    let solve = || SketchSolve::new(EvaluationStatus::Current);
     let owner = crate::design::ids::FeatureId::mint("test:design:feature#1").unwrap();
     let mut ir = CadIr::empty();
-    ir.design.sketches.push(Sketch {
-        loops: Vec::new(),
-        id: crate::design::ids::SketchId::mint("test:design:sketch#1").unwrap(),
-        owner: owner.clone(),
-        name: None,
-        plane: SketchPlane::Block,
-        origin: None,
-        solve: solve(),
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-        native_ref: None,
-    });
-    ir.design.spatial_sketches.push(SpatialSketch {
-        id: crate::design::ids::SpatialSketchId::mint("test:design:spatial-sketch#1").unwrap(),
+    ir.design.sketches.push(Sketch::new(
+        crate::design::ids::SketchId::mint("test:design:sketch#1").unwrap(),
+        owner.clone(),
+        SketchPlane::Block,
+        solve(),
+    ));
+    ir.design.spatial_sketches.push(SpatialSketch::new(
+        crate::design::ids::SpatialSketchId::mint("test:design:spatial-sketch#1").unwrap(),
         owner,
-        name: None,
-        solve: solve(),
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-        native_ref: None,
-    });
+        solve(),
+    ));
     let mut dispositions = uniform_dispositions(ArenaDisposition::Omitted);
     let losses = coverage_losses(&ir, ArenaCoverage::Declared(dispositions));
     assert_eq!(losses.len(), 2, "{losses:?}");
@@ -676,13 +653,11 @@ fn an_omitted_design_sketch_arena_is_charged() {
 }
 
 fn method_group(ordinal: u32) -> crate::process::groups::ProcessGroup {
-    crate::process::groups::ProcessGroup {
-        id: crate::design::ids::ProcessGroupId::try_from(format!("test:process:group#{ordinal}"))
+    crate::process::groups::ProcessGroup::new(
+        crate::design::ids::ProcessGroupId::try_from(format!("test:process:group#{ordinal}"))
             .unwrap(),
-        kind: crate::process::groups::GroupKind::Method,
-        name: None,
-        parent: None,
-    }
+        crate::process::groups::GroupKind::Method,
+    )
 }
 
 #[test]
@@ -781,12 +756,12 @@ fn a_writer_reports_the_members_its_target_does_not_hold() {
         configuration: Some(ConfigurationRef::Named(
             NonBlankString::new("base").unwrap(),
         )),
+        ..GeneratedFrom::new()
     });
     ir.model.product_definitions[0].active = Some(false);
-    ir.model.product_definitions[0].representations = Some(vec![Representation {
-        name: NonBlankString::new("simplified").unwrap(),
-        content: None,
-    }]);
+    ir.model.product_definitions[0].representations = Some(vec![Representation::new(
+        NonBlankString::new("simplified").unwrap(),
+    )]);
     ir.design.features[0].driven_by = Some(Driver::Feature(fixture::id("feature", "fillet")));
     let occurrence: crate::ids::OccurrenceId = fixture::id("occurrence", "a");
     ir.model.occurrences.push({
@@ -895,20 +870,20 @@ impl EncoderBackend for F3dCoverageEncoder {
 
 fn finding(entity: Option<&str>, message: &str, severity: Severity) -> Finding {
     Finding {
-        related: Vec::new(),
-        check: Check::ReferentialIntegrity,
-        rule: crate::rule_name!("test.fixture-reference"),
-        severity,
         entity: entity.map(str::to_owned),
-        message: message.into(),
+        ..Finding::new(
+            Check::ReferentialIntegrity,
+            crate::rule_name!("test.fixture-reference"),
+            severity,
+            message.into(),
+        )
     }
 }
 
 fn validation_report(findings: Vec<Finding>) -> ValidationReport {
     ValidationReport {
-        coverage: crate::report::check::ValidationCoverage::default(),
-        entity_counts: std::collections::BTreeMap::new(),
         findings,
+        ..ValidationReport::new(crate::report::check::ValidationCoverage::default())
     }
 }
 
@@ -1366,29 +1341,20 @@ fn a_failed_write_to_the_destination_is_io() {
 fn negated_parameter(key: &str, depth: usize) -> crate::design::parameter::DesignParameter {
     use crate::design::expr::{Expression, Neutral, Node, UnaryOp};
     crate::design::parameter::DesignParameter {
-        id: format!("test:design:parameter#{key}").try_into().unwrap(),
-        scope: "test:design:definition#part".to_owned().try_into().unwrap(),
-        owner: None,
-        position: None,
         name: Some(cadmpeg_core::text::NonBlankString::new(key).unwrap()),
         kind: Some(crate::design::units::ValueKind::Boolean),
-        unit: None,
-        definition: crate::design::parameter::ParameterDefinition::Expression(Expression::Neutral(
-            Neutral(
-                (1..depth).fold(Node::Boolean(true), |operand, _| Node::Unary {
-                    op: UnaryOp::Not,
-                    operand: Box::new(operand),
-                }),
-            ),
-        )),
-        value: None,
-        display: None,
-        tolerance: None,
-        decimals: None,
-        comment: None,
-        native_options: std::collections::BTreeMap::default(),
-        source_settings: std::collections::BTreeMap::default(),
-        native_ref: None,
+        ..crate::design::parameter::DesignParameter::new(
+            format!("test:design:parameter#{key}").try_into().unwrap(),
+            "test:design:definition#part".to_owned().try_into().unwrap(),
+            crate::design::parameter::ParameterDefinition::Expression(Expression::Neutral(
+                Neutral(
+                    (1..depth).fold(Node::Boolean(true), |operand, _| Node::Unary {
+                        op: UnaryOp::Not,
+                        operand: Box::new(operand),
+                    }),
+                ),
+            )),
+        )
     }
 }
 

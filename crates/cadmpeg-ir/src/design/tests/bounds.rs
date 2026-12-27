@@ -29,12 +29,7 @@ fn read_expression(text: &str) -> Result<Neutral<ParameterRef>, CodecError> {
 }
 
 fn wire(text: String) -> String {
-    json::to_string(&NeutralWire::<ParameterRef> {
-        text,
-        refs: Vec::new(),
-        measures: Vec::new(),
-    })
-    .unwrap()
+    json::to_string(&NeutralWire::<ParameterRef>::new(text)).unwrap()
 }
 
 fn refused_past_the_expression_bound(text: &str) {
@@ -252,12 +247,10 @@ fn built(depth: usize) -> String {
     for _ in 1..depth {
         construction = Construction {
             inputs: vec![ConstructionInput {
-                role: None,
                 reference: Some(InputReference::Built(Box::new(AnyConstruction::Plane(
                     construction,
                 )))),
-                value: None,
-                reversed: None,
+                ..ConstructionInput::new()
             }],
             ..empty()
         };
