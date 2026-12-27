@@ -1112,6 +1112,7 @@ fn attach_feature_operations(
     let length_scale = if has_inch && !has_mm { 25.4 } else { 1.0 };
     let model_projection =
         model_projection::ModelProjection::build(&scan.container, &ir.tolerances, length_scale);
+    let operation_states = crate::native::features::feature_operation_states(&scan.container)?;
     let features = &model.features;
     let mut sketch_ids_by_offset = BTreeMap::<u64, SketchId>::new();
     for label in &features.feature_operation_labels {
@@ -2196,6 +2197,7 @@ fn attach_feature_operations(
             label: label.value.clone(),
             native_ref: label.id.clone(),
             definition,
+            state: operation_states.get(label.id.as_str()).copied(),
             outputs,
             parents,
             uses: operation_parameter_uses

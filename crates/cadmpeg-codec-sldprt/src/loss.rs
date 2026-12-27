@@ -275,6 +275,8 @@ pub(crate) enum SldprtLossCode {
     TopologyEdgeIntervalReanchored,
     TopologyEdgeIntervalOffChart,
     TopologyEdgeIntervalDropped,
+    TopologyRingEdgeStartConflict,
+    TopologyPcurveIntervalDropped,
     /// A neutral carrier uses an approximate intersection or fitted cache
     /// coarser than the linear resolution (`sldprt.md` §7).
     GeometryCarrierApproximated,
@@ -485,11 +487,15 @@ pub(crate) enum SldprtLossCode {
     DesignPatternSpacingNative,
     /// A fill pattern keeps its layout and the seed that it makes as native options.
     DesignPatternLayoutNative,
+    /// A deform or a freeform states its faces, and its new shape stays native.
+    DesignDeformationNative,
 
     DesignExtrudeProfileUnresolved,
     DesignOperandNative,
     DesignInContextCopyUnread,
     DesignParameterOwnerAssumed,
+    /// The mates of a body move do not tell which entity is on a moved body.
+    DesignBodyMateSideAssumed,
     /// A dimension takes a parameter of its name that no feature object holds.
     DesignLooseParameterAssumed,
     DesignInContextConfigurationAssumed,
@@ -524,6 +530,8 @@ pub(crate) enum SldprtLossCode {
     /// Split lines whose projection the decoder takes to run both ways or one way
     /// along the normal of the sketch, by one byte.
     DesignSplitLineDirectionAssumed,
+    /// A draft states its parting edges, and the word that can state the drafted side is native.
+    DesignDraftSideNative,
     /// Drafts whose pull the decoder takes to run along the normal of the plane
     /// or the face that gives it.
     DesignDraftPullSenseAssumed,
@@ -540,6 +548,8 @@ pub(crate) enum SldprtLossCode {
     DesignSketchLocusUnplaced,
     DesignSketchLocusAmbiguous,
     DesignSketchRelationSinglePoint,
+    /// A relation-table row of row flag `1`, which the design leaves out.
+    DesignSketchRelationNotApplied,
     DesignSketchHelperLeftOut,
     DesignSketchHelperPointStated,
     DesignSketchHelperCurveStated,
@@ -797,6 +807,8 @@ impl SldprtLossCode {
             Self::TopologyEdgeIntervalReanchored => "topology.edge-interval-reanchored",
             Self::TopologyEdgeIntervalOffChart => "topology.edge-interval-off-chart",
             Self::TopologyEdgeIntervalDropped => "topology.edge-interval-dropped",
+            Self::TopologyRingEdgeStartConflict => "topology.ring-edge-start-conflict",
+            Self::TopologyPcurveIntervalDropped => "topology.pcurve-interval-dropped",
             Self::GeometryCarrierApproximated => "geometry.carrier-approximated",
             Self::GeometryIntersectionTerminatorAbsent => "geometry.intersection-terminator-absent",
             Self::MetadataAttributeUnresolved => "metadata.attribute-unresolved",
@@ -999,11 +1011,13 @@ impl SldprtLossCode {
             Self::DesignPatternAngleUnread => "design.pattern-angle-unread",
             Self::DesignPatternSpacingNative => "design.pattern-spacing-native",
             Self::DesignPatternLayoutNative => "design.pattern-layout-native",
+            Self::DesignDeformationNative => "design.deformation-native",
 
             Self::DesignExtrudeProfileUnresolved => "design.extrude-profile-unresolved",
             Self::DesignOperandNative => "design.operand-native",
             Self::DesignInContextCopyUnread => "design.in-context-copy-unread",
             Self::DesignParameterOwnerAssumed => "design.parameter-owner-assumed",
+            Self::DesignBodyMateSideAssumed => "design.body-mate-side-assumed",
             Self::DesignLooseParameterAssumed => "design.loose-parameter-assumed",
             Self::DesignInContextConfigurationAssumed => "design.in-context-configuration-assumed",
             Self::DesignSplitPiecesAssumed => "design.split-pieces-assumed",
@@ -1026,6 +1040,7 @@ impl SldprtLossCode {
             Self::DesignExtensionMethodAssumed => "design.extension-method-assumed",
             Self::DesignFilletDistanceSideAssumed => "design.fillet-distance-side-assumed",
             Self::DesignSplitLineDirectionAssumed => "design.split-line-direction-assumed",
+            Self::DesignDraftSideNative => "design.draft-side-native",
             Self::DesignDraftPullSenseAssumed => "design.draft-pull-sense-assumed",
             Self::DesignHelixFrameAssumed => "design.helix-frame-assumed",
             Self::DesignScaleCenterAssumed => "design.scale-center-assumed",
@@ -1047,6 +1062,7 @@ impl SldprtLossCode {
             Self::DesignSketchLocusUnplaced => "design.sketch-locus-unplaced",
             Self::DesignSketchLocusAmbiguous => "design.sketch-locus-ambiguous",
             Self::DesignSketchRelationSinglePoint => "design.sketch-relation-single-point",
+            Self::DesignSketchRelationNotApplied => "design.sketch-relation-not-applied",
             Self::DesignSketchHelperLeftOut => "design.sketch-helper-left-out",
             Self::DesignSketchHelperPointStated => "design.sketch-helper-point-stated",
             Self::DesignSketchHelperCurveStated => "design.sketch-helper-curve-stated",
@@ -1297,6 +1313,8 @@ impl SldprtLossCode {
             | Self::TopologyEdgeIntervalReanchored
             | Self::TopologyEdgeIntervalOffChart
             | Self::TopologyEdgeIntervalDropped
+            | Self::TopologyRingEdgeStartConflict
+            | Self::TopologyPcurveIntervalDropped
             | Self::GeometryCarrierApproximated
             | Self::GeometryIntersectionTerminatorAbsent
             | Self::MetadataAttributeUnresolved
@@ -1402,10 +1420,12 @@ impl SldprtLossCode {
             | Self::DesignPatternAngleUnread
             | Self::DesignPatternSpacingNative
             | Self::DesignPatternLayoutNative
+            | Self::DesignDeformationNative
             | Self::DesignExtrudeProfileUnresolved
             | Self::DesignOperandNative
             | Self::DesignInContextCopyUnread
             | Self::DesignParameterOwnerAssumed
+            | Self::DesignBodyMateSideAssumed
             | Self::DesignLooseParameterAssumed
             | Self::DesignInContextConfigurationAssumed
             | Self::DesignSplitPiecesAssumed
@@ -1428,6 +1448,7 @@ impl SldprtLossCode {
             | Self::DesignExtensionMethodAssumed
             | Self::DesignFilletDistanceSideAssumed
             | Self::DesignSplitLineDirectionAssumed
+            | Self::DesignDraftSideNative
             | Self::DesignDraftPullSenseAssumed
             | Self::DesignHelixFrameAssumed
             | Self::DesignScaleCenterAssumed
@@ -1439,6 +1460,7 @@ impl SldprtLossCode {
             | Self::DesignSketchLocusUnplaced
             | Self::DesignSketchLocusAmbiguous
             | Self::DesignSketchRelationSinglePoint
+            | Self::DesignSketchRelationNotApplied
             | Self::DesignSketchHelperLeftOut
             | Self::DesignSketchHelperPointStated
             | Self::DesignSketchHelperCurveStated
@@ -1659,10 +1681,12 @@ impl SldprtLossCode {
             | Self::DesignPatternAngleUnread
             | Self::DesignPatternSpacingNative
             | Self::DesignPatternLayoutNative
+            | Self::DesignDeformationNative
             | Self::DesignExtrudeProfileUnresolved
             | Self::DesignOperandNative
             | Self::DesignInContextCopyUnread
             | Self::DesignParameterOwnerAssumed
+            | Self::DesignBodyMateSideAssumed
             | Self::DesignLooseParameterAssumed
             | Self::DesignInContextConfigurationAssumed
             | Self::DesignSplitPiecesAssumed
@@ -1685,6 +1709,7 @@ impl SldprtLossCode {
             | Self::DesignExtensionMethodAssumed
             | Self::DesignFilletDistanceSideAssumed
             | Self::DesignSplitLineDirectionAssumed
+            | Self::DesignDraftSideNative
             | Self::DesignDraftPullSenseAssumed
             | Self::DesignHelixFrameAssumed
             | Self::DesignScaleCenterAssumed
@@ -1694,6 +1719,7 @@ impl SldprtLossCode {
             | Self::DesignSketchLocusUnplaced
             | Self::DesignSketchLocusAmbiguous
             | Self::DesignSketchRelationSinglePoint
+            | Self::DesignSketchRelationNotApplied
             | Self::DesignSketchHelperLeftOut
             | Self::DesignSketchHelperPointStated
             | Self::DesignSketchHelperCurveStated
@@ -1757,6 +1783,8 @@ impl SldprtLossCode {
             | Self::TopologyEdgeIntervalReanchored
             | Self::TopologyEdgeIntervalOffChart
             | Self::TopologyEdgeIntervalDropped
+            | Self::TopologyRingEdgeStartConflict
+            | Self::TopologyPcurveIntervalDropped
             | Self::GeometryParasolidNotTransferred
             | Self::GeometryMeshBodyNotTransferred
             | Self::GeometryImportedBodiesNotTransferred
@@ -2182,6 +2210,8 @@ mod tests {
                 "topology.edge-interval-reanchored",
                 "topology.edge-interval-off-chart",
                 "topology.edge-interval-dropped",
+                "topology.ring-edge-start-conflict",
+                "topology.pcurve-interval-dropped",
                 "geometry.carrier-approximated",
                 "geometry.intersection-terminator-absent",
                 "metadata.attribute-unresolved",
@@ -2349,10 +2379,12 @@ mod tests {
                 "design.pattern-angle-unread",
                 "design.pattern-spacing-native",
                 "design.pattern-layout-native",
+                "design.deformation-native",
                 "design.extrude-profile-unresolved",
                 "design.operand-native",
                 "design.in-context-copy-unread",
                 "design.parameter-owner-assumed",
+                "design.body-mate-side-assumed",
                 "design.loose-parameter-assumed",
                 "design.in-context-configuration-assumed",
                 "design.split-pieces-assumed",
@@ -2375,6 +2407,7 @@ mod tests {
                 "design.extension-method-assumed",
                 "design.fillet-distance-side-assumed",
                 "design.split-line-direction-assumed",
+                "design.draft-side-native",
                 "design.draft-pull-sense-assumed",
                 "design.helix-frame-assumed",
                 "design.scale-center-assumed",
@@ -2384,6 +2417,7 @@ mod tests {
                 "design.sketch-locus-unplaced",
                 "design.sketch-locus-ambiguous",
                 "design.sketch-relation-single-point",
+                "design.sketch-relation-not-applied",
                 "design.sketch-helper-left-out",
                 "design.sketch-helper-point-stated",
                 "design.sketch-helper-curve-stated",

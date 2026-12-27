@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
     add_occurrence, assert_no_finding, combine, entity, feature, hole, in_context, joint, named,
-    own_occurrences, participant, pick, unread, unsolved_construction, with,
+    own_occurrences, participant, unread, unsolved_construction, with,
 };
 use crate::design::container::{Container, OrderedKind, Rollback, UnorderedKind};
 use crate::design::feature::{Driver, FeatureOperation, OperationFamily};
@@ -21,7 +21,7 @@ use crate::design::ops::shared::{Coupling, JointConnector, JointKind};
 use crate::design::options::BooleanOp;
 use crate::design::refs::Member;
 use crate::design::scope::DesignScope;
-use crate::design::selection::PickTarget;
+use crate::design::selection::{PickTarget, Picked};
 use crate::document::CadIr;
 use crate::products::{ProductDefinition, Storage};
 use crate::validate::design::fixture::{self, assert_finding, id};
@@ -256,8 +256,8 @@ fn coupling_joints_pick_joint_features() {
         joint(JointKind::Coupling {
             coupling: Coupling::Screw { pitch: None },
             joints: Some(named(vec![
-                pick(PickTarget::Feature(feature("fillet"))),
-                pick(PickTarget::Feature(feature("other"))),
+                Picked::new(PickTarget::Feature(feature("fillet"))),
+                Picked::new(PickTarget::Feature(feature("other"))),
             ])),
         })
     };
@@ -282,8 +282,8 @@ fn a_coupling_native_joint_pick_counts_toward_no_two() {
     };
     assert_finding(
         &coupling(vec![
-            pick(PickTarget::Feature(feature("fillet"))),
-            pick(PickTarget::Native { within: None }),
+            Picked::new(PickTarget::Feature(feature("fillet"))),
+            Picked::new(PickTarget::Native { within: None }),
         ]),
         "design.coupling-joints-picks-other-two-other",
     );

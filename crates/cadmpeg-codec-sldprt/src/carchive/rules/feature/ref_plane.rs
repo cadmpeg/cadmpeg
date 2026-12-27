@@ -75,6 +75,13 @@ const PLANE_DATA: &[&str] = &[
     "moFixedRefPlnData_c",
 ];
 
+/// Whether `class` is that of the data object of a reference plane.
+pub(crate) fn is_plane_data(class: &str) -> bool {
+    [PLANE_DATA, CONSTRAINTPLN, REFPLN]
+        .iter()
+        .any(|names| names.contains(&class))
+}
+
 pub(crate) fn plndata_at(reader: &Reader<'_>, at: usize) -> Res<bool> {
     for names in [PLANE_DATA, CONSTRAINTPLN, REFPLN] {
         if isclass(reader, at, names)? {
@@ -653,8 +660,14 @@ pub(crate) fn planeiface(r: &mut Reader<'_>) -> Res<V> {
     }
     let mut planes = r.trace.iter().rev().filter(|object| object.at < start);
     let plane = planes.find(|object| &*object.class == "moRefPlane_c");
-    if let Some(name) = plane.and_then(|plane| r.names.get(&plane.at).cloned()) {
-        r.plane_references.push(WalkedPlane { name, references });
+    let named = plane.and_then(|plane| Some((plane.at, r.names.get(&plane.at)?.clone())));
+    if let Some((at, name)) = named {
+        let number = r.feature_numbers.get(&at).copied();
+        r.plane_references.push(WalkedPlane {
+            name,
+            number,
+            references,
+        });
     }
     Ok(V::List(slots))
 }

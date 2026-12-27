@@ -6,17 +6,18 @@ use std::collections::HashMap;
 
 use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::u64_from_index;
-use cadmpeg_core::CodecError;
+use cadmpeg_ir::report::loss::LossNote;
 
-use super::{parse, valid_alignment, version, TYPE_GUID};
+use super::{valid_alignment, version, ScopeGrammar, TYPE_GUID};
 use crate::design::assembly::AS_BUILT_SCOPE_TYPE_GUID;
 use crate::design::decode::joint_motion::JOINT_TYPE_GUID;
 use crate::design::decode::meta::StreamTypes;
 use crate::design::decode::scopes::as_built_joint_code::{
-    after_parents, connector, filled_slots, flag,
+    after_properties, connector, filled_slots, flag,
 };
 use crate::design::decode::scopes::assembly_operand_paths::exact_assembly_operand_paths;
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
+use crate::loss::F3dLossCode;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_f3d_native::bytes::typed_local_reference_target;
 use cadmpeg_f3d_native::ids::native_stream;
@@ -34,29 +35,41 @@ pub(super) const JOINT_VERSION: u32 = 5;
 
 pub(in crate::design::decode::scopes) type JointClaims = HashMap<u32, Option<u32>>;
 
+/// The scope that owns each joint record, or `None` for a joint of two scopes.
+/// `stated` gives the joint that the record grammar of a scope names. A scope
+/// without one claims the joint before it, and an `Assemble` scope also every
+/// joint that its bytes can refer to.
 pub(in crate::design::decode::scopes) fn joint_claims(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     types: &StreamTypes<'_>,
+    stated: impl Fn(u32, usize) -> Option<u32>,
 ) -> JointClaims {
     let mut claims = JointClaims::new();
-    let scopes = types
-        .iter()
-        .filter(|(_, (guid, _))| {
-            guid.eq_ignore_ascii_case(TYPE_GUID)
-                || guid.eq_ignore_ascii_case(AS_BUILT_SCOPE_TYPE_GUID)
-        })
-        .filter_map(|(entity, _)| u32::try_from(entity).ok());
-    for scope in scopes {
+    for (entity, (guid, _)) in types {
+        let as_built = guid.eq_ignore_ascii_case(AS_BUILT_SCOPE_TYPE_GUID);
+        if !as_built && !guid.eq_ignore_ascii_case(TYPE_GUID) {
+            continue;
+        }
+        let Ok(scope) = u32::try_from(entity) else {
+            continue;
+        };
         let mut claim = |joint: u32| {
-            if is_joint(types, joint) {
+            let admitted = is_joint(types, joint);
+            if admitted {
                 insert_consistent(&mut claims, joint, scope);
             }
+            admitted
         };
-        if let Some(previous) = scope.checked_sub(1) {
-            claim(previous);
+        let offsets = records.offsets(scope);
+        if let Some(joint) = offsets.iter().find_map(|&at| stated(scope, at)) {
+            claim(joint);
+            continue;
         }
-        for &start in records.offsets(scope) {
+        if scope.checked_sub(1).is_some_and(&mut claim) && as_built {
+            continue;
+        }
+        for &start in offsets {
             let end = records.next_offset(start + 1).unwrap_or(bytes.len());
             let Some(record) = bytes.get(start..end) else {
                 continue;
@@ -91,8 +104,9 @@ pub(in crate::design::decode::scopes) fn bind<'c>(
     sources: &Sources<'_>,
     scope: &DesignParameterScope,
     alignment: &mut DesignAssemblyAlignment,
+    grammar: Option<&ScopeGrammar>,
     claims: impl FnOnce() -> &'c JointClaims,
-) -> Result<(), CodecError> {
+) -> Option<LossNote> {
     let Sources {
         bytes,
         records,
@@ -105,18 +119,13 @@ pub(in crate::design::decode::scopes) fn bind<'c>(
             alignment.form,
             Some(DesignAssemblyAlignmentForm::Frames { .. })
         );
-    if !unbound || version(scope, types) != Some(3) {
-        return Ok(());
-    }
-    let Some(grammar) = parse(bytes, scope, types) else {
-        return Ok(());
-    };
-    if grammar.joint.checked_add(1) == Some(scope.record_index) || !grammar.paths_name_operands(3) {
-        return Ok(());
-    }
-    let Some(paths) = exact_assembly_operand_paths(bytes, records, scope, types)? else {
-        return Ok(());
-    };
+    let grammar = grammar.filter(|grammar| {
+        unbound
+            && version(scope, types) == Some(3)
+            && !grammar.names_adjacent_joint(scope)
+            && grammar.paths_name_operands(3)
+    })?;
+    let paths = exact_assembly_operand_paths(bytes, records, scope, types, Some(grammar))?;
     let stream = native_stream(&scope.id);
     let names = |record: u32, key: &str| {
         occurrences.iter().any(|occurrence| {
@@ -128,27 +137,34 @@ pub(in crate::design::decode::scopes) fn bind<'c>(
                     .eq_ignore_ascii_case(key)
         })
     };
-    if names_paths(bytes, records, types, grammar.joint, &paths, names).is_none()
-        || claims().get(&grammar.joint) != Some(&Some(scope.record_index))
-    {
-        return Ok(());
+    names_paths(bytes, records, types, grammar.joint, &paths, names)?;
+    let claims = claims();
+    if *claims.get(&grammar.joint)? != Some(scope.record_index) {
+        return claimed_twice(claims, grammar.joint, scope.record_index);
     }
     let mut bound = alignment.clone();
     bound.form = Some(DesignAssemblyAlignmentForm::qualified(
-        grammar.frames,
+        grammar.frames.clone(),
         paths.map(|path| DesignAssemblyOperandQualifier::OccurrencePath { path }),
     ));
-    bound.joint_reference = scope
-        .byte_offset()
-        .checked_add(u64_from_index(grammar.locator_offsets[1] + grammar.stride))
-        .map(|offset| Located {
-            value: grammar.joint,
-            offset,
-        });
-    if bound.joint_reference.is_some() && valid_alignment(scope, &bound, types, owners) {
+    bound.joint_reference = Some(Located {
+        value: grammar.joint,
+        offset: scope
+            .byte_offset()
+            .checked_add(u64_from_index(grammar.locator_offsets[1] + grammar.stride))?,
+    });
+    if valid_alignment(scope, &bound, types, owners) {
         *alignment = bound;
     }
-    Ok(())
+    None
+}
+
+fn claimed_twice(claims: &JointClaims, joint: u32, scope: u32) -> Option<LossNote> {
+    claims.get(&joint)?.is_none().then(|| {
+        F3dLossCode::AssemblyJointClaimedTwice.note(format!(
+            "Design Assemble scope {scope} names joint record {joint}, and another assembly scope names it too; the occurrence paths of the joint are not assigned to the scope."
+        ))
+    })
 }
 
 fn names_paths(
@@ -169,10 +185,7 @@ fn names_paths(
     if records.offsets(joint).len() != 1 {
         return None;
     }
-    let (record, mut view) = after_parents(bytes, records, joint)?;
-    if flag(&mut view)? && view.u32_le()? != 0 {
-        return None;
-    }
+    let (record, mut view) = after_properties(bytes, records, joint)?;
     if !filled_slots(record, &mut view)?
         .into_iter()
         .all(|named| named == Some(u64::from(joint)))
@@ -201,3 +214,6 @@ fn names_paths(
     }
     Some(())
 }
+
+#[cfg(test)]
+mod tests;

@@ -17,6 +17,7 @@ mod pmi;
 mod products;
 mod reports;
 pub(crate) mod round_trips;
+mod seams;
 mod signed_carriers;
 mod spline_pieces;
 mod styles;

@@ -426,7 +426,7 @@ mod tests {
             [101.6, 127.0, 152.4],
         );
         assert_eq!(
-            parameter_interval.map(cadmpeg_ir::units::FiniteVector::get),
+            parameter_interval.map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints),
             Some([1.0, 2.0])
         );
         assert_close(

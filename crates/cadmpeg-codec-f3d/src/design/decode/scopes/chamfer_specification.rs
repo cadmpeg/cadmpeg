@@ -77,13 +77,12 @@ pub(crate) fn fits_scope(
             .values()
             .any(|member| *member == record_index)
     };
-    let owners = parameter_owners
-        .iter()
-        .filter(|owner| native_stream(owner.id()) == stream);
     let belongs = |record_index: u32| {
-        owners
-            .clone()
-            .find(|owner| owner.record_index() == record_index)
+        parameter_owners
+            .iter()
+            .find(|owner| {
+                native_stream(owner.id()) == stream && owner.record_index() == record_index
+            })
             .map_or_else(
                 || is_member(record_index),
                 |owner| owner.scope_record_index() == scope.record_index,
@@ -91,8 +90,7 @@ pub(crate) fn fits_scope(
     };
     is_member(specification.group_record_index)
         && named.into_iter().flatten().all(belongs)
-        && owners
-            .clone()
-            .filter(|owner| owner.scope_record_index() == scope.record_index)
+        && scope
+            .owners_among(parameter_owners)
             .all(|owner| named.contains(&Some(owner.record_index())))
 }

@@ -11,13 +11,14 @@
 //! of normal indices equal to the position indices. The mesh types are absent
 //! from base 13006, so the stream declares them at their first use.
 
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::sampled::PolygonalSurface;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-use cadmpeg_ir::ids::{FaceId, SurfaceId};
+use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::tessellation::{Tessellation, TessellationId, TessellationMesh};
 
 use super::super::EmitterProfile;
@@ -140,12 +141,7 @@ fn comb_plan(sources: &mut Sources<'_>, count: usize) -> Result<CombPlan, CodecE
 }
 
 pub(super) fn stated(ir: &CadIr) -> BTreeMap<&TessellationId, &SurfaceId> {
-    let surfaces: BTreeMap<&FaceId, &SurfaceId> = ir
-        .geometry
-        .faces
-        .iter()
-        .map(|face| (&face.id, &face.surface))
-        .collect();
+    let records = TopologyRecords::new(&ir.geometry);
     let polygonal: BTreeMap<&SurfaceId, &PolygonalSurface> = ir
         .geometry
         .surfaces
@@ -164,7 +160,9 @@ pub(super) fn stated(ir: &CadIr) -> BTreeMap<&TessellationId, &SurfaceId> {
             cadmpeg_ir::tessellation::Meshed::Body { faces, .. } => faces.as_slice(),
             _ => &[],
         };
-        let mut supports = faces.iter().map(|face| surfaces.get(face).copied());
+        let mut supports = faces
+            .iter()
+            .map(|face| records.faces(face.as_str()).map(|face| &face.surface));
         let Some(Some(surface)) = supports.next() else {
             continue;
         };
