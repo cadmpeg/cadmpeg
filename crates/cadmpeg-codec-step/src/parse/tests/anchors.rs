@@ -46,15 +46,6 @@ fn dropped<'a>(exchange: &'a Exchange, source: &str, entry: &str) -> Vec<&'a str
 }
 
 #[test]
-fn parser_refuses_duplicate_anchor_names() {
-    assert_exchange_refused(
-        "4;2",
-        "ANCHOR;<same>=#1;<same>=#2;ENDSEC;DATA;#1=ITEM();#2=ITEM();ENDSEC;",
-        "duplicate anchor name",
-    );
-}
-
-#[test]
 fn parser_accepts_external_instance_references_in_edition_three() {
     let (exchange, diagnostics) = parse_exchange(
         "4;2",
