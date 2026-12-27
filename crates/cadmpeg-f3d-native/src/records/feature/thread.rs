@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Thread constructions, forms, diameters and nominal sizes.
+//! Thread constructions, layouts, diameters and nominal sizes.
 
 use crate::records::identity::Located;
 use cadmpeg_ir::design::options::Hand;
@@ -187,10 +187,7 @@ impl DesignThreadConstruction {
             let value = owner.evaluated_value().get();
             owner.local_ordinal() == ordinal
                 && (value > 0.0 || (zero_admitted && value >= 0.0))
-                && scope
-                    .reference_members()
-                    .values()
-                    .any(|listed| *listed == record_index)
+                && scope.names_record(record_index)
         };
         holds(named.offset_record_index, 0, true)
             && holds(named.length_record_index, 1, self.full_length)

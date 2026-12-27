@@ -454,8 +454,9 @@ fn a_thread_states_its_side_and_notes_its_start() {
     assert!(offset_stated.lost("the start of the thread"));
 }
 
-#[test]
-fn a_hole_owns_the_adjacent_result_of_its_one_thread() {
+/// A hole that commits state 2 and the thread that names it and commits state
+/// 3, each with one current body.
+pub(in crate::design_v11) fn tapped() -> [DesignParameterScope; 2] {
     let mut stored = construction();
     stored.hole = Some(cadmpeg_f3d_native::records::identity::Located {
         value: std::num::NonZeroU32::new(10).unwrap(),
@@ -473,22 +474,59 @@ fn a_hole_owns_the_adjacent_result_of_its_one_thread() {
             .unwrap();
         scope.output_bodies = vec![cadmpeg_ir::ids::BodyId::mint("f3d:test:body#1").unwrap()];
     }
-    let state = |scopes: &[DesignParameterScope], histories: [&'static str; 2]| {
+    [hole, thread]
+}
+
+#[test]
+fn a_hole_owns_the_adjacent_result_of_its_one_thread() {
+    let [hole, mut thread] = tapped();
+    let state_in = |scopes: &[DesignParameterScope], histories: [&'static str; 2], items| {
+        let stream = native_stream(&hole.id).unwrap();
         let records = Records {
             design_parameter_scopes: scopes.to_vec(),
+            design_feature_timelines: vec![crate::design_v11::tests::timeline(stream, 0, items)],
             ..Default::default()
         };
         let tails =
             StateTailsIndex::new(&records).tails(|id| Some(histories[usize::from(id != hole.id)]));
         tails[&(native_stream(&hole.id).unwrap(), 10)].state
     };
+    let state = |scopes: &[DesignParameterScope], histories| state_in(scopes, histories, &[10]);
     let pair = [hole.clone(), thread.clone()];
     assert_eq!(state(&pair, ["one", "one"]), Some(3));
+    assert_eq!(state_in(&pair, ["one", "one"], &[10, 40]), Some(2));
     assert_eq!(state(&pair, ["one", "other"]), Some(2));
     let threads = [hole.clone(), thread.clone(), thread.clone()];
     assert_eq!(state(&threads, ["one", "one"]), Some(2));
     thread.output_bodies.clear();
     assert_eq!(state(&[hole.clone(), thread], ["one", "one"]), Some(2));
+}
+
+#[test]
+fn a_hole_owns_the_consumed_result_of_its_thread() {
+    let [mut hole, mut thread] = tapped();
+    for scope in [&mut hole, &mut thread] {
+        scope.unbound_outputs = std::mem::take(&mut scope.output_bodies);
+    }
+    assert!(continues(&hole, &thread));
+    for inferred in [[true, false], [false, true]] {
+        let (mut hole, mut thread) = (hole.clone(), thread.clone());
+        [hole.history_inferred, thread.history_inferred] = inferred;
+        assert!(!continues(&hole, &thread), "{inferred:?}");
+        for scope in [&mut hole, &mut thread] {
+            scope.output_bodies = std::mem::take(&mut scope.unbound_outputs);
+        }
+        assert!(continues(&hole, &thread), "{inferred:?}");
+    }
+    let [current_hole, current_thread] = tapped();
+    assert!(!continues(&hole, &current_thread));
+    assert!(!continues(&current_hole, &thread));
+    let mut other = thread.clone();
+    other.unbound_outputs = vec![cadmpeg_ir::ids::BodyId::mint("f3d:test:body#2").unwrap()];
+    assert!(!continues(&hole, &other));
+    hole.unbound_outputs.clear();
+    thread.unbound_outputs.clear();
+    assert!(!continues(&hole, &thread));
 }
 
 #[test]

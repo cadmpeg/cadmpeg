@@ -115,12 +115,18 @@ impl Projected {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+pub(super) struct ItemRecords<'a> {
+    pub(super) types: &'a [SegmentType],
+    pub(super) removals: Option<&'a super::removed_occurrences::Options>,
+}
+
 pub(super) fn project(
     ctx: &DecodeContext<'_>,
     stored: &[Stored<'_>],
     scopes: &[DesignParameterScope],
     timelines: &[DesignFeatureTimeline],
-    types: &[SegmentType],
+    item_records: ItemRecords<'_>,
     groups: &[DesignTimelineGroup],
     losses: &mut Vec<LossNote>,
 ) -> Result<BTreeMap<String, Projected>, CodecError> {
@@ -160,7 +166,7 @@ pub(super) fn project(
     let mut documents = BTreeMap::<String, Projected>::new();
     for ((_, stream), mut records) in streams {
         records.sort_by_key(|timeline| timeline.source_ordinal);
-        let item_types = ItemTypes::new(types, stream);
+        let item_types = ItemTypes::new(item_records.types, stream);
         let stream_groups = groups_of.get(stream).map_or(&[][..], Vec::as_slice);
         let run = records
             .iter()
@@ -204,9 +210,15 @@ pub(super) fn project(
                     },
                     Entry::Item(record) => match order.feature(record) {
                         Some(stored) => resolved_item(stored),
-                        None => {
-                            unprojected_item(stream, timeline, record, &item_types, scope, losses)
-                        }
+                        None => unprojected_item(
+                            stream,
+                            timeline,
+                            record,
+                            &item_types,
+                            scope,
+                            item_records.removals,
+                            losses,
+                        ),
                     },
                 };
                 if let Some(tail) = tail {
@@ -543,6 +555,7 @@ fn unprojected_item(
     record: u64,
     types: &ItemTypes<'_>,
     scope: Option<&DesignParameterScope>,
+    removals: Option<&super::removed_occurrences::Options>,
     losses: &mut Vec<LossNote>,
 ) -> Feature {
     let id = item_feature_id(stream, record);
@@ -554,23 +567,33 @@ fn unprojected_item(
         ));
     }
     let guid = types.guid(record);
+    let mut operation = family_operation(guid.map_or_else(
+        || Family::Native("timeline-item".to_owned(), None),
+        operation::type_family,
+    ));
     if guid.is_some_and(|guid| guid.eq_ignore_ascii_case(REMOVE_INSTANCE_TYPE)) {
-        losses.push(F3dLossCode::FeatureNativeValueOmitted.note(format!(
-            "feature {id}: the design operation is the Remove of a component occurrence and does not state which occurrence it removes."
-        )));
+        let removed = removals.and_then(|items| items.get(&(stream.to_owned(), record)));
+        if let (Some(Some(option)), FeatureOperation::Native { native_options, .. }) =
+            (removed, &mut operation)
+        {
+            native_options.insert(cadmpeg_ir::codec_name!("f3d:occurrence"), option.clone());
+        } else {
+            let reason = if removed.is_some() {
+                "the removed occurrence is not stated in the document scope"
+            } else {
+                "the design operation is the Remove of a component occurrence and does not state which occurrence it removes"
+            };
+            losses.push(
+                F3dLossCode::FeatureNativeValueOmitted.note(format!("feature {id}: {reason}.")),
+            );
+        }
     }
     Feature {
         suppressed: scope
             .and_then(DesignParameterScope::stored_suppression)
             .map(Dimension::Literal),
         native_ref: native_record_id(timeline.id().clone()),
-        ..Feature::new(
-            id,
-            definition(family_operation(guid.map_or_else(
-                || Family::Native("timeline-item".to_owned(), None),
-                operation::type_family,
-            ))),
-        )
+        ..Feature::new(id, definition(operation))
     }
 }
 
@@ -707,7 +730,15 @@ mod tests {
             .unwrap()
         });
         let documents = crate::test_support::with_decode_context(|ctx| {
-            project(ctx, &stored, &scopes, &timelines, &[], &[], &mut Vec::new())
+            project(
+                ctx,
+                &stored,
+                &scopes,
+                &timelines,
+                ItemRecords::default(),
+                &[],
+                &mut Vec::new(),
+            )
         })
         .unwrap();
         for (index, prefix) in ["first@", "second@"].iter().enumerate() {

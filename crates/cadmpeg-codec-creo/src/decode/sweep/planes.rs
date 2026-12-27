@@ -453,6 +453,43 @@ pub(in super::super) fn start_cap_point(
     Ok(plane.map(|plane| plane.origin))
 }
 
+pub(in super::super) fn end_cap_travel(
+    scan: &ContainerScan,
+    feature_id: u32,
+    distance: f64,
+    symmetric: bool,
+) -> Option<[f64; 3]> {
+    (distance.is_finite() && distance > 0.0).then_some(())?;
+    let transform = exactly_one(
+        scan.features
+            .section_transforms
+            .iter()
+            .filter(|transform| transform.feature_id == Some(feature_id)),
+    )?;
+    let (_, start, end) = ordered_cap_table(scan, feature_id)?;
+    let cap = PlaneBox::read_retained(scan, feature_id, end.entity_id)?;
+    let axis = cap.held_axis()?;
+    let normal = *transform.normal().get(axis)?;
+    ((normal.abs() - 1.0).abs() <= EPS_AXIS_ALIGNMENT).then_some(())?;
+    let station = *cap.corners.first()?.get(axis)?;
+    let origin = *transform.origin().get(axis)?;
+    let offset = station - origin;
+    let tolerance = EPS_GEOMETRY_AGREEMENT * station.abs().max(origin.abs()).max(distance).max(1.0);
+    (offset.is_finite()
+        && offset.abs() > tolerance
+        && (offset.abs() - distance).abs() <= tolerance)
+        .then_some(())?;
+    if let Some(start) = PlaneBox::read_retained(scan, feature_id, start.entity_id) {
+        (start.held_axis()? == axis).then_some(())?;
+        let expected = if symmetric { origin - offset } else { origin };
+        expected.is_finite().then_some(())?;
+        ((start.corners.first()?.get(axis)? - expected).abs() <= tolerance).then_some(())?;
+    }
+    let mut travel = [0.0; 3];
+    *travel.get_mut(axis)? = offset.signum();
+    Some(travel)
+}
+
 fn trimmed_end_cap_travel(
     scan: &ContainerScan,
     ir: &CadIr,

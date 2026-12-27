@@ -264,6 +264,7 @@ pub(super) fn stored_thread(
         }
         let contradicted = !stored.construction.groups_hold(scope)
             || (stored.complete
+                && !known_owners(&stored, scope, owners).is_empty()
                 && table_groups(&stored, scope, owners).is_some_and(|table| {
                     stored
                         .entries
@@ -304,18 +305,33 @@ pub(super) fn stored_thread(
     Ok(stored)
 }
 
+/// The parameter owners of `scope` and the records that `stored` names as an
+/// owner.
+fn known_owners(
+    stored: &StoredThread,
+    scope: &DesignParameterScope,
+    owners: &[DesignParameterOwner],
+) -> Vec<u32> {
+    scope
+        .owners_among(owners)
+        .map(DesignParameterOwner::record_index)
+        .chain(stored.named_owners.into_iter().flatten())
+        .collect()
+}
+
 /// The first record of each pair of references that `scope` lists beside its
-/// parameter owners and the records that `stored` names as an owner or the Hole.
+/// [`known_owners`] and the Hole of `stored`. The table can list the owners
+/// that a record without them requires, so it gives no groups where none is
+/// known.
 fn table_groups(
     stored: &StoredThread,
     scope: &DesignParameterScope,
     owners: &[DesignParameterOwner],
 ) -> Option<Vec<u32>> {
-    let mut named = scope
-        .owners_among(owners)
-        .map(DesignParameterOwner::record_index)
-        .collect::<Vec<_>>();
-    named.extend(stored.named_owners.into_iter().flatten());
+    let mut named = known_owners(stored, scope, owners);
+    if named.is_empty() && stored.owner_missing {
+        return None;
+    }
     named.extend(stored.construction.hole.map(|hole| hole.value.get()));
     let pairs = scope
         .reference_members()

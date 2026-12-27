@@ -842,7 +842,7 @@ fn the_reference_table_gives_no_owner_of_the_scope_as_a_group() {
             wire.scope_record_index = THREAD + 1;
             DesignParameterOwner::try_from(wire).unwrap()
         });
-        assert_eq!(read(&other), (vec![OFFSET_OWNER, 101], true));
+        assert_eq!(read(&other), (vec![101], false));
 
         let one_owner = Record {
             owners: [LENGTH_OWNER, 0],
@@ -1095,6 +1095,19 @@ fn the_prologue_and_the_marker_bytes_are_checked() {
             record.decode_bytes(&damaged).err(),
             Some(ThreadRefusal::Members)
         );
+    }
+}
+
+#[test]
+fn a_thread_whose_owners_are_unknown_takes_no_group_from_the_reference_table() {
+    let table = [OFFSET_OWNER, LENGTH_OWNER, 101, 102];
+    for layout in Record::layouts() {
+        let bytes = layout.through_scalars();
+        let read = |owners: &[DesignParameterOwner]| {
+            groups(&layout.decode_with(&bytes, &table, owners).unwrap())
+        };
+        assert_eq!(read(&[]), (Vec::new(), true));
+        assert_eq!(read(&owners(0.0, 1.0)), (vec![101], true));
     }
 }
 

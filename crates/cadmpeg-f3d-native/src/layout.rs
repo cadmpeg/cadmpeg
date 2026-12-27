@@ -1044,6 +1044,18 @@ pub(crate) mod local_component_occurrence_leading_flag_body {
     pub(crate) const OCCURRENCE_GUID: usize = 76;
 }
 
+/// Byte offsets for the `canvas_scope_tail_98` record.
+///
+/// Spec §3.1. Record length 98 B.
+///
+/// ```text
+/// Offsets are relative to the end of the LP-UTF16 Canvas kind.
+/// ```
+pub(crate) mod canvas_scope_tail_98 {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 98;
+}
+
 /// Byte offsets for the `canvas_geometry_legacy_prefix` record.
 ///
 /// Spec §3.1. Record length 214 B.
