@@ -16,6 +16,7 @@ use super::super::sweep::surfaces::{
 };
 use super::super::uniqueness::{
     unique_feature_definition_for_transform, unique_feature_section_transform,
+    unique_section_transforms,
 };
 use super::axes::revolution_axis_for_transfer;
 use super::draft::feature_allows_linear_extrusion_with;
@@ -123,16 +124,7 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
             ),
         );
     }
-    for transform in &scan.features.section_transforms {
-        if unique_feature_section_transform(
-            &scan.features.section_transforms,
-            transform.definition_id,
-            transform.offset,
-        )
-        .is_none()
-        {
-            continue;
-        }
+    for transform in unique_section_transforms(&scan.features.section_transforms) {
         let Some(feature_id) = transform.feature_id else {
             continue;
         };
@@ -487,16 +479,7 @@ pub(in super::super) fn transfer_resolved_revolution_vertex_orbit_curves(
     source_carriers: &mut SourceUnitCarriers,
 ) -> Result<usize, cadmpeg_core::CodecError> {
     let mut pending = Vec::new();
-    for transform in &scan.features.section_transforms {
-        if unique_feature_section_transform(
-            &scan.features.section_transforms,
-            transform.definition_id,
-            transform.offset,
-        )
-        .is_none()
-        {
-            continue;
-        }
+    for transform in unique_section_transforms(&scan.features.section_transforms) {
         let Some(feature_id) = transform.feature_id else {
             continue;
         };
@@ -568,16 +551,7 @@ pub(in super::super) fn transfer_resolved_extrusion_vertex_orbit_curves(
 ) -> Result<usize, cadmpeg_core::CodecError> {
     let schema_classes = crate::decode::sketch_transfer::recipe::FeatureSchemaClasses::new(scan);
     let mut pending = Vec::new();
-    for transform in &scan.features.section_transforms {
-        if unique_feature_section_transform(
-            &scan.features.section_transforms,
-            transform.definition_id,
-            transform.offset,
-        )
-        .is_none()
-        {
-            continue;
-        }
+    for transform in unique_section_transforms(&scan.features.section_transforms) {
         let Some(feature_id) = transform.feature_id else {
             continue;
         };

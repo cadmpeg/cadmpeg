@@ -49,10 +49,7 @@ fn parameter_id(name: &str) -> ParameterId {
 }
 
 fn reference(name: &str) -> Node<ParameterRef> {
-    Node::Reference(ParameterRef {
-        target: RefTarget::Parameter(parameter_id(name)),
-        through: None,
-    })
+    Node::Reference(ParameterRef::new(RefTarget::Parameter(parameter_id(name))))
 }
 
 fn number(value: f64, unit: Option<UnitSymbol>) -> Node<ParameterRef> {
@@ -118,11 +115,11 @@ fn scoped_cube() -> CadIr {
         active_arrangements: BTreeSet::new(),
         occurrences: BTreeMap::new(),
         current: vec![CurrentState {
-            at: Position::After(Member::Feature(extrude.clone())),
             bodies: vec![ir.geometry.bodies[0].id.clone()],
-            poses: BTreeMap::new(),
-            status: EvaluationStatus::Current,
-            native_ref: None,
+            ..CurrentState::new(
+                Position::After(Member::Feature(extrude.clone())),
+                EvaluationStatus::Current,
+            )
         }],
         unproduced: BTreeSet::default(),
         unstated: None,
@@ -266,10 +263,9 @@ fn fusion_arithmetic_keeps_its_source_spelling_and_recomputes_after_an_edit() {
             ParameterDefinition::Expression(Expression::Source {
                 dialect: ExpressionDialect::Fusion,
                 tokens: vec![
-                    ExpressionToken::Reference(ParameterRef {
-                        target: RefTarget::Parameter(parameter_id("d1")),
-                        through: None,
-                    }),
+                    ExpressionToken::Reference(ParameterRef::new(RefTarget::Parameter(
+                        parameter_id("d1"),
+                    ))),
                     ExpressionToken::Text(" - 1 mm".into()),
                 ],
                 unplaced: Vec::new(),
@@ -294,10 +290,7 @@ fn fusion_arithmetic_keeps_its_source_spelling_and_recomputes_after_an_edit() {
     let id = target.design.parameters[d1].id.clone();
     let formula = cadmpeg_ir::design::expr::parse(
         "$0 - 1[mm]",
-        &[ParameterRef {
-            target: RefTarget::Parameter(id.clone()),
-            through: None,
-        }],
+        &[ParameterRef::new(RefTarget::Parameter(id.clone()))],
         &[],
     )
     .unwrap();
@@ -556,12 +549,11 @@ fn a_fit_is_written_as_no_tolerance() {
     let mut ir = scoped_cube();
     ir.design.parameters.extend([DesignParameter {
         tolerance: Some(Tolerance::Fit {
-            fit: LimitsAndFits {
-                form_variance: cadmpeg_core::text::NonBlankString::new("H").unwrap(),
-                zone: FitZone::Hole,
-                grade: cadmpeg_core::text::NonBlankString::new("7").unwrap(),
-                source: None,
-            },
+            fit: LimitsAndFits::new(
+                cadmpeg_core::text::NonBlankString::new("H").unwrap(),
+                FitZone::Hole,
+                cadmpeg_core::text::NonBlankString::new("7").unwrap(),
+            ),
             mate: None,
             deviations: None,
         }),
@@ -913,8 +905,7 @@ fn the_timeline_is_written_without_its_folders_and_rollback() {
     };
     folders.push(Folder {
         name: Some("Setup".into()),
-        first: 0,
-        last: 1,
+        ..Folder::new(0, 1)
     });
     *rollback = Some(Rollback::Before(Member::Feature(
         FeatureId::mint(EXTRUDE).expect("identity grammar"),
@@ -1062,26 +1053,23 @@ fn a_stale_and_a_current_evaluation_are_each_charged_once_by_name() {
     let stale = EvaluationId::mint("test:design:evaluation#tool").expect("identity grammar");
     let current = EvaluationId::mint("test:design:evaluation#start").expect("identity grammar");
     ir.design.evaluations.extend([
+        Evaluation::new(
+            stale.clone(),
+            root(),
+            Evaluated::Tool(FeatureId::mint(EXTRUDE).expect("identity grammar")),
+            EvaluationStatus::Stale,
+        ),
         Evaluation {
-            id: stale.clone(),
-            scope: root(),
-            configuration: None,
-            of: Evaluated::Tool(FeatureId::mint(EXTRUDE).expect("identity grammar")),
-            status: EvaluationStatus::Stale,
-            content: None,
-            native_ref: None,
-        },
-        Evaluation {
-            id: current.clone(),
-            scope: root(),
-            configuration: None,
-            of: Evaluated::State(Position::Start(timeline.clone())),
-            status: EvaluationStatus::Current,
             content: Some(StateContent {
                 base: StateBase::Empty,
                 delta: StateDelta::default(),
             }),
-            native_ref: None,
+            ..Evaluation::new(
+                current.clone(),
+                root(),
+                Evaluated::State(Position::Start(timeline.clone())),
+                EvaluationStatus::Current,
+            )
         },
     ]);
     let root = root();

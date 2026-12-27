@@ -1,51 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded feature census results and host-controlled scan budgets.
 
-mod budget;
 mod inflate;
 
 #[cfg(test)]
 mod tests;
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use budget::SystemClock;
-pub use budget::{FeatureVisit, ManualClock, ScanBudget, ScanClock, ScanReader};
+pub use crate::decode::scan_budget::SystemClock;
+pub use crate::decode::scan_budget::{
+    FeatureVisit, ManualClock, ScanBudget, ScanClock, ScanLimits, ScanReader, StopReason,
+};
 pub use inflate::InflateFraming;
 
 use std::collections::BTreeMap;
-use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-
-/// Ceilings for one scan, including nested documents.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ScanLimits {
-    /// Cumulative physical bytes read.
-    pub source_bytes: u64,
-    /// Cumulative bytes produced by decompression.
-    pub expanded_bytes: u64,
-    /// Cumulative bytes admitted for retained data and parser storage.
-    pub retained_bytes: u64,
-    /// Host-measured elapsed time.
-    pub elapsed_time: Duration,
-    /// Maximum admitted feature visits.
-    pub feature_count: u64,
-    /// Maximum active document or reference depth, with the root at one.
-    pub nesting_depth: u64,
-}
-
-impl Default for ScanLimits {
-    fn default() -> Self {
-        Self {
-            source_bytes: 16 * 1024 * 1024,
-            expanded_bytes: 32 * 1024 * 1024,
-            retained_bytes: 64 * 1024 * 1024,
-            elapsed_time: Duration::from_secs(5),
-            feature_count: 100_000,
-            nesting_depth: 32,
-        }
-    }
-}
 
 /// Evidence about the listing's readability.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -100,65 +70,6 @@ pub struct DeclaredSize {
     /// Declared byte length.
     pub bytes: u64,
 }
-
-/// Why a scan stopped before a complete census.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
-#[serde(deny_unknown_fields)]
-pub enum StopReason {
-    /// The physical read ceiling refused the next operation.
-    #[serde(deserialize_with = "crate::tag_only::refuse_value")]
-    SourceBytes,
-    /// The expansion ceiling refused the next operation.
-    #[serde(deserialize_with = "crate::tag_only::refuse_value")]
-    ExpandedBytes,
-    /// The retained-storage ceiling refused the next operation.
-    #[serde(deserialize_with = "crate::tag_only::refuse_value")]
-    RetainedBytes,
-    /// The elapsed-time ceiling expired.
-    #[serde(deserialize_with = "crate::tag_only::refuse_value")]
-    ElapsedTime,
-    /// The feature-visit ceiling refused the next visit.
-    #[serde(deserialize_with = "crate::tag_only::refuse_value")]
-    FeatureCount,
-    /// The active nesting ceiling refused the next descent.
-    #[serde(deserialize_with = "crate::tag_only::refuse_value")]
-    NestingDepth,
-    /// The host cancelled the scan.
-    #[serde(deserialize_with = "crate::tag_only::refuse_value")]
-    Cancelled,
-    /// Source bytes ended inside a required field.
-    Truncated(String),
-    /// A parsed record has invalid framing.
-    Malformed(String),
-    /// The selected reader has no scan for this listing.
-    Unsupported(String),
-    /// Detection could not select a reader.
-    #[serde(deserialize_with = "crate::tag_only::refuse_value")]
-    Unrecognized,
-}
-
-impl From<crate::decode::ParseError> for StopReason {
-    fn from(error: crate::decode::ParseError) -> Self {
-        match error.kind {
-            crate::decode::ParseErrorKind::UnexpectedEof { .. } => {
-                Self::Truncated(error.operation.into())
-            }
-            crate::decode::ParseErrorKind::InvalidValue
-            | crate::decode::ParseErrorKind::InvalidFraming => {
-                Self::Malformed(error.operation.into())
-            }
-        }
-    }
-}
-
-impl std::fmt::Display for StopReason {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{self:?}")
-    }
-}
-
-impl std::error::Error for StopReason {}
 
 /// Feature-only scan evidence, independent of design and geometry arenas.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

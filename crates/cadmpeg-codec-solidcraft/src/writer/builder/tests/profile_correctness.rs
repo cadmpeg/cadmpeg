@@ -15,6 +15,7 @@ use cadmpeg_ir::design::options::LoopNesting;
 use cadmpeg_ir::design::selection::{BoundaryUse, Picked, SketchRegion};
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_test_support::design::push_defining_point;
+use cadmpeg_test_support::losses::charged_kind;
 use cadmpeg_test_support::solidcraft::feature;
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 
@@ -151,6 +152,7 @@ fn region(sketch: &str, outer: &[&str], holes: &[&[&str]]) -> PickTarget {
         region: SketchRegion {
             outer: ring(outer),
             holes: holes.iter().map(|hole| ring(hole)).collect(),
+            ..SketchRegion::new()
         },
     }
 }
@@ -178,6 +180,7 @@ fn face_regions(ir: &CadIr, sketch: &str) -> Vec<PickTarget> {
                 region: SketchRegion {
                     outer: ring(&face.outer),
                     holes: face.holes.iter().map(|hole| ring(hole)).collect(),
+                    ..SketchRegion::new()
                 },
             }
         })
@@ -1186,28 +1189,21 @@ fn push_angle_param(
         mag
     };
     ir.design.parameters.push(DesignParameter {
-        id: id.clone(),
-        scope: ir.design.scopes[0].definition.clone(),
         owner: Some(ParameterOwner::Feature(design::feature_id(owner))),
-        position: None,
         name: cadmpeg_core::text::NonBlankString::new(key),
         kind: Some(ValueKind::Quantity(Quantity::ANGLE)),
-        unit: None,
-        definition: ParameterDefinition::Expression(Expression::Neutral(Neutral(node))),
         value: Some(ParameterValue::Number(FiniteReal::new(rad).unwrap())),
-        display: None,
-        tolerance: None,
-        decimals: None,
-        comment: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-        native_ref: None,
+        ..DesignParameter::new(
+            id.clone(),
+            ir.design.scopes[0].definition.clone(),
+            ParameterDefinition::Expression(Expression::Neutral(Neutral(node))),
+        )
     });
     Dimension::Parameter(id)
 }
 
 #[test]
-fn parameterized_non_identity_axis_angle_is_refused() {
+fn parameterized_non_identity_axis_angle_is_left_out() {
     let line = entity("Sketch-0");
     let x = Operand::Frame(PrincipalEntity::XAxis);
     let y = Operand::Frame(PrincipalEntity::YAxis);
@@ -1242,11 +1238,9 @@ fn parameterized_non_identity_axis_angle_is_refused() {
         json!("theta")
     );
     for (a, b) in [(y.clone(), line.clone()), (line.clone(), x), (line, y)] {
-        let err = document(&build(a, b, -FRAC_PI_4), Encoding::Json, None).unwrap_err();
-        assert!(
-            matches!(err, CodecError::NotImplemented(ref msg) if msg.contains("transformed axis angle")),
-            "{err:?}"
-        );
+        let built = built_document(&build(a, b, -FRAC_PI_4), Encoding::Json, None).unwrap();
+        let omitted = SolidcraftLossCode::WriterSketchRelationOmitted.kind();
+        assert_eq!(charged_kind(&built.losses, &omitted).len(), 1);
     }
 }
 

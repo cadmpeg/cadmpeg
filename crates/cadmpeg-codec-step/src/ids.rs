@@ -60,77 +60,68 @@ pub(crate) use key_word;
 
 #[must_use]
 pub(crate) fn signature(index: usize) -> UnknownId {
-    let namespace = IdentityNamespace::from_components(FORMAT, &SCOPE_FILE, kind!("signature"));
-    UnknownId::from(Identity::compose(&namespace, IdentityKey::from(index)))
+    file(kind!("signature"), index).into()
 }
 
 pub(crate) fn header(offset: usize) -> UnknownId {
-    let namespace = IdentityNamespace::from_components(FORMAT, &SCOPE_FILE, kind!("header"));
-    UnknownId::from(Identity::compose(&namespace, IdentityKey::from(offset)))
+    file(kind!("header"), offset).into()
 }
 
 pub(crate) fn omitted_record(offset: usize) -> UnknownId {
-    let namespace = IdentityNamespace::from_components(FORMAT, &SCOPE_FILE, kind!("omitted"));
-    UnknownId::from(Identity::compose(&namespace, IdentityKey::from(offset)))
+    file(kind!("omitted"), offset).into()
 }
 
 #[must_use]
 pub(crate) fn zip_declaration(offset: u64) -> UnknownId {
-    let namespace =
-        IdentityNamespace::from_components(FORMAT, &SCOPE_FILE, kind!("zip-declaration"));
-    UnknownId::from(Identity::compose(&namespace, IdentityKey::from(offset)))
+    file(kind!("zip-declaration"), offset).into()
+}
+
+fn scoped(scope: &IdentityComponent, kind: &IdentityKind, key: impl Into<IdentityKey>) -> Identity {
+    let namespace = IdentityNamespace::from_components(FORMAT, scope, kind);
+    Identity::compose(&namespace, key)
 }
 
 #[must_use]
 pub(crate) fn file(kind: &IdentityKind, key: impl Into<IdentityKey>) -> Identity {
-    let namespace = IdentityNamespace::from_components(FORMAT, &SCOPE_FILE, kind);
-    Identity::compose(&namespace, key)
+    scoped(&SCOPE_FILE, kind, key)
 }
 
 #[must_use]
 pub(crate) fn data(kind: &IdentityKind, key: impl Into<IdentityKey>) -> Identity {
-    let namespace = IdentityNamespace::from_components(FORMAT, &SCOPE_DATA, kind);
-    Identity::compose(&namespace, key)
+    scoped(&SCOPE_DATA, kind, key)
 }
 
 #[must_use]
 pub(crate) fn product(kind: &IdentityKind, key: impl Into<IdentityKey>) -> Identity {
-    let namespace = IdentityNamespace::from_components(FORMAT, &SCOPE_PRODUCT, kind);
-    Identity::compose(&namespace, key)
+    scoped(&SCOPE_PRODUCT, kind, key)
 }
 
 #[must_use]
 pub(crate) fn presentation(kind: &IdentityKind, key: impl Into<IdentityKey>) -> Identity {
-    let namespace = IdentityNamespace::from_components(FORMAT, &SCOPE_PRESENTATION, kind);
-    Identity::compose(&namespace, key)
+    scoped(&SCOPE_PRESENTATION, kind, key)
 }
 
 #[must_use]
 pub(crate) fn construction(kind: &IdentityKind, key: impl Into<IdentityKey>) -> Identity {
-    let namespace = IdentityNamespace::from_components(FORMAT, &SCOPE_CONSTRUCTION, kind);
-    Identity::compose(&namespace, key)
+    scoped(&SCOPE_CONSTRUCTION, kind, key)
 }
 
 #[must_use]
 pub(crate) fn tessellation(kind: &IdentityKind, key: impl Into<IdentityKey>) -> Identity {
-    let namespace = IdentityNamespace::from_components(FORMAT, &SCOPE_TESSELLATION, kind);
-    Identity::compose(&namespace, key)
+    scoped(&SCOPE_TESSELLATION, kind, key)
 }
 
 #[must_use]
 pub(crate) fn drawing(kind: &IdentityKind, key: impl Into<IdentityKey>) -> Identity {
-    let namespace = IdentityNamespace::from_components(FORMAT, &SCOPE_DRAWING, kind);
-    Identity::compose(&namespace, key)
+    scoped(&SCOPE_DRAWING, kind, key)
 }
 
 #[must_use]
 pub(crate) fn csg(kind: &IdentityKind, key: impl Into<IdentityKey>) -> Identity {
-    let namespace = IdentityNamespace::from_components(FORMAT, &SCOPE_CSG, kind);
-    Identity::compose(&namespace, key)
+    scoped(&SCOPE_CSG, kind, key)
 }
 
 #[must_use]
 pub(crate) fn design(kind: &IdentityKind, key: impl Into<IdentityKey>) -> Identity {
-    let namespace = IdentityNamespace::from_components(FORMAT, &SCOPE_DESIGN, kind);
-    Identity::compose(&namespace, key)
+    scoped(&SCOPE_DESIGN, kind, key)
 }

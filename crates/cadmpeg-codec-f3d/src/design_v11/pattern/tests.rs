@@ -234,22 +234,13 @@ fn pattern_runs_bind_their_native_owners_and_type_counts_as_integers() {
 fn pattern_feature(id: FeatureId) -> Feature {
     use cadmpeg_ir::design::feature::{FeatureDefinition, OperationFamily};
     Feature {
-        unstated: None,
-        id,
-        name: None,
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation: FeatureOperation::unresolved(OperationFamily::Pattern),
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
         native_ref: cadmpeg_ir::native::native_record_id(
             "f3d:Design/BulkStream.dat:design-parameter-scope#10",
         ),
+        ..Feature::new(
+            id,
+            FeatureDefinition::new(FeatureOperation::unresolved(OperationFamily::Pattern)),
+        )
     }
 }
 

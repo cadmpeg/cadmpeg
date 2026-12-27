@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use cadmpeg_core::decode::View;
 
-use crate::carchive::declaration::declaration_at;
+use crate::declaration::declaration_at;
 use crate::layout::{
     mfc_new_class_header as class, part_root_long as long, part_root_short as short,
 };

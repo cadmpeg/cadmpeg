@@ -347,6 +347,7 @@ fn historical_face_points_complete_rejects_duplicate_keys() {
         end_vertex: 30,
     });
     assert_eq!(FacePoints::new(&dup_edges).complete(10), None);
+    assert!(FacePoints::new(&dup_edges).stated(10).is_empty());
 
     let mut dup_vertex_points = base.clone();
     dup_vertex_points
@@ -363,4 +364,5 @@ fn historical_face_points_complete_rejects_duplicate_keys() {
         position: Point3::new(9.0, 9.0, 9.0),
     });
     assert_eq!(FacePoints::new(&dup_positions).complete(10), None);
+    assert!(FacePoints::new(&dup_positions).stated(10).is_empty());
 }

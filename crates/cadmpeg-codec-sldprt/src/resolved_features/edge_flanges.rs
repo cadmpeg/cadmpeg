@@ -4,6 +4,8 @@
 //! block, and the pick points of its one edge record
 //! (`docs/formats/sldprt.md` §2, sheet metal).
 
+use crate::sheet_classes::BEND_CLASS;
+use crate::sheet_classes::EDGE_FLANGE_CLASS;
 use std::collections::HashMap;
 use std::f64::consts::PI;
 
@@ -12,8 +14,8 @@ use cadmpeg_core::decode::View;
 use super::component_paths::is_profile_feature_object;
 use super::lane_objects::{before, from_object};
 use super::selections::component_vector_markers;
-use super::sheet_classes::{BEND_CLASS, EDGE_FLANGE_CLASS};
 use crate::records::{Feature, FeatureHistory, FeatureInputLane};
+use crate::sole::unanimous;
 
 const EDGE_DATA_CLASS: &str = "moMultiEdgeFlangeDataPerEdge_c";
 const EDGE_GEOMETRY_CLASS: &str = "moLinearEdgeGeom_c";
@@ -128,21 +130,6 @@ fn agreed(
     let Some((first, rest)) = readings.split_first() else {
         return Reading::default();
     };
-    let form = rest
-        .iter()
-        .all(|other| other.form == first.form)
-        .then_some(first.form)
-        .flatten();
-    let picks = rest
-        .iter()
-        .all(|other| other.picks == first.picks)
-        .then_some(first.picks)
-        .flatten();
-    let outline = rest
-        .iter()
-        .all(|other| other.outline == first.outline)
-        .then(|| first.outline.clone())
-        .flatten();
     let bends = first
         .bends
         .iter()
@@ -152,15 +139,17 @@ fn agreed(
         })
         .cloned()
         .collect::<Vec<_>>();
-    let children_disagree = rest.iter().any(|other| other.bends != first.bends);
+    let children_disagree = unanimous(readings.iter().map(|reading| &reading.bends)).is_none();
     let bend = (!children_disagree && bends.len() == 1).then(|| bends[0].clone());
     Reading {
         bend,
         bends,
         children_disagree,
-        outline,
-        form,
-        picks,
+        outline: unanimous(readings.iter().map(|reading| &reading.outline))
+            .cloned()
+            .flatten(),
+        form: unanimous(readings.iter().map(|reading| reading.form)).flatten(),
+        picks: unanimous(readings.iter().map(|reading| reading.picks)).flatten(),
     }
 }
 

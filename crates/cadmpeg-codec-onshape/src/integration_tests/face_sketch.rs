@@ -539,3 +539,32 @@ fn a_midpoint_of_a_point_and_a_model_edge_stays_native() {
         }
     }
 }
+
+#[test]
+fn a_sketch_on_a_face_admits_the_normal_that_an_offset_plane_on_it_admits() {
+    for (turn, placed) in [(1e-6_f64, true), (1e-3, false)] {
+        let (sine, cosine) = turn.sin_cos();
+        let bytes = crate::test_support::review::edit(
+            &super::projection::stored_attachment(),
+            |path, response| {
+                if path.ends_with("features.json") {
+                    let plane = &mut response["features"][2]["plane"];
+                    plane["origin"] = json!({"x":0.01,"y":0.07,"z":0.005});
+                    plane["normal"] = json!({"x":sine,"y":0.0,"z":cosine});
+                }
+            },
+        );
+        let (model, report) = read(&bytes).unwrap();
+        let kind = if placed {
+            "sketch"
+        } else {
+            "unresolved:sketch"
+        };
+        assert_eq!(
+            design_kinds(&model),
+            ["sketch", "extrude", kind],
+            "{turn}: {:?}",
+            report.losses()
+        );
+    }
+}

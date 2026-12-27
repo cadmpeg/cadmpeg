@@ -357,8 +357,8 @@ impl Reader<'_, '_> {
             if let Some((text, font)) = &carrier.text {
                 presentation.text = Some(text.clone());
                 presentation.text_style = font.clone().map(|font| TextStyle {
-                    height: None,
                     font_family: Some(font),
+                    ..TextStyle::new()
                 });
                 presentation.anchor = carrier.anchor;
                 self.typed.insert(carrier.id);

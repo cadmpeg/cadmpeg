@@ -42,7 +42,7 @@ pub(super) fn assign(
         let owned = properties_by_owner
             .get(body.id().as_str())
             .map_or(&[][..], Vec::as_slice);
-        let Some(group) = super::super::body_membership_property(owned) else {
+        let Some(group) = crate::native::body_membership_property(owned) else {
             continue;
         };
         for member in group

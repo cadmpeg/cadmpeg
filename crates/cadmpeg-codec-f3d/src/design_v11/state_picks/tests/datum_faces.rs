@@ -97,11 +97,9 @@ fn settle_with(
         face.surface = surface.clone();
         face.sense = Sense::Forward;
         topology.faces.push(face);
-        topology.surfaces.push(Surface {
-            id: surface,
-            geometry: SurfaceGeometry::Solved(geometry),
-            source_object: None,
-        });
+        topology
+            .surfaces
+            .push(Surface::new(surface, SurfaceGeometry::Solved(geometry)));
     }
     let (mut ir, definition) = base_ir(vec![base, datum], Some((&base_id, topology)));
     let mut records = Records::default();

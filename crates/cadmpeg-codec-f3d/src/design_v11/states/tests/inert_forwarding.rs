@@ -134,19 +134,10 @@ fn suppressed_decal_and_leading_inert_items_emit_no_evaluation() {
     set_op(
         &mut design,
         "decal",
-        FeatureOperation::Decal(Box::new(Decal {
-            image: cadmpeg_ir::assets::AssetId::mint("f3d:model:asset#image").expect("asset id"),
-            faces: Selection {
-                at: Anchor::Input,
-                picks: Picks::Unread,
-                native: None,
-            },
-            chain_faces: None,
-            opacity: None,
-            placement: None,
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-        })),
+        FeatureOperation::Decal(Box::new(Decal::new(
+            cadmpeg_ir::assets::AssetId::mint("f3d:model:asset#image").expect("asset id"),
+            Selection::new(Anchor::Input, Picks::Unread),
+        ))),
     );
     let outcome = forwarded(
         &design,

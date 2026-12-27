@@ -4,11 +4,12 @@
 use super::*;
 use crate::records::FeatureInputLane;
 use crate::resolved_features::profiles::ExactProfiles;
+use crate::test_support::carchive::walk_of;
 
 pub(super) fn insert(exact: &mut ExactProfiles, lane: &FeatureInputLane, bodies: &[u32]) {
     let body = |number: &u32| Some(WalkedEntity::Body(Some(vec![74, *number, 7, 0, 1])));
     let bodies = (25..).zip(bodies.iter().map(body)).collect();
-    exact.insert_entities(&lane.id, bodies);
+    walk_of(exact, &lane.id).entities = bodies;
 }
 
 #[test]

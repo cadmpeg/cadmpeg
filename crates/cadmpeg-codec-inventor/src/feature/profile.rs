@@ -209,7 +209,7 @@ fn profile_wires(
         .iter()
         .filter_map(|vertex| Some((vertex.id.as_str(), *points.get(vertex.point.as_str())?)))
         .collect::<HashMap<_, _>>();
-    let mut names = HashMap::<&str, Vec<Option<EdgeName>>>::new();
+    let mut names = HashMap::new();
     for attribute in &brep.attributes {
         if let AttributeTarget::Edge(edge) = &attribute.target.entity {
             let naming = attribute.name == NAMING_ATTRIBUTE
@@ -219,14 +219,9 @@ fn profile_wires(
             if !naming {
                 continue;
             }
-            names
-                .entry(edge.as_str())
-                .or_default()
-                .push(profile_edge_name(
-                    &attribute.name,
-                    &attribute.values,
-                    implicit_naming_type,
-                ));
+            cadmpeg_core::decode::insert_unique_with(&mut names, edge.as_str(), || {
+                profile_edge_name(&attribute.name, &attribute.values, implicit_naming_type)
+            });
         }
     }
     let owners = BodyOwners::new(&brep.regions, &brep.shells);
@@ -286,10 +281,7 @@ fn profile_wires(
                 wire_edges.clear();
                 break;
             };
-            let name = match names.get(id.as_str()).map(Vec::as_slice) {
-                Some([name]) => *name,
-                _ => None,
-            };
+            let name = names.get(id.as_str()).copied().flatten();
             let middle = match edges.get(id.as_str()).map(|edge| &edge.carrier) {
                 Some(EdgeCarrier::Bounded(curve, interval)) => match curves.get(curve.as_str()) {
                     Some(geometry) => {

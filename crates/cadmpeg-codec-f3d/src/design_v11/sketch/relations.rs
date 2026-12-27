@@ -429,21 +429,21 @@ fn circular(
     };
     Some(SketchPattern {
         seeds: pattern.seed.clone(),
-        layout: SketchPatternLayout::Circular {
-            center: points.entity(&pattern.center),
-            spacing,
-            sides: None,
-        },
         instances: pattern
             .instances
             .iter()
             .zip(1..)
             .map(|(instance, index)| SketchPatternInstance {
-                index: InstanceIndex(vec![index]),
                 entities: instance.entities.clone(),
                 suppressed: instance.entities.is_empty().then_some(true),
+                ..SketchPatternInstance::new(InstanceIndex(vec![index]))
             })
             .collect(),
+        ..SketchPattern::new(SketchPatternLayout::Circular {
+            center: points.entity(&pattern.center),
+            spacing,
+            sides: None,
+        })
     })
 }
 
@@ -464,17 +464,17 @@ fn rectangular(
                 seeds = Some(entities.clone());
             } else {
                 instances.push(SketchPatternInstance {
-                    index: InstanceIndex(vec![i, j]),
                     entities: entities.clone(),
                     suppressed: entities.is_empty().then_some(true),
+                    ..SketchPatternInstance::new(InstanceIndex(vec![i, j]))
                 });
             }
         }
     }
     Some(SketchPattern {
         seeds: seeds?,
-        layout: SketchPatternLayout::Linear { directions },
         instances,
+        ..SketchPattern::new(SketchPatternLayout::Linear { directions })
     })
 }
 
@@ -518,8 +518,7 @@ fn axis(
         direction: Some(SketchPatternDirection::Angle(Dimension::Literal(
             Angle::new((v.atan2(u) + against).rem_euclid(Angle::FULL_TURN.get()))?,
         ))),
-        spacing,
-        sides: None,
+        ..SketchPatternAxis::new(spacing)
     })
 }
 
@@ -545,10 +544,8 @@ fn polygon(members: &[SketchEntityId], points: &Points<'_>) -> Option<SketchRela
         return None;
     };
     Some(SketchRelation::Polygon(SketchPolygon {
-        center: members[center].clone(),
         edges,
-        circle: None,
-        inscribed: None,
+        ..SketchPolygon::new(members[center].clone())
     }))
 }
 
@@ -570,7 +567,10 @@ fn offset(
             .filter(|pair| pair.source_reversed == source_reversed)
             .map(|pair| [pair.source.clone(), pair.result.clone()])
             .collect::<Vec<_>>();
-        (!pairs.is_empty()).then_some(SketchRelation::Offset(SketchOffset { pairs, distance }))
+        (!pairs.is_empty()).then_some(SketchRelation::Offset(SketchOffset {
+            pairs,
+            ..SketchOffset::new(distance)
+        }))
     };
     Some(Statement::Relations(
         directed(reversed, distance)?,

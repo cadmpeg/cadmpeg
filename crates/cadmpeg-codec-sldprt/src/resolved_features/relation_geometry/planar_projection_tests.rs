@@ -1,5 +1,6 @@
 use super::ownership_tests::relation_lane;
 use super::project_relation_bindings;
+use crate::classification::FeatureInputRelationFamily;
 use crate::design_read::nodes::{Node, Role};
 use crate::design_read::parameters::{Parameter, ParameterValue};
 use crate::design_read::relations::SketchConstraintDefinitionInput;
@@ -7,9 +8,7 @@ use crate::design_read::sketches::{Sketch, SketchPlacement, SketchProfiles};
 use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::{FeatureInputLane, FeatureInputOperand, FeatureInputOperandKind};
-use crate::records::{
-    FeatureInputRelationFamily, SketchInputEntity, SketchInputKind, SketchRelationKind,
-};
+use crate::records::{SketchInputEntity, SketchInputKind, SketchRelationKind};
 use crate::test_support::sketch_records::marker_links;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
 use cadmpeg_core::CodecError;

@@ -77,12 +77,7 @@ pub(super) fn retain_independent(
             .is_none()
     {
         let region = ir.geometry.shells[shell_index].region.clone();
-        let body = ir
-            .geometry
-            .regions
-            .iter()
-            .find(|candidate| candidate.id == region)
-            .map(|region| region.body.clone());
+        let body = ir.geometry.body_owners().of_shell(shell_id).cloned();
         ir.geometry.shells.remove(shell_index);
         ir.geometry
             .regions

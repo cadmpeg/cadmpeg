@@ -288,10 +288,7 @@ pub(in crate::design_v11) fn placed_at(key: &str) -> OccurrencePath {
 }
 
 pub(in crate::design_v11) fn whole(definition: ProductDefinitionId) -> DefinitionRef {
-    DefinitionRef {
-        definition,
-        configuration: None,
-    }
+    DefinitionRef::new(definition)
 }
 
 /// cadir-v11.md §5.8: a pick resolves in the component of its feature unless its

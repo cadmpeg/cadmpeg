@@ -124,7 +124,7 @@ fn a8_station_with_a_short_chord_and_no_angle_takes_the_angle_of_the_chord() {
 #[test]
 fn decode_inner_no_directory_transfers_a8_nurbs() {
     assert_eq!(
-        crate::test_support::with_service_context(|ctx| crate::container::scan_bytes(
+        crate::test_support::with_service_context(|ctx| crate::families::scan::FamilyScan::read(
             ctx,
             inner_no_directory_a8_catpart()
         ))

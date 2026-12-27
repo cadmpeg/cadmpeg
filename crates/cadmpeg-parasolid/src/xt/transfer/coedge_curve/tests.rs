@@ -113,15 +113,13 @@ fn a_coedge_curve_fact_fills_the_neutral_use_curve() {
 
     let mut ir = CadIr::empty();
     let coedge_id: CoedgeId = "jt:s0:fin#7".try_into().expect("identity");
-    ir.geometry.coedges.push(Coedge {
-        id: coedge_id.clone(),
-        owner_loop: "jt:s0:loop#1".try_into().expect("identity"),
-        edge: "jt:s0:edge#6".try_into().expect("identity"),
-        radial_next: coedge_id.clone(),
-        sense: Sense::Forward,
-        pcurves: Vec::new(),
-        use_curve: None,
-    });
+    ir.geometry.coedges.push(Coedge::new(
+        coedge_id.clone(),
+        "jt:s0:loop#1".try_into().expect("identity"),
+        "jt:s0:edge#6".try_into().expect("identity"),
+        coedge_id.clone(),
+        Sense::Forward,
+    ));
     let geometry = CurveGeometry::Solved(SolvedCurveGeometry::Line(
         LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0))
             .expect("line carrier"),
