@@ -562,8 +562,8 @@ pub(crate) fn emit(
         );
         ctx.charge_entities(1, "project Inventor assembly changed solid")?;
         root.instance_bodies.push(InstanceBodies {
-            occurrence: std::iter::once(id).collect(),
             bodies,
+            ..InstanceBodies::new(std::iter::once(id).collect())
         });
     }
     for entity in &joined.beads {

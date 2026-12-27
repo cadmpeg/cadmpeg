@@ -30,7 +30,8 @@ use cadmpeg_lower::edits::{
 use serde_json::Value;
 use zip::{CompressionMethod, ZipWriter};
 
-use super::{source_image_id, zip_error, LABEL};
+use super::{zip_error, LABEL};
+use crate::decode::source_image_id;
 use crate::dialect::FORMAT;
 use crate::loss::SolidcraftLossCode;
 use crate::package::{Package, DOCUMENT_MEMBER, MARKER_MEMBER};

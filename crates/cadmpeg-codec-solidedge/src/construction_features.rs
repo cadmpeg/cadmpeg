@@ -30,7 +30,6 @@ use cadmpeg_ir::design::selection::{
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Length;
-use std::collections::BTreeMap;
 
 const ALL_FACES_NAME: &[u8] = b"JMGetAllFacesOfFeature\0";
 
@@ -71,15 +70,11 @@ fn read_offset(
     let (mut faces, complete) = crate::proxy::face_selection(&proxy_object);
     faces.native = native;
     let operation = FeatureOperation::Offset(Box::new(Offset {
-        sets: vec![OffsetSet { faces, distance }],
-        result: OffsetResult::Copy(SheetOutput {
-            solid: None,
-            boolean: None,
-        }),
-        join: None,
-        face_meeting: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
+        sets: vec![OffsetSet {
+            distance,
+            ..OffsetSet::new(faces)
+        }],
+        ..Offset::new(OffsetResult::Copy(SheetOutput::new()))
     }));
     Ok((operation, complete))
 }
@@ -118,6 +113,7 @@ fn read_extrude(
     let output = SolidOutput {
         body: Some(BodyForm::Sheet),
         boolean: Some(Boolean::NewBody),
+        ..SolidOutput::new()
     };
     Ok(extrusion(selection, span, against, output))
 }
@@ -161,13 +157,10 @@ fn faces_of_feature(
         resolved: None,
         resolution: None,
     };
-    let selection = Selection {
-        at: Anchor::Input,
-        picks: Picks::Named(
-            Members::new(vec![pick]).map_err(|_| "the face set selection is invalid")?,
-        ),
-        native: None,
-    };
+    let selection = Selection::new(
+        Anchor::Input,
+        Picks::Named(Members::new(vec![pick]).map_err(|_| "the face set selection is invalid")?),
+    );
     Ok((feature, selection))
 }
 
@@ -185,11 +178,9 @@ fn read_intersection(
     if first_feature == second_feature {
         return Err("both face sets name one feature".into());
     }
-    Ok(FeatureOperation::Curve(Box::new(CurveFeature {
-        definition: CurveDefinition::Intersection { first, second },
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-    })))
+    Ok(FeatureOperation::Curve(Box::new(CurveFeature::new(
+        CurveDefinition::Intersection { first, second },
+    ))))
 }
 
 fn project_construction(

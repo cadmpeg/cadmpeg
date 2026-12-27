@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+id = "dgn"
+name = "MicroStation DGN"
+scopes = ["dgn"]
+codec = "DgnCodec"
+extensions = ["dgn"]

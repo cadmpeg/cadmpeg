@@ -485,20 +485,17 @@ fn sketch_entities(curves: Vec<ListedCurve>) -> (Vec<SketchEntity<Planar>>, BTre
     let entities = curves
         .into_iter()
         .map(|listed| SketchEntity::<Planar> {
-            id: entity_id(
-                listed.profile,
-                listed.member,
-                listed.pattern || shared.contains(&listed.member),
-            ),
-            sketch: listed.sketch,
-            definition: EntityDefinition::Free(listed.curve),
-            roles: Vec::new(),
             construction: listed.construction,
             centerline: listed.centerline,
-            native: None,
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-            native_ref: None,
+            ..SketchEntity::<Planar>::new(
+                entity_id(
+                    listed.profile,
+                    listed.member,
+                    listed.pattern || shared.contains(&listed.member),
+                ),
+                listed.sketch,
+                EntityDefinition::Free(listed.curve),
+            )
         })
         .collect();
     (entities, shared)
@@ -633,12 +630,11 @@ fn elliptical_arc(bytes: &[u8]) -> Option<PlanarCurve> {
     let ratio = View::f64_le_at(bytes, elliptical_arc_2d::RATIO)?;
     let along = axis.u.hypot(axis.v);
     let stored = EllipseAxes {
-        angle: 0.0,
-        radii: [along, along * ratio],
         range: Some([
             View::f64_le_at(bytes, elliptical_arc_2d::START_ANGLE)?,
             View::f64_le_at(bytes, elliptical_arc_2d::END_ANGLE)?,
         ]),
+        ..EllipseAxes::new(0.0, [along, along * ratio])
     };
     let axes = stored.major_first();
     let [start, end] = axes.range?;
@@ -1552,22 +1548,16 @@ fn emit_sketch_group(
 
     ctx.charge_entities(1, "project Solid Edge sketch")?;
     state.sketches.push(Sketch {
-        loops: Vec::new(),
-        id: gid.clone(),
-        owner: feature_id(owner_object),
-        name: None,
-        plane: SketchPlane::Placed(Box::new(Construction::<kinds::Frame> {
-            resolved: Some(frame.clone()),
-            ..Construction::default()
-        })),
-        origin: None,
-        solve: SketchSolve {
-            state: None,
-            status: EvaluationStatus::Current,
-        },
         native_options,
-        source_settings: BTreeMap::new(),
-        native_ref: None,
+        ..Sketch::new(
+            gid.clone(),
+            feature_id(owner_object),
+            SketchPlane::Placed(Box::new(Construction::<kinds::Frame> {
+                resolved: Some(frame.clone()),
+                ..Construction::default()
+            })),
+            SketchSolve::new(EvaluationStatus::Current),
+        )
     });
     state.contexts.push(PendingSketch {
         sketch: gid,
@@ -1604,20 +1594,11 @@ fn insert_shared_sketch_features(ir: &mut CadIr, shared_owners: Vec<SharedSketch
             continue;
         }
         let feature = Feature {
-            id: set_fid.clone(),
-            name: None,
-            suppressed: None,
-            definition: FeatureDefinition {
-                operation: FeatureOperation::Sketch(gid),
-                assembly: None,
-                refine: None,
-                fuzzy_tolerance: None,
-            },
-            placement: None,
-            component: None,
-            driven_by: None,
             unstated: unstated.then_some(cadmpeg_ir::topology::Unstated::Members),
-            native_ref: None,
+            ..Feature::new(
+                set_fid.clone(),
+                FeatureDefinition::new(FeatureOperation::Sketch(gid)),
+            )
         };
         if let Some(at) = ir
             .design

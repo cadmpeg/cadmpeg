@@ -7,20 +7,10 @@ use crate::psm::SpaceMap;
 fn unread_scale() -> cadmpeg_ir::design::feature::Feature {
     cadmpeg_test_support::design::bare_feature(
         feature_id(10),
-        FeatureOperation::TransformBodies(Box::new(TransformBodies {
-            bodies: Selection {
-                at: Anchor::Input,
-                picks: Picks::Unread,
-                native: None,
-            },
-            transformation: Transformation {
-                steps: Vec::new(),
-                resolved: None,
-            },
-            mode: None,
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-        })),
+        FeatureOperation::TransformBodies(Box::new(TransformBodies::new(
+            Selection::new(Anchor::Input, Picks::Unread),
+            Transformation::new(),
+        ))),
     )
 }
 

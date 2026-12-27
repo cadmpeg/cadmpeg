@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Fixed settings of `PathPattern` scopes.
 
-use super::pattern::LAST_COMPUTE_OPTION;
-use super::shared_frames::{marked_record_reference, MARKED_REFERENCE_LEN};
+use super::pattern::{suppressed_keys, PayloadForm, LAST_COMPUTE_OPTION};
 use crate::layout::{
     path_pattern_controls as controls_layout, path_pattern_settings as settings_layout,
-    path_pattern_start as start_layout,
+    path_pattern_start as start_layout, rectangular_pattern_payload_suffix as suffix,
 };
 use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
 use cadmpeg_core::decode::{index_from_u32, u64_from_index, View};
@@ -14,16 +13,35 @@ use cadmpeg_f3d_native::records::feature::patterns::{
     self, PATH_PATTERN_SETTINGS_TYPE, PATH_PATTERN_START_TYPE,
 };
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::identity::Located;
 
 const INSTANCE_ENTRY_LEN: usize = 16;
-const SETTINGS_TAIL_LEN: usize = 37;
 const FIXED_CONTROLS_LEN: usize = 267;
 const REORDERED_FIXED_CONTROLS_LEN: usize = 298;
+
+/// The offset of a settings field when its record has references of `form`.
+pub(crate) fn settings_field(typed: bool, offset: usize) -> usize {
+    PayloadForm::path(typed).widened(
+        offset,
+        &[
+            settings_layout::COUNT_OWNER_REFERENCE,
+            settings_layout::DISTANCE_OWNER_REFERENCE,
+            settings_layout::PATH_GROUP_REFERENCE,
+        ],
+    )
+}
+
+/// The length of a counted reference in a settings record.
+pub(crate) fn settings_reference_len(typed: bool) -> usize {
+    PayloadForm::path(typed).reference_len()
+}
 
 struct SettingsFrame {
     index: u32,
     at: usize,
+    form: PayloadForm,
     controls_at: usize,
+    suppressed: Option<Located<Vec<u32>>>,
     reordered: bool,
     assumed: bool,
 }
@@ -37,8 +55,6 @@ pub(super) fn exact_path_pattern_settings(
         &cadmpeg_f3d_native::records::entity_header::SegmentType,
     >,
 ) -> Option<patterns::DesignPathPatternSettings> {
-    use cadmpeg_f3d_native::records::identity::Located;
-
     if scope.kind() != cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::PathPattern {
         return None;
     }
@@ -56,7 +72,10 @@ pub(super) fn exact_path_pattern_settings(
         } else {
             return None;
         };
-        let index = marked_record_reference(prefix, reference_at)?;
+        let (form, index) = [false, true].into_iter().find_map(|typed| {
+            let form = PayloadForm::path(typed);
+            Some((form, form.reference(prefix, reference_at)?))
+        })?;
         let at = typed_record(
             bytes,
             records,
@@ -64,7 +83,9 @@ pub(super) fn exact_path_pattern_settings(
             index,
             PATH_PATTERN_SETTINGS_TYPE,
         )?;
-        let owner = |offset: usize| marked_record_reference(bytes, at.checked_add(offset)?);
+        let owner = |offset: usize| {
+            form.reference(bytes, at.checked_add(settings_field(form.typed, offset))?)
+        };
         let place = |record: u32| {
             scope
                 .reference_members()
@@ -77,11 +98,15 @@ pub(super) fn exact_path_pattern_settings(
         let linked =
             owners.is_none_or(|places| places.is_some_and(|(count, distance)| count < distance));
         let reordered = owners.flatten() == Some((1, 2));
-        if let Some(controls_at) = settings_controls(bytes, at).filter(|_| linked) {
+        if let Some((controls_at, suppressed)) =
+            settings_controls(bytes, at, form).filter(|_| linked)
+        {
             return Some(SettingsFrame {
                 index,
                 at,
+                form,
                 controls_at,
+                suppressed: Some(suppressed).filter(|keys| !keys.value.is_empty()),
                 reordered,
                 assumed: false,
             });
@@ -92,12 +117,14 @@ pub(super) fn exact_path_pattern_settings(
         };
         let fixed =
             ends_at(FIXED_CONTROLS_LEN) || (reordered && ends_at(REORDERED_FIXED_CONTROLS_LEN));
-        if !fixed {
+        if !fixed || form.typed {
             return None;
         }
         Some(SettingsFrame {
             index,
             at,
+            form,
+            suppressed: None,
             controls_at: at.checked_add(settings_layout::LEN)?,
             reordered,
             assumed: true,
@@ -141,12 +168,14 @@ pub(super) fn exact_path_pattern_settings(
         let (settings_at, controls_at) = (frame.at, frame.controls_at);
         result.settings_record_index = Some(frame.index);
         result.settings_byte_offset = Some(u64_from_index(settings_at));
+        let field = |offset| settings_field(frame.form.typed, offset);
+        result.suppressed = frame.suppressed;
         result.reordered_owners = frame.reordered;
         result.assumed_frame = frame.assumed;
         if let Some(settings) =
-            bytes.get(settings_at..settings_at.checked_add(settings_layout::LEN)?)
+            bytes.get(settings_at..settings_at.checked_add(field(settings_layout::LEN))?)
         {
-            if settings.get(settings_layout::SETTINGS_MARKER)
+            if settings.get(field(settings_layout::SETTINGS_MARKER))
                 == Some(&settings_layout::SETTINGS_MARKER_VALUE)
             {
                 let flag = |at: usize| {
@@ -180,20 +209,27 @@ pub(super) fn exact_path_pattern_settings(
                         offset: u64_from_index(at),
                     })
                 };
-                result.first_distance = real(settings_at + settings_layout::FIRST_DISTANCE);
-                result.start_fraction = real(settings_at + settings_layout::START_FRACTION);
-                result.flipped = flag(settings_at + settings_layout::FLIPPED);
-                result.path_oriented = flag(settings_at + settings_layout::PATH_ORIENTED);
-                result.symmetric = flag(settings_at + settings_layout::SYMMETRIC);
-                result.path_group_record_index =
-                    marked_record_reference(settings, settings_layout::PATH_GROUP_REFERENCE);
+                result.first_distance = real(settings_at + field(settings_layout::FIRST_DISTANCE));
+                result.start_fraction = real(settings_at + field(settings_layout::START_FRACTION));
+                result.flipped = flag(settings_at + field(settings_layout::FLIPPED));
+                result.path_oriented = flag(settings_at + field(settings_layout::PATH_ORIENTED));
+                result.symmetric = flag(settings_at + field(settings_layout::SYMMETRIC));
+                result.path_group_record_index = frame
+                    .form
+                    .reference(settings, field(settings_layout::PATH_GROUP_REFERENCE));
             }
         }
     }
     (result != patterns::DesignPathPatternSettings::default()).then_some(result)
 }
 
-fn settings_controls(bytes: &[u8], at: usize) -> Option<usize> {
+/// The end of the counted references of a settings record at `at`, and the
+/// suppressed instances that end the record.
+fn settings_controls(
+    bytes: &[u8],
+    at: usize,
+    form: PayloadForm,
+) -> Option<(usize, Located<Vec<u32>>)> {
     let after_list = |count_at: usize, width: usize| {
         let count = index_from_u32(View::u32_le_at(bytes, count_at)?);
         let end = count
@@ -202,13 +238,17 @@ fn settings_controls(bytes: &[u8], at: usize) -> Option<usize> {
         (end <= bytes.len()).then_some(end)
     };
     let controls_at = after_list(
-        at.checked_add(settings_layout::REFERENCE_COUNT)?,
-        MARKED_REFERENCE_LEN,
+        at.checked_add(settings_field(form.typed, settings_layout::REFERENCE_COUNT))?,
+        form.reference_len(),
     )?;
     let instances_at = controls_at.checked_add(controls_layout::INSTANCE_COUNT)?;
     let elements_at = after_list(instances_at, INSTANCE_ENTRY_LEN)?;
-    let end = after_list(elements_at, MARKED_REFERENCE_LEN)?.checked_add(SETTINGS_TAIL_LEN)?;
-    record_ends_at(bytes, at, end).then_some(controls_at)
+    let tail = after_list(elements_at, form.reference_len())?;
+    let (suppressed, end) = suppressed_keys(
+        bytes,
+        tail.checked_add(form.suffix(suffix::SUPPRESSED_COUNT))?,
+    )?;
+    record_ends_at(bytes, at, end).then_some((controls_at, suppressed))
 }
 
 fn record_frames_of_type<'a>(
@@ -232,10 +272,7 @@ fn record_frames_of_type<'a>(
             .and_then(|tag| std::str::from_utf8(tag).ok())
             .and_then(|tag| tag.parse::<u32>().ok())
             .and_then(|tag| class_types.get(&tag))?;
-        row.type_guid
-            .as_str()
-            .eq_ignore_ascii_case(type_guid)
-            .then_some((*at, *row))
+        row.is_type(type_guid).then_some((*at, *row))
     })
 }
 

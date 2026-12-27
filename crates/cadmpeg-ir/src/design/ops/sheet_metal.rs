@@ -99,6 +99,8 @@ pub struct SheetMetalRule {
     pub native_ref: Option<Identity>,
 }
 
+arena_record!(SheetMetalRule, DesignSheetMetalRule, id);
+
 /// How the flat length of a bend is found.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
