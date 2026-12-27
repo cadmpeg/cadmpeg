@@ -516,10 +516,8 @@ fn a_plane_normal_to_an_arc_points_away_from_it_at_each_end() {
     }
 }
 
-
 fn set_slot(parts: &mut [(u32, PlanePart)], after: usize, target: u32) {
-    let (_, PlanePart::Plane { slots, .. }) =
-        parts.iter_mut().find(|(id, _)| *id == 20).unwrap()
+    let (_, PlanePart::Plane { slots, .. }) = parts.iter_mut().find(|(id, _)| *id == 20).unwrap()
     else {
         panic!("expected plane")
     };
@@ -607,10 +605,21 @@ fn angled_parent_refusals_keep_the_stored_frame() {
         let mut parts = measured(12.0, PI / 6.0, side);
         parts.extend([
             (13, PlanePart::Double(sense)),
-            (20, plane([0.0; 3], Z, X, 1, &[
-                (slots::SECOND_PARENT, second), (slots::MEASURE, 11),
-                (slots::SIDE, 12), (slots::EDGE_SENSE, 13),
-            ])),
+            (
+                20,
+                plane(
+                    [0.0; 3],
+                    Z,
+                    X,
+                    1,
+                    &[
+                        (slots::SECOND_PARENT, second),
+                        (slots::MEASURE, 11),
+                        (slots::SIDE, 12),
+                        (slots::EDGE_SENSE, 13),
+                    ],
+                ),
+            ),
         ]);
         decode_plane(&parts, 20).assert_stays();
     }
@@ -631,8 +640,7 @@ fn three_point_refusals_keep_the_stored_frame() {
             4 => set_slot(&mut parts, slots::EDGE_SENSE, 12),
             5 => set_slot(&mut parts, slots::KEY_POINT, 14),
             6 | 7 => {
-                let (_, PlanePart::Plane { point, x_axis, .. }) = parts.last_mut().unwrap()
-                else {
+                let (_, PlanePart::Plane { point, x_axis, .. }) = parts.last_mut().unwrap() else {
                     panic!("expected plane")
                 };
                 if case == 6 {
@@ -664,9 +672,20 @@ fn arc_normal_parts() -> Vec<(u32, PlanePart)> {
         ),
         (31, PlanePart::ProfileList(vec![32])),
         (32, PlanePart::Arc(0.008, 0.0, PI / 2.0)),
-        (20, plane([0.008, 0.0, 0.0], BACK, [-1.0, 0.0, 0.0], 30, &[
-            (slots::SECOND_PARENT, 1), (slots::EDGE, 30), (slots::MEASURE, 11),
-        ])),
+        (
+            20,
+            plane(
+                [0.008, 0.0, 0.0],
+                BACK,
+                [-1.0, 0.0, 0.0],
+                30,
+                &[
+                    (slots::SECOND_PARENT, 1),
+                    (slots::EDGE, 30),
+                    (slots::MEASURE, 11),
+                ],
+            ),
+        ),
     ]
 }
 
@@ -683,8 +702,7 @@ fn arc_parent_refusals_keep_the_stored_frame() {
                 set_slot(&mut parts, slots::MEASURE, 12);
             }
             4 | 5 => {
-                let (_, PlanePart::Plane { point, normal, .. }) = parts.last_mut().unwrap()
-                else {
+                let (_, PlanePart::Plane { point, normal, .. }) = parts.last_mut().unwrap() else {
                     panic!("expected plane")
                 };
                 if case == 4 {
@@ -731,7 +749,10 @@ fn moved_parent_parameters_keep_the_dependency_and_signed_offset() {
         let mut parts = measured(11.0, distance_m, 1.0);
         parts.extend([
             (14, PlanePart::Face([0.0, 0.0, 0.03], Z)),
-            (20, plane([0.0, 0.0, 0.03 - distance_m], Z, X, 14, &MEASURED)),
+            (
+                20,
+                plane([0.0, 0.0, 0.03 - distance_m], Z, X, 14, &MEASURED),
+            ),
         ]);
         let decoded = decode_plane(&parts, 20);
         decoded.assert_follows();
@@ -793,11 +814,7 @@ fn a_face_parent_with_multiple_or_nonplanar_records_stays_stored() {
 
 #[test]
 fn name_relative_operands_allow_a_shifted_function_and_keep_main_offset_tolerance() {
-    for (shift, error_mm, normal) in [
-        (17, 0.0, Z),
-        (3, 0.0005, Z),
-        (3, 0.0, [0.0, 0.0, -1.0]),
-    ] {
+    for (shift, error_mm, normal) in [(17, 0.0, Z), (3, 0.0005, Z), (3, 0.0, [0.0, 0.0, -1.0])] {
         let mut body = test_support::driven_plane_body(
             [0.0, 0.0, 0.01 + error_mm / 1000.0],
             normal,
@@ -823,7 +840,10 @@ fn named_constructions_keep_fixed_layout_native_values() {
     let mut parts = measured(11.0, 0.01, 2.0);
     parts.push((20, plane([0.0, 0.0, 0.01], Z, X, 1, &MEASURED)));
     let decoded = decode_plane(&parts, 20);
-    for name in ["plane-first-parent-object", "fixed-plane-first-parent-object"] {
+    for name in [
+        "plane-first-parent-object",
+        "fixed-plane-first-parent-object",
+    ] {
         let key = CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), name).unwrap();
         assert_eq!(
             decoded.native_options.get(&key),
@@ -835,7 +855,10 @@ fn named_constructions_keep_fixed_layout_native_values() {
 #[test]
 fn unread_named_slots_keep_a_readable_fixed_offset_construction() {
     let mut body = test_support::driven_plane_body(
-        [0.0, 0.0, 0.01], Z, X, &[(40, 10), (68, 1), (152, 11), (180, 12)],
+        [0.0, 0.0, 0.01],
+        Z,
+        X,
+        &[(40, 10), (68, 1), (152, 11), (180, 12)],
     );
     body.splice(371 - 8..371 - 8, [0; 3]).for_each(drop);
     body[374 - 8..378 - 8].copy_from_slice(&99_u32.to_le_bytes());

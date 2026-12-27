@@ -1688,7 +1688,8 @@ use partitions::{integer, node, partition_header, pointer, pointers, real, vecto
 
 mod reference_planes;
 pub(crate) use reference_planes::{
-    driven_plane_body, driven_planes_document, plane_proxy_body, reference_plane_document, PlanePart,
+    driven_plane_body, driven_planes_document, plane_proxy_body, reference_plane_document,
+    PlanePart,
 };
 pub(crate) mod standalone_profiles;
 

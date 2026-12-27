@@ -165,9 +165,10 @@ pub(crate) fn driven_planes_document(parts: &[(u32, PlanePart)]) -> Vec<u8> {
             PlanePart::Arc(radius, start, end) => {
                 (7, arc_body(&[0.0, 0.0, *radius, *start, *end], 1))
             }
-            PlanePart::Vertex(point) => {
-                (4, plane_proxy_body([0x72, 0xc7, 0xd4, 0x1d, 0x15, 0x3a], None, point))
-            }
+            PlanePart::Vertex(point) => (
+                4,
+                plane_proxy_body([0x72, 0xc7, 0xd4, 0x1d, 0x15, 0x3a], None, point),
+            ),
         };
         objects.push(Object {
             id: *id,

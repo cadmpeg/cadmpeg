@@ -255,8 +255,7 @@ pub(crate) fn face_witness(bytes: &[u8]) -> Option<Witness> {
 }
 
 pub(crate) fn selects_one_record(bytes: &[u8]) -> bool {
-    geometry_records(bytes).count() == 1
-        && !stated_records(bytes).is_some_and(|count| count != 1)
+    geometry_records(bytes).count() == 1 && !stated_records(bytes).is_some_and(|count| count != 1)
 }
 
 pub(crate) fn sole_face_witness(bytes: &[u8]) -> Option<Witness> {

@@ -426,7 +426,8 @@ pub(crate) fn project(
                     }
                     if let Some(reason) = assumption {
                         losses.push(SolidEdgeLossCode::FeaturePlaneOriginAssumed.note(format!(
-                            "reference-plane object {:#x}: {reason}", entry.object
+                            "reference-plane object {:#x}: {reason}",
+                            entry.object
                         )));
                     }
                     if assumed {
@@ -487,7 +488,8 @@ fn stored_options(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> NativeOp
         return BTreeMap::new();
     };
     let mut options = stored_options_at(cluster, types, &object, offsets, "");
-    if let Some(fixed) = fixed_construction_offsets(object.bytes).filter(|fixed| *fixed != offsets) {
+    if let Some(fixed) = fixed_construction_offsets(object.bytes).filter(|fixed| *fixed != offsets)
+    {
         options.extend(stored_options_at(cluster, types, &object, fixed, "fixed-"));
     }
     options
@@ -501,7 +503,12 @@ fn stored_options_at(
     prefix: &str,
 ) -> NativeOptions {
     let mut options = BTreeMap::new();
-    let key = |name| CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), &format!("{prefix}{name}"));
+    let key = |name| {
+        CodecName::new(
+            &cadmpeg_ir::codec_id!("solidedge"),
+            &format!("{prefix}{name}"),
+        )
+    };
     let selector_id = View::u32_le_at(object.bytes, offsets.kind);
     if let (Some(id), Some(key)) = (selector_id, key("plane-construction-selector-object")) {
         options.insert(
