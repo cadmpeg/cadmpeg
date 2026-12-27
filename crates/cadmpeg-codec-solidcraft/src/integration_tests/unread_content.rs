@@ -39,6 +39,7 @@ pub(super) fn marks(result: &DecodeResult, name: &str) -> BTreeSet<ArenaClass> {
 fn each_undecoded_member_and_section_is_marked_and_a_read_document_is_not() {
     let mut document = box_document("solidcraft/57");
     document["configs"] = json!([{"name": "Long"}]);
+    document["plastic"] = json!({"rule": "thin"});
     let bytes = container(
         &document,
         &[
@@ -51,7 +52,8 @@ fn each_undecoded_member_and_section_is_marked_and_a_read_document_is_not() {
     assert_eq!(marks(&result, "document.json"), BTreeSet::new());
     assert_eq!(marks(&result, "container.json"), BTreeSet::new());
     assert_eq!(marks(&result, "appearances"), BTreeSet::new());
-    assert_eq!(marks(&result, "configs"), both);
+    assert_eq!(marks(&result, "plastic"), both);
+    assert_eq!(marks(&result, "configs"), [ArenaClass::Design].into());
     assert_eq!(marks(&result, "thumbnail.png"), [ArenaClass::Model].into());
     assert_eq!(
         marks(
