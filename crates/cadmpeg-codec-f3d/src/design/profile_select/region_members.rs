@@ -306,6 +306,7 @@ fn add_open_exteriors(
             &members,
             entities,
             resolution.linear_tolerance,
+            resolution.profile_work,
             resolution.ctx,
         )? {
             continue;

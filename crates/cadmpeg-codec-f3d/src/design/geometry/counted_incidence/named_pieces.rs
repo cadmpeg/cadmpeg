@@ -2,13 +2,11 @@
 //! Trace the closed loops of the pieces that the entries of stored rings name.
 
 use super::{
-    collect_coincident_cuts, collect_crossing_cuts, collect_near_cuts, full_segment,
-    CountedMembers, CurvePieces, FULL_CIRCLE_SPAN_TOLERANCE,
+    collect_coincident_cuts, collect_crossing_cuts, collect_near_cuts, CountedMembers, CurvePieces,
 };
 use crate::design::geometry::{
-    arrangement_focus_bounds, bounds_meet, certified_pieces_separated, collinear_line_segments,
-    line_or_arc_point, point_distance, point_in_segment_loop, sketch_geometry_point,
-    CertifiedProfileLoop, ProfileGeometryWork,
+    bounds_meet, collinear_line_segments, line_or_arc_point, point_distance, sketch_geometry_point,
+    ProfileBoundary, ProfileGeometryWork, FULL_CIRCLE_SPAN_TOLERANCE,
 };
 use crate::design::profiles::SketchProfileBoundaryUse;
 use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse, SketchGeometry};
@@ -17,7 +15,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::regions::chains::{chains, Chain};
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
-use cadmpeg_ir::math::planar::segment::PlanarSegment;
+use cadmpeg_ir::math::planar::segment::{loop_winding, PlanarSegment};
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::Point2;
 use std::f64::consts::TAU;
@@ -51,7 +49,7 @@ pub(in crate::design) fn loops_of_rings(
         };
         loops.extend(traced);
     }
-    Ok(separate_loops(&loops, work))
+    Ok(separate_loops(&loops, tolerance, work))
 }
 
 /// As [`loops_of_rings`], where a ring that does not close can have curves that were changed after the pick: today they have
@@ -115,7 +113,7 @@ pub(in crate::design) fn loops_of_changed_rings(
         }
         loops.push(walk);
     }
-    Ok(separate_loops(&loops, work))
+    Ok(separate_loops(&loops, tolerance, work))
 }
 
 /// The loops of one ring, and one loop for an exterior ring.
@@ -260,7 +258,7 @@ impl ChangedCurves {
             segments
                 .iter()
                 .all(|segment| segment.distance(*middle) > tolerance)
-                && point_in_segment_loop(*middle, segments.iter().copied())
+                && loop_winding(*middle, segments.iter().copied()) != 0
         }))
     }
 
@@ -648,12 +646,13 @@ fn leaves_line(
         .filter(|entity| entity.sketch == sketch.id && !entity.construction)
         .any(|entity| match entity.geometry.curve() {
             None | Some(PlanarCurve::Point(_)) => false,
-            Some(_) => match full_segment(entity) {
+            Some(curve) => match entity.geometry.whole_segment() {
                 Some(segment) => {
                     segment.distance(node) <= tolerance
                         && collinear_line_segments(line, &segment, tolerance).is_none()
                 }
-                None => arrangement_focus_bounds(entity)
+                None => curve
+                    .bounds()
                     .is_none_or(|bounds| bounds_meet(bounds, [node, node], tolerance)),
             },
         })
@@ -723,7 +722,11 @@ fn directed_loops(
         .collect()
 }
 
-fn separate_loops(loops: &[Vec<Edge<'_>>], work: &ProfileGeometryWork) -> Option<RegionLoops> {
+fn separate_loops(
+    loops: &[Vec<Edge<'_>>],
+    tolerance: f64,
+    work: &ProfileGeometryWork,
+) -> Option<RegionLoops> {
     let count = loops.iter().map(Vec::len).sum::<usize>();
     if !count
         .checked_mul(count)
@@ -736,17 +739,15 @@ fn separate_loops(loops: &[Vec<Edge<'_>>], work: &ProfileGeometryWork) -> Option
         .iter()
         .map(|walk| {
             let segments = walk.iter().map(Edge::segment).collect::<Option<Vec<_>>>()?;
-            CertifiedProfileLoop::from_segments(segments)
+            ProfileBoundary::of_segments(segments, tolerance)
         })
         .collect::<Option<Vec<_>>>()?;
     let (outer, holes) = certified.split_first()?;
     let apart = holes.iter().enumerate().all(|(index, hole)| {
         outer.strictly_contains(hole)
-            && holes[index + 1..].iter().all(|other| {
-                certified_pieces_separated(&hole.pieces, &other.pieces)
-                    && !hole.strictly_contains(other)
-                    && !other.strictly_contains(hole)
-            })
+            && holes[index + 1..]
+                .iter()
+                .all(|other| hole.is_provably_disjoint(other))
     });
     if !apart {
         return None;

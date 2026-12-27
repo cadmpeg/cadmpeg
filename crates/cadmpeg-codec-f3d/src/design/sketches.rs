@@ -137,6 +137,20 @@ impl SketchGeometry {
         }
     }
 
+    /// The bounded line or circular arc, with a full circle as an arc of a whole
+    /// turn from the angle zero.
+    pub(crate) fn whole_segment(&self) -> Option<PlanarSegment> {
+        match self.curve()? {
+            PlanarCurve::Circle { center, radius } => Some(PlanarSegment::Arc {
+                center: center.get(),
+                radius: *radius,
+                start_angle: 0.0,
+                end_angle: std::f64::consts::TAU,
+            }),
+            _ => self.segment(),
+        }
+    }
+
     pub(crate) fn point(position: Point2) -> Option<Self> {
         Some(Self::Curve(PlanarCurve::Point(FinitePoint2::new(
             position,

@@ -49,18 +49,6 @@ impl Run<'_> {
     }
 }
 
-fn line_or_arc(geometry: &SketchGeometry) -> Option<PlanarSegment> {
-    match geometry.curve()? {
-        PlanarCurve::Circle { center, radius } => Some(PlanarSegment::Arc {
-            center: center.get(),
-            radius: *radius,
-            start_angle: 0.0,
-            end_angle: TAU,
-        }),
-        _ => geometry.segment(),
-    }
-}
-
 fn placed_frame(frame: &SketchFrame, placement: Transform) -> Option<PlaneFrame> {
     let placed = SketchFrame::new(
         placement.apply_point(frame.origin.get())?.get(),
@@ -114,7 +102,7 @@ pub(in crate::design::profile_select) fn new_body_regions(
         .filter_map(|entity| {
             Some(Curve {
                 id: entity.id(),
-                segment: line_or_arc(&entity.geometry)?,
+                segment: entity.geometry.whole_segment()?,
             })
         })
         .collect::<Vec<_>>();

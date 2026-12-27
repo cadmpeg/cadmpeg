@@ -3,7 +3,7 @@
 
 use super::{
     line_circle_intersections, line_projection_parameter, orientation, point_segment_distance,
-    ray_crosses,
+    ray_crosses, same_circle,
 };
 use crate::math::portable::Portable;
 use crate::math::{interpolate, Point2};
@@ -170,9 +170,11 @@ impl PlanarSegment {
                     else {
                         continue;
                     };
-                    if gap(center, other_center) <= tolerance
-                        && (radius.get() - other_radius.get()).abs() <= tolerance
-                    {
+                    if same_circle(
+                        (center, radius.get()),
+                        (other_center, other_radius.get()),
+                        tolerance,
+                    ) {
                         let offset = (from.min(to) - low).rem_euclid(TAU);
                         let extent = (to - from).abs();
                         spans.push([offset, offset + extent]);

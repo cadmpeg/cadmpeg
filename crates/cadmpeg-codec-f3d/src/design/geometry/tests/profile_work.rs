@@ -2,7 +2,6 @@
 
 use std::cell::RefCell;
 
-use super::super::MAX_SUBDIVISIONS;
 use super::*;
 use crate::loss::F3dLossCode;
 use cadmpeg_ir::report::loss::LossNote;
@@ -20,24 +19,6 @@ fn assert_one_densification_loss(work: &ProfileGeometryWork) {
         F3dLossCode::FeatureProfileDensificationCapped.kind()
     );
     assert_eq!(work.densification_skipped_selections.get(), 1);
-}
-
-#[test]
-fn subdivision_count_skips_a_span_past_max_subdivisions() {
-    let work = super::local_profile_work();
-    assert_eq!(
-        super::super::subdivision_count(MAX_SUBDIVISIONS, 1.0, &work),
-        Some(100_000)
-    );
-    work.finish_selection();
-    assert!(work.losses().is_empty());
-
-    assert_eq!(
-        super::super::subdivision_count(MAX_SUBDIVISIONS + 1.0, 1.0, &work),
-        None
-    );
-    work.finish_selection();
-    assert_one_densification_loss(&work);
 }
 
 fn spline_triangle_sketch(

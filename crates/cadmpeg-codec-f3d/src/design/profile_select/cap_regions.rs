@@ -49,8 +49,7 @@ use cadmpeg_ir::scalar::PositiveLength;
 use super::ResolvedProfileSelection;
 use crate::design::geometry::{
     atomic_sketch_regions, atomic_sketch_regions_cached, boundary_use_carrier,
-    boundary_use_carrier_indexed, boundary_use_samples, boundary_use_samples_indexed,
-    profile_loop_contains_points, AtomicSketchRegion, ProfileGeometryWork,
+    boundary_use_samples, profile_loop_contains_points, AtomicSketchRegion, ProfileGeometryWork,
 };
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::history_records::keyed_rows::{KeyedRows, Several};
@@ -501,11 +500,7 @@ fn refine_carrier_samples_indexed(
         let mut pieces = Vec::new();
         for ring in std::iter::once(index).chain(sampled[index].nested.iter().copied()) {
             for usage in &sampled[ring].region.boundary {
-                let carrier = match work {
-                    Some(work) => boundary_use_carrier_indexed(usage, entities, work)?,
-                    None => boundary_use_carrier(usage, entities)?,
-                };
-                pieces.push(carrier);
+                pieces.push(boundary_use_carrier(usage, entities, work)?);
             }
         }
         let interior = |point| {
@@ -611,8 +606,7 @@ pub(super) fn cap_profile_selection(
     }
     if let Some(current) = current {
         let points: Vec<Point2> = sampled.iter().map(|region| region.point).collect();
-        if let Some(covered) =
-            covered_regions(sketch, entities, current, &points, tolerance, work, ctx)?
+        if let Some(covered) = covered_regions(sketch, entities, current, &points, tolerance, work)
         {
             if covered == selected {
                 return Ok(None);
@@ -688,19 +682,11 @@ fn sampled_cap_outline_agrees_indexed(
         if count % 2 == 0 {
             continue;
         }
-        let carrier = match work {
-            Some(work) => boundary_use_carrier_indexed(usage, entities, work),
-            None => boundary_use_carrier(usage, entities),
-        };
-        let Some(carrier) = carrier else {
+        let Some(carrier) = boundary_use_carrier(usage, entities, work) else {
             return Ok(false);
         };
         outline.push(carrier);
-        let points = match work {
-            Some(work) => boundary_use_samples_indexed(usage, entities, work, CURVE_SAMPLES, ctx)?,
-            None => boundary_use_samples(usage, entities, CURVE_SAMPLES, ctx)?,
-        };
-        let Some(points) = points else {
+        let Some(points) = boundary_use_samples(usage, entities, work, CURVE_SAMPLES, ctx)? else {
             return Ok(false);
         };
         if points.iter().any(|point| {
@@ -1192,7 +1178,7 @@ fn removed_regions(
         return Ok(None);
     }
     let points: Vec<Point2> = sampled.iter().map(|region| region.point).collect();
-    if covered_regions(sketch, entities, current, &points, tolerance, work, ctx)?
+    if covered_regions(sketch, entities, current, &points, tolerance, work)
         .is_some_and(|covered| covered == selected)
     {
         return Ok(None);
@@ -1321,11 +1307,7 @@ fn outlines_agree_indexed(
     let mut curves: Vec<Curve<'_>> = Vec::new();
     for ring in rings {
         for use_ in &sampled[ring].region.boundary {
-            let carrier = match work {
-                Some(work) => boundary_use_carrier_indexed(use_, entities, work),
-                None => boundary_use_carrier(use_, entities),
-            };
-            let Some(carrier) = carrier else {
+            let Some(carrier) = boundary_use_carrier(use_, entities, work) else {
                 let [from, to] = use_.parameter_range.endpoints();
                 let range = [from.min(to), from.max(to)];
                 if let Some((_, _, _, count)) = curves
@@ -1335,13 +1317,8 @@ fn outlines_agree_indexed(
                     *count += 1;
                     continue;
                 }
-                let points = match work {
-                    Some(work) => {
-                        boundary_use_samples_indexed(use_, entities, work, CURVE_SAMPLES, ctx)?
-                    }
-                    None => boundary_use_samples(use_, entities, CURVE_SAMPLES, ctx)?,
-                };
-                let Some(points) = points else {
+                let Some(points) = boundary_use_samples(use_, entities, work, CURVE_SAMPLES, ctx)?
+                else {
                     return Ok(Agreement::No);
                 };
                 curves.push((&use_.entity, range, points, 1));
@@ -2552,24 +2529,16 @@ fn covered_regions(
     points: &[Point2],
     tolerance: f64,
     work: &ProfileGeometryWork,
-    ctx: &DecodeContext<'_>,
-) -> Result<Option<Vec<usize>>, CodecError> {
-    let contains = |index: u32| -> Result<Option<Vec<bool>>, CodecError> {
-        let Some(profile) = usize::try_from(index)
-            .ok()
-            .and_then(|index| sketch.profiles.get(index))
-        else {
-            return Ok(None);
-        };
-        profile_loop_contains_points(profile, entities, points, tolerance, work, ctx)
+) -> Option<Vec<usize>> {
+    let contains = |index: u32| {
+        let profile = sketch.profiles.get(usize::try_from(index).ok()?)?;
+        profile_loop_contains_points(profile, entities, points, tolerance, work)
     };
     let mut inside = vec![false; points.len()];
     match current {
         ResolvedProfileSelection::Loops(loops) => {
             for index in loops {
-                let Some(hits) = contains(*index)? else {
-                    return Ok(None);
-                };
+                let hits = contains(*index)?;
                 for (slot, hit) in inside.iter_mut().zip(hits) {
                     *slot ^= hit;
                 }
@@ -2578,16 +2547,12 @@ fn covered_regions(
         ResolvedProfileSelection::Regions(regions) => {
             for region in regions {
                 let crate::design::profiles::SketchProfileRegion::Loops { loops } = region else {
-                    return Ok(None);
+                    return None;
                 };
-                let Some(outer) = contains(loops.outer())? else {
-                    return Ok(None);
-                };
+                let outer = contains(loops.outer())?;
                 let mut hits = outer;
                 for hole in loops.holes() {
-                    let Some(hole) = contains(*hole)? else {
-                        return Ok(None);
-                    };
+                    let hole = contains(*hole)?;
                     for (slot, hit) in hits.iter_mut().zip(hole) {
                         *slot &= !hit;
                     }
@@ -2598,14 +2563,14 @@ fn covered_regions(
             }
         }
     }
-    Ok(Some(
+    Some(
         inside
             .iter()
             .enumerate()
             .filter(|(_, hit)| **hit)
             .map(|(index, _)| index)
             .collect(),
-    ))
+    )
 }
 
 #[cfg(test)]

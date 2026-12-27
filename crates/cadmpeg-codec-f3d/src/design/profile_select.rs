@@ -534,9 +534,7 @@ fn divide_loop_regions(
         regions,
         resolution.linear_tolerance,
         resolution.profile_work,
-        resolution.ctx,
-    )?
-    else {
+    ) else {
         return Ok(None);
     };
     let Ok(atomic) = atomic.try_into() else {
@@ -5069,8 +5067,7 @@ pub(in crate::design) fn transition_inserted_profile_selection(
                 &loops,
                 tolerance,
                 profile_work,
-                ctx,
-            )? {
+            ) {
                 return Ok(Some(ResolvedProfileSelection::Loops(loops)));
             }
             let multi_face_loops: Vec<u32> = loops
@@ -5086,8 +5083,7 @@ pub(in crate::design) fn transition_inserted_profile_selection(
                     &multi_face_loops,
                     tolerance,
                     profile_work,
-                    ctx,
-                )?
+                )
             {
                 return Ok(Some(ResolvedProfileSelection::Loops(multi_face_loops)));
             }

@@ -44,16 +44,6 @@ fn line_entity(sketch: &SketchId, id: &str, start: (f64, f64), end: (f64, f64)) 
     )
 }
 
-#[test]
-fn subdivision_count_requires_positive_target_error() {
-    let work = local_profile_work();
-    assert_eq!(super::subdivision_count(100.0, -1.0, &work), None);
-    assert_eq!(super::subdivision_count(0.0, 0.0, &work), None);
-    assert_eq!(super::subdivision_count(100.0, 10.0, &work), Some(10));
-    work.finish_selection();
-    assert!(work.losses().is_empty());
-}
-
 fn local_profile_work() -> ProfileGeometryWork {
     ProfileGeometryWork::new()
 }
@@ -97,22 +87,24 @@ fn profile_polyline_keeps_finite_samples_in_a_wide_nurbs_domain() {
 #[test]
 fn certified_nurbs_tubes_cover_a_wide_finite_parameter_span() {
     let curve = unit_segment_nurbs(-f64::MAX, f64::MAX);
-    let tubes = crate::test_support::with_decode_context(|decode_ctx| {
-        super::certified_nurbs_tubes(&curve, 0.5, &local_profile_work(), decode_ctx)
-    })
-    .unwrap()
+    let tubes = super::certified_curve_pieces(
+        &SketchGeometry::Curve(PlanarCurve::Nurbs(curve)),
+        None,
+        0.5,
+        &local_profile_work(),
+    )
     .expect("finite wide-domain tubes");
     assert_eq!(
-        tubes.first().map(|tube| tube.start),
+        tubes.first().map(super::CertifiedPiece::start),
         Some(Point2::new(0.0, 0.0))
     );
     assert_eq!(
-        tubes.last().map(|tube| tube.end),
+        tubes.last().map(super::CertifiedPiece::end),
         Some(Point2::new(1.0, 0.0))
     );
-    assert!(tubes
-        .iter()
-        .all(|tube| { tube.start.is_finite() && tube.end.is_finite() && tube.error.is_finite() }));
+    assert!(tubes.iter().all(|tube| {
+        tube.start().is_finite() && tube.end().is_finite() && tube.error().is_finite()
+    }));
 }
 
 #[test]
@@ -645,6 +637,30 @@ fn polygon_and_circle_boundaries_resolve_one_atomic_region() {
     );
 }
 
+fn loop_of(segments: impl IntoIterator<Item = PlanarSegment>) -> ProfileBoundary {
+    ProfileBoundary::of_segments(segments, 1.0e-6).expect("a bounded loop")
+}
+
+fn polygon(corners: &[(f64, f64)]) -> ProfileBoundary {
+    let at = |index: usize| {
+        let (u, v) = corners[index % corners.len()];
+        Point2::new(u, v)
+    };
+    loop_of((0..corners.len()).map(|index| PlanarSegment::Line {
+        start: at(index),
+        end: at(index + 1),
+    }))
+}
+
+fn full_circle(center: Point2, radius: f64) -> PlanarSegment {
+    PlanarSegment::Arc {
+        center,
+        radius: positive_radius(radius),
+        start_angle: 0.0,
+        end_angle: std::f64::consts::TAU,
+    }
+}
+
 #[test]
 fn circular_arc_loop_uses_analytic_containment_and_distance() {
     let segments = vec![
@@ -659,11 +675,8 @@ fn circular_arc_loop_uses_analytic_containment_and_distance() {
             end_angle: 3.0 * std::f64::consts::FRAC_PI_2,
         },
     ];
-    let boundary = ProfileBoundary::CircularArcLoop(segments);
-    let hole = ProfileBoundary::Circle {
-        center: Point2::new(-1.0, 0.0),
-        radius: positive_radius(0.5),
-    };
+    let boundary = loop_of(segments);
+    let hole = loop_of([full_circle(Point2::new(-1.0, 0.0), 0.5)]);
 
     for (point, inside) in [
         ((-1.0, 0.0), true),
@@ -679,13 +692,8 @@ fn circular_arc_loop_uses_analytic_containment_and_distance() {
 
 #[test]
 fn polygon_and_arc_loop_containment_requires_disjoint_boundaries() {
-    let polygon = ProfileBoundary::Polygon(vec![
-        Point2::new(-2.0, -2.0),
-        Point2::new(2.0, -2.0),
-        Point2::new(2.0, 2.0),
-        Point2::new(-2.0, 2.0),
-    ]);
-    let arc_loop = ProfileBoundary::CircularArcLoop(vec![
+    let polygon = polygon(&[(-2.0, -2.0), (2.0, -2.0), (2.0, 2.0), (-2.0, 2.0)]);
+    let arc_loop = loop_of([
         PlanarSegment::Line {
             start: Point2::new(-1.0, 0.0),
             end: Point2::new(1.0, 0.0),
@@ -701,7 +709,7 @@ fn polygon_and_arc_loop_containment_requires_disjoint_boundaries() {
     assert!(polygon.strictly_contains(&arc_loop));
     assert!(!arc_loop.strictly_contains(&polygon));
 
-    let crossing = ProfileBoundary::CircularArcLoop(vec![
+    let crossing = loop_of([
         PlanarSegment::Line {
             start: Point2::new(-3.0, 0.0),
             end: Point2::new(3.0, 0.0),
@@ -720,7 +728,7 @@ fn polygon_and_arc_loop_containment_requires_disjoint_boundaries() {
 #[test]
 fn arc_loop_containment_rejects_crossing_and_touching_segments() {
     let d_loop = |center_u: f64, radius: f64| {
-        ProfileBoundary::CircularArcLoop(vec![
+        loop_of([
             PlanarSegment::Line {
                 start: Point2::new(center_u, -radius),
                 end: Point2::new(center_u, radius),
@@ -1207,12 +1215,12 @@ fn numerical_followup_boolean_line_arc_matches_point_intersections() {
         start: Point2::new(-radius, 2. * radius),
         end: Point2::new(radius, 2. * radius),
     };
-    assert!(!super::boundary_segments_intersect(&line, &arc));
+    assert!(!super::boundary_segments_intersect(&line, &arc, 0.0));
     let point = PlanarSegment::Line {
         start: Point2::new(radius, 0.),
         end: Point2::new(radius, 0.),
     };
-    assert!(super::boundary_segments_intersect(&point, &arc));
+    assert!(super::boundary_segments_intersect(&point, &arc, 0.0));
 }
 
 #[test]
@@ -1238,7 +1246,7 @@ fn scaled_planar_intersections_preserve_separation_and_witnesses() {
         };
         let points = super::arc_intersection_points(&arc(0.), &arc(r)).unwrap();
         assert_eq!(points.iter().flatten().count(), 2);
-        assert!(super::boundary_segments_intersect(&arc(0.), &arc(r)));
+        assert!(super::boundary_segments_intersect(&arc(0.), &arc(r), 0.0));
         for point in points.into_iter().flatten() {
             assert!((point.u / r - 0.5).abs() <= 4. * f64::EPSILON);
         }
@@ -1423,7 +1431,8 @@ fn coincident_line_boundary_requires_positive_length_overlap() {
                 &line(name, start, end),
                 &boundary,
                 &entities,
-                EPS_ARRANGEMENT_SESSION
+                EPS_ARRANGEMENT_SESSION,
+                None
             ),
             expected
         );
@@ -1451,7 +1460,8 @@ fn coincident_circle_boundary_checks_center_radius_and_arc_length() {
                 &circle(name, center, radius),
                 &boundary,
                 &entities,
-                EPS_ARRANGEMENT_SESSION
+                EPS_ARRANGEMENT_SESSION,
+                None
             ),
             expected
         );

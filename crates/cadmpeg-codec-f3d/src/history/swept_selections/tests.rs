@@ -122,6 +122,7 @@ fn bound_under(
             entities,
             trimmed: &TrimmedRegions::within(1.0e-6),
             linear_tolerance: 1.0e-6,
+            work: &ProfileGeometryWork::new(),
         };
         let targets = target.map(|face| {
             let target = Target {
@@ -563,6 +564,7 @@ fn the_curves_of_the_selected_spatial_profiles_are_the_profile_of_an_extrusion()
                     entities: &[],
                     trimmed: &TrimmedRegions::within(1.0e-6),
                     linear_tolerance: 1.0e-6,
+                    work: &ProfileGeometryWork::new(),
                 },
             )
         };

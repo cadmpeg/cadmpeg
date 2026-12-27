@@ -581,6 +581,17 @@ pub fn line_circle_touch(
     ((distance - radius).abs() <= contact).then_some((parameter, FinitePoint2::new(foot)?))
 }
 
+/// Whether two circles are one within `tolerance`: their centers, and their
+/// radii, are no farther apart.
+pub fn same_circle(
+    (center, radius): (Point2, f64),
+    (other_center, other_radius): (Point2, f64),
+    tolerance: f64,
+) -> bool {
+    (center.u - other_center.u).portable_hypot(center.v - other_center.v) <= tolerance
+        && (radius - other_radius).abs() <= tolerance
+}
+
 /// Where two circles touch, from the outside or from the inside, to within
 /// `contact`: the point of their line of centers midway between them.
 ///

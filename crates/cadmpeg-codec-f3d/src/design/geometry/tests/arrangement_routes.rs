@@ -96,7 +96,8 @@ fn sweep_candidate_pairs_matches_brute_force_overlapping_order() {
         Some([Point2::new(-10.0, 4.0), Point2::new(10.0, 4.5)]),
     ];
     let tol = 1.0e-5;
-    let swept = super::super::sweep_candidate_pairs(&boxes, tol);
+    let swept = super::super::sweep_candidate_pairs(&boxes, tol, usize::MAX).unwrap();
+    assert_eq!(super::super::sweep_candidate_pairs(&boxes, tol, 2), None);
     let mut expected = Vec::new();
     for i in 0..boxes.len() {
         for j in (i + 1)..boxes.len() {

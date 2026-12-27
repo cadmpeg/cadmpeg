@@ -16,6 +16,7 @@ use crate::design::ids::SketchEntityId;
 use crate::design::ops::sketch::{Sketch, SketchLoop};
 use crate::design::options::{LoopNesting, ProfileRef};
 use crate::design::selection::{BoundaryUse, Fragment, PickTarget, Picked, Picks, SketchRegion};
+use crate::math::point_grid::PointGrid;
 use crate::math::portable::Portable;
 use crate::math::Point2;
 
@@ -538,9 +539,8 @@ impl<'a> Graph<'a> {
         let ends = found
             .iter()
             .flat_map(|(_, curve, piece)| [piece.from, piece.to].map(|at| curve.point_at(at)))
-            .chain(arrangement.short.iter().flatten().copied())
-            .collect::<Vec<_>>();
-        let joints = joints(&ends, near.gap);
+            .chain(arrangement.short.iter().flatten().copied());
+        let joints = PointGrid::<_, 2>::of(near.gap, ends).joints();
         let mut edges = Vec::<Edge>::new();
         let mut between = BTreeMap::<[usize; 2], Vec<usize>>::new();
         let mut pieces = Pieces {
@@ -731,23 +731,6 @@ impl<'a> Graph<'a> {
             .iter()
             .all(|half| passed.insert(self.start(*half)))
     }
-}
-
-fn joints(ends: &[Point2], gap: f64) -> Vec<usize> {
-    let mut order = (0..ends.len()).collect::<Vec<_>>();
-    order.sort_by(|left, right| ends[*left].u.total_cmp(&ends[*right].u));
-    let mut sets = Sets::new(ends.len());
-    for (at, end) in order.iter().enumerate() {
-        for other in order[at + 1..]
-            .iter()
-            .take_while(|other| ends[**other].u - ends[*end].u <= gap)
-        {
-            if distance(ends[*end], ends[*other]) <= gap {
-                sets.join(*end, *other);
-            }
-        }
-    }
-    (0..ends.len()).map(|end| sets.of(end)).collect()
 }
 
 impl Sketch {

@@ -50,6 +50,9 @@ const EPS_TURN: f64 = 1.0e-9;
 
 const MIN_TANGENT_SPEED_FACTOR: f64 = 1.0e-12;
 
+// resource-cap: MAX_CHORD_DEPTH = 4
+const MAX_CHORD_DEPTH: u32 = 32;
+
 // resource-cap: MAX_TURN_DEPTH = 4
 const MAX_TURN_DEPTH: u32 = 48;
 
@@ -68,6 +71,16 @@ struct Piece {
     bounds: [Point2; 2],
     off_chord: f64,
     uneven: f64,
+}
+
+/// How a curve bends as it leaves one of its points.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Bend {
+    /// The signed curvature, positive to the left.
+    Curvature(f64),
+    /// The side to which a curve without speed at the point turns: 1 to the
+    /// left, -1 to the right, 0 for a straight curve.
+    Side(f64),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -93,6 +106,11 @@ impl PlanarSpans {
         if curve.periodic() {
             return None;
         }
+        Self::of_period(curve)
+    }
+
+    /// As [`Self::build`], with one period of a periodic curve.
+    pub fn of_period(curve: &PcurveNurbs) -> Option<Self> {
         let degree = usize::try_from(curve.degree()).ok()?;
         if degree == 0 {
             return None;
@@ -215,6 +233,37 @@ impl PlanarSpans {
         self.domain
     }
 
+    /// Chords of the curve in ascending order of its parameter, in `range` where
+    /// one is given, each with a bound of at most `error` on its distance from
+    /// the curve. `None` where more than `limit` chords are needed.
+    pub fn chords(
+        &self,
+        range: Option<[f64; 2]>,
+        error: f64,
+        limit: usize,
+    ) -> Option<Vec<((Point2, Point2), f64)>> {
+        let mut chords = Vec::new();
+        let mut open = Vec::new();
+        for piece in self.part(range.unwrap_or(self.domain)) {
+            open.push((piece, 0));
+            while let Some((piece, depth)) = open.pop() {
+                if piece.off_chord <= error {
+                    if chords.len() == limit {
+                        return None;
+                    }
+                    chords.push((piece.chord, piece.off_chord));
+                    continue;
+                }
+                if depth == MAX_CHORD_DEPTH {
+                    return None;
+                }
+                let [left, right] = piece.halves()?;
+                open.extend([right, left].map(|half| (Cow::Owned(half), depth + 1)));
+            }
+        }
+        Some(chords)
+    }
+
     /// The point of the curve at a parameter, taken into the domain.
     pub fn point_at(&self, parameter: f64) -> Point2 {
         let at = self
@@ -280,15 +329,14 @@ impl PlanarSpans {
         }
     }
 
-    /// The direction, as an angle, and the signed curvature with which the curve
-    /// leaves the low end of the parameter interval in ascending order, or its
-    /// high end in descending order where `ascending` is false. The curvature is
-    /// `None` where the curve has no speed at that end.
+    /// The direction, as an angle, and the bend with which the curve leaves the
+    /// low end of the parameter interval in ascending order, or its high end in
+    /// descending order where `ascending` is false.
     pub fn departure(
         &self,
         [range_lo, range_hi]: [f64; 2],
         ascending: bool,
-    ) -> Option<(f64, Option<f64>)> {
+    ) -> Option<(f64, Bend)> {
         let [lo, hi] = [range_lo.min(range_hi), range_lo.max(range_hi)];
         if lo >= hi {
             return None;
@@ -304,7 +352,7 @@ impl PlanarSpans {
         })?;
         let [a, b] = piece.range;
         let alpha = ((t - a) / (b - a)).clamp(0.0, 1.0);
-        let mut oriented = if ascending {
+        let oriented = if ascending {
             let [_, right] = split(&piece.controls, alpha);
             right
         } else {
@@ -334,16 +382,20 @@ impl PlanarSpans {
             .flat_map(|p| [p.u.abs(), p.v.abs()])
             .fold(1.0_f64, f64::max);
         if !speed.is_finite() || speed <= MIN_TANGENT_SPEED_FACTOR * scale {
-            let mut pts = Vec::with_capacity(oriented.len());
-            for c in oriented.drain(..) {
-                pts.push(projected(c)?);
-            }
-            let mut legs = pts
+            let points = oriented
+                .iter()
+                .map(|control| projected(*control))
+                .collect::<Option<Vec<_>>>()?;
+            let mut legs = points
                 .windows(2)
-                .map(|pair| (pair[1].u - pair[0].u, pair[1].v - pair[0].v))
-                .filter(|leg| leg.0 != 0.0 || leg.1 != 0.0);
+                .map(|pair| Point2::new(pair[1].u - pair[0].u, pair[1].v - pair[0].v))
+                .filter(|leg| d_f * leg.u.portable_hypot(leg.v) > MIN_TANGENT_SPEED_FACTOR * scale);
             let leg = legs.next()?;
-            return Some((leg.1.portable_atan2(leg.0), None));
+            let side = legs
+                .map(|next| leg.u * next.v - leg.v * next.u)
+                .find(|cross| *cross != 0.0)
+                .map_or(0.0, f64::signum);
+            return Some((leg.v.portable_atan2(leg.u), Bend::Side(side)));
         }
         let angle = v.v.portable_atan2(v.u);
         let curvature = if degree >= 2 {
@@ -359,11 +411,14 @@ impl PlanarSpans {
                 (nw2[1] - 2.0 * v.v * nw1[2] - p0.v * nw2[2]) / w0,
             );
             let kappa = (v.u * a_vec.v - v.v * a_vec.u) / (speed * speed * speed);
-            kappa.is_finite().then_some(kappa)
+            if !kappa.is_finite() {
+                return None;
+            }
+            kappa
         } else {
-            Some(0.0)
+            0.0
         };
-        Some((angle, curvature))
+        Some((angle, Bend::Curvature(curvature)))
     }
 
     /// The points where two curves meet, each in its parameter interval where

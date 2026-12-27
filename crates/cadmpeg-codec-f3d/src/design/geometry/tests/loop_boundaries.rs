@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The one boundary that all readers of a sketch loop use.
 
+use super::super::profile_nesting;
 use super::*;
 use crate::design::test_support::sketch_with_loops;
 
@@ -157,8 +158,4 @@ fn a_doubly_wound_loop_holds_its_middle_with_and_without_an_arc() {
         .unwrap();
         assert_eq!(held, Some(vec![true]));
     }
-}
-
-fn profile_nesting(s: &Sketch, e: &[SketchEntity], t: f64, w: &ProfileGeometryWork) -> Option<()> {
-    super::super::nesting_spline_loop(&s.profiles[0], e, t, w).map(drop)
 }

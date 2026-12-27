@@ -298,6 +298,7 @@ pub(super) fn certified_regions_bounded_by(
         regions,
         scoped.entities,
         scoped.linear_tolerance,
+        scoped.profile_work,
         scoped.ctx,
     )? {
         return Ok(None);
@@ -332,6 +333,7 @@ fn stored_entry_losses(
                         use_,
                         scoped.entities,
                         scoped.linear_tolerance,
+                        Some(scoped.profile_work),
                     )
                 })
         });
@@ -346,6 +348,7 @@ fn stored_entry_losses(
                 regions,
                 scoped.entities,
                 scoped.linear_tolerance,
+                scoped.profile_work,
                 scoped.ctx,
             )? {
                 enters = true;

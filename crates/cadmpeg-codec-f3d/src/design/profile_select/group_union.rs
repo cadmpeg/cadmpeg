@@ -3,7 +3,7 @@
 //! further regions.
 
 use super::region_outline::{boundaries_agree, outline_uses};
-use crate::design::geometry::ProfileGeometryWork;
+use crate::design::geometry::{boundary_use_samples, ProfileGeometryWork};
 use crate::design::profiles::SketchProfileRegion;
 use crate::design::sketches::{SketchEntity, SketchEntityUse};
 use cadmpeg_core::decode::DecodeContext;
@@ -105,6 +105,7 @@ pub(super) fn leaves_open_inside(
     ring: &[(SketchEntityUse, [u32; 2])],
     entities: &[SketchEntity],
     tolerance: f64,
+    work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
 ) -> Result<bool, CodecError> {
     const STEPS: u32 = 32;
@@ -121,9 +122,7 @@ pub(super) fn leaves_open_inside(
         {
             continue;
         }
-        let Some(mut points) =
-            crate::design::geometry::boundary_use_samples(use_, entities, STEPS, ctx)?
-        else {
+        let Some(mut points) = boundary_use_samples(use_, entities, Some(work), STEPS, ctx)? else {
             return Ok(false);
         };
         if use_.reversed {

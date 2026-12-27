@@ -3,7 +3,7 @@
 
 use super::{
     bounds_meet, box_holds, curve_arrangement_faces, CodecError, DecodeContext, ExcludedIsland,
-    Point2, ProfileGeometryWork, SketchArrangementFace,
+    Point2, ProfileBoundary, ProfileGeometryWork, SketchArrangementFace,
 };
 use crate::design::sketches::SketchGeometry;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
@@ -123,16 +123,9 @@ pub(in crate::design) fn resolve_rings(
         }
         ring_faces.extend(faces);
     }
-    let Some(boxes) = ring_faces
-        .iter()
-        .map(|face| super::polyline_bounds(&face.polyline))
-        .collect::<Option<Vec<_>>>()
-    else {
-        return Ok(None);
-    };
     let Some(loops) = ring_faces
         .iter()
-        .map(|face| super::CertifiedProfileLoop::new(face.pieces.clone()))
+        .map(|face| ProfileBoundary::new(face.pieces.clone(), tolerance))
         .collect::<Option<Vec<_>>>()
     else {
         return Ok(None);
@@ -140,7 +133,7 @@ pub(in crate::design) fn resolve_rings(
     let mut exteriors = Vec::new();
     for (index, outer) in ring_faces.iter().enumerate() {
         let others = || (0..ring_faces.len()).filter(move |other| *other != index);
-        if !others().all(|other| box_holds(boxes[index], boxes[other], 0.0)) {
+        if !others().all(|other| box_holds(loops[index].bounds, loops[other].bounds, 0.0)) {
             continue;
         }
         for other in others() {
@@ -157,24 +150,20 @@ pub(in crate::design) fn resolve_rings(
     };
     let holes = ring_faces
         .iter()
-        .zip(&boxes)
         .zip(&loops)
         .enumerate()
         .filter(|(index, _)| index != exterior)
-        .map(|(_, ((face, bounds), loop_))| (face, *bounds, loop_))
+        .map(|(_, hole)| hole)
         .collect::<Vec<_>>();
-    for (index, (left, left_box, left_loop)) in holes.iter().enumerate() {
-        for (right, right_box, right_loop) in &holes[index + 1..] {
-            if !bounds_meet(*left_box, *right_box, 0.0) {
+    for (index, (left, left_loop)) in holes.iter().enumerate() {
+        for (right, right_loop) in &holes[index + 1..] {
+            if !bounds_meet(left_loop.bounds, right_loop.bounds, 0.0) {
                 continue;
             }
             if !charge_pair(work, &left.polyline, &right.polyline, 5) {
                 return Ok(None);
             }
-            if !super::certified_pieces_separated(&left_loop.pieces, &right_loop.pieces)
-                || left_loop.strictly_contains(right_loop)
-                || right_loop.strictly_contains(left_loop)
-            {
+            if !left_loop.is_provably_disjoint(right_loop) {
                 return Ok(None);
             }
         }
@@ -210,7 +199,7 @@ pub(in crate::design) fn resolve_rings(
         ctx,
         true
     )?);
-    for (hole, _, hole_loop) in holes {
+    for (hole, hole_loop) in holes {
         let mut owners = Vec::new();
         for (index, region) in regions.iter().enumerate() {
             let SketchProfileRegion::Trimmed { outer_boundary, .. } = region else {
@@ -231,7 +220,7 @@ pub(in crate::design) fn resolve_rings(
                 work.arrangement_skipped.set(true);
                 return Ok(None);
             }
-            let Some(face_loop) = super::CertifiedProfileLoop::new(face.pieces.clone()) else {
+            let Some(face_loop) = ProfileBoundary::new(face.pieces.clone(), tolerance) else {
                 return Ok(None);
             };
             if face_loop.strictly_contains(hole_loop)

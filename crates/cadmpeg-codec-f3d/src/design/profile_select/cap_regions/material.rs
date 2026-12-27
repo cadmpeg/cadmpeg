@@ -25,10 +25,10 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
 use super::joined::body_faces;
 use super::{
-    atomic_sketch_regions_cached, boundary_use_carrier_indexed, carrier_pieces_contain,
-    chosen_regions, distance, edge_piece, full_circle, oriented_loops, refined_samples,
-    ring_bounds, sides_of_middle, unique_state_pair_with_envelopes, Aabb2, HistoricalTopologyIndex,
-    PlaneFrame, Sampled, Step, PARALLEL_CAP, SIDE_OFFSET,
+    atomic_sketch_regions_cached, boundary_use_carrier, carrier_pieces_contain, chosen_regions,
+    distance, edge_piece, full_circle, oriented_loops, refined_samples, ring_bounds,
+    sides_of_middle, unique_state_pair_with_envelopes, Aabb2, HistoricalTopologyIndex, PlaneFrame,
+    Sampled, Step, PARALLEL_CAP, SIDE_OFFSET,
 };
 use crate::design::extrude_travel::ExtrudeTravel;
 use crate::design::geometry::ProfileGeometryWork;
@@ -304,14 +304,12 @@ impl<'a> State<'a> {
 }
 
 fn piece_bounds(piece: &PlanarSegment) -> Aabb2 {
-    match *piece {
-        PlanarSegment::Line { start, end } => ring_bounds(&[start, end]).unwrap_or(Aabb2::EMPTY),
-        PlanarSegment::Arc { center, radius, .. } => Aabb2 {
-            min_u: center.u - radius.get(),
-            min_v: center.v - radius.get(),
-            max_u: center.u + radius.get(),
-            max_v: center.v + radius.get(),
-        },
+    let [low, high] = piece.bounds();
+    Aabb2 {
+        min_u: low.u,
+        min_v: low.v,
+        max_u: high.u,
+        max_v: high.v,
     }
 }
 
@@ -540,7 +538,7 @@ fn outlines<'a>(
                 let [a, b] = use_.parameter_range.endpoints();
                 pieces.push((
                     (&use_.entity, a.min(b).to_bits(), a.max(b).to_bits()),
-                    boundary_use_carrier_indexed(use_, entities, work)?,
+                    boundary_use_carrier(use_, entities, Some(work))?,
                 ));
             }
         }
