@@ -67,7 +67,7 @@ use crate::xt::carrier::pcurves::{
     complete_intersection_pcurves_from_opposite_charts_with_budget_and_workers,
     completion_transfer_budget_limit, move_lanes_to_their_rail,
     raise_cache_tolerances_for_completed_lanes_with_workers, transfer_budget_exhausted,
-    EndpointWitnesses, IntersectionEntityStarts, IntersectionIncidenceIndex,
+    CacheRaises, EndpointWitnesses, IntersectionEntityStarts, IntersectionIncidenceIndex,
     MAX_EXACT_BOUNDARY_TRANSFER_SAMPLES,
 };
 use crate::xt::carrier::polyline;
@@ -3850,13 +3850,17 @@ fn complete_model_lanes(
             .map_or(max_workers, |permit| 1 + permit.count());
         (permit, workers)
     };
-    let unverified = raise_cache_tolerances_for_completed_lanes_with_workers(
-        ir,
-        completion_ledger,
-        completion_geometry_budget,
-        raise_workers,
-    )?;
+    let CacheRaises { missed, unverified } =
+        raise_cache_tolerances_for_completed_lanes_with_workers(
+            ir,
+            completion_ledger,
+            completion_geometry_budget,
+            raise_workers,
+        )?;
     drop(raise_permit);
+    if missed > 0 {
+        native_facts.push(XtLoss::IntersectionCacheToleranceRaised { count: missed });
+    }
     if unverified > 0 {
         native_facts.push(XtLoss::IntersectionCacheToleranceUnverified { count: unverified });
     }
