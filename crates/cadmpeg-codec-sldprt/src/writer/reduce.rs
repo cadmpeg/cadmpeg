@@ -590,16 +590,7 @@ pub(super) fn unwritable_carriers(
     if surfaces.is_empty() && dangling.is_empty() {
         return Ok(Vec::new());
     }
-    let shell_bodies = ir
-        .geometry
-        .regions
-        .iter()
-        .flat_map(|region| {
-            region
-                .stated_shells()
-                .map(move |shell| (shell.as_str(), region.body.as_str()))
-        })
-        .collect::<HashMap<_, _>>();
+    let owners = ir.geometry.body_owners();
     let mut reasons = std::collections::BTreeMap::<String, Vec<String>>::new();
     let faces = ir
         .geometry
@@ -608,23 +599,19 @@ pub(super) fn unwritable_carriers(
         .map(|face| (face.id.as_str(), face))
         .collect::<HashMap<_, _>>();
     for (face, reason) in dangling {
-        if let Some(body) = faces
-            .get(face)
-            .and_then(|face| shell_bodies.get(face.shell.as_str()))
-        {
+        if let Some(body) = faces.get(face).and_then(|face| owners.of_face(face)) {
             reasons
-                .entry((*body).to_owned())
+                .entry(body.as_str().to_owned())
                 .or_default()
                 .push(format!("face {face} ({reason})"));
         }
     }
     for face in &ir.geometry.faces {
-        if let (Some(reason), Some(body)) = (
-            surfaces.get(face.surface.as_str()),
-            shell_bodies.get(face.shell.as_str()),
-        ) {
+        if let (Some(reason), Some(body)) =
+            (surfaces.get(face.surface.as_str()), owners.of_face(face))
+        {
             reasons
-                .entry((*body).to_owned())
+                .entry(body.as_str().to_owned())
                 .or_default()
                 .push(format!("face {} ({reason})", face.id.as_str()));
         }

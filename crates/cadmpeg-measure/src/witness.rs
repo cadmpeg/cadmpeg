@@ -452,16 +452,12 @@ impl<'ir> WitnessInput<'_, 'ir> {
             let Some(shell) = self.owners.shell(shell_id) else {
                 continue;
             };
-            let Some(region) = self.owners.region(shell.region.as_str()) else {
+            let Some(body) = self.owners.body_owners.of_shell(&shell.id) else {
                 continue;
             };
-            let roles = bodies.entry(region.body.as_str()).or_insert_with(|| {
+            let roles = bodies.entry(body.as_str()).or_insert_with(|| {
                 let mut roles = BTreeMap::new();
-                for group in self
-                    .owners
-                    .complete_body_shells(&region.body)
-                    .unwrap_or_default()
-                {
+                for group in self.owners.complete_body_shells(body).unwrap_or_default() {
                     for (i, id) in group.iter().enumerate() {
                         roles.entry(id.as_str()).or_insert(i == 0);
                     }
@@ -471,9 +467,7 @@ impl<'ir> WitnessInput<'_, 'ir> {
             let Some(&outer) = roles.get(shell_id) else {
                 continue;
             };
-            if let Some((face, verdict)) =
-                self.shell_sign(faces, shell, region.body.as_str(), outer)
-            {
+            if let Some((face, verdict)) = self.shell_sign(faces, shell, body.as_str(), outer) {
                 if let Some(result) = faces.get_mut(face) {
                     result.settle_reading(
                         verdict,
