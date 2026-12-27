@@ -377,7 +377,6 @@ fn unreadable_guide_keeps_sweep_and_marks_unstated() {
     body.extend_from_slice(&0x8000_0000_u32.to_le_bytes());
     body.extend_from_slice(&101_u32.to_le_bytes());
     body.extend_from_slice(&[0xab; 16]);
-    body.extend_from_slice(&0x8000_0000_u32.to_le_bytes());
     body.extend_from_slice(&310_u32.to_le_bytes());
     body.extend_from_slice(&[0xab; 16]);
     extra.extend(profile_group(100, &PATH_FRAME, 1, 105, &path()));

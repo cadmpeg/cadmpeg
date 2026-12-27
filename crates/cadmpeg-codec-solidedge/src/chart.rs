@@ -5,6 +5,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::legacy_cache::LegacyCache;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_parasolid::records::primary::Node;
 use cadmpeg_parasolid::xt::carrier::intersection::chart_allowance;
@@ -217,7 +218,6 @@ pub(crate) fn closed_trim_range(
         }
         found
     };
-    use cadmpeg_ir::geometry::SolvedCurveGeometry;
     match solved {
         SolvedCurveGeometry::Circle(circle) => {
             let frame = circle.frame();
@@ -236,7 +236,11 @@ pub(crate) fn closed_trim_range(
             Some([angle, angle + std::f64::consts::TAU])
         }
         _ => (start_pt.distance(point) <= allowance)
-            .then(|| solved.closed_traversal_range().map(|r| r.endpoints()))
+            .then(|| {
+                solved
+                    .closed_traversal_range()
+                    .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+            })
             .flatten(),
     }
 }
