@@ -182,7 +182,6 @@ fn selection(connector: &JointConnector) -> &OrderedSelection {
         selection
     }
     match connector {
-        JointConnector::Entity(selection) => selection,
         JointConnector::Axis(axis) => first(axis),
         JointConnector::Plane(plane) => first(plane),
         other => panic!("a connector on picks, found {other:?}"),

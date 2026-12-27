@@ -105,12 +105,30 @@ impl<'a> AlibreContainer<'a> {
         self.snapshot.open(ctx, entry)
     }
 
+    /// The stream `name`, or `None` where the document can do without it: it
+    /// is absent or does not open. A resource limit ends the decode.
+    pub(crate) fn optional_stream(
+        &self,
+        ctx: &DecodeContext<'a>,
+        name: &str,
+    ) -> Result<Option<View<'a>>, CodecError> {
+        match self.stream(ctx, name) {
+            Ok(stream) => Ok(Some(stream)),
+            Err(error @ CodecError::ResourceLimit(_)) => Err(error),
+            Err(_) => Ok(None),
+        }
+    }
+
     /// The document GUID that the `VERSION` stream states, in upper case: the
     /// first GUID after the first bar of the stream. `None` when the stream is
     /// absent or states none.
-    pub(crate) fn document_guid(&self, ctx: &DecodeContext<'a>) -> Option<String> {
-        let view = self.stream(ctx, VERSION_STREAM).ok()?;
-        version_document_guid(view.window())
+    pub(crate) fn document_guid(
+        &self,
+        ctx: &DecodeContext<'a>,
+    ) -> Result<Option<String>, CodecError> {
+        Ok(self
+            .optional_stream(ctx, VERSION_STREAM)?
+            .and_then(|view| version_document_guid(view.window())))
     }
 
     pub(crate) fn deviation_losses(&self) -> Vec<LossNote> {
@@ -128,7 +146,7 @@ impl<'a> AlibreContainer<'a> {
         carried: &[&str],
     ) -> Option<LossNote> {
         let read: &[&str] = match self.kind {
-            DocumentKind::Part => &[SAB_STREAM, STEP_STREAM, AUTOGRAPH_STREAM],
+            DocumentKind::Part => &[SAB_STREAM, STEP_STREAM],
             DocumentKind::Assembly => &[STEP_STREAM],
         };
         undecoded_streams(&self.snapshot, |entry| {

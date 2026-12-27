@@ -12,8 +12,9 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::{ProceduralSurface, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::topology::Face;
 
-use crate::frame::{Frame, Vec2};
+use crate::frame::{Frame, Vec2, Vec3};
 use crate::history::{History, Operation};
 
 #[derive(Debug, PartialEq)]
@@ -41,6 +42,30 @@ impl StoredFace<'_> {
     }
 }
 
+/// Each face of `ir` with the geometry of its surface.
+pub(crate) fn faces_with_surfaces(
+    ir: &CadIr,
+) -> impl Iterator<Item = (&Face, Option<&SurfaceGeometry>)> {
+    let surfaces: BTreeMap<_, _> = ir
+        .geometry
+        .surfaces
+        .iter()
+        .map(|surface| (&surface.id, &surface.geometry))
+        .collect();
+    ir.geometry
+        .faces
+        .iter()
+        .map(move |face| (face, surfaces.get(&face.surface).copied()))
+}
+
+/// The origin and the normal of a plane, without the sense of a face on it.
+pub(crate) fn plane_value(plane: &PlaneSurface) -> (Vec3, Vec3) {
+    (
+        plane.origin().get().into(),
+        (*plane.frame().axis().as_raw()).into(),
+    )
+}
+
 pub(crate) fn faces_of<'a>(
     ir: &'a CadIr,
     history: &History,
@@ -66,23 +91,14 @@ pub(crate) fn faces_of<'a>(
     if ir.geometry.bodies.len() != 1 {
         return Err(Unproven::Reason("the part does not store one body"));
     }
-    let surfaces: BTreeMap<_, _> = ir
-        .geometry
-        .surfaces
-        .iter()
-        .map(|surface| (&surface.id, &surface.geometry))
-        .collect();
     let constructions: BTreeMap<_, _> = ir
         .geometry
         .procedural_surfaces
         .iter()
         .map(|construction| (&construction.id, construction))
         .collect();
-    ir.geometry
-        .faces
-        .iter()
-        .map(|face| {
-            let geometry = surfaces.get(&face.surface).copied();
+    faces_with_surfaces(ir)
+        .map(|(_, geometry)| {
             let surface = geometry
                 .and_then(SurfaceGeometry::solved)
                 .ok_or(Unproven::Reason("a stored face has no solved surface"))?;
