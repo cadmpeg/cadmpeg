@@ -26,8 +26,8 @@ use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
 use std::collections::HashMap;
 
 use super::Names;
-use crate::design_v11::parameters::LITERAL_UNITS;
 use crate::equation::{self, Token, Tree};
+use crate::history::literals::LITERAL_UNITS;
 
 pub(super) struct Typing<'a> {
     pub(super) parameters: &'a [DesignParameter],

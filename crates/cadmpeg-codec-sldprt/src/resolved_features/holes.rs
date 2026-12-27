@@ -14,8 +14,9 @@ use super::reference_geometry::{
 };
 use super::scalars::{named_lanes, FeatureObjects, LaneObjects, NamedLane};
 use crate::carchive::reader::{PlaneObject, SketchPlanePointer};
-use crate::classification::{classify, FeatureClass};
+use crate::classification::FeatureClass;
 use crate::design_read::nodes::Node;
+use crate::records::classify;
 use crate::records::FeatureInputLane;
 use crate::sole::{same_ends, sole, unanimous};
 use cadmpeg_core::collections::insert_consistent;

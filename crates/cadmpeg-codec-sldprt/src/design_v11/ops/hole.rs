@@ -26,13 +26,15 @@ use super::super::read::selections::Stored;
 use super::super::swept::Context;
 use super::sizes::{ANGLE, LENGTH};
 use super::Reader;
-use crate::classification::{classify, FeatureClass};
+use crate::classification::FeatureClass;
 use crate::design_v11::sketch::{model_point, off_plane};
+use crate::frame::Frame;
 use crate::history::literals::{
     parse_point3_mm, parse_positive_length_mm, parse_vector3, strip_diameter_modifier,
     valid_direction, DimensionText, DisplayNumber,
 };
 use crate::records;
+use crate::records::classify;
 use crate::resolved_features::hole_profile::{
     DrawnHole, HoleHead as Head, HoleTip, ProfileSizes, Shown,
 };
@@ -41,7 +43,6 @@ use crate::resolved_features::holes::{
     outlined_hole, stated_recesses, thread_major_diameter, ProfileGeometry,
 };
 use crate::resolved_features::sketch_projection::FacePlane;
-use crate::resolved_features::transforms::Frame;
 use crate::sole::{sole, unanimous};
 
 struct Sizes<'r, 'a> {

@@ -33,8 +33,8 @@ use crate::records::FeatureHistory;
 use crate::resolved_features::base_flanges::BaseFlange;
 use crate::resolved_features::conversions::Conversion;
 use crate::resolved_features::edge_flanges::EdgeFlange;
-use crate::resolved_features::sheet_classes::{BODY_CLASS, TEMPLATE_CLASS};
 use crate::resolved_features::template_dimensions::{same_length, TemplateDimensions};
+use crate::sheet_classes::{BODY_CLASS, TEMPLATE_CLASS};
 use crate::sole::unanimous;
 
 pub(super) fn position(features: &[Feature], record: &str) -> Option<usize> {

@@ -5085,3 +5085,39 @@ No model stream is changed. The decoded geometry and design comparison remains
 mandatory before the CLI writes a copy. We set `clean` from an empty `unchecked`
 list. Container headers, slack and free sectors still prevent a clean verdict
 for the supported compound input path.
+
+---
+
+## 14. Drawing documents
+
+An `.slddrw` drawing document uses the container of §1 (either the native block envelope or the OLE2 compound file). A compound file can wrap `DWG/DWG_HEADER` and other streams with the `__ZLB` suffix (§1). A document is a drawing when it holds `DWG/DWG_HEADER`, `SheetPreviews/SheetNames`, or a `Contents/Definition` stream containing the class declaration `ff ff 01 00 0b 00 moDrawing_c`.
+
+### 14.1 Sheet names
+
+`SheetPreviews/SheetNames` stores:
+
+| Field | Form |
+| --- | --- |
+| Sheet count | u16 LE |
+| Sheet names | Count framed UTF-16LE `CString` values (§2.3) |
+| Active sheet index | Optional trailing u32 LE, valid when less than the sheet count |
+
+### 14.2 Sheet and template sizes
+
+`Contents/Definition` stores sheet and template size records before a framed UTF-16LE string:
+
+| Offset from marker | Field | Form |
+| --- | --- | --- |
+| -24 | Height | f64 LE, metres |
+| -16 | Width | f64 LE, metres |
+| -8 | Record head | `01`, two bytes, five zero bytes |
+| 0 | Path or pattern | Framed UTF-16LE string (`*.drt` for a sheet record, or a path ending in `.slddrt` for a template record) |
+
+Heights and widths convert to millimetres by a factor of `1000` (§9). Where `Contents/Definition` yields no size for a sheet, `docProps/custom.xml` supplies a fallback from the `SWFormatSize` property in the form `<A>mm*<B>mm`.
+
+### 14.3 Sheet previews, views, and referenced models
+
+- `Images/Sheet_<N>` holds a PNG preview for 0-based sheet `N`.
+- `Contents/Definition` declares drawing views with MFC class declarations such as `moAbsoluteView`, `moUnfoldedView`, `moDetailView`, `moSectionView`, `moProjectedView`, `moRelativeView`, and `moBreakView`. View geometry, projections, dimensions, annotations, and tables are not transferred and charge `drawing.views-not-transferred`.
+- `Header2` (with `Contents/Definition` as fallback) stores framed UTF-16LE paths ending in `.sldprt` or `.sldasm` (ASCII case-insensitive). Each unique path becomes an external `ProductDefinition` and charges `drawing.models-external`.
+- `docProps/core.xml` (`lastModifiedBy`, `created`, `modified`) and `docProps/app.xml` (`Application`, `AppVersion`, `Company`) supply document metadata attributes when present.

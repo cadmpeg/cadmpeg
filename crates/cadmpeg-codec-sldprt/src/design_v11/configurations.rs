@@ -166,6 +166,6 @@ pub(super) fn native_with_active<'a>(
             )
         })
         .collect::<Vec<_>>();
-    let active = crate::decode::active_configuration_position(source, &selectors)?;
+    let active = crate::container::active_configuration_position(source, &selectors)?;
     Some((native, active))
 }

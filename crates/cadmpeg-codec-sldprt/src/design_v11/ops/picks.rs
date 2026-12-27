@@ -29,8 +29,9 @@ use crate::axis_tail::AxisTail;
 use crate::carchive::reader::{
     ComponentPath, ForeignEntity, ForeignVertex, WalkedEntity, WalkedFaceHop, WalkedLine,
 };
-use crate::classification::{classify, FeatureClass};
+use crate::classification::FeatureClass;
 use crate::records;
+use crate::records::classify;
 use crate::sole::{same_ends, sole};
 use crate::stored::NATIVE_TO_IR;
 

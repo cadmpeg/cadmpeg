@@ -33,13 +33,6 @@ fn document_with_current(states: &[(&str, EvaluationStatus)]) -> CadIr {
     for (key, status) in states {
         let at = Position::After(Member::Feature(feature_id(key)));
         ir.design.evaluations.push(Evaluation {
-            id: format!("synthetic:test:evaluation#{key}")
-                .try_into()
-                .expect("an id"),
-            scope: scope.clone(),
-            configuration: None,
-            of: Evaluated::State(at),
-            status: *status,
             content: Some(StateContent {
                 base: StateBase::Empty,
                 delta: StateDelta {
@@ -47,7 +40,14 @@ fn document_with_current(states: &[(&str, EvaluationStatus)]) -> CadIr {
                     ..Default::default()
                 },
             }),
-            native_ref: None,
+            ..Evaluation::new(
+                format!("synthetic:test:evaluation#{key}")
+                    .try_into()
+                    .expect("an id"),
+                scope.clone(),
+                Evaluated::State(at),
+                *status,
+            )
         });
     }
     ir

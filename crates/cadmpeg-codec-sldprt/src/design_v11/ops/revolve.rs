@@ -30,8 +30,9 @@ use super::sizes::ANGLE;
 use super::swept::{source_boolean, Profiles, SourceBoolean};
 use super::Reader;
 use crate::carchive::reader::WalkedEntity;
-use crate::classification::{classify, native_object_class, FeatureClass, NativeClassKind};
+use crate::classification::{native_object_class, FeatureClass, NativeClassKind};
 use crate::loss::SldprtLossCode;
+use crate::records::classify;
 use crate::resolved_features::assembly::is_supplemental_config_lane;
 use crate::resolved_features::axes::{
     profile_axis, AxisSource, PlacedProfile, RevolutionInput, EPS_AXES_AXIS_IN_PLANE_DIRECTION_E9,

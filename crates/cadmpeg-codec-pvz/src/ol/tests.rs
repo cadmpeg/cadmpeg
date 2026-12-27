@@ -245,12 +245,11 @@ fn layouts_with_normals_form_their_own_mesh_and_texture_coordinates_are_counted(
         ]
     );
     assert_eq!(geometry.meshes[0].triangles[1], [4, 4, 4]);
-    assert_eq!(geometry.residue.texture_vertices, 1);
     assert_eq!(
         losses(&geometry),
         [
-            PvzLossCode::TessellationPatchFields.kind(),
             PvzLossCode::TessellationRecordsUndecoded.kind(),
+            PvzLossCode::TessellationPatchFields.kind(),
             PvzLossCode::TessellationTextureCoordinates.kind(),
         ]
     );
@@ -363,9 +362,9 @@ fn unknown_records_and_streams_are_counted() {
         losses(&geometry),
         [
             PvzLossCode::AttributeRecordsUndecoded.kind(),
+            PvzLossCode::GeometryPreambleUndecoded.kind(),
             PvzLossCode::AttributeAppearanceTail.kind(),
             PvzLossCode::TessellationPatchFields.kind(),
-            PvzLossCode::GeometryPreambleUndecoded.kind(),
         ]
     );
     let other = member(
@@ -405,8 +404,8 @@ fn a_line_group_in_the_surface_stream_is_counted_not_triangulated() {
     assert_eq!(
         losses(&geometry),
         [
-            PvzLossCode::TessellationPatchFields.kind(),
             PvzLossCode::TessellationRecordsUndecoded.kind(),
+            PvzLossCode::TessellationPatchFields.kind(),
         ]
     );
 }

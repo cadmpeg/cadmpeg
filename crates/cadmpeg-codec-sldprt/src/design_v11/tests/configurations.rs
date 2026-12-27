@@ -248,7 +248,7 @@ fn project_samples(
     use super::super::configurations::{values::project, Configurations};
 
     let mut read = crate::design_read::ConfigurationValues::new();
-    let mut samples = crate::history::configuration::ConfigurationSamples::new();
+    let mut samples = crate::design_read::configurations::ConfigurationSamples::new();
     for &(configuration, values) in values {
         let parameters = values
             .iter()
@@ -1152,7 +1152,7 @@ fn a_configuration_sample_without_a_design_parameter_is_named() {
     };
     let values = std::collections::BTreeMap::from([(missing.clone(), length(42.0))]);
     let decoded = crate::design_read::ConfigurationValues::from([(alternate.clone(), values)]);
-    let samples = crate::history::configuration::ConfigurationSamples::from([(
+    let samples = crate::design_read::configurations::ConfigurationSamples::from([(
         alternate.clone(),
         std::collections::HashSet::from([missing.clone()]),
     )]);
@@ -1185,7 +1185,7 @@ fn an_unchanged_missing_parameter_does_not_charge_a_configuration_loss() {
         (active, value.clone()),
         (alternate.clone(), value),
     ]);
-    let samples = crate::history::configuration::ConfigurationSamples::from([(
+    let samples = crate::design_read::configurations::ConfigurationSamples::from([(
         alternate,
         std::collections::HashSet::from([missing.clone()]),
     )]);

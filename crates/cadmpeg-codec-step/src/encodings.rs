@@ -256,12 +256,28 @@ fn xml_attribute_value(
     None
 }
 
+pub(crate) fn is_ap242_xml(bytes: &[u8]) -> bool {
+    is_ap242_bo_model_xml(bytes) || is_ap242_domain_model_xml(bytes)
+}
+
 pub(crate) fn is_ap242_bo_model_xml(bytes: &[u8]) -> bool {
     is_uos_of(bytes, &BO_MODEL_NAMESPACES)
 }
 
 pub(crate) fn is_ap242_domain_model_xml(bytes: &[u8]) -> bool {
     is_uos_of(bytes, &DOMAIN_MODEL_NAMESPACES)
+}
+
+pub(crate) fn matched_ap242_xml_namespace(bytes: &[u8]) -> Option<&'static [u8]> {
+    let (local_name, attributes) = xml_root(bytes)?;
+    if local_name != b"Uos" {
+        return None;
+    }
+    BO_MODEL_NAMESPACES
+        .iter()
+        .chain(DOMAIN_MODEL_NAMESPACES.iter())
+        .copied()
+        .find(|namespace| has_namespace_value(attributes, namespace))
 }
 
 fn is_uos_of(bytes: &[u8], namespaces: &[&[u8]]) -> bool {
