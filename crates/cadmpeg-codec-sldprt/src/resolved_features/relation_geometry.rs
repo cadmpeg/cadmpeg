@@ -1,11 +1,10 @@
 //! Relation point and solved geometry projection.
 
+use super::curve_cells::{marker_locus, Locus};
 use super::curves::slot_curve_and_center_indices;
 use super::endpoints::{inferred_point_coordinates_by_index, legacy_undetailed_profile_line};
 use super::grid::{located, native_cell, quantize, GridPoint, QUANTUM};
-use super::markers::{
-    marker_is_geometry_locus, marker_native_code, spatial_relation_marker_coordinates,
-};
+use super::markers::{marker_native_code, spatial_relation_marker_coordinates};
 use super::measure;
 use super::names::operand_kind_name;
 use super::operands::{
@@ -693,8 +692,9 @@ pub(crate) fn project_relation_point_geometry(
                 continue;
             };
             if is_compact_sketch(sketch)
-                && index_from_u64(marker.offset())
-                    .is_none_or(|offset| !marker_is_geometry_locus(&lane.native_payload, offset))
+                && index_from_u64(marker.offset()).is_none_or(|offset| {
+                    marker_locus(&lane.native_payload, offset) != Some(Locus::Geometry)
+                })
             {
                 continue;
             }

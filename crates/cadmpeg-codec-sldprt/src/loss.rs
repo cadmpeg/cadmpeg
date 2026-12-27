@@ -116,6 +116,7 @@ pub(crate) enum SldprtLossCode {
     SketchPlaneBindingAssumed,
     SketchReuseContoursAssumed,
     SketchPointRecordIndexBasisAssumed,
+    SketchPointSolverWorkCapped,
     SketchArcRecordOffChord,
     SketchProfileRejected,
     /// A closed compact line profile whose stored coordinates cross is kept as
@@ -676,6 +677,7 @@ impl SldprtLossCode {
             Self::SketchPlaneBindingAssumed => "sketch.plane-binding-assumed",
             Self::SketchReuseContoursAssumed => "sketch.reuse-contours-assumed",
             Self::SketchPointRecordIndexBasisAssumed => "sketch.point-record-index-basis-assumed",
+            Self::SketchPointSolverWorkCapped => "sketch.point-solver-work-capped",
             Self::SketchArcRecordOffChord => "sketch.arc-record-off-chord",
             Self::SketchRelationUnprojected => "sketch.relation-unprojected",
             Self::SketchRelationMultiplyProjected => "sketch.relation-multiply-projected",
@@ -1172,6 +1174,7 @@ impl SldprtLossCode {
             | Self::SketchPointCoordinatesSubnormal
             | Self::SketchRelationPointPlaceUnsettled
             | Self::SketchRelationLineUnplaced
+            | Self::SketchPointSolverWorkCapped
             | Self::SketchArcRecordOffChord
             | Self::SketchPlaneBindingAssumed
             | Self::SketchReuseContoursAssumed
@@ -1821,6 +1824,7 @@ impl SldprtLossCode {
             | Self::SketchPointCoordinatesSubnormal
             | Self::SketchRelationPointPlaceUnsettled
             | Self::SketchRelationLineUnplaced
+            | Self::SketchPointSolverWorkCapped
             | Self::SketchArcRecordOffChord
             | Self::SketchPlaneBindingAssumed
             | Self::SketchReuseContoursAssumed

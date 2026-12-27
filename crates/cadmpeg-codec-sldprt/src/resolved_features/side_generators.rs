@@ -11,6 +11,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use super::curve_cells::{marker_locus, Locus};
 use super::sketch_lists::{curve_list_header, curve_side_tail, CurveSideTail, SketchRecordLists};
 use crate::carchive::word::CLASS_TAG_BIT;
 use crate::layout::profile_line_side_words as side_words;
@@ -465,7 +466,7 @@ fn record_lane<'l>(
 
 fn zero_tail_geometry_line(payload: &[u8], offset: usize) -> bool {
     super::markers::marker_native_code(payload, offset) == Some(1)
-        && super::markers::marker_is_geometry_locus(payload, offset)
+        && marker_locus(payload, offset) == Some(Locus::Geometry)
         && [
             side_words::LINE_STATE,
             side_words::NEXT_SIDE,

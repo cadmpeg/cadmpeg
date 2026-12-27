@@ -1,7 +1,7 @@
 //! Relation definition and profile locus resolution.
 
+use super::curve_cells::{marker_locus, Locus};
 use super::grid::{native_cell, quantize, GridPoint, QUANTUM};
-use super::markers::marker_is_geometry_locus;
 use super::measure;
 use super::relation_geometry::{
     collect_handle_markers, relation_operand_geometry_ref_matches,
@@ -2227,9 +2227,10 @@ pub(super) fn profile_loci_by_marker(
                 else {
                     continue;
                 };
-                let primary_geometry_locus = usize::try_from(marker.offset())
-                    .ok()
-                    .is_some_and(|offset| marker_is_geometry_locus(&lane.native_payload, offset));
+                let primary_geometry_locus =
+                    usize::try_from(marker.offset()).ok().is_some_and(|offset| {
+                        marker_locus(&lane.native_payload, offset) == Some(Locus::Geometry)
+                    });
                 let point = native_cell([u, v]);
                 let translated_points = transforms
                     .iter()
@@ -2689,7 +2690,7 @@ pub(super) fn marker_transform_candidates_by_feature<'a>(
                     };
                     if primary_only
                         && index_from_u64(marker.offset()).is_none_or(|offset| {
-                            !marker_is_geometry_locus(&lane.native_payload, offset)
+                            marker_locus(&lane.native_payload, offset) != Some(Locus::Geometry)
                         })
                     {
                         continue;

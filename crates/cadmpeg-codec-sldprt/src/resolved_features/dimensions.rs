@@ -1,5 +1,6 @@
 //! Dimensioned sketch geometry and radial circle records.
 
+use super::curve_cells::{curve_body, marker_locus, wide_curve_body, ArcTail, CurveHead, Locus};
 use super::grid::{native_cell, quantize, GridCoordinate, GridPoint, QUANTUM};
 use crate::sole::sole;
 use crate::stored::NATIVE_TO_IR;
@@ -7,8 +8,8 @@ use cadmpeg_core::decode::unique_index;
 
 use super::endpoints::{compact_indexed_curve_record_end, marker_profile_curve_role, minor_arc};
 use super::markers::{
-    current_geometry_locus_arc_handle_point, inline_arc_coordinates, marker_native_code,
-    sketch_marker_follows, sketch_marker_prefix_at,
+    current_geometry_locus_arc_handle_point, has_prefix, inline_arc_coordinates,
+    marker_native_code, sketch_marker_follows, sketch_marker_prefix_at,
 };
 use super::relation_geometry::{
     declared_entity_handle_circular_marker, declared_entity_handle_has_resolved_pair,
@@ -1068,7 +1069,7 @@ fn compact_radial_circle_index(payload: &[u8], offset: usize) -> Option<usize> {
         && payload.get(offset + 94..offset + 96) == Some(&[0; 2])
         && sketch_marker_follows(payload, offset, 104);
     if !(ordinary || construction)
-        || payload.get(offset + 23..offset + 27) != Some(&[0x04, 0x00, 0x02, 0x00])
+        || marker_locus(payload, offset) != Some(Locus::Profile)
         || payload.get(offset + 48..offset + 56) != Some(&1.0f64.to_le_bytes())
         || payload.get(offset + 64..offset + 72) != Some(&(-1.0f64).to_le_bytes())
         || (ordinary && compact_indexed_curve_record_end(payload, offset).is_none())
@@ -1081,7 +1082,7 @@ fn compact_radial_circle_index(payload: &[u8], offset: usize) -> Option<usize> {
 }
 
 pub(super) fn compact_legacy_radial_circle_index(payload: &[u8], offset: usize) -> Option<usize> {
-    (payload.get(offset..offset + LEGACY_SKETCH_MARKER.len()) == Some(LEGACY_SKETCH_MARKER))
+    (has_prefix(payload, offset, LEGACY_SKETCH_MARKER))
         .then(|| compact_radial_circle_index(payload, offset))
         .flatten()
 }
@@ -1110,20 +1111,12 @@ fn radial_circle_records(payload: &[u8]) -> Vec<(usize, usize, bool)> {
 }
 
 fn extended_terminal_repeated_radial_circle_index(payload: &[u8], offset: usize) -> Option<usize> {
-    if payload.get(offset..offset + LEGACY_EXTENDED_SKETCH_MARKER.len())
-        != Some(LEGACY_EXTENDED_SKETCH_MARKER)
-        || marker_native_code(payload, offset) != Some(2)
-        || payload.get(offset + 23..offset + 31)
-            != Some(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00, 0x01, 0x00])
-        || payload.get(offset + 31..offset + 39)
-            != Some(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00])
-        || payload.get(offset + 48..offset + 56) != Some(&1.0f64.to_le_bytes())
+    if !has_prefix(payload, offset, LEGACY_EXTENDED_SKETCH_MARKER)
+        || CurveHead::at(payload, offset) != Some(CurveHead(2, Locus::Profile, 1, 1, 0x04))
+        || !curve_body(payload, offset, 56, 1)
+        || !matches!(ArcTail::at(payload, offset, 56), Some(ArcTail(-1, _, _)))
         || payload.get(offset + 56..offset + 58) != payload.get(offset + 58..offset + 60)
         || payload.get(offset + 56..offset + 58) == Some(&[0; 2])
-        || payload.get(offset + 60..offset + 64) != Some(&1u32.to_le_bytes())
-        || payload.get(offset + 64..offset + 72) != Some(&(-1.0f64).to_le_bytes())
-        || payload.get(offset + 72..offset + 76) != Some(&(-1i32).to_le_bytes())
-        || payload.get(offset + 78..offset + 94) != Some(&MINUS_TWO_QUAD)
         || payload.get(offset + 94..offset + 104) != Some(&[0; 10])
         || sketch_marker_prefix_at(payload, offset.checked_add(104)?)
     {
@@ -1170,20 +1163,11 @@ fn terminal_repeated_radial_circle_pairs<'a>(
 
 pub(super) fn extended_radial_circle_index(payload: &[u8], offset: usize) -> Option<usize> {
     let index = View::u16_le_at(payload, offset + 64)?;
-    let supported = payload.get(offset..offset + LEGACY_EXTENDED_SKETCH_MARKER.len())
-        == Some(LEGACY_EXTENDED_SKETCH_MARKER)
-        && marker_native_code(payload, offset) == Some(2)
-        && payload.get(offset + 23..offset + 27) == Some(&[0x04, 0x00, 0x02, 0x00])
-        && marker_profile_curve_role(payload, offset) == Some(1)
-        && payload.get(offset + 29..offset + 31) == Some(&1u16.to_le_bytes())
-        && payload.get(offset + 31..offset + 39)
-            == Some(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00])
-        && payload.get(offset + 48..offset + 56) == Some(&1.0f64.to_le_bytes())
-        && payload.get(offset + 56..offset + 64) == Some(&[0; 8])
+    let supported = has_prefix(payload, offset, LEGACY_EXTENDED_SKETCH_MARKER)
+        && CurveHead::at(payload, offset) == Some(CurveHead(2, Locus::Profile, 1, 1, 0x04))
+        && wide_curve_body(payload, offset, 1)
         && payload.get(offset + 64..offset + 66) == payload.get(offset + 66..offset + 68)
         && payload.get(offset + 64..offset + 66) != Some(&[0; 2])
-        && payload.get(offset + 68..offset + 72) == Some(&1u32.to_le_bytes())
-        && payload.get(offset + 72..offset + 80) == Some(&(-1.0f64).to_le_bytes())
         && payload.get(offset + 80..offset + 84) == Some(&1u32.to_le_bytes());
     supported.then_some(usize::from(index))
 }

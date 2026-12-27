@@ -4,6 +4,7 @@ use super::assembly::is_supplemental_config_lane;
 use super::bindings::history_metadata_ids;
 use super::compact_reference_planes::CompactReferencePlaneIndex;
 use super::compact_reference_planes::{PlaneBinding, PlaneBindings};
+use super::curve_cells::{marker_locus, Locus};
 use super::curves::{
     closed_marker_profiles, closed_marker_profiles_allowing_shared_endpoints,
     compact_bounded_curve_tangent, compact_legacy_rectangle_line_endpoints,
@@ -37,7 +38,7 @@ use super::grid::{located, native_cell, quantize, QUANTUM};
 use super::holes::SupportFrame;
 use super::markers::{
     compact_legacy_142_profile_curve_endpoints, inline_arc_coordinates,
-    legacy_140_profile_point_variant_coordinates, marker_is_geometry_locus,
+    legacy_140_profile_point_variant_coordinates,
 };
 use super::projections::bind_circular_profile_by_dimension;
 use super::reference_geometry::reference_plane_frame_key;
@@ -2779,6 +2780,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                                                     ctx,
                                                     lane,
                                                     native_feature.id.as_str(),
+                                                    losses,
                                                 )?;
                                                 inferred_points.get_or_init(|| inferred)
                                             }
@@ -3084,7 +3086,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                         SketchGeometryDefinition::Native { .. }
                     ) && marker.coordinates_m.is_some()
                         && index_from_u64(marker.offset()).is_none_or(|offset| {
-                            !marker_is_geometry_locus(&lane.native_payload, offset)
+                            marker_locus(&lane.native_payload, offset) != Some(Locus::Geometry)
                         })
                     {
                         return Err(MarkerGeometryFailure::Absent);

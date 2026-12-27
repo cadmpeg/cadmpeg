@@ -4,14 +4,11 @@ use super::component_paths::{
     component_path_features, component_path_input_features, component_path_terminal_feature,
     with_named_producer,
 };
-use super::endpoints::{
-    legacy_wide_profile_roster_curve, marker_profile_curve_role,
-    wide_indexed_curve_endpoint_indices,
-};
+use super::curve_cells::{marker_locus, CurveHead, Locus};
+use super::endpoints::{legacy_wide_profile_roster_curve, wide_indexed_curve_endpoint_indices};
 use super::feature_sources::FeatureIndex;
 use super::markers::{
-    linked_profile_point, marker_coordinates, marker_head, marker_is_geometry_locus,
-    marker_native_code,
+    has_prefix, linked_profile_point, marker_coordinates, marker_head, marker_native_code,
 };
 use super::operations::repeated_class_token;
 use super::scalars::{operand_kind, FeatureObjects};
@@ -2906,10 +2903,9 @@ pub(super) fn coordinate_marker_local_links(
     offset: usize,
 ) -> Option<(Vec<u16>, u16)> {
     let parsed = (|| {
-        let legacy_geometry_linked_point = payload.get(offset..offset + LEGACY_SKETCH_MARKER.len())
-            == Some(LEGACY_SKETCH_MARKER)
+        let legacy_geometry_linked_point = has_prefix(payload, offset, LEGACY_SKETCH_MARKER)
             && marker_native_code(payload, offset) == Some(1)
-            && marker_is_geometry_locus(payload, offset);
+            && marker_locus(payload, offset) == Some(Locus::Geometry);
         if legacy_geometry_linked_point {
             let (_, links) = linked_profile_point(payload, offset)?;
             let selector = links.first()?.0;
@@ -2953,12 +2949,10 @@ pub(super) fn coordinate_marker_local_links(
 
 fn counted_legacy_profile_line_layout(payload: &[u8], offset: usize) -> bool {
     marker_head(payload, offset, LEGACY_SKETCH_MARKER)
-        && marker_native_code(payload, offset) == Some(0)
-        && payload.get(offset + 23..offset + 27) == Some(&[0x04, 0x00, 0x02, 0x00])
-        && marker_profile_curve_role(payload, offset) == Some(1)
-        && payload.get(offset + 31..offset + 39)
-            == Some(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00])
-        && payload.get(offset + 48..offset + 56) == Some(&1.0f64.to_le_bytes())
+        && matches!(
+            CurveHead::at(payload, offset),
+            Some(CurveHead(0, Locus::Profile, 1, _, 0x04))
+        )
         && payload.get(offset + 84..offset + 86) == Some(&2u16.to_le_bytes())
 }
 

@@ -467,7 +467,7 @@ fn a_point_far_along_a_principal_axis_lies_on_it_by_its_angle() {
     for offset in line_offsets {
         let mut marker = crate::records::SketchInputEntity::new(
             format!("line-{offset}"),
-            "lane".into(),
+            "lane",
             0,
             offset,
             crate::records::SketchInputKind::LineOrCircle,

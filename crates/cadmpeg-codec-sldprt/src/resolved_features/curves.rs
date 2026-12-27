@@ -1,6 +1,9 @@
 //! Marker arc, circle and rectangle profile resolution.
 
 use super::compact_reference_planes::principal_sketch_frame;
+use super::curve_cells::{
+    curve_body, identity, marker_locus, wide_curve_body, ArcTail, CurveHead, Locus,
+};
 use super::datums::{offset_frame, place_chains};
 use super::endpoints::{
     arc_from, compact_legacy_code_one_line_endpoint_indices, compact_legacy_curve_endpoint_indices,
@@ -10,13 +13,13 @@ use super::endpoints::{
 };
 use super::grid::{native_cell, QUANTUM};
 use super::markers::{
-    compact_legacy_marker_body, finite_coordinate_pair, marker_head, marker_is_geometry_locus,
+    compact_legacy_marker_body, finite_coordinate_pair, has_prefix, marker_head,
     marker_native_code, sketch_marker_follows, sketch_marker_prefix_at,
 };
 use super::reference_geometry::reference_plane_frame_key;
 use super::relation_loci::same_dimension_length;
 use super::scalars::FeatureObjectNames;
-use super::{LEGACY_EXTENDED_SKETCH_MARKER, LEGACY_SKETCH_MARKER, MINUS_TWO_QUAD, SKETCH_MARKER};
+use super::{LEGACY_EXTENDED_SKETCH_MARKER, LEGACY_SKETCH_MARKER, SKETCH_MARKER};
 use crate::design_read::nodes::{Node, Plane, PlaneReference, Role};
 use crate::design_read::sketches::{
     SketchEntity, SketchEntityUse, SketchGeometry, SketchGeometryDefinition,
@@ -92,21 +95,11 @@ impl SketchPlaneFrame {
 }
 
 fn current_linked_semicircle_record(payload: &[u8], offset: usize) -> bool {
-    payload.get(offset..offset + SKETCH_MARKER.len()) == Some(SKETCH_MARKER)
-        && marker_native_code(payload, offset) == Some(2)
-        && payload.get(offset + 23..offset + 27) == Some(&[0x05, 0x00, 0x01, 0x00])
-        && marker_profile_curve_role(payload, offset) == Some(1)
-        && payload.get(offset + 29..offset + 31) == Some(&1u16.to_le_bytes())
-        && payload.get(offset + 31..offset + 39)
-            == Some(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00])
-        && payload.get(offset + 48..offset + 56) == Some(&1.0f64.to_le_bytes())
-        && payload.get(offset + 56..offset + 64) == Some(&[0; 8])
+    has_prefix(payload, offset, SKETCH_MARKER)
+        && CurveHead::at(payload, offset) == Some(CurveHead(2, Locus::Geometry, 1, 1, 0x04))
+        && wide_curve_body(payload, offset, 1)
+        && matches!(ArcTail::at(payload, offset, 64), Some(ArcTail(1, _, 0)))
         && payload.get(offset + 64..offset + 66) != payload.get(offset + 66..offset + 68)
-        && payload.get(offset + 68..offset + 72) == Some(&1u32.to_le_bytes())
-        && payload.get(offset + 72..offset + 80) == Some(&(-1.0f64).to_le_bytes())
-        && payload.get(offset + 80..offset + 84) == Some(&1u32.to_le_bytes())
-        && payload.get(offset + 86..offset + 102) == Some(&MINUS_TWO_QUAD)
-        && payload.get(offset + 102..offset + 104) == Some(&[0; 2])
 }
 
 pub(super) fn resolve_two_center_semicircle_profile(
@@ -473,10 +466,10 @@ struct SlotReferenceLayout {
 
 fn slot_curve_reference_cells(payload: &[u8], offset: usize) -> Option<SlotReferenceLayout> {
     if marker_native_code(payload, offset).is_none()
-        || payload.get(offset + 23..offset + 29) != Some(&[0x05, 0x00, 0x01, 0x00, 0x01, 0x00])
-        || payload.get(offset + 31..offset + 39)
-            != Some(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00])
-        || payload.get(offset + 48..offset + 56) != Some(&1.0f64.to_le_bytes())
+        || !matches!(
+            CurveHead::at(payload, offset),
+            Some(CurveHead(_, Locus::Geometry, 1, _, 0x04))
+        )
     {
         return None;
     }
@@ -1840,8 +1833,7 @@ pub(super) fn compact_legacy_rectangle_line_endpoints(
         || marker_profile_curve_role(payload, offset) != Some(1)
         || payload.get(offset + 25..offset + 27) != Some(&1u16.to_le_bytes())
         || payload.get(offset + 31..offset + 42) != Some(&[0x04, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
-        || payload.get(offset + 46..offset + 50) != Some(&1u32.to_le_bytes())
-        || payload.get(offset + 50..offset + 58) != Some(&(-1.0f64).to_le_bytes())
+        || !curve_body(payload, offset, 42, 1)
     {
         return None;
     }
@@ -1852,7 +1844,7 @@ pub(super) fn legacy_extended_rectangle_line_endpoints(
     payload: &[u8],
     offset: usize,
 ) -> Option<[u32; 2]> {
-    if marker_is_geometry_locus(payload, offset) {
+    if marker_locus(payload, offset) == Some(Locus::Geometry) {
         return None;
     }
     compact_rectangle_line_endpoints(payload, offset, LEGACY_EXTENDED_SKETCH_MARKER)
@@ -1872,17 +1864,11 @@ fn compact_rectangle_line_endpoints(
     marker: &[u8],
 ) -> Option<[u32; 2]> {
     if !marker_head(payload, offset, marker)
-        || !matches!(marker_native_code(payload, offset), Some(1 | 2))
         || !matches!(
-            payload.get(offset + 23..offset + 27),
-            Some([0x04, 0x00, 0x02, 0x00] | [0x05, 0x00, 0x01, 0x00])
+            CurveHead::at(payload, offset),
+            Some(CurveHead(1 | 2, _, 1, 1, 0x04))
         )
-        || payload.get(offset + 27..offset + 31) != Some(&[1, 0, 1, 0])
-        || payload.get(offset + 31..offset + 39)
-            != Some(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00])
-        || payload.get(offset + 48..offset + 56) != Some(&1.0f64.to_le_bytes())
-        || payload.get(offset + 60..offset + 64) != Some(&1u32.to_le_bytes())
-        || payload.get(offset + 64..offset + 72) != Some(&(-1.0f64).to_le_bytes())
+        || !curve_body(payload, offset, 56, 1)
         || payload.get(offset + 72..offset + 74) != Some(&[0; 2])
     {
         return None;
@@ -1900,17 +1886,11 @@ pub(super) fn current_wide_rectangle_line_endpoints(
     payload: &[u8],
     offset: usize,
 ) -> Option<[u32; 2]> {
-    if payload.get(offset..offset + SKETCH_MARKER.len()) != Some(SKETCH_MARKER)
-        || !matches!(marker_native_code(payload, offset), Some(1 | 2))
+    if !has_prefix(payload, offset, SKETCH_MARKER)
         || !matches!(
-            payload.get(offset + 23..offset + 27),
-            Some([0x04, 0x00, 0x02, 0x00] | [0x05, 0x00, 0x01, 0x00])
+            CurveHead::at(payload, offset),
+            Some(CurveHead(1 | 2, _, 1, 1, 0x04))
         )
-        || marker_profile_curve_role(payload, offset) != Some(1)
-        || payload.get(offset + 29..offset + 31) != Some(&1u16.to_le_bytes())
-        || payload.get(offset + 31..offset + 39)
-            != Some(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00])
-        || payload.get(offset + 48..offset + 56) != Some(&1.0f64.to_le_bytes())
         || wide_indexed_curve_endpoint_indices(payload, offset).is_none()
         || !sketch_marker_follows(payload, offset, 92)
     {
@@ -1926,13 +1906,7 @@ pub(super) fn legacy_extended_rectangle_diagonal_endpoint(
     let offset = usize::try_from(marker.offset()).ok()?;
     if marker.kind() != SketchInputKind::LineOrCircle
         || !marker_head(payload, offset, LEGACY_EXTENDED_SKETCH_MARKER)
-        || marker_native_code(payload, offset) != Some(2)
-        || payload.get(offset + 23..offset + 27) != Some(&[0x04, 0x00, 0x02, 0x00])
-        || marker_profile_curve_role(payload, offset) != Some(1)
-        || payload.get(offset + 29..offset + 31) != Some(&[0; 2])
-        || payload.get(offset + 31..offset + 39)
-            != Some(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00])
-        || payload.get(offset + 48..offset + 56) != Some(&1.0f64.to_le_bytes())
+        || CurveHead::at(payload, offset) != Some(CurveHead(2, Locus::Profile, 1, 0, 0x04))
         || payload.get(offset + 56..offset + 58) != Some(&[0x1e, 0x00])
     {
         return None;
@@ -1943,9 +1917,7 @@ pub(super) fn legacy_extended_rectangle_diagonal_endpoint(
         let identity_end = payload.get(offset + 100..offset + 136) == Some(&[0; 36])
             && payload.get(offset + 136..offset + 140) == Some(&1u32.to_le_bytes())
             && payload.get(offset + 140..offset + 142) == Some(&[0; 2])
-            && payload
-                .get(offset + 142..offset + 146)
-                .is_some_and(|identity| identity != [0; 4] && identity != [0xff; 4])
+            && identity(payload, offset + 142).is_some()
             && sketch_marker_follows(payload, offset, 146);
         let terminal_end = payload.get(offset + 100..offset + 142) == Some(&[0; 42])
             && payload.get(offset + 142..offset + 146) == Some(&[0xff; 4])
