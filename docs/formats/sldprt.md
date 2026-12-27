@@ -4898,6 +4898,10 @@ Additional mate-level assumptions and omissions report the following losses:
 - `assembly.mate-limits-unread`: limit mates (whose joints omit bounds).
 - `assembly.mate-value-unread`: gear mates (whose joints omit ratios), and non-perpendicular mates whose alignment word is `0` when both connectors are planes or both are axes (whose joints omit alignment).
 
+### 11.9 Components that the assembly cuts
+
+A feature of an assembly can cut its components. `Attachments/Config-<N>_caBodyPartition_<key>` holds the bodies that one component has after these cuts in configuration `N`, as a Parasolid partition (§3) in the frame of the part document. `<key>` is sixteen hexadecimal digits. No record that names the component of a key is known, so the reader places none of these bodies: the component keeps the bodies of its part document, and the reader reports `assembly.cut-components-not-placed`.
+
 ## 12. Codec digests
 
 The `SourceFidelity.codec_digests` of a SLDPRT decode (CADIR §3.1, Rule B) holds the SHA-256 digests below. Each digest covers the canonical JSON of the records its row names, as the decode states them; `sldprt_pmi_local_sha256` covers their compact JSON. Each covers values computed with floating-point functions.

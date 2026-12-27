@@ -293,6 +293,22 @@ fn decode_scan_with_workers(
 
     let streams = active_body_streams(&scan);
     let mut fallback_losses = Vec::new();
+    let cut = scan
+        .sections()
+        .filter(|section| {
+            section
+                .name()
+                .is_some_and(container::is_cut_component_section)
+        })
+        .map(container::Section::site_key)
+        .collect::<BTreeSet<_>>()
+        .len();
+    if cut > 0 {
+        fallback_losses.push(SldprtLossCode::AssemblyCutComponentsNotPlaced.note(format!(
+            "features of the assembly change {cut} component(s), and the file does not state \
+             which; each keeps the shape of its part file."
+        )));
+    }
     let (decoded, overlapped) = if streams.is_empty() && placed_virtual.is_empty() {
         (None, None)
     } else {
@@ -1356,6 +1372,7 @@ fn active_body_streams<'a>(scan: &'a ContainerScan<'_>) -> Vec<ActiveParasolidSi
         if contains_ascii_case_insensitive(name, "ghost")
             || contains_ascii_case_insensitive(name, "resolvedfeatures")
             || container::is_stock_bodies_section(name)
+            || container::is_cut_component_section(name)
             || crate::container::is_embedded_document(name)
             || crate::container::virtual_component_key(name).is_some()
         {
