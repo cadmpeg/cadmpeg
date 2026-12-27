@@ -65,7 +65,7 @@ pub(super) fn read(
             end: required!(point(["X2", "Y2", "Z2"])?),
         },
         "Part::Circle" => {
-            let names = if super::property(properties, "Angle0").is_some() {
+            let names = if crate::native::property(properties, "Angle0").is_some() {
                 ["Angle0", "Angle1"]
             } else {
                 ["Angle1", "Angle2"]
@@ -139,7 +139,7 @@ pub(super) fn read_helix(
         Ok(scalar(name)?.and_then(PositiveLength::from_assigned_real))
     };
     let radius = required!(length("Radius")?);
-    let segment = match super::property(properties, "SegmentLength") {
+    let segment = match crate::native::property(properties, "SegmentLength") {
         Some(_) => Some(required!(super::finite_float_selector(
             ctx,
             properties,
@@ -172,7 +172,7 @@ pub(super) fn read_helix(
             _ => return Ok(None),
         };
         let corrected = match required!(super::enumeration_selector(ctx, properties, "Style", 0)?) {
-            _ if super::property(properties, "Style").is_none() => None,
+            _ if crate::native::property(properties, "Style").is_none() => None,
             0 => Some(false),
             1 => Some(true),
             _ => return Ok(None),
@@ -212,7 +212,7 @@ pub(super) fn read_section(
     links: &Links<'_>,
 ) -> Result<Option<ReadSection>, CodecError> {
     let operand = |name: &str| {
-        super::property(properties, name)
+        crate::native::property(properties, name)
             .filter(|property| property.links().len() == 1)
             .map(|property| links.selection(property))
     };
@@ -245,27 +245,27 @@ pub(super) fn read_projection(
     properties: &[&PropertyRecord],
     links: &Links<'_>,
 ) -> Result<Option<ReadProjection>, CodecError> {
-    let sources = required!(super::property(properties, "Projection"));
+    let sources = required!(crate::native::property(properties, "Projection"));
     if sources.links().is_empty() {
         return Ok(None);
     }
-    let support = required!(super::property(properties, "SupportFace"));
+    let support = required!(crate::native::property(properties, "SupportFace"));
     if support.links().len() != 1 {
         return Ok(None);
     }
     let mode = match required!(super::enumeration_selector(ctx, properties, "Mode", 0)?) {
-        _ if super::property(properties, "Mode").is_none() => None,
+        _ if crate::native::property(properties, "Mode").is_none() => None,
         0 => Some(ReadProjectionMode::All),
         1 => Some(ReadProjectionMode::Faces),
         2 => Some(ReadProjectionMode::Edges),
         _ => return Ok(None),
     };
-    let height = match super::property(properties, "Height") {
+    let height = match crate::native::property(properties, "Height") {
         Some(_) => Some(required!(super::scalar_named(ctx, properties, "Height")?
             .and_then(NonNegativeLength::from_finite_assigned_real))),
         None => None,
     };
-    let offset = match super::property(properties, "Offset") {
+    let offset = match crate::native::property(properties, "Offset") {
         Some(_) => Some(Length::from_assigned_real(required!(super::scalar_named(
             ctx, properties, "Offset"
         )?))),

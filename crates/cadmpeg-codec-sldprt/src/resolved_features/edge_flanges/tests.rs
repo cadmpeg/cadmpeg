@@ -1,4 +1,6 @@
 use crate::layout::identity_reference_header::MARKER_VALUE;
+use crate::sheet_classes::BEND_CLASS;
+use crate::sheet_classes::EDGE_FLANGE_CLASS;
 use crate::test_support::history::bare_lane;
 use crate::test_support::history::classed_feature;
 use crate::test_support::records::{input_class, input_name};

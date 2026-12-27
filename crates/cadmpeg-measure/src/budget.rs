@@ -681,6 +681,8 @@ impl ItemBudget<'_> {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     pub(crate) fn exhaustion(&self) -> MeasureFailure {
         self.note_exhaustion();
         MeasureFailure::unavailable(

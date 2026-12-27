@@ -48,8 +48,9 @@ use cadmpeg_parasolid::records::PrimaryRecords;
 use cadmpeg_parasolid::xt::emitted::replay_solves::{ReplaySolves, StateBaseline};
 
 use super::{resolved_stateless, state_records, take_state, topology_ids, topology_len, Scope};
+use crate::ascii_case::contains_ascii_case_insensitive;
 use crate::brep::attrib::NativeIdentity;
-use crate::container::{contains_ascii_case_insensitive, ContainerScan, Section};
+use crate::container::{ContainerScan, Section};
 use crate::design_v11::break_corner::{carriers, prove, Carrier, JoinedCorners};
 use crate::design_v11::edge_flange::length_of;
 use crate::design_v11::names::{Names, Persistent};
@@ -1432,18 +1433,18 @@ fn read_state_written(
     mark: u32,
     prefix: &Prefix,
 ) -> Result<ReadResult, TransmitError> {
-    let decoded = match crate::decode::replayed_states::decode_written_state(
+    let decoded = match crate::design_v11::replayed_states::decode_written_state(
         ctx,
         site.section,
         site.qualifier.as_deref(),
         written,
         solves,
     ) {
-        Ok(crate::decode::replayed_states::WrittenState::State(Ok(decoded))) => *decoded,
-        Ok(crate::decode::replayed_states::WrittenState::State(Err(reason))) => {
+        Ok(crate::design_v11::replayed_states::WrittenState::State(Ok(decoded))) => *decoded,
+        Ok(crate::design_v11::replayed_states::WrittenState::State(Err(reason))) => {
             return Ok(Ok(Err(reason)))
         }
-        Ok(crate::decode::replayed_states::WrittenState::Reframe) => {
+        Ok(crate::design_v11::replayed_states::WrittenState::Reframe) => {
             return Err(TransmitError::Reframe)
         }
         Err(error) => return Ok(Err(error)),

@@ -98,7 +98,7 @@ fn run_table_pattern(csys_frame: Option<AxesFrame>, table: Option<TablePatternDa
     }
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let stated = crate::design_read::DesignRead {
-        nodes: crate::design_read::nodes::read(&native.feature_histories, &datums, lanes).unwrap(),
+        nodes: crate::node_read::read(&native.feature_histories, &datums, lanes).unwrap(),
         parameters: crate::history::parameters::project_parameters(&ctx, &native.feature_histories)
             .unwrap(),
         ..Default::default()
@@ -438,8 +438,7 @@ fn a_table_pattern_preserves_configuration_specific_losses() {
 
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let stated = crate::design_read::DesignRead {
-        nodes: crate::design_read::nodes::read(&native.feature_histories, &datums_resolved, lanes)
-            .unwrap(),
+        nodes: crate::node_read::read(&native.feature_histories, &datums_resolved, lanes).unwrap(),
         parameters: crate::history::parameters::project_parameters(&ctx, &native.feature_histories)
             .unwrap(),
         ..Default::default()
@@ -670,7 +669,7 @@ fn a_table_pattern_emits_configuration_override_when_xy_row_differs() {
 
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let stated = crate::design_read::DesignRead {
-        nodes: crate::design_read::nodes::read(&native.feature_histories, &datums, lanes).unwrap(),
+        nodes: crate::node_read::read(&native.feature_histories, &datums, lanes).unwrap(),
         parameters: crate::history::parameters::project_parameters(&ctx, &native.feature_histories)
             .unwrap(),
         ..Default::default()
@@ -914,7 +913,7 @@ fn a_configuration_only_unread_boolean_does_not_overwrite_a_known_base_boolean()
     let datums = Datums::default();
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let stated = crate::design_read::DesignRead {
-        nodes: crate::design_read::nodes::read(&native.feature_histories, &datums, lanes).unwrap(),
+        nodes: crate::node_read::read(&native.feature_histories, &datums, lanes).unwrap(),
         parameters: crate::history::parameters::project_parameters(&ctx, &native.feature_histories)
             .unwrap(),
         ..Default::default()
@@ -1180,8 +1179,7 @@ fn a_table_pattern_retains_supported_frames_across_configurations_when_another_l
     ]);
 
     let stated = crate::design_read::DesignRead {
-        nodes: crate::design_read::nodes::read(&native.feature_histories, &shared_datums, &lanes)
-            .unwrap(),
+        nodes: crate::node_read::read(&native.feature_histories, &shared_datums, &lanes).unwrap(),
         parameters: crate::history::parameters::project_parameters(&ctx, &native.feature_histories)
             .unwrap(),
         ..Default::default()
@@ -1678,7 +1676,7 @@ fn multi_configuration_circular_pattern_unstated_axis_does_not_report_axis_unrea
     let datums = Datums::default();
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let stated = crate::design_read::DesignRead {
-        nodes: crate::design_read::nodes::read(&native.feature_histories, &datums, lanes).unwrap(),
+        nodes: crate::node_read::read(&native.feature_histories, &datums, lanes).unwrap(),
         parameters: crate::history::parameters::project_parameters(&ctx, &native.feature_histories)
             .unwrap(),
         ..Default::default()
@@ -1814,8 +1812,7 @@ fn multi_configuration_settled_swept_boolean_does_not_remain_unread() {
     );
     let datums_unresolved = Datums::default();
     let stated = crate::design_read::DesignRead {
-        nodes: crate::design_read::nodes::read(&native.feature_histories, &datums_resolved, lanes)
-            .unwrap(),
+        nodes: crate::node_read::read(&native.feature_histories, &datums_resolved, lanes).unwrap(),
         parameters: crate::history::parameters::project_parameters(&ctx, &native.feature_histories)
             .unwrap(),
         ..Default::default()

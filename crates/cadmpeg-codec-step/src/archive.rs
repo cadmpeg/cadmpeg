@@ -13,7 +13,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::dialect::refuse_alternate_encoding;
-use crate::encodings::starts_with_step_magic;
+use crate::encodings::{is_ap242_xml, starts_with_step_magic};
 use crate::loss::StepLossCode;
 
 pub(crate) mod recovery;
@@ -34,15 +34,57 @@ enum ReferenceTarget<'a> {
 }
 
 /// Whether `name` is a member that names the root of a STEP package: the root
-/// itself, or the index that names it.
+/// itself, the index that names it, or an AP242 XML (`.stpx`) file.
 pub(crate) fn names_root(name: &str) -> bool {
-    name == ROOT_NAME || root_index::is_index(name)
+    name == ROOT_NAME || root_index::is_index(name) || extension_is(name, "stpx")
 }
 
-/// Whether a ZIP member is a Part 21 exchange: by its first bytes, or by its
-/// extension where those cannot be read.
+/// Whether a ZIP member is a STEP Part 21 or AP242 XML exchange: by its first
+/// bytes, or by its extension where those cannot be read.
 pub(crate) fn is_exchange_member(name: &str, start: Option<&[u8]>) -> bool {
-    start.map_or_else(|| has_exchange_extension(name), starts_with_step_magic)
+    start.map_or_else(
+        || has_exchange_extension(name),
+        |bytes| starts_with_step_magic(bytes) || is_ap242_xml(bytes),
+    )
+}
+
+/// An opened STEP source classified as Part 21 or AP242 XML.
+pub(crate) enum OpenedSource<'a> {
+    Part21(OpenedExchange<'a>),
+    Stpx(OpenedExchange<'a>),
+}
+
+/// Opens the root exchange of `source`, refusing Part 26/28 alternate
+/// encodings and dispatching AP242 BO-Model and Domain Model XML separately.
+pub(crate) fn open_any<'a>(
+    ctx: &DecodeContext<'a>,
+    source: View<'a>,
+) -> Result<OpenedSource<'a>, CodecError> {
+    let bytes = source.window();
+    let opened = if compression::is_gzip(bytes) {
+        OpenedExchange {
+            text: compression::inflate_gzip(ctx, source)?,
+            package: Package::Gzip,
+        }
+    } else if ArchiveSnapshot::is_archive(bytes, |prefix| {
+        starts_with_step_magic(prefix) || is_ap242_xml(prefix)
+    }) {
+        open_zip(ctx, source)?
+    } else {
+        OpenedExchange {
+            text: source,
+            package: Package::Bare,
+        }
+    };
+    let text = opened.text.window();
+    refuse_alternate_encoding(text)?;
+    if is_ap242_xml(text) {
+        return Ok(OpenedSource::Stpx(opened));
+    }
+    if matches!(opened.package, Package::Bare | Package::Gzip) && !starts_with_step_magic(text) {
+        return Err(CodecError::WrongFormat("missing ISO-10303-21 magic".into()));
+    }
+    Ok(OpenedSource::Part21(opened))
 }
 
 /// A Part 21 exchange and the package that it was read from.
@@ -62,34 +104,6 @@ pub(crate) struct ZipPackage<'a> {
     pub(crate) archive: ArchiveSnapshot<'a>,
     pub(crate) root_name: String,
     pub(crate) data_start: u64,
-}
-
-/// Opens the one Part 21 exchange of `source`, and refuses an alternate
-/// encoding in its place.
-pub(crate) fn open<'a>(
-    ctx: &DecodeContext<'a>,
-    source: View<'a>,
-) -> Result<OpenedExchange<'a>, CodecError> {
-    let bytes = source.window();
-    let opened = if compression::is_gzip(bytes) {
-        OpenedExchange {
-            text: compression::inflate_gzip(ctx, source)?,
-            package: Package::Gzip,
-        }
-    } else if ArchiveSnapshot::is_archive(bytes, starts_with_step_magic) {
-        open_zip(ctx, source)?
-    } else {
-        OpenedExchange {
-            text: source,
-            package: Package::Bare,
-        }
-    };
-    let text = opened.text.window();
-    refuse_alternate_encoding(text)?;
-    if matches!(opened.package, Package::Bare | Package::Gzip) && !starts_with_step_magic(text) {
-        return Err(CodecError::WrongFormat("missing ISO-10303-21 magic".into()));
-    }
-    Ok(opened)
 }
 
 fn open_zip<'a>(
@@ -347,7 +361,7 @@ pub(crate) fn classify_entry(name: &str, root_name: &str) -> ContainerRole {
 }
 
 fn has_exchange_extension(name: &str) -> bool {
-    ["p21", "step", "stp"]
+    ["p21", "step", "stp", "stpx"]
         .into_iter()
         .any(|extension| extension_is(name, extension))
 }
