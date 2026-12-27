@@ -20,6 +20,7 @@ cadmpeg-container.workspace = true
 cadmpeg-core.workspace = true
 cadmpeg-ir.workspace = true
 cadmpeg-lower.workspace = true
+cadmpeg-tessellate.workspace = true
 crc32fast.workspace = true
 serde.workspace = true
 serde_json.workspace = true

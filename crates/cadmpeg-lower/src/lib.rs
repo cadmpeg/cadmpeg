@@ -16,6 +16,7 @@ pub mod parameter_line;
 pub mod parameter_table;
 pub mod point_uses;
 pub mod record_edits;
+pub mod solved_carriers;
 pub mod solved_form_pcurves;
 pub mod subset_lowering;
 pub mod use_intervals;
