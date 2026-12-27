@@ -2,21 +2,36 @@
 //! The curves of a Sketch that the stored rings of an Extrude name, and the
 //! curves that these rings could name and do not.
 
+use std::collections::BTreeSet;
+
 use cadmpeg_f3d_native::history_records::fast_map::FastSet;
 use cadmpeg_f3d_native::ids::{native_stream, neutral_sketch_curve_id};
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperand;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::math::planar::segment::PlanarSegment;
 use cadmpeg_ir::math::Point2;
 
-use super::stored_rings::member_selections;
+use super::stored_rings::{member_selections, Entry, Loop, StoredRegion};
 use super::transition_check::{lies_on, profile_groups};
 use super::{ScopedExtrudeProfileResolution, SketchCurveSelectionResolution};
-use crate::design::sketches::Sketch;
+use crate::design::geometry::sketch_geometry_parameter_range;
+use crate::design::profiles::SketchProfileBoundaryUse;
+use crate::design::sketches::{Sketch, SketchGeometry};
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+
+/// How much of the parameter range of a curve the pieces of it can miss by
+/// rounding.
+const WHOLE_RANGE_SLACK: f64 = 1.0e-9;
+
+/// A curve with the length of its whole parameter range.
+type WholeCurve = (SketchEntityId, f64);
 
 pub(super) struct RingNames {
     named: Vec<(SketchEntityId, PlanarSegment)>,
     omitted: FastSet<SketchEntityId>,
+    /// The curves of each stored hole ring that no exterior ring repeats.
+    holes: Vec<Vec<WholeCurve>>,
 }
 
 impl RingNames {
@@ -25,7 +40,16 @@ impl RingNames {
         named: Vec<(SketchEntityId, PlanarSegment)>,
         omitted: FastSet<SketchEntityId>,
     ) -> Self {
-        Self { named, omitted }
+        Self {
+            named,
+            omitted,
+            holes: Vec::new(),
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn with_holes(self, holes: Vec<Vec<(SketchEntityId, f64)>>) -> Self {
+        Self { holes, ..self }
     }
 
     /// The names of the rings of `scope` in `sketch`. A persistent identity is
@@ -62,7 +86,52 @@ impl RingNames {
                 omitted.insert(id);
             }
         }
-        (!named.is_empty()).then_some(Self { named, omitted })
+        let whole_curve = |(primary, secondary): (u64, u64)| {
+            let id = neutral_sketch_curve_id(&sketch.id, primary, secondary);
+            let entity = resolution
+                .profile_work
+                .find_entity(resolution.entities, &id)
+                .filter(|entity| !entity.construction)?;
+            let range = match &entity.geometry {
+                SketchGeometry::Curve(PlanarCurve::Circle { .. }) => std::f64::consts::TAU,
+                geometry => {
+                    let [from, to] = sketch_geometry_parameter_range(geometry)?;
+                    (to - from).abs()
+                }
+            };
+            Some((id, range))
+        };
+        let holes = hole_rings(&stored_regions(scope, selection).unwrap_or_default())
+            .into_iter()
+            .filter_map(|ring| ring.into_iter().map(whole_curve).collect())
+            .collect();
+        (!named.is_empty()).then_some(Self {
+            named,
+            omitted,
+            holes,
+        })
+    }
+
+    /// Whether `boundary` is a stored hole ring: it runs along each curve of
+    /// the ring from end to end, and along no other curve.
+    pub(super) fn bound_hole(&self, boundary: &[SketchProfileBoundaryUse]) -> bool {
+        self.holes.iter().any(|ring| {
+            let is_whole = |(curve, range): &WholeCurve| {
+                let covered = boundary
+                    .iter()
+                    .filter(|use_| use_.entity == *curve)
+                    .map(|use_| {
+                        let [from, to] = use_.parameter_range.endpoints();
+                        (to - from).abs()
+                    })
+                    .sum::<f64>();
+                covered >= range * (1.0 - WHOLE_RANGE_SLACK)
+            };
+            ring.iter().all(is_whole)
+                && boundary
+                    .iter()
+                    .all(|use_| ring.iter().any(|(curve, _)| *curve == use_.entity))
+        })
     }
 
     /// Whether the rings could name `curve` and name no curve at `point` of it.
@@ -88,6 +157,52 @@ impl RingNames {
                 && !lies_on(curve, picked.iter().copied(), resolution)
         })
     }
+}
+
+fn stored_regions(
+    scope: &DesignParameterScope,
+    selection: &SketchCurveSelectionResolution<'_>,
+) -> Option<Vec<StoredRegion>> {
+    let operand = scope
+        .extrude_profile()
+        .and_then(DesignSketchProfileOperand::planar_region_selection);
+    if let Some(operand) = operand {
+        let regions = operand.selected_regions();
+        return Some(regions.iter().map(StoredRegion::of_operand).collect());
+    }
+    let mut groups = profile_groups(scope, selection);
+    let (Some(group), None) = (groups.next(), groups.next()) else {
+        return None;
+    };
+    let mut regions = Vec::new();
+    for member in member_selections(group, selection.profile_curves) {
+        for group in &member?.groups {
+            regions.push(StoredRegion::of_selection(group)?);
+        }
+    }
+    Some(regions)
+}
+
+/// The curves of each hole ring around the picked area. A ring that is also an
+/// exterior ring bounds a picked region and is left out.
+fn hole_rings(regions: &[StoredRegion]) -> Vec<BTreeSet<(u64, u64)>> {
+    let curves = |ring: &Loop| {
+        let names = ring.entries.iter().map(Entry::identity);
+        names.collect::<BTreeSet<_>>()
+    };
+    let exteriors = regions
+        .iter()
+        .flat_map(|region| region.first.iter().chain(region.further.iter().flatten()))
+        .filter(|ring| ring.outer)
+        .map(curves)
+        .collect::<Vec<_>>();
+    regions
+        .iter()
+        .flat_map(|region| &region.first)
+        .filter(|ring| !ring.outer)
+        .map(curves)
+        .filter(|ring| !ring.is_empty() && !exteriors.contains(ring))
+        .collect()
 }
 
 /// The owner of the curves and the primary identities that the rings name.
@@ -134,3 +249,6 @@ fn group_names(
     }
     Some((owner?, names))
 }
+
+#[cfg(test)]
+mod tests;

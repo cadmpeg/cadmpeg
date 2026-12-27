@@ -17,7 +17,8 @@
 //!
 //! A region over which the step has nothing to do is no part of the profile
 //! when the stored rings omit a curve that bounds it. Picked, the region would
-//! have that curve on its outline, and the rings would name it.
+//! have that curve on its outline, and the rings would name it. A region that a
+//! stored hole ring bounds is no part of the profile either.
 
 use std::collections::{HashMap, HashSet};
 
@@ -27,12 +28,14 @@ use cadmpeg_f3d_native::history_records::{
     AsmHistoricalCone, AsmHistoricalCylinder, AsmHistoricalEdgeSample, AsmHistoricalEnvelope,
     AsmHistoricalOptionalCarrierBinding, AsmHistoricalTopology, AsmHistoricalTopologyDelta,
 };
+use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::math::planar::same_circle;
 use cadmpeg_ir::math::planar::segment::PlanarSegment;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
+use super::placed::frame_of_sketch;
 use super::{
     atomic_sketch_regions, carrier_pieces_contain, chosen_regions, distance, edge_piece,
     full_circle, oriented_loops, ring_bounds, samples_beside_splines, sides_of_middle,
@@ -1430,6 +1433,10 @@ fn picked(
             _ => return None,
         }
     }
+    let has_idle = !idle.is_empty();
+    if let Some(names) = names {
+        idle.retain(|region| !names.bound_hole(&sampled[*region].region.boundary));
+    }
     if !idle.is_empty() && !rules_out(names?, outlines, &idle, &selected, tolerance) {
         return None;
     }
@@ -1443,7 +1450,7 @@ fn picked(
             return None;
         }
     }
-    let asks_edges = change.held.is_some() || !idle.is_empty();
+    let asks_edges = change.held.is_some() || has_idle;
     if asks_edges && change.changes_beside(&regions, tolerance)? {
         return None;
     }
@@ -1516,8 +1523,10 @@ pub(in crate::design::profile_select) struct ChangedRegions {
     pub(in crate::design::profile_select) ruled_out: usize,
 }
 
+/// `places` holds the placements of the components of the Extrude and of the
+/// Sketch at the pick, when they are two components.
 pub(in crate::design::profile_select) fn changed_regions(
-    sketch: &Sketch,
+    (sketch, places): (&Sketch, Option<&DesignProfilePlaces>),
     resolution: ScopedExtrudeProfileResolution<'_>,
     (state, previous): (i64, i64),
     travel: &ExtrudeTravel,
@@ -1536,7 +1545,13 @@ pub(in crate::design::profile_select) fn changed_regions(
     ) else {
         return Ok(None);
     };
-    let frame = PlaneFrame::of_sketch(sketch);
+    let frame = match places {
+        Some(places) => frame_of_sketch(sketch, places),
+        None => Some(PlaneFrame::of_sketch(sketch)),
+    };
+    let Some(frame) = frame else {
+        return Ok(None);
+    };
     let delta = &step.transition.topology;
     let Some(change) = Change::of(&frame, [&before, &after], delta, adds, tolerance) else {
         return Ok(None);

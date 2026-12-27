@@ -49,6 +49,16 @@ impl Run<'_> {
     }
 }
 
+/// The frame of `sketch` in the component of the Extrude at the pick. `None`
+/// when the two placements give no rigid motion.
+pub(super) fn frame_of_sketch(sketch: &Sketch, places: &DesignProfilePlaces) -> Option<PlaneFrame> {
+    let placement = places
+        .source
+        .placement_in(&places.own)
+        .filter(Transform::is_proper_rigid)?;
+    placed_frame(&sketch.frame, placement)
+}
+
 fn placed_frame(frame: &SketchFrame, placement: Transform) -> Option<PlaneFrame> {
     let placed = SketchFrame::new(
         placement.apply_point(frame.origin.get())?.get(),
@@ -73,11 +83,7 @@ pub(in crate::design::profile_select) fn new_body_regions(
     if (heights[1] - heights[0]).abs() <= tolerance {
         return None;
     }
-    let placement = places
-        .source
-        .placement_in(&places.own)
-        .filter(Transform::is_proper_rigid)?;
-    let frame = placed_frame(&sketch.frame, placement)?;
+    let frame = frame_of_sketch(sketch, places)?;
     let step = Step::of(resolution.histories, state_ids)?;
     let faces = &step.transition.topology.faces;
     if !faces.deleted.is_empty() || !faces.updated.is_empty() {

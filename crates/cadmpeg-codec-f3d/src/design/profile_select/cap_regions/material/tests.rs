@@ -16,6 +16,7 @@ use cadmpeg_f3d_native::history_records::{
     AsmHistoricalOptionalCarrierBinding, AsmHistoricalPlane, AsmHistoricalPoint,
     AsmHistoricalRelation, AsmHistoricalTopology,
 };
+use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::{Point2, Point3};
@@ -24,7 +25,9 @@ use std::collections::BTreeSet;
 mod cylinders;
 mod idle_regions;
 mod islands;
+mod other_component;
 mod splines;
+mod stored_holes;
 
 const TOLERANCE: f64 = 1.0e-6;
 const BODY: i64 = 1;
@@ -255,6 +258,17 @@ fn regions_with_names(
     travel: &ExtrudeTravel,
     names: Option<&RingNames>,
 ) -> Option<(Vec<SketchProfileRegion>, usize)> {
+    regions_in_component(entities, [before, after], travel, names, None)
+}
+
+/// As [`regions_with_names`], for a Sketch in another component.
+fn regions_in_component(
+    entities: &[SketchEntity],
+    [before, after]: [(AsmHistoricalTopology, Vec<AsmEntityVersion>); 2],
+    travel: &ExtrudeTravel,
+    names: Option<&RingNames>,
+    places: Option<&DesignProfilePlaces>,
+) -> Option<(Vec<SketchProfileRegion>, usize)> {
     let states = [(2, after), (1, before)]
         .into_iter()
         .map(|(state, (topology, versions))| {
@@ -279,7 +293,7 @@ fn regions_with_names(
     let shown = crate::test_support::with_decode_context(|ctx| {
         let work = ProfileGeometryWork::new();
         changed_regions(
-            &sketch(),
+            (&sketch(), places),
             ScopedExtrudeProfileResolution {
                 entities,
                 spatial_entities: &[],
