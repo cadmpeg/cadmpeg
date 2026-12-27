@@ -394,8 +394,8 @@ fn nearest_parameter(
     let foot = curve_foot(&search, point, seed, |t| {
         let (point, tangent) = curve.point_and_tangent(eval, t.get())?;
         Ok::<_, MeasureFailure>(FinitePoint3::new(point).map(|point| FootJet {
-            point,
             partials: FiniteVector3::new(tangent).map(|tangent| [tangent]),
+            ..FootJet::new(point)
         }))
     })?;
     Ok(foot.map_or(seed, |foot| foot.parameters[0]).get())
@@ -488,7 +488,7 @@ impl<'ir> CanalChart<'ir> {
         index: usize,
         x: Point3,
         seed: Option<[f64; 2]>,
-        cache: &mut RefineCache,
+        cache: &mut RefineCache<'ir>,
     ) -> Measure<Foot> {
         let seed = seed.filter(|_| self.seeded(index));
         match &self.supports[index] {
@@ -653,7 +653,7 @@ impl<'ir> CanalChart<'ir> {
         spine: &CurveChart<'ir>,
         t: f64,
         seeds: [Option<[f64; 2]>; 2],
-        support_caches: &mut [RefineCache; 2],
+        support_caches: &mut [RefineCache<'ir>; 2],
     ) -> Measure<(Frame, FrameCache)> {
         let (anchor, anchor_rate) =
             spine.point_and_tangent(eval, Self::spine_parameter(spine, t))?;
@@ -1370,14 +1370,12 @@ mod tests {
         .unwrap();
         let mut ir = builder.finish(BodyKind::Sheet);
         let spine_id = cadmpeg_ir::ids::CurveId::mint("test:canal:curve#spine").unwrap();
-        ir.geometry.curves.push(Curve {
-            id: spine_id.clone(),
-            geometry: cadmpeg_ir::geometry::CurveGeometry::Solved(
+        ir.geometry.curves.push(Curve::new(
+            spine_id.clone(),
+            cadmpeg_ir::geometry::CurveGeometry::Solved(
                 cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(spine_curve),
             ),
-            parameter_range: None,
-            source_object: None,
-        });
+        ));
         let floor_id = ir.geometry.surfaces[0].id.clone();
         let wall_id = ir.geometry.surfaces[1].id.clone();
         let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(floor_nurbs)) =
@@ -1624,14 +1622,12 @@ mod tests {
         .unwrap();
         let mut ir = builder.finish(BodyKind::Sheet);
         let spine_id = cadmpeg_ir::ids::CurveId::mint("test:canal:curve#spine_round").unwrap();
-        ir.geometry.curves.push(Curve {
-            id: spine_id.clone(),
-            geometry: cadmpeg_ir::geometry::CurveGeometry::Solved(
+        ir.geometry.curves.push(Curve::new(
+            spine_id.clone(),
+            cadmpeg_ir::geometry::CurveGeometry::Solved(
                 cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(spine_curve),
             ),
-            parameter_range: None,
-            source_object: None,
-        });
+        ));
         let ctx = service_context();
         let owners = Owners::new(&ir);
         let pass = PassAllowance::new(1 << 24);
@@ -1707,14 +1703,12 @@ mod tests {
         .unwrap();
         let mut ir = builder.finish(BodyKind::Sheet);
         let spine_id = cadmpeg_ir::ids::CurveId::mint("test:canal:curve#closed_spine").unwrap();
-        ir.geometry.curves.push(Curve {
-            id: spine_id.clone(),
-            geometry: cadmpeg_ir::geometry::CurveGeometry::Solved(
+        ir.geometry.curves.push(Curve::new(
+            spine_id.clone(),
+            cadmpeg_ir::geometry::CurveGeometry::Solved(
                 cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(spine_curve),
             ),
-            parameter_range: None,
-            source_object: None,
-        });
+        ));
         let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(floor_plane)) =
             &ir.geometry.surfaces[0].geometry
         else {
@@ -1802,14 +1796,12 @@ mod tests {
         .unwrap();
         let mut ir = builder.finish(BodyKind::Sheet);
         let spine_id = cadmpeg_ir::ids::CurveId::mint("test:canal:curve#frame_cache").unwrap();
-        ir.geometry.curves.push(Curve {
-            id: spine_id.clone(),
-            geometry: cadmpeg_ir::geometry::CurveGeometry::Solved(
+        ir.geometry.curves.push(Curve::new(
+            spine_id.clone(),
+            cadmpeg_ir::geometry::CurveGeometry::Solved(
                 cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(spine_curve),
             ),
-            parameter_range: None,
-            source_object: None,
-        });
+        ));
         let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(floor_plane)) =
             &ir.geometry.surfaces[0].geometry
         else {
@@ -2050,14 +2042,12 @@ mod tests {
         .unwrap();
         let mut ir = builder.finish(BodyKind::Sheet);
         let spine_id = cadmpeg_ir::ids::CurveId::mint("test:canal:curve#hessian_cache").unwrap();
-        ir.geometry.curves.push(Curve {
-            id: spine_id.clone(),
-            geometry: cadmpeg_ir::geometry::CurveGeometry::Solved(
+        ir.geometry.curves.push(Curve::new(
+            spine_id.clone(),
+            cadmpeg_ir::geometry::CurveGeometry::Solved(
                 cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(spine_curve),
             ),
-            parameter_range: None,
-            source_object: None,
-        });
+        ));
         let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(floor_plane)) =
             &ir.geometry.surfaces[0].geometry
         else {

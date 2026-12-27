@@ -1,12 +1,12 @@
 //! Unary, binary, axis, and line operand resolution tests.
 
 use super::marker;
+use crate::classification::FeatureInputRelationFamily;
 use crate::design_read::relations::SketchConstraintDefinitionInput;
 use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::{
-    FeatureInputLane, FeatureInputOperand, FeatureInputOperandKind, FeatureInputRelationFamily,
-    FeatureInputRelationInstance,
+    FeatureInputLane, FeatureInputOperand, FeatureInputOperandKind, FeatureInputRelationInstance,
 };
 use crate::resolved_features::relation_loci::profile_loci_by_marker;
 use crate::resolved_features::relation_loci::relation_contradicts_geometry;

@@ -22,12 +22,9 @@ pub(crate) fn x_axis_line() -> SolvedCurveGeometry {
 }
 
 pub(crate) fn add_curve(ir: &mut CadIr, id: &CurveId, geometry: SolvedCurveGeometry) {
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: id.clone(),
-        geometry: CurveGeometry::Solved(geometry),
-        source_object: None,
-    });
+    ir.geometry
+        .curves
+        .push(Curve::new(id.clone(), CurveGeometry::Solved(geometry)));
 }
 
 pub(crate) fn add_point(ir: &mut CadIr, name: &str, position: Point3) {
@@ -39,11 +36,9 @@ pub(crate) fn add_point(ir: &mut CadIr, name: &str, position: Point3) {
 }
 
 pub(crate) fn add_vertex(ir: &mut CadIr, name: &str, point: &str) {
-    ir.geometry.vertices.push(Vertex {
-        id: vertex_id(name),
-        point: point_id(point),
-        tolerance: None,
-    });
+    ir.geometry
+        .vertices
+        .push(Vertex::new(vertex_id(name), point_id(point)));
 }
 
 pub(crate) fn add_edge(
@@ -54,9 +49,10 @@ pub(crate) fn add_edge(
     ends: [&str; 2],
 ) {
     ir.geometry.edges.push(Edge {
-        id: EdgeId::mint(format!("test:model:edge#{name}")).expect("identity grammar"),
-        carrier: EdgeCarrier::new(Some(curve.clone()), Some(range)).unwrap(),
         ends: Some(EdgeEnds::new(vertex_id(ends[0]), vertex_id(ends[1]))),
-        tolerance: None,
+        ..Edge::new(
+            EdgeId::mint(format!("test:model:edge#{name}")).expect("identity grammar"),
+            EdgeCarrier::new(Some(curve.clone()), Some(range)).unwrap(),
+        )
     });
 }

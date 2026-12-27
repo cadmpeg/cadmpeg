@@ -12,11 +12,10 @@ use crate::select::SurfaceKind;
 use crate::value::{Method, Quantity, Scalar, SourceExactness};
 
 fn surface(geometry: SolvedSurfaceGeometry) -> Surface {
-    Surface {
-        id: cadmpeg_ir::ids::SurfaceId::mint("test:model:surface#s").unwrap(),
-        geometry: SurfaceGeometry::Solved(geometry),
-        source_object: None,
-    }
+    Surface::new(
+        cadmpeg_ir::ids::SurfaceId::mint("test:model:surface#s").unwrap(),
+        SurfaceGeometry::Solved(geometry),
+    )
 }
 
 fn cylinder() -> SolvedSurfaceGeometry {

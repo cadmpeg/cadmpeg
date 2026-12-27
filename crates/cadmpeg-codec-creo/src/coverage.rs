@@ -773,8 +773,6 @@ pub(crate) const INCOMPLETE_LEGACY_OBJECT_ARRAY_COUNT: CoverageKey =
     CoverageKey::new("incomplete_legacy_object_array_count");
 pub(crate) const INCOMPLETE_LEGACY_STRING_ARRAY_COUNT: CoverageKey =
     CoverageKey::new("incomplete_legacy_string_array_count");
-pub(crate) const RECONCILED_SUPPORT_APEX_CONE_PARAMETER_BRANCH_COUNT: CoverageKey =
-    CoverageKey::new("reconciled_support_apex_cone_parameter_branch_count");
 pub(crate) const ROUND_EDGE_CARRIER_VALIDATION_FAILURE_COUNT: CoverageKey =
     CoverageKey::new("round_edge_carrier_validation_failure_count");
 pub(crate) const ROUND_EDGE_COMPLETE_ENVELOPE_COUNT: CoverageKey =
@@ -1377,7 +1375,6 @@ const ALL: &[CoverageKey] = &[
     DECODED_TYPE24_ROUND_EDGE_ENVELOPE_COUNT,
     INCOMPLETE_LEGACY_OBJECT_ARRAY_COUNT,
     INCOMPLETE_LEGACY_STRING_ARRAY_COUNT,
-    RECONCILED_SUPPORT_APEX_CONE_PARAMETER_BRANCH_COUNT,
     ROUND_EDGE_CARRIER_VALIDATION_FAILURE_COUNT,
     ROUND_EDGE_COMPLETE_ENVELOPE_COUNT,
     ROUND_EDGE_ENDPOINT_INCIDENCE_MISMATCH_COUNT,

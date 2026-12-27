@@ -29,11 +29,12 @@ pub(crate) fn fitted(
     histories: &[crate::records::FeatureHistory],
     lanes: &[crate::records::FeatureInputLane],
 ) -> Result<HashMap<String, Fit>, CodecError> {
-    use crate::classification::{classify, FeatureClass};
+    use crate::classification::FeatureClass;
     use crate::history::literals::{
         parse_angle_rad, parse_dimension_display_length, parse_length_mm, parse_point3_mm,
         parse_positive_length_mm, parse_vector3, valid_direction,
     };
+    use crate::records::classify;
     use crate::resolved_features::scalars::FeatureObjects;
 
     if !histories

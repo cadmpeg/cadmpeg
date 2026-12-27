@@ -11,8 +11,9 @@ use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::design::options::BooleanOp;
 use cadmpeg_ir::units::Tolerances;
 
-use crate::classification::{classify, native_object_class, FeatureClass, NativeClassKind};
+use crate::classification::{native_object_class, FeatureClass, NativeClassKind};
 use crate::history::classify::joins_by_default;
+use crate::records::classify;
 use crate::records::{self, FeatureHistory, FeatureInputLane, HistoryFeatures};
 use crate::resolved_features::datums::Datums;
 use crate::resolved_features::feature_sources::FeatureIndex;

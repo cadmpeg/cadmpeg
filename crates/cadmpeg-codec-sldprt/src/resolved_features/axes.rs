@@ -10,10 +10,11 @@ use super::endpoints::{
 };
 use super::grid::{native_cell, QUANTUM};
 use super::scalars::{FeatureObjectNames, FeatureObjects};
-use super::transforms::{frame_marker_transform, Frame, MarkerTransform};
+use super::transforms::{frame_marker_transform, MarkerTransform};
 use super::turn_sense::{turn_sense, TurnSense};
 use super::{is_class_token, CLASS_MARKER, SKETCH_MARKER};
 use crate::axis_tail::AxisTail;
+use crate::frame::Frame;
 use crate::layout::revolution_line_reference_nested_end as nested_end;
 use crate::layout::revolution_line_reference_record_tail as record_tail;
 use crate::layout::revolution_line_reference_source_cell as source_cell;

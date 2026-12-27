@@ -834,9 +834,9 @@ pub(crate) fn ruled_cube() -> cadmpeg_ir::CadIr {
         let curves = [-10.0, 10.0].map(|side| {
             let id = CurveId::mint(format!("test:model:curve#rail-{index}-{side}")).unwrap();
             let poles = [-10.0, 10.0].map(|along| origin.translated(u, along).translated(v, side));
-            ir.geometry.curves.push(Curve {
-                id: id.clone(),
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+            ir.geometry.curves.push(Curve::new(
+                id.clone(),
+                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
                     NurbsCurve::new(
                         1,
                         vec![-10.0, -10.0, 10.0, 10.0],
@@ -845,9 +845,7 @@ pub(crate) fn ruled_cube() -> cadmpeg_ir::CadIr {
                     )
                     .unwrap(),
                 )),
-                parameter_range: None,
-                source_object: None,
-            });
+            ));
             id
         });
         let construction =

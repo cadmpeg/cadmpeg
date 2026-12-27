@@ -68,7 +68,7 @@ fn decode_source(source: Vec<u8>) -> cadmpeg_ir::codec::DecodeResult {
         .unwrap()
 }
 
-pub(in crate::history) fn feature(id: &str, source_id: Option<&str>, ordinal: u32) -> Feature {
+pub(crate) fn feature(id: &str, source_id: Option<&str>, ordinal: u32) -> Feature {
     Feature {
         source_id: source_id
             .map(|source_id| FeatureSource::try_from(source_id).expect("test feature source id")),
@@ -78,7 +78,7 @@ pub(in crate::history) fn feature(id: &str, source_id: Option<&str>, ordinal: u3
     }
 }
 
-pub(in crate::history) fn feature_input_lane(
+pub(crate) fn feature_input_lane(
     id: &str,
     configuration: Option<&str>,
 ) -> crate::records::FeatureInputLane {

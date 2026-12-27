@@ -59,49 +59,43 @@ fn face_on(
     inner: &[&str],
 ) -> (CadIr, FaceId) {
     let mut ir = CadIr::empty();
-    ir.geometry.surfaces.push(Surface {
-        id: id(SurfaceId::mint, "surface"),
-        source_object: None,
-        geometry: SurfaceGeometry::Solved(surface),
-    });
+    ir.geometry.surfaces.push(Surface::new(
+        id(SurfaceId::mint, "surface"),
+        SurfaceGeometry::Solved(surface),
+    ));
     for (key, position) in vertices {
         ir.geometry.points.push(Point::new(
             id(PointId::mint, key),
             cadmpeg_ir::units::FinitePoint3::new(*position).unwrap(),
             None,
         ));
-        ir.geometry.vertices.push(Vertex {
-            id: id(VertexId::mint, key),
-            point: id(PointId::mint, key),
-            tolerance: None,
-        });
+        ir.geometry
+            .vertices
+            .push(Vertex::new(id(VertexId::mint, key), id(PointId::mint, key)));
     }
     let mut rings: Vec<(&str, Vec<CoedgeId>)> = Vec::new();
     for (key, curve, range, [start, end], sense, owner) in sides {
-        ir.geometry.curves.push(Curve {
-            id: id(CurveId::mint, key),
-            source_object: None,
-            parameter_range: None,
-            geometry: CurveGeometry::Solved(curve),
-        });
+        ir.geometry.curves.push(Curve::new(
+            id(CurveId::mint, key),
+            CurveGeometry::Solved(curve),
+        ));
         ir.geometry.edges.push(Edge {
-            id: id(EdgeId::mint, key),
-            carrier: EdgeCarrier::new(Some(id(CurveId::mint, key)), Some(range)).unwrap(),
             ends: Some(EdgeEnds::new(
                 id(VertexId::mint, start),
                 id(VertexId::mint, end),
             )),
-            tolerance: None,
+            ..Edge::new(
+                id(EdgeId::mint, key),
+                EdgeCarrier::new(Some(id(CurveId::mint, key)), Some(range)).unwrap(),
+            )
         });
-        ir.geometry.coedges.push(Coedge {
-            id: id(CoedgeId::mint, key),
-            owner_loop: id(LoopId::mint, owner),
-            edge: id(EdgeId::mint, key),
-            radial_next: id(CoedgeId::mint, key),
+        ir.geometry.coedges.push(Coedge::new(
+            id(CoedgeId::mint, key),
+            id(LoopId::mint, owner),
+            id(EdgeId::mint, key),
+            id(CoedgeId::mint, key),
             sense,
-            pcurves: Vec::new(),
-            use_curve: None,
-        });
+        ));
         match rings.iter_mut().find(|(ring, _)| *ring == owner) {
             Some((_, coedges)) => coedges.push(id(CoedgeId::mint, key)),
             None => rings.push((owner, vec![id(CoedgeId::mint, key)])),
@@ -114,19 +108,16 @@ fn face_on(
             boundary: LoopBoundary::Ring(LoopRing::new(coedges, Vec::new()).unwrap()),
         });
     }
-    ir.geometry.faces.push(Face {
-        id: id(FaceId::mint, "face"),
-        shell: id(ShellId::mint, "shell"),
-        surface: id(SurfaceId::mint, "surface"),
-        sense: Sense::Forward,
-        loops: FaceLoops::classified(
+    ir.geometry.faces.push(Face::new(
+        id(FaceId::mint, "face"),
+        id(ShellId::mint, "shell"),
+        id(SurfaceId::mint, "surface"),
+        Sense::Forward,
+        FaceLoops::classified(
             id(LoopId::mint, outer),
             inner.iter().map(|key| id(LoopId::mint, key)).collect(),
         ),
-        name: None,
-        color: None,
-        tolerance: None,
-    });
+    ));
     (ir, id(FaceId::mint, "face"))
 }
 

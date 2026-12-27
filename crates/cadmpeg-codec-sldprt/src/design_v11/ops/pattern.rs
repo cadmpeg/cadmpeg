@@ -31,9 +31,10 @@ use super::{datum, picks, Reader};
 use crate::carchive::reader::{
     PatternBodyCarrier, TablePatternData, TablePatternSkipped, WalkedEntity, WalkedFill,
 };
-use crate::classification::{classify, FeatureClass};
+use crate::classification::FeatureClass;
 use crate::history::project::pattern::{pattern_form, NativePatternClass};
 use crate::records;
+use crate::records::classify;
 use crate::resolved_features::hops::{self, code};
 use crate::resolved_features::patterns::{PatternDirection, PatternOperands};
 use crate::resolved_features::walked_patterns::{walked_circular, EPS_FULL_TURN_RAD};
