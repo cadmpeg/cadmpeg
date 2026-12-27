@@ -582,6 +582,38 @@ impl<'a> DesignRecords<'a> {
         spanned.contains(definition) || self.spans_marked(&spanned)
     }
 
+    /// The bodies of the definitions `scope` spans that neither a current
+    /// state nor the unproduced set of `scope` lists. §5.1 stops the span at
+    /// a definition stored as a file.
+    pub(crate) fn unplaced_bodies(&self, scope: &DesignScope) -> BTreeSet<&'a BodyId> {
+        let placed = scope
+            .current
+            .iter()
+            .flat_map(|state| &state.bodies)
+            .chain(&scope.unproduced)
+            .collect::<BTreeSet<_>>();
+        self.spanned_bodies(scope, |definition| {
+            definition.id == scope.definition || matches!(definition.storage, Storage::Embedded)
+        })
+        .filter(|body| !placed.contains(body))
+        .collect()
+    }
+
+    /// The bodies that the definitions `scope` spans list, of those that
+    /// `selects` accepts.
+    fn spanned_bodies(
+        &self,
+        scope: &DesignScope,
+        selects: impl Fn(&ProductDefinition) -> bool,
+    ) -> impl Iterator<Item = &'a BodyId> {
+        let spanned = self.spanned_definitions(scope.definition.as_str());
+        let definitions = (spanned.iter())
+            .filter_map(|definition| self.definitions.get(definition).copied())
+            .filter(|definition| selects(definition))
+            .collect::<Vec<_>>();
+        (definitions.into_iter()).flat_map(ProductDefinition::listed_bodies)
+    }
+
     pub(crate) fn spans_marked(&self, spanned: &BTreeSet<&str>) -> bool {
         spanned
             .iter()
@@ -740,7 +772,6 @@ impl CadIr {
     /// that no current state of `scope` lists (§5.5).
     #[must_use]
     pub fn unproduced_bodies(&self, scope: &DesignScope) -> BTreeSet<BodyId> {
-        let spanned = self.spanned_definitions(&scope.definition);
         let current = scope
             .current
             .iter()
@@ -752,14 +783,21 @@ impl CadIr {
             .iter()
             .map(|body| &body.id)
             .collect::<BTreeSet<_>>();
-        self.model
-            .product_definitions
-            .iter()
-            .filter(|definition| spanned.contains(definition.id.as_str()))
-            .flat_map(ProductDefinition::listed_bodies)
+        DesignRecords::new(self)
+            .spanned_bodies(scope, |_| true)
             .filter(|body| held.contains(body) && !current.contains(body))
             .cloned()
             .collect()
+    }
+
+    /// The bodies of the definitions that each design scope spans, and that
+    /// neither a current state nor the unproduced set of the scope lists, in
+    /// the order of the scopes (§5.5).
+    #[must_use]
+    pub fn unplaced_bodies_of_scopes(&self) -> Vec<BTreeSet<&BodyId>> {
+        let records = DesignRecords::new(self);
+        let scopes = self.design.scopes.iter();
+        scopes.map(|scope| records.unplaced_bodies(scope)).collect()
     }
 
     /// The span of every design scope, keyed by the scope's definition, from

@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_asm::history::materialize_record_refs;
 use cadmpeg_core::decode::{work_units, DecodeContext, WorkBudget};
+use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 
 use super::open_history::{self, OpenHistory};
@@ -146,12 +147,10 @@ pub(in crate::feature) fn read(
             let Some(stored) = selectors.get(token) else {
                 continue;
             };
-            let mut selected =
-                match historical::selected(ctx, &table, stream.subtypes, stored, schema) {
-                    Ok(selected) => selected,
-                    Err(error @ CodecError::ResourceLimit(_)) => return Err(error.into()),
-                    Err(_) => continue,
-                };
+            let selected = historical::selected(ctx, &table, stream.subtypes, stored, schema);
+            let Some(mut selected) = readable(selected)? else {
+                continue;
+            };
             for source in &wanted.sources {
                 let key = (token.to_owned(), *source);
                 let Some(edge) = selected.remove(source).filter(|edge| edge.owners == 1) else {
