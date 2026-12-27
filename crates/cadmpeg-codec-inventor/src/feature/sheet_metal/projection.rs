@@ -204,17 +204,12 @@ fn historical_attachment(
     let mut body = None::<&historical::StoredSelector>;
     let mut edges = Vec::new();
     for collection in collections {
-        let Some(selected) = historical::selection_sources(collection, |reference| {
+        let selected = historical::selection_sources(collection, |reference| {
             resolve_property(token, reference.index(), index)
-        }) else {
-            return None;
-        };
+        })?;
         for (item, source) in selected {
-            let Some(selected) =
-                EdgeKey::new(item, source).filter(|selected| selectors.insert(*selected))
-            else {
-                return None;
-            };
+            let selected =
+                EdgeKey::new(item, source).filter(|selected| selectors.insert(*selected))?;
             let key = (token.to_owned(), selected);
             let stored: Vec<_> = inventory
                 .edge_inputs
@@ -232,9 +227,7 @@ fn historical_attachment(
                 if stored.len() != 1 {
                     return None;
                 }
-                let Some(sample) = inventory.edge_inputs.geometry.get(&(key.0, source)) else {
-                    return None;
-                };
+                let sample = inventory.edge_inputs.geometry.get(&(key.0, source))?;
                 edges.push(InputEdge {
                     selector: selected,
                     sample: sample.clone(),
