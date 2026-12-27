@@ -80,8 +80,8 @@ fn the_faces_that_repeat_every_name_are_the_tool_of_a_split_and_the_others_are_c
     };
     assert!(
         loss.contains("f3d:test:face-operand#21")
-            && loss.contains("recipe: 101.")
-            && loss.contains("recipe: 100, 103."),
+            && loss.contains("of its recipe: 101.")
+            && loss.contains("of the recipe: 100, 103."),
         "{loss}"
     );
     let (faces, losses) = tool_faces(&[(100, &[7, 9]), (101, &[8, 9]), (103, &[7, 9])]);
