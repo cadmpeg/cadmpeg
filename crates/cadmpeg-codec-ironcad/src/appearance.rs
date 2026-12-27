@@ -234,8 +234,7 @@ fn parse_smartpaint(payload: &[u8], at: usize) -> Option<SmartPaint> {
     let g = View::f64_le_at(payload, at + DIFFUSE_RGB_OFFSET + 8)?;
     let b = View::f64_le_at(payload, at + DIFFUSE_RGB_OFFSET + 16)?;
     let transparency = View::f64_le_at(payload, at + TRANSPARENCY_OFFSET)?;
-    let alpha = 1.0 - transparency;
-    let color = Color::new(r, g, b, alpha)?;
+    let color = Color::new(r, g, b, transparency)?.invert_alpha();
     let shininess = View::f64_le_at(payload, at + SHININESS_OFFSET).and_then(FiniteReal::new);
     let diffuse_intensity =
         View::f64_le_at(payload, at + DIFFUSE_INTENSITY_OFFSET).and_then(FiniteReal::new);

@@ -2,6 +2,7 @@
 //! Code-built exact-geometry stream payloads (specification §8).
 
 use crate::layout::token;
+use cadmpeg_ir::math::array::{add, sub};
 use cadmpeg_test_support::polyhedron::cross;
 
 pub(crate) const NONE: u32 = u32::MAX;
@@ -499,11 +500,7 @@ pub(crate) fn split_shared_edges(
                 (reverse, &copy.geometry)
             {
                 copy.geometry = crate::brep::model::CurveGeometry::Line {
-                    origin: [
-                        origin[0] + direction[0],
-                        origin[1] + direction[1],
-                        origin[2] + direction[2],
-                    ],
+                    origin: add(*origin, *direction),
                     direction: direction.map(|value| -value),
                 };
             }
@@ -513,8 +510,4 @@ pub(crate) fn split_shared_edges(
         }
     }
     copies
-}
-
-fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
