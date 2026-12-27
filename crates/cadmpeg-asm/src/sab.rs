@@ -957,10 +957,9 @@ pub fn is_attribute_name(name: &str) -> bool {
 
 /// Layout of an attribute record's entity base.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[repr(u8)]
 pub enum AttributeBase {
     /// `reserved, marker, next, previous, owner`.
-    Current = 1,
+    Current,
     /// `reserved, next, previous, owner`.
     Legacy,
     /// `next` first, without owner: the form that early cadmpeg versions wrote.
@@ -1016,15 +1015,6 @@ impl AttributeBase {
             *class = ChunkClass::of(token);
         }
         Self::classify(head)
-    }
-
-    pub(crate) const fn from_bits(bits: u8) -> Option<Self> {
-        match bits {
-            1 => Some(Self::Current),
-            2 => Some(Self::Legacy),
-            3 => Some(Self::Compact),
-            _ => None,
-        }
     }
 }
 

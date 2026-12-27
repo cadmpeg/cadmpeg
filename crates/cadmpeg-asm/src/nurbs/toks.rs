@@ -11,7 +11,7 @@ use crate::nurbs::reader::{checked_knot_layout, BsplineMarker, KnotLayout, Nulla
 use crate::sab::{lex_payload, Token};
 use crate::units::LEN_TO_MM;
 use cadmpeg_core::decode::bounded_len;
-use std::ops::Range;
+use std::ops::{ControlFlow, Range};
 
 pub(crate) struct LexedPayload {
     tokens: Vec<Token>,
@@ -356,20 +356,20 @@ pub(super) fn owned_marker_positions(toks: &[Token]) -> Option<Vec<usize>> {
     let mut out = Vec::new();
     visit_owned_markers(toks, |pos| {
         out.push(pos);
-        None::<()>
+        ControlFlow::<()>::Continue(())
     })?;
     Some(out)
 }
 
 /// Give each marker that the scope owns directly to `visit`, in token order,
-/// until it answers. A marker inside a nested construction belongs to that
+/// until it breaks. A marker inside a nested construction belongs to that
 /// construction (`asm.md` §6.3). An unbalanced stream gives `None`.
 ///
 /// `toks` starts at the `SubtypeOpen` of the scope, or is a bare block list.
 fn visit_owned_markers<T>(
     toks: &[Token],
-    mut visit: impl FnMut(usize) -> Option<T>,
-) -> Option<Option<T>> {
+    mut visit: impl FnMut(usize) -> ControlFlow<T>,
+) -> Option<ControlFlow<T>> {
     let mut depth = 0usize;
     let mut outer = usize::from(matches!(toks.first(), Some(Token::SubtypeOpen)));
     for (pos, token) in toks.iter().enumerate().skip(outer) {
@@ -380,14 +380,14 @@ fn visit_owned_markers<T>(
                 None => outer = outer.checked_sub(1)?,
             },
             _ if depth == 0 && marker_at(toks, pos).is_some() => {
-                if let answer @ Some(_) = visit(pos) {
+                if let answer @ ControlFlow::Break(_) = visit(pos) {
                     return Some(answer);
                 }
             }
             _ => {}
         }
     }
-    Some(None)
+    Some(ControlFlow::Continue(()))
 }
 
 #[derive(Default)]
@@ -867,8 +867,11 @@ impl<'a> SubtypeScope<'a> {
 
     /// Zero-allocation forward search over `nubs`/`nurbs` markers directly
     /// owned by this balanced scope.
-    pub(super) fn find_owned_marker<T>(&self, f: impl FnMut(usize) -> Option<T>) -> Option<T> {
-        visit_owned_markers(self.tokens, f)?
+    pub(super) fn find_owned_marker<T>(&self, mut f: impl FnMut(usize) -> Option<T>) -> Option<T> {
+        visit_owned_markers(self.tokens, |pos| {
+            f(pos).map_or(ControlFlow::Continue(()), ControlFlow::Break)
+        })?
+        .break_value()
     }
 
     /// Stack-buffered reverse search over `nubs`/`nurbs` markers directly owned
@@ -877,7 +880,7 @@ impl<'a> SubtypeScope<'a> {
         let mut markers = SmallMarkers::new();
         visit_owned_markers(self.tokens, |pos| {
             markers.push(pos);
-            None::<()>
+            ControlFlow::<()>::Continue(())
         })?;
         markers.as_slice().iter().copied().rev().find_map(f)
     }

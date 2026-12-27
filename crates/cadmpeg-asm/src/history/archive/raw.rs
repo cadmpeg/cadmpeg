@@ -84,7 +84,7 @@ pub struct RevisionMeta {
     chunk_count: u32,
     flags: u16,
     header_len: u16,
-    attr_layout: u8,
+    attr_layout: Option<AttributeBase>,
     attr_next: Option<SlotId>,
     attr_owner: Option<SlotId>,
     chunk0: Option<ChunkRef>,
@@ -181,7 +181,7 @@ impl RevisionMeta {
     /// Attribute layout of an attribute record.
     #[must_use]
     pub const fn attr_layout(&self) -> Option<AttributeBase> {
-        AttributeBase::from_bits(self.attr_layout)
+        self.attr_layout
     }
 
     /// Chunk `0` when it is a `Token::Ref`, resolved to an entity slot if
@@ -975,7 +975,7 @@ impl<'t, 'g, 'c, 'a> RecordIndexer<'t, 'g, 'c, 'a> {
             chunk_count: u32::try_from(self.chunk_index).ok()?,
             flags,
             header_len,
-            attr_layout: layout.map_or(0, |layout| layout as u8),
+            attr_layout: layout,
             attr_next,
             attr_owner,
             chunk0,

@@ -3,6 +3,8 @@
 //! decode of a whole record table, the decode of one history step and the
 //! parallel predecode all follow it.
 
+use std::collections::hash_map::Entry;
+
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
@@ -199,7 +201,7 @@ impl CarrierReader<'_, '_> {
             return Ok(false);
         };
         let mut unsolved = false;
-        if !carriers.surface_geo.contains_key(&index) {
+        if let Entry::Vacant(shape) = carriers.surface_geo.entry(index) {
             unsolved = !procedural_surface_definition_is_exact_carrier(construction.definition());
             let geometry = if unsolved {
                 SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
@@ -216,7 +218,7 @@ impl CarrierReader<'_, '_> {
                     cache: None,
                 }
             };
-            carriers.surface_geo.insert(index, geometry);
+            shape.insert(geometry);
         }
         carriers.procedural_surface_defs.insert(index, construction);
         Ok(unsolved)

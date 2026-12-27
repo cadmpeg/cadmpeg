@@ -1737,10 +1737,10 @@ struct LoftScale<D, P> {
     flag: i64,
 }
 
-fn loft_scale<D, P, E>(
-    cur: &mut Cur<'_>,
-    mut member: impl FnMut(&mut Cur<'_>) -> Option<Result<EmbeddedLoftProfileMember<D>, E>>,
-    path: impl FnOnce(&mut Cur<'_>) -> Option<P>,
+fn loft_scale<'a, D, P, E>(
+    cur: &mut Cur<'a>,
+    mut member: impl FnMut(&mut Cur<'a>) -> Option<Result<EmbeddedLoftProfileMember<D>, E>>,
+    path: impl FnOnce(&mut Cur<'a>) -> Option<P>,
 ) -> Option<Result<LoftScale<D, P>, E>> {
     let count = cur.take_count()?;
     let mut members = Vec::new();
@@ -1773,11 +1773,11 @@ fn classic_loft_member(
     Some(EmbeddedLoftProfileMember { curve, data })
 }
 
-fn optional_direction(cur: &mut Cur<'_>) -> Option<Option<Vector3>> {
+fn optional_direction(cur: &mut Cur<'_>) -> Option<Nullable<Vector3>> {
     Some(if cur.take_bool()? {
-        Some(Vector3::from(cur.take_vector3()?))
+        Nullable::Value(Vector3::from(cur.take_vector3()?))
     } else {
-        None
+        Nullable::Null
     })
 }
 
@@ -1809,7 +1809,7 @@ fn legacy_loft_scale<D>(
                 data,
             }))
         },
-        |cur| cur.take_curve_block(),
+        Cur::take_curve_block,
     )?;
     Some(scale)
 }
@@ -1889,7 +1889,7 @@ fn revision_loft_profile_data(
             None
         };
         let subdata = loft_subdata_form(cur, true)?;
-        let direction = optional_direction(cur)?;
+        let direction = optional_direction(cur)?.value();
         Some(Ok((asm_extension, subdata, direction)))
     };
     match std::num::NonZeroI64::new(type_code) {
@@ -2030,7 +2030,7 @@ pub(super) fn loft_profile_data(
     let first_flag = cur.take_bool()?;
     let asm_extension = cur.take_long()?;
     let subdata = loft_subdata(cur)?;
-    let direction = optional_direction(cur)?;
+    let direction = optional_direction(cur)?.value();
     Some(ClassicLoftProfileData {
         type_code,
         surface,
@@ -2197,12 +2197,12 @@ fn loft_spl_sur(
 fn revision_loft_path(
     cur: &mut Cur<'_>,
     table: &SubtypeTable,
-) -> Option<Option<EmbeddedRevisionLoftPathCurve>> {
+) -> Option<Nullable<EmbeddedRevisionLoftPathCurve>> {
     if cur.take_word("null_curve") {
-        return Some(None);
+        return Some(Nullable::Null);
     }
     let (geometry, endpoints) = bounded_base_nurbs(cur, table)?;
-    Some(Some(EmbeddedRevisionLoftPathCurve {
+    Some(Nullable::Value(EmbeddedRevisionLoftPathCurve {
         geometry,
         endpoints,
     }))
@@ -2229,7 +2229,7 @@ fn revision_cl_scale(
         Some(Ok(EmbeddedLoftProfileMember { curve, data }))
     };
     let scale = propagate_resource!(loft_scale(cur, member, |cur| {
-        revision_loft_path(cur, table)
+        revision_loft_path(cur, table).map(Nullable::value)
     })?);
     Some(Ok((
         scale.members,
@@ -2681,7 +2681,7 @@ fn revision_skin_member(
         None
     };
     let subdata = loft_subdata_form(cur, true)?;
-    let vector = optional_direction(cur)?;
+    let vector = optional_direction(cur)?.value();
     Some(EmbeddedRevisionSkinMember {
         type_code,
         curve,
@@ -2714,7 +2714,7 @@ fn revision_skin_entry(
     for _ in 0..member_count {
         members.push(revision_skin_member(cur, table, asm_extension_present)?);
     }
-    let (path, path_endpoints) = match revision_loft_path(cur, table)? {
+    let (path, path_endpoints) = match revision_loft_path(cur, table)?.value() {
         Some(path) => (Some(path.geometry), path.endpoints),
         None => (None, [None; 2]),
     };
@@ -4135,60 +4135,48 @@ fn t_spl_sur(
     toks: &[Token],
     table: &SubtypeTable,
 ) -> Option<Result<DecodedProceduralSurface, cadmpeg_core::CodecError>> {
-    enum Layout {
-        Legacy {
-            cache_fit_tolerance: Option<f64>,
-            discontinuities: [Vec<f64>; 6],
-            discontinuity_flag: bool,
-            parameter_ranges: [Option<[f64; 2]>; 2],
-        },
-        Revision(Box<cadmpeg_ir::geometry::revision_forms::RevisionSurfaceForm>),
-    }
-
     let (_, _, scope) = toks::find_owned_subtype_scope(toks, &["t_spl_sur"])?;
     let span = scope.tokens();
     let mut cur = Cur::at(span, 2);
-    let (layout, type_code);
+    let (tail, parameter_ranges, type_code, revision_form);
     if cur.at_integer() {
         let revision = PositiveI64::new(cur.take_long()?)?;
         let RevisionSurfaceTail {
             cache,
-            discontinuities: tail_discontinuities,
+            discontinuities,
             tail_flag,
         } = revision_surface_tail(&mut cur)?;
-        let bounds = cur.take_optional_bounds()?;
+        let bounds @ [u0, u1, v0, v1] = cur.take_optional_bounds()?;
         type_code = cur.take_enum()?;
-        layout = Layout::Revision(Box::new(
-            cadmpeg_ir::geometry::revision_forms::RevisionSurfaceForm {
-                revision,
-                support_bounds: bounds,
-                reference_endpoints: [None; 2],
-                second_endpoints: [None; 2],
-                flags: Vec::new(),
-                cache: cache.into_form()?,
-                discontinuities: tail_discontinuities,
-                tail_flag,
-                trailing_flags: Vec::new(),
-            },
-        ));
-    } else {
-        let LegacySurfaceTail {
-            cache_fit_tolerance,
+        parameter_ranges = [[u0, u1], [v0, v1]].map(|bounds| match bounds {
+            [Some(low), Some(high)] if low <= high => Some([low, high]),
+            _ => None,
+        });
+        tail = LegacySurfaceTail {
+            cache_fit_tolerance: None,
+            discontinuities: copy_revision_discontinuities(&discontinuities),
+            discontinuity_flag: tail_flag,
+        };
+        revision_form = Some(cadmpeg_ir::geometry::revision_forms::RevisionSurfaceForm {
+            revision,
+            support_bounds: bounds,
+            reference_endpoints: [None; 2],
+            second_endpoints: [None; 2],
+            flags: Vec::new(),
+            cache: cache.into_form()?,
             discontinuities,
-            discontinuity_flag,
-        } = legacy_surface_tail(&mut cur)?;
+            tail_flag,
+            trailing_flags: Vec::new(),
+        });
+    } else {
+        tail = legacy_surface_tail(&mut cur)?;
         let mut take_range = || {
             let stored = [cur.take_f64()?, cur.take_f64()?];
             Some((stored != NO_RECORDED_RANGE).then_some(stored.map(|bound| bound * LEN_TO_MM)))
         };
-        let parameter_ranges = [take_range()?, take_range()?];
+        parameter_ranges = [take_range()?, take_range()?];
         type_code = cur.take_long()?;
-        layout = Layout::Legacy {
-            cache_fit_tolerance,
-            discontinuities,
-            discontinuity_flag,
-            parameter_ranges,
-        };
+        revision_form = None;
     }
     if !matches!(cur.peek(), Some(Token::SubtypeOpen)) {
         return None;
@@ -4212,18 +4200,6 @@ fn t_spl_sur(
     cur.bump();
     let trailing_value = cur.take_long()?;
     cur.at_scope_end().then_some(())?;
-    let parameter_ranges = match &layout {
-        Layout::Legacy {
-            parameter_ranges, ..
-        } => *parameter_ranges,
-        Layout::Revision(form) => {
-            let [u0, u1, v0, v1] = form.support_bounds;
-            [[u0, u1], [v0, v1]].map(|bounds| match bounds {
-                [Some(low), Some(high)] if low <= high => Some([low, high]),
-                _ => None,
-            })
-        }
-    };
     if parameter_ranges
         .iter()
         .flatten()
@@ -4231,35 +4207,21 @@ fn t_spl_sur(
     {
         return None;
     }
-    Some(Ok(match layout {
-        Layout::Legacy {
-            cache_fit_tolerance,
-            discontinuities,
-            discontinuity_flag,
+    let revision = revision_form.is_some();
+    let definition =
+        DecodedProceduralSurfaceDefinition::TSpline(Box::new(EmbeddedTSplineSurface {
             parameter_ranges,
-        } => DecodedProceduralSurface::legacy(
-            DecodedProceduralSurfaceDefinition::TSpline(Box::new(EmbeddedTSplineSurface {
-                parameter_ranges,
-                type_code,
-                subtransform,
-                trailing_value,
-                discontinuities,
-                discontinuity_flag,
-                revision_form: None,
-            })),
-            cache_fit_tolerance,
-        ),
-        Layout::Revision(form) => DecodedProceduralSurface::revision(
-            DecodedProceduralSurfaceDefinition::TSpline(Box::new(EmbeddedTSplineSurface {
-                parameter_ranges,
-                type_code,
-                subtransform,
-                trailing_value,
-                discontinuities: copy_revision_discontinuities(&form.discontinuities),
-                discontinuity_flag: form.tail_flag,
-                revision_form: Some(*form),
-            })),
-        ),
+            type_code,
+            subtransform,
+            trailing_value,
+            discontinuities: tail.discontinuities,
+            discontinuity_flag: tail.discontinuity_flag,
+            revision_form,
+        }));
+    Some(Ok(if revision {
+        DecodedProceduralSurface::revision(definition)
+    } else {
+        DecodedProceduralSurface::legacy(definition, tail.cache_fit_tolerance)
     }))
 }
 
