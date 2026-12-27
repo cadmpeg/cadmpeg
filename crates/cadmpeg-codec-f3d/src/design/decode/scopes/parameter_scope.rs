@@ -523,12 +523,8 @@ fn read_streams(
         );
         bind_reciprocal_hole_thread_suppression(bytes, &mut out[stream_scope_start..], &mut losses);
         if mode == PrereqMode::FullDesign {
-            let unread = records_without_scope(
-                bytes,
-                &records,
-                &stream_types,
-                &out[stream_scope_start..],
-            );
+            let unread =
+                records_without_scope(bytes, &records, &stream_types, &out[stream_scope_start..]);
             if !unread.is_empty() {
                 let listed =
                     crate::design::decode::meta::metadata_for_bulk_stream(scan, &entry.name)?
