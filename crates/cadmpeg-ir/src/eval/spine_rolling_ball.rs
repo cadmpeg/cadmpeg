@@ -1994,6 +1994,203 @@ mod tests {
     }
 
     #[test]
+    fn a_spine_blend_has_the_partials_of_its_points() {
+        use crate::geometry::blends::{BlendCrossSection, BlendRadiusLaw, BlendSupport};
+        use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition as Definition;
+        use crate::geometry::{Curve, CurveGeometry, ProceduralSurface, Surface};
+        use crate::ids::ProceduralSurfaceId;
+
+        fn add_curve(ir: &mut crate::CadIr, name: &str, geometry: SolvedCurveGeometry) -> CurveId {
+            let id = CurveId::mint(format!("test:blend:{name}#0")).unwrap();
+            ir.geometry.curves.push(Curve {
+                id: id.clone(),
+                source_object: None,
+                parameter_range: None,
+                geometry: CurveGeometry::Solved(geometry),
+            });
+            id
+        }
+        fn add_surface(
+            ir: &mut crate::CadIr,
+            name: &str,
+            solved: SolvedSurfaceGeometry,
+        ) -> SurfaceId {
+            let id = SurfaceId::mint(format!("test:blend:{name}#0")).unwrap();
+            ir.geometry.surfaces.push(Surface {
+                id: id.clone(),
+                source_object: None,
+                geometry: SurfaceGeometry::Solved(solved),
+            });
+            id
+        }
+        fn add_blend(
+            ir: &mut crate::CadIr,
+            name: &str,
+            supports: [Option<SurfaceId>; 2],
+            spine: CurveId,
+            radius: f64,
+        ) -> SurfaceId {
+            let id = SurfaceId::mint(format!("test:blend:{name}#0")).unwrap();
+            let construction =
+                ProceduralSurfaceId::mint(format!("test:blend:{name}-construction#0")).unwrap();
+            ir.geometry.surfaces.push(Surface {
+                id: id.clone(),
+                source_object: None,
+                geometry: SurfaceGeometry::Procedural {
+                    construction: construction.clone(),
+                    cache: None,
+                },
+            });
+            let payload = BlendSurfacePayload::try_new(
+                supports.map(|support| {
+                    support.map(|surface| BlendSupport {
+                        surface,
+                        reversed: false,
+                    })
+                }),
+                Some(spine),
+                BlendRadiusLaw::Constant {
+                    signed_radius: crate::scalar::Length::new(radius).unwrap(),
+                },
+                BlendCrossSection::Circular,
+                None,
+            )
+            .unwrap();
+            ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
+                construction,
+                Definition::Blend(payload),
+                None,
+            ));
+            id
+        }
+        let arch = |poles: [[f64; 3]; 3]| {
+            SolvedCurveGeometry::Nurbs(
+                NurbsCurve::from_lanes(
+                    2,
+                    vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                    poles.map(Point3::from).to_vec(),
+                    None,
+                    false,
+                )
+                .unwrap(),
+            )
+        };
+        let round = |radius: f64, height: f64| {
+            SolvedCurveGeometry::Circle(
+                crate::geometry::analytic::CircleCurve::try_new(
+                    Point3::new(0.0, 0.0, height),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                    radius,
+                )
+                .unwrap(),
+            )
+        };
+        let plane = |normal: Vector3, reference: Vector3| {
+            SolvedSurfaceGeometry::Plane(
+                PlaneSurface::try_new(Point3::new(0.0, 0.0, 0.0), normal, reference).unwrap(),
+            )
+        };
+        let up = Vector3::new(0.0, 0.0, 1.0);
+        let along = Vector3::new(1.0, 0.0, 0.0);
+        let mut cases = Vec::new();
+
+        let mut ir = crate::CadIr::empty();
+        let supports = [
+            add_surface(&mut ir, "upright", cylinder(up, along, 30.0)),
+            add_surface(
+                &mut ir,
+                "across",
+                cylinder(along, Vector3::new(0.0, 1.0, 0.0), 20.0),
+            ),
+        ];
+        let spine = arch([[28.2, 20.7, 14.0], [29.4, 19.2, 16.2], [30.4, 17.4, 18.0]]);
+        let spine = add_curve(&mut ir, "spine", spine);
+        let blend = add_blend(&mut ir, "blend", supports.map(Some), spine, 5.0);
+        cases.push(("crossing cylinders", ir, blend));
+
+        for rational in [false, true] {
+            let (mut ir, [sweep, _]) = swept_circle_model(2.0, 0.5, rational);
+            let tilted = plane(Vector3::new(0.0, 0.8, 0.6), along);
+            let tilted = add_surface(&mut ir, "tilted", tilted);
+            let on_center = |angle: f64| {
+                let y = 3.5 * angle.sin();
+                [-3.0 + 3.5 * angle.cos(), y, (1.0 - 0.8 * y) / 0.6]
+            };
+            let spine = arch([0.2, 0.5, 0.8].map(on_center));
+            let spine = add_curve(&mut ir, "spine", spine);
+            let blend = add_blend(&mut ir, "blend", [Some(sweep), Some(tilted)], spine, 1.0);
+            cases.push(("offset sweep and plane", ir, blend));
+        }
+
+        let mut ir = crate::CadIr::empty();
+        let axis = || NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false);
+        let rows = [
+            [[0.0, -5.0, -5.0], [1.0, -5.0, 5.0]],
+            [[0.5, 5.0, -5.0], [-0.5, 5.0, 5.0]],
+        ];
+        let rows = rows.map(|row| row.map(Point3::from).to_vec()).to_vec();
+        let twisted =
+            NurbsSurface::new(axis(), axis(), NurbsPoleGrid::Polynomial { rows }, false).unwrap();
+        let supports = [
+            add_surface(&mut ir, "twisted", SolvedSurfaceGeometry::Nurbs(twisted)),
+            add_surface(&mut ir, "floor", plane(up, along)),
+        ];
+        let spine = arch([[1.4, -2.0, 1.0], [1.2, 0.0, 1.0], [1.1, 2.0, 1.0]]);
+        let spine = add_curve(&mut ir, "spine", spine);
+        let blend = add_blend(&mut ir, "blend", supports.map(Some), spine, 1.0);
+        cases.push(("twisted patch and plane", ir, blend));
+
+        let mut ir = crate::CadIr::empty();
+        let edge = add_curve(&mut ir, "edge", round(10.0, 3.0));
+        let edge = add_blend(&mut ir, "cliff", [None, None], edge, 0.0);
+        let floor = add_surface(&mut ir, "floor", plane(up, along));
+        let spine = arch([[11.8, -1.0, 2.0], [11.9, 0.5, 2.1], [11.6, 2.0, 1.9]]);
+        let spine = add_curve(&mut ir, "spine", spine);
+        let blend = add_blend(&mut ir, "blend", [Some(edge), Some(floor)], spine, 2.0);
+        cases.push(("circular edge and plane", ir, blend));
+
+        for (name, ir, blend) in cases {
+            let index = crate::index::ModelIndex::build(&ir);
+            let at = |u: f64, v: f64| {
+                crate::eval::model_surface_point_by_id(
+                    EvaluationAdmission::Standard,
+                    &index,
+                    &blend,
+                    u,
+                    v,
+                )
+                .unwrap_or_else(|failure| panic!("{name} at {u}, {v}: {failure:?}"))
+                .get()
+            };
+            for [u, v] in [[0.3, 0.25], [0.5, 0.5], [0.7, 0.0], [0.6, 1.0]] {
+                let partials = crate::eval::model_surface_partials_by_id(
+                    EvaluationAdmission::Standard,
+                    &index,
+                    &blend,
+                    u,
+                    v,
+                )
+                .unwrap_or_else(|failure| panic!("{name} at {u}, {v}: {failure:?}"));
+                assert!(distance(partials.point.get(), at(u, v)) < 1.0e-9);
+                let step = 1.0e-4;
+                let slope = |[du, dv]: [f64; 2]| {
+                    super::difference(at(u + du, v + dv), at(u - du, v - dv)).scale(0.5 / step)
+                };
+                for (stated, expected) in [
+                    (partials.du.get(), slope([step, 0.0])),
+                    (partials.dv.get(), slope([0.0, step])),
+                ] {
+                    assert!(
+                        (stated - expected).norm() < 1.0e-5 * (1.0 + expected.norm()),
+                        "{name} at {u}, {v}: {stated:?} {expected:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_spine_closes_where_its_domain_ends_at_its_start() {
         let closes = |spine: NurbsCurve| {
             let domain = crate::eval::nurbs_curve_parameter_domain(&spine).unwrap();
@@ -2016,6 +2213,55 @@ mod tests {
         assert!(closes(ring(1, vec![0.0, 0.0, 1.0, 2.0, 3.0, 3.0])));
         assert!(!closes(ring(2, vec![0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0])));
         assert!(!closes(chart_along_y(0.0, 0.0)));
+    }
+
+    #[test]
+    fn a_spine_closes_within_the_rounding_of_its_distance_from_the_origin() {
+        let closes = |x: f64, gap: f64| {
+            let poles = vec![
+                Point3::new(x, 0.0, 0.0),
+                Point3::new(x, 10.0, 0.0),
+                Point3::new(x, 0.0, 10.0),
+                Point3::new(x, gap, 0.0),
+            ];
+            let knots = vec![0.0, 0.0, 1.0, 2.0, 3.0, 3.0];
+            super::spine_closes(
+                crate::eval::admission::EvaluationAdmission::Standard,
+                &SolvedCurveGeometry::Nurbs(
+                    NurbsCurve::from_lanes(1, knots, poles, None, false).unwrap(),
+                ),
+                [0.0, 3.0],
+            )
+            .unwrap()
+        };
+        assert!(closes(1.0e5, 5.0e-9));
+        assert!(!closes(0.0, 5.0e-10));
+    }
+
+    #[test]
+    fn a_closed_chart_is_smooth_at_its_seam() {
+        let ring = NurbsCurve::from_lanes(
+            1,
+            vec![0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 4.0],
+            vec![
+                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(1.0, 0.0, 0.0),
+                Point3::new(1.0, 1.0, 0.0),
+                Point3::new(0.0, 1.0, 0.0),
+                Point3::new(0.0, 0.0, 0.0),
+            ],
+            None,
+            false,
+        )
+        .unwrap();
+        let chart = SmoothChart::of(&ring).unwrap();
+        let [(start, leaving), (end, arriving)] = [0.0, 4.0].map(|u| chart.sample(u));
+        assert!(distance(start, end) < 1.0e-12);
+        assert!(
+            (leaving - arriving).norm() < 1.0e-12,
+            "{leaving:?} {arriving:?}"
+        );
+        assert!((leaving - Vector3::new(0.75, -0.75, 0.0)).norm() < 1.0e-12);
     }
 
     fn chart_along_y(x: f64, z: f64) -> NurbsCurve {
@@ -2197,6 +2443,60 @@ mod tests {
             .unwrap();
 
         assert!(distance(point, contact) < 1.0e-12);
+    }
+
+    #[test]
+    fn an_intersection_past_the_border_of_a_patch_has_no_point() {
+        let wall = plane_and_nurbs_wall()[1].clone();
+        let across = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            PlaneSurface::try_new(
+                Point3::new(0.0, 5.0, 0.0),
+                Vector3::new(0.0, 1.0, 0.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .unwrap(),
+        ));
+        let geometry = [wall, across];
+        let at = |z| intersection_point(supports(&geometry), Point3::new(0.0, 5.0, z)).unwrap();
+        assert_eq!(at(49.5), Some(Point3::new(0.0, 5.0, 49.5)));
+        assert_eq!(at(50.5), None);
+    }
+
+    #[test]
+    fn surfaces_that_touch_along_a_line_have_its_points_and_its_direction() {
+        let round = cylinder(
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            1.0,
+        );
+        let plane = SolvedSurfaceGeometry::Plane(
+            PlaneSurface::try_new(
+                Point3::new(1.0, 0.0, 0.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                Vector3::new(0.0, 1.0, 0.0),
+            )
+            .unwrap(),
+        );
+        let geometry = [
+            SurfaceGeometry::Solved(round),
+            SurfaceGeometry::Solved(plane),
+        ];
+        for seed in [
+            Point3::new(1.0, 0.001, 3.0),
+            Point3::new(1.0005, 0.0, 3.0),
+            Point3::new(1.0, 0.0, 3.0),
+        ] {
+            let (point, tangent) = super::surface_intersection_point_near(
+                EvaluationAdmission::Standard,
+                [&geometry[0], &geometry[1]],
+                seed,
+                seed,
+            )
+            .unwrap()
+            .unwrap_or_else(|| panic!("no contact from {seed:?}"));
+            assert!(distance(point, Point3::new(1.0, 0.0, 3.0)) < 1.0e-4);
+            assert!(tangent.z.abs() > 1.0 - 1.0e-6, "{tangent:?}");
+        }
     }
 
     #[test]

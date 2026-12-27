@@ -302,6 +302,31 @@ mod tests {
     }
 
     #[test]
+    fn a_curve_that_leaves_and_arrives_backwards_is_not_an_offset() {
+        let ends = |v: f64, tangent: f64| {
+            let tangent = Point2::new(tangent, 0.0);
+            EndFrames::new([
+                [Point2::new(0.0, v), tangent],
+                [Point2::new(10.0, v), tangent],
+            ])
+            .unwrap()
+        };
+        assert_eq!(offset(&ends(0.0, 1.0), &ends(5.0, 1.0), 0.0), Some(5.0));
+        assert_eq!(offset(&ends(0.0, 1.0), &ends(5.0, -1.0), 0.0), None);
+    }
+
+    #[test]
+    fn a_closed_offset_has_one_distance_in_both_directions() {
+        let ring = |u: f64, tangent: f64| {
+            let end = [Point2::new(u, 0.0), Point2::new(0.0, tangent)];
+            EndFrames::new([end, end]).unwrap()
+        };
+        for result in [ring(8.0, 1.0), ring(8.0, -1.0)] {
+            assert_eq!(offset(&ring(10.0, 1.0), &result, 0.0), Some(2.0));
+        }
+    }
+
+    #[test]
     fn a_short_leg_turns_by_the_tolerance_at_most() {
         let line = |v: f64, turn: f64| {
             bezier(vec![
