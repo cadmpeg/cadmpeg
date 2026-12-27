@@ -3,7 +3,7 @@
 use super::{decode, encode};
 
 #[test]
-fn a_value_rounds_to_the_nearest_even_binary16() {
+fn half_bits_round_to_nearest_even() {
     assert_eq!(encode(0.0), 0x0000);
     assert_eq!(encode(-0.0), 0x8000);
     assert_eq!(encode(1.0), 0x3C00);
@@ -16,7 +16,7 @@ fn a_value_rounds_to_the_nearest_even_binary16() {
 }
 
 #[test]
-fn binary16_values() {
+fn half_values() {
     assert_eq!(decode(0x3C00), 1.0);
     assert_eq!(decode(0xC000), -2.0);
     assert_eq!(decode(0x3555), 0.333_251_953_125);
