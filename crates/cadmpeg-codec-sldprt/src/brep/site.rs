@@ -292,6 +292,32 @@ pub(crate) fn bind_body_facts(
     }
 }
 
+/// The sequence numbers that the topology records of one stream state, each
+/// with the attribute number of its record. Both count within the stream.
+#[derive(Debug, Default, Clone)]
+pub(crate) struct StreamSequences {
+    /// The site qualifiers that the entity ids of the stream end with.
+    pub(crate) tail: String,
+    pub(crate) faces: Vec<(u32, u32)>,
+    pub(crate) edges: Vec<(u32, u32)>,
+    pub(crate) vertices: Vec<(u32, u32)>,
+}
+
+/// The sequence numbers of the streams whose bodies one [`Brep`] holds.
+#[derive(Debug, Default, Clone)]
+pub(crate) struct Sequences {
+    pub(crate) active: StreamSequences,
+    /// Those of the streams that were merged into it.
+    pub(crate) merged: Vec<StreamSequences>,
+}
+
+impl Sequences {
+    pub(crate) fn merge(&mut self, other: Self) {
+        self.merged.push(other.active);
+        self.merged.extend(other.merged);
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct HostExtras {
     pub(crate) unknowns: Vec<UnknownRecord>,
@@ -300,9 +326,7 @@ pub(crate) struct HostExtras {
     pub(crate) native_face_identities: Vec<attrib::NativeIdentity<FaceId>>,
     pub(crate) face_keys: Vec<(FaceId, u32)>,
     pub(crate) native_body_identities: Vec<attrib::NativeIdentity<BodyId>>,
-    pub(crate) face_bridge_sequences: Vec<(u32, u32)>,
-    pub(crate) edge_use_sequences: Vec<(u32, u32)>,
-    pub(crate) vertex_use_sequences: Vec<(u32, u32)>,
+    pub(crate) sequences: StreamSequences,
     pub(crate) body_modifiers: Vec<attrib::BodyModifier>,
     pub(crate) losses: Vec<LossNote>,
     pub(crate) approximations: super::approximation::ApproximationCounts,
@@ -335,9 +359,7 @@ pub(crate) struct Brep {
     pub(crate) face_keys: Vec<(FaceId, u32)>,
     pub(crate) native_body_identities: Vec<attrib::NativeIdentity<BodyId>>,
     pub(crate) body_linear_precisions: Vec<cadmpeg_ir::scalar::PositiveLength>,
-    pub(crate) face_bridge_sequences: Vec<(u32, u32)>,
-    pub(crate) edge_use_sequences: Vec<(u32, u32)>,
-    pub(crate) vertex_use_sequences: Vec<(u32, u32)>,
+    pub(crate) sequences: Sequences,
     pub(crate) body_modifiers: Vec<attrib::BodyModifier>,
     pub(crate) losses: Vec<LossNote>,
     pub(crate) given_up: Vec<GivenUpPart>,
@@ -382,9 +404,10 @@ impl Brep {
             face_keys: extras.face_keys,
             native_body_identities: extras.native_body_identities,
             body_linear_precisions: body_linear_precision.into_iter().collect(),
-            face_bridge_sequences: extras.face_bridge_sequences,
-            edge_use_sequences: extras.edge_use_sequences,
-            vertex_use_sequences: extras.vertex_use_sequences,
+            sequences: Sequences {
+                active: extras.sequences,
+                merged: Vec::new(),
+            },
             body_modifiers: extras.body_modifiers,
             losses: extras.losses,
             given_up,
@@ -494,6 +517,11 @@ impl Brep {
             if let Some(target) = &mut modifier.target {
                 *target = qualified_reference(target, site);
             }
+        }
+        let Sequences { active, merged } = &mut self.sequences;
+        for sequences in std::iter::once(active).chain(merged) {
+            sequences.tail.push('@');
+            sequences.tail.push_str(site);
         }
         for record in &mut self.unknowns {
             let id = qualified(record.id(), &tail);

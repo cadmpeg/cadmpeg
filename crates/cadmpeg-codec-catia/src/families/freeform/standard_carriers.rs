@@ -1311,14 +1311,7 @@ impl<'a> CarrierResolver<'a> {
                     wrapped = true;
                 }
                 (0x82, 0x25) => {
-                    match record.family() {
-                        ConsolidatedFamily::A => {
-                            crate::families::consolidated::records::class25::parse_a(&payload)
-                        }
-                        ConsolidatedFamily::B => {
-                            crate::families::consolidated::records::class25::parse(&payload)
-                        }
-                    }?;
+                    crate::families::consolidated::records::class25::parse(&payload)?;
                     sampled = Some(record.byte_offset());
                 }
                 _ => return None,

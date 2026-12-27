@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::super::super::graph::{
-    B5Face, B5Graph, B5IncidenceLane, B5LogicalVertex, B5Loop, B5OpaquePcurve,
-    B5ParameterIncidence, B5Pcurve, B5PcurveParameterization, B5SphereGreatCirclePcurve, B5Surface,
+    controls::B5FramingControl, B5Face, B5Graph, B5IncidenceLane, B5LogicalVertex, B5Loop,
+    B5OffsetCarrierKind, B5OffsetSurface, B5OpaquePcurve, B5ParameterIncidence, B5Pcurve,
+    B5PcurveParameterization, B5SphereGreatCirclePcurve, B5Surface,
 };
 use super::super::surfaces::{rational_arc, revolve_nurbs};
 use crate::families::b5::graph::vertex_refs::B5VertexRef;
@@ -65,10 +66,11 @@ fn walk_along_one_pcurve() -> B5Graph {
                 direction_v: crate::test_support::test_b5::exact_unit([0.0, 1.0, 0.0]),
                 u_range: crate::test_support::test_b5::increasing([-1.0, 1.0]),
                 v_range: crate::test_support::test_b5::increasing([-1.0, 1.0]),
+                chart_scale: cadmpeg_ir::scalar::PositiveReal::ONE,
             },
         )]),
         surface_aliases: BTreeMap::new(),
-        placed_surfaces: std::collections::BTreeSet::new(),
+        surface_copies: BTreeMap::new(),
         chart_senses: BTreeMap::new(),
         offset_surfaces: BTreeMap::new(),
         extrusion_surfaces: BTreeMap::new(),
@@ -250,8 +252,7 @@ fn exact_revolution_builders_reject_unbounded_subdivision_counts() {
     .is_none());
 }
 
-#[test]
-fn reversed_principal_sphere_great_circle_passes_neutral_validation() {
+fn great_circle_walk_on_a_sphere() -> B5Graph {
     let chart_scale = 8.0;
     let radius = 5.0;
     let sphere = B5Surface::Sphere {
@@ -292,7 +293,7 @@ fn reversed_principal_sphere_great_circle_passes_neutral_validation() {
     let point_at = |angle: f64| {
         crate::test_support::test_b5::point([radius * angle.cos(), radius * angle.sin(), 0.0])
     };
-    let graph = B5Graph {
+    B5Graph {
         complete: true,
         faces: vec![B5Face {
             object_id: 1,
@@ -319,7 +320,7 @@ fn reversed_principal_sphere_great_circle_passes_neutral_validation() {
         implicit_pcurves: BTreeMap::new(),
         surfaces: BTreeMap::from([(2, sphere)]),
         surface_aliases: BTreeMap::new(),
-        placed_surfaces: std::collections::BTreeSet::new(),
+        surface_copies: BTreeMap::new(),
         chart_senses: BTreeMap::new(),
         offset_surfaces: BTreeMap::new(),
         extrusion_surfaces: BTreeMap::new(),
@@ -342,7 +343,12 @@ fn reversed_principal_sphere_great_circle_passes_neutral_validation() {
         vertex_residuals: BTreeMap::new(),
         vertex_gaps: BTreeMap::new(),
         profiles: BTreeMap::new(),
-    };
+    }
+}
+
+#[test]
+fn reversed_principal_sphere_great_circle_passes_neutral_validation() {
+    let graph = great_circle_walk_on_a_sphere();
     let payload = UnknownId::mint("catia:test:unknown#catia:test-payload".to_string())
         .expect("identity grammar");
     let mut ir = CadIr::empty();
@@ -358,7 +364,7 @@ fn reversed_principal_sphere_great_circle_passes_neutral_validation() {
         )
         .expect("transfer the B5 topology"));
     });
-    let report = cadmpeg_ir::validate::validate_neutral(&ir).expect("validate neutral model");
+    let report = cadmpeg_check::validate::validate_neutral(&ir).expect("validate neutral model");
     let geometry_errors: Vec<_> = report
         .findings
         .iter()
@@ -372,4 +378,200 @@ fn reversed_principal_sphere_great_circle_passes_neutral_validation() {
         .map(|finding| (finding.rule.as_str(), finding.entity.as_deref()))
         .collect();
     assert_eq!(geometry_errors, Vec::<(&str, Option<&str>)>::new());
+}
+
+#[test]
+fn a_face_on_a_sphere_without_an_outer_loop_is_withheld() {
+    let mut graph = great_circle_walk_on_a_sphere();
+    graph
+        .loops
+        .get_mut(&3)
+        .expect("required loop")
+        .metadata
+        .framing_controls[1] = B5FramingControl::Control03;
+    let mut refusal = crate::nurbs::LaneRefusals::new();
+    let transferred = crate::test_support::with_service_context(|ctx| {
+        transfer(
+            &mut CadIr::empty(),
+            &mut AnnotationBuilder::new(),
+            &graph,
+            &UnknownId::mint("catia:test:unknown#catia:test-payload".to_string())
+                .expect("identity grammar"),
+            &mut refusal,
+            &mut crate::admission::FamilyEntityAdmission::new(ctx),
+        )
+    })
+    .expect("transfer the B5 topology");
+    assert!(!transferred);
+    assert_eq!(
+        refusal
+            .take_notes()
+            .iter()
+            .map(|note| note.code.local_code().to_owned())
+            .collect::<Vec<_>>(),
+        ["topology.b5-faces-withheld"]
+    );
+}
+
+#[test]
+fn a_pcurve_on_a_rolling_ball_without_a_width_is_withheld() {
+    use cadmpeg_ir::geometry::blends::RollingBallJetStations;
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+
+    let stream = crate::test_support::test_e5::e5_d8_rolling_ball_stream();
+    let Some(ProceduralSurfaceDefinition::RollingBallJet(constant)) =
+        crate::families::e5::records::e5_rolling_ball_jets(&stream)[0].definition()
+    else {
+        panic!("rolling-ball definition")
+    };
+    let mut stations = constant.stations().to_vec();
+    let site = &mut stations[1].site;
+    let center = site.center.get();
+    for limit in [&mut site.first_limit, &mut site.second_limit] {
+        let at = limit.get();
+        *limit = crate::test_support::test_b5::point([
+            2.0 * at.x - center.x,
+            2.0 * at.y - center.y,
+            2.0 * at.z - center.z,
+        ]);
+    }
+    let definition = ProceduralSurfaceDefinition::RollingBallJet(
+        RollingBallJetStations::from_parts(constant.degree(), stations)
+            .expect("stations with two radii"),
+    );
+    let mut graph = walk_along_one_pcurve();
+    graph.surfaces.insert(
+        10,
+        B5Surface::RollingBall {
+            carrier_object_id: 10,
+            definition: Box::new(definition),
+        },
+    );
+    let (ir, notes) = transferred(&graph);
+    assert_eq!(ir.geometry.faces.len(), 1);
+    assert!(ir
+        .geometry
+        .coedges
+        .iter()
+        .all(|coedge| coedge.pcurves.is_empty()));
+    assert!(notes
+        .iter()
+        .any(|note| note.code.local_code() == "geometry.pcurve-source-use-untransferred"));
+}
+
+#[test]
+fn a_cone_reports_the_offset_construction_that_its_chart_does_not_state() {
+    use crate::test_support::test_b5::{
+        finite, finite_vector, frame, increasing, point, positive, unit,
+    };
+    use cadmpeg_ir::geometry::analytic::ConeSurface;
+
+    let radial_angle = 0.25_f64;
+    let cone = B5Surface::Cone {
+        origin: point([0.0; 3]),
+        frame: frame([0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+        direction_y: unit([0.0, 1.0, 0.0]),
+        radial_angle: cadmpeg_ir::scalar::PositiveAngle::new(radial_angle).expect("angle"),
+        reference_radius: finite(2.0),
+        angular_range: increasing([-1.0, 1.0]),
+        slant_range: increasing([0.0, 1.0]),
+        slant_shift: finite(0.0),
+        angular_scale: positive(1.0),
+        angular_domain: increasing([-1.0, 1.0]),
+        chart_scale: cadmpeg_ir::scalar::PositiveReal::ONE,
+        surface: ConeSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+            cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+            2.0,
+            1.0,
+            std::f64::consts::FRAC_PI_2 - radial_angle,
+        )
+        .ok(),
+    };
+    let mut graph = walk_along_one_pcurve();
+    graph.surfaces = BTreeMap::from([(10, cone.clone()), (11, cone)]);
+    graph
+        .pcurves
+        .get_mut(&20)
+        .expect("required pcurve")
+        .control_points = vec![finite_vector([0.0, 0.0]), finite_vector([0.0, 1.0])];
+    let (sine, cosine) = radial_angle.sin_cos();
+    let vertex = |object_id, slant: f64| B5LogicalVertex {
+        object_id,
+        point: point([2.0 + slant * cosine, 0.0, slant * sine]),
+    };
+    graph.vertices = crate::families::b5::graph::vertex_refs::B5Vertices::try_new(
+        Vec::new(),
+        vec![vertex(50, 0.0), vertex(51, 0.5), vertex(52, 1.0)],
+        graph.vertices.edges().clone(),
+    )
+    .expect("valid vertex bindings");
+    graph.offset_surfaces.insert(
+        10,
+        B5OffsetSurface {
+            object_id: 10,
+            carrier_surface: 10,
+            source_surface: 11,
+            distance: finite(1.0),
+            carrier_kind: B5OffsetCarrierKind::Cone,
+            parameter_bounds: [increasing([-1.0, 1.0]), increasing([0.0, 1.0])],
+        },
+    );
+    let (ir, notes) = transferred(&graph);
+    assert!(ir.geometry.procedural_surfaces.is_empty());
+    assert_eq!(
+        notes
+            .iter()
+            .filter(|note| note.code
+                == crate::loss::CatiaLossCode::GeometryB5ConeOffsetNotTransferred.kind())
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn supports_with_one_pair_of_ends_and_different_paths_do_not_agree() {
+    use crate::families::b5::transfer::edges::{b5_supports_agree, SupportLifts};
+    use crate::families::b5::transfer::SurfacePlan;
+    use crate::test_support::test_b5::finite_pair;
+    use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
+    use cadmpeg_ir::math::{Point2, Vector3};
+
+    let surfaces = BTreeMap::from([(
+        1,
+        SurfacePlan {
+            geometry: crate::test_support::test_geometry::plane(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            ),
+            procedure: None,
+        },
+    )]);
+    let range = finite_pair([0.0, 1.0]);
+    let arch = |height: f64| {
+        let nurbs = PcurveNurbs::from_lanes(
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            vec![
+                Point2::new(0.0, 0.0),
+                Point2::new(0.5, height),
+                Point2::new(1.0, 0.0),
+            ],
+            None,
+            false,
+        )
+        .expect("pcurve");
+        (PcurveGeometry::Nurbs { nurbs }, false, range)
+    };
+    let pcurves = BTreeMap::from([(1, arch(0.0)), (2, arch(1.0e-6)), (3, arch(1.0))]);
+    let agree = |other| {
+        crate::test_support::with_service_context(|ctx| {
+            let lifts = SupportLifts::new(ctx, &surfaces, &pcurves);
+            b5_supports_agree(&lifts, &[(1, 1, range), (1, other, range)])
+        })
+        .expect("lift the supports")
+    };
+    assert_eq!([2, 3].map(agree), [true, false]);
 }

@@ -80,7 +80,7 @@ fn messages(losses: &[LossNote], code: &str) -> Vec<String> {
 }
 
 fn set_depth(ir: &mut CadIr, id: &ParameterId) {
-    ir.edit(&cadmpeg_ir::report::strictness::Strictness::default())
+    cadmpeg_check::edit::Editor::new(ir, &cadmpeg_ir::report::strictness::Strictness::default())
         .expect("editor")
         .set_dimension(id, millimetres(20.0))
         .expect("edit");

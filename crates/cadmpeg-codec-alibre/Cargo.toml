@@ -24,6 +24,7 @@ serde_json.workspace = true
 
 [dev-dependencies]
 cadmpeg-asm = { workspace = true, features = ["test-support"] }
+cadmpeg-check.workspace = true
 cadmpeg-test-features.workspace = true
 cadmpeg-codec-step.workspace = true
 cadmpeg-measure = { workspace = true, features = ["test-support"] }

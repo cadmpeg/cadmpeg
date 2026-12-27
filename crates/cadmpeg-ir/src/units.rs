@@ -90,7 +90,8 @@ pub const COINCIDENCE_TOLERANCE: f64 = 0.01;
 /// the largest magnitude that enters the evaluation: 2⁻⁴⁴.
 pub(crate) const EVALUATION_RESOLUTION: f64 = 5.684_341_886_080_802e-14;
 
-pub(crate) fn tolerance_in_force(
+#[doc(hidden)]
+pub fn tolerance_in_force(
     linear: crate::scalar::PositiveLength,
     tolerances: &[Option<f64>],
 ) -> f64 {
@@ -101,7 +102,8 @@ pub(crate) fn tolerance_in_force(
         .unwrap_or(linear.get())
 }
 
-pub(crate) fn coincidence_allowance(in_force: f64, fits: &[Option<f64>], magnitude: f64) -> f64 {
+#[doc(hidden)]
+pub fn coincidence_allowance(in_force: f64, fits: &[Option<f64>], magnitude: f64) -> f64 {
     in_force + fits.iter().flatten().sum::<f64>() + EVALUATION_RESOLUTION * magnitude
 }
 

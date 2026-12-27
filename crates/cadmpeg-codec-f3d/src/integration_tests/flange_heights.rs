@@ -16,7 +16,9 @@ fn flange(wall: Wall) -> (Value, Value) {
     let result = F3dCodec
         .decode(&mut Cursor::new(&bytes[..]), &DecodeOptions::default())
         .expect("decode the generated design");
-    let findings = cadmpeg_ir::validate_neutral(result.ir()).unwrap().findings;
+    let findings = cadmpeg_check::validate::validate_neutral(result.ir())
+        .unwrap()
+        .findings;
     assert!(
         findings
             .iter()

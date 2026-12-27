@@ -227,7 +227,7 @@ fn stored_sketch_geometry_agrees_with_its_dimensions() {
         }
         assert_eq!(measured_dimensions, *stored, "{name}");
         disagreements.extend(
-            cadmpeg_ir::validate_neutral(&ir)
+            cadmpeg_check::validate::validate_neutral(&ir)
                 .expect("validate the neutral model")
                 .findings
                 .into_iter()

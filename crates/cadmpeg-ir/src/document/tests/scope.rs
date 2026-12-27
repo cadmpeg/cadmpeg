@@ -17,7 +17,7 @@ use crate::process::groups::{ProcessDefinition, ProcessOwner, ProcessParameter};
 use crate::process::setup::Setup;
 use crate::process::stock::Wcs;
 use crate::products::{ProductDefinition, Storage};
-use crate::validate::design::fixture::{id, parameter};
+use crate::test_support::design::{id, parameter};
 
 fn part() -> ProductDefinition {
     ProductDefinition::new(id("definition", "part"), Storage::Embedded)

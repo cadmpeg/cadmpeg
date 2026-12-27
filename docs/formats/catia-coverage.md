@@ -686,7 +686,9 @@ current levels require those matrices and representative fixtures.
   boundary, or with a shared edge in the sense of its neighbour, leaves the
   result and reports `topology.e5-face-unread`. A face
   without a readable surface keeps its boundary and reports
-  `geometry.e5-face-carrier-unread`. A result without a readable surface is
+  `geometry.e5-face-carrier-unread`. A decoded surface that no face and no
+  curve of the result uses is not in it and reports
+  `geometry.e5-surface-unused`. A result without a readable surface is
   withheld.
 - A result root that no body names is a sheet body, also when its faces close.
   The faces of datum planes and axis systems are not result faces.

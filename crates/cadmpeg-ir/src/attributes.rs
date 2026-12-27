@@ -276,42 +276,6 @@ mod tests {
             None
         );
     }
-
-    #[test]
-    fn a_configuration_target_and_a_parameter_value_name_design_records() {
-        use crate::report::check::Check;
-
-        let mut ir = crate::document::CadIr::empty();
-        ir.model.attributes.push(super::SourceAttribute {
-            id: crate::ids::AttributeId::mint("test:model:attribute#part-number").unwrap(),
-            target: AttributeTarget::Configuration(
-                crate::design::ids::ConfigurationId::mint("test:design:configuration#large")
-                    .unwrap(),
-            )
-            .into(),
-            name: "Part Number".into(),
-            values: vec![Some(super::AttributeValue::Parameter(
-                crate::design::ids::ParameterId::mint("test:design:parameter#mass").unwrap(),
-            ))],
-        });
-        let report = crate::validate::validate_neutral(&ir).unwrap();
-        let missing = report
-            .findings
-            .iter()
-            .filter(|finding| finding.check == Check::ReferentialIntegrity)
-            .map(|finding| finding.message.as_str())
-            .collect::<Vec<_>>();
-        assert!(
-            missing
-                .iter()
-                .any(|message| message.contains("configuration")),
-            "{missing:?}"
-        );
-        assert!(
-            missing.iter().any(|message| message.contains("parameter")),
-            "{missing:?}"
-        );
-    }
 }
 
 #[cfg(test)]

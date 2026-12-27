@@ -132,7 +132,7 @@ impl FootAxis {
     }
 
     #[inline]
-    fn admit(self, value: ExtendedReal) -> Option<FiniteReal> {
+    pub(super) fn admit(self, value: ExtendedReal) -> Option<FiniteReal> {
         match self {
             Self::Free => value.finite(),
             Self::Within(domain) => Some(domain.project(value)),

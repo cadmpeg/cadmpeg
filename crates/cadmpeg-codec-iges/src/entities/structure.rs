@@ -20,10 +20,10 @@ use crate::parameter::{
     ParameterRecord, ResolvedGroups, TokenValue, TrailingPointerAnalysis,
 };
 use crate::profile::{assembly_item_type, dimension_type, group_type, solid_instance_target_type};
+use cadmpeg_check::draft::{CommitSession, ModelDraft};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::graph::keyed_cycles;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::draft::{CommitSession, ModelDraft};
 use cadmpeg_ir::geometry::{
     nurbs::NurbsCurve, parallel, SolvedCurveGeometry, SolvedSurfaceGeometry,
 };

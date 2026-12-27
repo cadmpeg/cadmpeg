@@ -82,7 +82,7 @@ fn read_flat(
     }) {
         return Ok(Err("a material sheet gives its K-factor"));
     }
-    match super::enumeration_label(ctx, owned, "KFactorStandard")?.as_deref() {
+    match super::enumeration_label(owned, "KFactorStandard") {
         Some("ansi") => {}
         Some("din") => return Ok(Err("its K-factor is of the DIN standard")),
         _ => return Ok(Err("the standard of its K-factor is not known")),

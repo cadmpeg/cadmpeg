@@ -45,7 +45,7 @@ fn sketch(entities: Vec<SketchEntityRecord>) -> Operation {
 fn projected(operation: Operation) -> (CadIr, Vec<LossNote>) {
     let mut ir = CadIr::empty();
     let losses = project_history(&mut ir, &history(vec![operation]));
-    let findings = cadmpeg_ir::validate::validate_neutral(&ir)
+    let findings = cadmpeg_check::validate::validate_neutral(&ir)
         .unwrap()
         .findings
         .into_iter()
@@ -346,7 +346,7 @@ fn ellipse_entity_projects_and_validates_in_neutral_ir() {
     let (ir, losses) = projected(operation("el", "SKETCH", Definition::Sketch(record)));
     assert_eq!(ir.design.sketch_entities.len(), 1);
     assert_eq!(unprojected(&losses), Vec::<&str>::new());
-    let findings = cadmpeg_ir::validate::validate_neutral(&ir)
+    let findings = cadmpeg_check::validate::validate_neutral(&ir)
         .unwrap()
         .findings
         .into_iter()
