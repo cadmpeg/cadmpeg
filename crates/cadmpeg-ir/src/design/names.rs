@@ -424,6 +424,18 @@ pub enum TopoName {
 }
 
 impl TopoName {
+    /// The name of a body that `feature` makes, `index` in the order of its
+    /// bodies.
+    pub const fn made_body(feature: FeatureId, index: Option<u32>) -> Self {
+        Self::Generated {
+            kind: NameKind::Body,
+            feature,
+            role: Some(GenerationRole::Body),
+            generator: None,
+            index,
+        }
+    }
+
     /// This name and every name nested in it, this name first.
     pub fn nested(&self) -> impl Iterator<Item = &Self> {
         let mut next = Some(self);

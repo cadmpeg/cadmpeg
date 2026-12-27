@@ -8,6 +8,7 @@ use crate::native::frame::FiniteFrame;
 use crate::native::joint::JointRecord;
 use crate::placement::{own_placement_matrix, placement_components, placement_matrix};
 use crate::real_list;
+use cadmpeg_core::error::readable;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::ids::Identity;
@@ -124,7 +125,7 @@ fn stored<'a, T>(
 }
 
 /// The value that `read` gives for `property`; a property with none is given up.
-pub(crate) fn readable<'a, T>(
+pub(crate) fn readable_property<'a, T>(
     losses: &mut Vec<LossNote>,
     property: Option<&'a PropertyRecord>,
     read: impl FnOnce(&'a PropertyRecord) -> Result<T, CodecError>,
@@ -149,7 +150,7 @@ pub(crate) fn stored_frame(
         .iter()
         .copied()
         .find(|property| property.name == name && property.unreadable().is_none());
-    Ok(readable(losses, property, placement_matrix)?.flatten())
+    Ok(readable_property(losses, property, placement_matrix)?.flatten())
 }
 
 /// Reports property `property`, given up for `error`, and the record
@@ -489,10 +490,10 @@ fn dropped_element_names(
     if !property.links().is_empty() {
         return Ok(linked_object_names(property.links()));
     }
-    let xml = match ctx.parse_xml(property.xml.text(), "FreeCAD dropped link's element list") {
-        Ok(tree) => tree,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => return Ok(Vec::new()),
+    let Some(xml) =
+        readable(ctx.parse_xml(property.xml.text(), "FreeCAD dropped link's element list"))?
+    else {
+        return Ok(Vec::new());
     };
     Ok(xml
         .root_element()

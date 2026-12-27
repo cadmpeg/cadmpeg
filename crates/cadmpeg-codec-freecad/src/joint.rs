@@ -11,7 +11,7 @@ use crate::native::joint::{
     JointBody, JointConnectorRecord, JointParameter, JointRecord, PairedJointFamily, ParameterKind,
 };
 use crate::native::{stored_property, LinkTarget, ObjectRecord, PropertyRecord};
-use crate::product::{give_up, readable, stored_frame};
+use crate::product::{give_up, readable_property, stored_frame};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -60,7 +60,8 @@ pub(crate) fn transfer(
                     [frame("Placement2")?, frame("Offset2")?],
                 ];
                 let mut side = |name, [placement, offset]: [FiniteFrame; 2]| {
-                    let reference = readable(losses, stored_property(owned, name), connector)?;
+                    let reference =
+                        readable_property(losses, stored_property(owned, name), connector)?;
                     Ok::<_, CodecError>(JointConnectorRecord {
                         reference: reference.flatten(),
                         placement,
@@ -92,7 +93,9 @@ pub(crate) fn transfer(
                 continue;
             }
             let stored = stored_property(owned, &property.name);
-            if let Some(value) = readable(losses, stored, |property| parameter(kind, property))? {
+            if let Some(value) =
+                readable_property(losses, stored, |property| parameter(kind, property))?
+            {
                 parameters.insert(property.name.clone(), value);
             }
         }
