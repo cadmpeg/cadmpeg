@@ -32,7 +32,7 @@ fn plain_one_sided_scope(operation_offset: u64) -> DesignParameterScope {
             )
             .unwrap();
             draft.kind_offset = 245;
-            draft.feature_ordinal_offset = 258;
+            draft.feature_ordinal_offset = 322;
             draft.payload = DesignScopePayload::Extrude(Some(DesignExtrudeScope {
                 extrude_prologue: Some(DesignExtrudePrologue::ReferenceAware {
                     reference: None,

@@ -1142,12 +1142,17 @@ impl DesignWorkPointRule {
     }
 
     pub fn vertex_recipes_mut(&mut self) -> impl Iterator<Item = &mut DesignVertexRecipe> {
-        self.form.inputs_mut().iter_mut().filter_map(|input| {
-            match input.carrier.as_deref_mut()? {
+        let inputs = match &mut self.form {
+            DesignWorkPointRuleForm::Vertex { input } => std::slice::from_mut(input),
+            DesignWorkPointRuleForm::Native { inputs, .. } => inputs.as_mut_slice(),
+            _ => &mut [],
+        };
+        inputs
+            .iter_mut()
+            .filter_map(|input| match input.carrier.as_deref_mut()? {
                 DesignWorkPointInputCarrier::VertexRecipe { recipe } => Some(recipe),
                 _ => None,
-            }
-        })
+            })
     }
 }
 
@@ -1242,17 +1247,6 @@ impl DesignWorkPointRuleForm {
             Self::CircleCenter { input }
             | Self::Vertex { input }
             | Self::DistanceOnEdge { input } => std::slice::from_ref(input),
-            Self::TwoEdgeIntersection { inputs } | Self::EdgePlaneIntersection { inputs } => inputs,
-            Self::ThreePlaneIntersection { inputs } => inputs,
-            Self::Native { inputs, .. } => inputs,
-        }
-    }
-
-    fn inputs_mut(&mut self) -> &mut [DesignWorkPointInput] {
-        match self {
-            Self::CircleCenter { input }
-            | Self::Vertex { input }
-            | Self::DistanceOnEdge { input } => std::slice::from_mut(input),
             Self::TwoEdgeIntersection { inputs } | Self::EdgePlaneIntersection { inputs } => inputs,
             Self::ThreePlaneIntersection { inputs } => inputs,
             Self::Native { inputs, .. } => inputs,

@@ -21,7 +21,7 @@
             "namespace": "iges"
           }
         },
-        "message": "0 procedural surface definition(s) and 1 procedural curve definition(s) were reduced to writable solved carriers",
+        "message": "procedural curve iges:model:procedural-curve#D3: reduced to writable solved carriers",
         "severity": "info"
       },
       {

@@ -128,6 +128,7 @@ impl<'a> Reader<'a> {
             }
             WalkedEntity::Body(list) => return self.made_by(NameKind::Body, list.as_ref()?),
             WalkedEntity::BodyBy(hop) => return self.made_with(NameKind::Body, hop),
+            WalkedEntity::SketchCurve { .. } => return None,
             WalkedEntity::Edge(lists) => (self.edge_name(lists)?, lists),
             WalkedEntity::Identity(hop) => {
                 let mut picked = Picked::new(PickTarget::Entity(self.identity_name(hop)?));
@@ -372,7 +373,7 @@ impl<'a> Reader<'a> {
     }
 
     /// The pick of the point of the origin feature, where `source` is its number.
-    /// The feature is a datum of the design where the design holds it.
+    /// The feature is a datum of the design where the design holds it before this feature.
     fn origin_point(&self, source: u32) -> Option<Picked> {
         let record = self.context.read.record_of_source(source)?;
         if record.input_class.as_deref() != Some("moOriginProfileFeature_c") {
@@ -383,6 +384,7 @@ impl<'a> Reader<'a> {
             part: None,
         };
         let feature = self.context.features.get(&record.id);
+        let feature = feature.filter(|feature| self.context.precedes(feature, &self.feature.id));
         Some(Picked::new(feature.map_or(
             PickTarget::Principal {
                 entity: PrincipalEntity::Origin,
@@ -707,7 +709,7 @@ pub(super) fn through<K: ConstructionKind>(
 }
 
 /// The class of a reference to the axis that a feature turns about.
-const TEMPORARY_AXIS_CLASS: &str = "moTempAxisRef_w";
+pub(super) const TEMPORARY_AXIS_CLASS: &str = "moTempAxisRef_w";
 
 const EPS_SKETCH_POINT: f64 = 1.0e-5;
 

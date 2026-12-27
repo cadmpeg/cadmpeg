@@ -550,73 +550,108 @@ impl Walk for PostStep {
     }
 }
 
-impl<R> Walk for Expression<R> {
-    fn walk<'a, V: Visit<'a>>(
-        &'a self,
-        ctx: &DecodeContext<'_>,
-        visit: &mut V,
-    ) -> Result<(), CodecError> {
-        match self {
-            Self::Neutral(neutral) => neutral.walk(ctx, visit),
-            Self::Source { .. } => Ok(()),
+macro_rules! walk_pair {
+    ([$($gen:tt)*] $ty:ty where $t:ident $(: ? $b:ident)?;
+        walk($self:ident, $ctx:ident, $visit:ident) $body:expr;
+        walk_mut($mself:ident, $mctx:ident, $mvisit:ident) $mbody:expr $(;)?) => {
+        impl<$($gen)*> Walk for $ty where $t: Walk $(+ ?$b)? {
+            fn walk<'a, V: Visit<'a>>(
+                &'a $self,
+                $ctx: &DecodeContext<'_>,
+                $visit: &mut V,
+            ) -> Result<(), CodecError> {
+                $body
+            }
         }
-    }
+        impl<$($gen)*> WalkMut for $ty where $t: WalkMut $(+ ?$b)? {
+            fn walk_mut<V: VisitMut>(
+                &mut $mself,
+                $mctx: &DecodeContext<'_>,
+                $mvisit: &mut V,
+            ) -> Result<(), CodecError> {
+                $mbody
+            }
+        }
+    };
 }
 
-impl<R> WalkMut for Expression<R> {
-    fn walk_mut<V: VisitMut>(
-        &mut self,
-        ctx: &DecodeContext<'_>,
-        visit: &mut V,
-    ) -> Result<(), CodecError> {
-        match self {
-            Self::Neutral(neutral) => neutral.walk_mut(ctx, visit),
-            Self::Source { .. } => Ok(()),
+macro_rules! walk_neutral {
+    (Walk, $operands:ident) => {
+        impl<R> Walk for Neutral<R> {
+            fn walk<'a, V: Visit<'a>>(
+                &'a self,
+                ctx: &DecodeContext<'_>,
+                visit: &mut V,
+            ) -> Result<(), CodecError> {
+                walk_neutral_body!(self, ctx, visit, $operands, walk,)
+            }
         }
-    }
+    };
+    (WalkMut, $operands:ident) => {
+        impl<R> WalkMut for Neutral<R> {
+            fn walk_mut<V: VisitMut>(
+                &mut self,
+                ctx: &DecodeContext<'_>,
+                visit: &mut V,
+            ) -> Result<(), CodecError> {
+                walk_neutral_body!(self, ctx, visit, $operands, walk_mut, mut)
+            }
+        }
+    };
 }
 
-impl<R> Walk for Neutral<R> {
-    fn walk<'a, V: Visit<'a>>(
-        &'a self,
-        ctx: &DecodeContext<'_>,
-        visit: &mut V,
-    ) -> Result<(), CodecError> {
-        let mut stack: Vec<&'a Node<R>> = vec![&self.0];
+macro_rules! walk_neutral_body {
+    ($self:ident, $ctx:ident, $visit:ident, $operands:ident, $method:ident, $($mut:tt)?) => {{
+        let mut stack: Vec<&$($mut)? Node<R>> = vec![&$($mut)? $self.0];
         while let Some(node) = stack.pop() {
-            if let Node::Measure(measure) = node {
-                if let MeasureTarget::Selection(selection) = &measure.of {
-                    selection.walk(ctx, visit)?;
+            if let Node::Measure(measure) = &$($mut)? *node {
+                if let MeasureTarget::Selection(selection) = &$($mut)? measure.of {
+                    selection.$method($ctx, $visit)?;
                 }
                 continue;
             }
-            let operands: Vec<_> = node.operands().collect();
+            let operands: Vec<_> = node.$operands().collect();
             stack.extend(operands.into_iter().rev());
         }
         Ok(())
-    }
+    }};
 }
 
-impl<R> WalkMut for Neutral<R> {
-    fn walk_mut<V: VisitMut>(
-        &mut self,
-        ctx: &DecodeContext<'_>,
-        visit: &mut V,
-    ) -> Result<(), CodecError> {
-        let mut stack: Vec<&mut Node<R>> = vec![&mut self.0];
-        while let Some(node) = stack.pop() {
-            if let Node::Measure(measure) = &mut *node {
-                if let MeasureTarget::Selection(selection) = &mut measure.of {
-                    selection.walk_mut(ctx, visit)?;
+macro_rules! walk_expression {
+    (Walk) => {
+        impl<R> Walk for Expression<R> {
+            fn walk<'a, V: Visit<'a>>(
+                &'a self,
+                ctx: &DecodeContext<'_>,
+                visit: &mut V,
+            ) -> Result<(), CodecError> {
+                match self {
+                    Self::Neutral(neutral) => neutral.walk(ctx, visit),
+                    Self::Source { .. } => Ok(()),
                 }
-                continue;
             }
-            let operands: Vec<_> = node.operands_mut().collect();
-            stack.extend(operands.into_iter().rev());
         }
-        Ok(())
-    }
+    };
+    (WalkMut) => {
+        impl<R> WalkMut for Expression<R> {
+            fn walk_mut<V: VisitMut>(
+                &mut self,
+                ctx: &DecodeContext<'_>,
+                visit: &mut V,
+            ) -> Result<(), CodecError> {
+                match self {
+                    Self::Neutral(neutral) => neutral.walk_mut(ctx, visit),
+                    Self::Source { .. } => Ok(()),
+                }
+            }
+        }
+    };
 }
+
+walk_expression!(Walk);
+walk_expression!(WalkMut);
+walk_neutral!(Walk, operands);
+walk_neutral!(WalkMut, operands_mut);
 
 impl<T: Bound> Walk for Dimension<T> {
     fn walk<'a, V: Visit<'a>>(
@@ -718,106 +753,34 @@ references! {
 
 impl Leaf for Member {}
 
-impl<T: Walk> Walk for Option<T> {
-    fn walk<'a, V: Visit<'a>>(
-        &'a self,
-        ctx: &DecodeContext<'_>,
-        visit: &mut V,
-    ) -> Result<(), CodecError> {
-        self.as_ref().map_or(Ok(()), |value| value.walk(ctx, visit))
-    }
+walk_pair! {
+    [T] Option<T> where T;
+    walk(self, ctx, visit) self.as_ref().map_or(Ok(()), |value| value.walk(ctx, visit));
+    walk_mut(self, ctx, visit) self.as_mut().map_or(Ok(()), |value| value.walk_mut(ctx, visit));
 }
 
-impl<T: WalkMut> WalkMut for Option<T> {
-    fn walk_mut<V: VisitMut>(
-        &mut self,
-        ctx: &DecodeContext<'_>,
-        visit: &mut V,
-    ) -> Result<(), CodecError> {
-        self.as_mut()
-            .map_or(Ok(()), |value| value.walk_mut(ctx, visit))
-    }
+walk_pair! {
+    [T] Box<T> where T: ?Sized;
+    walk(self, ctx, visit) (**self).walk(ctx, visit);
+    walk_mut(self, ctx, visit) (**self).walk_mut(ctx, visit);
 }
 
-impl<T: Walk + ?Sized> Walk for Box<T> {
-    fn walk<'a, V: Visit<'a>>(
-        &'a self,
-        ctx: &DecodeContext<'_>,
-        visit: &mut V,
-    ) -> Result<(), CodecError> {
-        (**self).walk(ctx, visit)
-    }
+walk_pair! {
+    [T] [T] where T;
+    walk(self, ctx, visit) self.iter().try_for_each(|value| value.walk(ctx, visit));
+    walk_mut(self, ctx, visit) self.iter_mut().try_for_each(|value| value.walk_mut(ctx, visit));
 }
 
-impl<T: WalkMut + ?Sized> WalkMut for Box<T> {
-    fn walk_mut<V: VisitMut>(
-        &mut self,
-        ctx: &DecodeContext<'_>,
-        visit: &mut V,
-    ) -> Result<(), CodecError> {
-        (**self).walk_mut(ctx, visit)
-    }
+walk_pair! {
+    [T] Vec<T> where T;
+    walk(self, ctx, visit) self.as_slice().walk(ctx, visit);
+    walk_mut(self, ctx, visit) self.as_mut_slice().walk_mut(ctx, visit);
 }
 
-impl<T: Walk> Walk for [T] {
-    fn walk<'a, V: Visit<'a>>(
-        &'a self,
-        ctx: &DecodeContext<'_>,
-        visit: &mut V,
-    ) -> Result<(), CodecError> {
-        self.iter().try_for_each(|value| value.walk(ctx, visit))
-    }
-}
-
-impl<T: WalkMut> WalkMut for [T] {
-    fn walk_mut<V: VisitMut>(
-        &mut self,
-        ctx: &DecodeContext<'_>,
-        visit: &mut V,
-    ) -> Result<(), CodecError> {
-        self.iter_mut()
-            .try_for_each(|value| value.walk_mut(ctx, visit))
-    }
-}
-
-impl<T: Walk> Walk for Vec<T> {
-    fn walk<'a, V: Visit<'a>>(
-        &'a self,
-        ctx: &DecodeContext<'_>,
-        visit: &mut V,
-    ) -> Result<(), CodecError> {
-        self.as_slice().walk(ctx, visit)
-    }
-}
-
-impl<T: WalkMut> WalkMut for Vec<T> {
-    fn walk_mut<V: VisitMut>(
-        &mut self,
-        ctx: &DecodeContext<'_>,
-        visit: &mut V,
-    ) -> Result<(), CodecError> {
-        self.as_mut_slice().walk_mut(ctx, visit)
-    }
-}
-
-impl<T: Walk, const N: usize> Walk for [T; N] {
-    fn walk<'a, V: Visit<'a>>(
-        &'a self,
-        ctx: &DecodeContext<'_>,
-        visit: &mut V,
-    ) -> Result<(), CodecError> {
-        self.as_slice().walk(ctx, visit)
-    }
-}
-
-impl<T: WalkMut, const N: usize> WalkMut for [T; N] {
-    fn walk_mut<V: VisitMut>(
-        &mut self,
-        ctx: &DecodeContext<'_>,
-        visit: &mut V,
-    ) -> Result<(), CodecError> {
-        self.as_mut_slice().walk_mut(ctx, visit)
-    }
+walk_pair! {
+    [T, const N: usize] [T; N] where T;
+    walk(self, ctx, visit) self.as_slice().walk(ctx, visit);
+    walk_mut(self, ctx, visit) self.as_mut_slice().walk_mut(ctx, visit);
 }
 
 impl<T: Walk> Walk for BTreeSet<T> {
