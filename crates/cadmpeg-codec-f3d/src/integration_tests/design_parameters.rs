@@ -203,7 +203,7 @@ fn base_feature_without_result_body_binding_keeps_its_reference() {
         let mut label = Vec::new();
         crate::test_support::lp_utf16(&mut label, "Unbound result");
         bulk.splice(label_at..label_at + 4, label);
-        bulk[start + prefix::PROLOGUE_FLAG] = 1;
+        bulk[start + prefix::GUID_CODE_UNIT_COUNT] = 0;
         let mut types = crate::test_support::streams_fixture::generated_design_types(
             crate::test_support::streams_fixture::GeneratedDesignMetastreamVariant::BaseFeature,
         );
