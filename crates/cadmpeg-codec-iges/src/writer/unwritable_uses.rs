@@ -132,9 +132,9 @@ fn face_uses<'ir>(index: &TopologyIndex<'ir>, face: &'ir Face) -> Vec<(&'ir Coed
     let members = face
         .loops
         .stated()
-        .filter_map(|id| index.loops.get(id.as_str()))
-        .flat_map(|item| item.coedges())
-        .filter_map(|id| index.coedges.get(id.as_str()).copied())
+        .filter_map(|id| index.records.loops(id.as_str()))
+        .flat_map(cadmpeg_ir::topology::Loop::coedges)
+        .filter_map(|id| index.records.coedges(id.as_str()))
         .collect::<Vec<_>>();
     let once = cadmpeg_core::decode::unique_keys(members.iter().map(|coedge| coedge.edge.as_str()));
     members
@@ -237,7 +237,7 @@ pub(super) fn omit_apart_uses<'ir>(
     let mut omitted = BTreeMap::new();
     let mut of_vertices = BTreeMap::<LoopId, BTreeSet<PcurveId>>::new();
     for face in &geometry.faces {
-        let Some(surface) = index.surfaces.get(face.surface.as_str()).copied() else {
+        let Some(surface) = index.records.surfaces(face.surface.as_str()) else {
             continue;
         };
         let uses = face_uses(&index, face);
@@ -253,10 +253,10 @@ pub(super) fn omit_apart_uses<'ir>(
             for loop_ in face
                 .loops
                 .stated()
-                .filter_map(|id| index.loops.get(id.as_str()).copied())
+                .filter_map(|id| index.records.loops(id.as_str()))
             {
                 for (vertex, _, pcurves) in loop_.vertex_occurrences() {
-                    let Some(vertex) = index.vertices.get(vertex.as_str()).copied() else {
+                    let Some(vertex) = index.records.vertices(vertex.as_str()) else {
                         continue;
                     };
                     let lies_apart =
@@ -301,17 +301,10 @@ pub(super) fn bound_or_omit_uses<'ir>(
     brep: bool,
 ) -> Result<WritableUses<'ir>, ResourceLimit> {
     let geometry = &ir.geometry;
-    let rangeless = geometry
-        .pcurves
-        .iter()
-        .filter(|pcurve| pcurve.parameter_range().is_none())
-        .map(|pcurve| (&pcurve.id, pcurve))
-        .collect::<BTreeMap<_, _>>();
+    let index = TopologyIndex::new(ir);
     let unbounded = |use_: &PcurveUse| {
-        rangeless
-            .get(&use_.pcurve)
-            .copied()
-            .filter(|_| use_.parameter_range.is_none())
+        (index.records.pcurves(use_.pcurve.as_str()))
+            .filter(|pcurve| use_.parameter_range.is_none() && pcurve.parameter_range().is_none())
     };
     if !geometry
         .coedges
@@ -321,14 +314,13 @@ pub(super) fn bound_or_omit_uses<'ir>(
     {
         return Ok(WritableUses::unchanged(ir));
     }
-    let index = TopologyIndex::new(ir);
     let uses = UseIntervals::new(ir, EvaluationAdmission::Write(ctx), COINCIDENCE_TOLERANCE);
     let mut reached = BTreeMap::new();
     let mut omitted = BTreeMap::new();
     let mut stated = BTreeMap::new();
     for face in &geometry.faces {
         for (coedge, once) in face_uses(&index, face) {
-            let Some(edge) = index.edges.get(coedge.edge.as_str()).copied() else {
+            let Some(edge) = index.records.edges(coedge.edge.as_str()) else {
                 continue;
             };
             for (position, use_) in coedge.pcurves.iter().enumerate() {

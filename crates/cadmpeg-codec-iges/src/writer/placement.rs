@@ -305,7 +305,7 @@ pub(super) fn placed_bodies<'ir>(
         for loop_ in face
             .loops
             .stated()
-            .filter_map(|id| index.loops.get(id.as_str()).copied())
+            .filter_map(|id| index.records.loops(id.as_str()))
         {
             if Linear::of(transform).reflects() {
                 reflected_loops.insert(loop_.id.as_str(), body);
@@ -326,9 +326,8 @@ pub(super) fn placed_bodies<'ir>(
     let against = against_edge_chains(ctx, &index, &reflected_loops)?;
     let unstated = |use_: &PcurveUse| {
         let range = index
-            .pcurves
-            .get(use_.pcurve.as_str())
-            .copied()
+            .records
+            .pcurves(use_.pcurve.as_str())
             .and_then(Pcurve::parameter_range)
             .ok_or_else(|| format!("uses pcurve {} with no parameter range", use_.pcurve))?;
         DirectedParameterRange::new(range.get())
@@ -512,9 +511,19 @@ fn against_edge_chains<'a>(
     }) {
         let orientation = named(coedge.id.as_str(), || {
             let user = || format!("coedge {}", coedge.id);
-            let loop_ = required(&index.loops, "loop", &coedge.owner_loop, user())?;
-            let face = required(&index.faces, "face", &loop_.face, user())?;
-            let surface = required(&index.surfaces, "surface", &face.surface, user())?;
+            let loop_ = required(
+                |id| index.records.loops(id),
+                "loop",
+                &coedge.owner_loop,
+                user(),
+            )?;
+            let face = required(|id| index.records.faces(id), "face", &loop_.face, user())?;
+            let surface = required(
+                |id| index.records.surfaces(id),
+                "surface",
+                &face.surface,
+                user(),
+            )?;
             let edge = coedge_edge(index, coedge)?;
             let (.., geometry) = edge_carrier(index, edge)?;
             let span = edge_span(ctx, index, edge, &geometry)?;
@@ -537,9 +546,8 @@ fn composite_map(
     let mut breaks = vec![[0.0, 0.0]];
     for segment in segments {
         let child = index
-            .curves
-            .get(segment.curve.as_str())
-            .copied()
+            .records
+            .curves(segment.curve.as_str())
             .ok_or_else(|| format!("references missing child {}", segment.curve))?;
         let geometry = solved_curve(child)
             .and_then(flatten_curve)

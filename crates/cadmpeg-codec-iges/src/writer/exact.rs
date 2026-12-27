@@ -58,13 +58,13 @@ pub(super) fn state_pcurves<'ir>(
         .iter()
         .filter(|face| admitted(face.surface.as_str()))
     {
-        let Some(surface) = index.surfaces.get(face.surface.as_str()).copied() else {
+        let Some(surface) = index.records.surfaces(face.surface.as_str()) else {
             continue;
         };
         let Some(loops) = face
             .loops
             .stated()
-            .map(|loop_id| index.loops.get(loop_id.as_str()).copied())
+            .map(|loop_id| index.records.loops(loop_id.as_str()))
             .collect::<Option<Vec<_>>>()
         else {
             continue;
@@ -72,7 +72,7 @@ pub(super) fn state_pcurves<'ir>(
         let Some(coedges) = loops
             .iter()
             .flat_map(|loop_| loop_.coedges())
-            .map(|coedge_id| index.coedges.get(coedge_id.as_str()).copied())
+            .map(|coedge_id| index.records.coedges(coedge_id.as_str()))
             .collect::<Option<Vec<_>>>()
         else {
             continue;
@@ -157,7 +157,7 @@ fn computed_pcurve_id(index: &TopologyIndex<'_>, coedge: &Coedge) -> Option<Pcur
 
 fn named_pcurve_id(index: &TopologyIndex<'_>, kind: &str, coedge: &Coedge) -> Option<PcurveId> {
     let id = PcurveId::try_from(crate::ids::writer_id(kind, coedge.id.as_str(), "")).ok()?;
-    (!index.pcurves.contains_key(id.as_str())).then_some(id)
+    (!index.records.pcurves(id.as_str()).is_some()).then_some(id)
 }
 
 struct Segment<'ir> {
@@ -178,7 +178,7 @@ fn segment_candidate<'ir>(
     form: &RevolvedForm,
     coedge: &'ir Coedge,
 ) -> Option<(Segment<'ir>, CurveGeometry)> {
-    let edge = index.edges.get(coedge.edge.as_str()).copied()?;
+    let edge = index.records.edges(coedge.edge.as_str())?;
     let (.., geometry) = edge_carrier(index, edge).ok()?;
     let span = edge_span(ctx, index, edge, &geometry).ok()?;
     let range = span.range.finite_components().map(FiniteReal::get);
@@ -230,7 +230,7 @@ fn revolved_loop_segments<'ir>(
     for loop_ in loops {
         let mut loop_segments = Vec::new();
         for coedge_id in loop_.coedges() {
-            let Some(coedge) = index.coedges.get(coedge_id.as_str()).copied() else {
+            let Some(coedge) = index.records.coedges(coedge_id.as_str()) else {
                 return Ok(None);
             };
             let Some(segment) = revolved_segment(ctx, index, surface, form, coedge)? else {
@@ -540,7 +540,7 @@ pub(super) fn forward_supports(ir: &CadIr) -> Cow<'_, CadIr> {
     let index = TopologyIndex::new(ir);
     let mut changed = BTreeMap::<&str, (&Surface, Vec<Exchange<'_>>)>::new();
     for face in &geometry.faces {
-        let Some(surface) = index.surfaces.get(face.surface.as_str()).copied() else {
+        let Some(surface) = index.records.surfaces(face.surface.as_str()) else {
             continue;
         };
         if !matches!(

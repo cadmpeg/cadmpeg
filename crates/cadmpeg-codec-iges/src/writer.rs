@@ -50,6 +50,7 @@ use cadmpeg_ir::report::{
     loss::LossNote,
 };
 use cadmpeg_ir::scalar::{FiniteReal, Length};
+use cadmpeg_ir::schema::EntitySchema;
 use cadmpeg_ir::topology::loop_order::open_joints;
 use cadmpeg_ir::topology::radial_rings::ring;
 use cadmpeg_ir::topology::shell_components::{connected_faces, Join};
@@ -1109,7 +1110,7 @@ fn coedge_nurbs<'ir>(
     index: &TopologyIndex<'ir>,
     coedge: &Coedge,
 ) -> Option<(&'ir Edge, NurbsCurve, FiniteVector<2>)> {
-    let edge = index.edges.get(coedge.edge.as_str()).copied()?;
+    let edge = index.records.edges(coedge.edge.as_str())?;
     let (.., geometry) = edge_carrier(index, edge).ok()?;
     let span = edge_span(ctx, index, edge, &geometry).ok()?;
     let nurbs = geometry
@@ -1248,7 +1249,7 @@ fn reject_owned_wire_topology(index: &TopologyIndex<'_>) -> Result<(), Unwritten
                 }
                 for shell_id in region_shells {
                     let shell = required(
-                        &index.shells,
+                        |id| index.records.shells(id),
                         "shell",
                         shell_id,
                         format_args!("wire region {}", region.id),
@@ -1269,14 +1270,14 @@ fn reject_owned_wire_topology(index: &TopologyIndex<'_>) -> Result<(), Unwritten
                             .into());
                         }
                         let edge = required(
-                            &index.edges,
+                            |id| index.records.edges(id),
                             "edge",
                             edge_id,
                             format_args!("wire shell {}", shell.id),
                         )?;
                         for vertex_id in edge.vertices() {
                             required(
-                                &index.vertices,
+                                |id| index.records.vertices(id),
                                 "vertex",
                                 vertex_id,
                                 format_args!("wire edge {}", edge.id),
@@ -1321,7 +1322,7 @@ fn reject_owned_wire_topology(index: &TopologyIndex<'_>) -> Result<(), Unwritten
     for shell in &ir.geometry.shells {
         for vertex_id in shell.free_vertices() {
             required(
-                &index.vertices,
+                |id| index.records.vertices(id),
                 "free vertex",
                 vertex_id,
                 format_args!("shell {}", shell.id),
@@ -1656,7 +1657,7 @@ fn procedural_reduction_loss(index: &TopologyIndex<'_>) -> Result<Option<LossNot
                 ))
             })?;
         let surface = required(
-            &index.surfaces,
+            |id| index.records.surfaces(id),
             "solved surface",
             owner,
             format_args!("procedural surface {}", procedural.id),
@@ -1695,7 +1696,7 @@ fn procedural_reduction_loss(index: &TopologyIndex<'_>) -> Result<Option<LossNot
                 ))
             })?;
         let curve = required(
-            &index.curves,
+            |id| index.records.curves(id),
             "solved curve",
             owner,
             format_args!("procedural curve {}", procedural.id),
@@ -1882,7 +1883,7 @@ impl UsedTopology {
         id: &CoedgeId,
     ) -> Result<&'ir Coedge, CodecError> {
         let coedge = required(
-            &index.coedges,
+            |id| index.records.coedges(id),
             "coedge",
             id,
             format_args!("loop {}", loop_.id),
@@ -1950,7 +1951,7 @@ impl UsedTopology {
                 .filter(|body| is_decoder_free_geometry_body(body))
                 .flat_map(|body| index.ir.geometry.stated_body_regions(&body.id))
                 .flat_map(cadmpeg_ir::topology::Region::stated_shells)
-                .filter_map(|shell| index.shells.get(shell.as_str()))
+                .filter_map(|shell| index.records.shells(shell.as_str()))
                 .flat_map(|shell| shell.free_vertices())
                 .map(|vertex| vertex.as_str().to_owned())
                 .chain(self.vertices.union(&ignored.vertices).cloned())
@@ -1962,9 +1963,9 @@ impl UsedTopology {
         ValidatedTopology {
             index,
             version,
-            loops: retain_used(&index.loops, &self.loops),
-            coedges: retain_used(&index.coedges, &self.coedges),
-            pcurves: retain_used(&index.pcurves, &pcurves),
+            loops: retain_used(&self.loops, |id| index.records.loops(id)),
+            coedges: retain_used(&self.coedges, |id| index.records.coedges(id)),
+            pcurves: retain_used(&pcurves, |id| index.records.pcurves(id)),
         }
     }
 }
@@ -2014,14 +2015,13 @@ fn vertex_orientation<'a, 'c>(
     })
 }
 
-fn retain_used<'a, T, U: Ord + std::borrow::Borrow<str>>(
-    records: &BTreeMap<&'a str, &'a T>,
+fn retain_used<'a, T: EntitySchema, U: Ord + std::borrow::Borrow<str>>(
     used: &BTreeSet<U>,
+    record: impl Fn(&str) -> Option<&'a T>,
 ) -> BTreeMap<&'a str, &'a T> {
-    records
-        .iter()
-        .filter(|(id, _)| used.contains(**id))
-        .map(|(id, record)| (*id, *record))
+    used.iter()
+        .filter_map(|id| record(id.borrow()))
+        .map(|record| (record.identity(), record))
         .collect()
 }
 
@@ -2104,7 +2104,7 @@ fn validate_brep_topology<'a>(
             }
             for shell_id in region_shells {
                 let shell = required(
-                    &index.shells,
+                    |id| index.records.shells(id),
                     "shell",
                     shell_id,
                     format_args!("region {}", region.id),
@@ -2154,7 +2154,7 @@ fn validate_brep_topology<'a>(
                             .into());
                         }
                         let surface = required(
-                            &index.surfaces,
+                            |id| index.records.surfaces(id),
                             "surface",
                             &face.surface,
                             format_args!("face {}", face.id),
@@ -2168,7 +2168,9 @@ fn validate_brep_topology<'a>(
                                 && loop_
                                     .coedges()
                                     .iter()
-                                    .filter_map(|coedge_id| index.coedges.get(coedge_id.as_str()))
+                                    .filter_map(|coedge_id| {
+                                        index.records.coedges(coedge_id.as_str())
+                                    })
                                     .map(|coedge| coedge.edge.as_str())
                                     .collect::<BTreeSet<_>>()
                                     .len()
@@ -2217,7 +2219,7 @@ fn validate_brep_topology<'a>(
                                     .into());
                                 }
                                 let vertex = required(
-                                    &index.vertices,
+                                    |id| index.records.vertices(id),
                                     "vertex",
                                     vertex_id,
                                     format_args!("loop {}", loop_.id),
@@ -2283,10 +2285,10 @@ fn validate_brep_topology<'a>(
         named(edge_id, || {
             let used: Vec<&Coedge> = uses
                 .iter()
-                .filter_map(|coedge| index.coedges.get(coedge.as_str()).copied())
+                .filter_map(|coedge| index.records.coedges(coedge.as_str()))
                 .collect();
             let next = |coedge: &str| {
-                let coedge = index.coedges.get(coedge)?;
+                let coedge = index.records.coedges(coedge)?;
                 (coedge.edge.as_str() == edge_id).then(|| coedge.radial_next.as_str())
             };
             if used
@@ -2481,7 +2483,7 @@ fn brep_entities(
     let mut edge_curve_indices = BTreeMap::new();
     for edge_id in topology_edge_ids {
         named(edge_id.as_str(), || {
-            let edge = required(&index.edges, "edge", edge_id, "topology")?;
+            let edge = required(|id| index.records.edges(id), "edge", edge_id, "topology")?;
             let (curve_id, curve, geometry) = edge_carrier(index, edge)?;
             let span = edge_span(ctx, index, edge, &geometry)?;
             let index = append_curve_entity(
@@ -2523,8 +2525,13 @@ fn brep_entities(
     for loop_ in topology.loops.values().copied() {
         named(loop_.id.as_str(), || {
             let user = || format!("B-rep loop {}", loop_.id);
-            let face = required(&index.faces, "face", &loop_.face, user())?;
-            let surface = required(&index.surfaces, "surface", &face.surface, user())?;
+            let face = required(|id| index.records.faces(id), "face", &loop_.face, user())?;
+            let surface = required(
+                |id| index.records.surfaces(id),
+                "surface",
+                &face.surface,
+                user(),
+            )?;
             for coedge_id in loop_.coedges() {
                 let carrier = boundary_coedge(ctx, index, loop_, coedge_id)?;
                 let coedge: &Coedge = carrier.coedge;
@@ -2546,7 +2553,10 @@ fn brep_entities(
         .flat_map(stored_pcurve_ids)
         .collect::<BTreeSet<_>>();
     stored_pcurves.extend(topology.loops.values().flat_map(|loop_| {
-        let face = index.faces.get(loop_.face.as_str()).map(|face| face.sense);
+        let face = index
+            .records
+            .faces(loop_.face.as_str())
+            .map(|face| face.sense);
         loop_
             .vertex_pcurves()
             .filter(move |pcurve_use| {
@@ -2593,7 +2603,7 @@ fn brep_entities(
                 .iter()
                 .map(|shell_id| {
                     required(
-                        &index.shells,
+                        |id| index.records.shells(id),
                         "shell",
                         shell_id,
                         format_args!("region {}", region.id),
@@ -2610,7 +2620,7 @@ fn brep_entities(
                     body_face_ids.push(face.id.clone());
                     for loop_id in face_boundary(face)? {
                         let loop_ = required(
-                            &topology.loops,
+                            |id| topology.loops.get(id).copied(),
                             "loop",
                             loop_id,
                             format_args!("face {}", face.id),
@@ -2618,7 +2628,7 @@ fn brep_entities(
                         body_loop_ids.push(loop_.id.clone());
                         for coedge_id in loop_.coedges() {
                             let coedge = required(
-                                &topology.coedges,
+                                |id| topology.coedges.get(id).copied(),
                                 "coedge",
                                 coedge_id,
                                 format_args!("loop {loop_id}"),
@@ -2639,7 +2649,12 @@ fn brep_entities(
                 .collect::<BTreeMap<_, _>>();
             let mut parameters = body_vertex_ids.len().to_string();
             for vertex_id in &body_vertex_ids {
-                let vertex = required(&index.vertices, "vertex", *vertex_id, "B-rep")?;
+                let vertex = required(
+                    |id| index.records.vertices(id),
+                    "vertex",
+                    *vertex_id,
+                    "B-rep",
+                )?;
                 for value in point_position(index, &vertex.point)?.coordinates() {
                     parameters.push(',');
                     parameters.push_str(&number(value));
@@ -2672,7 +2687,7 @@ fn brep_entities(
             } else {
                 let mut parameters = edge_ids.len().to_string();
                 for edge_id in &edge_ids {
-                    let edge = index.edges.get(edge_id.as_str()).copied().ok_or_else(|| {
+                    let edge = index.records.edges(edge_id.as_str()).ok_or_else(|| {
                         CodecError::malformed(format_args!("IGES B-rep edge {edge_id} is missing"))
                     })?;
                     let curve_index = edge_curve_indices[edge_id];
@@ -2708,13 +2723,13 @@ fn brep_entities(
             let mut loop_indices = BTreeMap::new();
             for loop_id in &body_loop_ids {
                 let loop_ = required(
-                    &topology.loops,
+                    |id| topology.loops.get(id).copied(),
                     "loop",
                     loop_id,
                     format_args!("body {body_id}"),
                 )?;
                 let face = required(
-                    &index.faces,
+                    |id| index.records.faces(id),
                     "face",
                     &loop_.face,
                     format_args!("B-rep loop {loop_id}"),
@@ -2729,7 +2744,7 @@ fn brep_entities(
                 for position in face_order(0..ring.len(), face.sense) {
                     let coedge_id = &ring[position];
                     let coedge = required(
-                        &topology.coedges,
+                        |id| topology.coedges.get(id).copied(),
                         "coedge",
                         coedge_id,
                         format_args!("loop {loop_id}"),
@@ -2840,7 +2855,7 @@ fn brep_entities(
 
             let mut face_indices = BTreeMap::new();
             for face_id in &body_face_ids {
-                let face = index.faces.get(face_id.as_str()).copied().ok_or_else(|| {
+                let face = index.records.faces(face_id.as_str()).ok_or_else(|| {
                     CodecError::malformed(format_args!("IGES B-rep face {face_id} is missing"))
                 })?;
                 let loops = face_loop_order(index, face)?;
@@ -3048,7 +3063,7 @@ fn write_pole_uses(
             CarrierEntity::Stored => pcurve_indices.get(id).copied(),
             CarrierEntity::ReversedCopy => {
                 let pcurve = required(
-                    &records.pcurves,
+                    |id| records.records.pcurves(id),
                     "pcurve",
                     &pcurve_use.pcurve,
                     "pole-vertex use",
@@ -3158,13 +3173,13 @@ fn report_unchained_loops(
     let unchained: Vec<&str> = loops
         .iter()
         .filter(|id| {
-            let ends = index.loops.get(id.as_str()).and_then(|loop_| {
+            let ends = index.records.loops(id.as_str()).and_then(|loop_| {
                 loop_
                     .coedges()
                     .iter()
                     .map(|coedge| {
-                        let coedge = index.coedges.get(coedge.as_str())?;
-                        let edge = index.edges.get(coedge.edge.as_str())?;
+                        let coedge = index.records.coedges(coedge.as_str())?;
+                        let edge = index.records.edges(coedge.edge.as_str())?;
                         Some(edge.ends.as_ref()?.along(coedge.sense))
                     })
                     .collect::<Option<Vec<_>>>()
@@ -3240,7 +3255,7 @@ fn ignored_carrier_geometry(
         let topology_edges = by_curve
             .get(curve_id.as_str())
             .map_or(&[][..], Vec::as_slice);
-        let Some(curve) = index.curves.get(curve_id.as_str()) else {
+        let Some(curve) = index.records.curves(curve_id.as_str()) else {
             continue;
         };
         let matching_topology_tolerance = topology_edges
@@ -3439,7 +3454,7 @@ fn topology_entities(
         named(face.id.as_str(), || {
             let surface_index = surface_indices[face.surface.as_str()];
             let surface = required(
-                &index.surfaces,
+                |id| index.records.surfaces(id),
                 "surface",
                 &face.surface,
                 format_args!("face {}", face.id),
@@ -3631,7 +3646,7 @@ fn topology_entities(
                     .and_then(|loop_| loop_.coedges().first())
                     .map(|coedge_id| {
                         required(
-                            &topology.coedges,
+                            |id| topology.coedges.get(id).copied(),
                             "coedge",
                             coedge_id,
                             format_args!("face {}", face.id),
@@ -3678,8 +3693,7 @@ fn topology_entities(
             parameters.push(';');
             let body = owners
                 .of_face(face)
-                .and_then(|body| index.bodies.get(body.as_str()))
-                .copied()
+                .and_then(|body| index.records.bodies(body.as_str()))
                 .ok_or_else(|| {
                     CodecError::malformed(format_args!(
                         "IGES sheet face {} has no owning body",
@@ -3711,7 +3725,7 @@ fn topology_entities(
 
 fn coedge_edge<'ir>(index: &TopologyIndex<'ir>, coedge: &Coedge) -> Result<&'ir Edge, CodecError> {
     required(
-        &index.edges,
+        |id| index.records.edges(id),
         "edge",
         &coedge.edge,
         format_args!("coedge {}", coedge.id),
@@ -3729,7 +3743,7 @@ fn edge_curve<'a, 'ir>(
         ))
     })?;
     let curve = required(
-        &index.curves,
+        |id| index.records.curves(id),
         "curve",
         curve_id,
         format_args!("edge {}", edge.id),
@@ -3760,7 +3774,7 @@ fn written_edge(
     })?;
     for vertex_id in edge.vertices() {
         let vertex = required(
-            &index.vertices,
+            |id| index.records.vertices(id),
             "vertex",
             vertex_id,
             format_args!("edge {}", edge.id),
@@ -3874,7 +3888,7 @@ fn validate_trimmed_sheet_topology<'a>(
                 .into());
             };
             let shell = required(
-                &index.shells,
+                |id| index.records.shells(id),
                 "shell",
                 shell_id,
                 format_args!("region {}", region.id),
@@ -3922,7 +3936,7 @@ fn validate_trimmed_sheet_topology<'a>(
                 .into());
             }
             let surface = required(
-                &index.surfaces,
+                |id| index.records.surfaces(id),
                 "surface",
                 &face.surface,
                 format_args!("face {}", face.id),
@@ -3942,9 +3956,8 @@ fn validate_trimmed_sheet_topology<'a>(
                 }
                 let first_pcurve_count = loop_.coedges().first().and_then(|coedge_id| {
                     index
-                        .coedges
-                        .get(coedge_id.as_str())
-                        .copied()
+                        .records
+                        .coedges(coedge_id.as_str())
                         .map(|coedge| coedge.pcurves.len())
                 });
                 let Some(first_pcurve_count) = first_pcurve_count else {
@@ -4019,7 +4032,7 @@ fn face_loop_order<'a>(
     let mut loops = Vec::new();
     for loop_id in face_boundary(face)? {
         let loop_ = required(
-            &index.loops,
+            |id| index.records.loops(id),
             "loop",
             loop_id,
             format_args!("face {}", face.id),
@@ -4069,7 +4082,7 @@ fn boundary_coedge<'ir>(
     coedge_id: &CoedgeId,
 ) -> Result<BoundaryCoedge<'ir>, CodecError> {
     let coedge = required(
-        &index.coedges,
+        |id| index.records.coedges(id),
         "coedge",
         coedge_id,
         format_args!("loop {}", loop_.id),
@@ -4614,8 +4627,8 @@ fn procedural_pcurve_source_map(
 ) -> Result<Option<(f64, f64)>, CodecError> {
     let ir = index.ir;
     let Some(construction) = index
-        .surfaces
-        .get(surface_id.as_str())
+        .records
+        .surfaces(surface_id.as_str())
         .filter(|surface| surface.geometry.solved().is_none())
         .and_then(|surface| surface.geometry.procedural_construction())
     else {
@@ -4632,7 +4645,9 @@ fn procedural_pcurve_source_map(
     let (directrix, stated) = match procedural.definition() {
         ProceduralSurfaceDefinition::Extrusion(extrusion) => (
             extrusion.directrix(),
-            extrusion.parameter_interval().map(FiniteVector::get),
+            extrusion
+                .parameter_interval()
+                .map(IncreasingParameterInterval::endpoints),
         ),
         ProceduralSurfaceDefinition::Revolution(revolution) => (
             revolution.directrix(),
@@ -4642,15 +4657,11 @@ fn procedural_pcurve_source_map(
         ),
         _ => return Ok(None),
     };
-    let source_curve = index
-        .curves
-        .get(directrix.as_str())
-        .copied()
-        .ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "IGES procedural surface directrix {directrix} is missing"
-            ))
-        })?;
+    let source_curve = index.records.curves(directrix.as_str()).ok_or_else(|| {
+        CodecError::malformed(format_args!(
+            "IGES procedural surface directrix {directrix} is missing"
+        ))
+    })?;
     let geometry = flatten_curve(solved_curve(source_curve)?)?;
     let carrier_interval = construction_carrier_interval(
         ctx,
@@ -4907,8 +4918,8 @@ fn same_range(left: [f64; 2], right: [f64; 2]) -> bool {
 fn isoparametric_flag(pcurve_use: &PcurveUse, index: &TopologyIndex<'_>) -> i32 {
     i32::from(pcurve_use.isoparametric.unwrap_or_else(|| {
         index
-            .pcurves
-            .get(pcurve_use.pcurve.as_str())
+            .records
+            .pcurves(pcurve_use.pcurve.as_str())
             .is_some_and(|pcurve| holds_one_parameter_constant(&pcurve.geometry))
     }))
 }
@@ -4968,7 +4979,7 @@ fn validate_brep_pcurve_uses(
 ) -> Result<(), CodecError> {
     for pcurve_use in uses {
         let pcurve = required(
-            &orientation.index.pcurves,
+            |id| orientation.index.records.pcurves(id),
             "pcurve",
             &pcurve_use.pcurve,
             format_args!("B-rep {}", orientation.owner),
@@ -5080,8 +5091,8 @@ impl<'a> PcurveOrientationContext<'a, '_> {
             .iter()
             .filter_map(|use_| {
                 self.index
-                    .pcurves
-                    .get(use_.pcurve.as_str())?
+                    .records
+                    .pcurves(use_.pcurve.as_str())?
                     .fit_tolerance()
             })
             .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get)
@@ -5127,7 +5138,7 @@ impl<'a> PcurveOrientationContext<'a, '_> {
         else {
             return Ok(None);
         };
-        let Some(pcurve) = self.index.pcurves.get(pcurve_use.pcurve.as_str()).copied() else {
+        let Some(pcurve) = self.index.records.pcurves(pcurve_use.pcurve.as_str()) else {
             return Ok(None);
         };
         let [from, to] = match &pcurve_use.parameter_range {
@@ -5165,7 +5176,7 @@ impl<'a> PcurveOrientationContext<'a, '_> {
         let mut mapped = Vec::new();
         for pcurve_use in uses {
             let pcurve = required(
-                &self.index.pcurves,
+                |id| self.index.records.pcurves(id),
                 "pcurve",
                 &pcurve_use.pcurve,
                 self.owner,
@@ -5260,7 +5271,7 @@ impl<'a> PcurveOrientationContext<'a, '_> {
             .into_iter()
             .map(|pcurve_use| {
                 let pcurve = required(
-                    &self.index.pcurves,
+                    |id| self.index.records.pcurves(id),
                     "pcurve",
                     &pcurve_use.pcurve,
                     self.owner,
@@ -5460,7 +5471,7 @@ fn generated_endpoint_coordinate_scale(
         let Some(range) = edge.param_range() else {
             continue;
         };
-        let Some(curve) = index.curves.get(curve_id.as_str()) else {
+        let Some(curve) = index.records.curves(curve_id.as_str()) else {
             continue;
         };
         for parameter in range {
@@ -5525,7 +5536,7 @@ fn entity_counts(entities: &[Entity]) -> BTreeMap<String, usize> {
 fn reject_unsupported_model(index: &TopologyIndex<'_>) -> Result<(), Unwritten> {
     for vertex in &index.ir.geometry.vertices {
         required(
-            &index.points,
+            |id| index.records.points(id),
             "point",
             &vertex.point,
             format_args!("vertex {}", vertex.id),
@@ -5829,12 +5840,7 @@ fn extrusion_surface_entities(
             "IGES Type 122 output requires a bounded directrix parameter interval".into(),
         )
     })?;
-    let [start_parameter, terminate_parameter] = parameter_interval.get();
-    if start_parameter >= terminate_parameter {
-        return Err(CodecError::Malformed(
-            "IGES Type 122 directrix parameter interval is invalid".into(),
-        ));
-    }
+    let [start_parameter, terminate_parameter] = parameter_interval.endpoints();
     if direction.norm() <= 0.0 {
         return Err(CodecError::Malformed(
             "IGES Type 122 sweep direction must be finite and non-zero".into(),
@@ -5912,7 +5918,7 @@ fn extrusion_surface_entities(
     }
 
     let directrix_span = CurveSpan {
-        range: parameter_interval,
+        range: parameter_interval.into(),
         start: start.get(),
         end: end.get(),
     };

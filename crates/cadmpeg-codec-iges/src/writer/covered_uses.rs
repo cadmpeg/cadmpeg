@@ -5,7 +5,7 @@
 //! used interval only, and removes a curve that no reference then names.
 
 use super::placement::{placed_support, placed_transform};
-use super::records::{by_id, TopologyIndex};
+use super::records::TopologyIndex;
 use super::{is_analytic_surface, same_range};
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeneralForm, PcurveMetadata};
@@ -13,6 +13,7 @@ use cadmpeg_ir::geometry::placement::image::UvMap;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::{LoopId, PcurveId, SurfaceId};
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::topology::body_placement::placed_records;
 use cadmpeg_ir::topology::{Face, Loop, LoopBoundary, LoopRing, PcurveUse, Sense};
 use cadmpeg_ir::units::FiniteVector;
@@ -60,12 +61,12 @@ pub(super) fn over(pcurve: &Pcurve, id: PcurveId, range: FiniteVector<2>) -> Pcu
 fn copy_id(
     source: &str,
     use_: &str,
-    stated: &BTreeMap<&str, &Pcurve>,
+    stated: &TopologyRecords<'_>,
     made: &mut BTreeSet<String>,
 ) -> Option<PcurveId> {
     (0..=usize::MAX)
         .map(|ordinal| crate::ids::writer_id("pcurve", source, format_args!("@{use_}{ordinal}")))
-        .find(|id| !stated.contains_key(id.as_str()) && made.insert(id.clone()))
+        .find(|id| stated.pcurves(id.as_str()).is_none() && made.insert(id.clone()))
         .and_then(|id| PcurveId::try_from(id).ok())
 }
 
@@ -93,7 +94,7 @@ pub(super) fn pcurves_by_chart(
     let index = TopologyIndex::new(ir);
     let transforms = placed_records(&ir.geometry, placed_transform);
     let chart = |face: &Face| {
-        let surface = index.surfaces.get(face.surface.as_str()).copied()?;
+        let surface = index.records.surfaces(face.surface.as_str())?;
         let analytic = is_analytic_surface(surface) && restated(surface.id.as_str());
         let transform = transforms
             .get(face.id.as_str())
@@ -123,7 +124,7 @@ pub(super) fn pcurves_by_chart(
         for loop_ in face
             .loops
             .stated()
-            .filter_map(|id| index.loops.get(id.as_str()).copied())
+            .filter_map(|id| index.records.loops(id.as_str()))
         {
             for pcurve in index.loop_pcurves(loop_) {
                 let owners = charts.entry(pcurve.id.as_str()).or_default();
@@ -135,7 +136,7 @@ pub(super) fn pcurves_by_chart(
                     }
                     None => {
                         let Some(id) =
-                            copy_id(pcurve.id.as_str(), "chart", &index.pcurves, &mut made)
+                            copy_id(pcurve.id.as_str(), "chart", &index.records, &mut made)
                         else {
                             continue;
                         };
@@ -182,15 +183,15 @@ pub(super) fn pcurves_by_chart(
 }
 
 pub(super) fn covered_pcurve_uses(ir: &CadIr) -> Cow<'_, CadIr> {
-    let pcurves = by_id(&ir.geometry.pcurves);
+    let records = TopologyRecords::new(&ir.geometry);
     let restricts = |pcurve_use: &PcurveUse| {
         let Some(used) = pcurve_use.parameter_range else {
             return false;
         };
         let [start, end] = used.endpoints();
         start != end
-            && pcurves
-                .get(pcurve_use.pcurve.as_str())
+            && records
+                .pcurves(pcurve_use.pcurve.as_str())
                 .is_some_and(|pcurve| {
                     pcurve.parameter_range().is_none_or(|range| {
                         let range = range.get();
@@ -227,14 +228,14 @@ pub(super) fn covered_pcurve_uses(ir: &CadIr) -> Cow<'_, CadIr> {
             pcurve_use.pcurve = copy.clone();
             return;
         }
-        let Some(id) = copy_id(source, "use", &pcurves, &mut made) else {
+        let Some(id) = copy_id(source, "use", &records, &mut made) else {
             return;
         };
         let Some(range) = FiniteVector::new([low, high]) else {
             return;
         };
-        let Some(copy) = pcurves
-            .get(source)
+        let Some(copy) = records
+            .pcurves(source)
             .map(|pcurve| over(pcurve, id.clone(), range))
         else {
             return;

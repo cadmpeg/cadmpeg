@@ -4,6 +4,7 @@
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::{pcurve::Pcurve, Curve, Surface};
 use cadmpeg_ir::ids::{Identity, SurfaceId};
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::schema::EntitySchema;
@@ -82,17 +83,7 @@ fn allowance(ir: &CadIr, face: Option<&Face>, [first, second]: [Option<f64>; 2])
 pub(super) struct TopologyIndex<'ir> {
     pub(super) ir: &'ir CadIr,
     pub(super) model: ModelIndex<'ir>,
-    pub(super) bodies: BTreeMap<&'ir str, &'ir Body>,
-    pub(super) shells: BTreeMap<&'ir str, &'ir Shell>,
-    pub(super) faces: BTreeMap<&'ir str, &'ir Face>,
-    pub(super) loops: BTreeMap<&'ir str, &'ir Loop>,
-    pub(super) coedges: BTreeMap<&'ir str, &'ir Coedge>,
-    pub(super) edges: BTreeMap<&'ir str, &'ir Edge>,
-    pub(super) vertices: BTreeMap<&'ir str, &'ir Vertex>,
-    pub(super) points: BTreeMap<&'ir str, &'ir Point>,
-    pub(super) curves: BTreeMap<&'ir str, &'ir Curve>,
-    pub(super) surfaces: BTreeMap<&'ir str, &'ir Surface>,
-    pub(super) pcurves: BTreeMap<&'ir str, &'ir Pcurve>,
+    pub(super) records: TopologyRecords<'ir>,
     /// The support of the first face that uses each parameter curve.
     pub(super) pcurve_supports: BTreeMap<&'ir str, &'ir SurfaceId>,
     /// The Global field 19 of the model, once it is computed.
@@ -105,17 +96,7 @@ impl<'ir> TopologyIndex<'ir> {
         let mut index = Self {
             ir,
             model: ModelIndex::new_model_only(ir),
-            bodies: by_id(&geometry.bodies),
-            shells: by_id(&geometry.shells),
-            faces: by_id(&geometry.faces),
-            loops: by_id(&geometry.loops),
-            coedges: by_id(&geometry.coedges),
-            edges: by_id(&geometry.edges),
-            vertices: by_id(&geometry.vertices),
-            points: by_id(&geometry.points),
-            curves: by_id(&geometry.curves),
-            surfaces: by_id(&geometry.surfaces),
-            pcurves: by_id(&geometry.pcurves),
+            records: TopologyRecords::new(geometry),
             pcurve_supports: BTreeMap::new(),
             resolution: OnceLock::new(),
         };
@@ -130,14 +111,14 @@ impl<'ir> TopologyIndex<'ir> {
     }
 
     pub(super) fn coedge_face(&self, coedge: &Coedge) -> Option<&'ir Face> {
-        let loop_ = self.loops.get(coedge.owner_loop.as_str())?;
-        self.faces.get(loop_.face.as_str()).copied()
+        let loop_ = self.records.loops(coedge.owner_loop.as_str())?;
+        self.records.faces(loop_.face.as_str())
     }
 
     pub(super) fn face_pcurves(&self, face: &'ir Face) -> impl Iterator<Item = &'ir Pcurve> + '_ {
         face.loops
             .stated()
-            .filter_map(|id| self.loops.get(id.as_str()).copied())
+            .filter_map(|id| self.records.loops(id.as_str()))
             .flat_map(|loop_| self.loop_pcurves(loop_))
     }
 
@@ -147,10 +128,10 @@ impl<'ir> TopologyIndex<'ir> {
         loop_
             .coedges()
             .iter()
-            .filter_map(|id| self.coedges.get(id.as_str()).copied())
+            .filter_map(|id| self.records.coedges(id.as_str()))
             .flat_map(|coedge| &coedge.pcurves)
             .chain(loop_.vertex_pcurves())
-            .filter_map(|use_| self.pcurves.get(use_.pcurve.as_str()).copied())
+            .filter_map(|use_| self.records.pcurves(use_.pcurve.as_str()))
     }
 }
 
@@ -160,23 +141,23 @@ impl ModelRecords for TopologyIndex<'_> {
     }
 
     fn vertex(&self, id: &str) -> Option<&Vertex> {
-        self.vertices.get(id).copied()
+        self.records.vertices(id)
     }
 
     fn point(&self, id: &str) -> Option<&Point> {
-        self.points.get(id).copied()
+        self.records.points(id)
     }
 }
 
-/// The record `id` among `records`, which `user` references.
+/// The record `id` that `record` looks up and `user` references.
 pub(super) fn required<'ir, T>(
-    records: &BTreeMap<&'ir str, &'ir T>,
+    record: impl FnOnce(&str) -> Option<&'ir T>,
     kind: &str,
     id: impl AsRef<Identity>,
     user: impl std::fmt::Display,
 ) -> Result<&'ir T, CodecError> {
     let id = id.as_ref().as_str();
-    records.get(id).copied().ok_or_else(|| {
+    record(id).ok_or_else(|| {
         CodecError::malformed(format_args!("IGES {user} references missing {kind} {id}"))
     })
 }
@@ -186,11 +167,4 @@ pub(super) fn in_id_order<T: EntitySchema>(records: &[T]) -> Vec<&T> {
     let mut sorted = records.iter().collect::<Vec<_>>();
     sorted.sort_by(|left, right| left.identity().cmp(right.identity()));
     sorted
-}
-
-/// The records by their ids. The last record of an id counts, as in every
-/// index of the model.
-pub(super) fn by_id<T: EntitySchema>(records: &[T]) -> BTreeMap<&str, &T> {
-    let records = records.iter();
-    records.map(|record| (record.identity(), record)).collect()
 }

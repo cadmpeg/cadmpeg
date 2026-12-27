@@ -2,10 +2,10 @@
 //! Open shells, and solids where the version defines no solid, restated as
 //! unjoined trimmed surfaces for an IGES version that defines no open shell.
 
-use super::records::by_id;
 use super::{has_brep_topology, is_decoder_free_geometry_body};
 use crate::loss::IgesLossCode;
 use cadmpeg_ir::ids::{BodyId, EdgeId, RegionId, ShellId};
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::owners::loops_from_faces;
 use cadmpeg_ir::topology::{Body, BodyKind, Region, Shell};
@@ -85,8 +85,8 @@ pub(super) fn unjoined_open_shells(
         body.kind = BodyKind::Sheet;
     }
     let children = geometry.child_lists();
-    let shell_records = by_id(&geometry.shells);
-    let mut records = (unjoined.geometry.faces.iter_mut())
+    let records = TopologyRecords::new(geometry);
+    let mut moved_faces = (unjoined.geometry.faces.iter_mut())
         .map(|face| (face.id.clone(), face))
         .collect::<BTreeMap<_, _>>();
     for body in geometry.bodies.iter().filter(|body| restated_kind(body)) {
@@ -103,7 +103,7 @@ pub(super) fn unjoined_open_shells(
             continue;
         }
         let kept_shell = first.shell.clone();
-        let kept_region = shell_records.get(kept_shell.as_str())?.region.clone();
+        let kept_region = records.shells(kept_shell.as_str())?.region.clone();
         let removed_regions = regions
             .iter()
             .map(|region| region.id.clone())
@@ -150,7 +150,7 @@ pub(super) fn unjoined_open_shells(
                 .geometry
                 .shells
                 .push(Shell::new(shell_id.clone(), region_id));
-            records.get_mut(&face.id)?.shell = shell_id;
+            unjoined_faces.get_mut(&face.id)?.shell = shell_id;
             bodies.push(body_id.to_string());
             sources.insert(body_id, body.id.clone());
         }
@@ -158,7 +158,6 @@ pub(super) fn unjoined_open_shells(
     }
     let faces = geometry.body_owners().of_faces(&geometry.faces);
     let body_of_loop = loops_from_faces(&faces, &geometry.loops);
-    let edges = by_id(&geometry.edges);
     let mut uses = BTreeMap::<EdgeId, usize>::new();
     let mut copies = Vec::new();
     let mut shared = BTreeSet::new();
@@ -169,7 +168,7 @@ pub(super) fn unjoined_open_shells(
         if *count == 1 {
             continue;
         }
-        let edge = edges.get(coedge.edge.as_str()).copied()?;
+        let edge = records.edges(coedge.edge.as_str())?;
         let mut copy = edge.clone();
         copy.id = EdgeId::try_from(format!("{}{RESTATED}{count}", edge.id)).ok()?;
         coedge.edge = copy.id.clone();

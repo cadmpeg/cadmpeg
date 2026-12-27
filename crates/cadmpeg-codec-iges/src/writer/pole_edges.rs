@@ -93,8 +93,8 @@ fn traversed_uses(
         let mut use_ = use_.clone();
         if use_.parameter_range.is_none() {
             let range = index
-                .pcurves
-                .get(use_.pcurve.as_str())
+                .records
+                .pcurves(use_.pcurve.as_str())
                 .and_then(|pcurve| pcurve.parameter_range())
                 .and_then(|range| {
                     let [start, end] = range.get();
@@ -135,16 +135,14 @@ fn pole_edges<'ir>(
         let Some(&(edge, vertex)) = closed.get(&coedge.edge) else {
             continue;
         };
-        let surface = topology
-            .coedge_face(coedge)
-            .and_then(|face| topology.surfaces.get(face.surface.as_str()));
+        let surface = topology.records.coedge_surface(coedge);
         let stays = match (surface, index.vertex_position(vertex.as_str())) {
             (Some(surface), Some((point, _))) => uses_stay_at_point(
                 EvaluationAdmission::Write(ctx),
                 index,
                 &surface.geometry,
                 &coedge.pcurves,
-                |id| topology.pcurves.get(id.as_str()).copied(),
+                |id| topology.records.pcurves(id.as_str()),
                 *point,
                 use_allowance(topology, coedge, edge),
             )?,

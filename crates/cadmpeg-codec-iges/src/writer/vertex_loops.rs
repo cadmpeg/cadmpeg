@@ -4,12 +4,12 @@
 //! Surface (Type 144) names no loop entity.
 
 use super::degrade::Unwritten;
-use super::records::by_id;
 use super::unjoined::restates_bodies;
 use crate::loss::IgesLossCode;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::{CoedgeId, LoopId, PcurveId, PointId, VertexId};
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{FaceLoops, LoopBoundary, LoopRing, PcurveUse, ShellMember};
 use cadmpeg_ir::CadIr;
@@ -38,7 +38,7 @@ pub(super) fn without_vertex_uses(
     {
         return Ok(None);
     }
-    let loops = by_id(&geometry.loops);
+    let records = TopologyRecords::new(geometry);
     let closed_supports = geometry
         .surfaces
         .iter()
@@ -58,7 +58,7 @@ pub(super) fn without_vertex_uses(
         let stated = face
             .loops
             .stated()
-            .filter_map(|loop_id| loops.get(loop_id.as_str()).copied())
+            .filter_map(|loop_id| records.loops(loop_id.as_str()))
             .collect::<Vec<_>>();
         let vertices = stated
             .iter()
