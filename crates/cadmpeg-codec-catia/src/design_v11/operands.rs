@@ -891,7 +891,14 @@ impl<'r, 'a> Reader<'r, 'a> {
         if operands.tool.is_some() {
             operands.kept_against = switch(record, "SplitType");
         }
-        if operands.kept_against.is_some() {
+        let settled_plane = operands.tool.as_ref().is_some_and(|tool| {
+            tool.is_plane()
+                && self
+                    .places
+                    .of(tool.entity_id)
+                    .is_some_and(|position| !position.assumed)
+        });
+        if operands.kept_against.is_some() && !settled_plane {
             self.open.surface_sides.push(record.object.id.clone());
         }
         Ok(operands)

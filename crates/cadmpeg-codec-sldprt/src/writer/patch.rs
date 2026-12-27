@@ -15,7 +15,6 @@ use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::value_unwritable;
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::edit::EditError;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::expr::Expression;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
@@ -27,6 +26,7 @@ use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::native::NativeToken;
+use cadmpeg_ir::queries::EditError;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_lower::edits::{dropped_edits, replay_expressions, unwritten_edits, DesignEdit};
 

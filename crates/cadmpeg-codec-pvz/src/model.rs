@@ -79,10 +79,12 @@ pub(crate) fn definitions(
                 RETAIN_DEFINITION_TEXT,
             )?;
             ir.model.attributes.push(SourceAttribute {
-                id: crate::ids::definition_attribute(index, ordinal),
-                target: AttributeTarget::ProductDefinition(crate::ids::definition(index)).into(),
-                name,
                 values: vec![Some(AttributeValue::String(value.to_owned()))],
+                ..SourceAttribute::new(
+                    crate::ids::definition_attribute(index, ordinal),
+                    AttributeTarget::ProductDefinition(crate::ids::definition(index)).into(),
+                    name,
+                )
             });
         }
         ctx.retain_bytes(
@@ -532,12 +534,7 @@ pub(crate) fn display_geometry(
         (None, None) => Meshed::Unresolved,
     };
     let source_object = NonBlankString::new(member.to_owned()).map(|object_id| {
-        cadmpeg_ir::SourceObjectAssociation {
-            format: cadmpeg_ir::codec_id!("pvz"),
-            geometry_role: None,
-            object_id,
-            instance_path: Vec::new(),
-        }
+        cadmpeg_ir::SourceObjectAssociation::new(cadmpeg_ir::codec_id!("pvz"), object_id)
     });
     let mut admitted = u64_from_index(ir.entity_count());
     let mut used = BTreeSet::new();

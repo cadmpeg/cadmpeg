@@ -455,7 +455,9 @@ fn proxy_userdata(
     body.extend_from_slice(&1_i32.to_le_bytes());
     body.extend_from_slice(&1_i32.to_le_bytes());
     body.push(1);
+    let embedded_start = body.len();
     body.extend_from_slice(embedded);
+    let embedded_end = body.len();
     body.extend_from_slice(
         &i32::try_from(fingerprint.face_count)
             .expect("proxy face count")
@@ -466,15 +468,21 @@ fn proxy_userdata(
             .expect("proxy vertex count")
             .to_le_bytes(),
     );
+    let mut children = Vec::with_capacity(3);
+    if embedded_end - embedded_start > 1 {
+        children.push((embedded_start + 1)..embedded_end);
+    }
     for digest in [fingerprint.face_sha1, fingerprint.vertex_sha1] {
         let mut hash = Vec::new();
         hash.extend_from_slice(&1_i32.to_le_bytes());
         hash.extend_from_slice(&0_i32.to_le_bytes());
         hash.extend_from_slice(&digest);
+        let start = body.len();
         body.extend_from_slice(&anonymous(&hash));
+        children.push(start..body.len());
     }
     let payload_start = bytes.len();
-    bytes.extend_from_slice(&anonymous(&body));
+    bytes.extend_from_slice(&anonymous_mixed(&body, &children));
     let payload_range = payload_start..bytes.len();
     let descriptor = ClassUserdata {
         range: payload_range.clone(),
@@ -504,6 +512,7 @@ fn mesh_proxy_requires_identity_and_parent_fingerprint() {
     };
     let embedded = payload(Fixture::default());
     let (bytes, descriptor) = proxy_userdata(&embedded, fingerprint, true);
+    let mut warnings = crate::loss::Diagnostics::new();
     let decoded = decode_mesh_proxy(
         &bytes,
         &descriptor,
@@ -513,13 +522,16 @@ fn mesh_proxy_requires_identity_and_parent_fingerprint() {
             .try_into()
             .expect("valid identity"),
         fingerprint,
+        &mut warnings,
     )
     .expect("valid proxy framing");
     assert!(matches!(decoded, Some(DecodedSubd { .. })));
+    assert!(warnings.is_empty(), "{warnings:?}");
 
     let mut wrong_hash = fingerprint;
     wrong_hash.face_sha1[0] ^= 1;
     let (bytes, descriptor) = proxy_userdata(&embedded, fingerprint, true);
+    let mut warnings = crate::loss::Diagnostics::new();
     assert!(decode_mesh_proxy(
         &bytes,
         &descriptor,
@@ -529,6 +541,7 @@ fn mesh_proxy_requires_identity_and_parent_fingerprint() {
             .try_into()
             .expect("valid identity"),
         wrong_hash,
+        &mut warnings,
     )
     .expect("wrong hash is an admission rejection")
     .is_none());
@@ -540,6 +553,7 @@ fn mesh_proxy_requires_identity_and_parent_fingerprint() {
         vertex_sha1: EMPTY_CONTENT_SHA1,
     };
     let (bytes, descriptor) = proxy_userdata(&embedded, empty_parent, true);
+    let mut warnings = crate::loss::Diagnostics::new();
     assert!(decode_mesh_proxy(
         &bytes,
         &descriptor,
@@ -549,11 +563,13 @@ fn mesh_proxy_requires_identity_and_parent_fingerprint() {
             .try_into()
             .expect("valid identity"),
         empty_parent,
+        &mut warnings,
     )
     .expect("empty parent is an admission rejection")
     .is_none());
 
     let (bytes, descriptor) = proxy_userdata(&embedded, fingerprint, false);
+    let mut warnings = crate::loss::Diagnostics::new();
     assert!(decode_mesh_proxy(
         &bytes,
         &descriptor,
@@ -563,9 +579,68 @@ fn mesh_proxy_requires_identity_and_parent_fingerprint() {
             .try_into()
             .expect("valid identity"),
         fingerprint,
+        &mut warnings,
     )
     .expect("nonidentity userdata transform is an admission rejection")
     .is_none());
+}
+
+#[test]
+fn mesh_proxy_checks_nested_anonymous_checksums() {
+    let fingerprint = MeshProxyFingerprint {
+        face_count: 4,
+        vertex_count: 4,
+        face_sha1: [0x11; 20],
+        vertex_sha1: [0x22; 20],
+    };
+    let embedded = payload(Fixture::default());
+    let (mut bad_sha1, descriptor) = proxy_userdata(&embedded, fingerprint, true);
+    let last_sha1_crc = bad_sha1.len() - 5;
+    bad_sha1[last_sha1_crc] ^= 1;
+    let mut warnings = crate::loss::Diagnostics::new();
+    let _ = decode_mesh_proxy(
+        &bad_sha1,
+        &descriptor,
+        ArchiveVersion::V5,
+        MillimeterScale::IDENTITY,
+        "rhino:test:proxy-subd#0"
+            .try_into()
+            .expect("valid identity"),
+        fingerprint,
+        &mut warnings,
+    )
+    .expect("bad SHA-1 CRC stays framed");
+    assert_eq!(
+        warnings
+            .iter()
+            .filter(|w| w.code == Some(crate::loss::RhinoLossCode::IntegrityFailure))
+            .count(),
+        1
+    );
+
+    let (mut bad_outer, descriptor) = proxy_userdata(&embedded, fingerprint, true);
+    let last = bad_outer.len() - 1;
+    bad_outer[last] ^= 1;
+    let mut warnings = crate::loss::Diagnostics::new();
+    let _ = decode_mesh_proxy(
+        &bad_outer,
+        &descriptor,
+        ArchiveVersion::V5,
+        MillimeterScale::IDENTITY,
+        "rhino:test:proxy-subd#0"
+            .try_into()
+            .expect("valid identity"),
+        fingerprint,
+        &mut warnings,
+    )
+    .expect("bad outer CRC stays framed");
+    assert_eq!(
+        warnings
+            .iter()
+            .filter(|w| w.code == Some(crate::loss::RhinoLossCode::IntegrityFailure))
+            .count(),
+        1
+    );
 }
 
 #[test]
