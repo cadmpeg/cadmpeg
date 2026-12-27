@@ -1482,18 +1482,24 @@ fn faceless_document_with_unowned_pcurve_writes_free_point() {
         cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).expect("finite"),
         None,
     ));
-    let nurbs = PcurveNurbs::try_new(
+    let nurbs = PcurveNurbs::from_lanes(
         1,
-        false,
         vec![0.0, 0.0, 1.0, 1.0],
-        PcurveNurbsPoles::NonRational(vec![Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)]),
+        vec![Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)],
+        None,
+        false,
     )
     .expect("pcurve nurbs");
-    ir.geometry.pcurves.push(Pcurve::new(
-        PcurveId::mint("test:iges:pcurve#orphan").expect("id"),
-        PcurveGeometry::Nurbs { nurbs },
-        Some([0.0, 1.0]),
-    ));
+    ir.geometry.pcurves.push(Pcurve {
+        id: PcurveId::mint("test:iges:pcurve#orphan").expect("id"),
+        geometry: PcurveGeometry::Nurbs { nurbs },
+        metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
+            None,
+            Some(cadmpeg_ir::units::FiniteVector::new([0.0, 1.0]).expect("finite")),
+            None,
+            None,
+        ),
+    });
     let plan = plan_at(IgesVersion::V5_3, &ir, None).expect("plan");
     let mut output = Vec::new();
     plan.write_to(&mut output).expect("write");
@@ -1528,10 +1534,10 @@ fn global_maximum_coordinate_survives_conic_and_spline_entities() {
     )
     .expect("circle");
     ir.geometry.curves.push(Curve {
-        parameter_range: Some(
-            cadmpeg_ir::topology::ParameterInterval::try_new(0.0, std::f64::consts::PI)
-                .expect("interval"),
-        ),
+        parameter_range: cadmpeg_ir::topology::IncreasingParameterInterval::new([
+            0.0,
+            std::f64::consts::PI,
+        ]),
         ..Curve::new(
             CurveId::mint("test:iges:curve#arc").expect("id"),
             CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)),
@@ -1540,17 +1546,26 @@ fn global_maximum_coordinate_survives_conic_and_spline_entities() {
     let plan = plan_at(IgesVersion::V5_3, &ir, None).expect("plan");
     let mut output = Vec::new();
     plan.write_to(&mut output).expect("write");
-    let round_trip = decode(output);
-    let global = &round_trip
-        .ir()
-        .native
-        .namespace_any("iges")
-        .expect("iges native")
-        .arenas()["global"][0];
-    let max_coord = global
-        .field("maximum_coordinate")
-        .and_then(|v| v.as_f64())
-        .expect("maximum_coordinate");
+    let global_text = output
+        .split(|&b| b == b'\n')
+        .filter(|line| line.len() >= 73 && line[72] == b'G')
+        .flat_map(|line| &line[..72])
+        .copied()
+        .collect::<Vec<_>>();
+    let global_str = std::str::from_utf8(&global_text).expect("ascii global");
+    let global_body = global_str
+        .strip_prefix("1H,,1H;,")
+        .expect("standard delimiters")
+        .split(';')
+        .next()
+        .expect("global record");
+    let fields = global_body.split(',').collect::<Vec<_>>();
+    // Field 3 is index 0 after stripping fields 1 and 2, so field 20 is index 17.
+    let max_coord = fields[17]
+        .trim()
+        .replace(['D', 'd'], "E")
+        .parse::<f64>()
+        .expect("Global field 20");
     assert!(
         max_coord >= 100.0,
         "expected Global field 20 >= 100.0, got {max_coord}"
@@ -1562,7 +1577,9 @@ fn procedural_revolution_writes_composite_generatrix_as_type_102() {
     use cadmpeg_ir::geometry::analytic::{HyperbolaCurve, LineCurve};
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
     use cadmpeg_ir::geometry::surface_payloads::RevolutionSurfaceConstruction;
-    use cadmpeg_ir::geometry::{CompositeCurveSegment, ProceduralSurface};
+    use cadmpeg_ir::geometry::{
+        CompositeCurveSegment, CompositeCurveTransition, ProceduralSurface,
+    };
     use cadmpeg_ir::ids::ProceduralSurfaceId;
     use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
@@ -1574,7 +1591,7 @@ fn procedural_revolution_writes_composite_generatrix_as_type_102() {
     let surf_id = SurfaceId::mint("test:iges:surface#rev").expect("id");
 
     ir.geometry.curves.push(Curve {
-        parameter_range: Some(cadmpeg_ir::topology::ParameterInterval::try_new(0.0, 1.0).unwrap()),
+        parameter_range: cadmpeg_ir::topology::IncreasingParameterInterval::new([0.0, 1.0]),
         ..Curve::new(
             line_id.clone(),
             CurveGeometry::Solved(SolvedCurveGeometry::Line(LineCurve::new(
@@ -1592,7 +1609,7 @@ fn procedural_revolution_writes_composite_generatrix_as_type_102() {
     )
     .expect("hyperbola");
     ir.geometry.curves.push(Curve {
-        parameter_range: Some(cadmpeg_ir::topology::ParameterInterval::try_new(0.0, 0.5).unwrap()),
+        parameter_range: cadmpeg_ir::topology::IncreasingParameterInterval::new([0.0, 0.5]),
         ..Curve::new(
             hyp_id.clone(),
             CurveGeometry::Solved(SolvedCurveGeometry::Hyperbola(hyperbola)),
@@ -1605,25 +1622,32 @@ fn procedural_revolution_writes_composite_generatrix_as_type_102() {
                 CompositeCurveSegment {
                     curve: line_id,
                     same_sense: true,
+                    transition: CompositeCurveTransition::Continuous,
                 },
                 CompositeCurveSegment {
                     curve: hyp_id,
                     same_sense: true,
+                    transition: CompositeCurveTransition::Continuous,
                 },
-            ],
-            closed: false,
+            ]
+            .try_into()
+            .expect("two segments"),
+            self_intersect: None,
         }),
     ));
+    let axis = (
+        FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+        UnitVector3::normalized(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
+    );
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
         rev_id.clone(),
         ProceduralSurfaceDefinition::Revolution(
             RevolutionSurfaceConstruction::try_new(
                 comp_id,
-                Some([0.0, 1.5]),
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
+                axis,
                 [0.0, std::f64::consts::FRAC_PI_2],
                 None,
+                Some([0.0, 1.5]),
                 false,
                 None,
             )

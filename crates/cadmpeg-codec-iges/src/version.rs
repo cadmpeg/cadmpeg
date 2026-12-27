@@ -121,19 +121,7 @@ impl VersionFlag {
     }
 
     pub(crate) const fn value(self) -> i64 {
-        match self {
-            Self::V1_0 => 1,
-            Self::AnsiY1426M1981 => 2,
-            Self::V2_0 => 3,
-            Self::V3_0 => 4,
-            Self::AsmeAnsiY1426M1987 => 5,
-            Self::V4_0 => 6,
-            Self::AsmeY1426M1989 => 7,
-            Self::V5_0 => 8,
-            Self::V5_1 => 9,
-            Self::V5_2 => 10,
-            Self::V5_3 => 11,
-        }
+        self as i64
     }
 
     pub(crate) const fn name(self) -> &'static str {

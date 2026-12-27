@@ -495,19 +495,20 @@ fn unresolved_directory_pointer_is_attributed_in_transfer_ledger() {
         "expected PointerUnresolved loss: {:?}",
         decoded.report().losses
     );
-    let ledger = decoded
+    let entry = decoded
         .report()
         .transfer_ledger
-        .as_ref()
-        .expect("transfer ledger present");
-    let entry = ledger
         .entries
         .iter()
-        .find(|entry| entry.source_id.as_deref() == Some("D1"))
+        .find(|entry| entry.source == "D1")
         .expect("D1 ledger entry");
+    let note = match &entry.outcome {
+        cadmpeg_ir::report::decode::TransferOutcome::Retained { note, .. } => note.as_deref(),
+        other => panic!("unexpected outcome: {other:#?}"),
+    };
     assert_eq!(
-        entry.outcome_reason.as_deref(),
-        Some("semantic projection emitted with an attributed loss"),
+        note,
+        Some("native record retained; semantic projection emitted with an attributed loss"),
         "{entry:#?}"
     );
 }
