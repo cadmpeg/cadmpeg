@@ -22,7 +22,7 @@ use crate::design::decode::presentation::{BodyPresentation, BodyPresentationOwne
 use cadmpeg_container::ArchiveSnapshot;
 static ROUGHNESS_MARKER_FINDER: std::sync::LazyLock<memchr::memmem::Finder<'static>> =
     std::sync::LazyLock::new(|| memchr::memmem::Finder::new(b"\x0e\x20\x00\x00"));
-use cadmpeg_core::decode::{bounded_len, ArenaClass, DecodeContext, View};
+use cadmpeg_core::decode::{ArenaClass, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::records::act::ActEntity;
@@ -32,11 +32,15 @@ use cadmpeg_f3d_native::records::{
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::ids::{AppearanceId, BodyId};
 use cadmpeg_ir::physics::{MassProperties, PhysicalMaterial, PhysicsTarget};
-use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
+use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::Color;
 use cadmpeg_protein::appearance::{
     appearance_catalog, base_color_property, is_physical_schema, library_id, AppearanceCatalog,
     NO_ASSET_LIB_ID,
+};
+use cadmpeg_protein::catalog::{decode_definition_catalog, DefinitionCatalog};
+use cadmpeg_protein::physics::{
+    insert_physical_material_def, physical_materials, DecodedPhysicalMaterial,
 };
 use cadmpeg_protein::{
     CONTINUATION_MARKER, PAGE_SIZE, RECORD_MARKER, STREAM_HEADER_LEN, TERMINAL_MARKER,
@@ -255,8 +259,10 @@ pub(crate) struct ProteinReads {
 enum ProteinSchemas {
     #[default]
     Unread,
-    Absent,
-    Present(cadmpeg_protein::SchemaCatalog),
+    Loaded {
+        catalog: Option<cadmpeg_protein::SchemaCatalog>,
+        errors: Vec<(String, Cause, String)>,
+    },
 }
 
 enum HeldProteinMember {
@@ -350,28 +356,45 @@ impl<'a> ProteinArchive<'a> {
         &self,
         ctx: &DecodeContext<'a>,
         frames: &[cadmpeg_protein::framing::RecordFrame],
-    ) -> Result<Option<cadmpeg_protein::DecodeOutcome>, CodecError> {
-        let load = || {
-            cadmpeg_protein::SchemaCatalog::load_indexed(ctx, &self.index, |name| {
-                self.open(ctx, name)
-            })
+    ) -> Result<
+        (
+            Option<cadmpeg_protein::DecodeOutcome>,
+            Vec<(String, Cause, String)>,
+        ),
+        CodecError,
+    > {
+        let load = || -> Result<_, CodecError> {
+            let outcome =
+                cadmpeg_protein::SchemaCatalog::load_indexed_isolated(ctx, &self.index, |name| {
+                    self.open(ctx, name)
+                })?;
+            let errors = outcome
+                .errors
+                .into_iter()
+                .map(|(name, error)| (name, Cause::Unreadable.of(&error), error.to_string()))
+                .collect::<Vec<_>>();
+            Ok((outcome.catalog, errors))
         };
         let Some(reads) = &self.reads else {
-            return load()?
+            let (catalog, errors) = load()?;
+            let decoded = catalog
                 .map(|mut catalog| cadmpeg_protein::decode_frames(ctx, &mut catalog, frames))
-                .transpose();
+                .transpose()?;
+            return Ok((decoded, errors));
         };
         let mut schemas = reads.schemas.lock().map_err(CodecError::malformed)?;
         if matches!(*schemas, ProteinSchemas::Unread) {
-            *schemas = match load()? {
-                Some(catalog) => ProteinSchemas::Present(catalog),
-                None => ProteinSchemas::Absent,
-            };
+            let (catalog, errors) = load()?;
+            *schemas = ProteinSchemas::Loaded { catalog, errors };
         }
-        let ProteinSchemas::Present(catalog) = &mut *schemas else {
-            return Ok(None);
+        let ProteinSchemas::Loaded { catalog, errors } = &mut *schemas else {
+            return Ok((None, Vec::new()));
         };
-        cadmpeg_protein::decode_frames(ctx, catalog, frames).map(Some)
+        let decoded = catalog
+            .as_mut()
+            .map(|catalog| cadmpeg_protein::decode_frames(ctx, catalog, frames))
+            .transpose()?;
+        Ok((decoded, errors.clone()))
     }
 
     fn member_ending(
@@ -450,7 +473,10 @@ fn patch_instance_colors<'a>(
     notes: &mut Vec<String>,
 ) -> Result<(), CodecError> {
     let frames = cadmpeg_protein::framing::record_frames(bytes)?;
-    let outcome = source.schema_records(ctx, &frames)?;
+    let (outcome, schema_errors) = source.schema_records(ctx, &frames)?;
+    for (name, _, detail) in schema_errors {
+        notes.push(format!("Protein schema {name} failed to load: {detail}"));
+    }
     let schema_driven = outcome.is_some();
     let decoded = if let Some(outcome) = outcome {
         notes.extend(outcome.rejected.iter().map(|rejected| {
@@ -768,22 +794,34 @@ fn decode_protein_entry<'a>(
         }
     };
     let mut unread = Vec::new();
-    let (catalog, descriptions) = definition_catalog_with_descriptions(ctx, &source)
-        .unwrap_or_else(|error| {
-            unread.push(error);
-            (
-                std::collections::HashMap::new(),
-                std::collections::HashMap::new(),
-            )
-        });
-    let schema_records = source
-        .schema_records(ctx, &record_frames)
-        .unwrap_or_else(|error| {
-            unread.push(error);
+    let definitions = match source
+        .member_ending(ctx, "AssetData/DefinitionIteratorProperties.bin")
+        .and_then(|found| match found {
+            Some((_, entry)) => {
+                let frames = cadmpeg_protein::framing::record_frames(entry.as_ref())?;
+                decode_definition_catalog(&frames)
+            }
+            None => Ok(DefinitionCatalog::default()),
+        }) {
+        Ok(definitions) => definitions,
+        Err(error) => {
+            unread.push((Cause::Unreadable.of(&error), error));
+            DefinitionCatalog::default()
+        }
+    };
+    let schema_records = match source.schema_records(ctx, &record_frames) {
+        Ok((outcome, schema_errors)) => {
+            for (name, cause, detail) in schema_errors {
+                unread.push((cause, cause.error(format!("{name}: {detail}"))));
+            }
+            outcome
+        }
+        Err(error) => {
+            unread.push((Cause::Unreadable.of(&error), error));
             None
-        });
-    for error in unread {
-        let cause = Cause::Unreadable.of(&error);
+        }
+    };
+    for (cause, error) in unread {
         given_up.extend(scan.give_up_entry(ctx, &entry.name, cause, error)?);
     }
     let mut appearances = if let Some(outcome) = schema_records {
@@ -827,6 +865,7 @@ fn decode_protein_entry<'a>(
             untyped_distances,
             untyped_distance_textures: untyped,
             ambiguous_textures,
+            invalid_transparencies,
             ..
         } = catalog;
         if !ambiguous_textures.is_empty() {
@@ -835,12 +874,15 @@ fn decode_protein_entry<'a>(
                 ambiguous_textures.len()
             )));
         }
+        if !invalid_transparencies.is_empty() {
+            losses.push(F3dLossCode::MaterialTransparencyInvalid.note(format!(
+                "{} Protein appearance(s) state a transparency outside [0, 1]; their base colors keep the opacity of the color member.",
+                invalid_transparencies.len()
+            )));
+        }
         untyped_distance_properties = untyped_distances;
         untyped_distance_textures = untyped;
-        phys_defs.extend(physical_materials_from_schema_records(
-            &records,
-            &descriptions,
-        ));
+        phys_defs.extend(physical_materials(&records, &definitions));
         let decoded_ids = decoded
             .iter()
             .map(|appearance| appearance.id.as_str())
@@ -863,33 +905,7 @@ fn decode_protein_entry<'a>(
         }
         fixed
     };
-    let mut definitions = std::collections::HashMap::<&str, Vec<_>>::new();
-    for ((asset_id, schema), category) in &catalog {
-        definitions
-            .entry(asset_id.as_str())
-            .or_default()
-            .push((schema, category));
-    }
-    for appearance in &mut appearances {
-        if let Some(name) = appearance.name.as_deref() {
-            let mut matches = definitions
-                .get(name)
-                .into_iter()
-                .flatten()
-                .filter(|(schema, _)| {
-                    appearance
-                        .schema
-                        .as_ref()
-                        .is_none_or(|expected| expected == *schema)
-                });
-            if let Some((schema, category)) = matches.next() {
-                if matches.next().is_none() {
-                    appearance.schema = Some((*schema).clone());
-                    appearance.category = (category.as_deref()).map(std::borrow::ToOwned::to_owned);
-                }
-            }
-        }
-    }
+    definitions.apply_to_appearances(&mut appearances);
     Ok(DecodedProteinEntry {
         appearances,
         phys_defs,
@@ -1446,17 +1462,11 @@ fn scan_one_design_bulkstream(
 fn appearances_from_schema_records(
     records: &[cadmpeg_protein::DecodedRecord],
 ) -> Result<AppearanceCatalog, CodecError> {
-    let catalog = appearance_catalog(records.iter().map(|record| ((), record)), |(), record| {
+    appearance_catalog(records.iter().map(|record| ((), record)), |(), record| {
         Ok(cadmpeg_f3d_native::ids::appearance_id(appearance_key(
             &record.guid,
         )?))
-    })?;
-    if let Some(guid) = catalog.invalid_transparencies.first() {
-        return Err(CodecError::malformed(format_args!(
-            "Protein asset {guid} generic_transparency must be a scalar in [0, 1]"
-        )));
-    }
-    Ok(catalog)
+    })
 }
 
 impl DecodedMaterialAssets {
@@ -2530,167 +2540,6 @@ fn instance_records<'a>(
     Ok(Some((name, frames)))
 }
 
-type CatalogDescriptionMap = std::collections::HashMap<(String, String), Option<String>>;
-
-fn definition_catalog_with_descriptions<'a>(
-    ctx: &DecodeContext<'a>,
-    protein: &ProteinArchive<'a>,
-) -> Result<(CatalogDescriptionMap, CatalogDescriptionMap), CodecError> {
-    let Some((_, entry)) =
-        protein.member_ending(ctx, "AssetData/DefinitionIteratorProperties.bin")?
-    else {
-        return Ok((
-            std::collections::HashMap::new(),
-            std::collections::HashMap::new(),
-        ));
-    };
-    let frames = cadmpeg_protein::framing::record_frames(entry.as_ref())?;
-    let mut definitions = std::collections::HashMap::new();
-    let mut descriptions =
-        std::collections::HashMap::<(String, String), Option<Option<String>>>::new();
-    for frame in &frames {
-        let (definition, description) = decode_definition_catalog_entry(frame.bytes())?;
-        let key = (definition.asset_id.clone(), definition.schema.clone());
-        let description = (!description.trim().is_empty()).then(|| description.trim().to_owned());
-        match descriptions.entry(key) {
-            std::collections::hash_map::Entry::Vacant(slot) => {
-                slot.insert(Some(description));
-            }
-            std::collections::hash_map::Entry::Occupied(mut slot) => {
-                if slot.get().as_ref() != Some(&description) {
-                    slot.insert(None);
-                }
-            }
-        }
-        merge_definition_catalog_record(&mut definitions, definition);
-    }
-
-    let mut catalog = std::collections::HashMap::new();
-    for ((asset_id, schema), definition) in definitions {
-        catalog.insert((asset_id, schema), definition.category);
-    }
-    let descriptions = descriptions
-        .into_iter()
-        .map(|(key, value)| (key, value.flatten()))
-        .collect();
-    Ok((catalog, descriptions))
-}
-
-#[derive(Debug, PartialEq, Eq)]
-struct DefinitionCatalog {
-    schema: String,
-    asset_id: String,
-    category: Option<String>,
-}
-
-fn merge_definition_catalog_record(
-    definitions: &mut std::collections::HashMap<(String, String), DefinitionCatalog>,
-    definition: DefinitionCatalog,
-) {
-    let key = (definition.asset_id.clone(), definition.schema.clone());
-    match definitions.entry(key) {
-        std::collections::hash_map::Entry::Vacant(entry) => {
-            entry.insert(definition);
-        }
-        std::collections::hash_map::Entry::Occupied(mut entry) => {
-            if entry.get().category != definition.category {
-                entry.get_mut().category = None;
-            }
-        }
-    }
-}
-
-#[cfg(test)]
-fn decode_definition_catalog_record(record: &[u8]) -> Result<DefinitionCatalog, CodecError> {
-    decode_definition_catalog_entry(record).map(|(catalog, _)| catalog)
-}
-
-fn decode_definition_catalog_entry(
-    record: &[u8],
-) -> Result<(DefinitionCatalog, String), CodecError> {
-    let malformed = malformed_definition_catalog_record;
-    if !record.starts_with(RECORD_MARKER) {
-        return Err(malformed("marker", 0));
-    }
-    let mut position = RECORD_MARKER.len();
-    let schema =
-        take_lp_utf8(record, &mut position).ok_or_else(|| malformed("schema", position))?;
-    let flag = *record
-        .get(position)
-        .ok_or_else(|| malformed("flag", position))?;
-    if flag > 1 {
-        return Err(malformed("flag", position));
-    }
-    position += 1;
-    let asset_id = take_lp_utf8(record, &mut position)
-        .ok_or_else(|| malformed("asset identifier", position))?;
-    take_lp_utf8(record, &mut position)
-        .ok_or_else(|| malformed("base asset identifier", position))?;
-    let version =
-        View::u32_le_at(record, position).ok_or_else(|| malformed("format version", position))?;
-    position += 4;
-    if version > 3 {
-        return Err(malformed("format version", position - 4));
-    }
-    let category = if version >= 2 {
-        Some(take_lp_utf8(record, &mut position).ok_or_else(|| malformed("category", position))?)
-    } else {
-        None
-    };
-    if version >= 1 {
-        take_lp_utf8(record, &mut position).ok_or_else(|| malformed("group", position))?;
-    }
-    if version == 3 {
-        take_lp_utf8(record, &mut position).ok_or_else(|| malformed("subgroup", position))?;
-    }
-    let description =
-        take_lp_utf8(record, &mut position).ok_or_else(|| malformed("description", position))?;
-    consume_catalog_strings(record, &mut position)?;
-    consume_catalog_strings(record, &mut position)?;
-    if record[position..].iter().any(|byte| *byte != 0) {
-        return Err(malformed("trailing padding", position));
-    }
-    Ok((
-        DefinitionCatalog {
-            schema,
-            asset_id,
-            category,
-        },
-        description,
-    ))
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct DecodedPhysicalMaterial {
-    guid: String,
-    token: String,
-    name: Option<String>,
-    density: Option<PositiveReal>,
-}
-
-const KILOGRAM_PER_CUBIC_METER_UNIT: u32 = 0x11001;
-const KG_PER_M3_TO_KG_PER_MM3: f64 = 1e-9;
-
-fn insert_physical_material_def(
-    defs: &mut BTreeMap<String, DecodedPhysicalMaterial>,
-    material: DecodedPhysicalMaterial,
-) -> Result<(), CodecError> {
-    let key = material.guid.to_ascii_lowercase();
-    match defs.entry(key) {
-        std::collections::btree_map::Entry::Vacant(slot) => {
-            slot.insert(material);
-        }
-        std::collections::btree_map::Entry::Occupied(slot) if slot.get() == &material => {}
-        std::collections::btree_map::Entry::Occupied(_) => {
-            return Err(CodecError::malformed(format_args!(
-                "F3D physical material asset {} has conflicting payloads",
-                material.guid
-            )));
-        }
-    }
-    Ok(())
-}
-
 fn physical_material_from_appearance(appearance: &Appearance) -> Option<DecodedPhysicalMaterial> {
     if appearance.schema.as_deref() != Some("PhysMatSchema") {
         return None;
@@ -2704,83 +2553,6 @@ fn physical_material_from_appearance(appearance: &Appearance) -> Option<DecodedP
         name,
         density: None,
     })
-}
-
-fn physical_materials_from_schema_records(
-    records: &[cadmpeg_protein::DecodedRecord],
-    descriptions: &CatalogDescriptionMap,
-) -> Vec<DecodedPhysicalMaterial> {
-    let by_guid = records
-        .iter()
-        .map(|record| (record.guid.to_ascii_lowercase(), record))
-        .collect::<std::collections::HashMap<_, _>>();
-    let mut out = Vec::new();
-    for record in records
-        .iter()
-        .filter(|record| record.schema == "PhysMatSchema")
-    {
-        let label = record
-            .properties
-            .get("physmat_Label")
-            .and_then(cadmpeg_protein::property::DecodedProperty::value)
-            .and_then(|value| match value {
-                cadmpeg_protein::property::PropertyValue::String(text)
-                    if !text.trim().is_empty() =>
-                {
-                    Some(text.trim().to_owned())
-                }
-                _ => None,
-            });
-        let description = descriptions
-            .get(&(record.base.clone(), "PhysMatSchema".to_owned()))
-            .and_then(|value| value.as_deref())
-            .filter(|value| !value.trim().is_empty())
-            .map(str::to_owned);
-        let base_name = (!record.base.trim().is_empty()).then(|| record.base.trim().to_owned());
-        let name = label.or(description).or(base_name);
-        let density = physical_density_for_aspects(record, &by_guid);
-        out.push(DecodedPhysicalMaterial {
-            guid: record.guid.clone(),
-            token: record.base.clone(),
-            name,
-            density,
-        });
-    }
-    out
-}
-
-fn physical_density_for_aspects(
-    physmat: &cadmpeg_protein::DecodedRecord,
-    by_guid: &std::collections::HashMap<String, &cadmpeg_protein::DecodedRecord>,
-) -> Option<PositiveReal> {
-    let aspects = physmat.properties.get("physmat_aspects").map_or(
-        &[][..],
-        cadmpeg_protein::property::DecodedProperty::connections,
-    );
-    let read_density = |aspect: &cadmpeg_protein::DecodedRecord, key: &str| match aspect
-        .properties
-        .get(key)?
-        .value()?
-    {
-        cadmpeg_protein::property::PropertyValue::UnitFloat { unit, value }
-            if *unit == KILOGRAM_PER_CUBIC_METER_UNIT =>
-        {
-            PositiveReal::new(value.get() * KG_PER_M3_TO_KG_PER_MM3)
-        }
-        _ => None,
-    };
-    aspects
-        .iter()
-        .filter_map(|guid| by_guid.get(&guid.to_ascii_lowercase()).copied())
-        .filter(|aspect| aspect.schema.starts_with("Structural"))
-        .find_map(|aspect| read_density(aspect, "structural_Density"))
-        .or_else(|| {
-            aspects
-                .iter()
-                .filter_map(|guid| by_guid.get(&guid.to_ascii_lowercase()).copied())
-                .filter(|aspect| aspect.schema.starts_with("Thermal"))
-                .find_map(|aspect| read_density(aspect, "thermal_Density"))
-        })
 }
 
 fn resolve_body_physical_materials(
@@ -2889,26 +2661,6 @@ fn resolve_body_physical_materials(
     let mut mass_properties = mass_by_body.into_values().collect::<Vec<_>>();
     mass_properties.sort_by(|left, right| left.id.cmp(&right.id));
     Ok((materials_by_id.into_values().collect(), mass_properties))
-}
-
-fn malformed_definition_catalog_record(_field: &str, _position: usize) -> CodecError {
-    CodecError::Malformed("Protein definition catalog record is malformed".into())
-}
-
-fn consume_catalog_strings(record: &[u8], position: &mut usize) -> Result<(), CodecError> {
-    let count = View::u32_le_at(record, *position)
-        .ok_or_else(|| malformed_definition_catalog_record("string count", *position))?;
-    *position += 4;
-    let count = record
-        .len()
-        .checked_sub(*position)
-        .and_then(|left| bounded_len(u64::from(count), 4, left))
-        .ok_or_else(|| malformed_definition_catalog_record("string count", *position))?;
-    for _ in 0..count {
-        take_lp_utf8(record, position)
-            .ok_or_else(|| malformed_definition_catalog_record("string", *position))?;
-    }
-    Ok(())
 }
 
 fn decode_fixed_logical_records(
