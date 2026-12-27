@@ -306,7 +306,9 @@ that stores the same real in text form and in binary form shows it.
 
 **Need.** Establish the Y coordinate lane, including the `41` form, and the join from the complete corners, axial bounds, local system and radius to one signed axis and origin. The decoded carriers must retain every vertex that adjacent carriers already establish.
 
-**Conflict.** A plane chart beside a short axial cylinder can map a shared vertex off the cylinder ruling. The row between them then lacks a line that contains both endpoints, and its curve stays unsolved. Reading the envelope selects the ruling and removes other vertices that adjacent carriers establish.
+**Conflict.** A neutral chart derived from a held-coordinate plane outline
+does not establish the origin or reference direction of its native UV chart.
+A plane chart beside a short axial cylinder can map a shared vertex off the cylinder ruling. The row between them then lacks a line that contains both endpoints, and its curve stays unsolved. Reading the envelope selects the ruling and removes other vertices that adjacent carriers establish.
 
 ### GS-15. Other bare curve-matrix declarations
 
@@ -1402,20 +1404,22 @@ No single save changes only the attachment edge, so no stored field is proved to
 profile-relative start offset of an extrusion feature when no cap-plane fit
 supplies them?
 
-**Known.** `crates/cadmpeg-codec-creo/src/decode/build/design_v11.rs:97-132`
-emits `feature.extrude-direction-unresolved` when a decoded extrusion leaves
-`direction` unset and `feature.extrude-start-unresolved` when it leaves
-`origin` unset. The source feature records remain native for the missing
-operand.
-
-When both caps lie on one side of the section plane, the start is unstated
-(`creo_prt.md` §6). The decoder then states a travel away from the section
-plane, and states no extent when the order of the class-204 and the class-203
-cap gives the opposite travel.
+**Known.** Positional class-916 and class-917 form-1 rows store
+`blend_choice`, `depth_choice`, and `angle_choice` after `83 df f6 e3`.
+Depth words `0x00041000`, `0x10001000`, and `0x00101000` select blind,
+symmetric-total, and through-all termination from the profile plane.
+Word `0x00040800` occurs with a positive owned type-62 dimension and cap
+spacing different from that dimension. It does not establish a blind
+interval from the profile plane. The start reference and its relation to
+the dimension are unresolved. A stored sense word does not establish its
+sign against a reconstructed section normal. Missing operands retain their
+source records and report `feature.extrude-direction-unresolved`,
+`feature.extrude-start-unresolved`, or `feature.extrude-extent-unresolved`.
 
 **Need.** Save one extruded feature on a fixed sketch plane with direction
-reversed, then symmetric, then with a non-zero start offset, and compare the
-feature definition choice vectors and placement records across saves.
+reversed, then symmetric, then with a non-zero start offset. Save the same
+blind depth with each start-reference option. Compare the choice words,
+owned dimensions, reference records, and cap stations across saves.
 
 ### SP-4065A. Unresolved surface-operation and recognized non-sweep operands
 
@@ -2390,3 +2394,23 @@ the placement instructions, `moved_comp`, and `bom_count`.
 **Known.** `creo_prt.md` §2.3 reads `2d` as positive and `46` as negative in the chart bounds, outline corners and local-system origin of positional plane and cylinder rows. The decoder's token walk over a positional surface row still reads `2d` as negative and `46` as positive, and some round-envelope frames take their corners from those tokens. Cone, torus, sphere, spline and fillet rows have no envelope that was checked against their surface.
 
 **Need.** One part with a rounded edge, a cone and a torus whose outlines span both sides of the origin in each axis, saved at two positions that differ by a translation along all three axes, so that each stored coordinate changes by a known signed amount.
+
+### GS-5204. Curve-body scalar lanes and competing suffixes
+
+**Question.** Which complete owned productions select one scalar lane for all
+curve-body slots and separate counted chart samples from cap-circle points?
+
+**Known.** Complete eight-slot endpoint frames and complete four-column sample
+runs can select one competing topology-suffix start without a materialized
+face. Token-boundary `0d` is positive one quarter in endpoint and two-chart
+bodies, and repeats inherit that value. The remaining curve readers retain
+field-specific constant replacements, grouped scalar forms, and cap-circle
+point productions. Raw type `05` alone does not select an endpoint grammar.
+A complete scalar extent does not establish a carrier placement or an arc's
+side. Successor and predecessor links can constrain suffix faces independently
+of a scalar extent, but unresolved or competing links do not select a row.
+
+**Need.** Save controlled curves with each remaining constant replacement,
+filled scalar, and raw-type-05 body. Change one parameter at a time and retain
+complete row bounds. Establish chart agreement and independent edge placement
+for each production before unifying scalar lanes or classifying divided bodies.

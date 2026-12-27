@@ -346,25 +346,12 @@ pub(super) fn field_definitions(
     end: usize,
     owner_count: Option<NonZeroUsize>,
 ) -> Result<Vec<FieldDefinition<'_>>, CodecError> {
-    let mut out = Vec::new();
-    let mut search = start;
-    let mut limit = start
-        .checked_add(256)
-        .ok_or_else(|| CodecError::Malformed("NX field search offset overflow".into()))?
-        .min(end);
-    while let Some((definition, at)) = (search..limit).find_map(|at| {
-        field_definition_at(bytes, at, end, owner_count).map(|definition| (definition, at))
-    }) {
-        let core_end = at + definition.name.len() + 2;
-        search = at + definition.name.len() + 1 + definition.registry_tail.len();
-        limit = core_end
-            .checked_add(256)
-            .ok_or_else(|| CodecError::Malformed("NX field search offset overflow".into()))?
-            .min(end);
-        out.push(definition);
+    if start > end {
+        return Err(CodecError::Malformed(
+            "NX field search offset overflow".into(),
+        ));
     }
-    bound_field_registry_tails(bytes, &mut out);
-    Ok(expand_field_registry(bytes, out, owner_count))
+    Ok(all_field_definitions(bytes, start, end, owner_count))
 }
 
 pub(super) fn all_field_definitions(

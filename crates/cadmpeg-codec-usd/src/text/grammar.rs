@@ -99,6 +99,119 @@ fn encoding_error(error: std::str::Utf8Error) -> CodecError {
     ))
 }
 
+const SPECIFIERS: &[&str] = &["def", "over", "class"];
+
+/// The byte offset of the closing quote of a string starting at `start`
+/// (pointing at the opening quote), or the reason it fails to close.
+fn scan_quoted_end(text: &str, start: usize, triple: bool) -> Result<usize, &'static str> {
+    let bytes = text.as_bytes();
+    let quote = *bytes.get(start).ok_or("a closing quote")?;
+    let width = if triple { 3 } else { 1 };
+    let mut pos = start + width;
+    while let Some(&byte) = bytes.get(pos) {
+        if byte == b'\\' {
+            pos += if matches!(bytes.get(pos + 1), Some(b'\\'))
+                || bytes.get(pos + 1) == Some(&quote)
+            {
+                2
+            } else {
+                1
+            };
+        } else if byte == quote {
+            if !triple || (bytes.get(pos + 1) == Some(&quote) && bytes.get(pos + 2) == Some(&quote))
+            {
+                return Ok(pos);
+            }
+            pos += 1;
+        } else if !triple && matches!(byte, b'\n' | b'\r') {
+            return Err("a closing quote on the same line");
+        } else {
+            pos += text[pos..].chars().next().map_or(1, char::len_utf8);
+        }
+    }
+    Err("a closing quote")
+}
+
+/// The byte offset right after an asset path (`@...@` or `@@@...@@@`) starting
+/// at `start`.
+fn scan_asset_end(text: &str, start: usize) -> Result<(usize, usize), &'static str> {
+    let rest = text.get(start..).ok_or("an asset path")?;
+    if let Some(after) = rest.strip_prefix("@@@") {
+        let mut pos = 0;
+        while let Some(tail) = after.get(pos..) {
+            if tail.starts_with("\\@@@") {
+                pos += 4;
+            } else if tail.starts_with("@@@") {
+                let run = tail.bytes().take_while(|byte| *byte == b'@').count();
+                let kept = run.min(5) - 3;
+                return Ok((start + 3 + pos + kept, start + 3 + pos + kept + 3));
+            } else if tail.starts_with(['\n', '\r']) {
+                return Err("`@@@` on the same line");
+            } else {
+                pos += tail.chars().next().map_or(1, char::len_utf8);
+            }
+        }
+        return Err("`@@@` to close the asset path");
+    }
+    let after = rest.strip_prefix('@').ok_or("an asset path")?;
+    let mut pos = 0;
+    while let Some(byte) = after.as_bytes().get(pos) {
+        match byte {
+            b'@' => return Ok((start + 1 + pos, start + 1 + pos + 1)),
+            b'\n' | b'\r' => return Err("`@` to close the asset path"),
+            _ => pos += after[pos..].chars().next().map_or(1, char::len_utf8),
+        }
+    }
+    Err("`@` to close the asset path")
+}
+
+/// Reads the `(type_name, name)` of a trimmed prim header line using the
+/// grammar's specifier and string rules.
+pub(crate) fn scan_prim_head(line: &str) -> Option<(&str, &str)> {
+    let (keyword, rest) = line.split_once(' ')?;
+    if !SPECIFIERS.contains(&keyword) {
+        return None;
+    }
+    let rest = rest.trim_start();
+    let quote_offset = rest.find('"')?;
+    let kind = rest[..quote_offset].trim();
+    let end = scan_quoted_end(rest, quote_offset, false).ok()?;
+    Some((kind, &rest[quote_offset + 1..end]))
+}
+
+/// Returns every absolute `<path>` target outside quoted strings and asset
+/// paths on `line`.
+pub(crate) fn scan_path_targets(line: &str) -> Vec<&str> {
+    let bytes = line.as_bytes();
+    let mut out = Vec::new();
+    let mut pos = 0;
+    while let Some(&byte) = bytes.get(pos) {
+        match byte {
+            b'"' | b'\'' => {
+                let triple = bytes.get(pos + 1) == Some(&byte) && bytes.get(pos + 2) == Some(&byte);
+                let width = if triple { 3 } else { 1 };
+                pos = scan_quoted_end(line, pos, triple).map_or(line.len(), |end| end + width);
+            }
+            b'@' => {
+                pos = scan_asset_end(line, pos).map_or(pos + 1, |(_, next)| next);
+            }
+            b'<' => {
+                if let Some(length) = line[pos + 1..].find('>') {
+                    let target = &line[pos + 1..pos + 1 + length];
+                    if target.starts_with('/') {
+                        out.push(target);
+                    }
+                    pos += length + 2;
+                } else {
+                    break;
+                }
+            }
+            _ => pos += 1,
+        }
+    }
+    out
+}
+
 /// Reads a layer up to its first syntax error. An error before the end of
 /// the first prim refuses the layer.
 pub(crate) fn read_layer(
@@ -528,38 +641,10 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
         };
         let triple = self.peek_at(1) == Some(quote) && self.peek_at(2) == Some(quote);
         let width = if triple { 3 } else { 1 };
-        self.advance(width);
-        let content_start = self.pos;
-        loop {
-            match self.peek() {
-                None => return Err(self.error_at(start, "a closing quote")),
-                Some(b'\\') => {
-                    if matches!(self.peek_at(1), Some(b'\\')) || self.peek_at(1) == Some(quote) {
-                        self.advance(2);
-                    } else {
-                        self.advance(1);
-                    }
-                }
-                Some(byte) if byte == quote => {
-                    if !triple {
-                        break;
-                    }
-                    if self.peek_at(1) == Some(quote) && self.peek_at(2) == Some(quote) {
-                        break;
-                    }
-                    self.advance(1);
-                }
-                Some(byte) if Self::is_line_end(byte) && !triple => {
-                    return Err(self.error_at(start, "a closing quote on the same line"));
-                }
-                Some(_) => {
-                    let width = self.next_char().map_or(1, char::len_utf8);
-                    self.advance(width);
-                }
-            }
-        }
-        let raw = self.text.get(content_start..self.pos).unwrap_or("");
-        self.advance(width);
+        let end = scan_quoted_end(self.text, start, triple)
+            .map_err(|expected| self.error_at(start, expected))?;
+        let raw = self.text.get(start + width..end).unwrap_or("");
+        self.pos = end + width;
         unescape(raw).ok_or_else(|| self.error_at(start, "a string that is valid UTF-8"))
     }
 
@@ -570,51 +655,19 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
     /// An asset path (§2.8).
     fn asset_path(&mut self) -> Parsed<String> {
         let start = self.pos;
-        if self.starts_with("@@@") {
-            self.advance(3);
-            let mut path = String::new();
-            loop {
-                if self.starts_with("\\@@@") {
-                    path.push_str("@@@");
-                    self.advance(4);
-                    continue;
-                }
-                if self.starts_with("@@@") {
-                    let run = self.rest().bytes().take_while(|byte| *byte == b'@').count();
-                    let kept = run.min(5) - 3;
-                    path.extend(std::iter::repeat_n('@', kept));
-                    self.advance(kept + 3);
-                    return Ok(path);
-                }
-                match self.next_char() {
-                    None => return Err(self.error_at(start, "`@@@` to close the asset path")),
-                    Some(character) if character == '\n' || character == '\r' => {
-                        return Err(self.error_at(start, "`@@@` on the same line"))
-                    }
-                    Some(character) => {
-                        path.push(character);
-                        self.advance(character.len_utf8());
-                    }
-                }
-            }
-        }
-        self.require(b'@', "an asset path")?;
-        let content = self.pos;
-        loop {
-            match self.peek() {
-                Some(b'@') => break,
-                None | Some(b'\n' | b'\r') => {
-                    return Err(self.error_at(start, "`@` to close the asset path"))
-                }
-                Some(_) => {
-                    let width = self.next_char().map_or(1, char::len_utf8);
-                    self.advance(width);
-                }
-            }
-        }
-        let path = self.slice(content).to_owned();
-        self.advance(1);
-        Ok(path)
+        let triple = self.starts_with("@@@");
+        let (content_end, next) =
+            scan_asset_end(self.text, start).map_err(|expected| self.error_at(start, expected))?;
+        let raw = self
+            .text
+            .get(start + if triple { 3 } else { 1 }..content_end)
+            .unwrap_or("");
+        self.pos = next;
+        Ok(if triple {
+            raw.replace("\\@@@", "@@@")
+        } else {
+            raw.to_owned()
+        })
     }
 
     fn at_path_ref(&self) -> bool {
@@ -1254,7 +1307,7 @@ impl<'c, 'a, 't> Parser<'c, 'a, 't> {
     }
 
     fn at_prim_spec(&self) -> bool {
-        self.at_keyword("def") || self.at_keyword("over") || self.at_keyword("class")
+        SPECIFIERS.iter().any(|word| self.at_keyword(word))
     }
 
     fn prim_spec(&mut self) -> Parsed<PrimSpec> {

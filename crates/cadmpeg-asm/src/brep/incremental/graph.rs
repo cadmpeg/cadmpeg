@@ -7,6 +7,7 @@ use std::ops::ControlFlow;
 use std::sync::Arc;
 
 use cadmpeg_core::graph::follow;
+use cadmpeg_core::parallelism::Schedule;
 
 use super::paged::{dec_slot_u32, inc_slot_u32, SlotPagedMap, SlotPagedSet, SmallRevSet};
 use super::types::{AsmSlotChange, SlotRecord};
@@ -21,6 +22,11 @@ use crate::fast_hash::{FastMap, FastSet};
 use crate::sab::{Record, Token};
 
 const TOKEN_MASK: u8 = FLAG_HAS_SUBTYPE_OPEN | FLAG_HAS_BSPLINE_MARKER | FLAG_HAS_PAYLOAD_IDENT;
+
+/// Fewest affected faces that Subphase 0 walks on worker threads.
+const PARALLEL_FACE_WALKS: usize = 256;
+/// Faces one worker claims at a time.
+const FACE_WALK_CHUNK: usize = 64;
 
 /// Extra reachability bit marking a pcurve encountered by at least one reached
 /// coedge during Subphase 0 (distinct from `PcurveDecoded` / `R_PCURVE` finalized
@@ -299,6 +305,12 @@ pub(crate) struct Subphase0Delta {
     pub(crate) face_surface_count_deltas: BTreeMap<i64, i64>,
 }
 
+fn has_extended_use_curve(record: &Record) -> bool {
+    let selector = crate::brep::geometry::tolerant_coedge_parameter_start(record) + 3;
+    matches!(record.chunk(selector), Some(Token::Long(1)))
+        && matches!(record.chunks().next_back(), Some(Token::Long(value)) if *value > 0)
+}
+
 impl Subphase0Delta {
     pub(crate) fn sort_dedup_all(&mut self) {
         sort_dedup(&mut self.dirty_faces);
@@ -322,6 +334,18 @@ impl LiveSlotGraph {
     #[inline]
     pub(crate) fn record(&self, slot: i64) -> Option<&Record> {
         self.records.get(slot).map(SlotRecord::as_record)
+    }
+
+    /// Coedges whose extension is read against the curve of `edge`.
+    pub(super) fn curve_dependent_coedges(&self, edge: i64) -> impl Iterator<Item = i64> + '_ {
+        self.edge_coedges_rev
+            .get(edge)
+            .into_iter()
+            .flat_map(SmallRevSet::iter)
+            .filter(move |&slot| {
+                self.kind(slot) == Some(RecordKind::TCoedge)
+                    && self.record(slot).is_some_and(has_extended_use_curve)
+            })
     }
 
     #[inline]
@@ -467,8 +491,10 @@ impl LiveSlotGraph {
         let mut accum = FaceWalkAccum::default();
         let mut surface_count_before = FastMap::<i64, u32>::default();
         let affected_faces = into_sorted_vec(affected_faces);
+        let mut ready_walks = self.walk_faces_in_parallel(&affected_faces);
 
         for &face_slot in &affected_faces {
+            let ready_walk = ready_walks.as_mut().and_then(Iterator::next).flatten();
             delta.dirty_faces.insert(face_slot);
             let prior_chain = face_chain_before.get(&face_slot).copied().or_else(|| {
                 let old_walk = self.face_walks.get(face_slot)?;
@@ -492,7 +518,8 @@ impl LiveSlotGraph {
                 self.unlink_face_walk(face_slot, &old_walk, &mut delta, &mut accum);
             }
             if self.kind(face_slot) == Some(RecordKind::Face) {
-                let new_walk = Arc::new(self.walk_face_structure(face_slot));
+                let new_walk =
+                    Arc::new(ready_walk.unwrap_or_else(|| self.walk_face_structure(face_slot)));
                 if let Some(missing) = new_walk.missing_surface_kind {
                     delta.face_walk_missing_surface_added.push(missing);
                 }
@@ -913,6 +940,9 @@ impl LiveSlotGraph {
                 if let Some(edges) = self.curve_edges_rev.get(slot) {
                     for e in edges.iter() {
                         delta.dirty_edges.insert(e);
+                        for ce in self.curve_dependent_coedges(e) {
+                            delta.dirty_coedges.insert(ce);
+                        }
                     }
                 }
                 if let Some(pcurves) = self.intcurve_pcurves_rev.get(slot) {
@@ -1421,6 +1451,25 @@ impl LiveSlotGraph {
                 }
             }
         }
+    }
+
+    /// The walks of `faces` that are faces, in `faces` order, when they are
+    /// many enough to walk on worker threads.
+    fn walk_faces_in_parallel(
+        &self,
+        faces: &[i64],
+    ) -> Option<std::vec::IntoIter<Option<FaceWalkSummary>>> {
+        let workers = cadmpeg_core::parallelism();
+        if faces.len() < PARALLEL_FACE_WALKS || workers < 2 {
+            return None;
+        }
+        let walks: Vec<Option<FaceWalkSummary>> = Schedule::at_once(workers)
+            .map_chunks(faces, FACE_WALK_CHUNK, |&face_slot| {
+                (self.kind(face_slot) == Some(RecordKind::Face))
+                    .then(|| self.walk_face_structure(face_slot))
+            })
+            .collect();
+        Some(walks.into_iter())
     }
 
     fn walk_face_structure(&self, face_slot: i64) -> FaceWalkSummary {

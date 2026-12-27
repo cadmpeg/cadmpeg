@@ -549,6 +549,8 @@ mod tests {
             coedges: Vec::new(),
             deviation,
             refinement_exhausted: false,
+            fallback_normals: false,
+            sense_reversed: false,
         };
         let mut out = Mesh {
             points: Vec::new(),

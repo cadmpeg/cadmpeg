@@ -42,7 +42,9 @@ The HEADER directory is `HEADER, entry_count:u32 LE`, followed by exactly
 `FOOTER, entry_count:u32 LE`, followed by exactly `entry_count` directory
 entries and one terminal four-byte fingerprint ending at the file boundary.
 An entry is `name_len:u32 LE, ASCII path[name_len], payload[16]`; the path
-begins `/Root` and has length 6 through 128. A file payload is
+begins `/Root` and has length 6 through 128. Its bytes are `01` through `7e`: a stream
+of an embedded OLE document keeps its name, which can begin with a control character,
+as in `01 "CompObj"` and `05 "SummaryInformation"`. A file payload is
 `file_offset:u64 LE, size:u64 LE`, with nonzero size and a range ending no
 later than the FOOTER offset. Other payloads remain exact opaque bytes. Entry
 framing is contiguous; invalid framing rejects the complete containing
@@ -1139,12 +1141,14 @@ observations support a save-local counter-row ordinal relation; they do not
 supply a Boolean suppression value or a unique operation-to-state-object binding.
 
 The object state-counter map is the contiguous suffix
-`05, row_kind:u8, object_index, introduced_state:u8, modified_state:u8, 4e`.
-Modern row kinds are `01` and `02`. The map retains every row and its exact
-trailing bytes. A section without the field-declared group table may carry
-message records directly before this map. The state block does not assign
-feature suppression: a status code, a group endpoint or an empty collection does
-not state it.
+`05, row_kind:u8, object_index, introduced_state, modified_state, 4e`.
+Modern row kinds are `01` and `02`. `object_index` uses 1..4-byte state-index
+encoding (`00..7f`, `80..8f lo`, `90|f1 hi lo`, `a0..af hi lo`, `c0..df b1 b2
+b3`); `introduced_state` and `modified_state` use compact `u15` (`00..7f` or
+`80..fe lo`). The map retains every row and its exact trailing bytes. A section
+without the field-declared group table may carry message records directly before
+this map. The state block does not assign feature suppression: a status code, a
+group endpoint or an empty collection does not state it.
 
 An audit-trail record area in an `audit_trail` or `assembly` OM section follows
 the record-area product header and its `41 00` marker. A complete audit row is
@@ -1161,13 +1165,13 @@ A `SKETCH` operation carries one ordered counted-reference field beginning `01 0
 
 Cross-section projection from `feature_history` into the `model` and `expressions` OM sections uses three framing structures:
 
-- **Extended `feature_history` external-object link table.** At the end of a `feature_history` OM section (immediately before the 16-byte section trailer ending in `c0 d1 f1 ed`), a contiguous sequence of rows `05, section_kind:u8, object_id, introduced, modified, 4e` maps each zero-based `f0`/`f1` feature reference index to `(section_kind, object_id)`. `section_kind` is `1..15`; `object_id` uses 1..4-byte variable encoding (`00..7f`, `80..9f lo`, `a0..bf b1 b2`, `c0..df b1 b2 b3`); `introduced` and `modified` use compact `u15` (`00..7f` or `80..fe lo`).
+- **Extended `feature_history` external-object link table.** At the end of a `feature_history` OM section (immediately before the 16-byte section trailer ending in `c0 d1 f1 ed`), a contiguous sequence of rows `05, section_kind:u8, object_id, introduced, modified, 4e` maps each zero-based `f0`/`f1` feature reference index to `(section_kind, object_id)`. `section_kind` is `01` or `02`; `object_id` uses the 1..4-byte state-index encoding (`00..7f`, `80..8f lo`, `90|f1 hi lo`, `a0..af hi lo`, `c0..df b1 b2 b3`); `introduced` and `modified` use compact `u15` (`00..7f` or `80..fe lo`).
 - **`model` OM section indexed object table.** Inside a framed `OM` section (`ff ff ff ff 00 00 00 00, payload_len:u32 BE, "OM"`), object byte offsets are measured from `section_start + 15`. The table begins with `00 00 00 00`, followed by `count + 1` or `count + 2` monotone little-endian `u32` byte offsets (`offs[0..count]` delimiting each object `[offs[i], offs[i+1])`), followed by `count:u32 LE` and `object_ids[count]:u32 LE`.
 - **`expressions` OM section indexed object table.** Inside a framed `OM` section declaring `UGS::EXP_expression`, the index table uses the same structure except `run` may equal `count` (omitting the trailing sentinel offset) and object starts are measured from `section_start + 14` (one byte before the `model` base). Named expressions begin `04, len:u8, name[len-2], 00` (optionally after a two-byte leading prefix) and carry either a direct numeric literal formula `04, len:u8, text[len-2], 00` or an evaluated OM scalar after `ff 00 (0a|0b) 00*10 11 <u15> <b1> <b2> (01 00 | <u15> 01 [00])` before `ff`, `00 00 ff`, or `f0 00`; unnamed constant scalar expressions begin `00 00 ff 00 00 21 01 01 01`, followed by `01 01 00` or `41 01`, one OM scalar, and a terminating `ff` (with optional zero padding).
 
 Inside `model`-section objects:
 
-- **Self-delimiting OM scalars** encode exact one-byte constants `00`/`80` (`±0.0`), `01`/`81` (`±1.0`), `02`/`82` (`±2.0`), `03`/`83` (`±0.5`), and `04`/`84` (`±0.25`); eight-byte shifted binary64 values with lead byte `20..3f` or `a0..bf` (`raw[0] = b0 + 0x10`, big-endian IEEE-754 binary64 multiplied by `0.25`); and four-byte truncated binary64 values with lead byte `40..5f` or `c0..df` (`raw[0] = b0 - 0x10`, low four bytes zero, multiplied by `0.25`). Non-finite values are rejected.
+- **Self-delimiting OM scalars** encode exact one-byte constants `00`/`80` (`±0.0`), `01`/`81` (`±1.0`), `02`/`82` (`±2.0`), `03`/`83` (`±0.5`), and `04`/`84` (`±0.25`); eight-byte shifted binary64 values with lead byte `20..3f` or `a0..bf` (`raw[0] = b0 + 0x10`, big-endian IEEE-754 binary64 multiplied by `0.25`); and four-byte values with lead byte `40..5f` or `c0..df` in the four-byte pattern-atom expansion: `b0 b1 b2 b3` states the big-endian binary64 `(b0 - 0x10) b1 b2 b2 b2 b2 b2 b3`, multiplied by `0.25`. `4f f9 99 9a` is `0.4`. Non-finite values are rejected.
 - **Intra-section object references** at object index `self_idx` encode `ff` as null, `01..7f` as relative index `self_idx + (b0 - 0x40)`, `80..8f lo` as `((b0 - 0x80) << 8) | lo`, `90 hi lo` as `(hi << 8) | lo`, and `a0..af hi lo` as `((b0 - 0xa0) << 16) | (hi << 8) | lo`.
 - **`UGS::MATRIX`** contains `00 38 01, (03|07), refcount:compact_u15` (optionally preceded by an object-header prefix) followed by six OM scalars `(ux, uy, uz, vx, vy, vz)` with `w = u × v`, admitted only when `u` and `v` are unit-length and mutually orthogonal.
 - **`UGS::CSYS`** carries `e0 40 01 00 61, model_ref` (`UGS::MATRIX`) and `cc 04 00 20 01 04` followed by three OM scalars `(ox, oy, oz)` stating an orthonormal `FrameValue`.
@@ -1180,7 +1184,7 @@ Inside `model`-section objects:
   - `DATUM_PLANE` (reference immediately preceding `<byte> c0 1f ff (ff|fd) 01 00 00` or between `a1 ff fd 00 00` and `<byte> a1 ff fd 01 00 00`) and `EXTRACT_DATUM_PLANE` (reference at payload offset 27 after the 26-byte prefix with `01` at offset 12, or at payload offset 25 with `00` at offset 12 and `00 00` at offset 23..25, before `01 00 00 ff ff ff ff ff`) resolve to a `DatumPlane` object (`cc 04 00 20 01 (13|07)`, six OM scalars `(origin, normal)`, not followed by `80 c4`) plus its stored `e0 40 01 00 61, model_ref` (`UGS::MATRIX`) providing an orthonormal in-plane `x_axis` (`PlaneValue`).
   - `DATUM_AXIS` and `EXTRACT_DATUM_AXIS` resolve via the same payload reference positions to `DatumAxis` (`AxisValue`).
   - `POINT` (reference at payload offset 7 after `<control:u8> 00 00 01 00 00 00` and before `00 ff*9`) resolves to a `UGS::POINT` object (`FinitePoint3`).
-- **Feature construction operands.** Cross-section `ExtLinkTable` joins into `model` and `expressions` project typed operands onto core feature definitions while retaining unprojected selections as `Unread` (scaling raw OM coordinate triples from part length units to millimetres when all declared length expressions use inches):
+- **Feature construction operands.** Cross-section `ExtLinkTable` joins into `model` and `expressions` project typed operands onto core feature definitions while retaining unprojected selections as `Unread` (scaling raw OM coordinate triples from part length units to millimetres when all declared length expressions use inches; this holds for every position, radius and spline pole of a `model` object, with sketches and datums included):
   - **`UGS::ModlUtils::BooleanComponent`** (`e0 7f ff ff ff 01 ... <mode:u8> 01 00 00 01 00 (00|01) 01 00`) maps mode `01` (without target marker) to `NewBody` and modes `02`, `03`, `04` (with target marker `01 01 02` or `00 01 02`) to `Join`, `Cut`, and `Intersect`.
   - **`EXTRUDE`** decodes limits at payload offset 21 (`00 03 00, limits_cls:u8`), handling `UGS::LIMITS_SYMMETRIC` (single `UGS::SNAP_TO_distance` expression before `00 00 (01|02)`, mapped to symmetric total span) and `UGS::LIMITS_NON_SYMMETRIC` (start side `01` and end side `00` items of `UGS::SNAP_TO_distance`, `UGS::SNAP_TO_thru_all`, `UGS::SNAP_TO_thru_next`, or `UGS::SNAP_TO_selected` before `00 00 (01|02)` or a repeated limits block), an extrusion direction `UGS::DIRR` anchored at `a0 3c 01 <dir_ref>` (falling back to a unique `UGS::DIRR` in the payload), Boolean mode, and owning sketch profile. `UGS::SNAP_TO_selected` uses either `<cls> 03 03 00 <side> 00 (ff | <offset_exp_ref>) <compact_u15>` or `<cls> 01 06 (00|01) 00 00 ff <compact_u15>`, mapping to `Limit::ToGeometry` with an unread target and no offset (because the stored offset reference does not distinguish a normal offset from a translation along the extrusion direction).
   - **`SWP104`** distinguishes revolved features (`(01|81) 00 00 00, start_angle_ref, end_angle_ref, ff ff ff, axis_ref` resolving to a `UGS::AXIS` and angle expressions, plus Boolean mode and owning sketch profile, emitted as `Revolve`) from tube features (`UGS::SWEEP_cable_parms` carrying outer and optional inner diameter expressions plus Boolean mode, emitted as `Sweep` with a generated circular section).

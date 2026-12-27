@@ -615,12 +615,13 @@ impl MergeSession<'_, '_> {
                 }
             }
         };
-        parent_report.losses.extend(crate::decode::commit_parts(
+        crate::decode::commit_parts(
             self.ctx,
             part,
             parent_ir,
             parent_fidelity,
-        )?);
+            &mut parent_report.losses,
+        )?;
         self.failed.insert(names.path.to_owned());
         Ok(None)
     }
@@ -1386,7 +1387,7 @@ fn place_contained_poses_in_members_cached(
                 instances_of(reference)
                     .into_iter()
                     .filter_map(|instance| {
-                        let owners = owners_of(instance);
+                        let owners = owners_of(instance).ok()?;
                         at_root |= owners.complete
                             && owners.records.is_empty()
                             && crate::xref_compose::stands_at_chain_pose(
@@ -1426,7 +1427,7 @@ fn place_contained_poses_in_members_cached(
         let instance_owners = instances
             .iter()
             .map(|&instance| owners_of(instance))
-            .collect::<Vec<_>>();
+            .collect::<Result<Vec<_>, _>>()?;
         let unique_owners = |owners: &[u64]| {
             instance_owners
                 .iter()

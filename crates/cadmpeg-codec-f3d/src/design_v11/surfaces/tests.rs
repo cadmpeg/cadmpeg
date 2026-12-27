@@ -143,7 +143,7 @@ fn unstitched_with(
                     .collect(),
             );
             draft.kind_offset = table_end;
-            draft.feature_ordinal_offset = end + 300;
+            draft.feature_ordinal_offset = end + 322;
             draft.frame_length = end + 400;
             draft.paired_byte_offset = end + 400;
         })

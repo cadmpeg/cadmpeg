@@ -145,6 +145,7 @@ pub fn flips(
         flipped,
         groups,
         conflicts,
+        ..Flips::new()
     }
 }
 

@@ -1325,3 +1325,31 @@ mod text;
 mod textless;
 mod unclassed;
 mod unread;
+
+#[test]
+fn a_global_variable_that_two_records_state_apart_is_reported() {
+    let note = |second: &str| {
+        let keywords = format!(
+            r#"<Keywords Name="Part">
+                <Feature Name="Equations" Type="EquationDriven" id="16"><Dimension Name="wall">5</Dimension></Feature>
+                <Feature Name="More" Type="EquationDriven" id="17"><Dimension Name="wall">{second}</Dimension></Feature>
+                <Extrusion Name="Boss" Type="BossExtrude" id="7"/>
+            </Keywords>"#
+        );
+        let decoded = super::decoded_history(keywords.as_bytes(), &[]);
+        let walls = decoded
+            .ir()
+            .design
+            .parameters
+            .iter()
+            .filter(|parameter| parameter.name.as_ref().is_some_and(|name| name == "wall"));
+        assert_eq!(walls.count(), 1);
+        super::noted(
+            decoded.report().losses.as_slice(),
+            SldprtLossCode::ParameterAmbiguousIdentity,
+        )
+        .is_some()
+    };
+    assert!(note("7"));
+    assert!(!note("5"));
+}

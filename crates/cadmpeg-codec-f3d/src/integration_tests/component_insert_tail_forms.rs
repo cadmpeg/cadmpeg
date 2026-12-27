@@ -249,6 +249,20 @@ fn a_typed_reading_needs_no_carrier_matrix_or_one_after_the_role() {
 }
 
 #[test]
+fn a_component_insert_names_one_relation_with_its_own_paired_header() {
+    let carrier = compact_carrier(2, TRANSFORM);
+    let (bytes, scope, scope_at) = fixture(&carrier, 57, SHIFTED_MATRIX);
+    assert!(tail_form(&bytes, &scope).is_some());
+
+    let (repeated, repeated_scope, _) = fixture(&bytes[..scope_at], 57, SHIFTED_MATRIX);
+    assert!(tail_form(&repeated, &repeated_scope).is_none());
+
+    let mut other_pair = bytes;
+    other_pair[scope_at - 4..scope_at].copy_from_slice(&99_u32.to_le_bytes());
+    assert!(tail_form(&other_pair, &scope).is_none());
+}
+
+#[test]
 fn a_carrier_matrix_one_unit_in_the_last_place_away_states_the_scope_placement() {
     let mut nudged = TRANSFORM;
     nudged[0][3] = f64::from_bits(nudged[0][3].to_bits() + 1);

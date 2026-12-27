@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact hole constructions and hole face selections.
 
-use super::point_data::{exact_point_data, POINT_DATA_TYPE_GUID};
+use super::point_data::exact_point_data;
 use super::point_direction::{
     point_direction_carrier_at, point_direction_input_loss, PointDirectionBoundary,
 };
@@ -22,6 +22,7 @@ use cadmpeg_f3d_native::records::feature::hole::DesignHolePlane;
 use cadmpeg_f3d_native::records::feature::scope;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::feature::work_geometry::DesignWorkPointRuleForm;
+use cadmpeg_f3d_native::records::feature::work_geometry::POINT_DATA_TYPE_GUID;
 use cadmpeg_f3d_native::records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID;
 use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_ir::report::loss::LossNote;

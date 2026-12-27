@@ -10,7 +10,9 @@ use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use crate::canonical::curve::{CurveChart, CurveShape};
 use crate::context::Eval;
 use crate::failure::{Measure, MeasureFailure};
-use crate::quadrature::{gauss_kronrod_nodes, integrate, integrate_panels, Target, NODES};
+use crate::quadrature::{
+    gauss_kronrod_nodes, integrate_panels, integrate_point, RuleSpec, Target, GK15, NODES,
+};
 use crate::reason::UnavailableReason;
 use crate::value::Method;
 
@@ -139,7 +141,8 @@ pub(crate) fn curve_length(
                         low,
                         high,
                         &chart.breaks(),
-                        Target::outer([scale]),
+                        &GK15,
+                        RuleSpec::gk15(Target::outer([scale])),
                     )?;
                     if !integral.converged {
                         return Err(MeasureFailure::unavailable(
@@ -157,13 +160,14 @@ pub(crate) fn curve_length(
             }
             let mut charge = |units| eval.charge(units);
             let mut speed = |t: f64| -> Measure<[f64; 1]> { Ok([chart.tangent(eval, t)?.norm()]) };
-            let integral = integrate(
+            let integral = integrate_point(
                 &mut charge,
                 &mut speed,
-                low,
-                high,
+                None,
+                [low, high],
                 &chart.breaks(),
-                Target::outer([scale]),
+                &GK15,
+                RuleSpec::gk15(Target::outer([scale])),
             )?;
             if !integral.converged {
                 return Err(MeasureFailure::unavailable(
@@ -193,7 +197,7 @@ mod tests {
     use crate::cached_values::Placement;
     use crate::canonical::curve::CurveChart;
     use crate::context::Eval;
-    use crate::quadrature::{integrate, Target};
+    use crate::quadrature::{integrate_point, RuleSpec, Target, GK15};
     use crate::test_support::builders::service_context;
     use crate::value::Method;
     use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3, WeightedPole3};
@@ -287,13 +291,14 @@ mod tests {
             } else {
                 let mut charge = |u| eval.charge(u);
                 let mut speed = |t: f64| Ok([chart.tangent(&eval, t)?.norm()]);
-                integrate(
+                integrate_point(
                     &mut charge,
                     &mut speed,
-                    interval[0],
-                    interval[1],
+                    None,
+                    interval,
                     &chart.breaks(),
-                    Target::outer([10.0]),
+                    &GK15,
+                    RuleSpec::gk15(Target::outer([10.0])),
                 )
                 .unwrap()
                 .value[0]

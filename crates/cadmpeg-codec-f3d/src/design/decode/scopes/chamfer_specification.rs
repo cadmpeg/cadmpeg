@@ -71,12 +71,7 @@ pub(crate) fn fits_scope(
 ) -> bool {
     let stream = native_stream(&scope.id);
     let named = spec_owners(specification.spec);
-    let is_member = |record_index: u32| {
-        scope
-            .reference_members()
-            .values()
-            .any(|member| *member == record_index)
-    };
+    let is_member = |record_index: u32| scope.names_record(record_index);
     let belongs = |record_index: u32| {
         parameter_owners
             .iter()
