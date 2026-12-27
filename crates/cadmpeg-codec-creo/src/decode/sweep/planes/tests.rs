@@ -140,11 +140,10 @@ fn feature_plane_extent_reconciles_native_and_transferred_carriers() {
     )
     .is_none());
 
-    ir.geometry.surfaces[1] = Surface {
-        id: SurfaceId::mint("creo:visibgeom:surface#32".to_string()).expect("identity grammar"),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
-        source_object: None,
-    };
+    ir.geometry.surfaces[1] = Surface::new(
+        SurfaceId::mint("creo:visibgeom:surface#32".to_string()).expect("identity grammar"),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
+    );
     assert_eq!(
         service_feature_plane_equations(
             &scan,

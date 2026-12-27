@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Frame whole-body reference tails by stable `MetaStream` registration.
 
+use crate::design::decode::scopes::shared_frames::zeros;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 
@@ -131,14 +132,12 @@ fn recipe_selection_nodes(
     version: u32,
 ) -> Option<(bool, tail::ReferenceRunSpan)> {
     indexed_header(&mut view, frame, type_ordinal)?;
-    let zeros = match version {
+    let zero_run = match version {
         2 => recipe_v2::FLAG_BYTE - recipe_v2::ZERO_RUN,
         3 => recipe_v3::FLAG_BYTE - recipe_v3::ZERO_RUN,
         _ => return None,
     };
-    if view.take(zeros)?.iter().any(|byte| *byte != 0) {
-        return None;
-    }
+    zeros(&mut view, zero_run)?;
     let flag = match view.u8()? {
         0 => false,
         1 => true,

@@ -163,11 +163,11 @@ pub(super) fn attach(
                 "STEP tolerance-zone projections",
             )?;
             zones.push(ToleranceZone {
-                form: form.clone(),
                 projections: zone_projections
                     .iter()
                     .map(|(_, projection)| projection.clone())
                     .collect(),
+                ..ToleranceZone::new(form.clone())
             });
             attached = true;
         }
@@ -383,8 +383,8 @@ fn projection(
         ToleranceProjection {
             boundaries,
             end: aspects.resolve(end, ctx)?,
-            length,
             offset: offset.flatten(),
+            ..ToleranceProjection::new(length)
         },
     )))
 }

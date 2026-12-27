@@ -57,22 +57,22 @@ fn native_parameter_loops_admit_circle_arc_and_line_chord() {
             ])
             .expect("quarter turn"),
         ),
-        id: CurveId::mint("creo:visibgeom:curve#10".to_owned()).expect("identity grammar"),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-            cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                2.0,
-            )
-            .expect("valid CircleCurve fixture"),
-        )),
-        source_object: None,
+        ..Curve::new(
+            CurveId::mint("creo:visibgeom:curve#10".to_owned()).expect("identity grammar"),
+            CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+                cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+                    Point3::new(0.0, 0.0, 0.0),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                    2.0,
+                )
+                .expect("valid CircleCurve fixture"),
+            )),
+        )
     };
-    let line = Curve {
-        parameter_range: None,
-        id: CurveId::mint("creo:visibgeom:curve#11".to_owned()).expect("identity grammar"),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+    let line = Curve::new(
+        CurveId::mint("creo:visibgeom:curve#11".to_owned()).expect("identity grammar"),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
             cadmpeg_ir::geometry::analytic::LineCurve::try_new(
                 Point3::new(2.0, 0.0, 0.0),
                 Vector3::new(
@@ -83,8 +83,7 @@ fn native_parameter_loops_admit_circle_arc_and_line_chord() {
             )
             .expect("valid LineCurve fixture"),
         )),
-        source_object: None,
-    };
+    );
     let model_curves = vec![circle.clone(), line];
     let curve_positions = crate::uniqueness::NumberedIdentityPositions::new(
         model_curves.iter().map(|curve| curve.id.as_str()),
@@ -124,18 +123,16 @@ fn native_parameter_loops_admit_circle_arc_and_line_chord() {
     )
     .is_some());
 
-    let wrong_line = Curve {
-        parameter_range: None,
-        id: CurveId::mint("creo:visibgeom:curve#11".to_owned()).expect("identity grammar"),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+    let wrong_line = Curve::new(
+        CurveId::mint("creo:visibgeom:curve#11".to_owned()).expect("identity grammar"),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
             cadmpeg_ir::geometry::analytic::LineCurve::try_new(
                 Point3::new(2.0, 0.0, 0.0),
                 Vector3::new(1.0, 0.0, 0.0),
             )
             .expect("valid LineCurve fixture"),
         )),
-        source_object: None,
-    };
+    );
     let wrong_curves = vec![circle, wrong_line];
     let wrong_positions = crate::uniqueness::NumberedIdentityPositions::new(
         wrong_curves.iter().map(|curve| curve.id.as_str()),
@@ -214,18 +211,16 @@ fn native_parameter_loops_order_a_circle_arc_segment_with_a_polygon() {
             [start[0], start[1], 0.0],
         );
         native_pcurves.insert((id, 5), vec![([*start, next], 0)]);
-        square_curves.push(Curve {
-            parameter_range: None,
-            id: CurveId::mint(format!("creo:visibgeom:curve#{id}")).expect("identity grammar"),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+        square_curves.push(Curve::new(
+            CurveId::mint(format!("creo:visibgeom:curve#{id}")).expect("identity grammar"),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(
                 cadmpeg_ir::geometry::analytic::LineCurve::try_new(
                     Point3::new(start[0], start[1], 0.0),
                     Vector3::new((next[0] - start[0]) / 6.0, (next[1] - start[1]) / 6.0, 0.0),
                 )
                 .expect("valid LineCurve fixture"),
             )),
-            source_object: None,
-        });
+        ));
     }
     let circle = Curve {
         parameter_range: Some(
@@ -235,22 +230,22 @@ fn native_parameter_loops_order_a_circle_arc_segment_with_a_polygon() {
             ])
             .expect("quarter turn"),
         ),
-        id: CurveId::mint("creo:visibgeom:curve#10".to_owned()).expect("identity grammar"),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-            cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                2.0,
-            )
-            .expect("valid CircleCurve fixture"),
-        )),
-        source_object: None,
+        ..Curve::new(
+            CurveId::mint("creo:visibgeom:curve#10".to_owned()).expect("identity grammar"),
+            CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+                cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+                    Point3::new(0.0, 0.0, 0.0),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                    2.0,
+                )
+                .expect("valid CircleCurve fixture"),
+            )),
+        )
     };
-    let line = Curve {
-        parameter_range: None,
-        id: CurveId::mint("creo:visibgeom:curve#11".to_owned()).expect("identity grammar"),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+    let line = Curve::new(
+        CurveId::mint("creo:visibgeom:curve#11".to_owned()).expect("identity grammar"),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
             cadmpeg_ir::geometry::analytic::LineCurve::try_new(
                 Point3::new(2.0, 0.0, 0.0),
                 Vector3::new(
@@ -261,8 +256,7 @@ fn native_parameter_loops_order_a_circle_arc_segment_with_a_polygon() {
             )
             .expect("valid LineCurve fixture"),
         )),
-        source_object: None,
-    };
+    );
     let mut model_curves = vec![circle, line];
     model_curves.extend(square_curves);
     let curve_positions = crate::uniqueness::NumberedIdentityPositions::new(
