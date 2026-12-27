@@ -368,6 +368,7 @@ pub(super) fn profile(queries: &[Value], inputs: &topology::Inputs<'_>) -> Mappi
         .try_borrow_mut()
         .map_err(|_| "the sketch-region recovery state is already in use")?;
     let mut sketch: Option<SketchId> = None;
+    let mut conic_entities: Option<BTreeSet<SketchEntityId>> = None;
     let mut regions: Vec<TrimmedRegion> = Vec::new();
     let mut region_buckets: BTreeMap<RegionBucketKey, Vec<usize>> = BTreeMap::new();
     let mut resolved_picks: BTreeMap<&str, TrimmedRegion> = BTreeMap::new();
@@ -411,6 +412,7 @@ pub(super) fn profile(queries: &[Value], inputs: &topology::Inputs<'_>) -> Mappi
         if sketch.as_ref().is_some_and(|s| *s != face.sketch) {
             return Err("regions from multiple sketches are not supported yet".into());
         }
+        let conic = conic_entities.get_or_insert_with(|| conic_ids(&sketches, &face.sketch));
         sketch = Some(face.sketch);
         let FaceRegion {
             region,
@@ -420,7 +422,7 @@ pub(super) fn profile(queries: &[Value], inputs: &topology::Inputs<'_>) -> Mappi
             ..
         } = face;
         if let Some(existing) = resolved_picks.get(pick) {
-            if !same_region(existing, &region) {
+            if !same_region(existing, &region, conic) {
                 return Err(
                     "the sketch-region selection repeats a deterministic id with conflicting boundaries"
                         .into(),
@@ -437,7 +439,7 @@ pub(super) fn profile(queries: &[Value], inputs: &topology::Inputs<'_>) -> Mappi
         let bucket = region_buckets.entry(bucket_key).or_default();
         if bucket
             .iter()
-            .any(|&index| same_region(&regions[index], &region))
+            .any(|&index| same_region(&regions[index], &region, conic))
         {
             return Err("different sketch-region ids describe the same boundary".into());
         }
@@ -844,10 +846,22 @@ fn has_exterior_vertex(inner: &Ring, outer: &Ring, budget: &mut Budget) -> Mappi
     Ok(false)
 }
 
-fn interval_close(a: [f64; 2], b: [f64; 2]) -> bool {
+fn conic_ids(sketches: &[SolvedSketch], sketch: &SketchId) -> BTreeSet<SketchEntityId> {
+    sketch::find(sketches, sketch.as_str())
+        .into_iter()
+        .flat_map(|s| &s.entities)
+        .filter(|e| e.conic.is_some())
+        .map(|e| e.id.clone())
+        .collect()
+}
+
+fn interval_close(a: [f64; 2], b: [f64; 2], angular: bool) -> bool {
     let tol = coordinate_roundoff([a[0], a[1], b[0], b[1]]);
     if (a[0] - b[0]).abs() <= tol && (a[1] - b[1]).abs() <= tol {
         return true;
+    }
+    if !angular {
+        return false;
     }
     let same_span = ((a[1] - a[0]) - (b[1] - b[0])).abs() <= tol;
     let shift = a[0] - b[0];
@@ -855,15 +869,17 @@ fn interval_close(a: [f64; 2], b: [f64; 2]) -> bool {
     same_span && turns != 0.0 && (shift - turns * std::f64::consts::TAU).abs() <= tol
 }
 
-fn ring_use_close(a: &RingUse, b: &RingUse) -> bool {
-    a.entity == b.entity && a.reversed == b.reversed && interval_close(a.interval, b.interval)
+fn ring_use_close(a: &RingUse, b: &RingUse, angular: bool) -> bool {
+    a.entity == b.entity
+        && a.reversed == b.reversed
+        && interval_close(a.interval, b.interval, angular)
 }
 
 fn ring_min_key(ring: &[RingUse]) -> Option<(&str, bool)> {
     ring.iter().map(|u| (u.entity.as_str(), u.reversed)).min()
 }
 
-fn same_ring(a: &[RingUse], b: &[RingUse]) -> bool {
+fn same_ring(a: &[RingUse], b: &[RingUse], conic: &BTreeSet<SketchEntityId>) -> bool {
     if a.len() != b.len() {
         return false;
     }
@@ -873,7 +889,13 @@ fn same_ring(a: &[RingUse], b: &[RingUse]) -> bool {
     let b_key = (b[0].entity.as_str(), b[0].reversed);
     a.iter().enumerate().any(|(shift, candidate)| {
         (candidate.entity.as_str(), candidate.reversed) == b_key
-            && (0..a.len()).all(|i| ring_use_close(&a[(i + shift) % a.len()], &b[i]))
+            && (0..a.len()).all(|i| {
+                ring_use_close(
+                    &a[(i + shift) % a.len()],
+                    &b[i],
+                    conic.contains(&b[i].entity),
+                )
+            })
     })
 }
 
@@ -881,8 +903,8 @@ fn hole_key(hole: &[RingUse]) -> (usize, Option<(&str, bool)>) {
     (hole.len(), ring_min_key(hole))
 }
 
-fn same_region(a: &TrimmedRegion, b: &TrimmedRegion) -> bool {
-    if !same_ring(&a.outer, &b.outer) || a.holes.len() != b.holes.len() {
+fn same_region(a: &TrimmedRegion, b: &TrimmedRegion, conic: &BTreeSet<SketchEntityId>) -> bool {
+    if !same_ring(&a.outer, &b.outer, conic) || a.holes.len() != b.holes.len() {
         return false;
     }
     if a.holes.is_empty() {
@@ -900,7 +922,9 @@ fn same_region(a: &TrimmedRegion, b: &TrimmedRegion) -> bool {
             .iter()
             .take_while(|hb| hole_key(hb) == ka)
             .enumerate()
-            .position(|(offset, hole_b)| !matched[start + offset] && same_ring(hole_a, hole_b))
+            .position(|(offset, hole_b)| {
+                !matched[start + offset] && same_ring(hole_a, hole_b, conic)
+            })
         else {
             return false;
         };

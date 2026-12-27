@@ -371,12 +371,37 @@ fn horizontal_to_model_origin_on_offset_face_does_not_target_sketch_origin() {
 fn repeated_endpoint_id_keeps_sketch_geometry() {
     let bytes = changed(|response| {
         response["features"][0]["entities"][1]["startPointId"] = json!("line0.start");
+        response["features"][0]["constraints"] = json!([
+            {"constraintType":"COINCIDENT","entityId":"dup-coincident","parameters":[
+                {"parameterId":"localFirst","value":"line0.start"},
+                {"parameterId":"localSecond","value":"line2.start"}
+            ]},
+            {"constraintType":"HORIZONTAL","entityId":"unrelated-horiz","parameters":[
+                {"parameterId":"localFirst","value":"outline.side0"}
+            ]}
+        ]);
     });
     let result = crate::test_support::review::decode(&bytes);
     let wire = crate::test_support::review::wire(&result);
     assert!(
         wire["design"]["sketch_entities"].as_array().unwrap().len() >= 4,
         "sketch geometry must be kept despite repeated endpoint id"
+    );
+    assert!(
+        result.report().losses.iter().any(|loss| {
+            loss.code.to_string() == "onshape/record.malformed"
+                && loss.message.contains("line0.start")
+        }),
+        "expected record.malformed loss for line0.start: {:?}",
+        result.report().losses
+    );
+    assert_eq!(
+        constraint(&result, "dup-coincident")["relation"]["kind"],
+        "native"
+    );
+    assert_eq!(
+        constraint(&result, "unrelated-horiz")["relation"]["kind"],
+        "horizontal"
     );
     crate::test_support::review::validate(result);
 }

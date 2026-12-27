@@ -855,33 +855,77 @@ fn an_arc_between_two_points_of_the_listed_edge_decides_by_its_side() {
 
 #[test]
 fn same_ring_matches_intervals_within_roundoff_and_modulo_tau() {
-    let e0 = SketchEntityId::mint(id("entity", "s/e0")).unwrap();
-    let e1 = SketchEntityId::mint(id("entity", "s/e1")).unwrap();
+    let line0 = SketchEntityId::mint(id("entity", "s/line0")).unwrap();
+    let line1 = SketchEntityId::mint(id("entity", "s/line1")).unwrap();
+    let arc0 = SketchEntityId::mint(id("entity", "s/arc0")).unwrap();
+    let no_conics = BTreeSet::new();
     let a = vec![
         RingUse {
-            entity: e0.clone(),
+            entity: line0.clone(),
             interval: [0.0, 1.0],
             reversed: false,
         },
         RingUse {
-            entity: e1.clone(),
+            entity: line1.clone(),
             interval: [0.0, 1.0],
             reversed: false,
         },
     ];
     let b = vec![
         RingUse {
-            entity: e1,
+            entity: line1.clone(),
             interval: [0.0, 1.0],
             reversed: false,
         },
         RingUse {
-            entity: e0,
+            entity: line0.clone(),
             interval: [0.0, f64::from_bits(1.0_f64.to_bits() + 1)],
             reversed: false,
         },
     ];
-    assert!(same_ring(&a, &b));
+    assert!(same_ring(&a, &b, &no_conics));
+
+    let shifted_line = vec![
+        RingUse {
+            entity: line1,
+            interval: [0.0, 1.0],
+            reversed: false,
+        },
+        RingUse {
+            entity: line0,
+            interval: [TAU, TAU + 1.0],
+            reversed: false,
+        },
+    ];
+    assert!(
+        !same_ring(&a, &shifted_line, &no_conics),
+        "line intervals must not wrap modulo TAU"
+    );
+
+    let conics = BTreeSet::from([arc0.clone()]);
+    let arc_ring = vec![RingUse {
+        entity: arc0.clone(),
+        interval: [0.0, 1.0],
+        reversed: false,
+    }];
+    let shifted_arc = vec![RingUse {
+        entity: arc0.clone(),
+        interval: [TAU, TAU + 1.0],
+        reversed: false,
+    }];
+    let different_span_arc = vec![RingUse {
+        entity: arc0,
+        interval: [TAU, TAU + 1.5],
+        reversed: false,
+    }];
+    assert!(
+        same_ring(&arc_ring, &shifted_arc, &conics),
+        "conic intervals separated by TAU should match"
+    );
+    assert!(
+        !same_ring(&arc_ring, &different_span_arc, &conics),
+        "conic intervals with different spans must not match"
+    );
 }
 
 #[test]

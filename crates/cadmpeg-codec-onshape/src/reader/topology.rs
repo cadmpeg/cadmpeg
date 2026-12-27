@@ -52,6 +52,47 @@ pub(crate) fn vector(row: &Value, factor: f64) -> Mapping<[f64; 3]> {
     }
 }
 
+fn dot3(u: [f64; 3], v: [f64; 3]) -> f64 {
+    u[0] * v[0] + u[1] * v[1] + u[2] * v[2]
+}
+
+fn conic_forward(
+    kind: &str,
+    geometry: &Value,
+    [start, mid, end, center]: [[f64; 3]; 4],
+    require_start_vector: bool,
+    start_derivative: impl FnOnce() -> Mapping<[f64; 3]>,
+    open_angles: impl FnOnce() -> Mapping<(f64, f64, f64)>,
+) -> Mapping<bool> {
+    let scale = super::intersection::extent([start, mid, end, center].into_iter().flatten());
+    let gap = sub(end, start);
+    let closed = dot3(gap, gap).sqrt() <= ELLIPSE_CLOSED_RELATIVE * scale;
+    if closed {
+        let Some(stated) = geometry.get("startVector") else {
+            return if require_start_vector {
+                Err(format!(
+                    "a closed {kind} edge does not state its traversal direction"
+                ))
+            } else {
+                Ok(true)
+            };
+        };
+        let stated = unit(vector(stated, 1.0)?)?;
+        let derivative = start_derivative()?;
+        let alignment = dot3(stated, derivative);
+        if alignment.abs() < 1.0 - ELLIPSE_TANGENT_ALIGNMENT_TOLERANCE {
+            return Err(format!(
+                "closed {kind} startVector is not tangent to its carrier"
+            ));
+        }
+        Ok(alignment > 0.0)
+    } else {
+        let (from, mid_angle, to) = open_angles()?;
+        let turn = |target: f64| (target - from).rem_euclid(std::f64::consts::TAU);
+        Ok(turn(mid_angle) < turn(to))
+    }
+}
+
 pub(crate) fn point([x, y, z]: [f64; 3]) -> Value {
     json!({"x": x, "y": y, "z": z})
 }
@@ -1295,36 +1336,22 @@ fn sample(edge: &Value) -> Mapping<EdgeSample> {
                 1.0,
             )?)?;
             let ccw = unit(cross(axis, sub(mid, center)))?;
-            let dot = |u: [f64; 3], v: [f64; 3]| u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
-            let scale =
-                super::intersection::extent([start, mid, end, center].into_iter().flatten());
-            let gap = sub(end, start);
-            let closed = dot(gap, gap).sqrt() <= ELLIPSE_CLOSED_RELATIVE * scale;
-            let forward = if closed {
-                if let Some(stated) = geometry.get("startVector") {
-                    let stated = unit(vector(stated, 1.0)?)?;
-                    let derivative = unit(cross(axis, sub(start, center)))?;
-                    let alignment = dot(stated, derivative);
-                    if alignment.abs() < 1.0 - ELLIPSE_TANGENT_ALIGNMENT_TOLERANCE {
-                        return Err(
-                            "closed circle startVector is not tangent to its carrier".into()
-                        );
-                    }
-                    alignment > 0.0
-                } else {
-                    true
-                }
-            } else {
-                let u = unit(sub(start, center))?;
-                let v = cross(axis, u);
-                let angle = |point: [f64; 3]| {
-                    let offset = sub(point, center);
-                    dot(offset, v)
-                        .atan2(dot(offset, u))
-                        .rem_euclid(std::f64::consts::TAU)
-                };
-                angle(mid) < angle(end)
-            };
+            let forward = conic_forward(
+                "circle",
+                geometry,
+                [start, mid, end, center],
+                false,
+                || unit(cross(axis, sub(start, center))),
+                || {
+                    let u = unit(sub(start, center))?;
+                    let v = cross(axis, u);
+                    let angle = |point: [f64; 3]| {
+                        let offset = sub(point, center);
+                        dot3(offset, v).atan2(dot3(offset, u))
+                    };
+                    Ok((0.0, angle(mid), angle(end)))
+                },
+            )?;
             if forward {
                 ccw
             } else {
@@ -1355,35 +1382,25 @@ fn sample(edge: &Value) -> Mapping<EdgeSample> {
             };
             let (a, b) = (radius("majorRadius")?, radius("minorRadius")?);
             let minor = cross(normal, major);
-            let dot = |u: [f64; 3], v: [f64; 3]| u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
             let local = |point: [f64; 3]| {
                 let offset = sub(point, center);
-                (dot(offset, major), dot(offset, minor))
+                (dot3(offset, major), dot3(offset, minor))
             };
-            let scale =
-                super::intersection::extent([start, mid, end, center].into_iter().flatten());
-            let gap = sub(end, start);
-            let closed = dot(gap, gap).sqrt() <= ELLIPSE_CLOSED_RELATIVE * scale;
-            let angle = |(x, y): (f64, f64)| (y / b).atan2(x / a);
-            let turn = |from: f64, to: f64| (to - from).rem_euclid(std::f64::consts::TAU);
-            let (from, to) = (angle(local(start)), angle(local(end)));
             let (x, y) = local(mid);
-            let forward = if closed {
-                let stated = geometry
-                    .get("startVector")
-                    .ok_or("a closed ellipse edge does not state its traversal direction")?;
-                let stated = unit(vector(stated, 1.0)?)?;
-                let (sx, sy) = local(start);
-                let derivative =
-                    unit([0, 1, 2].map(|i| -a * sy / b * major[i] + b * sx / a * minor[i]))?;
-                let alignment = dot(stated, derivative);
-                if alignment.abs() < 1.0 - ELLIPSE_TANGENT_ALIGNMENT_TOLERANCE {
-                    return Err("closed ellipse startVector is not tangent to its carrier".into());
-                }
-                alignment > 0.0
-            } else {
-                turn(from, angle((x, y))) < turn(from, to)
-            };
+            let forward = conic_forward(
+                "ellipse",
+                geometry,
+                [start, mid, end, center],
+                true,
+                || {
+                    let (sx, sy) = local(start);
+                    unit([0, 1, 2].map(|i| -a * sy / b * major[i] + b * sx / a * minor[i]))
+                },
+                || {
+                    let angle = |(px, py): (f64, f64)| (py / b).atan2(px / a);
+                    Ok((angle(local(start)), angle((x, y)), angle(local(end))))
+                },
+            )?;
             let sense = if forward { 1.0 } else { -1.0 };
             let (along_major, along_minor) = (-sense * a * y / b, sense * b * x / a);
             unit([0, 1, 2].map(|i| along_major * major[i] + along_minor * minor[i]))?

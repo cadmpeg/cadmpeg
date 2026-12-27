@@ -210,25 +210,36 @@ impl NameIndex {
         Self { entries }
     }
 
-    fn unique(&self, kind: EntityKind, native: &NativeName) -> Option<EntityRef> {
-        self.entries
-            .get(&(kind, native.clone()))
-            .and_then(Clone::clone)
+    fn unique(&self, kind: Option<EntityKind>, native: &NativeName) -> Option<EntityRef> {
+        if let Some(kind) = kind {
+            return self
+                .entries
+                .get(&(kind, native.clone()))
+                .and_then(Clone::clone);
+        }
+        let mut found: Option<EntityRef> = None;
+        for kind in [EntityKind::Body, EntityKind::Face, EntityKind::Edge] {
+            match self.entries.get(&(kind, native.clone())) {
+                Some(None) => return None,
+                Some(Some(entity)) => {
+                    if found.is_some() {
+                        return None;
+                    }
+                    found = Some(entity.clone());
+                }
+                None => {}
+            }
+        }
+        found
     }
 }
 
-fn resolve_selection<O: cadmpeg_ir::design::selection::MemberOrder>(
-    selection: &mut cadmpeg_ir::design::selection::Selection<O>,
-    kind: EntityKind,
+fn resolve_members<O: cadmpeg_ir::design::selection::MemberOrder>(
+    members: &mut cadmpeg_ir::design::selection::Members<cadmpeg_ir::design::selection::Picked, O>,
+    kind: Option<EntityKind>,
     names: &NameIndex,
 ) -> Result<(), CodecError> {
-    use cadmpeg_ir::design::selection::{Anchor, Members, Picks};
-    if selection.at != Anchor::Input {
-        return Ok(());
-    }
-    let Picks::Named(members) = &selection.picks else {
-        return Ok(());
-    };
+    use cadmpeg_ir::design::selection::Members;
     let mut picks = members.as_slice().to_vec();
     let mut changed = false;
     for picked in &mut picks {
@@ -244,7 +255,30 @@ fn resolve_selection<O: cadmpeg_ir::design::selection::MemberOrder>(
         }
     }
     if changed {
-        selection.picks = Picks::Named(Members::new(picks).map_err(CodecError::malformed)?);
+        *members = Members::new(picks).map_err(CodecError::malformed)?;
+    }
+    Ok(())
+}
+
+fn resolve_selection<O: cadmpeg_ir::design::selection::MemberOrder>(
+    selection: &mut cadmpeg_ir::design::selection::Selection<O>,
+    kind: Option<EntityKind>,
+    names: &NameIndex,
+) -> Result<(), CodecError> {
+    use cadmpeg_ir::design::selection::{Anchor, Picks};
+    if selection.at != Anchor::Input {
+        return Ok(());
+    }
+    match &mut selection.picks {
+        Picks::Named(members) => resolve_members(members, kind, names)?,
+        Picks::Rule {
+            terms, excluded, ..
+        } => {
+            for term in terms.iter_mut().chain(excluded.iter_mut()) {
+                resolve_members(&mut term.seeds, kind, names)?;
+            }
+        }
+        Picks::Unread => {}
     }
     Ok(())
 }
@@ -253,37 +287,42 @@ fn resolve_feature_picks(
     feature: &mut cadmpeg_ir::design::feature::Feature,
     names: &NameIndex,
 ) -> Result<(), CodecError> {
+    use cadmpeg_ir::design::construction::InputReference;
     use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::ops::body::{PatternSeeds, SplitMode, SplitTool};
     use cadmpeg_ir::design::ops::dressup::{FilletSet, RoundSide};
+    use cadmpeg_ir::design::ops::shared::PatternLayout;
+    use cadmpeg_ir::design::ops::sheet_metal::{BendSet, SheetMetalKind};
+    use cadmpeg_ir::design::options::{NativeOption, Targets};
     match &mut feature.definition.operation {
         FeatureOperation::Shell(shell) => {
-            resolve_selection(&mut shell.removed, EntityKind::Face, names)?;
+            resolve_selection(&mut shell.removed, Some(EntityKind::Face), names)?;
             if let Some(bodies) = &mut shell.bodies {
-                resolve_selection(bodies, EntityKind::Body, names)?;
+                resolve_selection(bodies, Some(EntityKind::Body), names)?;
             }
         }
         FeatureOperation::Fillet(fillet) => {
             for set in &mut fillet.sets {
                 match set {
                     FilletSet::Edges { edges, hold, .. } => {
-                        resolve_selection(edges, EntityKind::Edge, names)?;
+                        resolve_selection(edges, Some(EntityKind::Edge), names)?;
                         for line in hold.iter_mut().flatten() {
-                            resolve_selection(line, EntityKind::Edge, names)?;
+                            resolve_selection(line, Some(EntityKind::Edge), names)?;
                         }
                     }
                     FilletSet::Faces { first, second, .. } => {
-                        resolve_selection(&mut first.faces, EntityKind::Face, names)?;
-                        resolve_selection(&mut second.faces, EntityKind::Face, names)?;
+                        resolve_selection(&mut first.faces, Some(EntityKind::Face), names)?;
+                        resolve_selection(&mut second.faces, Some(EntityKind::Face), names)?;
                     }
                     FilletSet::FullRound {
                         first,
                         center,
                         second,
                     } => {
-                        resolve_selection(center, EntityKind::Face, names)?;
+                        resolve_selection(center, Some(EntityKind::Face), names)?;
                         for side in [first, second] {
                             if let RoundSide::Faces(faces) = side {
-                                resolve_selection(faces, EntityKind::Face, names)?;
+                                resolve_selection(faces, Some(EntityKind::Face), names)?;
                             }
                         }
                     }
@@ -292,41 +331,108 @@ fn resolve_feature_picks(
         }
         FeatureOperation::Chamfer(chamfer) => {
             for set in &mut chamfer.sets {
-                resolve_selection(&mut set.edges, EntityKind::Edge, names)?;
+                resolve_selection(&mut set.edges, Some(EntityKind::Edge), names)?;
                 if let Some(reference) = &mut set.reference {
-                    resolve_selection(reference, EntityKind::Face, names)?;
+                    resolve_selection(reference, Some(EntityKind::Face), names)?;
+                }
+            }
+            if let Some(NativeOption::OrderedSelection(order)) =
+                chamfer.native_options.get_mut("chamfer_seed_order")
+            {
+                resolve_selection(order, Some(EntityKind::Edge), names)?;
+            }
+        }
+        FeatureOperation::Hole(hole) => {
+            if let Some(Targets::Selected(targets)) = &mut hole.targets {
+                resolve_selection(targets, Some(EntityKind::Body), names)?;
+            }
+        }
+        FeatureOperation::Split(split) => {
+            if let SplitMode::ByTools { targets, tools, .. } = &mut split.mode {
+                if let Some(targets) = targets {
+                    resolve_selection(targets, None, names)?;
+                }
+                if let SplitTool::Geometry { tools, .. } = tools {
+                    resolve_selection(tools, None, names)?;
                 }
             }
         }
+        FeatureOperation::Pattern(pattern) => {
+            match &mut pattern.seeds {
+                PatternSeeds::Bodies { bodies, .. } => {
+                    resolve_selection(bodies, Some(EntityKind::Body), names)?;
+                }
+                PatternSeeds::Faces(faces) => {
+                    resolve_selection(faces, Some(EntityKind::Face), names)?;
+                }
+                _ => {}
+            }
+            if let PatternLayout::Mirror(mirror) = &mut pattern.layout {
+                for input in &mut mirror.plane.inputs {
+                    if let Some(InputReference::Picks(picks)) = &mut input.reference {
+                        resolve_selection(picks, None, names)?;
+                    }
+                }
+            }
+        }
+        FeatureOperation::Extend(extend) => {
+            resolve_selection(&mut extend.edges, Some(EntityKind::Edge), names)?;
+        }
+        FeatureOperation::SheetMetal(sheet_metal) => match &mut sheet_metal.kind {
+            SheetMetalKind::Flange(flange) => {
+                resolve_selection(&mut flange.edges, Some(EntityKind::Edge), names)?;
+            }
+            SheetMetalKind::Hem(hem) => {
+                resolve_selection(&mut hem.edges, Some(EntityKind::Edge), names)?;
+            }
+            SheetMetalKind::BreakCorner { corners, .. } => {
+                resolve_selection(corners, Some(EntityKind::Edge), names)?;
+            }
+            SheetMetalKind::Refold {
+                bends: Some(BendSet::Selected(bends)),
+            } => {
+                resolve_selection(bends, None, names)?;
+            }
+            SheetMetalKind::Unfold {
+                fixed: Some(fixed), ..
+            } => {
+                resolve_selection(fixed, None, names)?;
+            }
+            SheetMetalKind::Convert(convert) => {
+                resolve_selection(&mut convert.body, Some(EntityKind::Body), names)?;
+                resolve_selection(&mut convert.fixed, Some(EntityKind::Face), names)?;
+            }
+            _ => {}
+        },
         FeatureOperation::Draft(draft) => {
             for set in &mut draft.sets {
                 if let Some(faces) = &mut set.faces {
-                    resolve_selection(faces, EntityKind::Face, names)?;
+                    resolve_selection(faces, Some(EntityKind::Face), names)?;
                 }
                 if let Some(fixed) = &mut set.fixed {
-                    resolve_selection(fixed, EntityKind::Edge, names)?;
+                    resolve_selection(fixed, Some(EntityKind::Edge), names)?;
                 }
             }
         }
         FeatureOperation::Offset(offset) => {
             for set in &mut offset.sets {
-                resolve_selection(&mut set.faces, EntityKind::Face, names)?;
+                resolve_selection(&mut set.faces, Some(EntityKind::Face), names)?;
             }
         }
         FeatureOperation::Thicken(thicken) => {
-            resolve_selection(&mut thicken.faces, EntityKind::Face, names)?;
+            resolve_selection(&mut thicken.faces, Some(EntityKind::Face), names)?;
         }
         FeatureOperation::MoveFaces(move_faces) => {
-            resolve_selection(&mut move_faces.faces, EntityKind::Face, names)?;
+            resolve_selection(&mut move_faces.faces, Some(EntityKind::Face), names)?;
         }
         FeatureOperation::DeleteFaces(delete_faces) => {
-            resolve_selection(&mut delete_faces.faces, EntityKind::Face, names)?;
+            resolve_selection(&mut delete_faces.faces, Some(EntityKind::Face), names)?;
         }
         FeatureOperation::DeleteBodies(delete_bodies) => {
-            resolve_selection(&mut delete_bodies.bodies, EntityKind::Body, names)?;
+            resolve_selection(&mut delete_bodies.bodies, Some(EntityKind::Body), names)?;
         }
         FeatureOperation::TransformBodies(transform) => {
-            resolve_selection(&mut transform.bodies, EntityKind::Body, names)?;
+            resolve_selection(&mut transform.bodies, Some(EntityKind::Body), names)?;
         }
         _ => {}
     }
