@@ -25,7 +25,7 @@ pub(super) fn roots(coefficients: &[f64]) -> Mapping<Vec<f64>> {
     if normalized.iter().any(|n| !n.is_finite()) {
         return Err("the analytic intersection normalization exceeds the finite range".into());
     }
-    let result = match normalized.as_slice() {
+    let mut result = match normalized.as_slice() {
         [] => Vec::new(),
         [c0] => vec![-c0],
         [c0, c1] => quadratic(*c1, *c0)?,
@@ -76,8 +76,24 @@ pub(super) fn roots(coefficients: &[f64]) -> Mapping<Vec<f64>> {
     if result.iter().any(|v| !v.is_finite()) {
         return Err("the analytic intersection roots are unresolved".into());
     }
-    for root in &result {
-        let residual = coefficients.iter().rev().fold(0.0, |sum, c| sum * root + c);
+    let at = |root: f64| coefficients.iter().rev().fold(0.0, |sum, c| sum * root + c);
+    for root in &mut result {
+        // The closed forms cancel. Newton steps that make the residual smaller
+        // give back the digits.
+        for _ in 0..4 {
+            let (_, slope) = coefficients
+                .iter()
+                .rev()
+                .fold((0.0, 0.0), |(sum, slope), c| {
+                    (sum * *root + c, slope * *root + sum)
+                });
+            let next = *root - at(*root) / slope;
+            if at(next).abs() >= at(*root).abs() || !next.is_finite() {
+                break;
+            }
+            *root = next;
+        }
+        let residual = at(*root);
         let magnitude = coefficients
             .iter()
             .rev()
