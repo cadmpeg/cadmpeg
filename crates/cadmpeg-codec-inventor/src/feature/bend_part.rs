@@ -72,10 +72,12 @@ fn refused_form(source: &PmDcFeature) -> Option<String> {
     })
 }
 
-pub(super) fn refusal_note(reason: &str) -> cadmpeg_ir::report::loss::LossNote {
-    crate::loss::InventorLossCode::FeatureBendPartOperandsNative.note(format!(
-        "Retained a solid Bend Part natively without option records: {reason}."
-    ))
+pub(super) fn retained_loss(count: usize) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    crate::loss::InventorLossCode::FeatureBendPartOperandsNative.counted(count, |count| {
+        format!(
+            "Retained {count} solid Bend Part feature(s) natively: native options retain radius, size mode, size, side, and selection records; model-space bend line, bend plane, fixed region, radius reference surface, and controls 4, 6, and 7 remain unresolved."
+        )
+    })
 }
 
 pub(super) fn options(

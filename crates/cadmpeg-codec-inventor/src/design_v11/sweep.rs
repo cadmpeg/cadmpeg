@@ -168,7 +168,8 @@ pub(super) fn sweep_operands<'a>(
         operands.record(reference).filter(|record| {
             matches!(
                 record.kind,
-                PmDcFeaturePropertyKind::ProfileSelection { value: 0, .. }
+                PmDcFeaturePropertyKind::ProfileSelection { entity_link, value: 0 }
+                    if entity_link.index() != 0
             )
         })
     };

@@ -1329,11 +1329,16 @@ impl AsmIncrementalEngine {
                     for e in edges.iter() {
                         plan0.delta.dirty_edges.push(e);
                         edges_added = true;
+                        plan0
+                            .delta
+                            .dirty_coedges
+                            .extend(plan0.graph.curve_dependent_coedges(e));
                     }
                 }
             }
             if edges_added {
                 sort_dedup(&mut plan0.delta.dirty_edges);
+                sort_dedup(&mut plan0.delta.dirty_coedges);
             }
             snap_curves.push(run_curves.clone());
         }
@@ -1415,6 +1420,7 @@ impl AsmIncrementalEngine {
                     k,
                     ce,
                     Arc::new(compute_coedge_unit(
+                        lctx,
                         g,
                         ce,
                         pc_unit,
@@ -4116,6 +4122,9 @@ impl AsmIncrementalEngine {
             if let Some(edges) = self.state.graph.curve_edges_rev.get(cv_slot) {
                 for e in edges.iter() {
                     delta.dirty_edges.push(e);
+                    delta
+                        .dirty_coedges
+                        .extend(self.state.graph.curve_dependent_coedges(e));
                 }
             }
             if let Some(step) = wave_step {
@@ -4123,6 +4132,7 @@ impl AsmIncrementalEngine {
             }
         }
         sort_dedup(&mut delta.dirty_edges);
+        sort_dedup(&mut delta.dirty_coedges);
 
         for (edge_slot, res) in saved_edge_results {
             if let Some(old) = self.state.saved_edge_units.remove(edge_slot) {
@@ -4228,23 +4238,29 @@ impl AsmIncrementalEngine {
                     .and_then(|cv| curve_units.get(cv).map(Arc::as_ref));
                 Ok((e, compute_edge_unit(graph, e, cv_unit, minter_ref)?))
             })?;
-            let coedges = parallel_map(dirty_coedges, effective_workers, &checkpoint, |_, &ce| {
-                let pc_unit = graph
-                    .record(ce)
-                    .and_then(coedge_pcurve_ref)
-                    .and_then(|pc| raw_pcurve_units.get(pc).map(Arc::as_ref));
-                Ok((
-                    ce,
-                    compute_coedge_unit(
-                        graph,
+            let coedges = parallel_map(
+                dirty_coedges,
+                effective_workers,
+                &checkpoint,
+                |lctx, &ce| {
+                    let pc_unit = graph
+                        .record(ce)
+                        .and_then(coedge_pcurve_ref)
+                        .and_then(|pc| raw_pcurve_units.get(pc).map(Arc::as_ref));
+                    Ok((
                         ce,
-                        pc_unit,
-                        token_table,
-                        save_format_major,
-                        minter_ref,
-                    )?,
-                ))
-            })?;
+                        compute_coedge_unit(
+                            lctx,
+                            graph,
+                            ce,
+                            pc_unit,
+                            token_table,
+                            save_format_major,
+                            minter_ref,
+                        )?,
+                    ))
+                },
+            )?;
             let loops = parallel_map(dirty_loops, effective_workers, &checkpoint, |_, &lp| {
                 Ok((lp, compute_loop_unit(graph, lp, minter_ref)))
             })?;

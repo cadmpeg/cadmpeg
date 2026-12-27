@@ -45,6 +45,7 @@ use cadmpeg_f3d_native::bytes::{
 };
 use cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID;
 use cadmpeg_f3d_native::records::scene::ROOT_INSTANCE_NAME;
+use cadmpeg_f3d_native::records::sketch_placement::{placements_agree, SketchPlacementMatrix};
 use cadmpeg_f3d_native::records::{
     feature::{assembly_features::DesignComponentInsertConstruction, scope::DesignParameterScope},
     xref::{DerivedReference, XrefDesign, XrefLocalOwner, XrefPlacementSource, XrefReference},
@@ -720,10 +721,10 @@ pub(crate) fn component_insert_reference<'a>(
                     && source.carrier_record_index == u64::from(construction.carrier_record_index)
             })
             && (kept_placement
-                || reference
-                    .transform
-                    .map(cadmpeg_f3d_native::records::xref::XrefPlacementTransform::rows)
-                    == Some((*construction.transform()).into())
+                || placements_agree(
+                    pose_rows(reference.transform),
+                    construction.transform().rows(),
+                )
                 || legacy_carrier_kept_moved_pose(reference, construction))
     });
     let reference = matches.next()?;
@@ -743,7 +744,6 @@ fn legacy_carrier_kept_moved_pose(
     let kept = pose_rows(details.transform);
     details.carrier_record_index == u64::from(construction.carrier_record_index)
         && details.role.eq_str(construction.neutron_role.as_str())
-        && kept != <[[f64; 4]; 4]>::from(*construction.transform())
         && pose_rows(reference.transform) == kept
 }
 
@@ -1144,8 +1144,9 @@ fn occurrence_transforms_with_precedence(
             if !overridden.insert(*carrier) {
                 continue;
             }
-            if pose_rows(placement.transform) == *transform {
-                placement.transform = Some(*transform);
+            let stored = pose_rows(placement.transform);
+            if placements_agree(stored, *transform) {
+                placement.transform = Some(stored);
             }
         }
         selected.push(placement);
@@ -1176,7 +1177,7 @@ fn superseded_placement_count(
             placement.link_names.iter().any(|name| name == role)
                 && direct.iter().any(|(carrier, transform)| {
                     *carrier == placement.carrier_record_index
-                        && pose_rows(placement.transform) == *transform
+                        && placements_agree(pose_rows(placement.transform), *transform)
                 })
         })
         .count()
@@ -2163,7 +2164,7 @@ pub(crate) fn repeated_target_component_insert(
     carrier_at: usize,
     relation_at: usize,
     carrier_record_index: u32,
-    expected_transform: [[f64; 4]; 4],
+    expected: SketchPlacementMatrix,
 ) -> Result<Option<(String, usize, Option<usize>)>, CodecError> {
     let (role, role_offset, transform) = xref_some!(repeated_target_component_insert_carrier(
         bytes,
@@ -2171,7 +2172,8 @@ pub(crate) fn repeated_target_component_insert(
         relation_at,
         carrier_record_index
     )?);
-    if pose_rows(transform.map(|(_, matrix)| matrix)) != expected_transform {
+    let stored = pose_rows(transform.map(|(_, matrix)| matrix));
+    if !placements_agree(stored, expected.rows()) {
         return Ok(None);
     }
     Ok(Some((
@@ -3652,15 +3654,15 @@ pub(crate) fn legacy_typed_component_insert_carrier(
     carrier_at: usize,
     relation_at: usize,
     carrier_record_index: u32,
-    expected_transform: [[f64; 4]; 4],
+    expected: SketchPlacementMatrix,
 ) -> Option<(String, usize, Option<usize>)> {
     let body = bytes.get(carrier_at..relation_at)?;
     if View::u64_le_at(body, 7)? != u64::from(carrier_record_index) {
         return None;
     }
     let (role, role_offset, transform) = legacy_occurrence_placement_details(body)?;
-    let matrix = pose_rows(transform.map(|(_, matrix)| matrix));
-    (matrix == expected_transform).then(|| {
+    let stored = pose_rows(transform.map(|(_, matrix)| matrix));
+    placements_agree(stored, expected.rows()).then(|| {
         (
             role.to_string(),
             carrier_at + role_offset,

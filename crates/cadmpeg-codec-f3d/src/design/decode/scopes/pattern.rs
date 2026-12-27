@@ -21,7 +21,6 @@ use cadmpeg_core::decode::{bounded_len, View, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::bytes::finite_reals_at;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
-use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::patterns;
 use cadmpeg_f3d_native::records::feature::patterns::DesignCircularPatternConstruction;
 use cadmpeg_f3d_native::records::feature::patterns::DesignRectangularPatternConstruction;
@@ -49,24 +48,8 @@ pub(super) fn exact_rectangular_pattern_construction(
         if design_feature_family(&scope.kind()) != Some(DesignFeatureFamily::RectangularPattern) {
             return None;
         }
-        let stream = native_stream(&scope.id)?;
-        let mut lanes = parameter_owners.iter().filter(|owner| {
-            native_stream(owner.id()) == Some(stream)
-                && owner.scope_record_index() == scope.record_index
-        });
-        let mut ordered_lanes = [lanes.next()?, lanes.next()?, lanes.next()?, lanes.next()?];
-        if lanes.next().is_some() {
-            return None;
-        }
-        ordered_lanes.sort_by_key(|left| left.local_ordinal());
-        let [u_count, v_count, u_extent, v_extent] = ordered_lanes;
-        if [u_count, v_count, u_extent, v_extent]
-            .iter()
-            .enumerate()
-            .any(|(ordinal, owner)| u32::try_from(ordinal) != Ok(owner.local_ordinal()))
-        {
-            return None;
-        }
+        let [u_count, v_count, u_extent, v_extent] =
+            scope.contiguous_owners(parameter_owners)?.try_into().ok()?;
         let exact_count = |value: f64| {
             (value > 0.0 && value <= f64::from(u32::MAX) && value.fract() == 0.0)
                 .then(|| truncate_f64_to_u32(value))
@@ -1378,10 +1361,8 @@ pub(super) fn exact_circular_pattern_construction_with_owners(
             selection_record_index,
             separator_flag_offset,
         } = axis_candidates.into_iter().nth(axis_index)?;
-        let owner_count_candidates = parameter_owners.iter().filter_map(|owner| {
-            if native_stream(owner.id()) != native_stream(&scope.id)
-                || owner.scope_record_index() != scope.record_index
-                || owner.local_ordinal() != 0
+        let owner_count_candidates = scope.owners_among(parameter_owners).filter_map(|owner| {
+            if owner.local_ordinal() != 0
                 || owner.evaluated_value().get() <= 0.0
                 || owner.evaluated_value().get() > f64::from(u32::MAX)
                 || owner.evaluated_value().get().fract() != 0.0
@@ -1412,11 +1393,8 @@ pub(super) fn exact_circular_pattern_construction_with_owners(
         let [(count, count_record_index, count_offset)] = count_candidates.as_slice() else {
             return None;
         };
-        let owner_angle_candidates = parameter_owners.iter().filter_map(|owner| {
-            (native_stream(owner.id()) == native_stream(&scope.id)
-                && owner.scope_record_index() == scope.record_index
-                && owner.local_ordinal() == 1)
-                .then_some(())?;
+        let owner_angle_candidates = scope.owners_among(parameter_owners).filter_map(|owner| {
+            (owner.local_ordinal() == 1).then_some(())?;
             Some((
                 cadmpeg_ir::scalar::NonZeroAngle::new(owner.evaluated_value().get())?,
                 owner.record_index(),

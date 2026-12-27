@@ -118,7 +118,6 @@ fn fixture() -> Fixture {
         ],
     );
     let inventory = owner::FeatureInventory {
-        edge_inputs: crate::feature::edge_selection::EdgeInventory::default(),
         record_types: [(
             segment(),
             [
@@ -132,17 +131,6 @@ fn fixture() -> Fixture {
         )]
         .into_iter()
         .collect(),
-        features: Vec::new(),
-        pattern_features: Vec::new(),
-        pattern_operands: crate::feature::pattern::Operands::default(),
-        terminators: Vec::new(),
-        dimensions: Vec::new(),
-        properties: Vec::new(),
-        labels: Vec::new(),
-        entity_style_links: Vec::new(),
-        kernel_entity_links: Vec::new(),
-        work_planes: Vec::new(),
-        issues: Vec::new(),
         ..Default::default()
     };
     Fixture {
