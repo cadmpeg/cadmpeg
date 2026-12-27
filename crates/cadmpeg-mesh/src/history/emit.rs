@@ -105,7 +105,11 @@ impl Writer<'_> {
         let at = self.sketches;
         self.sketches += 1;
         let id = record!(SketchId, "sketch", at);
-        let owner = record!(FeatureId, "feature", IdentityKey::from(at).colon("sketch"));
+        let owner = record!(
+            FeatureId,
+            "feature",
+            cadmpeg_ir::identity_key!("sketch").colon(at)
+        );
         let name = format!("Sketch{}", at + 1);
         self.ir.design.sketches.push(Sketch {
             name: Some(name.clone()),
@@ -178,7 +182,11 @@ impl Writer<'_> {
                 },
             )
         };
-        let id = record!(FeatureId, "feature", IdentityKey::from(at).colon("sweep"));
+        let id = record!(
+            FeatureId,
+            "feature",
+            cadmpeg_ir::identity_key!("sweep").colon(at)
+        );
         self.ir.design.features.push(Feature {
             name: Some(name),
             ..Feature::new(
@@ -197,7 +205,7 @@ impl Writer<'_> {
             members.extend([Member::Feature(sketch), Member::Feature(feature.clone())]);
             last = Some(feature);
         }
-        let id = record!(ContainerId, "container", at);
+        let id = ContainerId::mint(format!("mesh:design:container#{at}")).map_err(refused)?;
         self.ir.design.containers.push(Container::Ordered {
             name: None,
             id: id.clone(),
