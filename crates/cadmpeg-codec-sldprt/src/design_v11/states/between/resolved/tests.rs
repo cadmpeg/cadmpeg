@@ -1267,54 +1267,49 @@ fn break_corner_with_four_face_lists_uses_end_faces_to_disambiguate() {
         ("right", 5),
         ("bottom", 6),
     ]);
-    let edge_between = |face_a: &str, face_b: &str| {
-        let has = |face: &str, suffix: &str| face.ends_with(suffix);
-        let top = state
-            .records
-            .faces
-            .iter()
-            .find(|face| has(face.id.as_str(), face_b))
-            .unwrap()
-            .id
-            .clone();
-        let back = state
-            .records
-            .faces
-            .iter()
-            .find(|face| has(face.id.as_str(), face_a))
-            .unwrap()
-            .id
-            .clone();
-        state
-            .records
-            .edges
-            .iter()
-            .find(|edge| {
-                edge.uses.len() == 2
-                    && edge.uses.iter().any(|u| u.face == back)
-                    && edge.uses.iter().any(|u| u.face == top)
-            })
-            .unwrap()
-            .ends
-            .as_ref()
-            .unwrap()
-            .end
-            .clone()
-    };
-    let shared_vertex = edge_between("#back", "#top");
-    let other_vertex = edge_between("#back", "#bottom");
-    for edge in &mut state.records.edges {
-        let uses_back = edge.uses.iter().any(|u| u.face.as_str().ends_with("#back"));
-        let uses_top = edge.uses.iter().any(|u| u.face.as_str().ends_with("#top"));
-        if uses_back && uses_top {
-            if let Some(ends) = &mut edge.ends {
-                if ends.start == shared_vertex {
-                    ends.start = other_vertex.clone();
-                } else if ends.end == shared_vertex {
-                    ends.end = other_vertex.clone();
-                }
-            }
+    let face_of_loop: std::collections::HashMap<_, _> = state
+        .records
+        .loops
+        .iter()
+        .map(|l| (&l.id, &l.face))
+        .collect();
+    let mut beside = std::collections::HashMap::<_, Vec<_>>::new();
+    for coedge in &state.records.coedges {
+        if let Some(face) = face_of_loop.get(&coedge.owner_loop) {
+            beside.entry(&coedge.edge).or_default().push(*face);
         }
+    }
+    let edge_between = |a: &str, b: &str| {
+        beside
+            .iter()
+            .find(|(_, faces)| {
+                faces.iter().any(|f| f.as_str().ends_with(a))
+                    && faces.iter().any(|f| f.as_str().ends_with(b))
+            })
+            .map(|(edge, _)| (*edge).clone())
+            .unwrap()
+    };
+    let back_top = edge_between("#back", "#top");
+    let back_bottom = edge_between("#back", "#bottom");
+    let other_vertex = state
+        .records
+        .edges
+        .iter()
+        .find(|edge| edge.id == back_bottom)
+        .unwrap()
+        .ends
+        .as_ref()
+        .unwrap()
+        .end
+        .clone();
+    let edge = state
+        .records
+        .edges
+        .iter_mut()
+        .find(|edge| edge.id == back_top)
+        .unwrap();
+    if let Some(ends) = &mut edge.ends {
+        ends.end = other_vertex;
     }
     assert!(resolved(&operation, &state).is_some());
 }

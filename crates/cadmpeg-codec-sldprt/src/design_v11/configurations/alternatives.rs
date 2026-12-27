@@ -250,3 +250,58 @@ fn same_amount<Q: PartialEq>(base: &Dimension<Q>, own: &Dimension<Q>) -> bool {
         _ => true,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::same;
+    use cadmpeg_ir::design::feature::FeatureDefinition;
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::ops::swept::Extrude;
+    use cadmpeg_ir::design::options::{Boolean, BooleanOp, SolidOutput, Targets};
+    use cadmpeg_ir::design::selection::{Anchor, OrderedSelection, PickTarget, Picked, Picks};
+
+    #[test]
+    fn same_detects_profile_and_target_body_differences() {
+        let unread = OrderedSelection::unread(Anchor::Input);
+        let picked = OrderedSelection::new(
+            Anchor::Input,
+            Picks::Named(
+                cadmpeg_ir::design::selection::Members::new(vec![Picked::new(
+                    PickTarget::SketchEntity(
+                        cadmpeg_ir::design::ids::SketchEntityId::mint("sldprt:test:entity#1")
+                            .unwrap(),
+                    ),
+                )])
+                .unwrap(),
+            ),
+        );
+        let make = |profile: OrderedSelection, target: Targets| {
+            let output = SolidOutput {
+                boolean: Some(Boolean::Apply {
+                    op: BooleanOp::Cut,
+                    targets: Some(target),
+                }),
+                ..SolidOutput::new()
+            };
+            FeatureDefinition::new(FeatureOperation::Extrude(Box::new(Extrude::new(
+                profile, output,
+            ))))
+        };
+        let base = make(unread.clone(), Targets::unread(Anchor::Input));
+        let other_profile = make(picked, Targets::unread(Anchor::Input));
+        let other_target = make(
+            unread,
+            Targets::new(
+                Anchor::Input,
+                Picks::Named(
+                    cadmpeg_ir::design::selection::Members::new(vec![Picked::new(
+                        PickTarget::Native { within: None },
+                    )])
+                    .unwrap(),
+                ),
+            ),
+        );
+        assert!(!same(&base, &other_profile, || false));
+        assert!(!same(&base, &other_target, || false));
+    }
+}
