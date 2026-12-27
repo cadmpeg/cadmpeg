@@ -46,10 +46,7 @@ pub(super) fn container(key: u32) -> ContainerId {
 }
 
 pub(super) fn parameter_ref(key: u32) -> ParameterRef {
-    ParameterRef {
-        target: RefTarget::Parameter(id::<ParameterId>("parameter", key)),
-        through: None,
-    }
+    ParameterRef::new(RefTarget::Parameter(id::<ParameterId>("parameter", key)))
 }
 
 pub(super) fn native_name() -> NativeName {
@@ -96,11 +93,9 @@ pub(super) fn name_entries() -> Vec<NameEntry> {
         NameEntry {
             name: Some(generated(1)),
             native: Some(native_name()),
+            ..NameEntry::new()
         },
-        NameEntry {
-            name: None,
-            native: None,
-        },
+        NameEntry::new(),
     ]
 }
 
@@ -133,32 +128,20 @@ pub(super) fn witnesses() -> Vec<Witness> {
             direction: Some(UnitVector3::Z_AXIS),
             endpoints: Some([point(0.0, 0.0, 0.0), point(10.0, 0.0, 0.0)]),
             frame: Some(frame_value()),
-            curves: Vec::new(),
-            surface: None,
             body: Some(Box::new(witness_body())),
+            ..Witness::new()
         },
-        Witness {
-            point: None,
-            direction: None,
-            endpoints: None,
-            frame: None,
-            curves: Vec::new(),
-            surface: None,
-            body: None,
-        },
+        Witness::new(),
     ]
 }
 
 pub(super) fn occurrence_path() -> OccurrencePath {
     OccurrencePath(vec![
         PathStep {
-            occurrence: StepRef::Occurrence(id::<OccurrenceId>("occurrence", 1)),
             configuration: Some(ConfigurationRef::Named(text("Large"))),
+            ..PathStep::new(StepRef::Occurrence(id::<OccurrenceId>("occurrence", 1)))
         },
-        PathStep {
-            occurrence: StepRef::Native(native_name()),
-            configuration: None,
-        },
+        PathStep::new(StepRef::Native(native_name())),
     ])
 }
 
@@ -206,9 +189,11 @@ pub(super) fn number(value: f64, unit: Unit) -> Node<ParameterRef> {
 
 pub(super) fn measure() -> Measure {
     Measure {
-        kind: MeasureKind::Coordinate(FrameAxis::Y),
-        of: MeasureTarget::Selection(selections().remove(0)),
         cached: Some(real(12.5)),
+        ..Measure::new(
+            MeasureKind::Coordinate(FrameAxis::Y),
+            MeasureTarget::Selection(selections().remove(0)),
+        )
     }
 }
 

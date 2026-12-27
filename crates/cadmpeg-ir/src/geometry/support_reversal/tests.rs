@@ -40,15 +40,15 @@ fn a_reversed_support_context_traverses_each_pcurve_as_minus_t() {
     let context = IntcurveSupportContext::try_new(
         [
             IntcurveSupportSide {
-                surface: None,
                 pcurve: Some(SupportPcurve::new(nurbs_pcurve(), None)),
+                ..IntcurveSupportSide::new()
             },
             IntcurveSupportSide {
-                surface: None,
                 pcurve: Some(SupportPcurve::new(
                     line.clone(),
                     Some(DirectedParameterRange::new([3.0, 7.0]).expect("range")),
                 )),
+                ..IntcurveSupportSide::new()
             },
         ],
         [-1.0, 2.0],
@@ -114,13 +114,10 @@ fn circle_and_harmonic_support_pcurves_reverse_about_zero() {
         let context = IntcurveSupportContext::try_new(
             [
                 IntcurveSupportSide {
-                    surface: None,
                     pcurve: Some(SupportPcurve::new(pcurve.clone(), None)),
+                    ..IntcurveSupportSide::new()
                 },
-                IntcurveSupportSide {
-                    surface: None,
-                    pcurve: None,
-                },
+                IntcurveSupportSide::new(),
             ],
             [0.25, 2.5],
             std::array::from_fn(|_| Vec::new()),

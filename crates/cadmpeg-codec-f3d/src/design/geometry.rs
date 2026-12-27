@@ -21,8 +21,8 @@ use cadmpeg_ir::geometry::nurbs::crossings::{Bend, PlanarSpans, MAX_PAIR_EVALS};
 use cadmpeg_ir::geometry::pcurve::evaluator::PcurveEvaluatorLanes;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::planar::segment::{
-    chord_distance, chords_meet, directed_angle_parameter, loop_winding, point_chord_distance,
-    PlanarSegment,
+    chord_distance, chords_meet, directed_angle_parameter, loop_winding, on_circle,
+    point_chord_distance, PlanarSegment,
 };
 use cadmpeg_ir::math::planar::{
     boxes_overlap, ellipse, encloses, joined_bounds, merged_bounds, point_in_box, points_bounds,
@@ -179,8 +179,10 @@ struct SharedArrangements {
     trimmed: OnceLock<TrimmedRegions>,
 }
 
-type RefinedSamples = Arc<Vec<(Point2, Vec<usize>)>>;
-type RefinedSamplesMap = FastMap<ArrangementKey, Option<RefinedSamples>>;
+/// A point well inside a region, where it has one, and the regions nested in it.
+pub(super) type RegionSample = (Option<Point2>, Vec<usize>);
+type RegionSamples = Arc<[RegionSample]>;
+type RefinedSamplesMap = FastMap<ArrangementKey, RegionSamples>;
 
 /// The box of a curve and of the points within `tolerance` of it.
 fn padded_bounds(geometry: &SketchGeometry, tolerance: f64) -> Option<[Point2; 2]> {
@@ -222,12 +224,10 @@ fn arrangement_key(
     )
 }
 
-type CachedRegionSamples = Arc<[(Point2, Vec<usize>)]>;
-
 struct RegionSampleEntry {
     tolerance: u64,
     polylines: Vec<Vec<Point2>>,
-    samples: Option<CachedRegionSamples>,
+    samples: RegionSamples,
 }
 
 pub(super) struct ProfileForks {
@@ -689,8 +689,8 @@ impl ProfileGeometryWork {
         sketch: &crate::design::sketches::Sketch,
         entities: &[crate::design::sketches::SketchEntity],
         tolerance: f64,
-        compute: impl FnOnce() -> Option<Vec<(Point2, Vec<usize>)>>,
-    ) -> Option<RefinedSamples> {
+        compute: impl FnOnce() -> Vec<RegionSample>,
+    ) -> RegionSamples {
         let key = arrangement_key(sketch, entities, tolerance);
         let shared = self
             .shared_arrangements
@@ -699,7 +699,7 @@ impl ProfileGeometryWork {
             .filter(|shared| shared.holds(key))
             .cloned();
         let Some(shared) = shared else {
-            return compute().map(Arc::new);
+            return compute().into();
         };
         if let Some(hit) = shared
             .refined_samples
@@ -728,15 +728,16 @@ impl ProfileGeometryWork {
         {
             return hit;
         }
-        let built = compute().map(Arc::new);
-        let result = shared
-            .refined_samples
-            .write()
-            .unwrap_or_else(PoisonError::into_inner)
-            .entry(key)
-            .or_insert_with(|| built.clone())
-            .clone();
-        result
+        let built = compute().into();
+        let samples = Arc::clone(
+            shared
+                .refined_samples
+                .write()
+                .unwrap_or_else(PoisonError::into_inner)
+                .entry(key)
+                .or_insert(built),
+        );
+        samples
     }
 
     fn arrangement_faces(
@@ -824,8 +825,8 @@ impl ProfileGeometryWork {
         &self,
         regions: &[AtomicSketchRegion],
         tolerance: f64,
-        sample: impl FnOnce() -> Option<Vec<(Point2, Vec<usize>)>>,
-    ) -> Option<CachedRegionSamples> {
+        sample: impl FnOnce() -> Vec<RegionSample>,
+    ) -> RegionSamples {
         use std::hash::{BuildHasher, Hasher};
 
         let same_points = |left: &[Point2], right: &[Point2]| {
@@ -866,7 +867,7 @@ impl ProfileGeometryWork {
         if let Some(samples) = hit {
             return samples;
         }
-        let samples: Option<CachedRegionSamples> = sample().map(Arc::from);
+        let samples: RegionSamples = sample().into();
         self.sampled_regions
             .borrow_mut()
             .entry(hash)
@@ -3556,10 +3557,7 @@ fn sketch_arrangement_faces_with_nodes(
             };
             for angle in additional.into_iter().flatten() {
                 let count = nodes.points().len();
-                let index = nodes.weld(Point2::new(
-                    center.u + radius.get() * angle.cos(),
-                    center.v + radius.get() * angle.sin(),
-                ));
+                let index = nodes.weld(on_circle(center, radius.get(), angle));
                 if nodes.points().len() > count {
                     synthetic_nodes.push(index);
                 }
@@ -5202,12 +5200,9 @@ pub(super) fn line_or_arc_point(curve: &PlanarCurve, parameter: f64) -> Option<P
             start.u + parameter * (end.u - start.u),
             start.v + parameter * (end.v - start.v),
         )),
-        PlanarCurve::Circle { center, radius } | PlanarCurve::Arc { center, radius, .. } => {
-            Some(Point2::new(
-                center.u + radius.get() * parameter.cos(),
-                center.v + radius.get() * parameter.sin(),
-            ))
-        }
+        PlanarCurve::Circle { .. } | PlanarCurve::Arc { .. } => curve
+            .conic_point(parameter)
+            .map(cadmpeg_ir::units::FinitePoint2::get),
         _ => None,
     }
 }
@@ -5333,7 +5328,7 @@ pub(super) fn curve_overlaps_boundary_use(
     }
 }
 
-fn signed_polygon_area(vertices: &[Point2]) -> f64 {
+pub(super) fn signed_polygon_area(vertices: &[Point2]) -> f64 {
     cadmpeg_ir::math::planar::polygon_area_twice(vertices)
         .map_or(f64::NAN, cadmpeg_ir::scalar::FiniteReal::get)
         * 0.5

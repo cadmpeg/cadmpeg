@@ -52,10 +52,7 @@ fn occurrence() -> OccurrenceId {
 }
 
 fn once() -> OccurrencePath {
-    OccurrencePath(vec![PathStep {
-        occurrence: StepRef::Occurrence(occurrence()),
-        configuration: None,
-    }])
+    OccurrencePath(vec![PathStep::new(StepRef::Occurrence(occurrence()))])
 }
 
 fn placed_cube() -> CadIr {
@@ -199,13 +196,10 @@ fn a_body_is_shown_where_no_gate_hides_it() {
 
     let layer = |key: &str| LayerId::mint(format!("test:display:layer#{key}")).unwrap();
     let state = |key: &str, parent, visible, items| PresentationLayer {
-        id: layer(key),
-        name: key.into(),
         parent,
-        description: None,
         visible,
         items,
-        native_ref: None,
+        ..PresentationLayer::new(layer(key), key.into())
     };
     ir.model.presentation_layers = vec![
         state("above", None, Some(false), BTreeSet::new()),
@@ -328,13 +322,8 @@ fn display_index_uses_last_record_wins_for_duplicate_regions_and_shells() {
 
     ir.geometry.bodies[0].color = Some(color(0.1, 1.0));
     ir.geometry.bodies.push(Body {
-        id: body_2.clone(),
-        kind: BodyKind::Solid,
-        transform: None,
-        name: None,
         color: Some(color(0.9, 1.0)),
-        visible: None,
-        unstated: None,
+        ..Body::new(body_2.clone(), BodyKind::Solid)
     });
 
     let mut dup_region = ir.clone();
