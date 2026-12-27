@@ -64,14 +64,13 @@ fn model(
         (&support, &support_construction, cache),
         (&offset, &offset_construction, None),
     ] {
-        ir.geometry.surfaces.push(Surface {
-            id: id.clone(),
-            source_object: None,
-            geometry: SurfaceGeometry::Procedural {
+        ir.geometry.surfaces.push(Surface::new(
+            id.clone(),
+            SurfaceGeometry::Procedural {
                 construction: construction_id.clone(),
                 cache,
             },
-        });
+        ));
     }
     ir.geometry.procedural_surfaces = vec![
         ProceduralSurface::new(

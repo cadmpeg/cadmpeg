@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Component insert, derived instance, occurrence and copy-paste component features.
 
+use crate::bytes::{PLAIN_LOCAL_REFERENCE_LEN, TYPED_LOCAL_REFERENCE_LEN};
 use crate::layout::local_component_occurrence_empty_attributes_prefix as empty_prefix;
 use crate::layout::local_component_occurrence_empty_attributes_sourced_prefix as empty_sourced_prefix;
 use crate::layout::local_component_occurrence_leading_flag_body as leading_body;
 use crate::layout::local_component_occurrence_leading_flag_prefix as leading_prefix;
 use crate::layout::local_component_occurrence_prefix as fixed_prefix;
 use crate::layout::local_component_occurrence_sourced_prefix as sourced_prefix;
-use crate::records::identity::{Located, IDENTITY_MATRIX};
+use crate::records::identity::Located;
 use crate::records::mesh::{DesignGuidText, DesignOccurrenceKey, DesignRelaxedGuidText};
 use crate::records::references::DesignClassTag;
-use crate::records::sketch_placement::SketchPlacementMatrix;
+use crate::records::sketch_placement::{placements_agree, SketchPlacementMatrix};
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_ir::ids::OccurrenceId;
 use serde::{Deserialize, Serialize};
@@ -65,7 +66,7 @@ impl InsertPrologueForm {
             (MarkedShifted, false) => shifted_identity::LEN,
             (MarkedShifted, true) => shifted_matrix::LEN,
         };
-        let typed_extra = crate::bytes::TYPED_LOCAL_REFERENCE_LEN - PLAIN_LOCAL_REFERENCE_LEN;
+        let typed_extra = TYPED_LOCAL_REFERENCE_LEN - PLAIN_LOCAL_REFERENCE_LEN;
         u64_from_index(if self.typed {
             plain + typed_extra
         } else {
@@ -77,10 +78,6 @@ impl InsertPrologueForm {
 pub const MARKED_HEAD_SHIFT: usize =
     crate::layout::component_insert_identity_scope_compact::OCCURRENCE_IDENTITY
         - crate::layout::component_insert_identity_scope_shifted_prefix::OCCURRENCE_IDENTITY;
-
-pub const PLAIN_LOCAL_REFERENCE_LEN: usize =
-    crate::layout::component_insert_identity_scope_272_prefix::IDENTITY_MARKERS
-        - crate::layout::component_insert_identity_scope_272_prefix::RELATION_REFERENCE;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct InsertTailForm {
@@ -426,30 +423,16 @@ impl Serialize for DesignComponentInsertConstruction {
 impl TryFrom<DesignComponentInsertConstructionWire> for DesignComponentInsertConstruction {
     type Error = String;
     fn try_from(wire: DesignComponentInsertConstructionWire) -> Result<Self, Self::Error> {
-        let placement = match (wire.transform_offset, wire.carrier_transform_offset) {
-            (Some(offset), carrier_offset) => Some(DesignComponentInsertMatrix {
-                scope: Located {
-                    value: wire.transform,
-                    offset,
-                },
-                carrier_offset,
-            }),
-            (None, None) => {
-                if wire
-                    .transform
-                    .iter()
-                    .flatten()
-                    .zip(IDENTITY_MATRIX.iter().flatten())
-                    .any(|(value, identity)| value.to_bits() != identity.to_bits())
-                {
-                    return Err("transform must be identity when transform_offset is absent".into());
-                }
-                None
-            }
-            (None, Some(_)) => {
-                return Err("carrier_transform_offset requires transform_offset".into())
-            }
-        };
+        let placement = wire
+            .transform
+            .stored_at(wire.transform_offset)?
+            .map(|scope| DesignComponentInsertMatrix {
+                scope,
+                carrier_offset: wire.carrier_transform_offset,
+            });
+        if placement.is_none() && wire.carrier_transform_offset.is_some() {
+            return Err("carrier_transform_offset requires transform_offset".into());
+        }
         let occurrence_key = match (wire.occurrence_key, wire.occurrence_key_offset) {
             (Some(value), Some(offset)) => Some(Located { value, offset }),
             (None, None) => None,
@@ -543,7 +526,7 @@ impl DesignDerivedInstanceConstruction {
             .map(|entry| entry.placement);
         let first = placements.next()?;
         placements
-            .all(|placement| placement.value() == first.value())
+            .all(|placement| placements_agree(placement.value(), first.value()))
             .then_some(first)
     }
 }
@@ -884,11 +867,21 @@ impl DesignComponentOccurrence {
     /// Whether another frame places the same component at the same pose under
     /// the same owner.
     pub fn states_as(&self, other: &Self) -> bool {
-        let pose = |occurrence: &Self| occurrence.transform().map(|matrix| matrix.value);
         self.component_record_index == other.component_record_index
             && self.owner_entity == other.owner_entity
             && self.occurrence_ordinal() == other.occurrence_ordinal()
-            && pose(self) == pose(other)
+            && self.stands_at(other.pose())
+    }
+
+    /// Whether this occurrence stands at `placement`.
+    pub fn stands_at(&self, placement: SketchPlacementMatrix) -> bool {
+        self.pose().agrees_with(placement)
+    }
+
+    /// The placement of this occurrence: the identity when it stores no matrix.
+    pub fn pose(&self) -> SketchPlacementMatrix {
+        self.transform()
+            .map_or(SketchPlacementMatrix::IDENTITY, |frame| frame.value)
     }
 
     pub fn is_class_256_first_matrix(&self) -> bool {
@@ -1856,12 +1849,13 @@ pub struct DesignCopyPasteComponentOperation {
     pub copied_occurrence_guid: DesignOccurrenceKey,
     /// Source placement embedded by the scope.
     pub source_transform: SketchPlacementMatrix,
-    /// Byte offset of the source placement.
-    pub source_transform_offset: u64,
+    /// Byte offset of the source placement. Absent when a flag states the identity.
+    pub source_transform_offset: Option<u64>,
     /// Copied placement embedded by both scope and occurrence carrier.
     pub copied_transform: SketchPlacementMatrix,
-    /// Byte offset of the scope-local copied placement.
-    pub copied_transform_offset: u64,
+    /// Byte offset of the scope-local copied placement. Absent when a flag states
+    /// the identity.
+    pub copied_transform_offset: Option<u64>,
 }
 
 #[cfg(test)]

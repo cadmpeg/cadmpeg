@@ -70,6 +70,7 @@ use crate::om::compact::CompactIndexAtom;
 use crate::om::compact::CountedIndexMembers;
 use crate::om::compact::LocatedCompactIndex;
 use crate::om::fixed::Q155;
+use crate::om::operation_state::{operation_state, OperationState};
 use crate::om::reference_index::PayloadIndexToken;
 use cadmpeg_core::nonempty::NonEmpty;
 
@@ -399,71 +400,26 @@ pub(super) struct FeaturePayloadString {
 }
 
 /// Primary selection or ordered body-reference field in one feature operation.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(try_from = "FeatureBodyReferenceWire")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct FeatureBodyReference {
     /// Globally unique reference identity.
     pub(super) id: String,
     /// Owning operation-label identity.
     pub(super) operation_label: String,
     /// Zero-based field order; absent for the primary body selection.
-    pub(super) ordinal: Option<u32>,
-    /// Serialized reference index interpreted through its resolved namespace.
-    pub(super) body: crate::om::reference_index::FeatureReferenceToken,
-    /// Absolute file offset of the object-index token.
-    pub(super) source_offset: u64,
-}
-
-#[derive(Serialize, Deserialize)]
-struct FeatureBodyReferenceWire {
-    /// Globally unique reference identity.
-    id: String,
-    /// Owning operation-label identity.
-    operation_label: String,
-    /// Zero-based field order; absent for the primary body selection.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_ordinal"
     )]
-    ordinal: Option<u32>,
+    pub(super) ordinal: Option<u32>,
     /// Serialized reference index interpreted through its resolved namespace.
-    body_object_index: u32,
-    /// Exact serialized variable-width object-index token.
-    raw_body_object_index: NativeBytes<Vec<u8>>,
+    #[serde(flatten)]
+    pub(super) body: crate::om::reference_index::WireReferenceToken<
+        crate::om::reference_index::BodyObjectIndexNames,
+    >,
     /// Absolute file offset of the object-index token.
-    source_offset: u64,
-}
-
-#[cfg(test)]
-impl From<FeatureBodyReference> for FeatureBodyReferenceWire {
-    fn from(value: FeatureBodyReference) -> Self {
-        Self {
-            id: value.id,
-            operation_label: value.operation_label,
-            ordinal: value.ordinal,
-            body_object_index: value.body.value(),
-            raw_body_object_index: (value.body.raw().to_vec()).into(),
-            source_offset: value.source_offset,
-        }
-    }
-}
-
-impl TryFrom<FeatureBodyReferenceWire> for FeatureBodyReference {
-    type Error = String;
-    fn try_from(value: FeatureBodyReferenceWire) -> Result<Self, Self::Error> {
-        Ok(Self {
-            id: value.id,
-            operation_label: value.operation_label,
-            ordinal: value.ordinal,
-            body: crate::om::reference_index::FeatureReferenceToken::from_wire(
-                value.body_object_index,
-                &value.raw_body_object_index,
-            )
-            .map_err(|error| format!("body_object_index/raw_body_object_index: {error}"))?,
-            source_offset: value.source_offset,
-        })
-    }
+    pub(super) source_offset: u64,
 }
 
 /// Unambiguous reuse of one segment body image by a primary feature body field.
@@ -3888,6 +3844,26 @@ pub(super) fn feature_operation_labels(
     Ok(labels)
 }
 
+/// The state of each feature operation, by the id of its label.
+pub(super) fn feature_operation_states(
+    container: &Container,
+) -> Result<BTreeMap<String, OperationState>, cadmpeg_core::CodecError> {
+    let sections = container.om_sections()?;
+    let mut states = BTreeMap::new();
+    for history in feature_history_sections(container, &sections, None)? {
+        let (_, section) = &sections[history.position];
+        let section_key = format!("{:010}", history.ordinal);
+        for (ordinal, record) in section.operation_records_with_label_ordinals() {
+            if let Some(state) = operation_state(record.payload_view()) {
+                let label =
+                    format_feature_history_id("operation-label", &section_key, ordinal, None);
+                states.insert(label, state);
+            }
+        }
+    }
+    Ok(states)
+}
+
 pub(super) fn feature_boolean_operations(
     container: &Container,
 ) -> Result<Vec<FeatureBooleanOperation>, cadmpeg_core::CodecError> {
@@ -4783,7 +4759,7 @@ pub(super) fn feature_body_references(
                     operation_ordinal,
                     None,
                 ),
-                body: reference.object_index,
+                body: reference.object_index.into(),
                 source_offset,
             });
         },
@@ -4844,7 +4820,7 @@ pub(super) fn feature_body_reference_occurrences(
                         None,
                     ),
                     ordinal: Some(ordinal_u32),
-                    body: reference.object_index,
+                    body: reference.object_index.into(),
                     source_offset,
                 });
             }

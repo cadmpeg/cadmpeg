@@ -3,7 +3,7 @@
 
 use super::stored_rings::{member_selections, operand_loops, rings, Ring, StoredRegion};
 use super::{
-    native_stream, profile_curve_selection_curves, sketch_profile_entity, DesignOperandRole,
+    native_stream, profile_curve_selection_curves, sole_named_curve, DesignOperandRole,
     DesignParameterScope, EntitySelectionPathResolution, ScopedExtrudeProfileResolution,
     SketchCurveSelectionResolution,
 };
@@ -25,6 +25,9 @@ use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use std::collections::{BTreeSet, HashSet};
 use std::ops::Deref;
+
+/// The parameter distance at which two pieces of a curve meet.
+const PIECE_JOINT: f64 = 1.0e-9;
 
 #[derive(Clone, Copy)]
 pub(super) enum Coincident {
@@ -81,7 +84,7 @@ pub(super) fn of_extrude(
         if !operand_is_whole(scope, operand, selection) {
             return Ok(None);
         }
-        let path = selection.path_resolution();
+        let path = selection.paths;
         return resolve_operand(stream, operand, &path, resolution, coincident);
     }
     let mut groups = selection.groups.iter().filter(|group| {
@@ -92,7 +95,7 @@ pub(super) fn of_extrude(
     let (Some(group), None) = (groups.next(), groups.next()) else {
         return Ok(None);
     };
-    resolve_group(group, &selection.path_resolution(), resolution, coincident)
+    resolve_group(group, &selection.paths, resolution, coincident)
 }
 
 /// The area of the stored rings of the only profile group of a Revolve.
@@ -182,7 +185,7 @@ pub(super) fn operand_region(
 ) -> Option<Vec<Ring>> {
     rings(&operand_loops(loops), |entry| {
         let name = CurveName::of_entry(stream, owner, entry.primary_id, entry.secondary_id);
-        sketch_profile_entity(name, sketch, curves, entities).cloned()
+        sole_named_curve(name, sketch, curves, entities).map(|entity| entity.id().clone())
     })
 }
 
@@ -469,18 +472,36 @@ fn trimmed_region<'a>(
     SketchProfileRegion::trimmed(outer, holes).ok()
 }
 
+/// The one use of the pieces of a ring that follow each other along one curve.
+/// `None` when pieces of one curve leave a gap, overlap or change direction.
 fn whole_curve(ring: &[SketchProfileBoundaryUse]) -> Option<Vec<SketchProfileBoundaryUse>> {
     let first = ring.first()?;
     if ring.len() == 1 || ring.iter().any(|use_| use_.entity != first.entity) {
         return Some(ring.to_vec());
     }
-    let ends = ring
-        .iter()
-        .flat_map(|use_| use_.parameter_range.endpoints());
-    let low = ends.clone().fold(f64::INFINITY, f64::min);
-    let high = ends.fold(f64::NEG_INFINITY, f64::max);
+    let mut pieces = Vec::with_capacity(ring.len());
+    for use_ in ring {
+        if use_.runs_backward() != first.runs_backward() {
+            return None;
+        }
+        let [from, to] = use_.parameter_range.endpoints();
+        pieces.push([from.min(to), from.max(to)]);
+    }
+    pieces.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    if pieces
+        .windows(2)
+        .any(|pair| (pair[1][0] - pair[0][1]).abs() > PIECE_JOINT)
+    {
+        return None;
+    }
+    let (low, high) = (pieces[0][0], pieces[pieces.len() - 1][1]);
+    let ends = if first.descends() {
+        [high, low]
+    } else {
+        [low, high]
+    };
     Some(vec![SketchProfileBoundaryUse {
-        parameter_range: DirectedParameterRange::new([low, high]).ok()?,
+        parameter_range: DirectedParameterRange::new(ends).ok()?,
         ..first.clone()
     }])
 }
@@ -495,13 +516,13 @@ pub(super) fn states_loops(
     whole: &PlanarProfileRef,
     sketches: &[Sketch],
 ) -> bool {
-    match (region_curves(own, sketches), region_curves(whole, sketches)) {
+    match (stated_loops(own, sketches), stated_loops(whole, sketches)) {
         (Some(own), Some(whole)) => own == whole,
         _ => false,
     }
 }
 
-fn region_curves<'a>(
+fn stated_loops<'a>(
     profile: &'a PlanarProfileRef,
     sketches: &'a [Sketch],
 ) -> Option<BTreeSet<RegionCurves<'a>>> {
@@ -512,11 +533,11 @@ fn region_curves<'a>(
     regions
         .iter()
         .map(|region| -> Option<RegionCurves<'a>> {
-            let mut rings = region
-                .rings(source)?
-                .into_iter()
-                .map(|ring| ring.curves().collect());
+            let mut rings = region.ring_curves(source)?;
             Some((rings.next()?, rings.collect()))
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests;

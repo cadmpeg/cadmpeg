@@ -77,31 +77,21 @@ pub(in crate::design::ops) fn point(x: f64, y: f64, z: f64) -> FinitePoint3 {
 }
 
 pub(in crate::design::ops) fn named<O: MemberOrder>(pick: Picked) -> Selection<O> {
-    Selection {
-        at: Anchor::Input,
-        picks: Picks::Named(Members::new(vec![pick]).unwrap()),
-        native: None,
-    }
+    Selection::new(
+        Anchor::Input,
+        Picks::Named(Members::new(vec![pick]).unwrap()),
+    )
 }
 
 pub(in crate::design::ops) fn selection<O: MemberOrder>(key: u32) -> Selection<O> {
-    named(Picked {
-        target: PickTarget::SketchEntity(id("sketch-entity", key)),
-        context: None,
-        native: None,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
-    })
+    named(Picked::new(PickTarget::SketchEntity(id(
+        "sketch-entity",
+        key,
+    ))))
 }
 
 pub(in crate::design::ops) fn unread<O: MemberOrder>() -> Selection<O> {
-    Selection {
-        at: Anchor::Current,
-        picks: Picks::Unread,
-        native: None,
-    }
+    Selection::new(Anchor::Current, Picks::Unread)
 }
 
 pub(in crate::design::ops) fn construction<K: ConstructionKind>(
@@ -114,8 +104,7 @@ pub(in crate::design::ops) fn construction<K: ConstructionKind>(
                 relation: Relation::Coincident,
             }),
             reference: Some(InputReference::Picks(selection(9))),
-            value: None,
-            reversed: None,
+            ..ConstructionInput::new()
         }]
     } else {
         Vec::new()

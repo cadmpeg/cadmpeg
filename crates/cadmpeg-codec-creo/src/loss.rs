@@ -73,6 +73,8 @@ pub(crate) enum CreoLossCode {
     AngularEndpointLiteralUnresolved,
     CylinderRotationEnvelopeUnresolved,
     CylinderPointOutlineAssumed,
+    PlaneOutlineAssumed,
+    CylinderPositionAssumed,
     ActiveBoundaryPlaneUnresolved,
     RevolutionCarrierUnresolved,
     RevolutionBoundaryIntervalUnresolved,
@@ -144,6 +146,7 @@ pub(crate) enum CreoLossCode {
     FeatureDatumPlaneUnplaced,
     ExtrudeDirectionUnresolved,
     ExtrudeStartUnresolved,
+    ExtrudeExtentUnresolved,
     FeatureSurfaceOperationIncomplete,
     FeatureConstructionIncomplete,
     FeatureRecognizedIncomplete,
@@ -186,6 +189,7 @@ pub(crate) enum CreoLossCode {
     InlineFrameReadingsCapped,
     SectionSignBranchesCapped,
     CurveExpressionTextCapped,
+    CurveExpressionTextNotUnicode,
     TocScanCapped,
     AssemblyComponentsExternal,
     AssemblyConfigurationNameAssumed,
@@ -273,6 +277,8 @@ impl CreoLossCode {
             Self::PlaneCarrierUnresolved => "geometry.plane-carrier-unresolved",
             Self::PrototypeLocalSystemUnresolved => "geometry.prototype-local-system-unresolved",
             Self::CylinderPointOutlineAssumed => "geometry.cylinder-point-outline-assumed",
+            Self::PlaneOutlineAssumed => "geometry.plane-outline-assumed",
+            Self::CylinderPositionAssumed => "geometry.cylinder-position-assumed",
             Self::CylinderRotationFrameUnresolved => "geometry.cylinder-rotation-frame-unresolved",
             Self::TwoChartScalarFrameUnresolved => "geometry.two-chart-scalar-frame-unresolved",
             Self::PcurveScalarFrameUnresolved => "geometry.pcurve-scalar-frame-unresolved",
@@ -339,6 +345,7 @@ impl CreoLossCode {
             Self::FeatureDatumPlaneUnplaced => "feature.datum-plane-unplaced",
             Self::ExtrudeDirectionUnresolved => "feature.extrude-direction-unresolved",
             Self::ExtrudeStartUnresolved => "feature.extrude-start-unresolved",
+            Self::ExtrudeExtentUnresolved => "feature.extrude-extent-unresolved",
             Self::FeatureSurfaceOperationIncomplete => "feature.surface-operation-incomplete",
             Self::FeatureConstructionIncomplete => "feature.construction-incomplete",
             Self::FeatureRecognizedIncomplete => "feature.recognized-incomplete",
@@ -382,6 +389,7 @@ impl CreoLossCode {
             Self::InlineFrameReadingsCapped => "geometry.inline-frame-readings-capped",
             Self::SectionSignBranchesCapped => "section.sign-branches-capped",
             Self::CurveExpressionTextCapped => "curve-expression.text-capped",
+            Self::CurveExpressionTextNotUnicode => "curve-expression.text-not-unicode",
             Self::TocScanCapped => "container.toc-scan-capped",
             Self::AssemblyComponentsExternal => "assembly.components-external",
             Self::AssemblyConfigurationNameAssumed => "assembly.configuration-name-assumed",
@@ -476,6 +484,8 @@ impl CreoLossCode {
             | Self::AngularEndpointLiteralUnresolved
             | Self::CylinderRotationEnvelopeUnresolved
             | Self::CylinderPointOutlineAssumed
+            | Self::PlaneOutlineAssumed
+            | Self::CylinderPositionAssumed
             | Self::ActiveBoundaryPlaneUnresolved
             | Self::RevolutionCarrierUnresolved
             | Self::RevolutionBoundaryIntervalUnresolved
@@ -515,6 +525,7 @@ impl CreoLossCode {
             | Self::FeatureDatumPlaneUnplaced
             | Self::ExtrudeDirectionUnresolved
             | Self::ExtrudeStartUnresolved
+            | Self::ExtrudeExtentUnresolved
             | Self::FeatureSurfaceOperationIncomplete
             | Self::FeatureConstructionIncomplete
             | Self::FeatureRecognizedIncomplete
@@ -554,6 +565,7 @@ impl CreoLossCode {
             | Self::InlineFrameReadingsCapped
             | Self::SectionSignBranchesCapped
             | Self::CurveExpressionTextCapped
+            | Self::CurveExpressionTextNotUnicode
             | Self::TocScanCapped
             | Self::AssemblyMemberTableIncomplete
             | Self::AssemblyMemberTableUnread
@@ -678,6 +690,8 @@ impl CreoLossCode {
             Self::CountFramedCurveCarrierUnverified
             | Self::PeriodicTwinCarrierAssumed
             | Self::CylinderPointOutlineAssumed
+            | Self::PlaneOutlineAssumed
+            | Self::CylinderPositionAssumed
             | Self::SplineRowExtentsAssumed => LossTaxonomy::CarrierAxisInferred,
             Self::TopologyIncompleteComponents
             | Self::TopologyUnownedComponent
@@ -691,6 +705,7 @@ impl CreoLossCode {
             | Self::FeatureDatumPlaneUnplaced
             | Self::ExtrudeDirectionUnresolved
             | Self::ExtrudeStartUnresolved
+            | Self::ExtrudeExtentUnresolved
             | Self::FeatureSurfaceOperationIncomplete
             | Self::FeatureConstructionIncomplete
             | Self::FeatureRecognizedIncomplete
@@ -727,7 +742,8 @@ impl CreoLossCode {
             | Self::CurveExpressionSolveControlUnresolved
             | Self::CurveExpressionKindProhibited
             | Self::SectionSignBranchesCapped
-            | Self::CurveExpressionTextCapped => LossTaxonomy::FeatureHistoryRetained,
+            | Self::CurveExpressionTextCapped
+            | Self::CurveExpressionTextNotUnicode => LossTaxonomy::FeatureHistoryRetained,
             Self::AssemblyComponentsExternal | Self::AssemblyMemberReferenceUnresolved => {
                 LossTaxonomy::AssemblyComponentsExternal
             }
@@ -847,6 +863,8 @@ mod tests {
                 "geometry.angular-endpoint-literal-unresolved",
                 "geometry.cylinder-rotation-envelope-unresolved",
                 "geometry.cylinder-point-outline-assumed",
+                "geometry.plane-outline-assumed",
+                "geometry.cylinder-position-assumed",
                 "geometry.active-boundary-plane-unresolved",
                 "geometry.revolution-carrier-unresolved",
                 "geometry.revolution-boundary-interval-unresolved",
@@ -918,6 +936,7 @@ mod tests {
                 "feature.datum-plane-unplaced",
                 "feature.extrude-direction-unresolved",
                 "feature.extrude-start-unresolved",
+                "feature.extrude-extent-unresolved",
                 "feature.surface-operation-incomplete",
                 "feature.construction-incomplete",
                 "feature.recognized-incomplete",
@@ -959,6 +978,7 @@ mod tests {
                 "geometry.inline-frame-readings-capped",
                 "section.sign-branches-capped",
                 "curve-expression.text-capped",
+                "curve-expression.text-not-unicode",
                 "container.toc-scan-capped",
                 "assembly.components-external",
                 "assembly.configuration-name-assumed",

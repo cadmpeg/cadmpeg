@@ -214,21 +214,8 @@ pub(super) fn active_slot(
     histories: &[FeatureHistory],
     source: Option<&SourceMeta>,
 ) -> Option<usize> {
-    let configurations = histories
-        .iter()
-        .flat_map(|history| &history.configurations)
-        .collect::<Vec<_>>();
-    let selectors = configurations
-        .iter()
-        .map(|configuration| {
-            (
-                Some(configuration.name.as_str()),
-                configuration.source_index,
-            )
-        })
-        .collect::<Vec<_>>();
-    let active = crate::container::active_configuration_position(source, &selectors)?;
-    usize::try_from(configurations[active].source_index?).ok()
+    let (native, active) = super::configurations::native_with_active(histories, source)?;
+    usize::try_from(native[active].partition_index()?).ok()
 }
 
 pub(super) fn stored_values(

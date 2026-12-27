@@ -157,13 +157,7 @@ fn read(source: &PmDcFeature, index: &ProjectionIndex<'_>) -> Option<Operation> 
         PmDcFeatureReferenceFamily::FeatureDimensions,
         index,
     )?;
-    let direction = super::resolve_direction(source, DIRECTION_SLOT, index)?;
-    let pull = cadmpeg_ir::units::UnitVector3::normalized(
-        direction
-            .direction
-            .map(cadmpeg_ir::scalar::FiniteReal::get)
-            .into(),
-    )?;
+    let pull = super::resolve_direction(source, DIRECTION_SLOT, index)?.unit()?;
     let faces = collection(
         source,
         FACES_SLOT,
@@ -219,16 +213,12 @@ pub(crate) fn native_losses(nodes: Nodes<'_>) -> Vec<LossNote> {
         .count();
     let code = crate::loss::InventorLossCode::FeatureFaceDraftOperandsNative;
     let mut losses = Vec::new();
-    if unread > 0 {
-        losses.push(code.note(format!(
+    losses.extend(code.counted(unread, |unread| format!(
             "Stated {unread} Face Draft feature(s) without operands: a selector, a control, or an operand slot has no read form."
         )));
-    }
-    if selections > 0 {
-        losses.push(code.note(format!(
+    losses.extend(code.counted(selections, |selections| format!(
             "Stated {selections} Face Draft feature(s) with a face or edge selection that names its record: its items do not join stored topology."
         )));
-    }
     losses
 }
 
