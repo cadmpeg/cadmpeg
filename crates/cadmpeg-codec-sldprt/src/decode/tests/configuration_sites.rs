@@ -598,7 +598,7 @@ fn an_empty_partition_records_the_tolerance_of_its_imported_bodies_for_the_write
     assert_eq!(
         crate::codec_digests::baseline(
             &decoded.source_fidelity().codec_digests,
-            crate::writer::LINEAR_TOLERANCE_LOCAL_DIGEST_ATTRIBUTE,
+            crate::codec_digests::LINEAR_TOLERANCE_LOCAL_DIGEST_ATTRIBUTE,
         ),
         Some(digest.as_str())
     );

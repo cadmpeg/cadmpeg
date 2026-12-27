@@ -54,9 +54,9 @@ fn configuration_projection_cap_leaves_later_configurations_empty() -> Result<()
         histories: &histories,
         lanes: &lanes,
         pmi_dimensions: &[],
-        part: crate::history::configuration::PartStatement::default(),
+        part: crate::configuration::PartStatement::default(),
         nodes: &[],
-        walked_starts: &crate::resolved_features::extrusion_start::WalkedStartTags::default(),
+        walked_starts: &crate::design_read::WalkedStartTags::default(),
     };
 
     let uncapped = super::project_configuration_design_states_within(

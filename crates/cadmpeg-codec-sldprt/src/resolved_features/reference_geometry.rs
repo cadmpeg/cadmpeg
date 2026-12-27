@@ -9,17 +9,18 @@ use super::selections::{
     compact_component_path_end_at, component_face_reference_in_record, component_vector_markers,
 };
 use super::{is_class_token, CLASS_MARKER, NAME_MARKER};
-use crate::classification::{
-    classify, native_object_class, principal_plane_with_siblings, FeatureClass, NativeClassKind,
-};
+use crate::classification::{native_object_class, FeatureClass, NativeClassKind};
+use crate::history::literals::parse_point3_mm;
 use crate::history::literals::{
     parse_dimension_display_length, valid_direction, valid_plane_frame, DisplayNumber,
 };
 use crate::history::project::{source_lookup_key, unique_source_bindings};
+use crate::records::{classify, principal_plane_with_siblings};
 use crate::records::{
     indexed_features, Feature, FeatureHistory, FeatureInputClass, FeatureInputLane,
     FeatureInputName,
 };
+use crate::resolved_features::scalars::NamedLane;
 use cadmpeg_core::decode::{unique_index, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
@@ -3017,6 +3018,89 @@ fn ranges_overlap(
         && left_offset
             .checked_add(left_len)
             .is_none_or(|left_end| right_offset < left_end)
+}
+
+const EPS_BLOCK_ORIGIN_AGREEMENT: f64 = 1.0e-8;
+
+pub(crate) fn sketch_block_placement(
+    feature: &Feature,
+    history: &FeatureHistory,
+    lanes: &[NamedLane<'_>],
+) -> Option<Transform> {
+    let origin = parse_point3_mm(feature.properties.get("BlockOrigin")?)?.get();
+    if !feature.properties.contains_key("BlockAxes") {
+        let source = feature.source_value()?;
+        let mut proven = false;
+        for (lane, names) in lanes {
+            let Some(name) = names.of(feature) else {
+                if lane
+                    .names
+                    .iter()
+                    .any(|name| name.object_id.and_then(ObjectId::value) == Some(source))
+                {
+                    return None;
+                }
+                continue;
+            };
+            let start = usize::try_from(name.offset).ok()?;
+            let end = lane
+                .names
+                .iter()
+                .filter(|other| {
+                    other.offset > name.offset
+                        && other.object_id.and_then(ObjectId::value).is_some_and(|id| {
+                            history.features.iter().any(|candidate| {
+                                candidate.source_value() == Some(id)
+                                    && classify(candidate)
+                                        == Some(FeatureClass::SketchBlockInstance)
+                            })
+                        })
+                })
+                .filter_map(|other| usize::try_from(other.offset).ok())
+                .min()
+                .unwrap_or(lane.native_payload.len());
+            let stored = sketch_block_identity_normalization_origin(
+                &lane.native_payload,
+                start,
+                end,
+                source,
+            )?;
+            if (stored.x - origin.x).abs() > EPS_BLOCK_ORIGIN_AGREEMENT
+                || (stored.y - origin.y).abs() > EPS_BLOCK_ORIGIN_AGREEMENT
+                || (stored.z - origin.z).abs() > EPS_BLOCK_ORIGIN_AGREEMENT
+            {
+                return None;
+            }
+            proven = true;
+        }
+        if !proven {
+            return None;
+        }
+        return Transform::affine([
+            [1.0, 0.0, 0.0, origin.x],
+            [0.0, 1.0, 0.0, origin.y],
+            [0.0, 0.0, 1.0, origin.z],
+        ]);
+    }
+    let axes = feature
+        .properties
+        .get("BlockAxes")?
+        .split(',')
+        .map(str::parse::<f64>)
+        .collect::<Result<Vec<_>, _>>()
+        .ok()?;
+    let [ux, uy, uz, vx, vy, vz, nx, ny, nz] = axes.as_slice() else {
+        return None;
+    };
+    let scale = feature.properties.get("BlockScale")?.parse::<f64>().ok()?;
+    if !scale.is_finite() || scale <= 0.0 {
+        return None;
+    }
+    Transform::affine([
+        [ux * scale, vx * scale, nx * scale, origin.x],
+        [uy * scale, vy * scale, ny * scale, origin.y],
+        [uz * scale, vz * scale, nz * scale, origin.z],
+    ])
 }
 
 #[cfg(test)]

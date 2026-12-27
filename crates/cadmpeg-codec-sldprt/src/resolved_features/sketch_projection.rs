@@ -6,6 +6,7 @@ use super::names::configuration;
 use super::sketch_edges::{
     nurbs_edge_trim_range, project_edge, project_endpoint_constraints, EndpointConstraintSource,
 };
+use crate::brep::xt_host::{is_kernel_transmit_header, kernel_snapshot_kind};
 use crate::container::ContainerScan;
 use crate::design_read::relations::SketchConstraint;
 use crate::design_read::sketches::{
@@ -287,40 +288,6 @@ pub(crate) fn sketches(
         }
     }
     Ok(projected)
-}
-
-fn is_kernel_transmit_header(description: &str) -> bool {
-    description.starts_with(": TRANSMIT FILE")
-}
-
-fn is_numeric_kernel_schema(schema: &str) -> bool {
-    schema
-        .strip_prefix("SCH_")
-        .is_some_and(|rest| rest.as_bytes().first().is_some_and(u8::is_ascii_digit))
-}
-
-pub(crate) fn kernel_snapshot_kind(
-    header: &crate::parasolid::StreamHeader,
-    bodies: &[cadmpeg_ir::topology::Body],
-    synthetic_body_grouping: bool,
-) -> Option<cadmpeg_ir::topology::BodyKind> {
-    if !is_kernel_transmit_header(&header.description) || synthetic_body_grouping {
-        return None;
-    }
-    if bodies
-        .iter()
-        .any(|body| body.kind == cadmpeg_ir::topology::BodyKind::Solid)
-    {
-        Some(cadmpeg_ir::topology::BodyKind::Solid)
-    } else if is_numeric_kernel_schema(header.schema.value())
-        && bodies
-            .iter()
-            .any(|body| body.kind == cadmpeg_ir::topology::BodyKind::Sheet)
-    {
-        Some(cadmpeg_ir::topology::BodyKind::Sheet)
-    } else {
-        None
-    }
 }
 
 fn profile_stream_sketch_id(

@@ -20,11 +20,10 @@ fn standard_surface_entity_limit_refuses_before_first_surface_append() {
 #[test]
 fn standard_free_vertex_owner_limit_refuses_before_shell_creation() {
     let mut ir = CadIr::empty();
-    ir.geometry.vertices.push(Vertex {
-        id: VertexId::mint("catia:test:vertex#v").expect("identity grammar"),
-        point: PointId::mint("catia:test:point#p").expect("identity grammar"),
-        tolerance: None,
-    });
+    ir.geometry.vertices.push(Vertex::new(
+        VertexId::mint("catia:test:vertex#v").expect("identity grammar"),
+        PointId::mint("catia:test:point#p").expect("identity grammar"),
+    ));
     let mut annotations = AnnotationBuilder::new();
     crate::test_support::with_entity_limit(0, |ctx| {
         let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
@@ -47,11 +46,10 @@ fn standard_free_vertex_owner_limit_refuses_before_shell_creation() {
 #[test]
 fn standard_unbound_vertices_receive_one_free_vertex_owner() {
     let mut ir = CadIr::empty();
-    ir.geometry.vertices.push(Vertex {
-        id: VertexId::mint("catia:test:vertex#v".to_string()).expect("identity grammar"),
-        point: PointId::mint("catia:test:point#p".to_string()).expect("identity grammar"),
-        tolerance: None,
-    });
+    ir.geometry.vertices.push(Vertex::new(
+        VertexId::mint("catia:test:vertex#v".to_string()).expect("identity grammar"),
+        PointId::mint("catia:test:point#p".to_string()).expect("identity grammar"),
+    ));
     let mut annotations = AnnotationBuilder::new();
     crate::test_support::with_service_context(|ctx| {
         let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
@@ -160,11 +158,10 @@ fn standard_face_on_a_plane_with_no_loop_is_stated_partial_and_charged() {
     let brep = crate::test_support::test_topology::standard_quad_topology_stream();
     let surface_id = SurfaceId::mint("catia:test:surface#plane").expect("identity grammar");
     let mut ir = CadIr::empty();
-    ir.geometry.surfaces.push(Surface {
-        id: surface_id.clone(),
-        geometry: xy_plane(Point3::new(0.0, 0.0, 0.0)),
-        source_object: None,
-    });
+    ir.geometry.surfaces.push(Surface::new(
+        surface_id.clone(),
+        xy_plane(Point3::new(0.0, 0.0, 0.0)),
+    ));
     let bindings = [(surface_id, true, 0)];
     crate::test_support::with_service_context(|ctx| {
         let mut admission = crate::families::FamilyEntityAdmission::new(ctx);

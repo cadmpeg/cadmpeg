@@ -80,29 +80,24 @@ fn part(faces: Vec<(TopoName, SolvedSurfaceGeometry)>) -> (NameTable, Topology) 
     for (index, (name, surface)) in faces.into_iter().enumerate() {
         let face = FaceId::mint(format!("catia:standard:face#{index}")).unwrap();
         let carrier = SurfaceId::mint(format!("catia:standard:surface#{index}")).unwrap();
-        geometry.surfaces.push(Surface {
-            id: carrier.clone(),
-            geometry: SurfaceGeometry::Solved(surface),
-            source_object: None,
-        });
-        geometry.faces.push(Face {
-            id: face.clone(),
-            shell: ShellId::mint("catia:standard:shell#0").unwrap(),
-            surface: carrier,
-            sense: Sense::Forward,
-            loops: FaceLoops::unspecified(vec![LoopId::mint(format!(
-                "catia:standard:loop#{index}"
-            ))
-            .unwrap()]),
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+        geometry.surfaces.push(Surface::new(
+            carrier.clone(),
+            SurfaceGeometry::Solved(surface),
+        ));
+        geometry.faces.push(Face::new(
+            face.clone(),
+            ShellId::mint("catia:standard:shell#0").unwrap(),
+            carrier,
+            Sense::Forward,
+            FaceLoops::unspecified(vec![
+                LoopId::mint(format!("catia:standard:loop#{index}")).unwrap()
+            ]),
+        ));
         names.insert(
             EntityRef::Face(face),
             NameEntry {
                 name: Some(name),
-                native: None,
+                ..NameEntry::new()
             },
         );
     }
