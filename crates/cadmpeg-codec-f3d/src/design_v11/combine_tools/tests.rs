@@ -582,3 +582,14 @@ fn a_combine_without_cross_document_selectors_charges_no_tool_loss() {
     assert!(picks.iter().all(|pick| pick.context.is_none()));
     assert!(losses.is_empty(), "{losses:#?}");
 }
+
+#[test]
+fn refused_binding_leaves_pick_context_unset() {
+    let ir = archive(placement(), &[Some(TOOL)], &[], true);
+    let (picks, losses) = projected(ir);
+    assert_charges(&losses, F3dLossCode::FeatureCombineToolExternalBodyUnbound);
+    assert!(
+        picks.iter().all(|pick| pick.context.is_none()),
+        "expected pick.context to remain None on unbound tool: {picks:#?}"
+    );
+}

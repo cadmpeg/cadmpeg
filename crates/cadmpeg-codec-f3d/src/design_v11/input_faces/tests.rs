@@ -462,3 +462,36 @@ mod validated {
         assert!(losses.is_empty());
     }
 }
+
+#[test]
+fn transformed_plane_surface_retains_flattened_witness() {
+    let (mut input, body) = state(1);
+    let plane = PlaneSurface::try_new(
+        Point3::new(0.0, 0.0, 1.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    )
+    .unwrap();
+    let placed = SolvedSurfaceGeometry::Transformed(
+        cadmpeg_ir::geometry::TransformedSurface::try_new(
+            SolvedSurfaceGeometry::Plane(plane),
+            cadmpeg_ir::transform::Transform::from_translation(Vector3::new(0.0, 0.0, 4.0)),
+        )
+        .unwrap(),
+    );
+    input.surfaces[0].geometry = SurfaceGeometry::Solved(placed);
+    let mut pick = super::super::read::named(PickTarget::Native { within: None }, 8);
+    pick.resolved = Some(vec![EntityRef::Face(input.faces[0].id.clone())]);
+    retain_resolved_witness(&mut pick, &input, &[body]);
+    assert_eq!(
+        pick.witness.as_ref().and_then(|w| w.surface.as_ref()),
+        Some(&InlineSurface::Plane(
+            PlaneSurface::try_new(
+                Point3::new(0.0, 0.0, 5.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .unwrap()
+        ))
+    );
+}

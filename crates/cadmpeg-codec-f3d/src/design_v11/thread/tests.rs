@@ -559,6 +559,46 @@ fn a_hole_keeps_the_end_that_its_thread_of_a_set_length_is_measured_from() {
     }
 }
 
+#[test]
+fn scalar_fallback_reports_loss_for_thread() {
+    let mut stored = construction();
+    stored.full_length = None;
+    let thread = referring(
+        scope_at(DesignScopePayload::Thread(Some(stored)), 40),
+        &[41],
+    );
+    let mut document = Document::new([scope(DesignFeatureKind::Hole), thread]);
+    document.records.design_parameter_owners.push(
+        cadmpeg_f3d_native::records::parameters::DesignParameterOwner::try_from(
+            cadmpeg_f3d_native::records::parameters::DesignParameterOwnerWire {
+                id: format!("{STREAM}:design-parameter-owner#41"),
+                byte_offset: 120,
+                frame_length: 104,
+                class_tag: "292".to_owned().try_into().unwrap(),
+                record_index: 41,
+                scope_record_index: 40,
+                local_ordinal: 1,
+                evaluated_value: 0.4,
+                evaluated_value_offset: 160,
+                parameter_record_index: 40,
+                owned_ordinal: 0,
+                variant: Some(0),
+                companion_record_index: 42,
+            },
+        )
+        .unwrap(),
+    );
+    let stated = document.stated();
+    assert!(
+        stated
+            .losses
+            .iter()
+            .any(|loss| loss.message.contains("owner record 41")),
+        "expected cached scalar loss for thread, got: {:?}",
+        stated.losses
+    );
+}
+
 /// A body with one face on a helical surface of the pitch and the radius of [`construction`].
 fn add_helical_body(ir: &mut cadmpeg_ir::CadIr, key: &str, hand: Hand) -> cadmpeg_ir::ids::BodyId {
     use cadmpeg_ir::geometry::helix::{

@@ -1176,4 +1176,17 @@ mod tests {
         let above = placed.translated(Vector3::new(0.0, 0.0, 1.0), 7.0);
         assert_eq!(frame.project(above), Point2::new(4.0, 5.0));
     }
+
+    #[test]
+    fn planar_pair_relation_rejects_duplicate_entity() {
+        let entity = cadmpeg_ir::design::ids::SketchEntityId::mint("f3d:test:entity#1").unwrap();
+        let parameter = cadmpeg_ir::design::ids::ParameterId::mint("f3d:test:param#1").unwrap();
+        let angle = super::SketchConstraintDefinition::Angle {
+            first: entity.clone(),
+            second: entity,
+            sweep: None,
+            parameter,
+        };
+        assert!(angle.consistent().is_none());
+    }
 }

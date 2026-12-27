@@ -426,3 +426,30 @@ fn a_shown_part_lies_in_the_area_and_beside_its_outline() {
         assert_eq!(part, is_part, "{shown:?} in {area:?}");
     }
 }
+
+#[test]
+fn inner_point_keeps_clearance_from_slanted_notch() {
+    let ring = vec![
+        Point2::new(0.0, 0.0),
+        Point2::new(10.0, 0.0),
+        Point2::new(10.0, 10.0),
+        Point2::new(5.0, 5.0001),
+        Point2::new(0.0, 10.0),
+    ];
+    let rings = [ring];
+    let point = super::inner_point(&rings).expect("interior point");
+    let min_dist = rings[0]
+        .iter()
+        .zip(rings[0].iter().cycle().skip(1))
+        .map(|(&a, &b)| {
+            let (ab_u, ab_v) = (b.u - a.u, b.v - a.v);
+            let len_sq = ab_u * ab_u + ab_v * ab_v;
+            let t = (((point.u - a.u) * ab_u + (point.v - a.v) * ab_v) / len_sq).clamp(0.0, 1.0);
+            (point.u - (a.u + t * ab_u)).hypot(point.v - (a.v + t * ab_v))
+        })
+        .fold(f64::INFINITY, f64::min);
+    assert!(
+        min_dist > 0.5,
+        "expected interior clearance > 0.5, got {min_dist} at {point:?}"
+    );
+}
