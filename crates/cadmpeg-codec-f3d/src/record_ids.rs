@@ -112,26 +112,28 @@ pub(crate) fn neutral_feature_id(
 pub(crate) fn neutral_combine_external_body_id(
     identity: &DesignCombineExternalBodyIdentity,
 ) -> String {
-    let selector_asset = identity_key_component(identity.selector_asset_id().as_str());
-    let selector_context = identity_key_component(identity.selector_context_id().as_str());
-    let external_asset = identity_key_component(identity.external_asset_id().as_str());
-    let link_name = identity_key_component(identity.external_link_name());
-    let property_key = identity
-        .external_version()
+    let (selector, document) = (identity.selector(), identity.document());
+    let selector_asset = identity_key_component(selector.selector_asset_id.as_str());
+    let selector_context = identity_key_component(selector.selector_context_id.as_str());
+    let link_name = identity_key_component(&document.external_link_name);
+    let property_key = document
+        .external_version
+        .as_ref()
         .map(|version| identity_key_component(version.property_key.value.as_str()))
         .unwrap_or_default();
-    let version_urn = identity
-        .external_version()
+    let version_urn = document
+        .external_version
+        .as_ref()
         .map(|version| identity_key_component(version.version_urn.value.as_str()))
         .unwrap_or_default();
     format!(
             "f3d:feature-input:body#combine-external:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}",
             selector_asset.len(), selector_asset, selector_context.len(), selector_context,
-            identity.occurrence_reference(), identity.external_body_reference(),
-            identity.external_segment(), external_asset.len(), external_asset,
-            link_name.len(), link_name, u8::from(identity.external_version().is_some()),
+            selector.occurrence_reference, identity.external_body_reference(),
+            document.external_segment, selector_asset.len(), selector_asset,
+            link_name.len(), link_name, u8::from(document.external_version.is_some()),
             property_key.len(), property_key,
-            u8::from(identity.external_version().is_some()), version_urn.len(), version_urn,
+            u8::from(document.external_version.is_some()), version_urn.len(), version_urn,
         )
 }
 
@@ -155,20 +157,37 @@ pub(crate) fn neutral_combine_legacy_external_body_id(
 pub(crate) fn neutral_assembly_axial_object_id(
     identity: &DesignAssemblyAxialSelectorIdentity,
 ) -> String {
-    let selector_asset =
-        identity_key_component(&identity.selector_asset_id.as_str().to_ascii_lowercase());
-    let selector_context =
-        identity_key_component(&identity.selector_context_id.as_str().to_ascii_lowercase());
-    let external_asset =
-        identity_key_component(&identity.external_asset_id.as_str().to_ascii_lowercase());
-    let link_name = identity_key_component(&identity.external_link_name);
+    let selector_asset = identity_key_component(
+        &identity
+            .selector
+            .selector_asset_id
+            .as_str()
+            .to_ascii_lowercase(),
+    );
+    let selector_context = identity_key_component(
+        &identity
+            .selector
+            .selector_context_id
+            .as_str()
+            .to_ascii_lowercase(),
+    );
+    let external_asset = identity_key_component(
+        &identity
+            .document
+            .external_asset_id
+            .as_str()
+            .to_ascii_lowercase(),
+    );
+    let link_name = identity_key_component(&identity.document.external_link_name);
     let property_key = identity
+        .document
         .external_version
         .as_ref()
         .map(|version| version.property_key.value.as_str())
         .map(|value| identity_key_component(&value.to_ascii_lowercase()))
         .unwrap_or_default();
     let version_urn = identity
+        .document
         .external_version
         .as_ref()
         .map(|version| version.version_urn.value.as_str())
@@ -181,15 +200,15 @@ pub(crate) fn neutral_assembly_axial_object_id(
         selector_context.len(),
         selector_context,
         identity.external_object_reference,
-        identity.external_segment,
+        identity.document.external_segment,
         external_asset.len(),
         external_asset,
         link_name.len(),
         link_name,
-        u8::from(identity.external_version.is_some()),
+        u8::from(identity.document.external_version.is_some()),
         property_key.len(),
         property_key,
-        u8::from(identity.external_version.is_some()),
+        u8::from(identity.document.external_version.is_some()),
         version_urn.len(),
         version_urn,
     )

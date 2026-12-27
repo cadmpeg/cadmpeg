@@ -55,6 +55,15 @@ impl StateIndexToken {
         }
     }
 
+    /// The object number that the token states. The one-byte form is one more
+    /// than the number, so `00` is none; the longer forms start at 127.
+    pub(super) fn object_number(self) -> Option<u32> {
+        match self.0 {
+            IndexBytes::Direct(value) => value.checked_sub(1).map(u32::from),
+            _ => Some(self.value()),
+        }
+    }
+
     pub(super) fn byte_len(self) -> u8 {
         match self.0 {
             IndexBytes::Direct(_) => 1,

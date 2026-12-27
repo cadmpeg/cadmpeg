@@ -15,12 +15,13 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::index::ModelIndex;
+use cadmpeg_ir::math::period::whole_periods;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::Sense;
 
 use super::super::nurbs_controls::{bezier_blends, bezier_span_count, MAX_BEZIER_BLENDS};
-use super::{BoundaryItem, BOUNDARY_GAP_FRACTION};
+use super::{knot_domains, BoundaryItem, BOUNDARY_GAP_FRACTION};
 
 const BOUNDARY_WINDING_SAMPLES: u32 = 64;
 
@@ -106,6 +107,14 @@ pub(super) fn polygon_signed_area_twice(points: &[[f64; 2]]) -> f64 {
     area
 }
 
+/// The length of the interval that `points` cover on each axis.
+fn spans(points: &[[f64; 2]]) -> [f64; 2] {
+    [0, 1].map(|axis| {
+        let values = || points.iter().map(|point| point[axis]);
+        values().fold(f64::NEG_INFINITY, f64::max) - values().fold(f64::INFINITY, f64::min)
+    })
+}
+
 /// The one axis on which `support` closes, with the parameter length of one
 /// turn around it, or none where the support closes on no axis or on both.
 fn support_turn(
@@ -126,15 +135,8 @@ fn support_turn(
 
 fn closed_parameter_area(points: &[[f64; 2]], periods: [Option<f64>; 2]) -> Option<SignedArea> {
     let (first, last) = (*points.first()?, *points.last()?);
-    let mut low = first;
-    let mut high = first;
-    for point in points {
-        for axis in 0..2 {
-            low[axis] = low[axis].min(point[axis]);
-            high[axis] = high[axis].max(point[axis]);
-        }
-    }
-    let extent = (high[0] - low[0]).hypot(high[1] - low[1]);
+    let [width, height] = spans(points);
+    let extent = width.hypot(height);
     if !extent.is_finite() {
         return None;
     }
@@ -333,15 +335,8 @@ fn quadratic_stationary(net: &[[f64; 4]], axis: usize) -> [Option<f64>; 2] {
 fn turn_of(points: &[[f64; 2]], axis: usize, length: f64) -> Option<Turn> {
     let (first, last) = (*points.first()?, *points.last()?);
     let other = 1 - axis;
-    let mut low = first;
-    let mut high = first;
-    for point in points {
-        for axis in 0..2 {
-            low[axis] = low[axis].min(point[axis]);
-            high[axis] = high[axis].max(point[axis]);
-        }
-    }
-    let extent = (high[0] - low[0]).hypot(high[1] - low[1]);
+    let [width, height] = spans(points);
+    let extent = width.hypot(height);
     let gap = last[axis] - first[axis];
     let turns = (gap / length).round();
     let turned = turns.abs() == 1.0
@@ -853,10 +848,7 @@ fn support_closed_axes(
     match support.geometry.solved() {
         Some(solved) => solved_closed_axes(solved, support.stated, support.resolution, ctx),
         None => {
-            let ([Some(u_bounds), Some(v_bounds)], Some(evaluator)) = (
-                support.stated,
-                cadmpeg_ir::eval::ModelSurfaceEvaluator::new(support.index, support.surface_id),
-            ) else {
+            let [Some(u_bounds), Some(v_bounds)] = support.stated else {
                 return Ok([None, None]);
             };
             let mut lengths = [None, None];
@@ -868,24 +860,14 @@ fn support_closed_axes(
                 };
                 for fraction in [0.25, 0.5, 0.75] {
                     let t = varying[0] + (varying[1] - varying[0]) * fraction;
-                    let (p0, p1) = if axis == 0 {
-                        ((fixed[0], t), (fixed[1], t))
-                    } else {
-                        ((t, fixed[0]), (t, fixed[1]))
+                    let at = |value| {
+                        let uv = if axis == 0 { [value, t] } else { [t, value] };
+                        eval_support_point(support, uv, ctx)
                     };
-                    let Some(a) = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                        evaluator.point(EvaluationAdmission::Decode(ctx), p0.0, p0.1),
-                    )?)?
-                    else {
+                    let (Some(a), Some(b)) = (at(fixed[0])?, at(fixed[1])?) else {
                         return Ok(false);
                     };
-                    let Some(b) = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                        evaluator.point(EvaluationAdmission::Decode(ctx), p1.0, p1.1),
-                    )?)?
-                    else {
-                        return Ok(false);
-                    };
-                    if a.get().distance(b.get()) > support.fit_tolerance {
+                    if a.distance(b) > support.fit_tolerance {
                         return Ok(false);
                     }
                 }
@@ -1005,20 +987,8 @@ fn invert_model_points_on_solved(
                     apart,
                 )));
             }
-            let domains = [
-                cadmpeg_ir::eval::nurbs_domain_knots(
-                    nurbs.u_degree(),
-                    nurbs.u_knots(),
-                    nurbs.u_count(),
-                )
-                .or(stated[0]),
-                cadmpeg_ir::eval::nurbs_domain_knots(
-                    nurbs.v_degree(),
-                    nurbs.v_knots(),
-                    nurbs.v_count(),
-                )
-                .or(stated[1]),
-            ];
+            let knots = knot_domains(nurbs);
+            let domains = [knots[0].or(stated[0]), knots[1].or(stated[1])];
             let domain_spans = domains.map(|domain| domain.map(|[a, b]| (b - a).abs()));
             let mut uvs = Vec::with_capacity(points.len());
             let mut partials = Vec::with_capacity(points.len());
@@ -1314,7 +1284,7 @@ fn unwrap_recovered_uv(
                         return None;
                     }
                     let delta = current[axis] - previous[axis];
-                    let shift = (delta / period).round() * period;
+                    let shift = whole_periods(delta, period);
                     offsets[axis] -= shift;
                     current[axis] -= shift;
                     if (current[axis] - previous[axis]).abs() > 0.25 * period {
@@ -1335,20 +1305,7 @@ fn unwrap_recovered_uv(
 fn support_axis_bounds(support: &TrimmedSupport<'_, '_>, axis: usize) -> Option<[f64; 2]> {
     match support.geometry.solved() {
         Some(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
-            let knots = if axis == 0 {
-                cadmpeg_ir::eval::nurbs_domain_knots(
-                    nurbs.u_degree(),
-                    nurbs.u_knots(),
-                    nurbs.u_count(),
-                )
-            } else {
-                cadmpeg_ir::eval::nurbs_domain_knots(
-                    nurbs.v_degree(),
-                    nurbs.v_knots(),
-                    nurbs.v_count(),
-                )
-            };
-            knots.or(support.stated[axis])
+            knot_domains(nurbs)[axis].or(support.stated[axis])
         }
         Some(SolvedSurfaceGeometry::Sphere(_)) => Some(if axis == 0 {
             [0.0, std::f64::consts::TAU]
@@ -1359,6 +1316,7 @@ fn support_axis_bounds(support: &TrimmedSupport<'_, '_>, axis: usize) -> Option<
     }
 }
 
+/// The point of the support at `uv`.
 fn eval_support_point(
     support: &TrimmedSupport<'_, '_>,
     uv: [f64; 2],
@@ -1384,20 +1342,16 @@ fn eval_support_point(
     Ok(point.map(cadmpeg_ir::units::FinitePoint3::get))
 }
 
-fn collapsed_pole_isocurve_anchor(
-    support: &TrimmedSupport<'_, '_>,
-    q_axis: usize,
-    q_value: f64,
-    p_bounds: [f64; 2],
+/// The first of the points at `parameters` where all of them lie within
+/// `tolerance` of it.
+fn common_point(
+    parameters: impl Iterator<Item = [f64; 2]>,
     tolerance: f64,
-    ctx: &DecodeContext<'_>,
+    mut evaluate: impl FnMut([f64; 2]) -> Result<Option<Point3>, CodecError>,
 ) -> Result<Option<Point3>, CodecError> {
     let mut first: Option<Point3> = None;
-    for parameter in sample_parameters_with(p_bounds, ISOCURVE_COLLAPSE_STEPS) {
-        let mut uv = [0.0; 2];
-        uv[q_axis] = q_value;
-        uv[1 - q_axis] = parameter;
-        let Some(point) = eval_support_point(support, uv, ctx)? else {
+    for uv in parameters {
+        let Some(point) = evaluate(uv)? else {
             return Ok(None);
         };
         if first.get_or_insert(point).distance(point) > tolerance {
@@ -1405,6 +1359,15 @@ fn collapsed_pole_isocurve_anchor(
         }
     }
     Ok(first)
+}
+
+/// Samples of the isocurve that holds `axis` at `value`, over `along`.
+fn isocurve(axis: usize, value: f64, along: [f64; 2]) -> impl Iterator<Item = [f64; 2]> {
+    sample_parameters_with(along, ISOCURVE_COLLAPSE_STEPS).map(move |parameter| {
+        let mut uv = [value; 2];
+        uv[1 - axis] = parameter;
+        uv
+    })
 }
 
 /// Closes a recovered 3D boundary loop that meets a single collapsed pole
@@ -1449,9 +1412,9 @@ fn degenerate_pole_recovered_area(
     };
     let mut poles: Vec<(f64, Point3)> = Vec::new();
     for q_end in q_bounds {
-        if let Some(anchor) =
-            collapsed_pole_isocurve_anchor(support, q_axis, q_end, p_bounds, tolerance, ctx)?
-        {
+        if let Some(anchor) = common_point(isocurve(q_axis, q_end, p_bounds), tolerance, |uv| {
+            eval_support_point(support, uv, ctx)
+        })? {
             poles.push((q_end, anchor));
         }
     }
@@ -1511,15 +1474,8 @@ fn degenerate_pole_recovered_area(
     pole_first[p_axis] = first_uv[p_axis];
     unwrapped.push(pole_last);
     unwrapped.push(pole_first);
-    let mut low = unwrapped[0];
-    let mut high = unwrapped[0];
-    for point in &unwrapped {
-        for axis in 0..2 {
-            low[axis] = low[axis].min(point[axis]);
-            high[axis] = high[axis].max(point[axis]);
-        }
-    }
-    let extent = (high[0] - low[0]).hypot(high[1] - low[1]);
+    let [width, height] = spans(&unwrapped);
+    let extent = width.hypot(height);
     if !extent.is_finite() || extent <= 0.0 {
         return Ok(None);
     }
@@ -1565,36 +1521,6 @@ fn recovered_model_parameter_area(
     }))
 }
 
-/// Whether the isocurve of `support` that holds `axis` at `value` is one point
-/// within `resolution`.
-fn isocurve_collapses(
-    support: &SolvedSurfaceGeometry,
-    axis: usize,
-    value: f64,
-    along: [f64; 2],
-    resolution: f64,
-    ctx: &DecodeContext<'_>,
-) -> Result<bool, CodecError> {
-    let mut first: Option<Point3> = None;
-    for parameter in sample_parameters_with(along, ISOCURVE_COLLAPSE_STEPS) {
-        let [u, v] = if axis == 0 {
-            [value, parameter]
-        } else {
-            [parameter, value]
-        };
-        let Some(point) = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-            cadmpeg_ir::eval::decode::surface_point_solved(ctx, support, u, v),
-        )?)?
-        else {
-            return Ok(false);
-        };
-        if first.get_or_insert(point.get()).distance(point.get()) > resolution {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
 /// Whether a closed loop on `support` bounds a region on one side only: a
 /// region on the other side needs a boundary of its own. The end isocurves of
 /// a NURBS support that closes on one axis give that boundary unless both
@@ -1622,7 +1548,13 @@ fn loop_bounds_one_region(
         return Ok(false);
     };
     for end in ends {
-        if !isocurve_collapses(support, 1 - closed, end, along, resolution, ctx)? {
+        let pole = common_point(isocurve(1 - closed, end, along), resolution, |[u, v]| {
+            Ok(finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
+                cadmpeg_ir::eval::decode::surface_point_solved(ctx, support, u, v),
+            )?)?
+            .map(cadmpeg_ir::units::FinitePoint3::get))
+        })?;
+        if pole.is_none() {
             return Ok(true);
         }
     }
@@ -1701,18 +1633,7 @@ pub(in crate::entities) fn model_loop_winding(
         _ => None,
     };
     let stated = match support {
-        SolvedSurfaceGeometry::Nurbs(nurbs) => [
-            cadmpeg_ir::eval::nurbs_domain_knots(
-                nurbs.u_degree(),
-                nurbs.u_knots(),
-                nurbs.u_count(),
-            ),
-            cadmpeg_ir::eval::nurbs_domain_knots(
-                nurbs.v_degree(),
-                nurbs.v_knots(),
-                nurbs.v_count(),
-            ),
-        ],
+        SolvedSurfaceGeometry::Nurbs(nurbs) => knot_domains(nurbs),
         _ => [None, None],
     };
     let closed_axes = if affine_nurbs
@@ -1825,23 +1746,14 @@ fn degenerate_pole_parameter_area(
     support: &TrimmedSupport<'_, '_>,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<SignedArea>, CodecError> {
-    const POLE_CHECK_SAMPLES: u32 = 8;
-
     let (Some(&first), Some(&last)) = (points.first(), points.last()) else {
         return Ok(None);
     };
     if points.len() < 3 {
         return Ok(None);
     }
-    let mut low = first;
-    let mut high = first;
-    for point in points {
-        for axis in 0..2 {
-            low[axis] = low[axis].min(point[axis]);
-            high[axis] = high[axis].max(point[axis]);
-        }
-    }
-    let extent = (high[0] - low[0]).hypot(high[1] - low[1]);
+    let [width, height] = spans(points);
+    let extent = width.hypot(height);
     if !extent.is_finite() || extent <= 0.0 {
         return Ok(None);
     }
@@ -1856,45 +1768,14 @@ fn degenerate_pole_parameter_area(
     if !fixed_axis_aligned {
         return Ok(None);
     }
-    let eval_at = |uv: [f64; 2]| -> Result<Option<Point3>, CodecError> {
-        let point = match support.geometry.solved() {
-            Some(solved) => finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                cadmpeg_ir::eval::decode::surface_point_solved(ctx, solved, uv[0], uv[1]),
-            )?)?,
-            None => {
-                let Some(evaluator) =
-                    cadmpeg_ir::eval::ModelSurfaceEvaluator::new(support.index, support.surface_id)
-                else {
-                    return Ok(None);
-                };
-                finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(evaluator.point(
-                    EvaluationAdmission::Decode(ctx),
-                    uv[0],
-                    uv[1],
-                ))?)?
-            }
-        };
-        Ok(point.map(cadmpeg_ir::units::FinitePoint3::get))
-    };
-    let Some(anchor) = eval_at(first)? else {
-        return Ok(None);
-    };
     let tolerance = support.fit_tolerance;
     if !tolerance.is_finite() || tolerance < 0.0 {
         return Ok(None);
     }
-    for step in 1..=POLE_CHECK_SAMPLES {
-        let fraction = f64::from(step) / f64::from(POLE_CHECK_SAMPLES);
-        let uv = [
-            first[0] + (last[0] - first[0]) * fraction,
-            first[1] + (last[1] - first[1]) * fraction,
-        ];
-        let Some(point) = eval_at(uv)? else {
-            return Ok(None);
-        };
-        if point.distance(anchor) > tolerance {
-            return Ok(None);
-        }
+    let chord = sample_parameters_with([0.0, 1.0], ISOCURVE_COLLAPSE_STEPS)
+        .map(|fraction| [0, 1].map(|axis| first[axis] + (last[axis] - first[axis]) * fraction));
+    if common_point(chord, tolerance, |uv| eval_support_point(support, uv, ctx))?.is_none() {
+        return Ok(None);
     }
     Ok(Some(SignedArea {
         twice: polygon_signed_area_twice(points),
@@ -1906,19 +1787,10 @@ fn unwrap_periodic_parameter_image(
     points: &[[f64; 2]],
     closed_axes: [Option<f64>; 2],
 ) -> Option<Vec<[f64; 2]>> {
-    let first = *points.first()?;
     if closed_axes.iter().all(Option::is_none) || points.len() < 2 {
         return None;
     }
-    let mut low = first;
-    let mut high = first;
-    for point in points {
-        for axis in 0..2 {
-            low[axis] = low[axis].min(point[axis]);
-            high[axis] = high[axis].max(point[axis]);
-        }
-    }
-    let spans = [high[0] - low[0], high[1] - low[1]];
+    let spans = spans(points);
     if !spans.iter().all(|span| span.is_finite()) {
         return None;
     }
@@ -1936,18 +1808,17 @@ fn unwrap_periodic_parameter_image(
                     continue;
                 }
                 let delta = current[axis] - previous[axis];
-                let turns = (delta / period).round();
-                if turns == 0.0 {
+                let shift = whole_periods(delta, period);
+                if shift == 0.0 {
                     continue;
                 }
-                let residual = (delta - turns * period).abs();
+                let residual = (delta - shift).abs();
                 let other = 1 - axis;
                 let other_gap = (current[other] - previous[other]).abs();
                 let other_ref = spans[other].max(period);
                 if residual <= PARAMETER_RING_CLOSURE_FRACTION * period
                     && other_gap <= PARAMETER_RING_CLOSURE_FRACTION * other_ref
                 {
-                    let shift = turns * period;
                     offsets[axis] -= shift;
                     current[axis] -= shift;
                     shifted = true;
