@@ -84,13 +84,15 @@ fn driving_dimension_links_its_named_parameter_and_both_operands_under_edit() {
     );
     let mut edited = ir.clone();
     let id = id.clone();
-    let mut editor = edited
-        .edit(&cadmpeg_ir::report::strictness::Strictness::default())
-        .unwrap();
+    let mut editor = cadmpeg_check::edit::Editor::new(
+        &mut edited,
+        &cadmpeg_ir::report::strictness::Strictness::default(),
+    )
+    .unwrap();
     editor
         .set_dimension(
             &id,
-            cadmpeg_ir::edit::Literal::Number {
+            cadmpeg_check::edit::Literal::Number {
                 value: cadmpeg_ir::scalar::FiniteReal::new(0.02).unwrap(),
                 unit: cadmpeg_ir::design::units::UnitSymbol::M.into(),
             },
