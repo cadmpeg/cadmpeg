@@ -6,16 +6,18 @@ use super::super::tests::{
 use super::super::{Inputs, Withdrawn};
 use super::bind;
 use crate::design::decode::operands::limit_places::LimitPlaces;
-use crate::design::extrude_travel::{TravelEnd, TravelSides};
+use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides, TravelStart};
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
-use crate::history::extrude_target::tests::fixture;
-use crate::test_support::extrusion::{extrusion, travel};
+use crate::history::extrude_target::tests::{add_plane, fixture, state};
+use crate::test_support::extrusion::{distance, extrusion, travel};
 use crate::test_support::history::{
-    authored_timeline, delta_state, face_name_tag, operand_group_wire, three_faces_at_one_vertex,
-    unlocated_recipe_reference,
+    authored_timeline, bounded_face_member, delta_state, face_name_tag, operand_group_wire,
+    three_faces_at_one_vertex, unlocated_recipe_reference,
 };
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
+use cadmpeg_f3d_native::history_records::{
+    AsmDeltaState, AsmHistoricalFaceSense, AsmHistoricalTopology, AsmHistory,
+};
 use cadmpeg_f3d_native::records::feature::extrude::limit_face::DesignExtrudeLimitVertex;
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
@@ -23,6 +25,8 @@ use cadmpeg_ir::math::Point3;
 use std::collections::HashMap;
 
 const NAMES: [&str; 3] = ["6", "2", "5"];
+const START: &str = "f3d:Design/BulkStream.dat:design-construction-operand-group#200";
+const START_FACE: i64 = 600;
 
 fn corner() -> AsmHistory {
     let id = history_id("a");
@@ -49,6 +53,28 @@ fn corner() -> AsmHistory {
 /// The vertex that a group with a target at the height 7 mm in the component of
 /// the Extrude selects, where the Extrude makes faces at the heights `made`.
 fn run(made: [f64; 2], offset: f64, names: &[&str]) -> Option<DesignExtrudeLimitVertex> {
+    let one = travel(
+        DesignExtrudeOperation::NewBody,
+        TravelSides::One(to(offset)),
+    );
+    run_in(own_planes(made), one, &[], names)
+}
+
+fn to(offset: f64) -> TravelEnd {
+    TravelEnd::Faces {
+        group: GROUP.into(),
+        offset: Some(offset),
+    }
+}
+
+/// [`run`] of an Extrude along `travel` that makes the states `own`, where the
+/// member of its start group selects `start_faces`.
+fn run_in(
+    own: AsmHistory,
+    travel: ExtrudeTravel,
+    start_faces: &[i64],
+    names: &[&str],
+) -> Option<DesignExtrudeLimitVertex> {
     let sketch = fixture().1;
     let scopes = [
         source_scope(EXTRUDE_RECORD, 2),
@@ -61,14 +87,15 @@ fn run(made: [f64; 2], offset: f64, names: &[&str]) -> Option<DesignExtrudeLimit
     let mut group: DesignConstructionOperandGroup =
         json::from_value(operand_group_wire(GROUP, EXTRUDE_RECORD, &[110])).unwrap();
     group.record_index = 100;
-    let end = TravelEnd::Faces {
-        group: GROUP.into(),
-        offset: Some(offset),
-    };
+    let mut start: DesignConstructionOperandGroup =
+        json::from_value(operand_group_wire(START, EXTRUDE_RECORD, &[210])).unwrap();
+    start.record_index = 200;
+    let mut operand = bounded_face_member(200, 210, 0);
+    operand.resolved_face_slots = start_faces.to_vec();
     let extrusion = extrusion(
         &scopes[0],
         ProfileRef::Planar(PlanarProfileRef::Sketch(sketch.id.clone())),
-        travel(DesignExtrudeOperation::NewBody, TravelSides::One(end)),
+        travel,
     );
     let references = names
         .iter()
@@ -77,10 +104,11 @@ fn run(made: [f64; 2], offset: f64, names: &[&str]) -> Option<DesignExtrudeLimit
     let order = [SOURCE_RECORD, EXTRUDE_RECORD].map(u64::from);
     let found = bind(
         std::slice::from_ref(&extrusion),
+        &[operand],
         &HashMap::from([(GROUP.to_owned(), references)]),
         &Inputs {
             sketches: &[sketch],
-            groups: &[group],
+            groups: &[group, start],
             places: &HashMap::from([(
                 GROUP.to_owned(),
                 LimitPlaces {
@@ -92,7 +120,7 @@ fn run(made: [f64; 2], offset: f64, names: &[&str]) -> Option<DesignExtrudeLimit
             naming_spaces: &[naming_space(20, TARGET, "a"), naming_space(30, OWN, "b")],
             scopes: &scopes,
             timelines: &[authored_timeline(STREAM, &order)],
-            histories: &[corner(), own_planes(made)],
+            histories: &[corner(), own],
             scope_histories: &scope_histories,
             linear_tolerance: 1.0e-8,
             angular_tolerance: 1.0e-9,
@@ -139,5 +167,74 @@ fn a_vertex_of_another_component_without_one_agreeing_face_is_not_read() {
     ] {
         let found = run(made, offset, names);
         assert_eq!(found, None, "{made:?} {offset} {names:?}");
+    }
+}
+
+#[test]
+fn a_new_face_in_the_start_plane_gives_no_side_of_the_offset() {
+    for (made, height) in [([0.0, 3.0], None), ([0.0, 14.0], Some(7.0))] {
+        for offset in [7.0, -7.0] {
+            let vertex = run(made, offset, &NAMES);
+            let found = vertex.map(|vertex| vertex.height.get());
+            assert_eq!(found, height, "{made:?} {offset}");
+        }
+    }
+}
+
+#[test]
+fn a_new_face_that_the_other_side_can_make_gives_no_side_of_the_offset() {
+    for (other, made, height) in [
+        (distance(2.0), [-2.0, 3.0], None),
+        (distance(2.0), [-2.0, 16.0], Some(9.0)),
+        (TravelEnd::ThroughAll, [3.0, 16.0], Some(9.0)),
+        (TravelEnd::Material, [3.0, 16.0], None),
+    ] {
+        for first in [true, false] {
+            let (end, other) = (to(9.0), other.clone());
+            let sides = if first {
+                TravelSides::Two(end, other)
+            } else {
+                TravelSides::Two(other, end)
+            };
+            let travel = travel(DesignExtrudeOperation::Join, sides);
+            let vertex = run_in(own_planes(made), travel, &[], &NAMES);
+            let found = vertex.map(|vertex| vertex.height.get());
+            assert_eq!(found, height, "{made:?} {first}");
+        }
+    }
+}
+
+/// The start face lies at the height -1 mm and faces down, so the offset -1 mm
+/// starts the Extrude at the height 0.
+#[test]
+fn a_selected_start_face_gives_the_start_plane_of_an_offset() {
+    let own = |made: [f64; 2]| {
+        let mut before = AsmHistoricalTopology::default();
+        add_plane(&mut before, START_FACE, -1.0);
+        before.face_senses.push(AsmHistoricalFaceSense {
+            face: START_FACE,
+            forward: false,
+        });
+        let mut after = before.clone();
+        add_plane(&mut after, 700, made[0]);
+        add_plane(&mut after, 701, made[1]);
+        history("b", vec![state(2, after), state(1, before)])
+    };
+    for (made, offset, start_faces, height) in [
+        ([0.0, 3.0], 7.0, &[START_FACE][..], None),
+        ([0.0, 14.0], 7.0, &[START_FACE], Some(7.0)),
+        ([3.0, 14.0], 7.0, &[], None),
+        ([3.0, 7.0], 0.0, &[], Some(0.0)),
+    ] {
+        let from_face = ExtrudeTravel {
+            start: TravelStart::Faces {
+                group: START.into(),
+                offset: -1.0,
+            },
+            ..travel(DesignExtrudeOperation::Join, TravelSides::One(to(offset)))
+        };
+        let vertex = run_in(own(made), from_face, start_faces, &NAMES);
+        let found = vertex.map(|vertex| vertex.height.get());
+        assert_eq!(found, height, "{made:?} {offset} {start_faces:?}");
     }
 }

@@ -4,12 +4,13 @@
 use std::collections::HashMap;
 
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::FinitePoint3;
 
-use super::{profile_frame, sole, Inputs};
+use super::{exact_plane, profile_frame, selects_for, sole, Inputs};
 use crate::design::decode::operands::limit_places::LimitPlaces;
-use crate::design::extrude_travel::{TravelEnd, TravelSides};
+use crate::design::extrude_travel::{TravelEnd, TravelSides, TravelStart};
 use crate::design::extrusions::Extrusion;
 use crate::design::feature_project::scope_order::ScopeOrder;
 use crate::history::brep_source::historical_brep_source;
@@ -22,17 +23,22 @@ use cadmpeg_f3d_native::records::dimensions::DesignRecipeReference;
 use cadmpeg_f3d_native::records::feature::extrude::limit_face::DesignExtrudeLimitVertex;
 use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayloadMut};
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
+use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 
 /// The names of the vertex recipe of each termination group.
 pub(crate) type VertexNames = HashMap<String, Vec<DesignRecipeReference>>;
 
 pub(crate) type LimitVertices = Vec<(String, DesignExtrudeLimitVertex)>;
 
+/// An Extrude, and the end of its other side where it has two.
+type Travelled<'a> = (&'a Extrusion<'a>, Option<&'a TravelEnd>);
+
 /// The vertex in another occurrence that each termination group of
 /// `extrusions` selects, where a new face of the Extrude lies in the plane
 /// through it, moved by the stored offset to one side.
 pub(crate) fn bind(
     extrusions: &[Extrusion<'_>],
+    operands: &[DesignFaceOperand],
     names: &VertexNames,
     inputs: &Inputs<'_>,
 ) -> Result<LimitVertices, CodecError> {
@@ -43,11 +49,13 @@ pub(crate) fn bind(
     let ordinals = crate::design::features::ordinals(inputs.scopes, inputs.timelines);
     for extrusion in extrusions {
         let ends = match &extrusion.travel.sides {
-            TravelSides::One(end) => [Some(end), None],
-            TravelSides::Two(first, second) => [Some(first), Some(second)],
+            TravelSides::One(end) => [Some((end, None)), None],
+            TravelSides::Two(first, second) => {
+                [Some((first, Some(second))), Some((second, Some(first)))]
+            }
             TravelSides::Symmetric(_) | TravelSides::Unread => [None, None],
         };
-        for end in ends.into_iter().flatten() {
+        for (end, other) in ends.into_iter().flatten() {
             let TravelEnd::Faces {
                 group,
                 offset: Some(offset),
@@ -62,7 +70,8 @@ pub(crate) fn bind(
             ) else {
                 continue;
             };
-            let vertex = inputs.vertex(extrusion, (group, places, *offset), names, &ordinals)?;
+            let limit = (group, places, *offset);
+            let vertex = inputs.vertex((extrusion, other), operands, limit, names, &ordinals)?;
             if let Some(vertex) = vertex {
                 found.push((extrusion.scope.id.clone(), vertex));
             }
@@ -85,7 +94,8 @@ pub(crate) fn state(scopes: &mut [DesignParameterScope], vertices: LimitVertices
 impl Inputs<'_> {
     fn vertex(
         &self,
-        extrusion: &Extrusion<'_>,
+        (extrusion, other): Travelled<'_>,
+        operands: &[DesignFaceOperand],
         (group, places, offset): (&DesignConstructionOperandGroup, &LimitPlaces, f64),
         names: &[DesignRecipeReference],
         ordinals: &ScopeOrder<'_>,
@@ -127,7 +137,12 @@ impl Inputs<'_> {
                 state_id: state.state_id,
                 slot,
                 position: FinitePoint3::new(position)?,
-                height: self.new_plane_beside(extrusion, places, (position, offset))?,
+                height: self.new_plane_beside(
+                    (extrusion, other),
+                    operands,
+                    places,
+                    (position, offset),
+                )?,
             })
         };
         Ok(read())
@@ -135,24 +150,45 @@ impl Inputs<'_> {
 
     /// The height along the profile normal of the new plane across the travel
     /// of `extrusion` that lies at the distance `offset` from a point of the
-    /// target of `places`. There is none where new planes lie on both sides.
+    /// target of `places`. There is none where such planes lie on both sides. A
+    /// plane at the start or at the distance of the other side is none. A
+    /// nonzero offset has two sides, so it needs the places of both.
     fn new_plane_beside(
         &self,
-        extrusion: &Extrusion<'_>,
+        (extrusion, other): Travelled<'_>,
+        operands: &[DesignFaceOperand],
         places: &LimitPlaces,
-        (point, offset): (cadmpeg_ir::math::Point3, f64),
+        (point, offset): (Point3, f64),
     ) -> Option<FiniteReal> {
         let placement = places.target.place.placement_in(&places.own.place)?;
         let point = placement.apply_point(point)?.get();
         let frame = profile_frame(&extrusion.profile, self.sketches)?;
         let normal = frame.normal.get().unit()?;
-        let planes = self.new_planes(extrusion);
-        let lies = |height: f64| {
-            planes.iter().any(|plane| {
-                let at = plane.origin.vector_from(point).dot(normal);
-                (at - height).abs() <= self.linear_tolerance
-            })
-        };
+        let height_of = |at: Point3| at.vector_from(point).dot(normal);
+        let start = self
+            .start_point(extrusion, operands, (frame.origin.get(), normal))
+            .map(height_of);
+        let mut taken = start.into_iter().collect::<Vec<_>>();
+        if offset != 0.0 {
+            let start = start?;
+            match other {
+                None | Some(TravelEnd::ThroughAll) => {}
+                Some(TravelEnd::Distance { length, .. }) => {
+                    taken.extend([start + *length, start - *length]);
+                }
+                Some(TravelEnd::Faces { .. } | TravelEnd::Material | TravelEnd::Unread) => {
+                    return None;
+                }
+            }
+        }
+        let agree = |left: f64, right: f64| (left - right).abs() <= self.linear_tolerance;
+        let mut heights = self
+            .new_planes(extrusion)
+            .iter()
+            .map(|plane| height_of(plane.origin))
+            .collect::<Vec<_>>();
+        heights.retain(|height| !taken.iter().any(|taken| agree(*height, *taken)));
+        let lies = |at: f64| heights.iter().any(|height| agree(*height, at));
         let height = match (lies(offset), lies(-offset)) {
             (true, false) => offset,
             (false, true) => -offset,
@@ -160,6 +196,39 @@ impl Inputs<'_> {
             _ => return None,
         };
         FiniteReal::new(height)
+    }
+
+    /// A point of the plane in which `extrusion` starts, from the origin and the
+    /// normal of its profile plane or from the one face that its start selects in
+    /// its own occurrence.
+    fn start_point(
+        &self,
+        extrusion: &Extrusion<'_>,
+        operands: &[DesignFaceOperand],
+        (origin, normal): (Point3, Vector3),
+    ) -> Option<Point3> {
+        let TravelStart::Faces { group, offset } = &extrusion.travel.start else {
+            let height = extrusion.travel.start_height()?;
+            return Some(origin.translated(normal, height));
+        };
+        if self.places.contains_key(group) {
+            return None;
+        }
+        let group = sole(self.groups.iter().filter(|held| held.id == *group))?;
+        let operand = sole(
+            operands
+                .iter()
+                .filter(|operand| selects_for(operand, group)),
+        )?;
+        let [face] = operand.resolved_face_slots[..] else {
+            return None;
+        };
+        let state = extrude_selection_state(extrusion.scope, self.scope_histories, self.histories)?;
+        let history = &self.histories[state.history];
+        let before = history.topology(&history.states()[state.previous])?;
+        let plane = exact_plane(&before, face)?;
+        let outward = before.outward_normal(face)?.unit()?;
+        Some(plane.origin.translated(outward, *offset))
     }
 }
 

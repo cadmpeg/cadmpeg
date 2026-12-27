@@ -1978,11 +1978,6 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             types: &prereqs.design_types,
         },
     )?;
-    let limit_vertices = crate::history::extrude_target::other_component::vertex::bind(
-        &extrusions,
-        &vertex_names,
-        &other_components,
-    )?;
     let profile_faces = crate::history::extrude_target::other_component::profile::bind(
         &mut extrusions,
         &mut design.design_face_operands,
@@ -2055,6 +2050,12 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     let limit_faces = crate::history::extrude_target::other_component::bind(
         &extrusions,
         &mut design.design_face_operands,
+        &other_components,
+    )?;
+    let limit_vertices = crate::history::extrude_target::other_component::vertex::bind(
+        &extrusions,
+        &design.design_face_operands,
+        &vertex_names,
         &other_components,
     )?;
     let opposed_normals = crate::history::extrude_target::opposed_normal::read(
