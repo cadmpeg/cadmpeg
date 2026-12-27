@@ -255,7 +255,10 @@ fn render_userdata_uses_shared_header_grammar_and_outer_suffix_boundaries() {
     body.extend(short_chunk(archive, CLASS_END, 0));
     body.extend([0xfa, 0xce]);
     let (data, record) = metadata_record(0x2000_8136, body);
-    let descriptor = render_userdata(&data, &record, archive).expect("render userdata");
+    let mut checksum_warnings = crate::loss::Diagnostics::new();
+    let descriptor =
+        render_userdata(&data, &record, archive, &mut checksum_warnings).expect("render userdata");
+    assert!(checksum_warnings.is_empty());
 
     assert_eq!(descriptor.source, record.range);
     assert_eq!(descriptor.items.len(), 2);
@@ -307,4 +310,116 @@ fn render_userdata_uses_shared_header_grammar_and_outer_suffix_boundaries() {
     assert_eq!(save_context.map(|value| value.last_saved_as_goo), None);
     assert_eq!(save_context.map(|value| value.archive_version), None);
     assert_eq!(save_context.map(|value| value.writer_version), None);
+}
+
+#[test]
+fn malformed_setting_record_charges_presentation_loss() {
+    let archive = ArchiveVersion::V5;
+    let bad_annotation = crc_chunk(archive, super::ANNOTATION_SETTINGS, &[0x10]);
+    let bytes = crate::test_support::test_dump::minimal_document(
+        "50",
+        &[
+            crate::test_support::test_dump::table(archive, 0x1000_0014, &[]),
+            crate::test_support::test_dump::table(archive, SETTINGS_TABLE, &[bad_annotation]),
+            crate::test_support::test_dump::table(archive, 0x1000_0013, &[]),
+        ],
+    );
+    let mut scan = crate::container::scan_owned(bytes).expect("scan");
+    crate::test_support::test_dump::set_test_units(&mut scan, 1.0);
+    let mut ir = cadmpeg_ir::document::CadIr::empty();
+    let installed = install(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
+        &scan,
+        &mut ir,
+    )
+    .expect("install");
+    assert!(
+        !installed.losses.is_empty(),
+        "expected coded loss for malformed setting record"
+    );
+}
+
+#[test]
+fn render_userdata_crc_mismatch_is_surfaced_by_install() {
+    let archive = ArchiveVersion::V8;
+    let class_uuid = Uuid::from_wire((1_u8..=16).collect::<Vec<_>>().try_into().expect("UUID"));
+    let item_uuid = Uuid::from_wire((17_u8..=32).collect::<Vec<_>>().try_into().expect("UUID"));
+    let mut header_body = class_uuid.to_wire().to_vec();
+    header_body.extend(item_uuid.to_wire());
+    header_body.extend(1_i32.to_le_bytes());
+    for value in [1.0_f64; 16] {
+        header_body.extend(value.to_le_bytes());
+    }
+    let mut header = crc_chunk(archive, 0x0002_fff9, &header_body);
+    let last = header.len() - 1;
+    header[last] ^= 1;
+    let payload = anonymous_chunk(archive, 0, &[0x51, 0x52]);
+    let mut item_body = vec![0x20];
+    item_body.extend(header);
+    item_body.extend(payload);
+    let mut ru_body = long_chunk(archive, CLASS_USERDATA, &item_body);
+    ru_body.extend(short_chunk(archive, CLASS_END, 0));
+    let ru_record = crc_chunk(archive, super::RENDER_USERDATA, &ru_body);
+    let bytes = crate::test_support::test_dump::minimal_document(
+        "80",
+        &[
+            crate::test_support::test_dump::table(archive, 0x1000_0014, &[]),
+            crate::test_support::test_dump::table(archive, SETTINGS_TABLE, &[ru_record]),
+            crate::test_support::test_dump::table(archive, 0x1000_0013, &[]),
+        ],
+    );
+    let mut scan = crate::container::scan_owned(bytes).expect("scan");
+    crate::test_support::test_dump::set_test_units(&mut scan, 1.0);
+    let mut ir = cadmpeg_ir::document::CadIr::empty();
+    let installed = install(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
+        &scan,
+        &mut ir,
+    )
+    .expect("install");
+    assert!(
+        installed
+            .losses
+            .iter()
+            .any(|loss| loss.code == crate::loss::RhinoLossCode::IntegrityFailure.kind()),
+        "{:?}",
+        installed.losses
+    );
+}
+
+#[test]
+fn malformed_render_userdata_before_render_settings_is_validated() {
+    let archive = ArchiveVersion::V8;
+    let bad_ru = crc_chunk(archive, super::RENDER_USERDATA, &[0xde, 0xad]);
+    let bytes = crate::test_support::test_dump::minimal_document(
+        "80",
+        &[
+            crate::test_support::test_dump::table(archive, 0x1000_0014, &[]),
+            crate::test_support::test_dump::table(archive, SETTINGS_TABLE, &[bad_ru]),
+            crate::test_support::test_dump::table(archive, 0x1000_0013, &[]),
+        ],
+    );
+    let mut scan = crate::container::scan_owned(bytes).expect("scan");
+    crate::test_support::test_dump::set_test_units(&mut scan, 1.0);
+    let mut ir = cadmpeg_ir::document::CadIr::empty();
+    let installed = install(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        cadmpeg_ir::codec::Codec::native_token(&crate::RhinoCodec),
+        &scan,
+        &mut ir,
+    )
+    .expect("install");
+    assert!(
+        !installed.losses.is_empty(),
+        "expected malformed RENDER_USERDATA loss even without preceding RENDER_SETTINGS"
+    );
+    let settings = &ir.native.namespace_any("rhino").unwrap().arenas()["setting_records"];
+    assert!(
+        settings
+            .iter()
+            .any(|rec| rec.field("parse_error").is_some()),
+        "{settings:?}"
+    );
 }
