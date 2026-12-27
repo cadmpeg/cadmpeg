@@ -112,6 +112,7 @@ fn scope_states_uses_first_id_wins_and_respects_max_state_chain_depth() {
         &ir.design.evaluations,
         &scope_def,
         meta,
+        &cadmpeg_core::decode::ResourceLimits::default(),
     )
     .unwrap();
 

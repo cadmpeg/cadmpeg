@@ -20,6 +20,7 @@ use crate::history::brep_source::{entity_brep_source, historical_brep_source};
 use crate::loss::F3dLossCode;
 use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::unique_index;
+use cadmpeg_core::decode::ResourceLimits;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
@@ -98,11 +99,12 @@ pub(crate) fn resolve(
     ir: &mut CadIr,
     records: &Records,
     request: &ScopePickRequest<'_>,
+    limits: &ResourceLimits,
     marks: &mut Vec<Mark>,
     losses: &mut Vec<LossNote>,
 ) -> Result<BTreeSet<FeatureId>, CodecError> {
     let mut cleared = BTreeSet::new();
-    for picks in resolve_scopes(ir, records, std::slice::from_ref(request))? {
+    for picks in resolve_scopes(ir, records, std::slice::from_ref(request), limits)? {
         cleared.extend(picks.settle(marks, losses));
     }
     Ok(cleared)
@@ -112,6 +114,7 @@ pub(crate) fn resolve_scopes(
     ir: &mut CadIr,
     records: &Records,
     requests: &[ScopePickRequest<'_>],
+    limits: &ResourceLimits,
 ) -> Result<Vec<ScopePicks>, CodecError> {
     let metas: Vec<Option<ScopeMeta>> = requests
         .iter()
@@ -126,6 +129,7 @@ pub(crate) fn resolve_scopes(
 
     let derivations = DerivationSources::new(records);
     let document = DocumentTables {
+        limits,
         geometry: &ir.geometry,
         base: requests
             .iter()
@@ -208,7 +212,8 @@ fn resolve_disjoint(
     let walks = Schedule::at_once(workers).map_owned(tasks, |((request, meta), owned)| {
         let mut walked = Walked::default();
         let states = meta.zip(document.base.as_ref()).and_then(|(meta, base)| {
-            ScopeStates::build(base, scopes, evaluations, request.scope_definition, meta)
+            let definition = request.scope_definition;
+            ScopeStates::build(base, scopes, evaluations, definition, meta, document.limits)
         });
         let Some(states) = states else {
             if stores_no_state(scopes, evaluations, request.scope_definition) {
@@ -391,6 +396,7 @@ impl GivenUp {
 }
 
 struct DocumentTables<'a> {
+    limits: &'a ResourceLimits,
     geometry: &'a Topology,
     base: Option<BaseGeometry<'a>>,
     records: &'a Records,
@@ -2544,6 +2550,7 @@ impl<'a> ScopeStates<'a> {
         evals: &'a [cadmpeg_ir::design::evaluation::Evaluation],
         scope_def: &ProductDefinitionId,
         meta: ScopeMeta,
+        limits: &ResourceLimits,
     ) -> Option<Self> {
         Self::build_with_workers(
             base,
@@ -2551,6 +2558,7 @@ impl<'a> ScopeStates<'a> {
             evals,
             scope_def,
             meta,
+            limits,
             cadmpeg_core::parallelism(),
         )
     }
@@ -2561,6 +2569,7 @@ impl<'a> ScopeStates<'a> {
         evals: &'a [cadmpeg_ir::design::evaluation::Evaluation],
         scope_def: &ProductDefinitionId,
         meta: ScopeMeta,
+        limits: &ResourceLimits,
         workers: usize,
     ) -> Option<Self> {
         if stores_no_state(scopes, evals, scope_def) {
@@ -2619,7 +2628,6 @@ impl<'a> ScopeStates<'a> {
             }
         }
 
-        let limits = cadmpeg_core::decode::ResourceLimits::default();
         let mut chains = cadmpeg_ir::design::edit::state_view::StateChains::new(
             scope_evals.iter().copied(),
             scope
@@ -2631,7 +2639,7 @@ impl<'a> ScopeStates<'a> {
             .iter()
             .enumerate()
             .filter_map(|(idx, eval)| matches!(eval.of, Evaluated::State(_)).then_some(idx));
-        let order = chains.bottom_up(starts, &limits);
+        let order = chains.bottom_up(starts, limits);
         let mut remaining_uses = vec![0usize; scope_evals.len()];
         for &(_, base, _) in &order {
             if let Some(p) = base {
