@@ -2394,6 +2394,10 @@ trait ExpressionValue: Sized + Clone {
     ) -> Result<Option<Self>, cadmpeg_core::CodecError>;
     fn negate_checked(self) -> Result<Option<Self>, cadmpeg_core::CodecError>;
     fn finite(&self) -> bool;
+    /// The physical dimension of this value, or `None` when it has none to state.
+    fn dimension(&self) -> Option<RelationDimension> {
+        None
+    }
     /// Bytes of string text this value holds, or `None` when it holds none.
     fn text_len(&self) -> Option<usize> {
         None
@@ -2474,151 +2478,32 @@ impl ExpressionValue for f64 {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct AffineValue {
-    constant: f64,
-    linear: f64,
-}
-
-impl ExpressionValue for AffineValue {
-    fn number(value: f64) -> Option<Self> {
-        Some(Self {
-            constant: value,
-            linear: 0.0,
-        })
-    }
-
-    fn add_checked(self, right: Self) -> Result<Option<Self>, cadmpeg_core::CodecError> {
-        Ok(Some(Self {
-            constant: self.constant + right.constant,
-            linear: self.linear + right.linear,
-        }))
-    }
-
-    fn with_unit_checked(
-        self,
-        unit: RelationUnit,
-    ) -> Result<Option<Self>, cadmpeg_core::CodecError> {
-        Ok(Some(Self {
-            constant: self.constant * unit.scale + unit.offset,
-            linear: self.linear * unit.scale,
-        }))
-    }
-
-    fn subtract_checked(self, right: Self) -> Result<Option<Self>, cadmpeg_core::CodecError> {
-        Ok(Some(Self {
-            constant: self.constant - right.constant,
-            linear: self.linear - right.linear,
-        }))
-    }
-
-    fn multiply_checked(self, right: Self) -> Result<Option<Self>, cadmpeg_core::CodecError> {
-        Ok((self.linear == 0.0 || right.linear == 0.0).then_some(Self {
-            constant: self.constant * right.constant,
-            linear: self.constant * right.linear + self.linear * right.constant,
-        }))
-    }
-
-    fn divide_checked(self, right: Self) -> Result<Option<Self>, cadmpeg_core::CodecError> {
-        Ok(
-            (right.linear == 0.0 && right.constant != 0.0).then_some(Self {
-                constant: self.constant / right.constant,
-                linear: self.linear / right.constant,
-            }),
-        )
-    }
-
-    fn power_checked(self, right: Self) -> Result<Option<Self>, cadmpeg_core::CodecError> {
-        let arithmetic = || {
-            if right.linear == 0.0 && right.constant == 1.0 {
-                return Some(self);
-            }
-            if right.linear == 0.0 && right.constant == 0.0 {
-                return Self::number(1.0);
-            }
-            (self.linear == 0.0 && right.linear == 0.0)
-                .then(|| self.constant.powf(right.constant))
-                .filter(|value| value.is_finite())
-                .and_then(Self::number)
-        };
-        Ok(arithmetic())
-    }
-
-    fn compare_checked(
-        self,
-        right: Self,
-        operator: ComparisonOperator,
-    ) -> Result<Option<Self>, cadmpeg_core::CodecError> {
-        Ok((self.linear == 0.0 && right.linear == 0.0)
-            .then(|| Self::number(f64::from(operator.evaluate(self.constant, right.constant))))
-            .flatten())
-    }
-
-    fn logical_and_checked(self, right: Self) -> Result<Option<Self>, cadmpeg_core::CodecError> {
-        Ok((self.linear == 0.0 && right.linear == 0.0)
-            .then(|| Self::number(f64::from(self.constant != 0.0 && right.constant != 0.0)))
-            .flatten())
-    }
-
-    fn logical_or_checked(self, right: Self) -> Result<Option<Self>, cadmpeg_core::CodecError> {
-        Ok((self.linear == 0.0 && right.linear == 0.0)
-            .then(|| Self::number(f64::from(self.constant != 0.0 || right.constant != 0.0)))
-            .flatten())
-    }
-
-    fn logical_not_checked(self) -> Result<Option<Self>, cadmpeg_core::CodecError> {
-        Ok((self.linear == 0.0)
-            .then(|| Self::number(f64::from(self.constant == 0.0)))
-            .flatten())
-    }
-
-    fn function_checked(
-        name: CreoMathFunction,
-        scope: Option<&str>,
-        arguments: &[Self],
-        _context: RelationEvaluationContext<'_>,
-    ) -> Result<Option<Self>, cadmpeg_core::CodecError> {
-        let arithmetic = || {
-            scope.is_none().then_some(())?;
-            let mut constants = [0.0; 3];
-            if arguments.len() > constants.len() {
-                return None;
-            }
-            for (slot, argument) in constants.iter_mut().zip(arguments) {
-                (argument.linear == 0.0).then_some(())?;
-                *slot = argument.constant;
-            }
-            evaluate_creo_math_function(name, &constants[..arguments.len()]).and_then(Self::number)
-        };
-        Ok(arithmetic())
-    }
-
-    fn negate_checked(self) -> Result<Option<Self>, cadmpeg_core::CodecError> {
-        Ok(Some(Self {
-            constant: -self.constant,
-            linear: -self.linear,
-        }))
-    }
-
-    fn finite(&self) -> bool {
-        self.constant.is_finite() && self.linear.is_finite()
-    }
-}
-
 #[derive(Debug, Clone, PartialEq)]
-struct SimultaneousAffineValue {
+struct AffineValue {
     dimension: RelationDimension,
     constant: f64,
     coefficients: BTreeMap<String, f64>,
 }
 
-impl SimultaneousAffineValue {
+impl AffineValue {
     fn constant(value: f64, dimension: RelationDimension) -> Self {
         Self {
             dimension,
             constant: value,
             coefficients: BTreeMap::new(),
         }
+    }
+
+    fn variable(name: &str, dimension: RelationDimension) -> Self {
+        Self {
+            dimension,
+            constant: 0.0,
+            coefficients: BTreeMap::from([(name.to_owned(), 1.0)]),
+        }
+    }
+
+    fn coefficient(&self, variable: &str) -> f64 {
+        self.coefficients.get(variable).copied().unwrap_or(0.0)
     }
 
     fn scale(mut self, factor: f64) -> Self {
@@ -2631,7 +2516,11 @@ impl SimultaneousAffineValue {
 
     fn combine(mut self, right: Self, subtract: bool) -> Option<Self> {
         if self.dimension != right.dimension {
-            return None;
+            let degrees = [RelationDimension::ANGLE, RelationDimension::default()];
+            if !degrees.contains(&self.dimension) || !degrees.contains(&right.dimension) {
+                return None;
+            }
+            self.dimension = RelationDimension::ANGLE;
         }
         let sign = if subtract { -1.0 } else { 1.0 };
         self.constant += sign * right.constant;
@@ -2669,10 +2558,11 @@ impl SimultaneousAffineValue {
         if self
             .coefficients
             .iter()
-            .any(|(name, value)| *value != right.coefficients.get(name).map_or(0.0, |value| *value))
-            || right.coefficients.iter().any(|(name, value)| {
-                *value != self.coefficients.get(name).map_or(0.0, |value| *value)
-            })
+            .any(|(name, value)| *value != right.coefficient(name))
+            || right
+                .coefficients
+                .iter()
+                .any(|(name, value)| *value != self.coefficient(name))
         {
             return None;
         }
@@ -2707,7 +2597,7 @@ impl SimultaneousAffineValue {
     }
 }
 
-impl ExpressionValue for SimultaneousAffineValue {
+impl ExpressionValue for AffineValue {
     fn number(value: f64) -> Option<Self> {
         Some(Self::constant(value, RelationDimension::default()))
     }
@@ -2965,6 +2855,10 @@ impl ExpressionValue for SimultaneousAffineValue {
 
     fn finite(&self) -> bool {
         self.constant.is_finite() && self.coefficients.values().all(|value| value.is_finite())
+    }
+
+    fn dimension(&self) -> Option<RelationDimension> {
+        Some(self.dimension)
     }
 }
 
@@ -4176,6 +4070,10 @@ impl ExpressionValue for CurveExpressionValue {
         Some(Self::String(value))
     }
 
+    fn dimension(&self) -> Option<RelationDimension> {
+        quantity_parts_ref(self).map(|(_, dimension)| dimension)
+    }
+
     fn reserved(name: &str) -> Option<Self> {
         if name.eq_ignore_ascii_case("g") {
             quantity_value(9_800.0, RelationDimension::ACCELERATION)
@@ -5364,28 +5262,25 @@ fn parse_relation_expression<V: ExpressionValue>(
     parse_capped_relation_expression(ctx, expression, values, context, &mut false)
 }
 
-fn apply_declared_relation_unit(
+/// Reads a plain number in the declared unit; a value that states its own unit must have the
+/// declared dimension.
+fn apply_declared_relation_unit<V: ExpressionValue>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    value: CurveExpressionValue,
+    value: V,
     declared_unit: Option<&str>,
-) -> Result<Option<CurveExpressionValue>, cadmpeg_core::CodecError> {
+) -> Result<Option<V>, cadmpeg_core::CodecError> {
     let Some(declared_unit) = declared_unit else {
         return Ok(Some(value));
     };
     let Some(unit) = relation_unit(ctx, declared_unit)? else {
         return Ok(None);
     };
-    Ok(match (value, unit.dimension) {
-        (CurveExpressionValue::Number(value), _) => {
-            quantity_value(value.get() * unit.scale + unit.offset, unit.dimension)
+    match value.dimension() {
+        Some(dimension) if dimension != RelationDimension::default() => {
+            Ok((dimension == unit.dimension).then_some(value))
         }
-        (value @ CurveExpressionValue::Length(_), RelationDimension::LENGTH)
-        | (value @ CurveExpressionValue::Angle(_), RelationDimension::ANGLE) => Some(value),
-        (CurveExpressionValue::Quantity(value), dimension) if value.dimension() == dimension => {
-            Some(CurveExpressionValue::Quantity(value))
-        }
-        _ => None,
-    })
+        _ => value.with_unit_checked(unit),
+    }
 }
 
 fn infer_solve_variable_dimensions(
@@ -5599,35 +5494,22 @@ fn solve_affine_expression_block(
         let Some((value, dimension)) = quantity_parts_ref(value) else {
             continue;
         };
-        affine_values.insert(
-            name.to_owned(),
-            SimultaneousAffineValue::constant(value, dimension),
-        );
+        affine_values.insert(name.to_owned(), AffineValue::constant(value, dimension));
     }
     for (variable, dimension) in variable_keys.iter().zip(variable_dimensions) {
-        let mut coefficients = BTreeMap::new();
-        coefficients.insert(variable.to_owned(), 1.0);
         affine_values.insert(
             variable.to_owned(),
-            SimultaneousAffineValue {
-                dimension: *dimension,
-                constant: 0.0,
-                coefficients,
-            },
+            AffineValue::variable(variable, *dimension),
         );
     }
     let mut rows = Vec::new();
     for equation in &block.equations {
-        let Some(left) = parse_relation_expression::<SimultaneousAffineValue>(
-            ctx,
-            &equation.left,
-            &affine_values,
-            context,
-        )?
+        let Some(left) =
+            parse_relation_expression::<AffineValue>(ctx, &equation.left, &affine_values, context)?
         else {
             return Ok(None);
         };
-        let Some(right) = parse_relation_expression::<SimultaneousAffineValue>(
+        let Some(right) = parse_relation_expression::<AffineValue>(
             ctx,
             &equation.right,
             &affine_values,
@@ -6133,15 +6015,12 @@ fn evaluate_affine_program(
     let mut values = BTreeMap::new();
     values.insert(
         "t".to_owned(),
-        AffineValue {
-            constant: 0.0,
-            linear: 1.0,
-        },
+        AffineValue::variable("t", RelationDimension::default()),
     );
     let mut defined_symbols = BTreeSet::new();
     defined_symbols.insert("t".to_owned());
     for assignment in &record.assignments {
-        let Some((name, declared_unit)) = assignment.parameter_target() else {
+        let Some((name, declared_unit)) = assignment.scalar_target() else {
             continue;
         };
         let mut key = name.to_owned();
@@ -6153,19 +6032,13 @@ fn evaluate_affine_program(
         match assignment.activation {
             CurveExpressionActivation::Active => {
                 let value = if declaration_is_valid {
-                    parse_relation_expression::<crate::curve::AffineValue>(
+                    parse_relation_expression::<AffineValue>(
                         ctx,
                         &assignment.expression,
                         &values,
                         RelationEvaluationContext::default(),
                     )?
-                    .map(|value| match declared_unit {
-                        Some(unit) => match relation_unit(ctx, unit)? {
-                            Some(unit) => value.with_unit_checked(unit),
-                            None => Ok(None),
-                        },
-                        None => Ok(Some(value)),
-                    })
+                    .map(|value| apply_declared_relation_unit(ctx, value, declared_unit))
                     .transpose()?
                     .flatten()
                 } else {
@@ -6207,19 +6080,26 @@ pub(crate) fn expression_helix(
     }
     let values = evaluate_affine_program(ctx, record)?;
     Ok((|| {
-        let radius = values.get("r")?;
-        let theta = values.get("theta")?;
-        let z = values.get("z")?;
-        if radius.linear != 0.0 {
+        let output = |name: &str, dimension: RelationDimension| {
+            values
+                .get(name)
+                .filter(|value| {
+                    [RelationDimension::default(), dimension].contains(&value.dimension)
+                })
+                .map(|value| (value.constant, value.coefficient("t")))
+        };
+        let (radius, radial_travel) = output("r", RelationDimension::LENGTH)?;
+        let (start_angle, angular_travel) = output("theta", RelationDimension::ANGLE)?;
+        let (z_start, height) = output("z", RelationDimension::LENGTH)?;
+        if radial_travel != 0.0 {
             return None;
         }
-        let angular_travel = theta.linear;
         CurveExpressionHelix::new(
-            radius.constant,
-            z.linear,
-            z.constant,
+            radius,
+            height,
+            z_start,
             angular_travel.abs() / 360.0,
-            theta.constant.to_radians(),
+            start_angle.to_radians(),
             angular_travel < 0.0,
         )
     })())
