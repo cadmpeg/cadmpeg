@@ -5643,6 +5643,20 @@ of the extrusion is unstated, and the solid still lies between the caps. When th
 section has no placement, or its normal is not parallel to the travel, the pair
 states direction and extent only.
 
+When the class-204 start face is absent, the class-203 end cap can settle
+the travel of a stored blind or symmetric extrusion. Its complete plane
+envelope must have exactly one constant model coordinate. Exactly one
+section transform must belong to the feature, and its normal must be
+parallel to that coordinate axis. The absolute distance from section origin
+to end-cap station must equal the stored blind depth or half the stored
+symmetric total. The signed displacement selects the travel. An available
+start-cap envelope must lie at the section origin for a blind sweep or at
+the opposite half-depth station for a symmetric sweep. A missing or
+conflicting end station supplies no direction. A direction that the generated
+faces state stays when they state no length, or when their length equals the
+stored depth. A different length withdraws it. This geometric rule supplies
+no default relation between native sense flags and a reconstructed normal.
+
 A material creation recipe and its stored feature class must agree: `prot`
 requires class 917, and `cut` requires class 916. A present current modeling
 row must agree with that material class. An incompatible creation recipe does
@@ -5663,6 +5677,28 @@ body for subsequent Boolean classification.
 
 In a class-916 or class-917 positional feature row, feature form `1` selects a
 linear section sweep and feature form `2` selects a rotational section sweep.
+The linear row's positional `param_choice_ptr` body begins after
+`83 df f6 e3`. Its first three integer words are `blend_choice`,
+`depth_choice`, and `angle_choice`. With zero blend and angle words, the depth
+word selects these modes:
+
+| Depth word | Start and termination |
+| --- | --- |
+| `c4 10 00` (`0x00041000`) | Profile-plane start and one blind depth |
+| `eb 10 00 10 00` (`0x10001000`) | Profile-plane origin and symmetric total depth |
+| `d0 10 00` (`0x00101000`) | Profile-plane start and through all target bodies |
+
+The magnitude of a blind or symmetric depth is the positive value of the
+feature's unique `dim_array` element with `dim_type = 62` and matching
+`feat_id`. Other dimension types do not select a depth. A missing, unread,
+nonpositive, or duplicate depth element leaves the magnitude unread. A
+through-all choice does not use a depth magnitude. These choices retain the
+construction's termination when later features trim its generated faces.
+An unrecognized depth word, including `c4 08 00`, leaves the start and
+termination unread and retains the source words and dimension records.
+The decoder reports `feature.extrude-extent-unresolved` for an unread
+termination. Direction and start losses apply independently.
+
 The rotational row's `param_choice_ptr` body begins after
 `83 df f6 e3` and stores the choices in the labelled prototype order. The
 `angle_choice` lane contains a termination-mode bit mask. For this lane,

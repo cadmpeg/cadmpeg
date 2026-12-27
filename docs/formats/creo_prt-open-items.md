@@ -1404,20 +1404,22 @@ No single save changes only the attachment edge, so no stored field is proved to
 profile-relative start offset of an extrusion feature when no cap-plane fit
 supplies them?
 
-**Known.** `crates/cadmpeg-codec-creo/src/decode/build/design_v11.rs:97-132`
-emits `feature.extrude-direction-unresolved` when a decoded extrusion leaves
-`direction` unset and `feature.extrude-start-unresolved` when it leaves
-`origin` unset. The source feature records remain native for the missing
-operand.
-
-When both caps lie on one side of the section plane, the start is unstated
-(`creo_prt.md` §6). The decoder then states a travel away from the section
-plane, and states no extent when the order of the class-204 and the class-203
-cap gives the opposite travel.
+**Known.** Positional class-916 and class-917 form-1 rows store
+`blend_choice`, `depth_choice`, and `angle_choice` after `83 df f6 e3`.
+Depth words `0x00041000`, `0x10001000`, and `0x00101000` select blind,
+symmetric-total, and through-all termination from the profile plane.
+Word `0x00040800` occurs with a positive owned type-62 dimension and cap
+spacing different from that dimension. It does not establish a blind
+interval from the profile plane. The start reference and its relation to
+the dimension are unresolved. A stored sense word does not establish its
+sign against a reconstructed section normal. Missing operands retain their
+source records and report `feature.extrude-direction-unresolved`,
+`feature.extrude-start-unresolved`, or `feature.extrude-extent-unresolved`.
 
 **Need.** Save one extruded feature on a fixed sketch plane with direction
-reversed, then symmetric, then with a non-zero start offset, and compare the
-feature definition choice vectors and placement records across saves.
+reversed, then symmetric, then with a non-zero start offset. Save the same
+blind depth with each start-reference option. Compare the choice words,
+owned dimensions, reference records, and cap stations across saves.
 
 ### SP-4065A. Unresolved surface-operation and recognized non-sweep operands
 
