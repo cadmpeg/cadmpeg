@@ -136,7 +136,13 @@ pub(in crate::decode) fn section_equation_function_six_distance_rows(
                 .get(&second_u.key)
                 .and_then(|point| Some([point[0]?, point[1]?]));
             let points_complete = first_point.is_some() && second_point.is_some();
-            let distance = if active != Some(false) {
+            let distance = if active == Some(false) {
+                SectionSixDistance::Inactive(if points_complete {
+                    stored_distance
+                } else {
+                    None
+                })
+            } else {
                 match (first_point, second_point) {
                     (Some(first), Some(second)) => {
                         let delta = [second[0] - first[0], second[1] - first[1]];
@@ -152,12 +158,6 @@ pub(in crate::decode) fn section_equation_function_six_distance_rows(
                     }
                     _ => SectionSixDistance::ActiveIncomplete,
                 }
-            } else {
-                SectionSixDistance::Inactive(if points_complete {
-                    stored_distance
-                } else {
-                    None
-                })
             };
             Some(SectionFunctionSixDistance {
                 first: first_u.key,
