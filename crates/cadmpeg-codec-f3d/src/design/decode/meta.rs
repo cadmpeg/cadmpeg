@@ -674,14 +674,18 @@ pub(crate) fn decode_component_naming_spaces(
     })
 }
 
+fn bulk_metastream_name(bulk_entry_name: &str) -> Result<String, CodecError> {
+    let prefix = bulk_entry_name
+        .strip_suffix("BulkStream.dat")
+        .ok_or_else(|| CodecError::Malformed("Design stream has no BulkStream suffix".into()))?;
+    Ok(format!("{prefix}MetaStream.dat"))
+}
+
 pub(crate) fn metadata_for_bulk_stream(
     scan: &ContainerScan,
     bulk_entry_name: &str,
 ) -> Result<Option<std::sync::Arc<crate::metastream::MetaStream>>, CodecError> {
-    let prefix = bulk_entry_name
-        .strip_suffix("BulkStream.dat")
-        .ok_or_else(|| CodecError::Malformed("Design stream has no BulkStream suffix".into()))?;
-    let meta_name = format!("{prefix}MetaStream.dat");
+    let meta_name = bulk_metastream_name(bulk_entry_name)?;
     if scan.has_entry(&meta_name) {
         return scan.parsed_metastream(&meta_name).map(Some);
     }
@@ -916,13 +920,22 @@ pub(crate) fn primary_frames_given_up(
             continue;
         };
         let bytes = scan.entry_bytes(&entry.name)?;
-        if let Err(error) =
-            collect_design_primary_frames_with_cache(bytes, &meta, &entry.name, &mut given_up)
+        let frames = match bulk_metastream_name(&entry.name)
+            .and_then(|name| scan.unread_record_index(&name))?
         {
-            if super::record::is_fatal(&error) {
-                return Err(error);
+            Some(error) => Err(error),
+            None => {
+                collect_design_primary_frames_with_cache(bytes, &meta, &entry.name, &mut given_up)
+                    .map(|_| ())
             }
-        }
+        };
+        super::record::recover_frame(
+            frames,
+            &mut given_up,
+            cadmpeg_ir::unknown::part::Cause::Undecoded,
+            RecordFrame::new(&entry.name, 0, bytes.len()),
+            format_args!("The record index of {}", entry.name),
+        )?;
     }
     Ok(given_up)
 }
@@ -1037,7 +1050,7 @@ pub(super) fn typed_primary_frames_from<'a>(
         .filter(|row| row.is_type(type_guid))
         .flat_map(|row| row.entities.values().copied())
         .collect::<BTreeSet<_>>();
-    if unresolved.is_empty() {
+    if unresolved.is_empty() || meta.records.is_empty() {
         return TypedFrames::default();
     }
     let registered = meta.registrations();

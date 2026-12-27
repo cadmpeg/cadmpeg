@@ -737,8 +737,36 @@ impl<'a> ContainerScan<'a> {
         name: &str,
     ) -> Result<std::sync::Arc<crate::metastream::MetaStream>, CodecError> {
         cached_entry(&self.metastream_cache, name, || {
-            crate::metastream::parse(self.entry_bytes(name)?, name)
+            self.metastream_and_index(name).map(|(meta, _)| meta)
         })
+    }
+
+    /// Why the record index of the metadata stream `name` is not read.
+    pub(crate) fn unread_record_index(&self, name: &str) -> Result<Option<CodecError>, CodecError> {
+        if !self.parsed_metastream(name)?.records.is_empty() {
+            return Ok(None);
+        }
+        self.metastream_and_index(name).map(|(_, unread)| unread)
+    }
+
+    /// The metadata stream `name`. An index that does not fit its `BulkStream`
+    /// gives no records, so that the types and the other streams stay readable.
+    fn metastream_and_index(
+        &self,
+        name: &str,
+    ) -> Result<(crate::metastream::MetaStream, Option<CodecError>), CodecError> {
+        let mut meta = crate::metastream::parse(self.entry_bytes(name)?, name)?;
+        let unread = name
+            .strip_suffix("MetaStream.dat")
+            .and_then(|prefix| self.entry_view(&format!("{prefix}BulkStream.dat")))
+            .and_then(|bulk| {
+                crate::metastream::primary_record_frames(&meta, bulk.window().len()).err()
+            });
+        if unread.is_some() {
+            meta.records.clear();
+            meta.secondary_records.clear();
+        }
+        Ok((meta, unread))
     }
 
     pub(crate) fn design_record_offsets(
@@ -1241,30 +1269,22 @@ fn try_open_metadata_brep_prefix(
                 .begin_expand(cadmpeg_core::decode::ExpandSpec::Exact(u64_from_index(
                     METADATA_BREP_PREFIX_BYTES,
                 )))
-                .map_err(|err| match err {
-                    limit @ CodecError::ResourceLimit(_) => Some(limit),
-                    _ => None,
-                })?;
+                .map_err(|err| err.is_fatal().then_some(err))?;
             let Some(prefix) = tx
                 .inflate_probe(stored, METADATA_BREP_PREFIX_BYTES, false)
-                .map_err(|err| match err {
-                    limit @ CodecError::ResourceLimit(_) => Some(limit),
-                    _ => None,
-                })?
+                .map_err(|err| err.is_fatal().then_some(err))?
             else {
                 return Err(None);
             };
             if prefix.len() < METADATA_BREP_PREFIX_BYTES {
                 return Err(None);
             }
-            writer.write(&prefix).map_err(|err| match err {
-                limit @ CodecError::ResourceLimit(_) => Some(limit),
-                _ => None,
-            })?;
-            let prefix = writer.finalize_owned().map_err(|err| match err {
-                limit @ CodecError::ResourceLimit(_) => Some(limit),
-                _ => None,
-            })?;
+            writer
+                .write(&prefix)
+                .map_err(|err| err.is_fatal().then_some(err))?;
+            let prefix = writer
+                .finalize_owned()
+                .map_err(|err| err.is_fatal().then_some(err))?;
             Ok(inspect_brep_metadata(&prefix))
         },
     ) {
