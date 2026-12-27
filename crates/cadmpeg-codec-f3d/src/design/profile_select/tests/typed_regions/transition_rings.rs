@@ -34,6 +34,8 @@ const LEFT: u64 = 112;
 const DIVIDER: u64 = 115;
 const UNLISTED: u64 = 118;
 const CONSTRUCTION: u64 = 121;
+/// The identity of a curve with tail marker 1.
+const MARKED: u64 = 97;
 const ELLIPSE: u64 = 133;
 
 type Segment = (u64, (f64, f64), (f64, f64));
@@ -83,6 +85,9 @@ enum After {
     InsertedCap,
     /// A Cut takes the material between x 8 and 12 out of a body.
     CutAway,
+    /// A Cut takes the material between x 8 and 12 out of a body that begins
+    /// at x 8.
+    CutBesideAir,
     /// A Cut takes the material beyond x 8 out of a body, and an ellipse whose
     /// center lies at this x is no curve of the arrangement.
     CutAtEllipse(f64),
@@ -100,7 +105,10 @@ struct Bound {
 
 impl After {
     fn cuts(self) -> bool {
-        matches!(self, Self::CutAway | Self::CutAtEllipse(_))
+        matches!(
+            self,
+            Self::CutAway | Self::CutBesideAir | Self::CutAtEllipse(_)
+        )
     }
 }
 
@@ -148,7 +156,11 @@ fn bind_with_work(
     let sketch_id = neutral_sketch_id(&placements[0]);
     let curves = (1..)
         .zip(segments)
-        .map(|(record, (id, ..))| stream_sketch_curve(record, *id, secondary(*id)))
+        .map(|(record, (id, ..))| {
+            let mut curve = stream_sketch_curve(record, *id, secondary(*id));
+            curve.tail_marker = (*id == MARKED).then_some(1);
+            curve
+        })
         .collect::<Vec<_>>();
     let mut entities = segments
         .iter()
@@ -273,6 +285,7 @@ fn bind_with_work(
         };
         let topology = match after {
             After::CutAway => body(&[block(11, [0.0, 8.0]), block(12, [12.0, 20.0])]),
+            After::CutBesideAir => body(&[block(12, [12.0, 20.0])]),
             After::CutAtEllipse(_) => body(&[block(11, [0.0, 8.0])]),
             _ => topology,
         };
@@ -283,7 +296,12 @@ fn bind_with_work(
         if inserted {
             let mut older = crate::test_support::history::linked_state(1, None);
             if after.cuts() {
-                older.1 = Some(body(&[block(10, [0.0, 20.0])]));
+                let low = if after == After::CutBesideAir {
+                    8.0
+                } else {
+                    0.0
+                };
+                older.1 = Some(body(&[block(10, [low, 20.0])]));
             }
             states.push(older);
         }
@@ -858,6 +876,52 @@ fn a_ring_with_a_lost_curve_takes_the_region_whose_material_a_cut_removes() {
         assert!(bound.inferred);
         assert!(bound.holds(F3dLossCode::FeatureProfileTransitionRegionAssumed));
         assert!(!bound.holds(F3dLossCode::FeatureProfileRegionUnresolved));
+    }
+}
+
+/// The Cut of `MIDDLE_PART` beside air over the left part, whose outer side
+/// has the identity `left`.
+fn cut_beside_air(form: Form, left: u64, members: &[Member]) -> Bound {
+    let mut rectangle = RECTANGLE;
+    rectangle[3].0 = left;
+    let mut segments = rectangle.to_vec();
+    segments.extend([DIVIDED, SECOND]);
+    bind_with_work(
+        &ProfileGeometryWork::new(),
+        form,
+        &segments,
+        &[&rectangle],
+        &[(0, false, members)],
+        (None, After::CutBesideAir),
+    )
+}
+
+#[test]
+fn a_part_over_air_is_left_out_when_the_rings_omit_an_older_side_of_it() {
+    const LATER: u64 = LOST + 6;
+    for form in [Form::Counted, Form::Group] {
+        let bound = cut_beside_air(form, LEFT, &MIDDLE_PART);
+        assert_eq!(bound.regions().len(), 1);
+        let loss = bound
+            .losses
+            .iter()
+            .find(|loss| loss.code == F3dLossCode::FeatureProfileTransitionRegionAssumed.kind())
+            .unwrap();
+        assert!(loss.message.contains("1 further region"), "{loss:?}");
+
+        let mut named = MIDDLE_PART.to_vec();
+        named.push((LEFT, [1, 1]));
+        for (left, members) in [
+            (LATER, MIDDLE_PART.to_vec()),
+            (MARKED, MIDDLE_PART.to_vec()),
+            (LEFT, named),
+        ] {
+            let bound = cut_beside_air(form, left, &members);
+            assert!(!matches!(
+                &bound.profile,
+                ProfileRef::Planar(PlanarProfileRef::SketchRegions { .. })
+            ));
+        }
     }
 }
 

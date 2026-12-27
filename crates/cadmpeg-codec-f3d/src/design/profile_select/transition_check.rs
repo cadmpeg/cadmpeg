@@ -181,7 +181,7 @@ pub(super) fn of_extrude(
     }
 }
 
-fn profile_groups<'a>(
+pub(super) fn profile_groups<'a>(
     scope: &'a DesignParameterScope,
     selection: &SketchCurveSelectionResolution<'a>,
 ) -> impl Iterator<Item = &'a DesignConstructionOperandGroup> {

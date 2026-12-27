@@ -3,6 +3,7 @@
 use super::changed_regions;
 use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides, TravelStart};
 use crate::design::geometry::ProfileGeometryWork;
+use crate::design::profile_select::ring_names::RingNames;
 use crate::design::profile_select::ScopedExtrudeProfileResolution;
 use crate::design::profiles::{PlanarProfileRef, SketchProfileBoundaryUse, SketchProfileRegion};
 use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
@@ -19,6 +20,7 @@ use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::{Point2, Point3};
 use std::collections::BTreeSet;
 
+mod idle_regions;
 mod islands;
 
 const TOLERANCE: f64 = 1.0e-6;
@@ -237,9 +239,19 @@ fn picked_between(
 
 fn regions_between(
     entities: &[SketchEntity],
-    [before, after]: [(AsmHistoricalTopology, Vec<AsmEntityVersion>); 2],
+    states: [(AsmHistoricalTopology, Vec<AsmEntityVersion>); 2],
     travel: &ExtrudeTravel,
 ) -> Option<Vec<SketchProfileRegion>> {
+    regions_with_names(entities, states, travel, None).map(|(regions, _)| regions)
+}
+
+/// The picked regions, and how many regions the names rule out.
+fn regions_with_names(
+    entities: &[SketchEntity],
+    [before, after]: [(AsmHistoricalTopology, Vec<AsmEntityVersion>); 2],
+    travel: &ExtrudeTravel,
+    names: Option<&RingNames>,
+) -> Option<(Vec<SketchProfileRegion>, usize)> {
     let states = [(2, after), (1, before)]
         .into_iter()
         .map(|(state, (topology, versions))| {
@@ -276,13 +288,14 @@ fn regions_between(
             },
             (2, 1),
             travel,
+            names,
         )
     })
     .unwrap()?;
-    let PlanarProfileRef::SketchRegions { regions, .. } = shown else {
+    let PlanarProfileRef::SketchRegions { regions, .. } = shown.profile else {
         panic!("sketch regions");
     };
-    Some(regions.as_slice().to_vec())
+    Some((regions.as_slice().to_vec(), shown.ruled_out))
 }
 
 fn middle_cell() -> Vec<BTreeSet<String>> {

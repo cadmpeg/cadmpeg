@@ -14,6 +14,10 @@
 //! A face that the step leaves as it was divides each line at the same heights
 //! in both states. The heights of the other faces alone then bound the change,
 //! also under a face whose heights are not read.
+//!
+//! A region over which the step has nothing to do is no part of the profile
+//! when the stored rings omit a curve that bounds it. Picked, the region would
+//! have that curve on its outline, and the rings would name it.
 
 use std::collections::{HashMap, HashSet};
 
@@ -36,6 +40,7 @@ use super::{
 };
 use crate::design::extrude_travel::ExtrudeTravel;
 use crate::design::geometry::ProfileGeometryWork;
+use crate::design::profile_select::ring_names::RingNames;
 use crate::design::profile_select::{ResolvedProfileSelection, ScopedExtrudeProfileResolution};
 use crate::design::profiles::{PlanarProfileRef, SketchProfileBoundaryUse, SketchProfileRegion};
 use crate::design::sketches::{Sketch, SketchEntity};
@@ -921,6 +926,52 @@ fn copies_another_body(before: &State<'_>, regions: &[Picked], tolerance: f64) -
     })
 }
 
+/// Whether `names` show that no region of `idle` is picked. A region is ruled
+/// out by a piece of a curve that the rings omit, when no picked region and no
+/// other region of `idle` lies across the piece.
+fn rules_out(
+    names: &RingNames,
+    outlines: &[Outline<'_>],
+    idle: &[usize],
+    selected: &[Picked],
+    tolerance: f64,
+) -> bool {
+    let mut holders = HashMap::<UseKey<'_>, Vec<usize>>::new();
+    for (region, outline) in outlines.iter().enumerate() {
+        for (key, _) in &outline.pieces {
+            holders.entry(*key).or_default().push(region);
+        }
+    }
+    let mut possible = selected
+        .iter()
+        .map(|picked| picked.region)
+        .chain(idle.iter().copied())
+        .collect::<FastSet<_>>();
+    let mut left = idle.to_vec();
+    while !left.is_empty() {
+        let (kept, out): (Vec<_>, Vec<_>) = left.iter().copied().partition(|region| {
+            !outlines[*region].pieces.iter().any(|(key, piece)| {
+                let around = &holders[key];
+                names.omit(key.0, piece.middle(), tolerance)
+                    && around.iter().filter(|holder| *holder == region).count() == 1
+                    && around
+                        .iter()
+                        .all(|holder| holder == region || !possible.contains(holder))
+            })
+        });
+        if out.is_empty() {
+            return false;
+        }
+        for region in out {
+            possible.remove(&region);
+        }
+        left = kept;
+    }
+    true
+}
+
+/// The regions that the step changes, and how many regions without work for the
+/// step the stored rings rule out.
 fn picked(
     change: &Change,
     travel: &ExtrudeTravel,
@@ -928,7 +979,8 @@ fn picked(
     entities: &[SketchEntity],
     work: &ProfileGeometryWork,
     tolerance: f64,
-) -> Option<Vec<Picked>> {
+    names: Option<&RingNames>,
+) -> Option<(Vec<Picked>, usize)> {
     let outlines = outlines(sampled, entities, work)?;
     let mut uses = HashMap::new();
     for (key, _) in outlines.iter().flat_map(|outline| &outline.pieces) {
@@ -947,7 +999,8 @@ fn picked(
                 return None;
             }
         }
-        let mut read = Vec::with_capacity(inside.len());
+        let asked = inside.len();
+        let mut read = Vec::with_capacity(asked);
         for point in inside {
             read.extend(
                 change
@@ -956,11 +1009,11 @@ fn picked(
                     .map(|over| (point, over)),
             );
         }
-        readings.push(read);
+        readings.push((read.len() == asked, read));
     }
     let columns = readings
         .iter()
-        .flatten()
+        .flat_map(|(_, read)| read)
         .filter_map(|(_, over)| match over {
             Over::Changed(spans) => Some([spans.first()?[0], spans.last()?[1]]),
             Over::Same(_) | Over::Beside(_) => None,
@@ -974,7 +1027,8 @@ fn picked(
         return None;
     }
     let mut selected = Vec::new();
-    for (region, read) in readings.into_iter().enumerate() {
+    let mut idle = Vec::new();
+    for (region, (whole, read)) in readings.into_iter().enumerate() {
         let left = read
             .iter()
             .any(|(_, over)| change.leaves(over, reach, tolerance));
@@ -991,8 +1045,12 @@ fn picked(
         match (!columns.is_empty(), left) {
             (true, false) if fits => selected.push(Picked { region, columns }),
             (false, true) => {}
+            (false, false) if fits && whole => idle.push(region),
             _ => return None,
         }
+    }
+    if !idle.is_empty() && !rules_out(names?, &outlines, &idle, &selected, tolerance) {
+        return None;
     }
     let mut outline = HashMap::new();
     for (key, piece) in selected
@@ -1009,7 +1067,7 @@ fn picked(
                 .values()
                 .any(|(piece, count)| count % 2 == 1 && piece.distance(*corner) <= tolerance)
         })
-        .then_some(selected)
+        .then_some((selected, idle.len()))
 }
 
 /// The pieces that an odd number of `rings` hold: the outline of the area that
@@ -1056,12 +1114,20 @@ fn around_islands(
         .collect()
 }
 
+/// The regions over which the step of an Extrude changes material.
+pub(in crate::design::profile_select) struct ChangedRegions {
+    pub(in crate::design::profile_select) profile: PlanarProfileRef,
+    /// How many regions without work for the step the stored rings rule out.
+    pub(in crate::design::profile_select) ruled_out: usize,
+}
+
 pub(in crate::design::profile_select) fn changed_regions(
     sketch: &Sketch,
     resolution: ScopedExtrudeProfileResolution<'_>,
     (state, previous): (i64, i64),
     travel: &ExtrudeTravel,
-) -> Result<Option<PlanarProfileRef>, CodecError> {
+    names: Option<&RingNames>,
+) -> Result<Option<ChangedRegions>, CodecError> {
     let adds = match travel.operation {
         DesignExtrudeOperation::Cut => false,
         DesignExtrudeOperation::Join | DesignExtrudeOperation::NewBody => true,
@@ -1088,13 +1154,14 @@ pub(in crate::design::profile_select) fn changed_regions(
     let Some(sampled) = refined_samples(sketch, resolution, &regions) else {
         return Ok(None);
     };
-    let Some(shown) = picked(
+    let Some((shown, ruled_out)) = picked(
         &change,
         travel,
         &sampled,
         resolution.entities,
         work,
         tolerance,
+        names,
     ) else {
         return Ok(None);
     };
@@ -1112,7 +1179,9 @@ pub(in crate::design::profile_select) fn changed_regions(
     let Some(regions) = around_islands(&sampled, &selected, regions) else {
         return Ok(None);
     };
-    Ok(PlanarProfileRef::sketch_regions(sketch.id.clone(), regions).ok())
+    Ok(PlanarProfileRef::sketch_regions(sketch.id.clone(), regions)
+        .ok()
+        .map(|profile| ChangedRegions { profile, ruled_out }))
 }
 
 #[cfg(test)]
