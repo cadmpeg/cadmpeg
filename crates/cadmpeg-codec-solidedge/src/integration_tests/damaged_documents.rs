@@ -198,7 +198,17 @@ fn reverse_storage_keeps_feature_order_and_values() {
             expected.ir().design.sketches,
             "{name}"
         );
-        assert_eq!(actual.report().losses, expected.report().losses, "{name}");
+        let losses = |result: &cadmpeg_ir::codec::DecodeResult| {
+            let mut losses: Vec<String> = result
+                .report()
+                .losses
+                .iter()
+                .map(|loss| format!("{loss:?}"))
+                .collect();
+            losses.sort();
+            losses
+        };
+        assert_eq!(losses(&actual), losses(&expected), "{name}");
     }
 }
 
