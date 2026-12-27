@@ -2,12 +2,13 @@
 //! The stated wire forms of §2.5, checked against what the design types write
 //! and read.
 
+use crate::test_support::design_root;
 use cadmpeg_core::serde_erase::json;
 use std::collections::BTreeSet;
 
 use cadmpeg_core::json;
 
-use super::fixtures::{self, feature, id, parameter_ref, picked};
+use super::fixtures::{self, parameter_ref};
 use crate::design::construction::SourceMode;
 use crate::design::expr::{self, AddOp, Expression, MulOp, Neutral, Node};
 use crate::design::names::{NameTable, SplitSide, TopoName};
@@ -21,6 +22,7 @@ use crate::design::units::{Duration, Unit, UnitSymbol};
 use crate::geometry::analytic::{CircleCurve, DegenerateCurve, LineCurve};
 use crate::geometry::{InlineCurve, SolvedCurveGeometry, SolvedSurfaceGeometry};
 use crate::math::{Point3, Vector3};
+use crate::test_support::design_root::{feature, id, picked};
 use crate::test_support::round_trip::{read_desktop, refuses, to_value};
 use crate::transform::Transform;
 use crate::units::FinitePoint3;
@@ -47,7 +49,7 @@ fn a_neutral_expression_is_text_with_side_lists() {
 
 #[test]
 fn maps_are_objects_or_sorted_pairs_and_refuse_a_repeated_key() {
-    let mode = fixtures::source_mode();
+    let mode = design_root::source_mode();
     let written = json::to_string(&mode).unwrap();
     assert!(
         written.contains("\"source_settings\":{}"),
@@ -79,10 +81,7 @@ fn maps_are_objects_or_sorted_pairs_and_refuse_a_repeated_key() {
 #[test]
 fn an_omitted_optional_field_refuses_null_and_unknown_fields_are_refused() {
     let tool = json!({"kind": "tool", "value": "test:design:feature#1"});
-    let state = StateRef {
-        configuration: None,
-        of: Evaluated::Tool(feature(1)),
-    };
+    let state = StateRef::new(Evaluated::Tool(feature(1)));
     assert_eq!(to_value(&state), json!({"of": tool}));
     refuses::<StateRef>(&json!({"configuration": null, "of": tool}).to_string());
     refuses::<StateRef>(&json!({"of": tool, "colour": 3}).to_string());
@@ -103,12 +102,12 @@ fn an_omitted_optional_field_refuses_null_and_unknown_fields_are_refused() {
 
 #[test]
 fn a_set_refuses_a_repeated_member_and_an_unsorted_array() {
-    let leaf = to_value(&fixtures::generated(1));
+    let leaf = to_value(&design_root::generated(1));
     let merged = json!({"kind": "merged", "value": {"from": [leaf, leaf]}}).to_string();
     assert!(refuses::<TopoName>(&merged).contains("twice"), "{merged}");
     let mut merged = to_value(&TopoName::Merged {
         feature: None,
-        from: BTreeSet::from([fixtures::generated(1), fixtures::generated(2)]),
+        from: BTreeSet::from([design_root::generated(1), design_root::generated(2)]),
     });
     merged["value"]["from"].as_array_mut().unwrap().reverse();
     let merged = merged.to_string();
@@ -121,7 +120,7 @@ fn a_set_refuses_a_repeated_member_and_an_unsorted_array() {
 #[test]
 fn a_split_states_side_and_piece_as_separate_keys() {
     const NULL_RULE: &str = "this key states a value or is left out; it does not state null";
-    let from = to_value(&fixtures::generated(1));
+    let from = to_value(&design_root::generated(1));
     for (piece, side) in [
         (None, None),
         (Some(3), None),
@@ -130,7 +129,7 @@ fn a_split_states_side_and_piece_as_separate_keys() {
     ] {
         let name = TopoName::Split {
             feature: None,
-            from: Box::new(fixtures::generated(1)),
+            from: Box::new(design_root::generated(1)),
             piece,
             side,
         };
@@ -315,7 +314,7 @@ fn a_native_pick_with_no_name_is_identified_by_its_witness() {
     );
 
     let at_point = Witness {
-        point: Some(fixtures::point(1.0, 0.0, 0.0)),
+        point: Some(design_root::point(1.0, 0.0, 0.0)),
         ..empty.clone()
     };
     let along = Witness {
@@ -328,11 +327,11 @@ fn a_native_pick_with_no_name_is_identified_by_its_witness() {
     assert_eq!(set.as_slice()[0].witness.as_ref(), Some(&along));
 
     let at_zero = Witness {
-        point: Some(fixtures::point(0.0, 0.0, 0.0)),
+        point: Some(design_root::point(0.0, 0.0, 0.0)),
         ..empty.clone()
     };
     let at_negative_zero = Witness {
-        point: Some(fixtures::point(-0.0, 0.0, 0.0)),
+        point: Some(design_root::point(-0.0, 0.0, 0.0)),
         ..empty.clone()
     };
     assert_eq!(
@@ -549,9 +548,9 @@ fn a_pick_resolution_keeps_structured_alias_and_unresolved_forms() {
     ] {
         let mut unresolved = picked(2);
         unresolved.resolution = Some(PickResolution::Unresolved(UnresolvedPick {
-            reason,
             candidates: (reason == UnresolvedPickReason::MultipleCandidates)
                 .then(|| vec![edge.clone()]),
+            ..UnresolvedPick::new(reason)
         }));
         let written = json::to_string(&unresolved).unwrap();
         let back: Picked = read_desktop(&written).unwrap();

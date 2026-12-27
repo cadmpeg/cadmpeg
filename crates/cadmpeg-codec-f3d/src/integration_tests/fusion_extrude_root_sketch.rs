@@ -17,7 +17,7 @@ fn placed(bytes: &[u8], corners: [[f64; 2]; 2]) -> [[f64; 2]; 2] {
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("decode the corpus file");
     let ir = result.ir();
-    let validation = cadmpeg_ir::validate_neutral(ir).unwrap();
+    let validation = cadmpeg_check::validate::validate_neutral(ir).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
 
     let mut held = Vec::new();

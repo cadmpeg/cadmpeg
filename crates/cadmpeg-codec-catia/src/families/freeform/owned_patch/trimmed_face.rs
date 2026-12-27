@@ -14,9 +14,10 @@ use cadmpeg_ir::eval::{self, admission::EvaluationAdmission};
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveGeometry, TrimmedPcurve};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::IncreasingParameterInterval;
+use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FinitePoint2;
 
 use crate::boundary_roles;
@@ -28,6 +29,7 @@ use crate::families::b2::records::{
     b2_circles_from_records, b2_cone_charts, b2_spheres_from_records, owned_edge_nodes,
     owned_torus_charts,
 };
+use crate::families::b5::graph::surface_copy::CopyTail;
 use crate::families::chamfer::{ChamferParameters, ChamferResultKind};
 use crate::families::chart_curve::LineRecord;
 use crate::families::offset_record::OffsetRecord;
@@ -540,10 +542,8 @@ where
         let directrix_rec = self.records.get(directrix_idx)?;
         let (curve_idx, curve_rec, wrapper_range) = if matches!(directrix_rec.class(), 0x23..=0x25)
         {
-            let (pcurve_ref, range) = extrusion::DirectExtrusion::wrapper_curve_ref(
-                directrix_rec.family(),
-                payload(self.bytes, directrix_rec)?,
-            )?;
+            let (pcurve_ref, range) =
+                extrusion::DirectExtrusion::wrapper_curve_ref(payload(self.bytes, directrix_rec)?)?;
             let pcurve_idx = (self.resolve)(directrix_idx, pcurve_ref)?;
             let pcurve_rec = self.records.get(pcurve_idx)?;
             (pcurve_idx, pcurve_rec, range)
@@ -725,48 +725,27 @@ where
     ) -> Option<Carrier<'a>> {
         let mut at = 0;
         let base_ref = allocation_reference(bytes, &mut at)?;
-        let mut view = View::over_retained(bytes.get(at..)?);
-        let u0 = view.f64_le()?;
-        let v0 = view.f64_le()?;
-        let u1 = view.f64_le()?;
-        let v1 = view.f64_le()?;
-        let ords = [
-            view.u32_le()?,
-            view.u32_le()?,
-            view.u32_le()?,
-            view.u32_le()?,
-        ];
-        let mut read_vec = || -> Option<[f64; 3]> {
-            let v = [view.f64_le()?, view.f64_le()?, view.f64_le()?];
-            v.iter().all(|c| c.is_finite()).then_some(v)
-        };
-        let img0 = read_vec()?;
-        let img1 = read_vec()?;
-        let img2 = read_vec()?;
-        let tr = read_vec()?;
-        if !view.is_empty()
-            || !u0.is_finite()
-            || !v0.is_finite()
-            || !u1.is_finite()
-            || !v1.is_finite()
-            || u0 >= u1
-            || v0 >= v1
-            || ords.contains(&0)
-        {
+        let CopyTail {
+            bounds: [u0, v0, u1, v1],
+            ordinals,
+            map,
+        } = CopyTail::read(bytes.get(at..)?, |bytes, at| {
+            let value = View::u32_le_at(bytes, *at)?;
+            *at += size_of::<u32>();
+            Some(value)
+        })?;
+        if u0 >= u1 || v0 >= v1 || ordinals.contains(&0) {
             return None;
         }
-        let [Some(u0_vec), Some(u1_vec), Some(u2_vec)] = [img0, img1, img2].map(|v| {
-            cadmpeg_ir::units::FiniteVector3::new(cadmpeg_ir::math::Vector3::from(v))
-                .and_then(cadmpeg_ir::units::FiniteVector3::unit_nonzero)
-        }) else {
+        let [Some(x), Some(y), Some(z)] = [
+            Vector3::new(1.0, 0.0, 0.0),
+            Vector3::new(0.0, 1.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+        ]
+        .map(|axis| map.apply_vector(axis)?.unit_nonzero()) else {
             return None;
         };
-        cadmpeg_ir::transform::Transform::from_columns([u0_vec, u1_vec, u2_vec])?
-            .rigid_mirrored(ORTHOGONALITY_TOLERANCE)?;
-        let transform = cadmpeg_ir::transform::Transform::from_columns(
-            [img0, img1, img2].map(cadmpeg_ir::math::Vector3::from),
-        )?
-        .with_translation(cadmpeg_ir::units::FiniteVector3::new(tr.into())?);
+        Transform::from_columns([x, y, z])?.rigid_mirrored(ORTHOGONALITY_TOLERANCE)?;
         let base_idx = (self.resolve)(support, base_ref)?;
         let base_rec = self.records.get(base_idx)?;
         if base_idx == support || base_rec.class() == 0x3d {
@@ -774,7 +753,7 @@ where
         }
         let base = self.carrier_inner(ir, base_idx, carriers, refusal, visiting)?;
         let position = self.records[support].byte_offset();
-        let Some(moved) = base.moved(&transform) else {
+        let Some(moved) = base.moved(&map) else {
             refusal.push_surface_copy_unresolved(position);
             return None;
         };

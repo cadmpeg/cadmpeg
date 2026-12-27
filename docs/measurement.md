@@ -429,6 +429,12 @@ Unsupported geometry alone does not count toward `measurement_incomplete`. For e
 
 ### Declared geometry quantities
 
+The STEP reader compares supported assembly and PMI control counts after it
+decodes product structure and PMI. These source assertions add no declared
+measures. Differences emit codec warnings with both numbers; unresolved targets
+and invalid counts remain opaque. Saved-view counts remain opaque. See
+[STEP control counts](formats/step.md#product-structure-assemblies-and-validation-properties).
+
 `check` compares `model.declared_measures` (from STEP validation properties) against measured body quantities (visible solid/sheet bodies for part targets; listed bodies for geometry targets). Scalars agree within `numeric_error + model_uncertainty + precision`; centroids use Euclidean distance with `precision * sqrt(3)`.
 
 - `validation` (or absent `basis`) disagreement -> `declared_measure` error (fails check).

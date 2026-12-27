@@ -14,9 +14,7 @@ use super::super::read::{record, LimitReach, Read};
 use super::Group;
 use crate::design::extrude_travel::LimitGroups;
 use crate::loss::F3dLossCode;
-
-pub(super) const POSE_TRANSLATION_MM: f64 = 1.0e-4;
-pub(super) const POSE_ROTATION: f64 = 1.0e-9;
+use crate::xref::operation_pose::agree;
 
 /// The limit of an Extrude that a face of another occurrence states.
 #[derive(Clone, Copy, PartialEq)]
@@ -92,8 +90,7 @@ pub(super) fn state(
     let Some(picked) = limit.target.placement_in(&limit.own) else {
         return;
     };
-    let stands = placement
-        .is_some_and(|placement| placement.agrees_with(picked, POSE_TRANSLATION_MM, POSE_ROTATION));
+    let stands = placement.is_some_and(|placement| agree(placement, picked));
     if stands && own_confirmed {
         return;
     }

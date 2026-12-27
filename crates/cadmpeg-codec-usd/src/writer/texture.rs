@@ -124,17 +124,24 @@ impl<'ir> Writer<'ir, '_> {
                 Some((input, channel)) => (input, channel.chars().next().unwrap_or('r')),
                 None => (texture.slot.as_str(), 'r'),
             };
-            let slot = TEXTURE_SLOTS.iter().find(|slot| slot.names[0] == input);
-            let file = self.texture_file(texture);
-            let (Some(slot), Some(file)) = (slot, file) else {
+            let Some(slot) = TEXTURE_SLOTS.iter().find(|slot| slot.names[0] == input) else {
                 self.unwritten
                     .reduced_appearances
                     .insert(appearance.id.to_string());
                 continue;
             };
             if out.iter().any(|known| known.input() == slot.names[0]) {
+                self.unwritten
+                    .reduced_appearances
+                    .insert(appearance.id.to_string());
                 continue;
             }
+            let Some(file) = self.texture_file(texture) else {
+                self.unwritten
+                    .reduced_appearances
+                    .insert(appearance.id.to_string());
+                continue;
+            };
             out.push(Planned {
                 slot,
                 channel,
@@ -441,15 +448,29 @@ impl<'ir> Writer<'ir, '_> {
         connections
     }
 
-    pub(super) fn omni_pbr_textures(planned: &[Planned<'_>]) -> Vec<(String, String, String)> {
+    pub(super) fn omni_pbr_textures(
+        planned: &[Planned<'_>],
+    ) -> (Vec<(String, String, String)>, bool) {
         let mut out = Vec::new();
+        let mut mapped = Vec::new();
         for texture in planned {
             let input = texture.slot.names[3];
             if !input.is_empty() {
                 out.push(("asset".to_owned(), input.to_owned(), asset(&texture.file)));
+                mapped.push(texture);
             }
         }
-        if let Some(texture) = planned.iter().find(|texture| texture.transformed()) {
+        let transform = |texture: &Planned<'_>| {
+            (
+                texture.scale().unwrap_or([1.0, 1.0]),
+                texture.translation().unwrap_or([0.0, 0.0]),
+                texture.rotation().unwrap_or(0.0),
+            )
+        };
+        let mut reduced = false;
+        if let Some(texture) = mapped.iter().find(|texture| texture.transformed()) {
+            let shared = transform(texture);
+            reduced = mapped.iter().any(|other| transform(other) != shared);
             out.extend(
                 [
                     texture
@@ -467,6 +488,6 @@ impl<'ir> Writer<'ir, '_> {
                 .map(|(kind, input, value)| (kind.to_owned(), input.to_owned(), value)),
             );
         }
-        out
+        (out, reduced)
     }
 }

@@ -3,6 +3,7 @@
 
 use super::{push_constant_finding, Ctx};
 use crate::history;
+use cadmpeg_f3d_native::native::topology_faults::{topology_faults, TopologyFault};
 use cadmpeg_f3d_native::records::sketch_links::faults::{
     design_link_faults, subentity_tag_faults, LinkFault,
 };
@@ -44,6 +45,24 @@ fn push_link_faults(
             message,
             entity.map(str::to_owned),
         );
+    }
+}
+
+pub(super) fn validate_topology_metadata(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
+    for (fault, ids) in topology_faults(&ctx.ir.geometry, ctx.native) {
+        let message = match fault {
+            TopologyFault::Target => "Fusion topology metadata names a missing record",
+            TopologyFault::Shared => "Fusion topology metadata repeats an earlier record",
+            TopologyFault::Untransformed => {
+                "Fusion transform hints name a body without a transform"
+            }
+            TopologyFault::WireMembers => {
+                "Fusion wire metadata names members that its shell does not hold"
+            }
+        };
+        for id in ids {
+            push_constant_finding(findings, Check::NativeLinks, message, Some(id));
+        }
     }
 }
 

@@ -286,7 +286,7 @@ pub(crate) fn mesh_payload(major: u8, minor: u8, unread_vertices: bool, mapping:
     payload
 }
 
-fn packed_array(records: &[Vec<u8>]) -> Vec<u8> {
+pub(crate) fn packed_array(records: &[Vec<u8>]) -> Vec<u8> {
     let mut body = vec![0x10];
     body.extend((i32::try_from(records.len()).expect("fixture value fits i32")).to_le_bytes());
     body.extend(records.concat());
@@ -321,15 +321,14 @@ fn brep_children(class: [u8; 16], payload: Vec<u8>) -> Vec<u8> {
 fn brep_children_many(children: &[([u8; 16], Vec<u8>)]) -> Vec<u8> {
     let mut body = vec![0x10];
     body.extend((i32::try_from(children.len()).expect("fixture value fits i32")).to_le_bytes());
-    let mut direct = body.clone();
+    let mut classes = Vec::with_capacity(children.len());
     for (class, payload) in children {
         body.extend(1_i32.to_le_bytes());
-        direct.extend(1_i32.to_le_bytes());
+        let start = body.len();
         body.extend(class_wrapper(*class, payload));
+        classes.push(start..body.len());
     }
-    let mut payload = body;
-    payload.extend(crc32fast::hash(&direct).to_le_bytes());
-    test_dump::long_chunk(CHUNKS, 0x4000_8000, &payload)
+    test_dump::crc_chunk_excluding(CHUNKS, 0x4000_8000, &body, &classes)
 }
 
 fn region_array(records: &[Vec<u8>]) -> Vec<u8> {

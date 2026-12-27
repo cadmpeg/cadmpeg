@@ -8,7 +8,10 @@ use crate::test_support::test_prt::ug_part_prt;
 use crate::test_support::test_streams::partition_stream;
 use cadmpeg_parasolid::test_support::fixed_streams::topology_partition_stream;
 
+use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, SketchPlane};
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::topology::{BodyKind, Color};
+use cadmpeg_ir::units::FinitePoint2;
 
 use crate::loss::NxLossCode;
 
@@ -81,6 +84,58 @@ fn ctc_03_exports_the_solid_that_its_body_records_name() {
             (high[axis] - CTC_03_VERTEX_BOX_MM[1][axis]).abs() < CTC_03_VERTEX_BOX_TOLERANCE_MM
         );
     }
+}
+
+/// The part states its lengths in inches, its solid in metres.
+#[test]
+fn ctc_03_sketch_lines_end_on_the_corners_of_its_solid() {
+    const TOLERANCE_MM: f64 = 1e-3;
+    let result = decode_prt(CTC_03.to_vec());
+    let ir = result.ir();
+    let corners = ir
+        .geometry
+        .points
+        .iter()
+        .map(|point| point.position().get())
+        .collect::<Vec<_>>();
+    let mut lines_between_corners = 0;
+    for entity in &ir.design.sketch_entities {
+        let EntityDefinition::Free(PlanarCurve::Line { start, end }) = &entity.definition else {
+            continue;
+        };
+        let sketch = ir
+            .design
+            .sketches
+            .iter()
+            .find(|sketch| sketch.id == entity.sketch)
+            .expect("the sketch of the entity");
+        let SketchPlane::Placed(plane) = &sketch.plane else {
+            continue;
+        };
+        let Some(frame) = &plane.resolved else {
+            continue;
+        };
+        let origin = frame.origin.get();
+        let [x_axis, y_axis] = [frame.x_axis, frame.y_axis].map(Vector3::from);
+        let on_corner = |place: &FinitePoint2| {
+            let place = place.get();
+            let position = [
+                origin.x + place.u * x_axis.x + place.v * y_axis.x,
+                origin.y + place.u * x_axis.y + place.v * y_axis.y,
+                origin.z + place.u * x_axis.z + place.v * y_axis.z,
+            ];
+            corners.iter().any(|corner| {
+                [corner.x, corner.y, corner.z]
+                    .into_iter()
+                    .zip(position)
+                    .all(|(corner, value)| (corner - value).abs() < TOLERANCE_MM)
+            })
+        };
+        if on_corner(start) && on_corner(end) {
+            lines_between_corners += 1;
+        }
+    }
+    assert!(lines_between_corners >= 28, "{lines_between_corners}");
 }
 
 fn rgb(color: Option<Color>) -> Option<[f64; 3]> {

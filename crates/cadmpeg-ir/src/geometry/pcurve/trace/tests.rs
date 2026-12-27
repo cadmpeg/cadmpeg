@@ -6,9 +6,8 @@ use super::*;
 
 fn node(t: f64, uv: [f64; 2], tangent: Option<[f64; 2]>) -> TraceNode {
     TraceNode {
-        t,
-        uv: Point2::new(uv[0], uv[1]),
         tangent: tangent.map(|[u, v]| Point2::new(u, v)),
+        ..TraceNode::new(t, Point2::new(uv[0], uv[1]))
     }
 }
 

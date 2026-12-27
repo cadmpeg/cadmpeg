@@ -248,7 +248,10 @@ pub(super) fn curve_carrier_sequence(
         // curve geometry is the model-space C pointer; the UV B pointer is
         // not a three-dimensional composite segment. This is the same
         // choice made by OCCT's Curve3D transfer path.
-        super::pointer(records.get(&sequence)?, 4)?
+        super::pointer(
+            records.get(&sequence)?,
+            crate::parameter::pointers::CURVE_ON_SURFACE_CURVE,
+        )?
     } else {
         sequence
     };
@@ -1440,7 +1443,7 @@ fn project_with_type_130_policy(
         });
     }
     let mut procedural_admission =
-        cadmpeg_ir::document::procedural::ProceduralAdmission::new(&ir.geometry);
+        cadmpeg_ir::document::procedural::ProceduralIndex::new(&ir.geometry);
 
     let mut index = CompositeIndex::from_ir(ir);
     let join_tolerance = global.minimum_resolution_mm();

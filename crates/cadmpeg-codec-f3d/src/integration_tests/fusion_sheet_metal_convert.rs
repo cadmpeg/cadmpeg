@@ -10,7 +10,7 @@ fn a_converted_plate_passes_the_check_and_states_its_rule_body_and_fixed_face() 
     let result = super::corpus_decode(include_bytes!(
         "../../../../corpus/f3d/convert_to_sheet_metal.f3d"
     ));
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+    let validation = cadmpeg_check::validate::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     let findings = crate::test_support::with_decode_context(|ctx| {
         crate::validate::validate_native(ctx, result.ir()).expect("validate the native namespace")

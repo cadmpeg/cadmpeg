@@ -7,6 +7,7 @@ enum IndexBytes {
     Compact([u8; 2]),
     Word([u8; 3]),
     Packed([u8; 3]),
+    Extended([u8; 4]),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,6 +20,7 @@ impl StateIndexToken {
             [marker @ 0x80..=0x8f, value, ..] => IndexBytes::Compact([*marker, *value]),
             [marker @ (0x90 | 0xf1), a, b, ..] => IndexBytes::Word([*marker, *a, *b]),
             [marker @ 0xa0..=0xaf, a, b, ..] => IndexBytes::Packed([*marker, *a, *b]),
+            [marker @ 0xc0..=0xdf, a, b, c, ..] => IndexBytes::Extended([*marker, *a, *b, *c]),
             _ => return None,
         };
         Some(Self(bytes))
@@ -44,6 +46,21 @@ impl StateIndexToken {
             IndexBytes::Packed([marker, a, b]) => {
                 (u32::from(marker - 0xa0) << 16) | (u32::from(a) << 8) | u32::from(b)
             }
+            IndexBytes::Extended([marker, a, b, c]) => {
+                (u32::from(marker - 0xc0) << 24)
+                    | (u32::from(a) << 16)
+                    | (u32::from(b) << 8)
+                    | u32::from(c)
+            }
+        }
+    }
+
+    /// The object number that the token states. The one-byte form is one more
+    /// than the number, so `00` is none; the longer forms start at 127.
+    pub(super) fn object_number(self) -> Option<u32> {
+        match self.0 {
+            IndexBytes::Direct(value) => value.checked_sub(1).map(u32::from),
+            _ => Some(self.value()),
         }
     }
 
@@ -52,6 +69,7 @@ impl StateIndexToken {
             IndexBytes::Direct(_) => 1,
             IndexBytes::Compact(_) => 2,
             IndexBytes::Word(_) | IndexBytes::Packed(_) => 3,
+            IndexBytes::Extended(_) => 4,
         }
     }
 
@@ -60,8 +78,31 @@ impl StateIndexToken {
             IndexBytes::Direct(value) => std::slice::from_ref(value),
             IndexBytes::Compact(bytes) => bytes,
             IndexBytes::Word(bytes) | IndexBytes::Packed(bytes) => bytes,
+            IndexBytes::Extended(bytes) => bytes,
         }
     }
+}
+
+pub(super) fn read_framed_row<T>(
+    bytes: &[u8],
+    at: usize,
+    base: usize,
+    open: u8,
+    close: u8,
+    body: impl FnOnce(&[u8], &mut usize) -> Option<T>,
+) -> Option<(usize, T)> {
+    let tail = bytes.get(at..)?;
+    if tail.first() != Some(&open) {
+        return None;
+    }
+    let mut cursor = 1;
+    let value = body(tail, &mut cursor)?;
+    if tail.get(cursor) != Some(&close) {
+        return None;
+    }
+    let offset = base.checked_add(at)?;
+    offset.checked_add(cursor + 1)?;
+    Some((offset, value))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

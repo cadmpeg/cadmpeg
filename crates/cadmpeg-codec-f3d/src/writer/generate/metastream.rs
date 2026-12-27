@@ -7,8 +7,9 @@ use std::collections::BTreeSet;
 use cadmpeg_core::CodecError;
 
 use super::presentation::GeneratedDesignType;
-use super::records::{native_lp_ascii, native_lp_utf16};
+use super::records::native_lp_ascii;
 use crate::metastream::RecordIndexEntry;
+use cadmpeg_f3d_native::bytes::{push_count, push_lp_utf16};
 
 const NO_ASSET_GUID: &str = "00000000-0000-0000-0000-000000000000";
 
@@ -37,7 +38,7 @@ impl GeneratedMetaStream<'_> {
         let mut out = Vec::new();
         native_lp_ascii(&mut out, self.header.name)?;
         out.extend_from_slice(&self.header.id.to_le_bytes());
-        native_lp_utf16(&mut out, NO_ASSET_GUID)?;
+        push_lp_utf16(&mut out, NO_ASSET_GUID)?;
         out.extend_from_slice(&SERIALIZER_MAGIC.to_le_bytes());
         for word in self.header.generation {
             out.extend_from_slice(&word.to_le_bytes());
@@ -47,7 +48,7 @@ impl GeneratedMetaStream<'_> {
         out.extend_from_slice(&self.header.type_code.to_le_bytes());
         out.extend_from_slice(&0u32.to_le_bytes());
 
-        write_count(&mut out, self.types.len(), "type table")?;
+        push_count(&mut out, self.types.len(), "Design MetaStream type table")?;
         let mut registered = BTreeSet::new();
         for row in self.types {
             native_lp_ascii(&mut out, row.type_guid.as_str())?;
@@ -61,14 +62,18 @@ impl GeneratedMetaStream<'_> {
                 )));
             }
             native_lp_ascii(&mut out, &row.module)?;
-            write_count(&mut out, row.entity_ids.len(), "type row")?;
+            push_count(&mut out, row.entity_ids.len(), "Design MetaStream type row")?;
             for id in &row.entity_ids {
                 out.extend_from_slice(&id.to_le_bytes());
             }
             registered.extend(row.entity_ids.iter().copied());
         }
 
-        write_count(&mut out, self.named.len(), "named-entity list")?;
+        push_count(
+            &mut out,
+            self.named.len(),
+            "Design MetaStream named-entity list",
+        )?;
         for id in self.named {
             out.extend_from_slice(&u64::from(*id).to_le_bytes());
         }
@@ -96,7 +101,7 @@ fn write_index(
     index: &str,
     (admitted, requirement): (&BTreeSet<u64>, &str),
 ) -> Result<BTreeSet<u64>, CodecError> {
-    write_count(out, entries.len(), "record index")?;
+    push_count(out, entries.len(), "Design MetaStream record index")?;
     if !entries.is_sorted_by(|before, after| before.bulk_offset < after.bulk_offset) {
         return Err(CodecError::malformed(format_args!(
             "generated Design {index} offsets are not strictly increasing"
@@ -120,14 +125,4 @@ fn write_index(
         out.extend_from_slice(&entry.bulk_offset.to_le_bytes());
     }
     Ok(indexed)
-}
-
-fn write_count(out: &mut Vec<u8>, length: usize, run: &str) -> Result<(), CodecError> {
-    let count = u32::try_from(length).map_err(|_| {
-        CodecError::NotImplemented(format!(
-            "a Design MetaStream {run} exceeds u32::MAX entries"
-        ))
-    })?;
-    out.extend_from_slice(&count.to_le_bytes());
-    Ok(())
 }

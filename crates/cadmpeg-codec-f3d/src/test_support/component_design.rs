@@ -13,13 +13,52 @@ use crate::test_support::remove_instance::{
 };
 use crate::test_support::streams_fixture::design_metastream_with_magic;
 use crate::test_support::timeline_fixture::{append_timeline, TIMELINE_TYPE};
-use crate::test_support::{indexed_header, local_reference, lp_ascii, lp_utf16};
+use crate::test_support::{
+    indexed_header, local_reference, lp_ascii, lp_utf16, push_reference_u64,
+};
 
 /// The owner collection of a Remove and its occurrence relation.
 const OWNER_COLLECTION: u64 = 700;
 
 pub(crate) fn nested_local_component_design(body_owners: &[u64]) -> (Vec<u8>, Vec<u8>) {
-    component_design(body_owners, true, &[], &[], None, 1234)
+    nested_local_component_design_with(body_owners, &[], &[])
+}
+
+/// The carrier of the body map of a component design.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum BodyMapForm {
+    Modern,
+    Snapshot,
+}
+
+impl BodyMapForm {
+    /// The basename of the BREP blob that the body map names.
+    pub(crate) fn blob_name(self) -> &'static str {
+        match self {
+            Self::Modern => "BREP.module.smbh",
+            Self::Snapshot => "BREP.module.smb",
+        }
+    }
+}
+
+/// The body-presentation record of a component design, and its body map.
+#[derive(Clone, Copy)]
+pub(crate) struct ComponentBody<'a> {
+    pub(crate) map: BodyMapForm,
+    /// The version of the record type.
+    pub(crate) version: u32,
+    /// The bytes after the indexed header of the record.
+    pub(crate) payload: &'a [u8],
+}
+
+impl<'a> ComponentBody<'a> {
+    fn modern(payload: &'a [u8]) -> Self {
+        Self {
+            map: BodyMapForm::Modern,
+            version: body_type().2,
+            payload,
+        }
+    }
 }
 
 pub(crate) struct ExtraRecord {
@@ -35,7 +74,15 @@ pub(crate) fn nested_local_component_design_with(
     body_payload: &[u8],
     extra: &[ExtraRecord],
 ) -> (Vec<u8>, Vec<u8>) {
-    component_design(body_owners, true, body_payload, extra, None, 1234)
+    nested_local_component_design_with_body(body_owners, ComponentBody::modern(body_payload), extra)
+}
+
+pub(crate) fn nested_local_component_design_with_body(
+    body_owners: &[u64],
+    body: ComponentBody<'_>,
+    extra: &[ExtraRecord],
+) -> (Vec<u8>, Vec<u8>) {
+    component_design(body_owners, true, body, extra, None, 1234)
 }
 
 pub(crate) fn removed_component_design(
@@ -44,17 +91,24 @@ pub(crate) fn removed_component_design(
     magic: u32,
     extra: &[ExtraRecord],
 ) -> (Vec<u8>, Vec<u8>) {
-    component_design(&[300], true, &[], extra, Some((carrier, state)), magic)
+    let body = ComponentBody::modern(&[]);
+    component_design(&[300], true, body, extra, Some((carrier, state)), magic)
 }
 
 fn component_design(
     body_owners: &[u64],
     placements: bool,
-    body_payload: &[u8],
+    ComponentBody {
+        map,
+        version,
+        payload: body_payload,
+    }: ComponentBody<'_>,
     extra: &[ExtraRecord],
     remove: Option<(u64, State)>,
     magic: u32,
 ) -> (Vec<u8>, Vec<u8>) {
+    let mut body_row = body_type();
+    body_row.2 = version;
     let mut bulk = Vec::new();
     let mut records = Vec::new();
     for (record, root, context) in [
@@ -138,15 +192,37 @@ fn component_design(
             bulk.extend_from_slice(&[0; 2]);
         }
     }
-    records.push((500, u64_from_index(bulk.len())));
-    indexed_header(&mut bulk, *b"258", 500);
-    bulk.extend_from_slice(&[0; crate::design::body::GENERATED_BODY_MAP_ZERO_PREFIX_LEN]);
+    let carrier_entity = match map {
+        BodyMapForm::Modern => 500_u64,
+        BodyMapForm::Snapshot => 498,
+    };
+    records.push((carrier_entity, u64_from_index(bulk.len())));
+    match map {
+        BodyMapForm::Modern => {
+            indexed_header(&mut bulk, *b"258", 500);
+            bulk.extend_from_slice(&[0; crate::design::body::GENERATED_BODY_MAP_ZERO_PREFIX_LEN]);
+        }
+        BodyMapForm::Snapshot => {
+            lp_ascii(&mut bulk, "258");
+            bulk.extend_from_slice(&carrier_entity.to_le_bytes());
+            bulk.extend_from_slice(&[0; 6]);
+            push_reference_u64(&mut bulk, carrier_entity + 1);
+        }
+    }
     bulk.extend_from_slice(&1_u32.to_le_bytes());
     bulk.extend_from_slice(&42_u64.to_le_bytes());
     bulk.extend_from_slice(&350_u64.to_le_bytes());
-    bulk.extend_from_slice(&1793_u64.to_le_bytes());
-    bulk.extend_from_slice(&0_u32.to_le_bytes());
-    lp_utf16(&mut bulk, "BREP.module.smbh");
+    match map {
+        BodyMapForm::Modern => {
+            bulk.extend_from_slice(&1793_u64.to_le_bytes());
+            bulk.extend_from_slice(&0_u32.to_le_bytes());
+        }
+        BodyMapForm::Snapshot => {
+            push_reference_u64(&mut bulk, 501);
+            bulk.push(0);
+        }
+    }
+    lp_utf16(&mut bulk, map.blob_name());
     let body_start = bulk.len();
     let mut body_header = Vec::new();
     indexed_header(&mut body_header, *b"261", 350);
@@ -162,6 +238,16 @@ fn component_design(
         .iter()
         .map(|record| [u64::from(record.entity)])
         .collect::<Vec<_>>();
+    let carriers = [carrier_entity];
+    // The list entity of a snapshot map follows its carrier.
+    let lists = [carrier_entity + 1];
+    let (carrier, carrier_version) = match map {
+        BodyMapForm::Modern => (
+            crate::design::body::BODY_MAP_CARRIER_TYPE_GUID,
+            crate::design::body::BODY_MAP_CARRIER_TYPE_VERSION,
+        ),
+        BodyMapForm::Snapshot => (crate::design::body::SNAPSHOT_BODY_MAP_CARRIER_TYPE_GUID, 1),
+    };
     let removal_records = [u64::from(RELATION), u64::from(REMOVE)];
     let mut types: Vec<(&str, &str, u32, &str, &[u64])> = vec![
         (
@@ -179,11 +265,11 @@ fn component_design(
             &placement_records,
         ),
         (
-            crate::design::body::BODY_MAP_CARRIER_TYPE_GUID,
+            carrier,
             crate::design::body::BODY_MAP_CARRIER_BASE_TYPE_GUID,
-            crate::design::body::BODY_MAP_CARRIER_TYPE_VERSION,
+            carrier_version,
             "Body",
-            &[500],
+            &carriers,
         ),
         (
             "00000000-0000-4000-8000-000000000011",
@@ -193,7 +279,7 @@ fn component_design(
             &[101, 201, 301],
         ),
         container_type(&containers),
-        body_type(),
+        body_row,
     ];
     let mut paired_records = Vec::new();
     if let Some((carrier, state)) = remove {
@@ -271,6 +357,15 @@ fn component_design(
             record.version,
             record.module,
             entities.as_slice(),
+        ));
+    }
+    if matches!(map, BodyMapForm::Snapshot) {
+        types.push((
+            crate::design::body::SNAPSHOT_BODY_LIST_TYPE_GUID,
+            "",
+            0,
+            "Body",
+            &lists,
         ));
     }
     let meta = with_secondary_records(
