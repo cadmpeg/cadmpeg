@@ -37,7 +37,7 @@ pub(super) fn read(
     if sections.len() < 2 {
         return Ok(None);
     }
-    let max_degree = if super::property(properties, "MaxDegree").is_some() {
+    let max_degree = if crate::native::property(properties, "MaxDegree").is_some() {
         Some(required!(super::integer_property(
             ctx,
             properties,
@@ -56,7 +56,7 @@ pub(super) fn read(
         required!(super::bool_selector(ctx, properties, "Solid", true)?)
     };
     let ruled = required!(super::bool_selector(ctx, properties, "Ruled", false)?);
-    let linearize = if super::property(properties, "Linearize").is_some() && !part_design {
+    let linearize = if crate::native::property(properties, "Linearize").is_some() && !part_design {
         Some(required!(super::bool_selector(
             ctx,
             properties,

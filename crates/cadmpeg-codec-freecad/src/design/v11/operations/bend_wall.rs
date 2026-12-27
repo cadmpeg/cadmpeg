@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sheet-metal walls stated from the records their properties stored.
 
-use std::collections::BTreeMap;
-
 use cadmpeg_ir::design::ops::sheet_metal::{
     BendAllowance, BendSet, BendSpec, CornerSeamForm, Flange, FlangeHeight, FlangeWidth,
     RadiusSide, Relief, ReliefShape, SheetMetal, SheetMetalKind,
@@ -95,11 +93,10 @@ pub(super) fn wall(
             ReliefLabel::Round => cadmpeg_core::nonblank_literal!("fcstd:Round"),
         })),
         width: Some(stating.dimension("reliefw", relief.width, relief.width.get())),
-        width_ratio: None,
         depth: Some(stating.dimension("reliefd", relief.depth, relief.depth.get())),
+        ..Relief::new()
     });
     let flange = Flange {
-        edges: stating.ordered_selection(&read.edges),
         height: Some(FlangeHeight::Distance(stating.dimension(
             "length",
             read.length,
@@ -107,22 +104,23 @@ pub(super) fn wall(
         ))),
         angle: Some(stating.dimension("angle", read.angle, read.angle.get())),
         width: Some(width),
-        bend: BendSpec {
-            radius: Some(stating.dimension("radius", read.radius.into(), read.radius.get())),
-            radius_side: Some(RadiusSide::Inside),
-            relief,
-        },
-        rule: None,
         height_datum: Some(read.datum),
         position: Some(read.position),
         corner,
-        outline: None,
+        ..Flange::new(
+            stating.ordered_selection(&read.edges),
+            BendSpec {
+                radius: Some(stating.dimension("radius", read.radius.into(), read.radius.get())),
+                radius_side: Some(RadiusSide::Inside),
+                relief,
+                ..BendSpec::new()
+            },
+        )
     };
     let operation = FeatureOperation::SheetMetal(Box::new(SheetMetal {
-        kind: SheetMetalKind::Flange(flange),
         allowance,
         native_options,
-        source_settings: BTreeMap::new(),
+        ..SheetMetal::new(SheetMetalKind::Flange(flange))
     }));
     (operation, false)
 }
@@ -138,16 +136,14 @@ pub(super) fn unfold(
         stating.feature, flat.developed, flat.wall
     )));
     FeatureOperation::SheetMetal(Box::new(SheetMetal {
-        kind: SheetMetalKind::Unfold {
-            fixed: fixed_face(read, flat, stating),
-            bends: Some(BendSet::All),
-        },
-        allowance: None,
         native_options: NativeOptions::from([(
             cadmpeg_ir::codec_name!("fcstd:unfold"),
             NativeOption::Bool(stating.flag("unfold", true)),
         )]),
-        source_settings: BTreeMap::new(),
+        ..SheetMetal::new(SheetMetalKind::Unfold {
+            fixed: fixed_face(read, flat, stating),
+            bends: Some(BendSet::All),
+        })
     }))
 }
 

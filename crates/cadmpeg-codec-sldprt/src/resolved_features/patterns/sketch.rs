@@ -3,8 +3,9 @@
 use super::{Feature, Object, SketchPattern};
 use crate::resolved_features::selections::component_profile_record_at;
 use crate::resolved_features::sweeps::read::class_body;
+use crate::sole::sole;
+use crate::stored;
 use cadmpeg_core::decode::View;
-use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::units::FinitePoint3;
 
 pub(super) fn layouts<'a>(object: &Object<'a>, records: &[&'a Feature]) -> Vec<SketchPattern<'a>> {
@@ -44,12 +45,12 @@ pub(super) fn layouts<'a>(object: &Object<'a>, records: &[&'a Feature]) -> Vec<S
 }
 
 fn unique_sketch<'a>(records: &[&'a Feature], parent: &str, source: u32) -> Option<&'a Feature> {
-    let mut matching = records.iter().copied().filter(|record| {
+    let matching = records.iter().copied().filter(|record| {
         record.parent == parent
             && record.source_value() == Some(source)
             && record.input_class.as_deref() == Some("moProfileFeature_c")
     });
-    matching.next().filter(|_| matching.next().is_none())
+    sole(matching)
 }
 
 fn reference(bytes: &[u8]) -> Option<FinitePoint3> {
@@ -61,11 +62,7 @@ fn reference(bytes: &[u8]) -> Option<FinitePoint3> {
     {
         return None;
     }
-    FinitePoint3::new(Point3::new(
-        View::f64_le_at(frame, tail::X)? * 1000.0,
-        View::f64_le_at(frame, tail::Y)? * 1000.0,
-        View::f64_le_at(frame, tail::Z)? * 1000.0,
-    ))
+    stored::millimetres(stored::triple(frame, tail::POINT)?)
 }
 
 #[cfg(test)]
@@ -75,6 +72,7 @@ mod tests {
         component_profile_source_placements as placement,
         component_source_two_handle_record as source, sketch_pattern_reference_tail as tail,
     };
+    use cadmpeg_ir::math::Point3;
 
     #[test]
     fn a_profile_source_requires_one_matching_sketch() {
@@ -95,9 +93,8 @@ mod tests {
     fn the_stored_reference_position_does_not_require_a_known_selection_kind() {
         let mut bytes = vec![0; tail::LEN];
         bytes[tail::KIND..tail::KIND + 4].copy_from_slice(&987_u32.to_le_bytes());
-        for (offset, value) in [(tail::X, 0.002_f64), (tail::Y, -0.003), (tail::Z, 0.004)] {
-            bytes[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
-        }
+        let point = [0.002_f64, -0.003, 0.004].map(f64::to_le_bytes);
+        bytes[tail::POINT..tail::ZERO_TAIL].copy_from_slice(point.as_flattened());
         let position = reference(&bytes).unwrap();
         assert_eq!(position.get(), Point3::new(2.0, -3.0, 4.0));
         bytes[tail::SEPARATOR] = 1;

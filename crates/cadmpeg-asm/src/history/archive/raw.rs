@@ -22,9 +22,9 @@ use super::summary::{
     RecordKindTag, SparseChunk,
 };
 use crate::history::{
-    after_state_separator, delta_state_offsets, inserted_count_of_changes, read_delta_state,
-    snapshot_revision_ids, BulletinBoardItem, DeltaStateHeader, DeltaStateView, EntityChange,
-    StateRecordView, ACTIVE_DATA_END, HISTORY_SECTION_END,
+    after_state_separator, delta_state_offsets, dense_revision_slots, inserted_count_of_changes,
+    read_delta_state, snapshot_revision_ids, BulletinBoardItem, DeltaStateHeader, DeltaStateView,
+    EntityChange, StateRecordView, ACTIVE_DATA_END, HISTORY_SECTION_END,
 };
 use crate::kernel_header::RefWidth;
 use crate::sab::{RecordScan, RecordScanner, RecordSink, ScanToken, Token};
@@ -80,6 +80,7 @@ pub struct RevisionMeta {
     estimated_string_bytes: u32,
     chunk_count: u32,
     flags: u16,
+    header_len: u16,
     attr_layout: u8,
     attr_next: Option<SlotId>,
     attr_owner: Option<SlotId>,
@@ -159,6 +160,13 @@ impl RevisionMeta {
     #[must_use]
     pub const fn flags(&self) -> u16 {
         self.flags
+    }
+
+    /// Byte length of the record header up to the first payload byte when
+    /// precomputed during framing, else `0`.
+    #[must_use]
+    pub const fn header_len(&self) -> u16 {
+        self.header_len
     }
 
     /// Whether every bit of `flag` is set.
@@ -874,7 +882,13 @@ impl<'t, 'g, 'c, 'a> RecordIndexer<'t, 'g, 'c, 'a> {
 
     /// Close the record's streaming state and return its metadata, with the
     /// slot and references still raw revision identifiers.
-    fn finish(mut self, name: &str, byte_start: usize, byte_end: usize) -> Option<RevisionMeta> {
+    fn finish(
+        mut self,
+        name: &str,
+        byte_start: usize,
+        byte_end: usize,
+        header_len: u16,
+    ) -> Option<RevisionMeta> {
         if matches!(self.binder, BinderRefState::Ref) {
             if let Some(tables) = self.tables.as_deref_mut() {
                 tables.binder_refs.push(None);
@@ -962,6 +976,7 @@ impl<'t, 'g, 'c, 'a> RecordIndexer<'t, 'g, 'c, 'a> {
             estimated_string_bytes: u32::try_from(string_bytes).ok()?,
             chunk_count: u32::try_from(self.chunk_index).ok()?,
             flags,
+            header_len,
             attr_layout: AttributeBase::to_bits(layout),
             attr_next,
             attr_owner,
@@ -1195,7 +1210,7 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
             let RecordScan::Record { end } = scanner.scan(pos, &mut sink)? else {
                 break;
             };
-            let meta = sink.finish(scanner.name(), pos, end);
+            let meta = sink.finish(scanner.name(), pos, end, scanner.header_len());
             self.charge(index + 1, &mut admitted)?;
             if !each(&mut self.tables, scanner.name(), pos, end, meta) {
                 self.tables.rollback(mark);
@@ -1396,7 +1411,7 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
                 break;
             };
             if index_it {
-                match sink.finish(scanner.name(), pos, end) {
+                match sink.finish(scanner.name(), pos, end, scanner.header_len()) {
                     Some(meta) => metas.push(meta),
                     None => return Ok(None),
                 }
@@ -1440,38 +1455,16 @@ type Resolved = (
     HashSet<SlotId, FastBuildHasher>,
 );
 
-/// Stage A: map every revision to its slot from `0..active` and the old
-/// references of all changes, refusing a revision two changes place. Stage
-/// B: resolve every non-negative reference, refusing one that names no
-/// placed revision. Both stages refuse exactly what `resolve_revisions`
-/// refuses.
+/// Stage A: map every revision to its slot with [`dense_revision_slots`].
+/// Stage B: resolve every non-negative reference, refusing one that names no
+/// placed revision.
 fn resolve(
     mut tables: Tables,
     active: usize,
     mut meta: Vec<RevisionMeta>,
     changes: &[EntityChange],
 ) -> Option<Resolved> {
-    let total = meta.len();
-    let mut rev_to_slot: Vec<Option<SlotId>> = Vec::with_capacity(total);
-    for index in 0..total {
-        rev_to_slot.push(if index < active {
-            SlotId::new(i64::try_from(index).ok()?)
-        } else {
-            None
-        });
-    }
-    for change in changes {
-        let Some(old) = change.old_ref() else {
-            continue;
-        };
-        let cell = rev_to_slot.get_mut(usize::try_from(old).ok()?)?;
-        if cell
-            .replace(SlotId::new(change.new_ref().unwrap_or(old))?)
-            .is_some()
-        {
-            return None;
-        }
-    }
+    let rev_to_slot = dense_revision_slots(active, &meta, changes)?;
     let map = |raw: i64| -> Option<SlotId> { *rev_to_slot.get(usize::try_from(raw).ok()?)? };
     let refs = tables
         .refs

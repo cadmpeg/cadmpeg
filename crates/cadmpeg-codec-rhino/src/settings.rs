@@ -17,7 +17,9 @@ use crate::chunks::{
     checked_count_bytes, checksum_note, chunk_at, direct_checksum_note, warn_checksum,
     warn_direct_checksum, ArchiveVersion, BoundedReader, FramingError,
 };
-use crate::class_wrapper::{parse_class_wrapper_with_userdata, ClassUserdata, UserdataDescriptor};
+use crate::class_wrapper::{
+    parse_class_wrapper_with_userdata, userdata_records, ClassUserdata, UserdataSource,
+};
 use crate::records::{OpaqueRecord, Record, Table};
 use crate::wire::{finite, read_finite, read_uuid_list, uuid, DecoderBound, Uuid};
 
@@ -2051,9 +2053,7 @@ pub(crate) fn parse_direct_linetype<'a>(
     let (chunk, mut payload, version) =
         begin_direct_object(data, reader, archive, "embedded linetype")?;
     let mut children = Vec::new();
-    if (archive.value() < 60 && version != (1, 1))
-        || (archive.value() >= 60 && (version.0 != 2 || version.1 < 1))
-    {
+    if !matches!(version.0, 1 | 2) || version.1 < 0 {
         return Err(FramingError::unsupported(
             payload.position(),
             "unsupported embedded linetype version",
@@ -2330,39 +2330,38 @@ fn parse_layer(
         per_viewport_settings: Vec::new(),
     };
     let mut source_requires_opaque = serialized_id.is_some_and(super::wire::Uuid::is_nil);
-    if let Some(descriptor) =
-        userdata
-            .iter()
-            .filter_map(UserdataDescriptor::known)
-            .find(|descriptor| {
-                descriptor.class_uuid == LAYER_EXTENSIONS
-                    && descriptor.item_uuid == LAYER_EXTENSIONS
-            })
+    if let Some(descriptor) = userdata_records(
+        &userdata,
+        LAYER_EXTENSIONS,
+        LAYER_EXTENSIONS,
+        UserdataSource::Any,
+    )
+    .next()
     {
         let warnings_before = warnings.len();
-        match parse_layer_extensions(
+        let parsed = parse_layer_extensions(
             data,
             descriptor,
             archive,
             layer.hierarchy.map(|hierarchy| hierarchy.parent_id),
             warnings,
-        ) {
-            Ok(settings) => {
+        );
+        let damaged = warnings[warnings_before..]
+            .iter()
+            .any(|warning| warning.code == Some(crate::loss::RhinoLossCode::IntegrityFailure));
+        match warnings.optional(
+            parsed,
+            None,
+            format_args!(
+                "layer per-viewport userdata at offset {} could not be transferred",
+                descriptor.range.start
+            ),
+        )? {
+            Some(settings) => {
                 layer.per_viewport_settings = settings;
-                if warnings[warnings_before..].iter().any(|warning| {
-                    warning.code == Some(crate::loss::RhinoLossCode::IntegrityFailure)
-                }) {
-                    source_requires_opaque = true;
-                }
+                source_requires_opaque |= damaged;
             }
-            Err(FramingError::Resource(limit)) => return Err(FramingError::Resource(limit)),
-            Err(error) => {
-                source_requires_opaque = true;
-                warnings.push(format_args!(
-                    "layer per-viewport userdata at offset {} could not be transferred: {error}",
-                    descriptor.range.start
-                ));
-            }
+            None => source_requires_opaque = true,
         }
     }
     if version.1 >= 10 {

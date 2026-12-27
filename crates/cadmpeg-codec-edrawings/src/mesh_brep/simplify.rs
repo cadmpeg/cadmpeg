@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Choice of the vertices that survive as B-rep vertices.
 
-use super::geom::{point_segment_distance, to_usize, Slot, NONE};
+use cadmpeg_ir::math::array::segment_distance;
+
+use super::geom::{to_usize, Slot, NONE};
 use super::loops::Loops;
 use super::mesh::Mesh;
 use super::{MeshBrepError, COLLINEAR_TOLERANCE_MM};
@@ -155,7 +157,7 @@ pub(super) fn douglas_peucker(
         let mut worst_distance = COLLINEAR_TOLERANCE_MM;
         for index in low + 1..high {
             let p = *mesh.pos.slot(to_usize(*chain.slot(index)?)?)?;
-            let distance = point_segment_distance(p, a, b);
+            let distance = segment_distance(p, a, b);
             if distance > worst_distance {
                 worst_distance = distance;
                 worst = Some(index);

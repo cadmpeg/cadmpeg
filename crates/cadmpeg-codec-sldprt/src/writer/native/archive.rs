@@ -70,24 +70,17 @@ impl Archive {
         }
     }
 
-    pub(super) fn count16(&mut self, value: usize, field: &'static str) -> u16 {
-        match u16::try_from(value) {
-            Ok(count) => count,
-            Err(_) => {
-                self.overflow.get_or_insert(field);
-                0
-            }
-        }
-    }
-
-    pub(super) fn count32(&mut self, value: usize, field: &'static str) -> u32 {
-        match u32::try_from(value) {
-            Ok(count) => count,
-            Err(_) => {
-                self.overflow.get_or_insert(field);
-                0
-            }
-        }
+    /// `value` as the integer of its field, or `0` and the refusal of
+    /// [`Self::finish`] where it does not fit.
+    pub(super) fn count<T: TryFrom<usize> + Default>(
+        &mut self,
+        value: usize,
+        field: &'static str,
+    ) -> T {
+        T::try_from(value).unwrap_or_else(|_| {
+            self.overflow.get_or_insert(field);
+            T::default()
+        })
     }
 
     pub(super) fn len(&self) -> usize {
@@ -107,7 +100,7 @@ impl Archive {
             self.map.next += 1;
             self.u16(u16::MAX);
             self.u16(schema);
-            let name = self.count16(class.len(), "class name");
+            let name = self.count(class.len(), "class name");
             self.u16(name);
             self.bytes.extend_from_slice(class.as_bytes());
         }
@@ -117,21 +110,19 @@ impl Archive {
     }
 
     fn tag(&mut self, index: u32) {
-        match u16::try_from(index) {
-            Ok(short) if short < LONG_TAG => self.u16(0x8000 | short),
-            _ => {
-                self.u16(LONG_TAG);
-                self.u32(0x8000_0000 | index);
-            }
-        }
+        self.index(index, 0x8000, 0x8000_0000);
     }
 
     pub(super) fn reference(&mut self, index: u32) {
+        self.index(index, 0, 0);
+    }
+
+    fn index(&mut self, index: u32, short_tag: u16, long_tag: u32) {
         match u16::try_from(index) {
-            Ok(short) if short < LONG_TAG => self.u16(short),
+            Ok(short) if short < LONG_TAG => self.u16(short_tag | short),
             _ => {
                 self.u16(LONG_TAG);
-                self.u32(index);
+                self.u32(long_tag | index);
             }
         }
     }
@@ -161,7 +152,6 @@ impl Archive {
     }
 
     pub(super) fn f64(&mut self, value: f64) {
-        let value = if value == 0.0 { 0.0 } else { value };
         self.bytes.extend_from_slice(&value.to_le_bytes());
     }
 
@@ -194,7 +184,7 @@ impl Archive {
             Ok(short) if short < LONG_STRING => self.u8(short),
             _ => {
                 self.u8(LONG_STRING);
-                let length = self.count16(units.len(), "CString length");
+                let length = self.count(units.len(), "CString length");
                 self.u16(length);
             }
         }

@@ -31,7 +31,7 @@ fn a_stated_general_tolerance_is_dropped_and_the_characteristic_is_written() {
                 lower: FiniteReal::new(-0.1).expect("finite lower"),
                 upper: FiniteReal::new(0.1).expect("finite upper"),
             })),
-            angular: None,
+            ..GeneralTolerance::new()
         });
         definition.id.as_str().to_owned()
     };

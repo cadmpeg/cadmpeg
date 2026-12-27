@@ -247,10 +247,12 @@ fn a_dimension_without_a_scalar_takes_the_loose_parameter_of_its_name() {
     );
     let native = crate::test_support::native::sldprt_native(&ir);
     let histories = &native.feature_histories;
-    let mut exact = crate::resolved_features::profiles::ExactProfiles::default();
-    exact.loose_parameters = [("D1", 0.01), ("D2", 0.01), ("D3", 0.02)]
-        .map(|(name, length)| (name.to_owned(), length))
-        .to_vec();
+    let exact = crate::resolved_features::profiles::ExactProfiles {
+        loose_parameters: [("D1", 0.01), ("D2", 0.01), ("D3", 0.02)]
+            .map(|(name, length)| (name.to_owned(), length))
+            .to_vec(),
+        ..Default::default()
+    };
     let mut decoded = nothing_decoded();
     decoded.hold_loose_parameters(histories, &exact);
     let readings = Readings::new(

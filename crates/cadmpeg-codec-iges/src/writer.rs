@@ -9,7 +9,7 @@ use crate::card::write::CardWriter;
 use crate::directory::{integer_field, render_field};
 use crate::entities::curve_conversion::{ANGULAR_TOLERANCE, TURN_ARCS};
 use crate::entities::geometry::{
-    classify_control_point_plane, curve_is_line, spline_endpoints_coincide, spline_plane_tolerance,
+    classify_control_point_plane, curve_is_line, distance_coincides, spline_plane_tolerance,
     ControlPointPlane,
 };
 use crate::entities::surfaces::surface_boundary_is_closed;
@@ -191,8 +191,8 @@ fn body(
         let mut body = ExportBody::new(
             bytes,
             EntityCensus {
-                basis: CensusBasis::TargetRecords,
                 counts: cadmpeg_ir::CensusKey::count_map(counts),
+                ..EntityCensus::new(CensusBasis::TargetRecords)
             },
             write_path,
             coverage,
@@ -1601,13 +1601,8 @@ fn has_brep_topology(ir: &CadIr) -> bool {
     }) {
         return true;
     }
-    let mut edge_use_counts = BTreeMap::new();
-    for coedge in &ir.geometry.coedges {
-        *edge_use_counts
-            .entry(coedge.edge.as_str())
-            .or_insert(0_usize) += 1;
-    }
-    if edge_use_counts.values().any(|count| *count > 1) {
+    let used_edges = ir.geometry.coedges.iter().map(|coedge| &coedge.edge);
+    if !cadmpeg_core::decode::repeated_keys(used_edges).is_empty() {
         return true;
     }
     if ir.geometry.bodies.iter().any(|body| {
@@ -1620,11 +1615,8 @@ fn has_brep_topology(ir: &CadIr) -> bool {
     }) {
         return true;
     }
-    let mut shell_face_counts = BTreeMap::new();
-    for face in &ir.geometry.faces {
-        *shell_face_counts.entry(&face.shell).or_insert(0_usize) += 1;
-    }
-    shell_face_counts.values().any(|count| *count > 1)
+    let face_shells = ir.geometry.faces.iter().map(|face| &face.shell);
+    !cadmpeg_core::decode::repeated_keys(face_shells).is_empty()
 }
 
 const NAMED_CARRIERS: usize = 3;
@@ -8111,9 +8103,8 @@ fn state_spline_claims(
                         ControlPointPlane::NonPlanar | ControlPointPlane::NoUniquePlane => None,
                     },
                 );
-                let closed = endpoint_distance.is_some_and(|distance| {
-                    spline_endpoints_coincide(distance, minimum_resolution)
-                });
+                let closed = endpoint_distance
+                    .is_some_and(|distance| distance_coincides(distance, minimum_resolution));
                 let normal_fields = normal
                     .map_or([0.0; 3], |normal| [normal.x, normal.y, normal.z])
                     .into_iter()

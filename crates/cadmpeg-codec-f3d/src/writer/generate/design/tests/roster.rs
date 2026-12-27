@@ -161,10 +161,8 @@ fn an_unmodeled_or_unset_length_unit_falls_back_to_mm_with_a_loss() {
         (None, "no declared length unit"),
         (
             Some(UnitSystem {
-                length: UnitSymbol::Km,
                 angle: Some(UnitSymbol::Deg),
-                mass: None,
-                time: None,
+                ..UnitSystem::new(UnitSymbol::Km)
             }),
             "length unit Km",
         ),
@@ -392,12 +390,7 @@ fn stated_inch_unit_is_written_and_read_back() {
         .iter()
         .map(|body| body.id.clone())
         .collect();
-    definition.units = Some(UnitSystem {
-        length: UnitSymbol::In,
-        angle: None,
-        mass: None,
-        time: None,
-    });
+    definition.units = Some(UnitSystem::new(UnitSymbol::In));
     ir.model.product_definitions.push(definition);
     let (report, decoded, _) = write_bytes(&ir);
     assert!(!loss(&report, "export/record.residual-unavailable")

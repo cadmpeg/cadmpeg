@@ -425,6 +425,7 @@ pub(crate) fn length_override(millimetres: f64) -> ParameterOverride {
         value: Some(ParameterValue::Number(
             FiniteReal::new(millimetres).unwrap(),
         )),
+        ..ParameterOverride::new()
     }
 }
 
@@ -633,8 +634,8 @@ fn a_value_of_another_kind_is_charged_once() {
     c.overrides.parameters.insert(
         fixture.width.clone(),
         ParameterOverride {
-            expression: None,
             value: Some(ParameterValue::Boolean(true)),
+            ..ParameterOverride::new()
         },
     );
     let c = c.id.clone();
@@ -672,12 +673,9 @@ fn an_expression_that_names_a_parameter_caches_its_override_in_the_same_row() {
         fixture.width.clone(),
         ParameterOverride {
             expression: Some(Expression::Neutral(Neutral(Node::Reference(
-                ParameterRef {
-                    target: RefTarget::Parameter(depth_id),
-                    through: None,
-                },
+                ParameterRef::new(RefTarget::Parameter(depth_id)),
             )))),
-            value: None,
+            ..ParameterOverride::new()
         },
     );
     let mut losses = Vec::new();

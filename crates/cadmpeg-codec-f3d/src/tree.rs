@@ -720,13 +720,7 @@ pub(crate) fn own_once(
             Some(position) => position,
             None => {
                 let position = entries.len();
-                entries.push(NestedOverride {
-                    path,
-                    transform: None,
-                    suppressed: None,
-                    visible: None,
-                    representation: None,
-                });
+                entries.push(NestedOverride::new(path));
                 position
             }
         };

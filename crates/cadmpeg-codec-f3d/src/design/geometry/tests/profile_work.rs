@@ -1,14 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::design::geometry::profile_notes::ProfileNotes;
 use std::cell::RefCell;
 
-use super::super::MAX_SUBDIVISIONS;
 use super::*;
+use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
 use cadmpeg_ir::report::loss::LossNote;
 
 const EPS_DENSIFICATION_REGION: f64 = 1.0e-6;
+/// A tolerance that no curved piece meets within the chord limit.
+const EPS_BELOW_CHORD_LIMIT: f64 = 1.0e-30;
 const EPS_SHARED_ARRANGEMENT: f64 = 1.0e-6;
+
+/// The knots of three poles of degree one and of degree two.
+const LINEAR: [f64; 5] = [0.0, 0.0, 0.5, 1.0, 1.0];
+const QUADRATIC: [f64; 6] = [0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+
+fn features_of(work: &ProfileGeometryWork, note: ProfileNotes) -> NamedRecords {
+    work.counted_features.borrow()[note.ordinals().next().unwrap()].clone()
+}
 
 fn assert_one_densification_loss(work: &ProfileGeometryWork) {
     let losses = work.losses();
@@ -19,44 +30,23 @@ fn assert_one_densification_loss(work: &ProfileGeometryWork) {
         loss.code,
         F3dLossCode::FeatureProfileDensificationCapped.kind()
     );
-    assert_eq!(work.densification_skipped_selections.get(), 1);
+    assert_eq!(work.count(ProfileNotes::DENSIFICATION_SKIPPED), 1);
 }
 
-#[test]
-fn subdivision_count_skips_a_span_past_max_subdivisions() {
-    let work = super::local_profile_work();
-    assert_eq!(
-        super::super::subdivision_count(MAX_SUBDIVISIONS, 1.0, &work),
-        Some(100_000)
-    );
-    work.finish_selection();
-    assert!(work.losses().is_empty());
-
-    assert_eq!(
-        super::super::subdivision_count(MAX_SUBDIVISIONS + 1.0, 1.0, &work),
-        None
-    );
-    work.finish_selection();
-    assert_one_densification_loss(&work);
-}
-
-fn spline_triangle_sketch(
-    weights: Option<Vec<f64>>,
-    with_circle: bool,
-) -> (Sketch, Vec<SketchEntity>) {
+fn spline_triangle_sketch(knots: Vec<f64>, with_circle: bool) -> (Sketch, Vec<SketchEntity>) {
     let sketch_id = SketchId::mint("synthetic:test:id#densification").unwrap();
     let spline_id = SketchEntityId::mint("synthetic:test:id#densification-spline").unwrap();
     let closing_id = SketchEntityId::mint("synthetic:test:id#densification-closing").unwrap();
     let circle_id = SketchEntityId::mint("synthetic:test:id#densification-circle").unwrap();
     let spline = PcurveNurbs::from_lanes(
-        1,
-        vec![0.0, 0.0, 0.5, 1.0, 1.0],
+        u32::try_from(knots.len()).unwrap() - 4,
+        knots,
         vec![
             Point2::new(0.0, 0.0),
             Point2::new(4.0, 0.0),
             Point2::new(4.0, 4.0),
         ],
-        weights,
+        None,
         false,
     )
     .unwrap();
@@ -110,29 +100,17 @@ fn spline_triangle_sketch(
     (sketch, entities)
 }
 
-fn region_at(
-    sketch: &Sketch,
-    entities: &[SketchEntity],
-    point: Point3,
-    work: &ProfileGeometryWork,
-) -> Result<Option<SketchProfileRegion>, cadmpeg_core::CodecError> {
-    crate::test_support::with_decode_context(|ctx| {
-        super::region_containing_points(
-            sketch,
-            entities,
-            &[point],
-            EPS_DENSIFICATION_REGION,
-            work,
-            ctx,
-        )
-    })
-}
-
 #[test]
-fn region_containing_points_skips_a_near_degenerate_nurbs_past_max_subdivisions() {
-    let (sketch, entities) = spline_triangle_sketch(Some(vec![1.0, 1.0e-9, 1.0]), true);
+fn region_containing_points_skips_a_curved_nurbs_past_max_subdivisions() {
+    let (sketch, entities) = spline_triangle_sketch(QUADRATIC.to_vec(), true);
     let work = super::local_profile_work();
-    let region = region_at(&sketch, &entities, Point3::new(1.0, 0.5, 0.0), &work).unwrap();
+    let region = super::region_containing_points(
+        &sketch,
+        &entities,
+        &[Point3::new(1.0, 0.5, 0.0)],
+        EPS_BELOW_CHORD_LIMIT,
+        &work,
+    );
     assert_eq!(region, None);
     work.finish_selection();
     assert_one_densification_loss(&work);
@@ -142,11 +120,11 @@ fn region_containing_points_skips_a_near_degenerate_nurbs_past_max_subdivisions(
 fn a_selection_holds_the_assumptions_of_a_reading_that_it_takes() {
     let selections = |takes: bool| {
         let work = super::local_profile_work();
-        work.note_polyline_side_assumed();
-        work.record_region_hole_profile_inferred();
+        work.note(ProfileNotes::POLYLINE_SIDE);
+        work.record(ProfileNotes::REGION_HOLE_INFERRED);
         let ((), assumptions) = work.reading(|| {
-            work.note_island_absence_assumed();
-            work.record_region_hole_profile_inferred();
+            work.note(ProfileNotes::ISLAND_ABSENCE);
+            work.record(ProfileNotes::REGION_HOLE_INFERRED);
         });
         if takes {
             work.assume(assumptions);
@@ -161,10 +139,10 @@ fn a_selection_holds_the_assumptions_of_a_reading_that_it_takes() {
 #[test]
 fn island_assumptions_report_one_loss_per_selection() {
     let work = super::local_profile_work();
-    work.note_island_absence_assumed();
-    work.note_polyline_side_assumed();
+    work.note(ProfileNotes::ISLAND_ABSENCE);
+    work.note(ProfileNotes::POLYLINE_SIDE);
     work.finish_selection();
-    work.note_polyline_side_assumed();
+    work.note(ProfileNotes::POLYLINE_SIDE);
     work.finish_selection();
     work.finish_selection();
     let losses = work
@@ -424,51 +402,48 @@ fn entity_lookups_follow_the_entities_of_each_call() {
 }
 
 fn shared_region_selections(
-    nurbs_weights: Option<Vec<f64>>,
-    rational: bool,
+    knots: &[f64],
+    with_circle: bool,
     point: Point3,
+    tolerance: f64,
 ) -> (Vec<Option<SketchProfileRegion>>, Vec<LossNote>, usize) {
-    let (sketch, entities) = spline_triangle_sketch(nurbs_weights, rational);
+    let (sketch, entities) = spline_triangle_sketch(knots.to_vec(), with_circle);
     let work = super::local_profile_work();
-    let regions = crate::test_support::with_decode_context(|decode_ctx| {
-        work.sharing_arrangements(std::slice::from_ref(&sketch), &entities, || {
-            (0..2)
-                .map(|_| {
-                    let region = super::region_containing_points(
-                        &sketch,
-                        &entities,
-                        &[point],
-                        EPS_DENSIFICATION_REGION,
-                        &work,
-                        decode_ctx,
-                    )
-                    .unwrap();
-                    work.finish_selection();
-                    region
-                })
-                .collect()
-        })
+    let regions = work.sharing_arrangements(std::slice::from_ref(&sketch), &entities, || {
+        (0..2)
+            .map(|_| {
+                let region =
+                    super::region_containing_points(&sketch, &entities, &[point], tolerance, &work);
+                work.finish_selection();
+                region
+            })
+            .collect()
     });
     (
         regions,
         work.losses(),
-        work.densification_skipped_selections.get(),
+        work.count(ProfileNotes::DENSIFICATION_SKIPPED),
     )
 }
 
 #[test]
 fn shared_profile_layouts_answer_and_flag_each_selection_as_its_own_layout() {
-    let (regions, losses, count) =
-        shared_region_selections(None, false, Point3::new(3.0, 1.0, 0.0));
+    let (regions, losses, count) = shared_region_selections(
+        &LINEAR,
+        false,
+        Point3::new(3.0, 1.0, 0.0),
+        EPS_DENSIFICATION_REGION,
+    );
     assert_eq!(count, 0);
     let region = Some(SketchProfileRegion::loops(0, Vec::new()).unwrap());
     assert_eq!(regions, vec![region.clone(), region]);
     assert!(losses.is_empty());
 
     let (regions, losses, count) = shared_region_selections(
-        Some(vec![1.0, 1.0e-9, 1.0]),
+        &QUADRATIC,
         true,
         Point3::new(1.0, 0.5, 0.0),
+        EPS_BELOW_CHORD_LIMIT,
     );
     assert_eq!(regions, vec![None, None]);
     assert_eq!(count, 2);
@@ -493,11 +468,11 @@ fn selection_forks_replay_new_refusals_and_keep_an_exhausted_cap() {
         let forks = work.forks(2).unwrap();
         let local = forks.local();
         assert!(local.arrangement.exhausted());
-        local.arrangement_skipped.set(true);
+        local.note(ProfileNotes::ARRANGEMENT_SKIPPED);
         local.finish_selection();
         work.merge(&local.completed(&forks).unwrap());
         assert!(work.arrangement.exhausted());
-        assert_eq!(work.arrangement_skipped_selections.get(), 1);
+        assert_eq!(work.count(ProfileNotes::ARRANGEMENT_SKIPPED), 1);
     });
 }
 
@@ -505,45 +480,44 @@ fn selection_forks_replay_new_refusals_and_keep_an_exhausted_cap() {
 fn selection_forks_wait_for_the_selection_that_closes_an_open_flag() {
     let work = ProfileGeometryWork::new();
     work.sharing_arrangements(&[], &[], || {
-        work.note_piece_partition_assumed();
+        work.note(ProfileNotes::PIECE_PARTITION);
         assert!(work.forks(2).is_none());
         work.finish_selection();
-        assert_eq!(work.piece_partition_assumed_selections.get(), 1);
+        assert_eq!(work.count(ProfileNotes::PIECE_PARTITION), 1);
         assert!(work.forks(2).is_some());
     });
 }
 
 #[test]
 fn each_selection_assumption_is_charged_under_its_own_code() {
-    type Note = fn(&ProfileGeometryWork);
-    let cases: [(Note, F3dLossCode); 5] = [
+    let cases = [
         (
-            ProfileGeometryWork::note_piece_partition_assumed,
+            ProfileNotes::PIECE_PARTITION,
             F3dLossCode::FeatureProfilePiecePartitionAssumed,
         ),
         (
-            ProfileGeometryWork::note_shortest_loop_assumed,
+            ProfileNotes::SHORTEST_LOOP,
             F3dLossCode::FeatureProfileShortestLoopAssumed,
         ),
         (
-            ProfileGeometryWork::note_later_curve_boundary_assumed,
+            ProfileNotes::LATER_CURVE_BOUNDARY,
             F3dLossCode::FeatureProfileLaterCurveBoundaryAssumed,
         ),
         (
-            ProfileGeometryWork::note_revolve_axis_side_assumed,
+            ProfileNotes::REVOLVE_AXIS_SIDE,
             F3dLossCode::FeatureProfileRevolveAxisSideAssumed,
         ),
         (
-            ProfileGeometryWork::note_crossing_runs_assumed,
+            ProfileNotes::CROSSING_RUNS,
             F3dLossCode::FeatureProfileCrossingRunsAssumed,
         ),
     ];
     for (note, code) in cases {
         let work = super::local_profile_work();
-        note(&work);
+        work.note(note);
         work.finish_selection();
         work.finish_selection();
-        note(&work);
+        work.note(note);
         work.finish_selection();
         let losses = work.losses();
         let [loss] = losses.as_slice() else {
@@ -564,9 +538,9 @@ fn an_open_selection_counts_its_own_flags_and_leaves_none_to_the_next_one() {
     let select = |owner: &str, assumed: bool| -> Option<()> {
         let _selection = work.open_selection(owner.to_owned(), &coincident);
         if assumed {
-            work.note_piece_partition_assumed();
-            work.note_coincident_direction_assumed();
-            work.note_coincident_circle_piece_assumed();
+            work.note(ProfileNotes::PIECE_PARTITION);
+            work.note(ProfileNotes::COINCIDENT);
+            work.note(ProfileNotes::COINCIDENT_CIRCLE_PIECE);
             return None;
         }
         Some(())
@@ -582,7 +556,7 @@ fn an_open_selection_counts_its_own_flags_and_leaves_none_to_the_next_one() {
         F3dLossCode::FeatureProfilePiecePartitionAssumed.kind()
     );
     assert_eq!(
-        work.counted_features.borrow()[10],
+        features_of(&work, ProfileNotes::PIECE_PARTITION),
         ["Feature a"].into_iter().collect()
     );
 
@@ -615,7 +589,7 @@ fn a_selection_count_names_its_features_across_forks() {
         let coincident = RefCell::new(Vec::new());
         let _selection = work.open_selection(feature.to_owned(), &coincident);
         if assumed {
-            work.note_cut_regions_assumed();
+            work.note(ProfileNotes::CUT_REGIONS);
         }
     };
     let work = ProfileGeometryWork::new();
@@ -627,9 +601,9 @@ fn a_selection_count_names_its_features_across_forks() {
         select(&local, "forked", true);
         work.merge(&local.completed(&forks).unwrap());
     });
-    assert_eq!(work.cut_regions_assumed_selections.get(), 2);
+    assert_eq!(work.count(ProfileNotes::CUT_REGIONS), 2);
     assert_eq!(
-        work.counted_features.borrow()[7],
+        features_of(&work, ProfileNotes::CUT_REGIONS),
         ["first", "forked"].into_iter().collect()
     );
     let losses = work.losses();

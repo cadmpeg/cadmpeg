@@ -273,19 +273,18 @@ mod tests {
         interval: [f64; 2],
     ) -> super::Measure<super::CurveBox> {
         use crate::budget::{PassAllowance, WorkProfile};
-        use crate::canonical::{curve::CurveChart, placement::Placement};
+        use crate::cached_values::Placement;
+        use crate::canonical::curve::CurveChart;
         use crate::context::Eval;
         use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
         use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
         let degree = u32::try_from(knots.len() - points.len() - 1).expect("degree");
         let nurbs = NurbsCurve::new(degree, knots, NurbsPoles3::Polynomial { points }, false)
             .expect("cubic spline");
-        let curve = Curve {
-            id: cadmpeg_ir::ids::CurveId::mint("test:model:curve#cubic").expect("identity"),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
-            parameter_range: None,
-            source_object: None,
-        };
+        let curve = Curve::new(
+            cadmpeg_ir::ids::CurveId::mint("test:model:curve#cubic").expect("identity"),
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
+        );
         let chart = CurveChart::new(&curve, Placement::identity()).expect("chart");
         let ir = cadmpeg_ir::CadIr::empty();
         let ctx = crate::test_support::builders::service_context();
@@ -415,8 +414,8 @@ mod tests {
         use cadmpeg_ir::math::Point3;
 
         use crate::budget::{PassAllowance, WorkProfile};
+        use crate::cached_values::Placement;
         use crate::canonical::curve::CurveChart;
-        use crate::canonical::placement::Placement;
         use crate::context::Eval;
         use crate::test_support::builders::service_context;
 
@@ -433,12 +432,10 @@ mod tests {
             false,
         )
         .unwrap();
-        let curve = Curve {
-            id: CurveId::mint("test:model:curve#0001".to_owned()).unwrap(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
-            parameter_range: None,
-            source_object: None,
-        };
+        let curve = Curve::new(
+            CurveId::mint("test:model:curve#0001".to_owned()).unwrap(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
+        );
         let chart = CurveChart::new(&curve, Placement::identity()).unwrap();
         let ir = cadmpeg_ir::CadIr::empty();
         let ctx = service_context();

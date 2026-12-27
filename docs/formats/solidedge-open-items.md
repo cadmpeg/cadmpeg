@@ -60,8 +60,10 @@ Extent kind `15` uses a start reference plane at +268 and an end reference
 plane at +296, or zero at +296 and an end-face topology proxy at +240.
 The side slot holds `1` or `2`, or names no object. The end reference plane
 can be tilted. The decoder charges `feature.limit-planes-assumed` (§6.2) where
-the final body does not confirm both planes. A later feature can remove or
-draft the face that lay on a limit plane.
+the final body does not confirm both planes (directly or via a later draft
+whose cached planar witness matches the limit plane and whose resulting face
+passes through the hinge line at the draft angle). A later feature can remove
+or modify the face that lay on a limit plane.
 The meaning of the side for two planes that cross inside the profile is open;
 the decoder keeps the stored order with `feature.limit-order-assumed`. Save one
 extent between crossing planes with side `1` and with side `2`, and compare the
@@ -756,12 +758,17 @@ evidence threshold across designs. `CLSID_JMTopologyProxy` operands in sketch
 relations carry `0x02 93 42 02`, `0x02 93 43 02`, `0x04 93 41 06`,
 `0x04 93 48 00` (reference planes), `0x06 93 C0 02` (coordinate systems and
 profile points), and `0x0e 93 20 00` headers; `CLSID_JOffsetCns2d` pairs proxy
-sources with projected or offset sketch curves. Coordinate-system proxies
-(`0x06 93 C0 02`, selector `0x40`) and perpendicular reference-plane proxies
-(`0x04 93 48 00`, selector `0x20`) whose origins project onto `(0, 0)` of the
-sketch frame resolve to `Operand::Frame(PrincipalEntity::Origin)` in
+sources with projected or offset sketch curves. Coordinate-system proxies (`0x06 93 C0 02`, selector `0x40`), slotted
+coordinate-system proxies (`0x02 93 43 02`, selector `0x1`, header at offset
+`16` or `20` with duplicated source slots at `len - 176` and `len - 148`
+matching the identifier after the tag), and perpendicular reference-plane
+proxies (`0x04 93 48 00`, selector `0x20`, legacy offsets `368`/`396` or
+slotted header at offset `16` or `20`) whose origins project onto `(0, 0)` of
+the sketch frame resolve to `Operand::Frame(PrincipalEntity::Origin)` in
 `CLSID_JKeyPoint2d`, `CLSID_JAlignHz2d`, and `CLSID_JAlignVt2d` when
-geometrically confirmed. Perpendicular reference-plane proxies (`C8 04 93 48 00`
+geometrically confirmed; an unlisted slotted `0x02 93 43 02` coordinate system
+at the world origin projects as `Operand::Model(PrincipalEntity::Origin)` when
+off the sketch frame origin. Perpendicular reference-plane proxies (`C8 04 93 48 00`
 at offset `16` or `20` with duplicated source-plane slots at `len - 176` and
 `len - 148`) referencing a principal plane or earlier listed datum plane also
 resolve to `Operand::Frame(XAxis / YAxis)` or `Operand::Model` in

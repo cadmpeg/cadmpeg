@@ -88,3 +88,24 @@ fn assert_outward_lens(patches: Vec<Patch>) {
 fn an_inward_lens_is_turned_outward() {
     assert_outward_lens(vec![cap(1, HEIGHT, false), cap(2, -HEIGHT, true)]);
 }
+
+#[test]
+fn a_cavity_close_below_a_curved_face_lies_inside() {
+    let low = Point3::new(0.47, 0.97, 0.44);
+    let high = Point3::new(0.53, 1.03, 0.5);
+    let mut patches = vec![cap(1, HEIGHT, true), cap(2, -HEIGHT, false)];
+    patches.extend(box_patches(low, high, 200, 20));
+    let roots = BodyRoots::from([((0, 10), [1].into()), ((0, 20), [1].into())]);
+    let containers = BTreeMap::from([((0, 10), (100, 0)), ((0, 20), (100, 1))]);
+
+    let mut ir = contained(patches, &roots, &containers);
+
+    assert_eq!(ir.geometry.regions.len(), 1);
+    let [_, cavity] = ir.geometry.shells.as_slice() else {
+        panic!("the lens and its cavity");
+    };
+    let mut faces = ir.geometry.faces.iter();
+    assert!(faces.all(|face| face.shell != cavity.id || face.sense == Sense::Reversed));
+    ir.finalize();
+    assert_valid_with_root(&mut ir);
+}

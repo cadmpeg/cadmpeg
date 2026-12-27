@@ -310,10 +310,10 @@ fn cosmetic(node: roxmltree::Node<'_, '_>, source: CurveSource) -> Option<Drawin
         _ => return None,
     };
     Some(DrawingCurve {
-        geometry,
         visibility: Some(visibility),
         source: Some(source),
         displayed: Some(displayed),
+        ..DrawingCurve::new(geometry)
     })
 }
 
