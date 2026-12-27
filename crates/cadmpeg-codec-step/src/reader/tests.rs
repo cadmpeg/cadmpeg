@@ -569,7 +569,7 @@ fn unowned_pcurve_dependencies_are_retained_as_one_opaque_closure() {
         .ir()
         .native_unknowns("step")
         .expect("STEP unknown arena")
-        .iter()
+        .into_iter()
         .find(|record| record.id.as_str() == "step:data:line#71")
         .expect("unowned pcurve line is retained");
     assert!(decoded

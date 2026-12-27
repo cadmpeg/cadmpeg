@@ -127,6 +127,12 @@ pub(super) fn decode(
     }
     let (sdr_items, sdr_claims) =
         sdr_aspect_items(exchange, &property_definitions, &representations);
+    let target_sources = TargetSources {
+        exchange,
+        topology,
+        definitions_by_shape,
+        sdr_items: &sdr_items,
+    };
     let mut resolved_targets: BTreeMap<u64, DeclaredTarget> = BTreeMap::new();
     let mut aspect_claims_by_definition: BTreeMap<u64, HashSet<u64>> = BTreeMap::new();
     let mut measures = BTreeMap::new();
@@ -160,16 +166,8 @@ pub(super) fn decode(
                 if let Some(target) = resolved_targets.get(&definition) {
                     target.clone()
                 } else {
-                    let (target, aspect_claims) = resolve_target(
-                        definition,
-                        exchange,
-                        topology,
-                        definitions_by_shape,
-                        &sdr_items,
-                        aspects,
-                        &mut losses,
-                        ctx,
-                    )?;
+                    let (target, aspect_claims) =
+                        resolve_target(definition, target_sources, aspects, &mut losses, ctx)?;
                     resolved_targets.insert(definition, target.clone());
                     if !matches!(target, DeclaredTarget::Unresolved) && !aspect_claims.is_empty() {
                         aspect_claims_by_definition.insert(definition, aspect_claims);
@@ -350,16 +348,27 @@ fn is_placement_record(exchange: &Exchange, id: u64) -> bool {
     })
 }
 
+#[derive(Clone, Copy)]
+struct TargetSources<'a> {
+    exchange: &'a Exchange,
+    topology: &'a TopologyData,
+    definitions_by_shape: &'a BTreeMap<u64, ProductDefinitionId>,
+    sdr_items: &'a BTreeMap<u64, BTreeSet<u64>>,
+}
+
 fn resolve_target(
     definition: u64,
-    exchange: &Exchange,
-    topology: &TopologyData,
-    definitions_by_shape: &BTreeMap<u64, ProductDefinitionId>,
-    sdr_items: &BTreeMap<u64, BTreeSet<u64>>,
+    sources: TargetSources<'_>,
     aspects: &mut super::pmi::Aspects<'_>,
     losses: &mut Vec<LossNote>,
     ctx: &DecodeContext<'_>,
 ) -> Result<(DeclaredTarget, HashSet<u64>), CodecError> {
+    let TargetSources {
+        exchange,
+        topology,
+        definitions_by_shape,
+        sdr_items,
+    } = sources;
     let Some(record) = exchange.records().get(definition) else {
         return Ok((DeclaredTarget::Unresolved, HashSet::new()));
     };
