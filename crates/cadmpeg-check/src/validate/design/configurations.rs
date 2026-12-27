@@ -327,7 +327,7 @@ struct ArrangementRules {
     missing_message: &'static str,
 }
 
-use cadmpeg_ir::report::check::{Finding, RuleName};
+use cadmpeg_ir::report::check::RuleName;
 
 const OCC_ARR_DUP: RuleName =
     cadmpeg_ir::rule_name!("design.occurrence-names-two-arrangements-one-kind");

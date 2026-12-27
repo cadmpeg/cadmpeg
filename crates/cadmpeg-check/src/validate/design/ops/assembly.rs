@@ -179,14 +179,14 @@ fn selection_picks_occurrence<O: cadmpeg_ir::design::selection::MemberOrder>(
 }
 
 fn construction_picks_occurrence(
-    view: cadmpeg_ir::design::construction::ConstructionView<'_>,
+    inputs: &[cadmpeg_ir::design::construction::ConstructionInput],
     occurrence: &str,
 ) -> bool {
     use cadmpeg_ir::design::construction::InputReference;
-    view.inputs().iter().any(|input| match &input.reference {
+    inputs.iter().any(|input| match &input.reference {
         Some(InputReference::Picks(selection)) => selection_picks_occurrence(selection, occurrence),
         Some(InputReference::Built(built)) => {
-            construction_picks_occurrence(built.view(), occurrence)
+            construction_picks_occurrence(built.view().inputs(), occurrence)
         }
         None => false,
     })
@@ -198,11 +198,11 @@ fn connector_picks_occurrence(
 ) -> bool {
     use cadmpeg_ir::design::ops::shared::JointConnector;
     match connector {
-        JointConnector::Frame(c) => construction_picks_occurrence(c.view(), occurrence),
-        JointConnector::Plane(c) => construction_picks_occurrence(c.view(), occurrence),
-        JointConnector::Axis(c) => construction_picks_occurrence(c.view(), occurrence),
-        JointConnector::Direction(c) => construction_picks_occurrence(c.view(), occurrence),
-        JointConnector::Point(c) => construction_picks_occurrence(c.view(), occurrence),
+        JointConnector::Frame(c) => construction_picks_occurrence(&c.inputs, occurrence),
+        JointConnector::Plane(c) => construction_picks_occurrence(&c.inputs, occurrence),
+        JointConnector::Axis(c) => construction_picks_occurrence(&c.inputs, occurrence),
+        JointConnector::Direction(c) => construction_picks_occurrence(&c.inputs, occurrence),
+        JointConnector::Point(c) => construction_picks_occurrence(&c.inputs, occurrence),
         JointConnector::Entity(selection) => selection_picks_occurrence(selection, occurrence),
     }
 }

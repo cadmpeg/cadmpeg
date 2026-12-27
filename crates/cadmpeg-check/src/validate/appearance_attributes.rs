@@ -332,7 +332,7 @@ fn check_native_refs(ir: &CadIr, ids: &ModelIndex<'_>, findings: &mut Vec<Findin
         if let Some(target) = binding.native_ref.as_ref() {
             crate::validate::check_native_ref(
                 ids,
-                Check::AppearanceAttributes,
+                Check::Design,
                 &RULE,
                 binding.id.as_str(),
                 target,

@@ -297,7 +297,7 @@ fn a_midway_plane_lies_between_its_reference_planes() {
                 cadmpeg_ir::test_support::design::feature("fillet")
             };
             let mut pick = Picked::new(PickTarget::Native {
-                within: Some(within),
+                within: Some(cadmpeg_ir::design::selection::NativeOwner::Feature(within)),
             });
             pick.resolved = Some(vec![EntityRef::Face(face_id)]);
             pick

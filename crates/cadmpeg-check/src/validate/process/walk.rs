@@ -30,9 +30,9 @@ pub(super) struct ChoiceSite {
 }
 
 #[derive(Default)]
-pub(super) struct Found {
+pub(in crate::validate) struct Found {
     pub(super) choices: Vec<ChoiceSite>,
-    pub(super) references: Vec<(At, ParamRef)>,
+    pub(in crate::validate) references: Vec<(At, ParamRef)>,
     pub(super) workpieces: Vec<(At, Option<u64>)>,
     pub(super) unplaced: Vec<At>,
     pub(super) anchors: Vec<(At, Anchor)>,
@@ -65,14 +65,14 @@ impl Found {
     }
 }
 
-pub(super) struct Walked<'a> {
+pub(in crate::validate) struct Walked<'a> {
     pub(super) arena: &'static str,
     pub(super) id: &'a str,
     pub(super) owner: OwnerKey<'a>,
-    pub(super) found: Found,
+    pub(in crate::validate) found: Found,
 }
 
-pub(super) fn walk_records<'a>(records: &ProcessRecords<'a>) -> Vec<Walked<'a>> {
+pub(in crate::validate) fn walk_records<'a>(records: &ProcessRecords<'a>) -> Vec<Walked<'a>> {
     let process = &records.ir.process;
     let mut walked = Vec::new();
     let mut push = |arena, id, owner, found| {

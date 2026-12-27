@@ -402,17 +402,21 @@ pub(in crate::validate) fn check_design_state_base(
     rules: &StateBaseRules,
     findings: &mut Vec<Finding>,
 ) {
-    let emit = |findings: &mut Vec<Finding>,
-                rule: &'static cadmpeg_ir::report::check::RuleName,
-                message| {
+    fn emit(
+        findings: &mut Vec<Finding>,
+        check: cadmpeg_ir::report::check::Check,
+        id: &str,
+        rule: &'static cadmpeg_ir::report::check::RuleName,
+        message: std::fmt::Arguments<'_>,
+    ) {
         crate::validate::record_finding(
             findings,
-            rules.check,
+            check,
             cadmpeg_ir::report::Severity::Error,
             Some(id),
             cadmpeg_ir::report::check::Ruled { rule, message },
         );
-    };
+    }
     match base {
         StateBase::Empty => {}
         StateBase::Current(position) => {
@@ -434,6 +438,8 @@ pub(in crate::validate) fn check_design_state_base(
             {
                 emit(
                     findings,
+                    rules.check,
+                    id,
                     rules.stated_rollback,
                     format_args!(
                         "state base names {position}; a stated rollback position is spelled through its member"
@@ -448,6 +454,8 @@ pub(in crate::validate) fn check_design_state_base(
             if stated && !current_positions(index, scope).contains(&position) {
                 emit(
                     findings,
+                    rules.check,
+                    id,
                     rules.not_current,
                     format_args!(
                         "state base names {position}, which is the position of no current state of the {}'s scope",
@@ -459,6 +467,8 @@ pub(in crate::validate) fn check_design_state_base(
         StateBase::Evaluation(base) => match index.evaluations.get(base.as_str()) {
             None if index.ir.fragment => emit(
                 findings,
+                rules.check,
+                id,
                 rules.fragment_missing,
                 format_args!(
                     "the fragment does not hold the {}'s base {}",
@@ -468,6 +478,8 @@ pub(in crate::validate) fn check_design_state_base(
             ),
             None => emit(
                 findings,
+                rules.check,
+                id,
                 rules.missing_evaluation,
                 format_args!(
                     "state base {} is no evaluation of the design",
@@ -476,6 +488,8 @@ pub(in crate::validate) fn check_design_state_base(
             ),
             Some(base) if base.content.is_none() => emit(
                 findings,
+                rules.check,
+                id,
                 rules.empty_evaluation,
                 format_args!(
                     "state base {} is an evaluation with no content",

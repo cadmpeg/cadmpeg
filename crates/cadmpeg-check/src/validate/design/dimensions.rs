@@ -131,7 +131,9 @@ fn other_bindings(index: &DesignRecords<'_>) -> Vec<String> {
         }
     }
     if !ir.process.is_empty() {
-        let process = cadmpeg_ir::queries::process::ProcessRecords::new(ir);
+        let process = cadmpeg_ir::queries::process::ProcessRecords::new(std::sync::Arc::new(
+            DesignRecords::new(ir),
+        ));
         for walked in crate::validate::process::walk::walk_records(&process) {
             for (_, reference) in walked.found.references {
                 if let cadmpeg_ir::design::dimension::ParamRef::Design(reference) = reference {
