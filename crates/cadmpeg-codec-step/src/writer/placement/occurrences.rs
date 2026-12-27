@@ -36,7 +36,7 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FiniteVector3;
 use cadmpeg_ir::CadIr;
 
-use crate::options::StepSchema;
+use crate::dialect::StepSchema;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 struct SimilarityKey {
