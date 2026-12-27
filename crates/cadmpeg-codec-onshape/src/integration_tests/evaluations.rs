@@ -314,3 +314,14 @@ fn rollback_leftover_vertex_is_kept_as_a_free_vertex() {
         .any(|loss| { loss.code.to_string() == "onshape/history.evaluation-vertex-unowned" }));
     crate::test_support::review::validate(result);
 }
+
+#[test]
+fn rollback_evaluation_resolves_fillet_edge_picks() {
+    let result = decode(&fixture("plate-fillet"));
+    let op = crate::test_support::review::design_operation(result.ir(), "Corner round");
+    assert_eq!(
+        op["value"]["edges"]["picks"]["value"][0]["resolved"],
+        json!([{"kind": "edge", "value": "onshape:model:edge#upright"}]),
+        "{op}"
+    );
+}

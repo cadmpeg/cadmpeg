@@ -853,6 +853,37 @@ fn an_arc_between_two_points_of_the_listed_edge_decides_by_its_side() {
 }
 
 #[test]
+fn same_ring_matches_intervals_within_roundoff_and_modulo_tau() {
+    let e0 = SketchEntityId::mint(id("entity", "s/e0")).unwrap();
+    let e1 = SketchEntityId::mint(id("entity", "s/e1")).unwrap();
+    let a = vec![
+        RingUse {
+            entity: e0.clone(),
+            interval: [0.0, 1.0],
+            reversed: false,
+        },
+        RingUse {
+            entity: e1.clone(),
+            interval: [0.0, 1.0],
+            reversed: false,
+        },
+    ];
+    let b = vec![
+        RingUse {
+            entity: e1,
+            interval: [0.0, 1.0],
+            reversed: false,
+        },
+        RingUse {
+            entity: e0,
+            interval: [0.0, f64::from_bits(1.0_f64.to_bits() + 1)],
+            reversed: false,
+        },
+    ];
+    assert!(same_ring(&a, &b));
+}
+
+#[test]
 fn crossing_circles_meet_at_two_points() {
     let first = circle("first", [-24.0, 26.0], 36.0);
     let second = circle("second", [34.0, 10.0], 37.0);

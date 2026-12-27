@@ -519,4 +519,42 @@ mod tests {
         invalid["minorRadius"] = json!(-0.002);
         assert!(carrier(&invalid, false, &mut assumed).is_err());
     }
+
+    #[test]
+    fn bad_circle_or_cylinder_radius_degrades_only_its_carrier() {
+        let response = json!({
+            "bodies": [{
+                "id": "b",
+                "type": "SOLID",
+                "vertices": [{"id": "v0", "point": [0.0, 0.0, 0.0]}],
+                "edges": [
+                    {
+                        "id": "bad_circle",
+                        "vertices": ["v0"],
+                        "curve": {"type": "CIRCLE", "origin": [0.0, 0.0, 0.0], "normal": [0.0, 0.0, 1.0], "radius": 0.0}
+                    }
+                ],
+                "faces": [
+                    {
+                        "id": "plane_ok",
+                        "orientation": true,
+                        "surface": {"type": "PLANE", "origin": [0.0, 0.0, 0.0], "normal": [0.0, 0.0, 1.0]},
+                        "loops": []
+                    },
+                    {
+                        "id": "bad_cyl",
+                        "orientation": true,
+                        "surface": {"type": "CYLINDER", "origin": [0.0, 0.0, 0.0], "axis": [0.0, 0.0, 1.0], "radius": -0.001},
+                        "loops": []
+                    }
+                ]
+            }]
+        });
+        let scope = ProductDefinitionId::mint("onshape:model:product#studio").unwrap();
+        let mut report = crate::reader::Report::default();
+        let mut assumed = BTreeSet::new();
+        let (state, _) = records(&response, &scope, &mut report, &mut assumed).unwrap();
+        assert_eq!(state.records.faces.len(), 2);
+        assert_eq!(state.records.edges.len(), 1);
+    }
 }
