@@ -245,6 +245,19 @@ fn cone_envelope(
     Some(bounds)
 }
 
+/// The box of a whole torus. Along a unit vector `e` its center circle reaches
+/// the major radius times the length of the part of `e` across the axis, and
+/// the tube reaches the minor radius further.
+fn torus_box(torus: &cadmpeg_ir::geometry::analytic::TorusSurface) -> [Point3; 2] {
+    let axis = *torus.frame().axis().as_raw();
+    let reach = [axis.x, axis.y, axis.z].map(|along| {
+        torus.major_radius().get() * (1.0 - along * along).max(0.0).sqrt()
+            + torus.minor_radius().get().abs()
+    });
+    let center = torus.center().get();
+    [-1.0, 1.0].map(|side| center.translated(Vector3::from(reach), side))
+}
+
 pub(super) fn derive(brep: &AsmBrep) -> (Vec<AsmHistoricalEnvelope>, Vec<AsmHistoricalEnvelope>) {
     let curves = index(brep.curves.iter().map(|curve| (&curve.id, curve)));
     let mut nurbs_bounds = FastMap::default();
@@ -313,17 +326,8 @@ pub(super) fn derive(brep: &AsmBrep) -> (Vec<AsmHistoricalEnvelope>, Vec<AsmHist
                     )?;
                 }
                 SolvedSurfaceGeometry::Torus(torus) => {
-                    let center = torus.center().get();
-                    let radius = torus.major_radius().get() + torus.minor_radius().get().abs();
-                    bounds = envelope(
-                        entity,
-                        [
-                            bounds.low,
-                            bounds.high,
-                            center.translated(Vector3::new(-radius, -radius, -radius), 1.0),
-                            center.translated(Vector3::new(radius, radius, radius), 1.0),
-                        ],
-                    )?;
+                    let [low, high] = torus_box(torus);
+                    bounds = envelope(entity, [bounds.low, bounds.high, low, high])?;
                 }
                 _ => return None,
             }
