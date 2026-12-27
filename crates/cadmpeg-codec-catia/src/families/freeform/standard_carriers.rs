@@ -2231,22 +2231,16 @@ impl RollingBall {
             return None;
         }
         let (sites, arc_length, tail_flag_inferred) =
-            crate::families::a5a8::records::a5_freeform_curves_from_records(
-                data,
-                std::slice::from_ref(record),
+            crate::families::a5a8::records::a5_rolling_curve_from_record_in_sources(
+                data, sources, record, false, None,
             )
-            .into_iter()
-            .next()
             .or_else(|| {
-                crate::families::a5a8::records::a5_owned_rolling_curves(
-                    data,
-                    std::slice::from_ref(record),
+                crate::families::a5a8::records::a5_rolling_curve_from_record_in_sources(
+                    data, sources, record, true, None,
                 )
-                .next()
-            })
-            .or_else(|| {
-                crate::families::a5a8::records::a5_extended_rolling_curve(data, record)
-                    .filter(|jet| jet.extended_v_end == Some(jet.chart_v_end))
+                .filter(|jet| {
+                    jet.extended_v_end.is_none() || jet.extended_v_end == Some(jet.chart_v_end)
+                })
             })
             .map(|jet| (jet.sites, jet.chart_v_end, jet.tail_flag_inferred))
             .or_else(|| {

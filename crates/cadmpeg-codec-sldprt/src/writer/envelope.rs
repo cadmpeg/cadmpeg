@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::View;
+use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 use sha2::{Digest, Sha256};
@@ -122,10 +123,13 @@ fn shared<const N: usize>(
 }
 
 fn retained(scan: &ContainerScan<'_>) -> Result<Option<RetainedEnvelope>, CodecError> {
-    let envelope = match native_layout::source_envelope(scan.source_image, &scan.blocks, &[]) {
-        Ok(Some(envelope)) => envelope,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Ok(None) | Err(_) => return Ok(None),
+    let Some(envelope) = readable(native_layout::source_envelope(
+        scan.source_image,
+        &scan.blocks,
+        &[],
+    ))?
+    .flatten() else {
+        return Ok(None);
     };
     let image = scan.source_image;
     let member = |entry: &crate::container::DirectoryEntry| {
