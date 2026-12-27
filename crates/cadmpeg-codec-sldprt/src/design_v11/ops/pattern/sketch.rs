@@ -49,14 +49,7 @@ pub(super) fn read(
             .sketch_pattern_layouts
             .push((reader.feature.id.clone(), layout.at));
         keep("reference_kind", Some(layout.kind));
-        let mut reference = through(
-            None,
-            Selection {
-                at: Anchor::Input,
-                picks: Picks::Unread,
-                native: None,
-            },
-        );
+        let mut reference = through(None, Selection::new(Anchor::Input, Picks::Unread));
         reference.resolved = Some(layout.reference);
         Some(PatternLayout::Points {
             points,
