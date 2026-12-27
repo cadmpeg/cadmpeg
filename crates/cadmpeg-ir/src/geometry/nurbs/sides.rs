@@ -213,7 +213,7 @@ mod tests {
             let (poles, weights) = (0..count).map(row).unzip();
             let knots = |count: usize, degree: usize| -> Vec<f64> {
                 (0..=count + degree)
-                    .map(|at| 0.1 * f64::from(u32::try_from(at).unwrap()))
+                    .map(|at| 1000.3 + 0.1 * f64::from(u32::try_from(at).unwrap()))
                     .collect()
             };
             let along = knots(count, degree_count);
@@ -231,7 +231,7 @@ mod tests {
                     .unwrap()
             });
             let gap = side_gap(first.weighted_poles(), last.weighted_poles());
-            assert!(gap.is_some_and(|gap| gap < 1e-12), "{degree}: {gap:?}");
+            assert!(gap.is_some_and(|gap| gap < 1e-9), "{degree}: {gap:?}");
         }
     }
 
