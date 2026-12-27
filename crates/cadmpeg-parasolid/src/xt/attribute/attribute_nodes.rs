@@ -141,13 +141,9 @@ pub(super) fn name_lists(declarations: &[Declaration<'_>]) -> BTreeSet<u32> {
 }
 
 fn unique_nodes<'p>(primary: &'p PrimaryRecords<'_>, kind: u16) -> impl Iterator<Item = Node<'p>> {
-    let mut counts = BTreeMap::<u32, usize>::new();
-    for node in primary.nodes().filter(|node| node.kind() == kind) {
-        *counts.entry(node.index()).or_default() += 1;
-    }
-    primary
-        .nodes()
-        .filter(move |node| node.kind() == kind && counts.get(&node.index()) == Some(&1))
+    let nodes = move || primary.nodes().filter(move |node| node.kind() == kind);
+    let unique = cadmpeg_core::decode::unique_keys(nodes().map(|node| node.index()));
+    nodes().filter(move |node| unique.contains(&node.index()))
 }
 
 #[cfg(test)]

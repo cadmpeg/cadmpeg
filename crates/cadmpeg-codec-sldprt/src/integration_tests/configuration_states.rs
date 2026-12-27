@@ -169,10 +169,7 @@ fn a_stored_configuration_state_writes_its_partition() {
     let sections = crate::writer::configuration_partitions(
         ir,
         &configurations,
-        (
-            0.001,
-            cadmpeg_parasolid::precision::DEFAULT_LINEAR_RESOLUTION,
-        ),
+        cadmpeg_parasolid::precision::DEFAULT_LINEAR_RESOLUTION,
     )
     .unwrap()
     .sections;

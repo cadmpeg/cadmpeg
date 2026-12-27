@@ -523,7 +523,7 @@ pub(super) fn inventory(
         let mut record_sources = HashSet::<u32>::new();
         let stored_start = stored_selectors.len();
         let face_start = face_selectors.len();
-        let mut face_sources = HashMap::<u32, usize>::new();
+        let mut face_sources = HashMap::<u32, Option<()>>::new();
         for record in &table.records {
             has_flange |= record.type_id == super::sheet_metal::flange::TYPE;
             sample_geometry |= record.type_id == super::sheet_metal::flange::TYPE
@@ -540,7 +540,7 @@ pub(super) fn inventory(
                 super::face_selection::SELECTOR_TYPE | super::face_selection::DIRECT_SELECTOR_TYPE
             ) {
                 if let Ok(source) = crate::pmdc::state_source_index(record.payload, version) {
-                    *face_sources.entry(source).or_default() += 1;
+                    cadmpeg_core::decode::insert_unique(&mut face_sources, source, ());
                 }
                 let parsed = if record.type_id == super::face_selection::DIRECT_SELECTOR_TYPE {
                     super::face_selection::parse_direct(ctx, record.payload, version)
@@ -595,18 +595,20 @@ pub(super) fn inventory(
         }
         let mut face_position = 0;
         face_selectors.retain(|face: &super::face_selection::FaceSelector| {
-            let keep = face_position < face_start || face_sources.get(&face.source) == Some(&1);
+            let keep =
+                face_position < face_start || face_sources.get(&face.source) == Some(&Some(()));
             face_position += 1;
             keep
         });
-        let mut keys = HashMap::<_, usize>::new();
-        for selector in stored_selectors.iter().skip(stored_start) {
-            *keys.entry(selector.key()).or_default() += 1;
-        }
+        let keys_once = cadmpeg_core::decode::unique_keys(
+            stored_selectors[stored_start..]
+                .iter()
+                .map(historical::StoredSelector::key),
+        );
         let mut position = 0;
         stored_selectors.retain(|selector: &historical::StoredSelector| {
             let keep = position < stored_start
-                || (keys.get(&selector.key()) == Some(&1)
+                || (keys_once.contains(&selector.key())
                     && historical::secondary_names_known(selector, &record_sources));
             position += 1;
             keep
