@@ -586,6 +586,11 @@ pub(super) fn decode(
     let mut built_roots = BTreeMap::<RootKey, RootBuilt>::new();
     let mut admissions: Vec<PcurveAdmission> = Vec::new();
     let mut failed_roots = Vec::new();
+    let lost_entry_records: BTreeSet<u64> = exchange
+        .given_up()
+        .iter()
+        .flat_map(|statement| statement.lost.iter().map(|&(record, _)| record))
+        .collect();
     let mut root_outcomes = {
         let index = (!decoded_pcurves.is_empty())
             .then(|| ModelIndex::new_model_only(commit_session.document()));
@@ -609,6 +614,7 @@ pub(super) fn decode(
                 vdefs: &vertices,
                 edefs: &edges,
                 shell_definitions: &shells,
+                lost_entry_records: &lost_entry_records,
                 decoded_pcurves: &decoded_pcurves,
                 point_positions,
             },
@@ -2845,6 +2851,7 @@ struct BuildSources<'a, 'b, 'm> {
     vdefs: &'a BTreeMap<u64, VertexDef>,
     edefs: &'a BTreeMap<u64, Arc<EdgeDef>>,
     shell_definitions: &'a BTreeMap<u64, ShellDef>,
+    lost_entry_records: &'a BTreeSet<u64>,
     decoded_pcurves: &'a BTreeSet<u64>,
     point_positions: &'a CarrierIndex,
     seed_cache: &'a std::cell::RefCell<PcurveSeedCache>,
@@ -3017,6 +3024,7 @@ fn build_one(
         vdefs,
         edefs,
         shell_definitions,
+        lost_entry_records,
         decoded_pcurves,
         point_positions,
         seed_cache,
@@ -3140,12 +3148,7 @@ fn build_one(
         let mut face_ids = vec![];
         let mut shell_poly_edges = Vec::new();
         let mut repeats_face = false;
-        let mut shell_unstated = exchange.given_up().iter().any(|statement| {
-            statement
-                .lost
-                .iter()
-                .any(|&(record, _)| record == shell_step)
-        });
+        let mut shell_unstated = lost_entry_records.contains(&shell_step);
         let solid = root.partial("MANIFOLD_SOLID_BREP").is_some()
             || root.partial("BREP_WITH_VOIDS").is_some()
             || root.partial("FACETED_BREP").is_some();

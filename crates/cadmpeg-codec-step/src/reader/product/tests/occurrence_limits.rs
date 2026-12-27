@@ -272,8 +272,8 @@ ENDSEC;END-ISO-10303-21;";
                 .find(|loss| loss.code == StepLossCode::OccurrenceExpansionOutputTruncated.kind())
                 .expect("truncation loss");
             assert!(
-                loss.message.contains("2 "),
-                "expected dropped count (2) in truncation loss: {}",
+                loss.message.contains("2 occurrence(s) starting at"),
+                "expected dropped count phrase in truncation loss: {}",
                 loss.message
             );
         },

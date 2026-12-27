@@ -128,6 +128,7 @@ pub(super) fn decode(
     let (sdr_items, sdr_claims) =
         sdr_aspect_items(exchange, &property_definitions, &representations);
     let mut resolved_targets: BTreeMap<u64, DeclaredTarget> = BTreeMap::new();
+    let mut aspect_claims_by_definition: BTreeMap<u64, HashSet<u64>> = BTreeMap::new();
     let mut measures = BTreeMap::new();
     let mut typed = HashSet::new();
     let mut validation_points = BTreeSet::new();
@@ -166,14 +167,14 @@ pub(super) fn decode(
                         definitions_by_shape,
                         &sdr_items,
                         aspects,
+                        &mut losses,
                         ctx,
                     )?;
-                    let resolved = (target.clone(), aspect_claims);
                     resolved_targets.insert(definition, target.clone());
-                    if !matches!(resolved.0, DeclaredTarget::Unresolved) {
-                        typed.extend(resolved.1);
+                    if !matches!(target, DeclaredTarget::Unresolved) && !aspect_claims.is_empty() {
+                        aspect_claims_by_definition.insert(definition, aspect_claims);
                     }
-                    resolved.0
+                    target
                 }
             }
         };
@@ -212,6 +213,9 @@ pub(super) fn decode(
             if let Some(definition_id) = definition {
                 if !matches!(target, DeclaredTarget::Unresolved) {
                     if let Some(claims) = sdr_claims.get(definition_id) {
+                        typed.extend(claims.iter().copied());
+                    }
+                    if let Some(claims) = aspect_claims_by_definition.get(definition_id) {
                         typed.extend(claims.iter().copied());
                     }
                 }
@@ -353,6 +357,7 @@ fn resolve_target(
     definitions_by_shape: &BTreeMap<u64, ProductDefinitionId>,
     sdr_items: &BTreeMap<u64, BTreeSet<u64>>,
     aspects: &mut super::pmi::Aspects<'_>,
+    losses: &mut Vec<LossNote>,
     ctx: &DecodeContext<'_>,
 ) -> Result<(DeclaredTarget, HashSet<u64>), CodecError> {
     let Some(record) = exchange.records().get(definition) else {
@@ -370,8 +375,8 @@ fn resolve_target(
     if !aspects.is_aspect(definition) {
         return Ok((DeclaredTarget::Unresolved, HashSet::new()));
     }
+    let mut bodies = BTreeSet::new();
     if let Some(items) = sdr_items.get(&definition) {
-        let mut bodies = BTreeSet::new();
         for &item in items {
             if is_placement_record(exchange, item) {
                 continue;
@@ -381,17 +386,10 @@ fn resolve_target(
             };
             bodies.extend(item_bodies.iter().cloned());
         }
-        let target = if bodies.is_empty() {
-            DeclaredTarget::Unresolved
-        } else {
-            DeclaredTarget::Bodies {
-                bodies: bodies.into_iter().collect(),
-            }
-        };
-        return Ok((target, HashSet::new()));
     }
     let members = aspects.members(definition, ctx)?;
-    let (claims, _) = aspects.take_outcome();
+    let (claims, aspect_losses) = aspects.take_outcome();
+    losses.extend(aspect_losses);
     if members
         .unresolved
         .iter()
@@ -399,7 +397,6 @@ fn resolve_target(
     {
         return Ok((DeclaredTarget::Unresolved, HashSet::new()));
     }
-    let mut bodies = BTreeSet::new();
     for target in members.targets {
         match target.entity {
             super::source_entities::SourceEntity::Body(body) => {
@@ -480,8 +477,9 @@ fn item_name(record: &RawRecord) -> Option<&Value> {
     .and_then(|partial| partial.parameters.first())
 }
 
-/// Half a unit in the last stored decimal digit of a Part 21 real literal.
-fn real_literal_precision(literal: &str) -> Option<f64> {
+/// Decimal place power (`exponent - fractional_digits`) of a Part 21 real
+/// literal; half a unit in that last stored digit is `0.5 * 10^power`.
+fn real_literal_power(literal: &str) -> Option<i32> {
     let literal = literal.trim();
     let unsigned = literal.strip_prefix(['+', '-']).unwrap_or(literal);
     let (mantissa, exponent) = match unsigned.split_once(['E', 'e']) {
@@ -496,35 +494,92 @@ fn real_literal_precision(literal: &str) -> Option<f64> {
         return None;
     }
     let digits = i32::try_from(fraction.len()).ok()?;
-    let precision = 0.5 * 10_f64.powi(exponent.checked_sub(digits)?);
+    exponent.checked_sub(digits)
+}
+
+fn power_to_precision(power: i32) -> Option<f64> {
+    let precision = 0.5 * 10_f64.powi(power);
     (precision.is_finite() && precision > 0.0).then_some(precision)
 }
 
-fn item_literal_precision(input: &[u8], record: &RawRecord, stated: Stated) -> Option<f64> {
-    let raw = std::str::from_utf8(input.get(record.span.clone())?).ok()?;
-    let upper = raw.to_ascii_uppercase();
+fn item_literal_precision(
+    input: &[u8],
+    record: &RawRecord,
+    stated: Stated,
+    ctx: &DecodeContext<'_>,
+) -> Option<f64> {
+    use cadmpeg_ir::part21::lex::{Lexer, LiteralAdmission, Token, TokenKind};
+
+    let raw = input.get(record.span.clone())?;
+    let mut lexer = Lexer::new(raw, ctx);
+    lexer.set_literal_admission(LiteralAdmission::Metadata);
+    let mut tokens: Vec<Token> = Vec::new();
+    while let Some(token) = lexer.next_token().ok()? {
+        tokens.push(token);
+    }
+    let real_power = |token: &Token| -> Option<i32> {
+        if !matches!(token.kind, TokenKind::Real(_)) {
+            return None;
+        }
+        real_literal_power(std::str::from_utf8(raw.get(token.span.clone())?).ok()?)
+    };
     match stated {
         Stated::Volume(_) | Stated::SolidArea(_) | Stated::WettedArea(_) | Stated::SheetArea(_) => {
             let tag = if matches!(stated, Stated::Volume(_)) {
-                "VOLUME_MEASURE("
+                "VOLUME_MEASURE"
             } else {
-                "AREA_MEASURE("
+                "AREA_MEASURE"
             };
-            let start = upper.find(tag)? + tag.len();
-            let rest = &upper[start..];
-            let end = rest.find(')')?;
-            real_literal_precision(&rest[..end])
+            let power = tokens.windows(4).find_map(|window| {
+                if matches!(&window[0].kind, TokenKind::Name(name) if name.eq_ignore_ascii_case(tag))
+                    && matches!(window[1].kind, TokenKind::LParen)
+                    && matches!(window[3].kind, TokenKind::RParen)
+                {
+                    real_power(&window[2])
+                } else {
+                    None
+                }
+            })?;
+            power_to_precision(power)
         }
         Stated::SolidCentroid(_) | Stated::SheetCentroid(_) => {
-            let start = upper.find("CARTESIAN_POINT(")? + "CARTESIAN_POINT(".len();
-            let rest = &upper[start..];
-            let open = rest.rfind('(')? + 1;
-            let close = rest[open..].find(')')?;
-            let mut max_error = 0.0_f64;
-            for part in rest[open..open + close].split(',') {
-                max_error = max_error.max(real_literal_precision(part)?);
+            let start = tokens.iter().position(|token| {
+                matches!(&token.kind, TokenKind::Name(name) if name.eq_ignore_ascii_case("CARTESIAN_POINT"))
+            })?;
+            if !matches!(
+                tokens.get(start + 1).map(|token| &token.kind),
+                Some(TokenKind::LParen)
+            ) {
+                return None;
             }
-            (max_error > 0.0).then_some(max_error)
+            let mut depth = 1usize;
+            let mut common_power: Option<i32> = None;
+            let mut count = 0usize;
+            for token in &tokens[start + 2..] {
+                match token.kind {
+                    TokenKind::LParen => depth += 1,
+                    TokenKind::RParen => {
+                        depth -= 1;
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                    TokenKind::Real(_) if depth == 2 => {
+                        let power = real_power(token)?;
+                        match common_power {
+                            None => common_power = Some(power),
+                            Some(expected) if expected == power => {}
+                            Some(_) => return None,
+                        }
+                        count += 1;
+                    }
+                    _ => {}
+                }
+            }
+            (count > 0)
+                .then_some(common_power)
+                .flatten()
+                .and_then(power_to_precision)
         }
     }
 }
@@ -538,7 +593,7 @@ fn scaled(
     length_scale: f64,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<(DeclaredQuantity, Option<f64>)>, CodecError> {
-    let literal_precision = item_literal_precision(input, record, stated);
+    let literal_precision = item_literal_precision(input, record, stated, ctx);
     let point = |[x, y, z]: [f64; 3]| {
         FinitePoint3::new(cadmpeg_ir::math::Point3::new(
             x * length_scale,

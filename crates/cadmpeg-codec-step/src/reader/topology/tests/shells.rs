@@ -505,21 +505,21 @@ fn shared_edge_references_are_scoped_by_independent_roots_not_record_order() {
 fn topology_root_kind_preserves_distinct_body_kinds_for_shared_shells() {
     use cadmpeg_ir::topology::BodyKind;
 
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace("#30=OPEN_SHELL('',(#29));", "#30=CLOSED_SHELL('',(#29));")
-        .replace(
-            "#33=ORIENTED_OPEN_SHELL('',*,#30,.F.);",
-            "#33=ORIENTED_CLOSED_SHELL('',*,#30,.F.);",
-        )
-        .replace(
-            "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
-            "#31=SHELL_BASED_SURFACE_MODEL('',(#30));",
-        )
-        .replace(
-            "ENDSEC;\nEND-ISO-10303-21;",
-            "#70=MANIFOLD_SOLID_BREP('',#30);\nENDSEC;\nEND-ISO-10303-21;",
-        );
-    let decoded = decode_source(source);
+    let decoded = decode_patched(
+        AP214_SHEET,
+        &[
+            ("#30=OPEN_SHELL('',(#29));", "#30=CLOSED_SHELL('',(#29));"),
+            (
+                "#33=ORIENTED_OPEN_SHELL('',*,#30,.F.);",
+                "#33=ORIENTED_CLOSED_SHELL('',*,#30,.F.);",
+            ),
+            (
+                "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
+                "#31=SHELL_BASED_SURFACE_MODEL('',(#30));",
+            ),
+        ],
+        "#70=MANIFOLD_SOLID_BREP('',#30);",
+    );
 
     assert_eq!(decoded.ir().geometry.bodies.len(), 2);
     assert!(decoded

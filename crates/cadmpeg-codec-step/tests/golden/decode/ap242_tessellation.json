@@ -366,7 +366,6 @@
           "basis": "validation",
           "id": "step:data:declared_measure#46-48",
           "label": "triangle centroid",
-          "precision": 0.5,
           "quantity": {
             "kind": "solid_centroid",
             "value": {

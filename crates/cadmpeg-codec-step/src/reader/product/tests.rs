@@ -505,13 +505,7 @@ fn complex_product_relationships_preserve_mapped_occurrence_placement() {
     );
     let result = decode_source(source);
 
-    let child = result
-        .ir()
-        .model
-        .occurrences
-        .iter()
-        .find(|occurrence| occurrence.name.as_deref() == Some("Mapped child"))
-        .expect("mapped child occurrence");
+    let child = occurrence_named(result.ir(), "Mapped child");
     assert_eq!(child.transform.unwrap().rows()[0][3], 40.0);
     assert_eq!(child.transform.unwrap().rows()[1][3], 5.0);
 }
@@ -1308,13 +1302,7 @@ fn complex_mapped_item_with_two_own_attributes_places_occurrence() {
         "#40=(GEOMETRIC_REPRESENTATION_ITEM() MAPPED_ITEM(#39,#35) REPRESENTATION_ITEM('Mapped child'));",
     );
     let result = decode_source(source);
-    let child = result
-        .ir()
-        .model
-        .occurrences
-        .iter()
-        .find(|occurrence| occurrence.name.as_deref() == Some("Mapped child"))
-        .expect("mapped child occurrence");
+    let child = occurrence_named(result.ir(), "Mapped child");
     let transform = child.transform.expect("complex MAPPED_ITEM placement");
     assert_eq!(transform.rows()[0][3], 40.0);
     assert_eq!(transform.rows()[1][3], 5.0);

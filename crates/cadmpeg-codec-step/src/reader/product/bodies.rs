@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Direct product ownership across representation and assembly boundaries.
 
-use super::super::topology::representation_bodies::{visit_representation, RepresentationLink};
+use super::super::topology::representation_bodies::{
+    visit_representation, RepresentationLink, SccCondenser,
+};
 use super::super::topology::TopologyData;
 use super::Usage;
 use crate::parse::Exchange;
@@ -11,21 +13,39 @@ use cadmpeg_ir::ids::BodyId;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
+const UNOWNED_OPERATION: &str = "STEP unowned representation summary";
+
 #[derive(Default)]
 struct UnownedSummary {
     bodies: Rc<[BodyId]>,
     mapped_owned: Rc<[u64]>,
     related_owned: Rc<[u64]>,
+    children: Rc<[usize]>,
+}
+
+impl UnownedSummary {
+    fn is_empty(&self) -> bool {
+        self.bodies.is_empty()
+            && self.mapped_owned.is_empty()
+            && self.related_owned.is_empty()
+            && self.children.is_empty()
+    }
+}
+
+#[derive(Default)]
+struct UnownedEntry {
+    bodies: Vec<BodyId>,
+    mapped_owned: Vec<u64>,
+    related_owned: Vec<u64>,
 }
 
 pub(super) struct RepresentationOwnership<'a> {
     exchange: &'a Exchange,
     topology: &'a TopologyData,
-    owners: BTreeMap<u64, BTreeSet<u64>>,
+    owners: BTreeMap<u64, Rc<BTreeSet<u64>>>,
     children: BTreeMap<u64, BTreeSet<u64>>,
     descendants: BTreeMap<u64, Rc<BTreeSet<u64>>>,
-    unowned_index: BTreeMap<u64, usize>,
-    unowned_sets: Vec<UnownedSummary>,
+    unowned: SccCondenser<UnownedSummary>,
 }
 
 impl<'a> RepresentationOwnership<'a> {
@@ -45,6 +65,10 @@ impl<'a> RepresentationOwnership<'a> {
                 owners.entry(representation).or_default().insert(definition);
             }
         }
+        let owners = owners
+            .into_iter()
+            .map(|(rep, defs)| (rep, Rc::new(defs)))
+            .collect();
         let mut children = BTreeMap::<u64, BTreeSet<u64>>::new();
         for usage in usages.values() {
             children
@@ -58,8 +82,7 @@ impl<'a> RepresentationOwnership<'a> {
             owners,
             children,
             descendants: BTreeMap::new(),
-            unowned_index: BTreeMap::new(),
-            unowned_sets: Vec::new(),
+            unowned: SccCondenser::default(),
         }
     }
 
@@ -72,6 +95,7 @@ impl<'a> RepresentationOwnership<'a> {
         let mut bodies = BTreeSet::new();
         let mut visited = BTreeSet::new();
         let mut visited_unowned = BTreeSet::new();
+        let mut pending_unowned = Vec::new();
         let mut pending: Vec<u64> = representations.iter().copied().collect();
         while let Some(current) = pending.pop() {
             if !visited.insert(current) {
@@ -79,21 +103,31 @@ impl<'a> RepresentationOwnership<'a> {
             }
             if !self.owners.contains_key(&current) {
                 let id = self.unowned_summary(current, ctx)?;
-                if !visited_unowned.insert(id) {
-                    continue;
-                }
-                let summary_bodies = Rc::clone(&self.unowned_sets[id].bodies);
-                let mapped_owned = Rc::clone(&self.unowned_sets[id].mapped_owned);
-                let related_owned = Rc::clone(&self.unowned_sets[id].related_owned);
-                bodies.extend(summary_bodies.iter().cloned());
-                for &next in mapped_owned.iter() {
-                    if self.follows_mapped(definition, next, ctx)? {
-                        pending.push(next);
+                pending_unowned.push(id);
+                while let Some(summary_id) = pending_unowned.pop() {
+                    if !visited_unowned.insert(summary_id) {
+                        continue;
                     }
-                }
-                for &next in related_owned.iter() {
-                    if self.follows_related(definition, next) {
-                        pending.push(next);
+                    let summary = self.unowned.summary(summary_id);
+                    let summary_bodies = Rc::clone(&summary.bodies);
+                    let mapped_owned = Rc::clone(&summary.mapped_owned);
+                    let related_owned = Rc::clone(&summary.related_owned);
+                    let children = Rc::clone(&summary.children);
+                    bodies.extend(summary_bodies.iter().cloned());
+                    for &child in children.iter() {
+                        if !visited_unowned.contains(&child) {
+                            pending_unowned.push(child);
+                        }
+                    }
+                    for &next in mapped_owned.iter() {
+                        if self.follows_mapped(definition, next, ctx)? {
+                            pending.push(next);
+                        }
+                    }
+                    for &next in related_owned.iter() {
+                        if self.follows_related(definition, next) {
+                            pending.push(next);
+                        }
                     }
                 }
                 continue;
@@ -137,7 +171,7 @@ impl<'a> RepresentationOwnership<'a> {
         next: u64,
         ctx: &DecodeContext<'_>,
     ) -> Result<bool, CodecError> {
-        let Some(owners) = self.owners.get(&next).cloned() else {
+        let Some(owners) = self.owners.get(&next).map(Rc::clone) else {
             return Ok(true);
         };
         let below = self.descendants(definition, ctx)?;
@@ -151,91 +185,30 @@ impl<'a> RepresentationOwnership<'a> {
     }
 
     fn unowned_summary(&mut self, root: u64, ctx: &DecodeContext<'_>) -> Result<usize, CodecError> {
-        if let Some(&id) = self.unowned_index.get(&root) {
+        if let Some(id) = self.unowned.get(root) {
             return Ok(id);
         }
-        let mut frames: Vec<(usize, usize, usize, usize, usize, usize)> = Vec::new();
-        let (mut reps, mut places) = (Vec::new(), BTreeMap::new());
-        let (mut bodies, mut mapped, mut related) = (Vec::new(), Vec::new(), Vec::new());
-        let mut merged: Vec<usize> = Vec::new();
-        let mut links: Vec<u64> = vec![root];
-        let mut last_id = 0;
-        loop {
-            if let Some(frame) = frames.last().copied() {
-                if links.len() == frame.4 {
-                    let (mut own_bodies, mut own_mapped, mut own_related, mut own_merged) = (
-                        bodies.split_off(frame.1),
-                        mapped.split_off(frame.2),
-                        related.split_off(frame.3),
-                        merged.split_off(frame.5),
-                    );
-                    own_merged.sort_unstable();
-                    own_merged.dedup();
-                    for child in own_merged {
-                        let summary: &UnownedSummary = &self.unowned_sets[child];
-                        own_bodies.extend(summary.bodies.iter().cloned());
-                        own_mapped.extend_from_slice(&summary.mapped_owned);
-                        own_related.extend_from_slice(&summary.related_owned);
-                    }
-                    own_bodies.sort_unstable();
-                    own_bodies.dedup();
-                    own_mapped.sort_unstable();
-                    own_mapped.dedup();
-                    own_related.sort_unstable();
-                    own_related.dedup();
-                    last_id = self.unowned_sets.len();
-                    self.unowned_sets.push(UnownedSummary {
-                        bodies: own_bodies.into(),
-                        mapped_owned: own_mapped.into(),
-                        related_owned: own_related.into(),
-                    });
-                    for rep in reps.drain(frame.0..) {
-                        self.unowned_index.insert(rep, last_id);
-                    }
-                    frames.pop();
-                    merged.push(last_id);
-                    if frames.is_empty() {
-                        return Ok(last_id);
-                    }
-                    continue;
-                }
-            }
-            let Some(next) = links.pop() else {
-                return Ok(last_id);
-            };
-            if let Some(&id) = self.unowned_index.get(&next) {
-                merged.push(id);
-            } else if let Some(&place) = places.get(&next) {
-                while frames.last().is_some_and(|last| last.0 > place) {
-                    frames.pop();
-                }
-            } else {
-                frames.push((
-                    reps.len(),
-                    bodies.len(),
-                    mapped.len(),
-                    related.len(),
-                    links.len(),
-                    merged.len(),
-                ));
-                places.insert(next, reps.len());
-                reps.push(next);
+        let (exchange, topology, owners) = (self.exchange, self.topology, &self.owners);
+        self.unowned.resolve(
+            root,
+            |rep, links| {
+                let mut entry = UnownedEntry::default();
                 visit_representation(
-                    next,
-                    self.exchange,
-                    self.topology,
+                    rep,
+                    exchange,
+                    topology,
                     ctx,
-                    |body| bodies.push(body.clone()),
+                    |body| entry.bodies.push(body.clone()),
                     |link| {
                         let (is_mapped, target) = match link {
                             RepresentationLink::Mapped(target) => (true, target),
                             RepresentationLink::Related(target) => (false, target),
                         };
-                        if self.owners.contains_key(&target) {
+                        if owners.contains_key(&target) {
                             if is_mapped {
-                                mapped.push(target);
+                                entry.mapped_owned.push(target);
                             } else {
-                                related.push(target);
+                                entry.related_owned.push(target);
                             }
                         } else {
                             links.push(target);
@@ -243,11 +216,43 @@ impl<'a> RepresentationOwnership<'a> {
                         Ok(())
                     },
                 )?;
-            }
-            if frames.is_empty() && links.is_empty() {
-                return Ok(last_id);
-            }
-        }
+                Ok(entry)
+            },
+            |entries, mut reached, sets| {
+                let mut bodies = Vec::new();
+                let mut mapped_owned = Vec::new();
+                let mut related_owned = Vec::new();
+                for entry in entries {
+                    bodies.extend(entry.bodies);
+                    mapped_owned.extend(entry.mapped_owned);
+                    related_owned.extend(entry.related_owned);
+                }
+                bodies.sort_unstable();
+                bodies.dedup();
+                mapped_owned.sort_unstable();
+                mapped_owned.dedup();
+                related_owned.sort_unstable();
+                related_owned.dedup();
+                reached.sort_unstable();
+                reached.dedup();
+                reached.retain(|&id| !sets[id].is_empty());
+                if bodies.is_empty() && mapped_owned.is_empty() && related_owned.is_empty() {
+                    if let &[only] = reached.as_slice() {
+                        return Ok(only);
+                    }
+                }
+                if !reached.is_empty() {
+                    ctx.charge_entities(u64_from_index(reached.len()), UNOWNED_OPERATION)?;
+                }
+                sets.push(UnownedSummary {
+                    bodies: bodies.into(),
+                    mapped_owned: mapped_owned.into(),
+                    related_owned: related_owned.into(),
+                    children: reached.into(),
+                });
+                Ok(sets.len() - 1)
+            },
+        )
     }
 
     fn descendants(

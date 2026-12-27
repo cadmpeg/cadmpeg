@@ -375,12 +375,10 @@ fn accuracy_parameter_representation_uses_inherited_items_and_context() {
 
 #[test]
 fn repositioned_annotation_mesh_transfers_one_placement() {
-    let source = include_str!("../../../tests/fixtures/ap242_tessellation.p21")
-    .replace(
-        "ENDSEC;\nEND-ISO-10303-21;",
-        "#80=CARTESIAN_POINT('',(100.,200.,300.));\n#81=DIRECTION('',(0.,0.,1.));\n#82=DIRECTION('',(1.,0.,0.));\n#83=AXIS2_PLACEMENT_3D('annotation placement',#80,#81,#82);\n#84=(GEOMETRIC_REPRESENTATION_ITEM() REPOSITIONED_TESSELLATED_ITEM(#83) REPRESENTATION_ITEM('repositioned mesh') TESSELLATED_GEOMETRIC_SET((#7)) TESSELLATED_ITEM());\n#85=TESSELLATED_ANNOTATION_OCCURRENCE('repositioned mesh',(),#84);\n#86=(GEOMETRIC_REPRESENTATION_ITEM() REPOSITIONED_TESSELLATED_ITEM(#83) REPRESENTATION_ITEM('repositioned exact mesh') TESSELLATED_GEOMETRIC_SET((#4)) TESSELLATED_ITEM());\n#87=TESSELLATED_ANNOTATION_OCCURRENCE('repositioned exact mesh',(),#86);\nENDSEC;\nEND-ISO-10303-21;",
+    let decoded = decode_tessellation(
+        &[],
+        "#80=CARTESIAN_POINT('',(100.,200.,300.));\n#81=DIRECTION('',(0.,0.,1.));\n#82=DIRECTION('',(1.,0.,0.));\n#83=AXIS2_PLACEMENT_3D('annotation placement',#80,#81,#82);\n#84=(GEOMETRIC_REPRESENTATION_ITEM() REPOSITIONED_TESSELLATED_ITEM(#83) REPRESENTATION_ITEM('repositioned mesh') TESSELLATED_GEOMETRIC_SET((#7)) TESSELLATED_ITEM());\n#85=TESSELLATED_ANNOTATION_OCCURRENCE('repositioned mesh',(),#84);\n#86=(GEOMETRIC_REPRESENTATION_ITEM() REPOSITIONED_TESSELLATED_ITEM(#83) REPRESENTATION_ITEM('repositioned exact mesh') TESSELLATED_GEOMETRIC_SET((#4)) TESSELLATED_ITEM());\n#87=TESSELLATED_ANNOTATION_OCCURRENCE('repositioned exact mesh',(),#86);",
     );
-    let decoded = decode_source(source);
     let mesh = decoded
         .ir()
         .model
@@ -822,36 +820,15 @@ fn nested_repositioned_tessellation_overflow_drops_item_not_file() {
 
 #[test]
 fn tessellated_geometric_set_mesh_is_owned_by_product_definition() {
-    let direct = decode_tessellation(
-        &[(
-            "#8=TESSELLATED_SHAPE_REPRESENTATION('complex mesh',(#7),#2);",
-            "#8=TESSELLATED_SHAPE_REPRESENTATION('complex mesh',(#7),#2);\n\
-             #80=APPLICATION_CONTEXT('mechanical design');\n\
-             #81=PRODUCT_CONTEXT('',#80,'mechanical');\n\
-             #82=PRODUCT('P','Part','',(#81));\n\
-             #83=PRODUCT_DEFINITION_FORMATION('','',#82);\n\
-             #84=PRODUCT_DEFINITION_CONTEXT('part definition',#80,'design');\n\
-             #85=PRODUCT_DEFINITION('part','',#83,#84);\n\
-             #86=PRODUCT_DEFINITION_SHAPE('','',#85);\n\
-             #87=SHAPE_DEFINITION_REPRESENTATION(#86,#8);",
-        )],
-        "",
-    );
+    let owner = crate::test_support::exchange::product_chain(80, "Part", 8);
+    let direct = decode_tessellation(&[], &owner);
     let wrapped = decode_tessellation(
         &[(
             "#8=TESSELLATED_SHAPE_REPRESENTATION('complex mesh',(#7),#2);",
             "#8=TESSELLATED_SHAPE_REPRESENTATION('complex mesh',(#90),#2);\n\
-             #90=TESSELLATED_GEOMETRIC_SET('set',(#7));\n\
-             #80=APPLICATION_CONTEXT('mechanical design');\n\
-             #81=PRODUCT_CONTEXT('',#80,'mechanical');\n\
-             #82=PRODUCT('P','Part','',(#81));\n\
-             #83=PRODUCT_DEFINITION_FORMATION('','',#82);\n\
-             #84=PRODUCT_DEFINITION_CONTEXT('part definition',#80,'design');\n\
-             #85=PRODUCT_DEFINITION('part','',#83,#84);\n\
-             #86=PRODUCT_DEFINITION_SHAPE('','',#85);\n\
-             #87=SHAPE_DEFINITION_REPRESENTATION(#86,#8);",
+             #90=TESSELLATED_GEOMETRIC_SET('set',(#7));",
         )],
-        "",
+        &owner,
     );
     let direct_mesh = mesh_by_id(&direct, "step:tessellation:mesh#7");
     let wrapped_mesh = mesh_by_id(&wrapped, "step:tessellation:mesh#7");

@@ -417,24 +417,24 @@ fn independent_face_style_permutations_do_not_select_by_instance_order() {
 fn independent_same_rgb_styles_choose_lower_alpha_for_scalar_color() {
     const EPS_ALPHA: f64 = 0.000_001;
 
-    let source = include_str!("tests/data/ap05_independent_styles_first.p21")
-    .replace(
-        "#60=COLOUR_RGB('independent blue',0.,0.,1.);",
-        "#60=COLOUR_RGB('independent red transparent',1.,0.,0.);",
-    )
-    .replace(
-        "#43=SURFACE_STYLE_FILL_AREA(#42);",
-        "#43=SURFACE_STYLE_RENDERING_WITH_PROPERTIES(.CONSTANT_SHADING.,#40,(#77));",
-    )
-    .replace(
-        "#63=SURFACE_STYLE_FILL_AREA(#62);",
-        "#63=SURFACE_STYLE_RENDERING_WITH_PROPERTIES(.CONSTANT_SHADING.,#60,(#78));",
-    )
-    .replace(
-        "ENDSEC;\nEND-ISO-10303-21;",
-        "#77=SURFACE_STYLE_TRANSPARENT(0.25);\n#78=SURFACE_STYLE_TRANSPARENT(0.75);\nENDSEC;\nEND-ISO-10303-21;",
+    let result = decode_patched(
+        include_str!("tests/data/ap05_independent_styles_first.p21"),
+        &[
+            (
+                "#60=COLOUR_RGB('independent blue',0.,0.,1.);",
+                "#60=COLOUR_RGB('independent red transparent',1.,0.,0.);",
+            ),
+            (
+                "#43=SURFACE_STYLE_FILL_AREA(#42);",
+                "#43=SURFACE_STYLE_RENDERING_WITH_PROPERTIES(.CONSTANT_SHADING.,#40,(#77));",
+            ),
+            (
+                "#63=SURFACE_STYLE_FILL_AREA(#62);",
+                "#63=SURFACE_STYLE_RENDERING_WITH_PROPERTIES(.CONSTANT_SHADING.,#60,(#78));",
+            ),
+        ],
+        "#77=SURFACE_STYLE_TRANSPARENT(0.25);\n#78=SURFACE_STYLE_TRANSPARENT(0.75);",
     );
-    let result = decode_source(source);
     let face = result
         .ir()
         .geometry

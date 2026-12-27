@@ -658,12 +658,7 @@ fn geometric_set_owns_catias_composite_trimmed_curve_chain() {
         .iter()
         .find(|curve| curve.id.as_str() == "step:data:curve#9")
         .expect("composite curve");
-    let source = composite
-        .source_object
-        .as_ref()
-        .expect("geometric-set owner");
-    assert_eq!(source.format, cadmpeg_ir::codec_id!("step"));
-    assert_eq!(source.object_id, "#9");
+    assert_curve_source(result.ir(), composite.id.as_str(), "#9");
     assert_eq!(
         crate::test_support::carrier_name(result.ir(), composite.id.as_str()),
         None
@@ -804,10 +799,6 @@ fn apll_leader_points_transfer_coordinates_and_keep_source_records() {
         crate::test_support::carrier_name(decoded.ir(), complex_point.id.as_str()),
         Some("complex leader")
     );
-    let unknowns = decoded
-        .ir()
-        .native_unknowns("step")
-        .expect("STEP unknown arena");
     for (id, kind) in [
         (1, "apll_point"),
         (2, "apll_point_with_surface"),
@@ -817,13 +808,24 @@ fn apll_leader_points_transfer_coordinates_and_keep_source_records() {
         (6, "annotation_to_annotation_leader_line"),
         (7, "auxiliary_leader_line"),
     ] {
-        assert!(
-            unknowns.iter().any(|record| {
-                (id == 3 && record.id.as_str().ends_with("#3") && record.id.as_str().contains(kind))
-                    || (id != 3 && record.id.as_str() == format!("step:data:{kind}#{id}"))
-            }),
-            "missing retained source record #{id}"
-        );
+        if id == 3 {
+            assert!(
+                retains_record_number(decoded.ir(), 3)
+                    && decoded
+                        .ir()
+                        .native_unknowns("step")
+                        .expect("STEP unknown arena")
+                        .iter()
+                        .any(|record| record.id.as_str().ends_with("#3")
+                            && record.id.as_str().contains(kind)),
+                "missing retained source record #{id}"
+            );
+        } else {
+            assert!(
+                retains_record(decoded.ir(), &format!("step:data:{kind}#{id}")),
+                "missing retained source record #{id}"
+            );
+        }
     }
     assert_valid(decoded.ir());
 }
@@ -877,27 +879,14 @@ fn tessellated_curve_set_transfers_each_line_strip_as_a_polyline() {
     );
     assert_tessellated_curve_polyline(second, &[(20.0, 10.0, 0.0), (30.0, 10.0, 0.0)]);
     assert_tessellated_curve_polyline(complex, &[(30.0, 10.0, 0.0), (10.0, 0.0, 0.0)]);
-    assert_eq!(
-        first
-            .source_object
-            .as_ref()
-            .map(|source| source.object_id.as_str()),
-        Some("#4")
-    );
+    assert_curve_source(decoded.ir(), first.id.as_str(), "#4");
     assert_eq!(
         crate::test_support::carrier_name(decoded.ir(), first.id.as_str()),
         Some("display curve")
     );
-    assert!(!decoded
-        .ir()
-        .native_unknowns("step")
-        .expect("STEP unknown arena")
-        .iter()
-        .any(|record| {
-            record.id.as_str().ends_with("#3")
-                || record.id.as_str().ends_with("#4")
-                || record.id.as_str().ends_with("#5")
-        }));
+    for id in [3, 4, 5] {
+        assert!(!retains_record_number(decoded.ir(), id), "#{id}");
+    }
     assert_valid(decoded.ir());
 }
 

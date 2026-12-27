@@ -555,23 +555,20 @@ fn every_repository_step_fixture_has_complete_byte_accounting() {
 
 #[test]
 fn unowned_pcurve_dependencies_are_retained_as_one_opaque_closure() {
-    let source = include_str!("../../tests/fixtures/ap214_sheet.p21")
-        .replace(
-            "ENDSEC;\nEND-ISO-10303-21;",
-            "#69=PCURVE('',#28,#70);\n#70=DEFINITIONAL_REPRESENTATION('',(#71),#50);\n#71=LINE('',#51,#53);\nENDSEC;\nEND-ISO-10303-21;",
-        );
-    let decoded = EditableDecodeResult::from(decode_source(source));
-    let unknowns = decoded
+    let decoded = EditableDecodeResult::from(decode_patched(
+        include_str!("../../tests/fixtures/ap214_sheet.p21"),
+        &[],
+        "#69=PCURVE('',#28,#70);\n#70=DEFINITIONAL_REPRESENTATION('',(#71),#50);\n#71=LINE('',#51,#53);",
+    ));
+    assert!(retains_record(decoded.ir(), "step:data:pcurve#69"));
+    assert!(retains_record(
+        decoded.ir(),
+        "step:data:definitional_representation#70"
+    ));
+    let line = decoded
         .ir()
         .native_unknowns("step")
-        .expect("STEP unknown arena");
-    assert!(unknowns
-        .iter()
-        .any(|record| record.id.as_str() == "step:data:pcurve#69"));
-    assert!(unknowns
-        .iter()
-        .any(|record| record.id.as_str() == "step:data:definitional_representation#70"));
-    let line = unknowns
+        .expect("STEP unknown arena")
         .iter()
         .find(|record| record.id.as_str() == "step:data:line#71")
         .expect("unowned pcurve line is retained");
@@ -647,12 +644,11 @@ fn unsupported_invisibility_relation_is_retained_as_opaque() {
 
 #[test]
 fn retention_reports_every_deleted_carrier_category() {
-    let source = include_str!("../../tests/fixtures/ap214_sheet.p21")
-        .replace(
-            "ENDSEC;\nEND-ISO-10303-21;",
-            "#69=PCURVE('',#78,#70);\n#70=DEFINITIONAL_REPRESENTATION('',(#71,#84),#50);\n#71=LINE('',#51,#53);\n#74=CARTESIAN_POINT('',(20.,20.,0.));\n#75=DIRECTION('',(0.,0.,1.));\n#76=DIRECTION('',(1.,0.,0.));\n#77=AXIS2_PLACEMENT_3D('',#74,#75,#76);\n#78=PLANE('',#77);\n#79=DIRECTION('',(1.,0.,0.));\n#80=VECTOR('',#79,1.);\n#83=LINE('',#74,#80);\n#84=OPAQUE_REFERENCE(#83,#86);\n#86=POLY_LOOP('',(#74));\nENDSEC;\nEND-ISO-10303-21;",
-        );
-    let decoded = decode_source(source);
+    let decoded = decode_patched(
+        include_str!("../../tests/fixtures/ap214_sheet.p21"),
+        &[],
+        "#69=PCURVE('',#78,#70);\n#70=DEFINITIONAL_REPRESENTATION('',(#71,#84),#50);\n#71=LINE('',#51,#53);\n#74=CARTESIAN_POINT('',(20.,20.,0.));\n#75=DIRECTION('',(0.,0.,1.));\n#76=DIRECTION('',(1.,0.,0.));\n#77=AXIS2_PLACEMENT_3D('',#74,#75,#76);\n#78=PLANE('',#77);\n#79=DIRECTION('',(1.,0.,0.));\n#80=VECTOR('',#79,1.);\n#83=LINE('',#74,#80);\n#84=OPAQUE_REFERENCE(#83,#86);\n#86=POLY_LOOP('',(#74));",
+    );
     let message = decoded
         .report()
         .losses
@@ -824,20 +820,20 @@ fn strict_decode_rejects_omitted_entity_name_recovery() {
 
 #[test]
 fn omitted_geometry_names_preserve_intersection_curve_topology() {
-    let mut source =
-        include_str!("../../tests/fixtures/ap214_sheet.p21")
-            .replace(
+    let mut source = crate::test_support::exchange::patch_p21(
+        include_str!("../../tests/fixtures/ap214_sheet.p21"),
+        &[
+            (
                 "#2=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1)) REPRESENTATION_CONTEXT('model','3D'));",
                 "#2=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1,#69)) REPRESENTATION_CONTEXT('model','3D'));",
-            )
-            .replace(
+            ),
+            (
                 "#57=SURFACE_CURVE('',#16,(#56),.PCURVE_S1.);",
                 "#57=INTERSECTION_CURVE(#16,(#56),.PCURVE_S1.);",
-            )
-            .replace(
-                "ENDSEC;\nEND-ISO-10303-21;",
-                "#69=(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.));\nENDSEC;\nEND-ISO-10303-21;",
-            );
+            ),
+        ],
+        "#69=(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.));",
+    );
     for (id, entity) in [
         ("3", "CARTESIAN_POINT"),
         ("4", "CARTESIAN_POINT"),
