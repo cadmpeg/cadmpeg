@@ -71,19 +71,15 @@ fn native_input(
     position: Option<FinitePoint3>,
 ) -> Option<ConstructionInput> {
     let pick = Picked {
-        target: PickTarget::Native { within: None },
-        context: None,
         native: Some(NativeName {
             codec: cadmpeg_ir::codec_id!("f3d"),
             value: name,
         }),
-        domain: None,
         witness: position.map(|point| Witness {
             point: Some(point),
             ..Witness::new()
         }),
-        resolved: None,
-        resolution: None,
+        ..Picked::new(PickTarget::Native { within: None })
     };
     Some(ConstructionInput {
         reference: Some(InputReference::Picks(OrderedSelection {

@@ -7,6 +7,7 @@ use super::operation::operands::{EdgeRead, GeneratedEdge};
 use super::operation::{Operation, Operations};
 use super::result::FeatureResult;
 use super::{PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind, ProjectionIndex};
+use crate::loss::InventorLossCode;
 use crate::{
     kernel::ActiveCarrierState,
     record_issue::{RecordIssue, RecordIssueFamily},
@@ -30,15 +31,16 @@ pub(crate) mod historical;
 
 #[derive(Debug, Default)]
 pub(super) struct EdgeInventory {
-    pub(super) names: HashMap<(String, u32), Option<EdgeName>>,
-    pub(super) geometry: HashMap<(String, u32), geometry::EdgeGeometry>,
+    pub(super) names: HashMap<(String, historical::EdgeKey), Option<EdgeName>>,
+    pub(super) geometry: HashMap<(String, historical::EdgeKey), geometry::EdgeGeometry>,
     pub(super) generated_sources: Option<HashMap<u32, SourceNames>>,
     pub(super) generated_sources_complete: bool,
-    pub(super) historical: HashMap<(String, u32), historical::SelectedEdge>,
-    pub(super) input_state: std::cell::RefCell<HashMap<(String, u32), historical::SelectedEdge>>,
+    pub(super) historical: HashMap<(String, historical::EdgeKey), historical::SelectedEdge>,
+    pub(super) input_state:
+        std::cell::RefCell<HashMap<(String, historical::EdgeKey), historical::SelectedEdge>>,
     pub(super) selectors: Vec<historical::StoredSelector>,
     pub(super) state_join: Option<StateJoin>,
-    pub(super) historical_generators: HashMap<(String, u32), Vec<u32>>,
+    pub(super) historical_generators: HashMap<(String, historical::EdgeKey), Vec<u32>>,
     pub(super) unavailable: Option<Unavailable>,
     pub(super) faces: HashMap<(String, u32), super::face_selection::SelectedFace>,
     pub(super) match_qualifier_assumed: usize,
@@ -208,7 +210,7 @@ pub(super) fn source_names(record: &Record, schema: u32) -> Option<(i64, &str, H
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Selector {
-    source: u32,
+    edge: historical::EdgeKey,
     generator: u32,
     key: u32,
 }
@@ -235,7 +237,7 @@ fn selector(
                 return None;
             };
             Some(Selector {
-                source: stored.source,
+                edge: stored.key()?,
                 generator: *generator,
                 key: stored.key,
             })
@@ -411,7 +413,7 @@ fn names(
     records: &[Record],
     selectors: &[Selector],
     schema: u32,
-) -> (HashMap<u32, Option<EdgeName>>, usize, usize) {
+) -> (HashMap<historical::EdgeKey, Option<EdgeName>>, usize, usize) {
     let edges: HashSet<_> = records
         .iter()
         .filter(|record| is_edge(record))
@@ -431,7 +433,7 @@ fn names(
     let mut match_qualifier_assumed = 0usize;
     let mut sweep_tail_assumed = 0usize;
     let joined = unique_index(selectors.iter().filter_map(|selector| {
-        let owners = matches.get(selector.source, selector.key)?;
+        let owners = matches.get(selector.edge.source, selector.key)?;
         let mut candidates = HashSet::new();
         let mut qualifier_assumed = false;
         let mut tail_assumed = false;
@@ -449,7 +451,7 @@ fn names(
         if name.generator == selector.generator && candidates.next().is_none() {
             match_qualifier_assumed += usize::from(qualifier_assumed);
             sweep_tail_assumed += usize::from(tail_assumed);
-            Some((selector.source, name))
+            Some((selector.edge, name))
         } else {
             None
         }
@@ -510,40 +512,17 @@ pub(super) fn inventory(
     let mut face_selectors = Vec::new();
     let mut sample_geometry = false;
     let mut has_flange = false;
-    let mut tokens = HashSet::new();
-    for segment in &document.segments {
-        if segment.kind != SegmentKind::PmDc {
-            continue;
-        }
-        tokens.insert(segment.pair.token.key().as_str().to_owned());
-        let Some(version) = segment.readable_version() else {
-            continue;
-        };
-        let Some(table) = segment.record_table() else {
-            continue;
-        };
-        let record_types = unique_index(
-            table
-                .records
-                .iter()
-                .map(|record| (record.ordinal, record.type_id)),
-        );
-        let mut selector_sources = HashMap::<u32, Option<()>>::new();
+    let tokens = document
+        .segments
+        .iter()
+        .filter(|segment| segment.kind == SegmentKind::PmDc)
+        .map(|segment| segment.pair.token.key().as_str().to_owned())
+        .collect::<HashSet<_>>();
+    for (segment, version, table) in document.readable_tables(&[SegmentKind::PmDc]) {
+        let targets = super::face_selection::SelectorTargets::of(table, version);
         let mut record_sources = HashSet::<u32>::new();
         let stored_start = stored_selectors.len();
         let face_start = face_selectors.len();
-        let body_sources = unique_index(
-            table
-                .records
-                .iter()
-                .filter(|record| record.type_id == super::face_selection::BODY_TYPE)
-                .filter_map(|record| {
-                    Some((
-                        record.ordinal,
-                        crate::pmdc::state_source_index(record.payload, version).ok()?,
-                    ))
-                }),
-        );
         let mut face_sources = HashMap::<u32, Option<()>>::new();
         for record in &table.records {
             has_flange |= record.type_id == super::sheet_metal::flange::TYPE;
@@ -572,8 +551,8 @@ pub(super) fn inventory(
                     Ok(Some(face)) => {
                         if super::face_selection::links(
                             &face,
-                            |ordinal| record_types.get(&ordinal).copied().flatten(),
-                            |ordinal| body_sources.get(&ordinal).copied().flatten(),
+                            |ordinal| targets.type_at(ordinal),
+                            |ordinal| targets.body_source_at(ordinal),
                         ) {
                             face_selectors.push(face);
                         }
@@ -586,9 +565,6 @@ pub(super) fn inventory(
             if record.type_id != crate::sketch::projection::SELECTOR_TYPE {
                 continue;
             }
-            if let Ok(source) = crate::pmdc::state_source_index(record.payload, version) {
-                cadmpeg_core::decode::insert_unique(&mut selector_sources, source, ());
-            }
             let stored = match historical::parse(ctx, record.payload, version) {
                 Ok(stored) => stored,
                 Err(error) => {
@@ -597,19 +573,21 @@ pub(super) fn inventory(
                 }
             };
             if let Some(stored) = stored {
-                if let ([generator], []) =
-                    (stored.generators.as_slice(), stored.secondary.as_slice())
-                {
+                if let ([generator], [], Some(edge)) = (
+                    stored.generators.as_slice(),
+                    stored.secondary.as_slice(),
+                    stored.key(),
+                ) {
                     selectors.push(Selector {
-                        source: stored.source,
+                        edge,
                         generator: *generator,
                         key: stored.key,
                     });
                 }
                 if historical::links(
                     &stored,
-                    |ordinal| record_types.get(&ordinal).copied().flatten(),
-                    |ordinal| body_sources.get(&ordinal).copied().flatten(),
+                    |ordinal| targets.type_at(ordinal),
+                    |ordinal| targets.body_source_at(ordinal),
                 ) {
                     stored_selectors.push(stored);
                 }
@@ -622,10 +600,15 @@ pub(super) fn inventory(
             face_position += 1;
             keep
         });
+        let keys_once = cadmpeg_core::decode::unique_keys(
+            stored_selectors[stored_start..]
+                .iter()
+                .map(historical::StoredSelector::key),
+        );
         let mut position = 0;
-        stored_selectors.retain(|selector| {
+        stored_selectors.retain(|selector: &historical::StoredSelector| {
             let keep = position < stored_start
-                || (selector_sources.get(&selector.source) == Some(&Some(()))
+                || (keys_once.contains(&selector.key())
                     && historical::secondary_names_known(selector, &record_sources));
             position += 1;
             keep
@@ -673,14 +656,14 @@ pub(super) fn inventory(
         let subtypes = SubtypeTable::from_records(&records);
         historical::selected(ctx, &records, &subtypes, &stored_selectors, carrier.schema)?
             .into_iter()
-            .map(|(source, edge)| ((token.clone(), source), edge))
+            .map(|(key, edge)| ((token.clone(), key), edge))
             .collect()
     } else {
         HashMap::new()
     };
     let historical_generators = stored_selectors
         .iter()
-        .map(|selector| ((token.clone(), selector.source), selector))
+        .filter_map(|selector| Some(((token.clone(), selector.key()?), selector)))
         .filter(|(key, _)| historical.contains_key(key))
         .map(|(key, selector)| (key, selector.generators.clone()))
         .collect();
@@ -716,7 +699,7 @@ pub(super) fn inventory(
     let geometry = if sample_geometry {
         geometry::selected(&records, &selectors, &names, carrier.schema)
             .into_iter()
-            .map(|(source, geometry)| ((token.clone(), source), geometry))
+            .map(|(edge, geometry)| ((token.clone(), edge), geometry))
             .collect()
     } else {
         HashMap::new()
@@ -724,7 +707,7 @@ pub(super) fn inventory(
     Ok(EdgeInventory {
         names: names
             .into_iter()
-            .map(|(source, name)| ((token.clone(), source), name))
+            .map(|(edge, name)| ((token.clone(), edge), name))
             .collect(),
         geometry,
         selectors: state_selectors,
@@ -746,7 +729,7 @@ pub(super) fn generated_names(
     history: &super::history::History,
     sketches: &crate::sketch::SketchInventory,
     consumed: &std::collections::BTreeMap<(String, u32), cadmpeg_ir::design::ids::FeatureId>,
-) -> HashMap<(String, u32), Option<GeneratedEdge>> {
+) -> HashMap<(String, historical::EdgeKey), Option<GeneratedEdge>> {
     let features = unique_index(inventory.features.iter().map(|feature| {
         (
             (
@@ -756,15 +739,7 @@ pub(super) fn generated_names(
             feature,
         )
     }));
-    let labels = unique_index(inventory.labels.iter().filter_map(|label| {
-        Some((
-            (
-                label.identity.segment_token.as_str(),
-                label.header.owner.record_ordinal()?,
-            ),
-            label,
-        ))
-    }));
+    let labels = crate::label::labels_by_owner(&inventory.labels);
     let sketch_keys: HashSet<_> = sketches
         .sketches
         .iter()
@@ -781,15 +756,7 @@ pub(super) fn generated_names(
             .contains(&(token, sketch))
             .then_some(((token, plate), sketch))
     }));
-    let entities = unique_index(sketches.entities.iter().map(|entity| {
-        (
-            (
-                entity.identity.segment_token.as_str(),
-                entity.identity.record_ordinal,
-            ),
-            entity,
-        )
-    }));
+    let entities = crate::record_identity::record_index(&sketches.entities);
     let links = unique_index(inventory.entity_style_links.iter().filter_map(|link| {
         let token = link.identity.segment_token.as_str();
         let entity = entities
@@ -840,7 +807,7 @@ pub(super) fn generated_names(
         .edge_inputs
         .names
         .iter()
-        .filter_map(|((token, source), name)| {
+        .filter_map(|((token, edge), name)| {
             let name = name.as_ref()?;
             let feature: &PmDcFeature =
                 features.get(&(token.as_str(), name.generator))?.as_ref()?;
@@ -855,7 +822,7 @@ pub(super) fn generated_names(
                 name.family, entity, name.role
             ))?;
             Some((
-                (token.clone(), *source),
+                (token.clone(), *edge),
                 Some(GeneratedEdge { feature, local_id }),
             ))
         })
@@ -882,7 +849,11 @@ pub(super) fn resolve(collection: &PmDcFeatureProperty, index: &ProjectionIndex<
             return fallback();
         };
         for source in index_references.values() {
-            let Some(Some(edge)) = index.edge_names.get(&(token.to_owned(), *source)) else {
+            let key = historical::EdgeKey {
+                item: property.identity.record_ordinal,
+                source: *source,
+            };
+            let Some(Some(edge)) = index.edge_names.get(&(token.to_owned(), key)) else {
                 return fallback();
             };
             if edges.contains(edge) {
@@ -898,12 +869,6 @@ pub(super) fn resolve(collection: &PmDcFeatureProperty, index: &ProjectionIndex<
         edges,
         native: collection.id(),
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ItemReason {
-    Empty,
-    Unresolved,
 }
 
 pub(super) fn collection_items(
@@ -925,23 +890,6 @@ fn is_empty_item(kind: Option<&PmDcFeaturePropertyKind>) -> Option<bool> {
         } => Some(index_references.values().is_empty()),
         _ => None,
     }
-}
-
-pub(crate) fn check_items<'a>(
-    collection: &PmDcFeatureProperty,
-    property: &impl Fn(crate::pmdc::PmDcReference) -> Option<&'a PmDcFeatureProperty>,
-) -> Result<(), ItemReason> {
-    let items = collection_items(&collection.kind)
-        .filter(|items| !items.is_empty())
-        .ok_or(ItemReason::Unresolved)?;
-    for reference in items {
-        match is_empty_item(property(*reference).map(|p| &p.kind)) {
-            None => return Err(ItemReason::Unresolved),
-            Some(true) => return Err(ItemReason::Empty),
-            Some(false) => {}
-        }
-    }
-    Ok(())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -993,18 +941,8 @@ pub(crate) fn native_losses(
     losses.extend(historical::ambiguous_owner_losses(inventory, operations));
     losses.extend(historical::fitted_losses(inventory, operations));
     losses.extend(historical::qualifier_losses(inventory, operations));
-    if inventory.edge_inputs.match_qualifier_assumed > 0 {
-        losses.push(crate::loss::InventorLossCode::FeatureEdgeMatchQualifierAssumed.note(format!(
-            "{} generated edge name join(s) read a matching attribute whose last integer is not zero; the join assumes that the qualifier does not change the matched edge.",
-            inventory.edge_inputs.match_qualifier_assumed
-        )));
-    }
-    if inventory.edge_inputs.sweep_tail_assumed > 0 {
-        losses.push(crate::loss::InventorLossCode::FeatureEdgeSweepTailAssumed.note(format!(
-            "{} generated edge name join(s) rest on a sweep generated name whose role or trailing integers differ from the verified form; the join assumes that they do not change the named edge.",
-            inventory.edge_inputs.sweep_tail_assumed
-        )));
-    }
+    losses.extend(InventorLossCode::FeatureEdgeMatchQualifierAssumed.counted(inventory.edge_inputs.match_qualifier_assumed, |count| format!("{count} generated edge name join(s) read a matching attribute whose last integer is not zero; the join assumes that the qualifier does not change the matched edge.")));
+    losses.extend(InventorLossCode::FeatureEdgeSweepTailAssumed.counted(inventory.edge_inputs.sweep_tail_assumed, |count| format!("{count} generated edge name join(s) rest on a sweep generated name whose role or trailing integers differ from the verified form; the join assumes that they do not change the named edge.")));
     losses
 }
 
@@ -1034,24 +972,8 @@ fn empty_item_losses(
     if native.is_empty() {
         return Vec::new();
     }
-    let labels = unique_index(inventory.labels.iter().map(|label| {
-        (
-            (
-                label.identity.segment_token.as_str(),
-                label.header.owner.record_ordinal(),
-            ),
-            label,
-        )
-    }));
-    let properties = unique_index(inventory.properties.iter().map(|property| {
-        (
-            (
-                property.identity.segment_token.as_str(),
-                property.identity.record_ordinal,
-            ),
-            &property.kind,
-        )
-    }));
+    let labels = crate::label::labels_by_owner(&inventory.labels);
+    let properties = crate::record_identity::record_index(&inventory.properties);
     let count = inventory
         .features
         .iter()
@@ -1063,7 +985,7 @@ fn empty_item_losses(
             if labels
                 .get(&(
                     source.identity.segment_token.as_str(),
-                    Some(source.identity.record_ordinal),
+                    source.identity.record_ordinal,
                 ))
                 .is_some_and(|label| {
                     label.is_some_and(|label| {
@@ -1082,8 +1004,7 @@ fn empty_item_losses(
                         source.identity.segment_token.as_str(),
                         reference.record_ordinal()?,
                     ))?
-                    .as_ref()
-                    .copied()
+                    .map(|property| &property.kind)
             };
             let Some(kind) = source
                 .properties
@@ -1119,7 +1040,7 @@ fn empty_item_losses(
     if count == 0 {
         Vec::new()
     } else {
-        vec![crate::loss::InventorLossCode::FeatureEdgeSelectionEmptyItemsNative.note(format!(
+        vec![InventorLossCode::FeatureEdgeSelectionEmptyItemsNative.note(format!(
             "Retained {count} edge-treatment feature(s) with empty edge-item index-reference lists; their input-edge naming joins are unresolved."
         ))]
     }
@@ -1131,21 +1052,18 @@ fn empty_set_losses(
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     let projected: HashSet<&str> = operations
         .iter()
-        .filter(|(_, operation)| matches!(operation, Operation::Fillet { .. }))
+        .filter(|(_, operation)| {
+            matches!(
+                operation,
+                Operation::Fillet { .. } | Operation::Chamfer { .. }
+            )
+        })
         .map(|(record, _)| record.as_str())
         .collect();
     if projected.is_empty() {
         return Vec::new();
     }
-    let properties = unique_index(inventory.properties.iter().map(|property| {
-        (
-            (
-                property.identity.segment_token.as_str(),
-                property.identity.record_ordinal,
-            ),
-            property,
-        )
-    }));
+    let properties = crate::record_identity::record_index(&inventory.properties);
     let projected_sources = || {
         inventory
             .features
@@ -1176,18 +1094,34 @@ fn empty_set_losses(
                 .any(|(partial, set)| partial && !matches!(set.edges, EdgeRead::Native(_)))
         })
         .count();
-    let mut losses = Vec::new();
-    if sets > 0 {
-        losses.push(crate::loss::InventorLossCode::FeatureFilletEmptyEdgeSetsOmitted.note(format!(
-            "{sets} fillet feature(s) omit an edge set whose items all store empty index-reference lists; the set selects no edge."
-        )));
-    }
-    if items > 0 {
-        losses.push(crate::loss::InventorLossCode::FeatureFilletEmptyEdgeItemsOmitted.note(format!(
-            "{items} fillet feature(s) omit edge items that store empty index-reference lists beside listed items of the same edge set; an empty item selects no edge."
-        )));
-    }
-    losses
+    let chamfers = projected_sources()
+        .filter(|source| {
+            let property = property_of(source);
+            matches!(
+                operations.get(&source.id()),
+                Some(Operation::Chamfer { edges, .. }) if !matches!(edges, EdgeRead::Native(_))
+            ) && source
+                .properties
+                .references()
+                .first()
+                .and_then(|slot| count_items(property(*slot)?, &property))
+                .is_some_and(|items| items.empty > 0)
+        })
+        .count();
+    [
+        InventorLossCode::FeatureFilletEmptyEdgeSetsOmitted.counted(sets, |sets| {
+            format!("{sets} fillet feature(s) omit an edge set whose items all store empty index-reference lists; the set selects no edge.")
+        }),
+        InventorLossCode::FeatureFilletEmptyEdgeItemsOmitted.counted(items, |items| {
+            format!("{items} fillet feature(s) omit edge items that store empty index-reference lists beside listed items of the same edge set; an empty item selects no edge.")
+        }),
+        InventorLossCode::FeatureChamferEmptyEdgeItemsOmitted.counted(chamfers, |chamfers| {
+            format!("{chamfers} chamfer feature(s) omit edge items that store empty index-reference lists beside listed items of the same edge collection; the reader assumes that an empty item selects no edge.")
+        }),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 fn retain_producers(edges: &mut EdgeRead, ordinal: u64, producers: &HashMap<String, u64>) {

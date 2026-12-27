@@ -2335,3 +2335,6 @@ fn exact_base_feature_body_snapshot(
             .ok()?,
     })
 }
+
+#[cfg(test)]
+mod tests;

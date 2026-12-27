@@ -1640,7 +1640,7 @@ impl From<IncreasingParameterInterval> for [f64; 2] {
 }
 
 /// An edge carrier and its admitted parameter endpoints.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(with = "EdgeCarrierWire"))]
 #[serde(try_from = "EdgeCarrierWire", into = "EdgeCarrierWire")]
@@ -1745,6 +1745,15 @@ impl EdgeCarrier {
         match self {
             Self::Free | Self::Endpoints(_) => {}
             Self::Curve(curve) | Self::Bounded(curve, _) => *curve = map(curve),
+        }
+    }
+}
+
+impl From<EdgeCarrier> for EdgeCarrierWire {
+    fn from(carrier: EdgeCarrier) -> Self {
+        Self {
+            curve: carrier.curve().cloned(),
+            param_range: carrier.param_range().map(crate::units::FiniteVector::get),
         }
     }
 }
@@ -2779,5 +2788,3 @@ pub mod reversal;
 pub mod shell_components;
 pub mod shell_volume;
 pub mod wire_body;
-
-mod serialization;

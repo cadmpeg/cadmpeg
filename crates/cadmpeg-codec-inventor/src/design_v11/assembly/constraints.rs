@@ -51,7 +51,7 @@ use crate::assembly::constraints::{
 };
 use crate::compact_matrix::CompactMatrix;
 use crate::loss::InventorLossCode;
-use crate::units::MM_PER_CM;
+use crate::units::{point_mm, MM_PER_CM};
 
 const SENSE_TOLERANCE: f64 = 1e-6;
 const PARALLEL_SINE: f64 = 0.001_414_213_208_819_660_2;
@@ -535,8 +535,7 @@ fn in_mm(point: [f64; 3]) -> [f64; 3] {
 }
 
 fn plane_value(origin: [f64; 3], normal: [f64; 3], u: [f64; 3]) -> Result<PlaneValue, String> {
-    let [x, y, z] = in_mm(origin);
-    let origin = FinitePoint3::new(Point3::new(x, y, z))
+    let origin = FinitePoint3::new(point_mm(&origin))
         .ok_or_else(|| "the plane origin is not finite".to_owned())?;
     let normal = UnitVector3::normalized(Vector3::new(normal[0], normal[1], normal[2]))
         .ok_or_else(|| "the plane normal is zero or not finite".to_owned())?;
@@ -550,8 +549,7 @@ fn plane_value(origin: [f64; 3], normal: [f64; 3], u: [f64; 3]) -> Result<PlaneV
 }
 
 fn axis_value(point: [f64; 3], direction: [f64; 3]) -> Result<AxisValue, String> {
-    let [x, y, z] = in_mm(point);
-    let origin = FinitePoint3::new(Point3::new(x, y, z))
+    let origin = FinitePoint3::new(point_mm(&point))
         .ok_or_else(|| "the axis point is not finite".to_owned())?;
     let direction = UnitVector3::normalized(Vector3::new(direction[0], direction[1], direction[2]))
         .ok_or_else(|| "the axis direction is zero or not finite".to_owned())?;
@@ -1029,7 +1027,7 @@ fn verify_line_plane(
 ) -> Result<(), Failure> {
     let (origin, normal) = placed_plane(plane)?;
     let (point, direction) = placed_line(line)?;
-    if direction.as_raw().dot(*normal.as_raw()).abs() > SENSE_TOLERANCE {
+    if direction.as_raw().dot(*normal.as_raw()).abs() > PARALLEL_SINE {
         return Err(not_satisfied(
             "the placed line is not parallel to the plane".to_owned(),
         ));
@@ -1308,12 +1306,8 @@ fn frame_value(
     y_axis: [f64; 3],
     z_axis: [f64; 3],
 ) -> Result<FrameValue, String> {
-    let origin = FinitePoint3::new(Point3::new(
-        origin[0] * MM_PER_CM,
-        origin[1] * MM_PER_CM,
-        origin[2] * MM_PER_CM,
-    ))
-    .ok_or_else(|| "the frame origin is not finite".to_owned())?;
+    let origin = FinitePoint3::new(point_mm(&origin))
+        .ok_or_else(|| "the frame origin is not finite".to_owned())?;
     if !orthonormal(x_axis, y_axis, z_axis) {
         return Err("the frame axes are not a right-handed orthonormal frame".to_owned());
     }
@@ -1768,6 +1762,31 @@ mod tests {
         project(&ctx, &mut ir, &nodes, &mut losses).expect("projection");
         assert!(losses.is_empty(), "{losses:?}");
         assert_eq!(ir.design.features.len(), 1);
+    }
+
+    #[test]
+    fn a_line_and_a_plane_are_parallel_within_the_limit_of_two_planes() {
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
+        for (tilt, satisfied) in [(0.0_f64, true), (1e-4, true), (1e-2, false)] {
+            let along = [tilt.cos(), 0.0, tilt.sin()];
+            let mut planes = node(KIND_MATE, TURNED_SECOND_FLAG, 0.0);
+            planes.sides[1] = plane_side_axes(2, along, [0.0, 1.0, 0.0]);
+            let mut line = node(KIND_MATE, 0, 0.0);
+            line.sides[1] = line_side(2);
+            line.sides[1].geometry = GeometryCopy::Line {
+                point: [0.0; 3],
+                direction: along,
+            };
+            for node in [planes, line] {
+                let mut ir = assembly_ir();
+                let mut losses = Vec::new();
+                project(&ctx, &mut ir, &[node], &mut losses).expect("projection");
+                assert_eq!(losses.is_empty(), satisfied, "{tilt}: {losses:?}");
+                assert_eq!(ir.design.features.len(), usize::from(satisfied));
+            }
+        }
     }
 
     #[test]
