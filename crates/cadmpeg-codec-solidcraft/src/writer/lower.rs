@@ -522,7 +522,7 @@ fn placed_features<'a>(
 }
 
 /// The places of the features of `timeline`, each feature after those that it
-/// reads and after the one before it in an ordered container. Features of a
+/// names and after the one before it in an ordered container. Features of a
 /// cycle, and their readers, have no place.
 fn reading_order(ir: &CadIr, timeline: &ScopeTimeline<'_>) -> Result<Vec<usize>, CodecError> {
     let reads = ir
@@ -703,7 +703,9 @@ mod tests {
     };
     use cadmpeg_ir::design::feature::Driver;
     use cadmpeg_ir::design::ids::{ArrangementId, ContainerId};
-    use cadmpeg_ir::design::refs::Member;
+    use cadmpeg_ir::design::options::NativeOption;
+    use cadmpeg_ir::design::refs::{Member, Position};
+    use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
     use cadmpeg_ir::design::units::{Quantity, Unit};
     use cadmpeg_ir::report::Severity;
     use cadmpeg_ir::scalar::FiniteReal;
@@ -1123,7 +1125,24 @@ mod tests {
             .map(Member::Feature)
             .into_iter()
             .collect();
+        grouped.design.scopes[0].current[0].at =
+            Position::After(Member::Feature(reader.id.clone()));
+        grouped.design.features[1].definition.operation = FeatureOperation::Native {
+            kind: cadmpeg_ir::codec_name!("test:operation"),
+            marker: None,
+            native_options: [(
+                cadmpeg_ir::codec_name!("test:inputs"),
+                NativeOption::OrderedSelection(Selection {
+                    at: Anchor::Current,
+                    picks: Picks::Unread,
+                    native: None,
+                }),
+            )]
+            .into(),
+            source_settings: BTreeMap::new(),
+        };
         let lowered = lower(&grouped).unwrap();
+        assert_eq!(lowered.order, Order::Derived);
         let ids: Vec<_> = lowered
             .features
             .iter()
