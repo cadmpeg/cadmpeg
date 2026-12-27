@@ -532,15 +532,30 @@ in one artifact"""
 
 [[support]]
 dialect = "step:ap242-e3"
-read = "detected"
+read = "L3"
 write = "verified"
 reason = """
-no fixture declares this schema, so the read cell stays `detected`. The
-write cell is separate evidence: all four encode goldens freeze an
-`explicit_ap242_e3` arm writing
-`FILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF
+`tests/fixtures/ap242_e3_solid.p21` declares
+`AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 4 1 4 }`
+with a closed manifold tetrahedral solid, units, and product definition;
+`tests/golden/decode/ap242_e3_solid.json` pins its decode at L3 with no
+`source.dialect-unverified` loss. No external evaluation is recorded in
+`docs/evaluations.toml` yet, so the read cell stays at L3. The write cell
+is separate evidence: all four encode goldens freeze an `explicit_ap242_e3`
+arm writing `FILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF
 { 1 0 10303 442 4 1 4 }'))` with `ExportReport.target = step:ap242-e3`,
 from four different source rows"""
+
+[[support]]
+dialect = "step:ap242-e4"
+read = "detected"
+write = "none"
+reason = """
+a read-only row: `FILE_SCHEMA` object identifier `{ 1 0 10303 442 7 1 4 }`
+is recognized and decoded with the shared Part 21 reader grammar and AP242
+entity vocabulary (no `source.dialect-unverified` loss), while Edition
+4-specific entities remain named opaque records. No committed golden
+fixture, evaluation, or write target exists yet"""
 
 [[support]]
 dialect = "step:part28-xml"
@@ -2041,3 +2056,98 @@ reason = """
 `scdoc:unknown` means no SpaceClaim/Discovery OPC package carrying
 `SpaceClaim/document.xml` matched. Detection returns Confidence::No and the
 forced codec path returns WrongFormat"""
+
+# --------------------------------------------------------------------------
+# dxf
+# --------------------------------------------------------------------------
+
+[format.dxf]
+level = 0
+scored = [
+  "dxf:ac1006",
+  "dxf:ac1009",
+  "dxf:ac1012",
+  "dxf:ac1014",
+  "dxf:ac1015",
+  "dxf:ac1018",
+  "dxf:ac1021",
+  "dxf:ac1024",
+  "dxf:ac1027",
+  "dxf:ac1032",
+  "dxf:unversioned",
+]
+
+[[support]]
+dialect = "dxf:ac1006"
+read = "detected"
+write = "none"
+reason = "Content detection for ASCII and binary DXF, HEADER metadata and unit extraction, section and entity inventory, and explicit pending entity losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "dxf:ac1009"
+read = "detected"
+write = "none"
+reason = "Content detection for ASCII and 1-byte binary DXF, HEADER metadata and unit extraction, section and entity inventory, and explicit pending entity losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "dxf:ac1012"
+read = "detected"
+write = "none"
+reason = "Content detection for ASCII and 2-byte binary DXF, HEADER metadata and unit extraction, section and entity inventory, and explicit pending entity losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "dxf:ac1014"
+read = "detected"
+write = "none"
+reason = "Content detection for ASCII and 2-byte binary DXF, HEADER metadata and unit extraction, section and entity inventory, and explicit pending entity losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "dxf:ac1015"
+read = "detected"
+write = "none"
+reason = "Content detection for ASCII and 2-byte binary DXF, HEADER metadata and unit extraction, section and entity inventory, inline ACIS SAT header inspection, and explicit pending losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "dxf:ac1018"
+read = "detected"
+write = "none"
+reason = "Content detection for ASCII and 2-byte binary DXF, HEADER metadata and unit extraction, section and entity inventory, inline ACIS SAT header inspection, and explicit pending losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "dxf:ac1021"
+read = "detected"
+write = "none"
+reason = "Content detection for ASCII and 2-byte binary DXF, HEADER metadata and unit extraction, section and entity inventory, inline ACIS SAT header inspection, and explicit pending losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "dxf:ac1024"
+read = "detected"
+write = "none"
+reason = "Content detection for ASCII and 2-byte binary DXF, HEADER metadata and unit extraction, section and entity inventory, inline ACIS SAT header inspection, and explicit pending losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "dxf:ac1027"
+read = "detected"
+write = "none"
+reason = "Content detection for ASCII and 2-byte binary DXF, HEADER metadata and unit extraction, section and entity inventory, ACDSDATA binary SAB inspection, and explicit pending losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "dxf:ac1032"
+read = "detected"
+write = "none"
+reason = "Content detection for ASCII and 2-byte binary DXF, HEADER metadata and unit extraction, section and entity inventory, ACDSDATA binary SAB inspection, and explicit pending losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "dxf:unversioned"
+read = "detected"
+write = "none"
+reason = "Content detection for structurally valid headerless or unrecognized-version ASCII and binary DXF drawings, section and entity inventory, and explicit pending losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "dxf:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`dxf:unknown` means no ASCII or binary AutoCAD DXF framing matched.
+Detection returns Confidence::No and the forced codec path returns WrongFormat"""

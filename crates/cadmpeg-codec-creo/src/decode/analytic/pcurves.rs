@@ -544,18 +544,15 @@ impl PcurvePathActivity {
         {
             topology_faces.insert(row.id, row.faces);
         }
-        let mut prototype_counts = BTreeMap::<u32, usize>::new();
-        for row in &scan.curves.prototype_topology {
-            match prototype_counts.entry(row.curve_id) {
-                std::collections::btree_map::Entry::Occupied(mut entry) => *entry.get_mut() += 1,
-                std::collections::btree_map::Entry::Vacant(entry) => {
-                    entry.insert(1);
-                }
-            }
-        }
+        let unique_prototypes = cadmpeg_core::decode::unique_keys(
+            scan.curves
+                .prototype_topology
+                .iter()
+                .map(|row| row.curve_id),
+        );
         let mut prototype_faces = BTreeMap::new();
         for row in &scan.curves.prototype_topology {
-            if prototype_counts.get(&row.curve_id) == Some(&1) {
+            if unique_prototypes.contains(&row.curve_id) {
                 prototype_faces.insert(row.curve_id, row.faces);
             }
         }

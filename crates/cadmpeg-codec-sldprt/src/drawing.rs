@@ -505,8 +505,7 @@ pub(crate) fn decode(
             id.clone(),
             DrawingDefinition::Template(Template {
                 size: positive_sheet_size(template_rec.width_mm, template_rec.height_mm),
-                fields: Vec::new(),
-                geometry: None,
+                ..Template::new()
             }),
         );
         drawing.name = Some(path_basename(&template_rec.label).to_owned());
@@ -556,11 +555,9 @@ pub(crate) fn decode(
             if let Some(data) = AssetData::new((*png).to_vec()) {
                 let id = asset_id(idx);
                 ir.model.assets.push(Asset {
-                    id: id.clone(),
                     name: NonBlankString::new(format!("Sheet_{idx}.png")),
                     media_type: Some(cadmpeg_core::nonblank_literal!("image/png")),
-                    content: AssetContent::Embedded { data },
-                    native_ref: None,
+                    ..Asset::new(id.clone(), AssetContent::Embedded { data })
                 });
                 assets.push(id);
             }
@@ -570,12 +567,9 @@ pub(crate) fn decode(
         let mut drawing = Drawing::new(
             id.clone(),
             DrawingDefinition::Sheet(Sheet {
-                revision: None,
                 size,
                 template,
-                items: Vec::new(),
-                scale: None,
-                projection: None,
+                ..Sheet::new()
             }),
         );
         drawing.name = Some(name);
@@ -583,8 +577,8 @@ pub(crate) fn decode(
         drawing.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
         ir.model.drawings.push(drawing);
         sheet_refs.push(SetSheet {
-            sheet: id,
             number: NonBlankString::new((idx + 1).to_string()),
+            ..SetSheet::new(id)
         });
     }
 
@@ -594,11 +588,9 @@ pub(crate) fn decode(
         ir.model.drawings.push(Drawing::new(
             set_id,
             DrawingDefinition::Set(DrawingSet {
-                number: None,
                 drawing_type: Some(cadmpeg_core::nonblank_literal!("drawing")),
-                revision: None,
-                intended_scale: None,
                 sheets: sheet_refs,
+                ..DrawingSet::new()
             }),
         ));
     }

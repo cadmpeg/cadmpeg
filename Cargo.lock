@@ -343,6 +343,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-dxf"
+version = "0.7.17"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "serde_json",
+]
+
+[[package]]
 name = "cadmpeg-codec-edrawings"
 version = "0.7.17"
 dependencies = [
@@ -946,6 +957,7 @@ dependencies = [
  "cadmpeg-codec-creo",
  "cadmpeg-codec-dgn",
  "cadmpeg-codec-dwg",
+ "cadmpeg-codec-dxf",
  "cadmpeg-codec-edrawings",
  "cadmpeg-codec-f3d",
  "cadmpeg-codec-freecad",

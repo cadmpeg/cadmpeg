@@ -26,11 +26,12 @@
 //!
 //! [`DialectMatch::declared`] records what `FILE_SCHEMA` says.
 //! [`DialectMatch::dialect`] records which registry row the document satisfies.
-//! A row matches only when *every* one of its discriminants matches. Four rows
+//! A row matches only when *every* one of its discriminants matches. Five rows
 //! share the AP242 schema name and separate on the object identifier, which
 //! Part 21 makes optional: absent is [`Part21Dialect::Ap242`], the region where
 //! the schema is declared and the edition is not; each declared edition has its
-//! own row; an edition claim naming no declared edition satisfies no row and
+//! own row (`step:ap242-e1` through `step:ap242-e4`, with Edition 4 read-only);
+//! an edition claim naming no declared edition satisfies no row and
 //! lands on [`StepDialect::Unknown`], the mandatory totality row. Parsing an
 //! edition out of an id, or expecting an id to agree with the
 //! identifier beside it, is wrong for exactly the files whose declarations are
@@ -57,8 +58,8 @@ use std::collections::BTreeMap;
 pub(crate) mod registry_ids;
 use self::registry_ids::{
     FORMAT, STEP_AP203_E1, STEP_AP203_E2, STEP_AP214, STEP_AP242, STEP_AP242_BO_MODEL_XML,
-    STEP_AP242_DOMAIN_MODEL_XML, STEP_AP242_E1, STEP_AP242_E2, STEP_AP242_E3, STEP_PART26_HDF5,
-    STEP_PART28_XML, STEP_UNKNOWN,
+    STEP_AP242_DOMAIN_MODEL_XML, STEP_AP242_E1, STEP_AP242_E2, STEP_AP242_E3, STEP_AP242_E4,
+    STEP_PART26_HDF5, STEP_PART28_XML, STEP_UNKNOWN,
 };
 
 const DECLARED_FILE_SCHEMA_IDENTIFIER: &str = "file_schema_identifier";
@@ -120,6 +121,9 @@ pub(crate) enum Part21Dialect {
     /// The edition-unspecified AP242 row: the schema name with no object
     /// identifier.
     Ap242,
+    /// AP242 edition 4 (`{ 1 0 10303 442 7 1 4 }`), read-only with the shared
+    /// Part 21 entity vocabulary; no write target is declared yet.
+    Ap242Edition4,
 }
 
 impl Part21Dialect {
@@ -127,6 +131,7 @@ impl Part21Dialect {
         match self {
             Self::Schema(schema) => schema.id(),
             Self::Ap242 => STEP_AP242,
+            Self::Ap242Edition4 => STEP_AP242_E4,
         }
     }
 
@@ -134,6 +139,9 @@ impl Part21Dialect {
         match self {
             Self::Schema(schema) => schema.file_schema(),
             Self::Ap242 => "AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF",
+            Self::Ap242Edition4 => {
+                "AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 7 1 4 }"
+            }
         }
     }
 }
@@ -144,8 +152,10 @@ impl Part21Dialect {
 /// There is one Part 21 grammar and one entity vocabulary here, and it is the
 /// AP242 one: tessellation, semantic PMI, and draughting presentation are
 /// decoded from any exchange, and no reader stage consults `FILE_SCHEMA`.
-/// Edition 3 is the newest of the AP242 rows and the one the reader's other
-/// defaults follow, so it names the strategy used.
+/// Edition 3 stays the nearest strategy because Edition 4-specific entities
+/// (`TESSELLATED_CLOSED_SHELL`, `HYBRID_BREP_SHAPE_REPRESENTATION`,
+/// `UUID_ATTRIBUTE`, and new PMI entities) are not yet decoded and remain
+/// named opaque records.
 const NEAREST_STRATEGY: Part21Dialect = Part21Dialect::Schema(StepSchema::Ap242Edition3);
 
 /// The schema name of the AP214 committee draft, a second name of the
@@ -160,7 +170,7 @@ const AP242_MODULE_EDITION_2: &[u64] = &[1, 0, 10303, 442, 2, 1, 4];
 
 impl StepDialect {
     #[cfg(test)]
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 11] = [
         Self::Part21(Part21Dialect::Schema(StepSchema::Ap203Edition1)),
         Self::Part21(Part21Dialect::Schema(StepSchema::Ap203Edition2)),
         Self::Part21(Part21Dialect::Schema(StepSchema::Ap214)),
@@ -168,6 +178,7 @@ impl StepDialect {
         Self::Part21(Part21Dialect::Schema(StepSchema::Ap242Edition1)),
         Self::Part21(Part21Dialect::Schema(StepSchema::Ap242Edition2)),
         Self::Part21(Part21Dialect::Schema(StepSchema::Ap242Edition3)),
+        Self::Part21(Part21Dialect::Ap242Edition4),
         Self::Ap242BoModelXml,
         Self::Ap242DomainModelXml,
         Self::Unknown,
@@ -190,7 +201,7 @@ impl StepDialect {
     /// separate no two rows. This matches the reader's own bare-or-arc-bearing
     /// name comparison (`crate::parse::schema_identifier_matches`).
     ///
-    /// The AP242 name is shared by four rows, so the object identifier is the
+    /// The AP242 name is shared by five rows, so the object identifier is the
     /// second discriminant there and its three states are distinct facts:
     ///
     /// - absent — a complete declaration naming no edition, [`Part21Dialect::Ap242`].
@@ -232,7 +243,7 @@ impl StepDialect {
 
     /// The AP242 edition row whose canonical object identifier, or for Edition 2
     /// the ISO/TS 10303-442:2018 module identifier, the declaration names. A
-    /// future or malformed object identifier names no verified row.
+    /// future or malformed object identifier names no declared row.
     fn ap242_edition(object_identifier: Option<&[u64]>) -> Option<Part21Dialect> {
         match object_identifier? {
             [1, 0, 10303, 442, 1, 1, 4] => Some(Part21Dialect::Schema(StepSchema::Ap242Edition1)),
@@ -240,6 +251,7 @@ impl StepDialect {
                 Some(Part21Dialect::Schema(StepSchema::Ap242Edition2))
             }
             [1, 0, 10303, 442, 4, 1, 4] => Some(Part21Dialect::Schema(StepSchema::Ap242Edition3)),
+            [1, 0, 10303, 442, 7, 1, 4] => Some(Part21Dialect::Ap242Edition4),
             _ => None,
         }
     }
