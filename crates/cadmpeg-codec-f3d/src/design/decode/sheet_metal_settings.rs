@@ -44,7 +44,7 @@ pub(super) fn is_settings_stream(
 
 pub(super) fn has_supported_settings(meta: &crate::metastream::MetaStream) -> bool {
     meta.types.iter().any(|row| {
-        row.type_guid.as_str().eq_ignore_ascii_case(SETTINGS_GUID)
+        row.is_type(SETTINGS_GUID)
             && SETTINGS_VERSIONS.contains(&row.version)
             && row.entities.values().len() != 0
     })
@@ -366,12 +366,7 @@ fn parse_order(
     let mut view = View::over_retained(bytes.get(frame.start..frame.end)?);
     let primary_class = header(&mut view, frame.entity_id)?;
     let registration = registrations.get(tagged_row(primary_class)?)?;
-    if !registration
-        .type_guid
-        .as_str()
-        .eq_ignore_ascii_case(SETTINGS_GUID)
-        || registration.version != version
-    {
+    if !registration.is_type(SETTINGS_GUID) || registration.version != version {
         return None;
     }
     if view.take(settings_prefix::OVERRIDE_MASK)? != [0; settings_prefix::OVERRIDE_MASK] {
@@ -470,9 +465,7 @@ fn parse_order(
     let paired_class = header(&mut view, frame.entity_id)?;
     if !registrations
         .get(tagged_row(paired_class)?)?
-        .type_guid
-        .as_str()
-        .eq_ignore_ascii_case(PAIRED_GUID)
+        .is_type(PAIRED_GUID)
     {
         return None;
     }

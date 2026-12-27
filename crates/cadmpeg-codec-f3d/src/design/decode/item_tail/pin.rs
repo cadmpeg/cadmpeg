@@ -38,11 +38,7 @@ impl ItemTails<'_> {
             .types
             .iter()
             .filter(|registered| {
-                registered.version == PIN_TYPE_VERSION
-                    && registered
-                        .type_guid
-                        .as_str()
-                        .eq_ignore_ascii_case(PIN_TYPE_GUID)
+                registered.version == PIN_TYPE_VERSION && registered.is_type(PIN_TYPE_GUID)
             })
             .flat_map(|registered| registered.entities.values().copied())
             .collect::<HashSet<u64>>();

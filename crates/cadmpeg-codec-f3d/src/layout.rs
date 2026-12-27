@@ -34,10 +34,6 @@ pub(crate) mod named_parameter_scope_tail {
     pub(crate) const SECOND_EVALUATION_EPOCH: usize = 47;
     /// Offset of `second_reference` (`bytes[11]`). Spec §3.1.
     pub(crate) const SECOND_REFERENCE: usize = 51;
-    /// Offset of `lane_flags` (`bytes[3]`). Spec §3.1.
-    pub(crate) const LANE_FLAGS: usize = 62;
-    /// Offset of `third_reference` (`bytes[11]`). Spec §3.1.
-    pub(crate) const THIRD_REFERENCE: usize = 65;
 }
 
 /// Byte offsets for the `indexed_design_record_header` record.
@@ -10282,10 +10278,6 @@ pub(crate) mod configuration_root_prefix {
 /// Offsets are relative to the snapshot map's bare entity header. The companion reference has two trailing zeros.
 /// ```
 pub(crate) mod snapshot_body_map_plain_prefix {
-    /// Stated value of `tag_length` (`u32`). Spec §3.1.
-    pub(crate) const TAG_LENGTH_VALUE: u32 = 0x0000_0003;
-    /// Offset of `class_tag` (`bytes[3]`). Spec §3.1.
-    pub(crate) const CLASS_TAG: usize = 4;
     /// Offset of `entity_id` (`u64`, little-endian). Spec §3.1.
     pub(crate) const ENTITY_ID: usize = 7;
     /// Offset of `reserved_zero_run` (`bytes[6]`). Spec §3.1.

@@ -468,12 +468,7 @@ fn parse_operation(frame: &[u8], record_index: u32) -> Option<Parsed> {
 fn base_form(types: &[SegmentTypeData]) -> Option<DerivedContextForm> {
     let mut versions = types
         .iter()
-        .filter(|row| {
-            row.type_guid
-                .as_str()
-                .eq_ignore_ascii_case(EXTERNAL_DERIVE_TYPE)
-                && row.module == DESIGN_MODULE_FUSION
-        })
+        .filter(|row| row.is_type(EXTERNAL_DERIVE_TYPE) && row.module == DESIGN_MODULE_FUSION)
         .map(|row| row.version);
     let version = versions.next()?;
     versions
@@ -487,13 +482,8 @@ fn layout(row: &SegmentTypeData, base: Option<DerivedContextForm>) -> Option<Lay
     if let Some(version) = ExternalDeriveVersion::of(row) {
         return (version == ExternalDeriveVersion::Three).then_some(Layout::Operation);
     }
-    let context = row.module == DESIGN_MODULE_FUSION
-        && row.type_guid.as_str().eq_ignore_ascii_case(CONTEXT_TYPE)
-        && row.version == CONTEXT_VERSION
-        && row
-            .base_type_guid
-            .value()
-            .is_some_and(|base| base.as_str().eq_ignore_ascii_case(EXTERNAL_DERIVE_TYPE));
+    let context = row.is_registered_as((CONTEXT_TYPE, CONTEXT_VERSION, DESIGN_MODULE_FUSION))
+        && row.has_base(EXTERNAL_DERIVE_TYPE);
     base.filter(|_| context).map(Layout::Context)
 }
 

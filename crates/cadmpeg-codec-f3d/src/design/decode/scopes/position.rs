@@ -43,11 +43,9 @@ pub(super) fn registered(
 pub(super) fn operation_base_version(
     rows: &std::collections::HashMap<u32, &cadmpeg_f3d_native::records::entity_header::SegmentType>,
 ) -> Option<u32> {
-    let mut rows = rows.values().filter(|row| {
-        row.type_guid
-            .as_str()
-            .eq_ignore_ascii_case(OPERATION_BASE_TYPE_GUID)
-    });
+    let mut rows = rows
+        .values()
+        .filter(|row| row.is_type(OPERATION_BASE_TYPE_GUID));
     let version = rows.next()?.version;
     rows.next().is_none().then_some(version)
 }

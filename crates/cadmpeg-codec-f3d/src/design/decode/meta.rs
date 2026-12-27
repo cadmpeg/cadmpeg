@@ -198,11 +198,7 @@ pub(crate) const FEATURE_TIMELINE_TYPE_VERSIONS: [u32; 2] = [2, 3];
 pub(crate) fn is_supported_feature_timeline_type(design_type: &SegmentTypeData) -> bool {
     FEATURE_TIMELINE_TYPE_VERSIONS.contains(&design_type.version)
         && design_type.module == DESIGN_MODULE_FUSION
-        && design_type
-            .base_type_guid
-            .value()
-            .map(cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::as_str)
-            .is_some_and(|base| base.eq_ignore_ascii_case(FEATURE_TIMELINE_BASE_TYPE_GUID))
+        && design_type.has_base(FEATURE_TIMELINE_BASE_TYPE_GUID)
 }
 
 struct MetaStreamEntry<'a> {
@@ -443,11 +439,7 @@ pub(crate) struct DecodedComponentNamingSpaces {
 
 fn is_component_naming_space_type(design_type: &SegmentTypeData) -> bool {
     design_type.module == COMPONENT_MODULE
-        && design_type
-            .base_type_guid
-            .value()
-            .map(cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::as_str)
-            .is_some_and(|base| base.eq_ignore_ascii_case(COMPONENT_NAMING_SPACE_BASE_TYPE_GUID))
+        && design_type.has_base(COMPONENT_NAMING_SPACE_BASE_TYPE_GUID)
 }
 
 pub(crate) fn registers_other_component(
@@ -570,10 +562,7 @@ pub(crate) fn decode_component_naming_spaces(
                 .iter()
                 .filter(|design_type| {
                     design_type.module == DESIGN_MODULE_FUSION
-                        && design_type
-                            .type_guid
-                            .as_str()
-                            .eq_ignore_ascii_case(COMPONENT_BINDING_LINK_TYPE_GUID)
+                        && design_type.is_type(COMPONENT_BINDING_LINK_TYPE_GUID)
                 })
                 .flat_map(|design_type| design_type.entities.values().copied())
                 .collect(),
@@ -627,18 +616,8 @@ pub(crate) fn decode_component_naming_spaces(
                 continue;
             };
             if !meta.types.iter().any(|design_type| {
-                design_type.module == COMPONENT_MODULE
-                    && design_type
-                        .base_type_guid
-                        .value()
-                        .map(cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::as_str)
-                        .is_some_and(|base| {
-                            base.eq_ignore_ascii_case(COMPONENT_NAMING_SPACE_BASE_TYPE_GUID)
-                        })
-                    && design_type
-                        .type_guid
-                        .as_str()
-                        .eq_ignore_ascii_case(inline_type_guid)
+                is_component_naming_space_type(design_type)
+                    && design_type.is_type(inline_type_guid)
                     && design_type
                         .entities
                         .values()
@@ -724,11 +703,10 @@ pub(crate) fn asset_settings_registration(
 pub(crate) fn registered_asset_settings(
     meta: &crate::metastream::MetaStream,
 ) -> AssetSettingsRegistration {
-    let mut rows = meta.types.iter().filter(|row| {
-        row.type_guid
-            .as_str()
-            .eq_ignore_ascii_case(ASSET_SETTINGS_TYPE_GUID)
-    });
+    let mut rows = meta
+        .types
+        .iter()
+        .filter(|row| row.is_type(ASSET_SETTINGS_TYPE_GUID));
     match (rows.next(), rows.next()) {
         (Some(row), None) => row
             .entities
@@ -980,6 +958,24 @@ pub(super) struct TypedPrimaryFrame<'a> {
     pub(super) design_type: &'a SegmentTypeData,
 }
 
+impl TypedPrimaryFrame<'_> {
+    /// Refuse a record whose type row names another module or base type.
+    pub(super) fn require_registration(
+        &self,
+        record_kind: &str,
+        module: &str,
+        base_type_guid: &str,
+    ) -> Result<(), CodecError> {
+        if self.design_type.module == module && self.design_type.has_base(base_type_guid) {
+            return Ok(());
+        }
+        Err(crate::design::text::malformed_design(format_args!(
+            "F3D Design {record_kind} entity {} has incompatible registration metadata",
+            self.entity_id
+        )))
+    }
+}
+
 pub(super) fn typed_primary_frames<'a>(
     bytes: &[u8],
     meta: &'a crate::metastream::MetaStream,
@@ -1009,11 +1005,7 @@ pub(super) fn typed_primary_frames_from<'a>(
 ) -> Result<Vec<TypedPrimaryFrame<'a>>, CodecError> {
     let mut typed_entities = FastSet::default();
     for design_type in &meta.types {
-        if !design_type
-            .type_guid
-            .as_str()
-            .eq_ignore_ascii_case(type_guid)
-        {
+        if !design_type.is_type(type_guid) {
             continue;
         }
         for &entity_id in design_type.entities.values() {
@@ -1040,12 +1032,7 @@ pub(super) fn typed_primary_frames_from<'a>(
         .filter(|entity| !valid_entities.contains(entity))
         .collect::<FastSet<_>>();
     for primary_frame in primary_frames {
-        if !primary_frame
-            .design_type
-            .type_guid
-            .as_str()
-            .eq_ignore_ascii_case(type_guid)
-        {
+        if !primary_frame.design_type.is_type(type_guid) {
             continue;
         }
         if !resolved_entities.contains(&primary_frame.entity_id) {
@@ -1809,12 +1796,8 @@ pub(crate) fn decode_feature_timelines(
         let Some(prefix) = entry.name.strip_suffix("MetaStream.dat") else {
             continue;
         };
-        let is_timeline_type = |design_type: &SegmentTypeData| {
-            design_type
-                .type_guid
-                .as_str()
-                .eq_ignore_ascii_case(FEATURE_TIMELINE_TYPE_GUID)
-        };
+        let is_timeline_type =
+            |design_type: &SegmentTypeData| design_type.is_type(FEATURE_TIMELINE_TYPE_GUID);
         if !meta.types.iter().any(is_timeline_type) {
             continue;
         }

@@ -24,9 +24,7 @@ pub(super) const PCB: &str = "B0EEF272-DF39-419E-905C-38FDB5032817";
 pub(super) const COMPONENT_RECORD: &str = "5D15E992-1E93-4D79-A553-10D2624148AE";
 
 pub(super) fn registered(row: &SegmentTypeData, guid: &str, versions: &[u32]) -> bool {
-    row.type_guid.as_str().eq_ignore_ascii_case(guid)
-        && versions.contains(&row.version)
-        && row.module == DESIGN_MODULE_FUSION
+    row.is_type(guid) && versions.contains(&row.version) && row.module == DESIGN_MODULE_FUSION
 }
 
 pub(super) fn local(bytes: &[u8], at: usize) -> Option<(u32, usize)> {
@@ -127,11 +125,7 @@ impl CreatingItems {
         let records = meta
             .types
             .iter()
-            .filter(|row| {
-                row.type_guid
-                    .as_str()
-                    .eq_ignore_ascii_case(COMPONENT_RECORD)
-            })
+            .filter(|row| row.is_type(COMPONENT_RECORD))
             .flat_map(|row| row.entities.values().map(move |entity| (row, entity)))
             .filter_map(|(row, entity)| {
                 let frame = frames.get(entity)?;
@@ -195,13 +189,7 @@ pub(crate) fn mark_component_items(
         let bytes = view.window();
         let records = frames
             .iter()
-            .filter(|frame| {
-                frame
-                    .design_type
-                    .type_guid
-                    .as_str()
-                    .eq_ignore_ascii_case(COMPONENT_RECORD)
-            })
+            .filter(|frame| frame.design_type.is_type(COMPONENT_RECORD))
             .filter_map(|frame| {
                 Some(Record {
                     known: registered(frame.design_type, COMPONENT_RECORD, &[1]),
