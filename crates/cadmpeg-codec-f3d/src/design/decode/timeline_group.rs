@@ -5,10 +5,10 @@ use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::empty_prologue_end;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::container::ContainerScan;
-use crate::layout::timeline_group_marked_prefix as marked;
 use crate::layout::timeline_group_prefix as plain;
 use crate::loss::F3dLossCode;
 use cadmpeg_core::decode::View;
@@ -33,16 +33,7 @@ fn is_flag(byte: Option<&u8>) -> bool {
 }
 
 fn parse(record: &[u8], flags: usize) -> Option<(u32, Vec<u32>, String)> {
-    let ordinal_at = if record.get(plain::ZERO_RUN_10..plain::ORDINAL)? == [0; 10] {
-        plain::ORDINAL
-    } else if record.get(marked::ZERO_RUN_9..marked::MARKER)? == [0; 9]
-        && record.get(marked::MARKER) == Some(&1)
-        && record.get(marked::ZERO_U32..marked::ORDINAL)? == [0; 4]
-    {
-        marked::ORDINAL
-    } else {
-        return None;
-    };
+    let ordinal_at = empty_prologue_end(record, 0)?;
     let ordinal = View::u32_le_at(record, ordinal_at)?;
     let flag_at = ordinal_at + (plain::FLAG - plain::ORDINAL);
     let count_at = ordinal_at + (plain::MEMBER_COUNT - plain::ORDINAL);

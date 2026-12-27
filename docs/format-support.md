@@ -96,6 +96,7 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 | Graphisoft ArchiCAD `.pln` and `.pla`              | L0    |
 | SolveSpace `.slvs`                                 | L0    |
 | Industry Foundation Classes `.ifc` and `.ifczip`   | L0    |
+| Open CASCADE BRep `.brep` and `.brp`               | L3    |
 
 <!-- /generated: ladder-table -->
 
@@ -1399,6 +1400,38 @@ Content detection separating IFC from STEP AP schemas, `.ifczip` package opening
 - **Write:** None.
 
 See [`formats/ifc.md`](formats/ifc.md) and [`formats/ifc-open-items.md`](formats/ifc-open-items.md).
+
+## Open CASCADE BRep `.brep` and `.brp`
+
+**Container and kernel:** Standalone Open CASCADE Technology (OCCT) boundary-representation streams in either ASCII text form (`CASCADE Topology V1..V3`, optionally preceded by `DBRep_DrawableShape`) or binary form (`Open CASCADE Topology V1..V4`). Shared framing, table parsing, location identity normalization, and CADIR transfer live in `cadmpeg-brep`.
+
+<!-- generated: dialects brep -->
+
+**Ladder: L3.**
+
+| Dialect          | Read     | Write |
+| ---------------- | -------- | ----- |
+| `brep:text-v1`   | detected | none  |
+| `brep:text-v2`   | detected | none  |
+| `brep:text-v3`   | detected | none  |
+| `brep:binary-v1` | detected | none  |
+| `brep:binary-v2` | detected | none  |
+| `brep:binary-v3` | detected | none  |
+| `brep:binary-v4` | detected | none  |
+| `brep:unknown`   | refused  | none  |
+
+<!-- /generated: dialects brep -->
+
+Exact B-rep topology, analytic/NURBS/procedural curves and surfaces, parameter-space curves, locations, and triangulations decode through the shared `cadmpeg-brep` crate, establishing L3. Because OCCT BRep streams carry no unit header, lengths are assumed to be millimeters (`brep/document.units-assumed`). Parametric history, materials, colors, and assembly metadata are absent from the format. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Container and headers:** Detects text V1–V3 (with or without `DBRep_DrawableShape`) and binary V1–V4 headers from stream bytes regardless of whether the filename extension is `.brep` or `.brp`, and reports section table and family counts during `inspect`.
+- **Geometry and topology (Partial):** Transfers solids, shells, faces, loops, coedges, edges, vertices, points, pcurves, analytic/NURBS/procedural curves and surfaces, composed locations, and triangulations via `cadmpeg-brep`, emitting explicit `brep/*` losses for repeated records, unstated surfaces or boundaries, zero-area seam faces, ambiguous or untransferred pcurves, redundant free vertices or wire owners, empty streams, and assumed millimeter units.
+- **Write:** None.
+
+See [`formats/brep.md`](formats/brep.md) and [`formats/brep-open-items.md`](formats/brep-open-items.md).
+
 
 ## Maintaining these profiles
 

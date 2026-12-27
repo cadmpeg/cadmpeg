@@ -132,7 +132,7 @@ pub(crate) struct DesignObjects<'a> {
     pub(crate) objects: &'a [ObjectRecord],
     pub(crate) extensions: &'a [crate::native::ExtensionRecord],
     pub(crate) products: &'a [crate::native::ProductNodeRecord],
-    pub(crate) topology: &'a [crate::brep::topology_transfer::TopologyOccurrence],
+    pub(crate) topology: &'a [cadmpeg_brep::topology_transfer::TopologyOccurrence],
 }
 
 #[derive(Clone, Copy)]
@@ -2364,7 +2364,7 @@ fn sketch_nurbs(
     let degree = usize::try_from(lanes.degree)
         .map_err(|_| CodecError::malformed("sketch B-spline degree exceeds usize"))?;
     let padding = if lanes.periodic {
-        crate::brep::periodic_knot_padding(&lanes.knots, lanes.degree)?
+        cadmpeg_brep::periodic_knot_padding(&lanes.knots, lanes.degree)?
     } else {
         0
     };
@@ -2381,7 +2381,7 @@ fn sketch_nurbs(
     }
     let mut control_points = lanes.control_points;
     let mut weights = lanes.weights;
-    let knots = match crate::brep::periodic_to_full(
+    let knots = match cadmpeg_brep::periodic_to_full(
         lanes.knots,
         &mut control_points,
         weights.as_mut(),
