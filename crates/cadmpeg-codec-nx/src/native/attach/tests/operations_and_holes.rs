@@ -948,7 +948,11 @@ fn nx_block_placement_groups_opposite_normals_across_sign_flip() {
             .max_by(|a, b| a.1.total_cmp(&b.1))
             .unwrap()
             .0;
-        let scaled = [origin.x, origin.y, origin.z][axis] * dimensions[axis];
+        let scaled = if [origin.x, origin.y, origin.z][axis] > 0.0 {
+            dimensions[axis]
+        } else {
+            0.0
+        };
         match axis {
             0 => origin.x = scaled,
             1 => origin.y = scaled,
