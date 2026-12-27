@@ -246,10 +246,9 @@ fn cacheless_projection_and_parametric_surface_curve_evaluate_differentials_and_
 
     let mut ir = CadIr::empty();
     let plane_id = SurfaceId::mint("test:model:surface#plane").unwrap();
-    ir.geometry.surfaces.push(Surface {
-        id: plane_id.clone(),
-        source_object: None,
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+    ir.geometry.surfaces.push(Surface::new(
+        plane_id.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
             PlaneSurface::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
@@ -257,21 +256,23 @@ fn cacheless_projection_and_parametric_surface_curve_evaluate_differentials_and_
             )
             .unwrap(),
         )),
-    });
+    ));
     let source_id = CurveId::mint("test:model:curve#source").unwrap();
-    ir.geometry.curves.push(Curve {
-        id: source_id.clone(),
-        source_object: None,
-        parameter_range: None,
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+    ir.geometry.curves.push(Curve::new(
+        source_id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
             crate::geometry::analytic::LineCurve::try_new(
                 Point3::new(0.0, 1.0, 5.0),
                 Vector3::new(1.0, 0.0, 0.0),
             )
             .unwrap(),
         )),
-    });
-    let side = |surface, pcurve| IntcurveSupportSide { surface, pcurve };
+    ));
+    let side = |surface, pcurve| IntcurveSupportSide {
+        surface,
+        pcurve,
+        ..IntcurveSupportSide::new()
+    };
     let proj_context = IntcurveSupportContext::try_new(
         [side(Some(plane_id.clone()), None), side(None, None)],
         [0.0, 4.0],
@@ -280,15 +281,13 @@ fn cacheless_projection_and_parametric_surface_curve_evaluate_differentials_and_
     .unwrap();
     let proj_id = CurveId::mint("test:model:curve#proj").unwrap();
     let proj_proc = ProceduralCurveId::mint("test:model:procedural-curve#proj").unwrap();
-    ir.geometry.curves.push(Curve {
-        id: proj_id.clone(),
-        source_object: None,
-        parameter_range: None,
-        geometry: CurveGeometry::Procedural {
+    ir.geometry.curves.push(Curve::new(
+        proj_id.clone(),
+        CurveGeometry::Procedural {
             construction: proj_proc.clone(),
             cache: None,
         },
-    });
+    ));
     ir.geometry.procedural_curves.push(ProceduralCurve::new(
         proj_proc,
         ProceduralCurveDefinition::Projection(
@@ -317,15 +316,13 @@ fn cacheless_projection_and_parametric_surface_curve_evaluate_differentials_and_
     .unwrap();
     let sc_id = CurveId::mint("test:model:curve#sc").unwrap();
     let sc_proc = ProceduralCurveId::mint("test:model:procedural-curve#sc").unwrap();
-    ir.geometry.curves.push(Curve {
-        id: sc_id.clone(),
-        source_object: None,
-        parameter_range: None,
-        geometry: CurveGeometry::Procedural {
+    ir.geometry.curves.push(Curve::new(
+        sc_id.clone(),
+        CurveGeometry::Procedural {
             construction: sc_proc.clone(),
             cache: None,
         },
-    });
+    ));
     ir.geometry.procedural_curves.push(ProceduralCurve::new(
         sc_proc,
         ProceduralCurveDefinition::SurfaceCurve {
@@ -344,14 +341,13 @@ fn cacheless_projection_and_parametric_surface_curve_evaluate_differentials_and_
         let sweep_proc =
             ProceduralSurfaceId::mint(format!("test:model:procedural-surface#sweep-{name}"))
                 .unwrap();
-        ir.geometry.surfaces.push(Surface {
-            id: sweep_id.clone(),
-            source_object: None,
-            geometry: SurfaceGeometry::Procedural {
+        ir.geometry.surfaces.push(Surface::new(
+            sweep_id.clone(),
+            SurfaceGeometry::Procedural {
                 construction: sweep_proc.clone(),
                 cache: None,
             },
-        });
+        ));
         ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
             sweep_proc,
             ProceduralSurfaceDefinition::LinearSweep(
@@ -419,13 +415,12 @@ fn parameterized_tolerant_intersection_point_and_differential_agree_with_cache()
         ),
     ] {
         let id = SurfaceId::mint(format!("test:model:surface#{name}")).unwrap();
-        ir.geometry.surfaces.push(Surface {
-            id: id.clone(),
-            source_object: None,
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        ir.geometry.surfaces.push(Surface::new(
+            id.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                 PlaneSurface::try_new(origin, normal, ref_dir).unwrap(),
             )),
-        });
+        ));
         supports.push(id);
     }
     let supports: [SurfaceId; 2] = supports.try_into().unwrap();
@@ -433,19 +428,17 @@ fn parameterized_tolerant_intersection_point_and_differential_agree_with_cache()
         LinePcurve::try_new(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)).unwrap(),
     );
     let curve_id = CurveId::mint("test:model:curve#ti").unwrap();
-    ir.geometry.curves.push(Curve {
-        id: curve_id.clone(),
-        parameter_range: None,
-        source_object: None,
-        // Shifted cache (y = 5.0) disagrees with the supports (y = 0.0).
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+    // Shifted cache (y = 5.0) disagrees with the supports (y = 0.0).
+    ir.geometry.curves.push(Curve::new(
+        curve_id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
             crate::geometry::analytic::LineCurve::try_new(
                 Point3::new(0.0, 5.0, 0.0),
                 Vector3::new(1.0, 0.0, 0.0),
             )
             .unwrap(),
         )),
-    });
+    ));
     ir.geometry
         .add_procedural_curve(
             &curve_id,
@@ -498,20 +491,17 @@ fn projection_fixture(
     let source = CurveId::mint("test:proj:curve#source").unwrap();
     let proj = CurveId::mint("test:proj:curve#proj").unwrap();
     let support = SurfaceId::mint("test:proj:surface#support").unwrap();
-    ir.geometry.curves.push(Curve {
-        id: source.clone(),
-        parameter_range: None,
-        source_object: None,
-        geometry: CurveGeometry::Solved(source_geom),
-    });
-    ir.geometry.surfaces.push(Surface {
-        id: support.clone(),
-        source_object: None,
-        geometry: SurfaceGeometry::Solved(surface),
-    });
+    ir.geometry.curves.push(Curve::new(
+        source.clone(),
+        CurveGeometry::Solved(source_geom),
+    ));
+    ir.geometry.surfaces.push(Surface::new(
+        support.clone(),
+        SurfaceGeometry::Solved(surface),
+    ));
     let side = |s| IntcurveSupportSide {
         surface: s,
-        pcurve: None,
+        ..IntcurveSupportSide::new()
     };
     let context = IntcurveSupportContext::try_new(
         [side(Some(support)), side(None)],
@@ -528,15 +518,13 @@ fn projection_fixture(
     )
     .unwrap();
     let proc_id = ProceduralCurveId::mint("test:proj:proc#proj").unwrap();
-    ir.geometry.curves.push(Curve {
-        id: proj.clone(),
-        parameter_range: None,
-        source_object: None,
-        geometry: CurveGeometry::Procedural {
+    ir.geometry.curves.push(Curve::new(
+        proj.clone(),
+        CurveGeometry::Procedural {
             construction: proc_id.clone(),
             cache: None,
         },
-    });
+    ));
     ir.geometry.procedural_curves.push(ProceduralCurve::new(
         proc_id,
         ProceduralCurveDefinition::Projection(payload),
@@ -812,10 +800,9 @@ fn surface_on_pcurve_differential_reversed_range_scale_overflow_and_refusal() {
         let surf_id = SurfaceId::mint("test:soc:surface#cyl").unwrap();
         let curve_id = CurveId::mint("test:soc:curve#param").unwrap();
         let proc_id = ProceduralCurveId::mint("test:soc:proc#param").unwrap();
-        ir.geometry.surfaces.push(Surface {
-            id: surf_id.clone(),
-            source_object: None,
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+        ir.geometry.surfaces.push(Surface::new(
+            surf_id.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
                 CylinderSurface::try_new(
                     Point3::new(0.0, 0.0, 0.0),
                     Vector3::new(0.0, 0.0, 1.0),
@@ -824,7 +811,7 @@ fn surface_on_pcurve_differential_reversed_range_scale_overflow_and_refusal() {
                 )
                 .unwrap(),
             )),
-        });
+        ));
         let pcurve = SupportPcurve::new(
             PcurveGeometry::Line(
                 LinePcurve::try_new(Point2::new(0.0, 0.0), Point2::new(0.25, 0.5)).unwrap(),
@@ -836,25 +823,21 @@ fn surface_on_pcurve_differential_reversed_range_scale_overflow_and_refusal() {
                 IntcurveSupportSide {
                     surface: Some(surf_id),
                     pcurve: Some(pcurve),
+                    ..IntcurveSupportSide::new()
                 },
-                IntcurveSupportSide {
-                    surface: None,
-                    pcurve: None,
-                },
+                IntcurveSupportSide::new(),
             ],
             source_range,
             std::array::from_fn(|_| Vec::new()),
         )
         .unwrap();
-        ir.geometry.curves.push(Curve {
-            id: curve_id.clone(),
-            parameter_range: None,
-            source_object: None,
-            geometry: CurveGeometry::Procedural {
+        ir.geometry.curves.push(Curve::new(
+            curve_id.clone(),
+            CurveGeometry::Procedural {
                 construction: proc_id.clone(),
                 cache: None,
             },
-        });
+        ));
         ir.geometry.procedural_curves.push(ProceduralCurve::new(
             proc_id,
             ProceduralCurveDefinition::SurfaceCurve {
