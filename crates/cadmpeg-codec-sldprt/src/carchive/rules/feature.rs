@@ -6632,7 +6632,6 @@ pub(crate) fn threaddata(r: &mut Reader<'_>) -> Res<V> {
     if let Some(per_mm) = thread::per_mm(r, from) {
         r.thread_values.push(ThreadValues { at: r.p, per_mm });
     }
-    r.p = from;
     r.jump(next)?;
     Ok(V::None)
 }

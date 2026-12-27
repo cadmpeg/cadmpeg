@@ -64,16 +64,21 @@ fn an_object_in_the_open_bytes_of_a_framed_block_takes_its_map_indices() {
     assert_eq!(counted(&declared), 5);
 }
 
+/// The object identifier of a thread instance stands before the first string.
 #[test]
-fn an_object_after_the_first_string_of_thread_data_takes_its_map_indices() {
-    let mut bytes = vec![0x3f; 16];
-    push_fields(&mut bytes, "ff fe ff 01 61 00");
-    bytes.extend(inline_declaration("moUnread_c"));
-    push_fields(&mut bytes, "00*8 02 80 00*16");
-    let classes = HashMap::from([(2, "suObList".into())]);
-    let (at, counter) = read_with_classes(&bytes, classes, 3, None, |reader| {
-        threaddata(reader).expect("the thread data");
-        (reader.p, reader.counter)
-    });
-    assert_eq!((bytes.len() - at, counter), (18, 5));
+fn an_object_in_thread_data_takes_its_map_indices() {
+    let declared = inline_declaration("moUnread_c");
+    let classes = || HashMap::from([(2, "suObList".into())]);
+    for (before, after) in [(&declared[..], &[][..]), (&[], &declared)] {
+        let mut bytes = vec![0x3f; 16];
+        bytes.extend(before);
+        push_fields(&mut bytes, "ff fe ff 01 61 00");
+        bytes.extend(after);
+        push_fields(&mut bytes, "00*8 02 80 00*16");
+        let (at, counter) = read_with_classes(&bytes, classes(), 3, None, |reader| {
+            threaddata(reader).expect("the thread data");
+            (reader.p, reader.counter)
+        });
+        assert_eq!((bytes.len() - at, counter), (18, 5));
+    }
 }

@@ -360,6 +360,20 @@ const NEW_CLASS_WORD: u16 = 0xffff;
 
 const FIELD_WORD_CEILING: u16 = 0x100;
 
+/// The top bytes of an f64 whose magnitude lies between 2^-15 and 2^17, without the exponent's low bits.
+const VALUE_TOP_BYTES: [u8; 4] = [0x3f, 0x40, 0xbf, 0xc0];
+
+/// Whether the byte before `end` closes an f64 of ordinary magnitude with a full mantissa: the bytes of such a value
+/// can hold a class tag, and the exponent's byte then reads as a small field word.
+fn ends_stored_value(bytes: &[u8], end: usize) -> bool {
+    let value = end
+        .checked_sub(size_of::<f64>())
+        .and_then(|at| bytes.get(at..end));
+    value.is_some_and(|value| {
+        VALUE_TOP_BYTES.contains(&value[7]) && value[..5].iter().all(|&byte| byte != 0)
+    })
+}
+
 const MARK_RECORD_CLASS: &str = "moPMarkRecord_c";
 
 pub(crate) const TAG_LEN: usize = 2;
@@ -2123,7 +2137,7 @@ impl<'b> Reader<'b> {
                     at += LONG_TAG_LEN;
                     continue;
                 }
-            } else if word & CLASS_TAG_BIT != 0 && word != CLASS_TAG_BIT && at + 2 * TAG_LEN <= to {
+            } else if word & CLASS_TAG_BIT != 0 && at + 2 * TAG_LEN <= to {
                 let class = self.known.get(&u32::from(word & !CLASS_TAG_BIT)).cloned();
                 let next = View::u16_le_at(bytes, at + TAG_LEN).ok_or(Stop::End(at))?;
                 if let Some(class) = class.filter(|class| self.opens_object(at, class, next)) {
@@ -2149,6 +2163,7 @@ impl<'b> Reader<'b> {
     fn opens_object(&self, at: usize, class: &str, next: u16) -> bool {
         let counted = u32::from(next) < self.counter;
         match word_at(self.b, at + TAG_LEN) {
+            Word::Small | Word::Data if ends_stored_value(self.b, at + TAG_LEN + 1) => false,
             Word::End => false,
             Word::Declaration => {
                 declaration_at(self.b, at + TAG_LEN).is_some_and(|found| found.is_distinct())
@@ -3273,8 +3288,7 @@ impl<'b> Reader<'b> {
         self.known.get(&self.class_tag_at(at)?)
     }
 
-    /// The map index that the class tag at `at` names. Index 0 is the null pointer: a tag of it is the end of a
-    /// negative zero.
+    /// The map index that the class tag at `at` names.
     pub(crate) fn class_tag_at(&self, at: usize) -> Option<u32> {
         let word = self.pu16(at).ok()?;
         if word == LONG_TAG_WORD {
@@ -3284,7 +3298,6 @@ impl<'b> Reader<'b> {
             (word & CLASS_TAG_BIT != 0 && word != u16::MAX)
                 .then_some(u32::from(word & !CLASS_TAG_BIT))
         }
-        .filter(|&index| index != 0)
     }
 
     /// The map index that the back-reference at `at` names: a non-zero u16
