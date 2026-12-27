@@ -143,11 +143,7 @@ fn pins(ir: &mut CadIr, records: &Records, losses: &mut Vec<LossNote>) -> Pins {
     let mut pins = Pins::default();
     let mut stored = Vec::new();
     for registered in &records.design_types {
-        if registered
-            .type_guid
-            .as_str()
-            .eq_ignore_ascii_case(PIN_TYPE_GUID)
-        {
+        if registered.is_type(PIN_TYPE_GUID) {
             let (stream, _) = registered.table_position();
             stored.extend(registered.entities.values().map(|entity| (stream, *entity)));
         }

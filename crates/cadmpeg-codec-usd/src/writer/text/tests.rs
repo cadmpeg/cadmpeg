@@ -306,8 +306,7 @@ fn held_numbers_type_as_the_text_written_for_them() {
     assert_eq!(held.stored.len(), 7);
     assert!(held.text.len() * 50 < text.text.len());
     let (from_text, from_held) = crate::test_support::with_context(text.text.as_bytes(), |ctx| {
-        let from_text =
-            crate::text::grammar::parse_layer(ctx, text.text.as_bytes()).expect("parse");
+        let from_text = crate::test_support::parse_layer(ctx, text.text.as_bytes()).expect("parse");
         let from_held =
             crate::text::grammar::parse_written_layer(ctx, held.text.as_bytes(), held.stored)
                 .expect("parse");

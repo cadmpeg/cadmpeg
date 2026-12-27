@@ -7,6 +7,7 @@ use super::{has_brep_topology, is_decoder_free_geometry_body};
 use crate::loss::IgesLossCode;
 use cadmpeg_ir::ids::{BodyId, EdgeId, RegionId, ShellId};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::topology::owners::loop_bodies;
 use cadmpeg_ir::topology::{Body, BodyKind, Region, Shell};
 use cadmpeg_ir::CadIr;
 use std::collections::{BTreeMap, BTreeSet};
@@ -86,7 +87,10 @@ pub(super) fn unjoined_open_shells(
     }
     let children = geometry.child_lists();
     let shell_records = first_by_id(&geometry.shells);
-    let mut face_shells = BTreeMap::new();
+    let mut records = BTreeMap::new();
+    for face in &mut unjoined.geometry.faces {
+        records.entry(face.id.clone()).or_insert(face);
+    }
     for body in geometry.bodies.iter().filter(|body| restated_kind(body)) {
         let regions = children.stated_body_regions(&body.id);
         let shells = regions
@@ -151,18 +155,14 @@ pub(super) fn unjoined_open_shells(
                 .geometry
                 .shells
                 .push(Shell::new(shell_id.clone(), region_id));
-            face_shells.insert(&face.id, shell_id);
+            records.get_mut(&face.id)?.shell = shell_id;
             bodies.push(body_id.to_string());
             sources.insert(body_id, body.id.clone());
         }
         split_bodies.insert(body.id.as_str(), (faces.len(), bodies));
     }
-    for face in &mut unjoined.geometry.faces {
-        if let Some(shell) = face_shells.remove(&face.id) {
-            face.shell = shell;
-        }
-    }
-    let body_of_loop = owning_bodies(ir);
+    let faces = geometry.body_owners().of_faces(&geometry.faces);
+    let body_of_loop = loop_bodies(&faces, &geometry.loops);
     let edges = first_by_id(&geometry.edges);
     let mut uses = BTreeMap::<EdgeId, usize>::new();
     let mut copies = Vec::new();
@@ -179,7 +179,7 @@ pub(super) fn unjoined_open_shells(
         copy.id = EdgeId::try_from(format!("{}{RESTATED}{count}", edge.id)).ok()?;
         coedge.edge = copy.id.clone();
         copies.push(copy);
-        shared.extend(body_of_loop.get(coedge.owner_loop.as_str()).copied());
+        shared.extend(body_of_loop.get(&coedge.owner_loop).copied());
     }
     unjoined.geometry.edges.extend(copies);
     if has_brep_topology(&unjoined) {
@@ -205,7 +205,7 @@ pub(super) fn unjoined_open_shells(
             )));
             continue;
         }
-        if split.is_none() && !shared.contains(body.id.as_str()) {
+        if split.is_none() && !shared.contains(&body.id) {
             continue;
         }
         let surfaces = split.map_or_else(
@@ -224,15 +224,4 @@ pub(super) fn unjoined_open_shells(
         )));
     }
     Some((unjoined, losses, sources))
-}
-
-fn owning_bodies(ir: &CadIr) -> BTreeMap<&str, &str> {
-    let geometry = &ir.geometry;
-    let owners = geometry.body_owners();
-    geometry
-        .faces
-        .iter()
-        .filter_map(|face| Some((face, owners.of_face(face)?.as_str())))
-        .flat_map(|(face, body)| face.loops.stated().map(move |loop_| (loop_.as_str(), body)))
-        .collect()
 }

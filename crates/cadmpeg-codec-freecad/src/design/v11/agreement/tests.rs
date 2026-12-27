@@ -3,8 +3,8 @@ use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
-use cadmpeg_ir::design::edit::Value;
 use cadmpeg_ir::design::expr::{self, Expression, ExpressionToken, Neutral};
+use cadmpeg_ir::design::expr_eval::Value;
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::scalar::FiniteReal;

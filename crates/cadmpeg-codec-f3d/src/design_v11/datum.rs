@@ -395,7 +395,7 @@ fn offset_known_parent(source: &Source<'_>, distance: f64) -> Option<Picked> {
         DesignWorkPlaneInput::SketchProfile(profile) => {
             if !source.read.sole_type(&stream, record).is_some_and(|design_type| {
                 design_type.version == 0
-                    && design_type.type_guid.as_str().eq_ignore_ascii_case(
+                    && design_type.is_type(
                         crate::design::decode::operands::work_constructions::SKETCH_PROFILE_TYPE_GUID,
                     )
             }) {

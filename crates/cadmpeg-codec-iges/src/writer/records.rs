@@ -7,7 +7,7 @@ use cadmpeg_ir::ids::{Identity, SurfaceId};
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::schema::EntitySchema;
-use cadmpeg_ir::topology::{Body, Coedge, Edge, Face, Loop, Point, Region, Shell, Vertex};
+use cadmpeg_ir::topology::{Body, Coedge, Edge, Face, Loop, Point, Shell, Vertex};
 use cadmpeg_ir::units::binding_allowance;
 use cadmpeg_ir::CadIr;
 use std::collections::BTreeMap;
@@ -82,7 +82,6 @@ pub(super) struct TopologyIndex<'ir> {
     pub(super) ir: &'ir CadIr,
     pub(super) model: ModelIndex<'ir>,
     pub(super) bodies: BTreeMap<&'ir str, &'ir Body>,
-    pub(super) regions: BTreeMap<&'ir str, &'ir Region>,
     pub(super) shells: BTreeMap<&'ir str, &'ir Shell>,
     pub(super) faces: BTreeMap<&'ir str, &'ir Face>,
     pub(super) loops: BTreeMap<&'ir str, &'ir Loop>,
@@ -104,7 +103,6 @@ impl<'ir> TopologyIndex<'ir> {
             ir,
             model: ModelIndex::new_model_only(ir),
             bodies: first_by_id(&geometry.bodies),
-            regions: first_by_id(&geometry.regions),
             shells: first_by_id(&geometry.shells),
             faces: first_by_id(&geometry.faces),
             loops: first_by_id(&geometry.loops),

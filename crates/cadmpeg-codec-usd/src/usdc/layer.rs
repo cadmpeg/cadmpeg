@@ -622,6 +622,7 @@ impl Builder<'_, '_> {
             metadata,
             prims,
             root_order,
+            cut: false,
         })
     }
 }

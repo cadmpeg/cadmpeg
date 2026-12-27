@@ -171,11 +171,9 @@ fn emit_inner(
         geometry
             .points
             .push(Point::new(point_id.clone(), position, None));
-        geometry.vertices.push(Vertex {
-            id: vertex_id.clone(),
-            point: point_id,
-            tolerance: None,
-        });
+        geometry
+            .vertices
+            .push(Vertex::new(vertex_id.clone(), point_id));
         *vertex_ids.slot_mut(index)? = Some(vertex_id);
     }
     drop(used);
@@ -211,17 +209,16 @@ fn emit_inner(
             .as_ref()
             .ok_or(MeshBrepError::Internal("missing end vertex"))?
             .clone();
-        geometry.curves.push(Curve {
-            parameter_range: None,
-            id: curve_id.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(line)),
-            source_object: None,
-        });
+        geometry.curves.push(Curve::new(
+            curve_id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(line)),
+        ));
         geometry.edges.push(Edge {
-            id: edge_id.clone(),
-            carrier: EdgeCarrier::new(Some(curve_id), Some([0.0, length])).map_err(model_error)?,
             ends: Some(EdgeEnds::new(start_id, end_id)),
-            tolerance: None,
+            ..Edge::new(
+                edge_id.clone(),
+                EdgeCarrier::new(Some(curve_id), Some([0.0, length])).map_err(model_error)?,
+            )
         });
         let edge_u32 = to_u32(edge_index)?;
         *edge_of_run.slot_mut(index)? = edge_u32;
@@ -296,11 +293,10 @@ fn emit_inner(
             derive_reference_direction(frame_normal),
         )
         .map_err(model_error)?;
-        geometry.surfaces.push(Surface {
-            id: surface_id.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)),
-            source_object: None,
-        });
+        geometry.surfaces.push(Surface::new(
+            surface_id.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)),
+        ));
         let face_id = mesh_id!(FaceId, "face", key(face_index));
         let mut loop_ids = Vec::with_capacity(region_rings.len());
         for ring in region_rings {
@@ -325,19 +321,17 @@ fn emit_inner(
                 let edge_id = edge_ids
                     .slot(to_usize(*edge_of_run.slot(run_index)?)?)?
                     .clone();
-                geometry.coedges.push(Coedge {
-                    id: coedge_id.clone(),
-                    owner_loop: loop_id.clone(),
-                    edge: edge_id,
+                geometry.coedges.push(Coedge::new(
+                    coedge_id.clone(),
+                    loop_id.clone(),
+                    edge_id,
                     radial_next,
-                    sense: if forward {
+                    if forward {
                         Sense::Forward
                     } else {
                         Sense::Reversed
                     },
-                    pcurves: Vec::new(),
-                    use_curve: None,
-                });
+                ));
                 ring_coedge_ids.push(coedge_id);
             }
             geometry.loops.push(Loop {
@@ -365,14 +359,8 @@ fn emit_inner(
         let shell_index = to_usize(*shell_of_component.slot(*face_component.slot(face_index)?)?)?;
         let shell_id = shell_ids.slot(shell_index)?.clone();
         geometry.faces.push(Face {
-            id: face_id,
-            shell: shell_id,
-            surface: surface_id,
-            sense: Sense::Forward,
-            loops: loops_of_face,
-            name: None,
             color: naming.color,
-            tolerance: None,
+            ..Face::new(face_id, shell_id, surface_id, Sense::Forward, loops_of_face)
         });
     }
     drop(coedge_ids);
@@ -428,17 +416,16 @@ fn emit_inner(
             .push(Region::new(region_id, body_id.clone(), member_ids));
     }
     geometry.bodies.push(Body {
-        id: body_id.clone(),
-        kind: if naming.closed {
-            BodyKind::Solid
-        } else {
-            BodyKind::Sheet
-        },
-        transform: None,
         name: naming.name.map(str::to_owned),
         color: naming.color,
-        visible: None,
-        unstated: None,
+        ..Body::new(
+            body_id.clone(),
+            if naming.closed {
+                BodyKind::Solid
+            } else {
+                BodyKind::Sheet
+            },
+        )
     });
     Ok(EmittedCounts {
         body: body_id,

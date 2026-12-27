@@ -849,19 +849,12 @@ pub(super) fn project<'a>(
         }
         designed.push(Feature {
             unstated: unstated.then_some(Unstated::Members),
-            id: feature,
             name: Some(source.name.clone()),
             suppressed: source.suppressed.map(Dimension::Literal),
-            definition: cadmpeg_ir::design::feature::FeatureDefinition {
-                operation,
-                assembly: None,
-                refine: None,
-                fuzzy_tolerance: None,
-            },
-            placement: None,
-            component: None,
-            driven_by: None,
-            native_ref: None,
+            ..Feature::new(
+                feature,
+                cadmpeg_ir::design::feature::FeatureDefinition::new(operation),
+            )
         });
     }
     for (source, feature) in sources.features.iter().zip(&designed) {
@@ -1075,7 +1068,7 @@ fn name_bodies(ir: &mut CadIr, sources: &Sources<'_>, current: usize) {
                     generator: None,
                     index: None,
                 }),
-                native: None,
+                ..cadmpeg_ir::design::names::NameEntry::new()
             },
         );
     }
@@ -1104,16 +1097,13 @@ fn install_scope(
     let built = barred.unwrap_or(members.len());
     let (rollback, at) = Rollback::built_through(&timeline, &members, Some(built));
     let current = CurrentState {
-        at,
         bodies: ir
             .geometry
             .bodies
             .iter()
             .map(|body| body.id.clone())
             .collect(),
-        poses: BTreeMap::new(),
-        status: EvaluationStatus::Current,
-        native_ref: None,
+        ..CurrentState::new(at, EvaluationStatus::Current)
     };
     ir.design.containers.push(Container::Ordered {
         id: timeline.clone(),
