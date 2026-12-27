@@ -63,14 +63,14 @@ fn picked(held: &[&str]) -> (Vec<Option<Vec<EntityRef>>>, Vec<LossNote>) {
     (resolved.collect(), losses)
 }
 
-fn body(id: &str) -> Option<Vec<EntityRef>> {
-    Some(vec![EntityRef::Body(BodyId::mint(id).unwrap())])
+fn body(id: &str) -> Vec<EntityRef> {
+    vec![EntityRef::Body(BodyId::mint(id).unwrap())]
 }
 
 #[test]
 fn two_operands_with_one_slot_select_the_bodies_of_their_own_streams() {
     let (resolved, losses) = picked(&[OWN_BODY, OTHER_BODY]);
-    assert_eq!(resolved, [body(OWN_BODY), body(OTHER_BODY)]);
+    assert_eq!(resolved, [Some(body(OWN_BODY)), Some(body(OTHER_BODY))]);
     assert!(losses.is_empty(), "{losses:?}");
 }
 
@@ -81,7 +81,7 @@ fn an_operand_whose_stream_has_no_body_in_the_input_state_stays_native() {
         (&["f3d:brep:entity#5"][..], "f3d:brep:entity#5"),
     ] {
         let (resolved, losses) = picked(held);
-        assert_eq!(resolved, [body(own), None]);
+        assert_eq!(resolved, [Some(body(own)), None]);
         let [loss] = losses.as_slice() else {
             panic!("{losses:?}")
         };

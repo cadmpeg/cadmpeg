@@ -37,13 +37,17 @@ fn unique_one<T: Copy>(entry: Option<&OneOrMany<T>>) -> Option<T> {
     }
 }
 
+/// The BREP source and the slot of each body operand of a scope that states
+/// its source.
+type SourcedOperands<'a> = FastMap<(Option<&'a str>, u32), Vec<(&'a str, i64)>>;
+
 pub(super) struct BodyProducerIndex<'a> {
     histories_by_id: FastMap<&'a str, &'a AsmHistory>,
     oldest_first: FastMap<&'a str, Vec<&'a AsmDeltaState>>,
     state_pos: FastMap<(&'a str, i64), usize>,
     creators: FastMap<(Option<&'a str>, u32), &'a DesignParameterScope>,
     operands_by_scope: FastMap<(Option<&'a str>, u32), Vec<i64>>,
-    sourced_by_scope: FastMap<(Option<&'a str>, u32), Vec<(&'a str, i64)>>,
+    sourced_by_scope: SourcedOperands<'a>,
     inserters_all: FastMap<i64, Option<(&'a str, i64)>>,
     inserters_in_history: FastMap<(&'a str, i64), Option<i64>>,
     writers_in_history: FastMap<(&'a str, i64), Vec<usize>>,
@@ -216,8 +220,7 @@ impl<'a> BodyProducerIndex<'a> {
         }
 
         let mut operands_by_scope: FastMap<(Option<&'a str>, u32), Vec<i64>> = FastMap::default();
-        let mut sourced_by_scope: FastMap<(Option<&'a str>, u32), Vec<(&'a str, i64)>> =
-            FastMap::default();
+        let mut sourced_by_scope = SourcedOperands::default();
         for operand in &native.design_body_recipe_operands {
             let Some(slot) = operand.resolved_body_slot else {
                 continue;
