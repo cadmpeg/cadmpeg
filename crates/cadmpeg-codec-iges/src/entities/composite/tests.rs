@@ -753,14 +753,13 @@ fn placed_degraded_composite_keeps_and_places_its_segments() {
                 "00000000",
                 "102,2,1,3;",
             ));
-            owned_test_file_with_global_and_directory_fields(
+            crate::test_support::test_owned::owned_test_file_with_fields(
                 &entities,
                 crate::test_support::GLOBAL_V5_0,
-                &[(7, 5)],
-                &[],
-                &[],
-                &[],
-                &[],
+                crate::test_support::test_owned::DirectoryFields {
+                    transforms: &[(7, 5)],
+                    ..crate::test_support::test_owned::DirectoryFields::default()
+                },
             )
         } else {
             entities.push(OwnedTestEntity::new(

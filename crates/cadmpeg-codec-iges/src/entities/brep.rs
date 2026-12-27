@@ -195,12 +195,11 @@ fn topology_vertex(
     stem: &crate::ids::Stem,
     vertex_key: (u32, usize),
     recorded_points: &mut Vec<(PointId, crate::ids::Stem)>,
-    inserted_keys: &mut Vec<(u32, usize)>,
     ctx: &DecodeContext<'_>,
-) -> Result<Option<VertexId>, CodecError> {
+) -> Result<Option<(VertexId, bool)>, CodecError> {
     let (list, index) = vertex_key;
     if let Some(existing) = vertex_ids.get(&(list, index)) {
-        return Ok(Some(existing.clone()));
+        return Ok(Some((existing.clone(), false)));
     }
     let Some(position) = FinitePoint3::new(vertex_lists[&list][index]) else {
         return Ok(None);
@@ -217,10 +216,10 @@ fn topology_vertex(
         .geometry_mut()
         .vertices
         .push(Vertex::new(vertex_id.clone(), point_id));
-    inserted_keys.push((list, index));
-    Ok(Some(
+    Ok(Some((
         vertex_ids.entry((list, index)).or_insert(vertex_id).clone(),
-    ))
+        true,
+    )))
 }
 
 /// The neutral uses of one Type 508 parameter-curve collection, in the
@@ -660,19 +659,21 @@ fn stage_brep_body<'a, 'entry>(
                         else {
                             continue;
                         };
-                        let Some(vertex) = topology_vertex(
+                        let Some((vertex, inserted)) = topology_vertex(
                             &mut candidate,
                             &mut vertex_ids,
                             shared.vertex_lists,
                             &stem,
                             (*vertex_list, *vertex_index),
                             &mut recorded_points,
-                            &mut face_vertex_keys,
                             ctx,
                         )?
                         else {
                             continue;
                         };
+                        if inserted {
+                            face_vertex_keys.push((*vertex_list, *vertex_index));
+                        }
                         let after =
                             vertex_use_anchor(&coedge_by_use, use_index, uses.len(), loop_sense)
                                 .cloned();
@@ -769,18 +770,19 @@ fn stage_brep_body<'a, 'entry>(
                         (edge_definition.start_list, edge_definition.start_index),
                         (edge_definition.end_list, edge_definition.end_index),
                     ] {
-                        placed = topology_vertex(
+                        let vertex_placed = topology_vertex(
                             &mut candidate,
                             &mut vertex_ids,
                             shared.vertex_lists,
                             &stem,
                             (list, index),
                             &mut recorded_points,
-                            &mut face_vertex_keys,
                             ctx,
-                        )?
-                        .is_some()
-                            && placed;
+                        )?;
+                        if matches!(vertex_placed, Some((_, true))) {
+                            face_vertex_keys.push((list, index));
+                        }
+                        placed = vertex_placed.is_some() && placed;
                     }
                     if !placed {
                         super::push_geometry_loss(

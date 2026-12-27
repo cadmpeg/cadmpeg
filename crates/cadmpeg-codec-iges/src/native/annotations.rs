@@ -743,9 +743,9 @@ pub(super) fn build(
                             transformation,
                         },
                         other => {
-                            return Err(CodecError::Malformed(
-                                format!("unexpected annotation kind: {other:?}").into(),
-                            ))
+                            return Err(CodecError::Malformed(format!(
+                                "unexpected annotation kind: {other:?}"
+                            )))
                         }
                     }
                 }
