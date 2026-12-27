@@ -280,30 +280,32 @@ fn a_flat_pattern_that_a_later_feature_builds_on_stays_in_its_body() {
 
 #[test]
 fn driven_zero_corner_relief_offset_reports_operand_not_transferred() {
-    let bytes = rewrite_entry(&recipe("1.1.4-S05a"), "Document.xml", |data| {
-        let mut text = std::str::from_utf8(data).expect("UTF-8").to_owned();
-        let needle = r#"<Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="0"></ExpressionEngine></Property>"#;
-        let replacement = r#"<Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="1"><Expression path="XOffset" expression="0mm"/></ExpressionEngine></Property>"#;
-        if text.contains(needle) {
-            text = text.replacen(needle, replacement, 1);
-        } else {
-            let (start, rest) = text
-                .split_once(r#"<Property name="XOffset""#)
-                .expect("XOffset");
-            let (props, after) = rest.split_once("</Property>").expect("end XOffset");
-            text =
-                format!("{start}<Property name=\"XOffset\"{props}</Property>{replacement}{after}");
-        }
-        text.into_bytes()
-    });
-    let decoded = decode_bytes(bytes);
-    assert!(
-        !decoded
-            .messages("feature.operand-not-transferred")
-            .is_empty(),
-        "driven zero XOffset must report operand-not-transferred; losses={:?}",
-        decoded.losses
-    );
+    for offset in ["XOffset", "YOffset"] {
+        let bytes = rewrite_entry(&recipe("1.1.4-S05a"), "Document.xml", |data| {
+            let text = std::str::from_utf8(data).expect("UTF-8");
+            let marker = r#"<Object name="CornerRelief""#;
+            let (before, rest) = text.split_once(marker).expect("CornerRelief object");
+            let (body, after) = rest.split_once("</Object>").expect("end CornerRelief");
+            let empty = r#"<Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="0"></ExpressionEngine></Property>"#;
+            let driven = format!(
+                r#"<Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="1"><Expression path="{offset}" expression="0mm"/></ExpressionEngine></Property>"#
+            );
+            let body = if body.contains(empty) {
+                body.replacen(empty, &driven, 1)
+            } else {
+                body.replacen("</Properties>", &format!("{driven}</Properties>"), 1)
+            };
+            format!("{before}{marker}{body}</Object>{after}").into_bytes()
+        });
+        let decoded = decode_bytes(bytes);
+        let messages = decoded.messages("feature.operand-not-transferred");
+        assert!(
+            messages
+                .iter()
+                .any(|message| message.contains("expression of the relief offset")),
+            "driven zero {offset} must report expression of the relief offset; messages={messages:?}"
+        );
+    }
 }
 
 #[test]

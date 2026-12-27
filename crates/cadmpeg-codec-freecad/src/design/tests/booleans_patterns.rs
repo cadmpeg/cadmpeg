@@ -949,3 +949,54 @@ fn legacy_polar_draft_array_with_interval_axis_stays_native() {
         array.definition.operation
     );
 }
+
+#[test]
+fn legacy_ortho_draft_array_without_unused_intervals_stays_linear() {
+    use cadmpeg_ir::design::feature::FeatureOperation as Operation;
+    use cadmpeg_ir::design::ops::shared::PatternLayout;
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="2">
+ <Object type="Part::Box" name="Box" id="1"/>
+ <Object type="Part::FeaturePython" name="Array" id="2"/>
+</Objects>
+<ObjectData Count="2">
+ <Object name="Box"><Properties Count="3">
+  <Property name="Length" type="App::PropertyLength"><Float value="5"/></Property>
+  <Property name="Width" type="App::PropertyLength"><Float value="5"/></Property>
+  <Property name="Height" type="App::PropertyLength"><Float value="5"/></Property>
+ </Properties></Object>
+ <Object name="Array"><Properties Count="8">
+  <Property name="Proxy" type="App::PropertyPythonObject"><Python value="bnVsbA==" encoded="yes" module="Draft" class="_Array"/></Property>
+  <Property name="Base" type="App::PropertyLink"><Link value="Box"/></Property>
+  <Property name="Shape" type="Part::PropertyPartShape"><Part file="Array.Shape.brp"/></Property>
+  <Property name="ArrayType" type="App::PropertyEnumeration"><Integer value="0"/></Property>
+  <Property name="NumberX" type="App::PropertyInteger"><Integer value="2"/></Property>
+  <Property name="NumberY" type="App::PropertyInteger"><Integer value="1"/></Property>
+  <Property name="NumberZ" type="App::PropertyInteger"><Integer value="1"/></Property>
+  <Property name="IntervalX" type="App::PropertyVector"><PropertyVector valueX="10" valueY="0" valueZ="0"/></Property>
+ </Properties></Object>
+</ObjectData></Document>"#;
+    let result = crate::test_support::test_archive::decode_entries(&[
+        ("Document.xml", document.as_bytes()),
+        ("Array.Shape.brp", b"CASCADE Topology V1, (c) Matra-Datavision\nLocations 0\nCurve2ds 0\nCurves 0\nPolygon3D 0\nPolygonOnTriangulations 0\nSurfaces 0\nTriangulations 0\nTShapes 0\n*"),
+    ])
+    .expect("decodes");
+    let array = result
+        .ir()
+        .design
+        .features
+        .iter()
+        .find(|feature| crate::test_support::of_object(feature, "Array"))
+        .expect("Array");
+    let Operation::Pattern(pattern) = &array.definition.operation else {
+        panic!(
+            "expected linear Pattern, got {:?}",
+            array.definition.operation
+        );
+    };
+    assert!(
+        matches!(pattern.layout, PatternLayout::Linear(_)),
+        "expected Linear layout, got {:?}",
+        pattern.layout
+    );
+}

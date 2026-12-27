@@ -207,18 +207,27 @@ fn a_label_that_names_two_objects_binds_no_property_bag_parameter() {
 }
 
 #[test]
-fn dynamic_length_with_extra_sibling_element_reads_like_component_parameter() {
-    let xml = document(&BAG).replace(
-        r#"<Property name="ShankDiameter" type="App::PropertyLength" group="Shape" doc="" attr="0" ro="0" hide="0"><Float value="3.0000000000000000"/></Property>"#,
-        r#"<Property name="ShankDiameter" type="App::PropertyLength" group="Shape" doc="" attr="0" ro="0" hide="0"><Extra v="1"/><Float value="3.0000000000000000"/></Property>"#,
+fn varset_dynamic_length_with_extra_sibling_element_reads_as_parameter() {
+    let dynamic = r#" group="Shape" doc="" attr="0" ro="0" hide="0""#;
+    let xml = format!(
+        r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="1">
+ <Object type="App::VarSet" name="Vars" id="1"/>
+</Objects>
+<ObjectData Count="1">
+ <Object name="Vars"><Properties Count="1">
+  <Property name="ShankDiameter" type="App::PropertyLength"{dynamic}><Extra v="1"/><Float value="3.0000000000000000"/></Property>
+ </Properties></Object>
+</ObjectData></Document>"#
     );
     let decoded = FcstdCodec
         .decode(&mut Cursor::new(archive(&xml)), &DecodeOptions::default())
         .expect("decodes");
-    let shank = parameter(decoded.ir(), SHANK);
+    let param = parameter(decoded.ir(), "fcstd:design:parameter#Vars:ShankDiameter");
     assert!(
-        shank.is_some(),
-        "dynamic_scalar_value and dynamic_component should agree: {:?}",
+        param.is_some(),
+        "App::VarSet dynamic length with leading extra sibling should still read: {:?}",
         decoded.ir().design.parameters
     );
+    assert_eq!(json::to_value(&param.unwrap().value).unwrap()["value"], 3.0);
 }
