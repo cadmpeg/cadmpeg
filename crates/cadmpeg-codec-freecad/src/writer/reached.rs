@@ -8,11 +8,14 @@
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::f64::consts::FRAC_PI_2;
 
 use cadmpeg_core::decode::ResourceLimit;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::curve_point_solved;
 use cadmpeg_ir::eval::finite_or_refusal;
+use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
+use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::PositiveLength;
@@ -24,7 +27,65 @@ pub(super) const MAX_GAP_MM: f64 = 1e-2;
 /// The tolerance as a multiple of the gap that it covers.
 const COVER: f64 = 1.1;
 /// The parts of an edge between the points that are measured.
-const PARTS: u32 = 8;
+const PARTS: u32 = 32;
+
+/// The widest gap in millimeters between a pole and an edge that ends there.
+const POLE_GAP_MM: f64 = 1e-3;
+/// The times that the parts beside the widest gap of an edge are halved.
+const HALVINGS: u32 = 5;
+
+/// The poles of `form`: the height parameter and the place of each.
+pub(super) fn poles(form: &RevolvedForm) -> impl Iterator<Item = (f64, Point3)> + '_ {
+    let heights = match form.profile {
+        RevolvedProfile::Ruled { slope: 0.0, .. } => [None, None],
+        RevolvedProfile::Ruled { radius, slope, .. } => [Some(-radius / slope), None],
+        RevolvedProfile::Circular { offset: 0.0, .. } => [Some(-FRAC_PI_2), Some(FRAC_PI_2)],
+        RevolvedProfile::Circular { .. } => [None, None],
+    };
+    (heights.into_iter().flatten()).map(move |v| (v, form.origin + form.z.scale(form.height_at(v))))
+}
+
+/// The points that are measured along an edge.
+struct Along<'a> {
+    curve: &'a SolvedCurveGeometry,
+    part: f64,
+    points: Vec<(f64, Point3)>,
+}
+
+impl Along<'_> {
+    /// The widest gap that `gap` gives along the edge.
+    fn widest(
+        &self,
+        admission: EvaluationAdmission<'_, '_>,
+        gap: impl Fn(&Point3) -> Option<f64>,
+    ) -> Result<Option<f64>, ResourceLimit> {
+        let measured = (self.points.iter())
+            .filter_map(|(at, point)| Some((*at, gap(point)?)))
+            .max_by(|a, b| a.1.total_cmp(&b.1));
+        let Some((mut at, mut widest)) = measured else {
+            return Ok(None);
+        };
+        let (Some((start, _)), Some((end, _))) = (self.points.first(), self.points.last()) else {
+            return Ok(None);
+        };
+        let mut step = self.part;
+        for _ in 0..HALVINGS {
+            step /= 2.0;
+            for beside in [at - step, at + step] {
+                if beside < *start || beside > *end {
+                    continue;
+                }
+                let point = finite_or_refusal(curve_point_solved(admission, self.curve, beside))?;
+                if let Some(wider) =
+                    (point.and_then(|point| gap(&point.get()))).filter(|wider| *wider > widest)
+                {
+                    (at, widest) = (beside, wider);
+                }
+            }
+        }
+        Ok(Some(widest))
+    }
+}
 
 /// The widest gap at each record of an arena, by the place of the record.
 #[derive(Default)]
@@ -42,10 +103,17 @@ impl<'a> Gaps<'a> {
         *widest = widest.max(gap);
     }
 
-    /// The tolerances wider than `stated`.
-    fn wider(&self, id: &str, stated: PositiveLength) -> Option<PositiveLength> {
-        let gap = self.0.get(id).filter(|gap| **gap > stated.get())?;
-        PositiveLength::new(gap * COVER)
+    /// The tolerance wider than `stated`, with `linear` as the room for the
+    /// image of an edge on its surface.
+    fn wider(
+        &self,
+        id: &str,
+        stated: PositiveLength,
+        linear: PositiveLength,
+    ) -> Option<PositiveLength> {
+        let gap = self.0.get(id).filter(|gap| **gap > linear.get() / 2.0)?;
+        let wider = COVER.mul_add(*gap, linear.get());
+        PositiveLength::new(wider).filter(|wider| wider.get() > stated.get())
     }
 }
 
@@ -75,21 +143,26 @@ impl Reached {
                 continue;
             };
             let [start, end] = range.get();
-            let mut along = Vec::new();
+            let mut points_along = Vec::new();
             for part in 0..=PARTS {
                 let at = (end - start).mul_add(f64::from(part) / f64::from(PARTS), start);
                 let point = curve_point_solved(admission, geometry, at);
-                along.extend(finite_or_refusal(point)?.map(|point| point.get()));
+                points_along.extend(finite_or_refusal(point)?.map(|point| (at, point.get())));
             }
             if let (Some(ends), Some(&first), Some(&last)) =
-                (&edge.ends, along.first(), along.last())
+                (&edge.ends, points_along.first(), points_along.last())
             {
-                for (vertex, reached) in [(&ends.start, first), (&ends.end, last)] {
+                for (vertex, reached) in [(&ends.start, first.1), (&ends.end, last.1)] {
                     if let Some((position, _)) = index.vertex_position(vertex.as_str()) {
                         vertices.add(vertex.as_str(), position.distance(reached));
                     }
                 }
             }
+            let along = Along {
+                curve: geometry,
+                part: (end - start) / f64::from(PARTS),
+                points: points_along,
+            };
             points.insert(edge.id.as_str(), along);
         }
         for coedge in &ir.geometry.coedges {
@@ -104,14 +177,24 @@ impl Reached {
                 continue;
             };
             let gap = |point: &Point3| surface.signed_distance(*point).map(f64::abs);
-            let along = points.get(edge.id.as_str()).into_iter().flatten();
-            for gap in along.filter_map(gap) {
-                edges.add(edge.id.as_str(), gap);
+            if let Some(along) = points.get(edge.id.as_str()) {
+                if let Some(widest) = along.widest(admission, gap)? {
+                    edges.add(edge.id.as_str(), widest);
+                }
             }
+            let form = RevolvedForm::of(surface);
             for vertex in edge.ends.iter().flat_map(|ends| [&ends.start, &ends.end]) {
-                let position = index.vertex_position(vertex.as_str());
-                if let Some(gap) = position.and_then(|(position, _)| gap(position)) {
+                let Some((position, _)) = index.vertex_position(vertex.as_str()) else {
+                    continue;
+                };
+                if let Some(gap) = gap(position) {
                     vertices.add(vertex.as_str(), gap);
+                }
+                for (_, pole) in form.iter().flat_map(poles) {
+                    let gap = pole.distance(*position);
+                    if gap <= POLE_GAP_MM {
+                        edges.add(edge.id.as_str(), gap);
+                    }
                 }
             }
         }
@@ -119,7 +202,7 @@ impl Reached {
         let mut wider_edges = Vec::new();
         for (at, edge) in ir.geometry.edges.iter().enumerate() {
             let stated = edge.tolerance.unwrap_or(linear);
-            let wider = edges.wider(edge.id.as_str(), stated);
+            let wider = edges.wider(edge.id.as_str(), stated, linear);
             wider_edges.extend(wider.map(|wider| (at, wider)));
             // The tolerance of a vertex is no less than that of its edges.
             for vertex in edge.ends.iter().flat_map(|ends| [&ends.start, &ends.end]) {
@@ -131,7 +214,7 @@ impl Reached {
         let wider_vertices = (ir.geometry.vertices.iter().enumerate())
             .filter_map(|(at, vertex)| {
                 let stated = vertex.tolerance.unwrap_or(linear);
-                Some((at, vertices.wider(vertex.id.as_str(), stated)?))
+                Some((at, vertices.wider(vertex.id.as_str(), stated, linear)?))
             })
             .collect();
         Ok(Self {
