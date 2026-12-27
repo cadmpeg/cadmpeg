@@ -94,7 +94,7 @@ impl<'a> Document<'a> {
         };
         let payload = crate::brep::stored_payload(ctx, shape, self.shapes)?
             .ok_or("its Base Shape has no readable payload for the transient placement")?;
-        let tables = crate::brep::Tables::from_shape(&payload)
+        let tables = cadmpeg_brep::Tables::from_shape(&payload)
             .ok_or("its Base Shape is null and states no transient placement")?;
         let [root] = tables.roots else {
             return Err("its Base Shape has no single root for the transient placement".into());

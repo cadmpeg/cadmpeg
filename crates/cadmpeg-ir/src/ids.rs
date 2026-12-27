@@ -227,11 +227,6 @@ impl<'de> serde::Deserialize<'de> for Identity {
     }
 }
 
-// Unicode White_Space matches char::is_whitespace; ECMAScript \s does not.
-#[cfg(feature = "schema")]
-const SCHEMA_WHITESPACE: &str =
-    r"\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000";
-
 #[cfg(feature = "schema")]
 impl schemars::JsonSchema for Identity {
     fn schema_name() -> std::borrow::Cow<'static, str> {
@@ -239,9 +234,8 @@ impl schemars::JsonSchema for Identity {
     }
 
     fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        let pattern = format!(
-            r"^[a-z0-9]+:[^:#{SCHEMA_WHITESPACE}]+:[^:#{SCHEMA_WHITESPACE}]+#[^#{SCHEMA_WHITESPACE}]+(?![\s\S])"
-        );
+        let ws = cadmpeg_core::text::UNICODE_WHITESPACE_CLASS;
+        let pattern = format!(r"^[a-z0-9]+:[^:#{ws}]+:[^:#{ws}]+#[^#{ws}]+(?![\s\S])");
         schemars::json_schema!({
             "description": "An entity identity with validated namespace and key grammar.",
             "type": "string",
@@ -1756,7 +1750,10 @@ macro_rules! local_id_type {
             }
 
             fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-                let pattern = format!(r"^[^{}]+(?![\s\S])", SCHEMA_WHITESPACE);
+                let pattern = format!(
+                    r"^[^{}]+(?![\s\S])",
+                    cadmpeg_core::text::UNICODE_WHITESPACE_CLASS
+                );
                 schemars::json_schema!({"type": "string", "pattern": pattern})
             }
         }

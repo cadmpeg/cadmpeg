@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::native::features::construction_records::feature_empty_delete_stubs;
+use crate::native::features::construction_records::feature_delete_stand_ins;
 use crate::native::features::construction_records::feature_skin_parameter_classes;
 use crate::native::features::construction_records::feature_swp104_parameter_classes;
 use crate::native::features::construction_records::skin_parameter_class;
@@ -133,19 +133,21 @@ fn skin_record_names_its_parameter_class_by_operation() {
 }
 
 #[test]
-fn a_delete_stub_is_empty_only_where_its_class_is_a_stub_and_no_slot_names_an_object() {
+fn the_stand_in_delete_has_the_stub_class_and_names_no_body() {
     let empty = vec![3, 0, 0, 1, 0, 1, 3, 0xff, 0xff, 0];
     let mut other_class = empty.clone();
     other_class[0] = 4;
     let mut open = empty.clone();
     open[9] = 1;
     let names_object = vec![3, 0, 0, 1, 0, 1, 3, 0xff, 0xf0, 7, 0];
+    let names_body = [&empty[..], &[0x01, 0x02, 0x10, 0x41, 0xff]].concat();
     let part = crate::test_support::test_om::composed_feature_history_payload_with_classes(
         &[
             (&[0xff; 4], "DELETE", empty.clone()),
             (&[0xff; 4], "DELETE", other_class),
             (&[0xff; 4], "DELETE", names_object),
             (&[0xff; 4], "DELETE", open),
+            (&[0xff; 4], "DELETE", names_body),
             (&[0xff; 4], "EXTRUDE", empty),
         ],
         &["UGS::CM_STUB_PARMS", "UGS::CM_profile"],
@@ -154,9 +156,9 @@ fn a_delete_stub_is_empty_only_where_its_class_is_a_stub_and_no_slot_names_an_ob
     let container = crate::test_support::test_prt::ug_part_container(part);
     let labels = feature_operation_labels(&container).expect("DELETE labels");
     assert_eq!(labels[0].value, "DELETE");
-    let stubs = feature_empty_delete_stubs(&container).expect("DELETE stubs");
+    let stand_ins = feature_delete_stand_ins(&container).expect("DELETE stand-ins");
     assert_eq!(
-        stubs.into_iter().collect::<Vec<_>>(),
-        [labels[0].id.clone()]
+        stand_ins.into_iter().collect::<Vec<_>>(),
+        [labels[0].id.clone(), labels[2].id.clone()]
     );
 }

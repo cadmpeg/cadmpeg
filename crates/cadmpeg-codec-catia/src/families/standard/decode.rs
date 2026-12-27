@@ -5055,7 +5055,7 @@ fn emit_standard_topology(
 
     let mut edge_reversed = Vec::new();
     let mut sampled = Vec::with_capacity(supports.len());
-    let mut procedures = cadmpeg_ir::document::procedural::ProceduralAdmission::new(&ir.geometry);
+    let mut procedures = cadmpeg_ir::document::procedural::ProceduralIndex::new(&ir.geometry);
     let mut deferred_conics = Vec::<(usize, edge_geometry::DeferredConicFallback)>::new();
 
     for (edge_index, (support, &[start_point, end_point])) in

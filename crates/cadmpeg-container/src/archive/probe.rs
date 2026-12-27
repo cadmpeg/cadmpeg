@@ -2,14 +2,12 @@
 //! Seekable directory evidence without acquiring archive payloads.
 
 use super::locate::{
-    self, before_signature, candidates, sole, Candidate, Sole, ZipBytes, FOOTER_WINDOW,
+    self, candidates, frame_directory, sole, Candidate, Sole, ZipBytes, FOOTER_WINDOW,
 };
-use super::records::{directory_signature_len, CentralHeader, LocalHeader};
+use super::records::{CentralHeader, LocalHeader};
 use super::{central_header_at, index, preflight_central_directory, ZipCompression};
 use crate::compression::PROBE_BYTES;
-use crate::layout::{
-    central_header, digital_signature, end_record, local_header, zip64_end, zip64_locator,
-};
+use crate::layout::{end_record, local_header, zip64_end, zip64_locator};
 use cadmpeg_core::{
     decode::{u64_from_index, DecodeContext},
     CodecError, ReadSeek,
@@ -103,7 +101,7 @@ fn member_start(
     let Some((local, compressed)) = central
         .extent(extra)
         .ok()
-        .filter(|_| central.flags & 1 == 0)
+        .filter(|_| !central.is_encrypted())
         .and_then(|extent| Some((extent.local.checked_add(archive_offset)?, extent.compressed)))
     else {
         return Ok(None);
@@ -155,14 +153,14 @@ fn read_inner(
         let Some(claim) = candidate.claim(&mut bytes, &mut records)? else {
             return Ok(Err(CodecError::malformed("ZIP64 end record is absent")));
         };
-        let Some(start) = directory_start(&mut bytes, claim.entries, claim.size, claim.end)? else {
+        let Some(extent) = frame_directory(&mut bytes, &claim, |_, _, _, _| Ok(()))? else {
             return Ok(Err(CodecError::malformed("ZIP directory is not framed")));
         };
-        let image = directory_image(&mut bytes, candidate, start, claim.end)?;
+        let image = directory_image(&mut bytes, candidate, extent.start, claim.end)?;
         match preflight_central_directory(ctx, &image) {
             Ok(_) => Ok(Ok(Directory {
                 image,
-                archive_offset: start.checked_sub(claim.position),
+                archive_offset: extent.archive_offset,
             })),
             Err(error @ CodecError::ResourceLimit(_)) => Err(error),
             Err(error) => Ok(Err(error)),
@@ -212,61 +210,6 @@ fn directory_image(
         );
     }
     Ok(image)
-}
-
-fn directory_start(
-    source: &mut SeekBytes<'_, '_, '_>,
-    count: u64,
-    size: u64,
-    end: u64,
-) -> Result<Option<u64>, CodecError> {
-    let Some(start) = end.checked_sub(size) else {
-        return Ok(None);
-    };
-    if directory_is_framed(source, start, end, count)? {
-        return Ok(Some(start));
-    }
-    for (start, entries_end) in before_signature(source, size, end)? {
-        if directory_is_framed(source, start, entries_end, count)? {
-            return Ok(Some(start));
-        }
-    }
-    Ok(None)
-}
-
-fn directory_is_framed(
-    source: &mut SeekBytes<'_, '_, '_>,
-    mut position: u64,
-    end: u64,
-    count: u64,
-) -> Result<bool, CodecError> {
-    let prefix = u64_from_index(central_header::LEN);
-    if count
-        .checked_mul(prefix)
-        .is_none_or(|size| size > end - position)
-    {
-        return Ok(false);
-    }
-    for _ in 0..count {
-        if end - position < prefix {
-            return Ok(false);
-        }
-        let Some(next) = CentralHeader::read(&source.read(position, central_header::LEN)?)
-            .and_then(|header| position.checked_add(u64_from_index(header.len())))
-            .filter(|next| *next <= end)
-        else {
-            return Ok(false);
-        };
-        position = next;
-    }
-    if position == end {
-        return Ok(true);
-    }
-    if end - position < u64_from_index(digital_signature::LEN) {
-        return Ok(false);
-    }
-    let length = directory_signature_len(&source.read(position, digital_signature::LEN)?);
-    Ok(length.and_then(|length| position.checked_add(u64_from_index(length))) == Some(end))
 }
 
 #[cfg(test)]
