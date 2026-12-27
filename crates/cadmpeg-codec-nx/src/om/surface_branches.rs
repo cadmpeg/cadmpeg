@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Surface construction branch framing domains.
 
-use super::branch_items::{read_terminal, BranchItems};
+use super::branch_items::{read_branch_frame, BranchItems};
 use super::discriminators::SurfaceBranchMode;
 use super::operation_record::OperationPayload;
-use super::reference_index::PayloadIndexToken;
+use super::reference_index::{token_offsets, PayloadIndexToken};
 use cadmpeg_core::decode::u64_from_index;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
@@ -125,11 +125,8 @@ impl<B> SurfaceBranch<B> {
     }
 
     pub(crate) fn member_offsets(&self) -> impl Iterator<Item = u64> + '_ {
-        let mut at = self.offset + 3;
-        self.members.as_slice().iter().map(move |(token, _)| {
-            let offset = at;
-            at += cadmpeg_core::decode::u64_from_index(token.raw().len());
-            offset
+        token_offsets(self.members.as_slice(), self.offset + 3, |(token, _)| {
+            token.raw().len()
         })
     }
 
@@ -205,36 +202,31 @@ struct BranchGroupFrame {
 }
 
 fn branch_group_frame(payload: &[u8], at: usize) -> Option<BranchGroupFrame> {
-    let mode = payload
-        .get(at)
-        .copied()
-        .and_then(|value| SurfaceBranchMode::try_from(value).ok())?;
-    let (members, mut cursor) = BranchItems::read(payload, at + 1)?;
-    let declared_count = members.declared_count();
-    let witnessed = payload.get(cursor..cursor + 2) == Some(&[0x01, declared_count]);
-    if witnessed {
-        cursor += 2;
-    }
-    let zero_count = if witnessed {
-        usize::from(declared_count) + 3
-    } else {
-        5
-    };
-    if !payload
-        .get(cursor..cursor + zero_count)?
-        .iter()
-        .all(|&byte| byte == 0)
-    {
-        return None;
-    }
-    cursor += zero_count;
-    let (terminal, end) = read_terminal(payload, cursor)?;
+    let frame = read_branch_frame(payload, at, |bytes, mut cursor, declared_count| {
+        let witnessed = bytes.get(cursor..cursor + 2) == Some(&[0x01, declared_count]);
+        if witnessed {
+            cursor += 2;
+        }
+        let zero_count = if witnessed {
+            usize::from(declared_count) + 3
+        } else {
+            5
+        };
+        if !bytes
+            .get(cursor..cursor + zero_count)?
+            .iter()
+            .all(|&byte| byte == 0)
+        {
+            return None;
+        }
+        Some((witnessed, cursor + zero_count))
+    })?;
     Some(BranchGroupFrame {
-        mode,
-        witnessed,
-        members: members.map_indexed(|_, token| (token, ())),
-        terminal,
-        end,
+        mode: SurfaceBranchMode::try_from(frame.mode).ok()?,
+        witnessed: frame.lane,
+        members: frame.members.map_indexed(|_, token| (token, ())),
+        terminal: frame.terminal,
+        end: frame.end,
     })
 }
 

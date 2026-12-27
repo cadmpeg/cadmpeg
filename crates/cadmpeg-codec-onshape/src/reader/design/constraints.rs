@@ -277,7 +277,7 @@ fn relation<'e>(
                 b: Some(origin),
             })
         }
-        Relation::OnOrigin { origin, .. } if *origin != [0.0; 2] => {
+        Relation::OnOrigin { origin, .. } if !sketch::on_sketch_origin(*origin) => {
             return Err("the point lies off the sketch origin")
         }
         Relation::OnOrigin { point, .. } => {

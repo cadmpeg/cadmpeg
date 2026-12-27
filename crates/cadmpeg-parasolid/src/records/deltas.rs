@@ -526,6 +526,20 @@ impl<'s> DeltasRecords<'s> {
         crate::records::deltas::census::Census::new(self)
     }
 
+    /// Report whether `source` starts with a valid transmit header and
+    /// partition prefix without framing subsequent stream sections.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the prefix declares an invalid definition.
+    pub fn has_partition_prefix(source: &'s [u8]) -> Result<bool, CodecError> {
+        let mut view = View::over_retained(source);
+        let HeaderRead::Accepted(header) = header(&mut view) else {
+            return Ok(false);
+        };
+        Ok(prefix(&mut view, header.embedded)?.is_some())
+    }
+
     /// Frame one Deltas stream.
     ///
     /// # Errors

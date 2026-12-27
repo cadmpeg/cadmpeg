@@ -6,10 +6,10 @@ use crate::design::decode::image::embedded_image_asset;
 use crate::design::decode::meta::stream_types_by_class_tag;
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
 use crate::design::decode::scopes::shared_frames::zero_run_end;
-use crate::design::decode::scopes::shared_frames::zeros_in;
 use crate::design::decode::scopes::shared_frames::MARKED_REFERENCE_LEN;
 use crate::loss::named_records::NamedRecords;
 use crate::metastream::next_indexed_record_offset;
+use cadmpeg_f3d_native::bytes::empty_prologue_end;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
 use cadmpeg_f3d_native::bytes::{typed_local_reference, TYPED_LOCAL_REFERENCE_LEN};
@@ -18,7 +18,6 @@ use crate::layout::design_decal_image_asset_record as decal_asset;
 use crate::layout::design_decal_image_name_prefix as decal_name;
 use crate::layout::design_decal_placement_prefix as decal_placement;
 use crate::layout::design_decal_placement_typed_prefix as decal_typed_placement;
-use crate::layout::design_decal_scope_extended_prefix as decal_extended_scope;
 use crate::loss::F3dLossCode;
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -196,16 +195,7 @@ fn parse_decal_scope_prefix(
     scope_at: usize,
     layout: DesignDecalScopeLayout,
 ) -> Option<DesignDecalPrefix> {
-    let header = bytes.get(scope_at + 11..scope_at + layout.asset_reference())?;
-    if layout.extended() {
-        let code_at = decal_extended_scope::EXTRA_CODE - 11;
-        if !zeros_in(header, 0..code_at)
-            || View::u32_le_at(header, code_at)? != decal_extended_scope::EXTRA_CODE_VALUE
-            || *header.get(decal_extended_scope::ZERO - 11)? != 0
-        {
-            return None;
-        }
-    } else if header.iter().any(|byte| *byte != 0) {
+    if empty_prologue_end(bytes, scope_at)? != scope_at + layout.asset_reference() {
         return None;
     }
     Some(DesignDecalPrefix {

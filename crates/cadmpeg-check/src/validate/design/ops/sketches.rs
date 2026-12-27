@@ -1194,6 +1194,15 @@ fn check_relation<S: Space>(
                 AngleOperands::Between([a, b]) => {
                     ops.operand(a, findings);
                     ops.operand(b, findings);
+                    if ![a, b].into_iter().all(|op| ops.shape(op).is_none_or(line)) {
+                        ops.refuse(
+                            findings,
+                            cadmpeg_ir::rule!(
+                                "design.angleoperands-between-names-entity-no-line",
+                                "AngleOperands::Between takes line operands"
+                            ),
+                        );
+                    }
                 }
                 AngleOperands::Sweep(arc) => {
                     ops.entity(arc, findings);

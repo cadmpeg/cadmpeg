@@ -1056,13 +1056,13 @@ impl<'a> WritableModel<'a> {
                 })
             })
             .collect::<Result<Vec<_>, CodecError>>()?;
-        resolve_unspecified_loop_roles(
+        trim_misses.extend(resolve_unspecified_loop_roles(
             &mut faces,
             &mut loops,
             &loop_roles,
             &coedge_uvs,
             &surfaces,
-        )?;
+        )?);
         if used_pcurves.len() != geometry.pcurves.len() {
             return Err(CodecError::NotImplemented(
                 "orphan Brep pcurves are not writable".into(),
@@ -1280,6 +1280,22 @@ const LOOP_UV_AREA_RELATIVE_EPS: f64 = 1e-12;
 const LOOP_UV_CONTAINMENT_RELATIVE_TOL: f64 = 1e-10;
 const LOOP_BAND_RELATIVE_TOL: f64 = 1e-6;
 
+fn sample_parameter(start: f64, end: f64, step: u32, steps: u32) -> f64 {
+    if step == 0 {
+        start
+    } else if step == steps {
+        end
+    } else {
+        let fraction = f64::from(step) / f64::from(steps);
+        let (low, high) = if start <= end {
+            (start, end)
+        } else {
+            (end, start)
+        };
+        (start + (end - start) * fraction).clamp(low, high)
+    }
+}
+
 fn sample_pcurve_uv(
     ctx: &DecodeContext<'_>,
     pcurve: &WritablePcurve<'_>,
@@ -1299,8 +1315,7 @@ fn sample_pcurve_uv(
     };
     let mut points = Vec::with_capacity(capacity);
     for step in 0..=steps {
-        let fraction = f64::from(step) / f64::from(steps);
-        let t = start + (end - start) * fraction;
+        let t = sample_parameter(start, end, step, steps);
         let point = match pcurve_uv(EvaluationAdmission::Write(ctx), &pcurve.source.geometry, t) {
             Ok(point) => point,
             Err(EvaluationFailure::ResourceLimit(limit)) => {
@@ -1337,8 +1352,7 @@ fn sample_plane_edge_uv(
     };
     let mut points = Vec::with_capacity(capacity);
     for step in 0..=steps {
-        let fraction = f64::from(step) / f64::from(steps);
-        let Some(t) = FiniteReal::new(start + (end - start) * fraction) else {
+        let Some(t) = FiniteReal::new(sample_parameter(start, end, step, steps)) else {
             return Ok(None);
         };
         let point = match edge.curve.point(ctx, t) {
@@ -1358,39 +1372,24 @@ fn sample_plane_edge_uv(
 }
 
 struct LoopUvPolygon {
-    points: Vec<[f64; 2]>,
-    min: [f64; 2],
-    max: [f64; 2],
+    points: Vec<cadmpeg_ir::math::Point2>,
+    min: cadmpeg_ir::math::Point2,
+    max: cadmpeg_ir::math::Point2,
     abs_twice_area: f64,
 }
 
 impl LoopUvPolygon {
-    fn from_samples(points: Vec<[f64; 2]>) -> Option<Self> {
-        if points.len() < 3 {
+    fn from_samples(points: Vec<cadmpeg_ir::math::Point2>) -> Option<Self> {
+        use cadmpeg_ir::math::planar::{points_bounds, polygon_area_twice};
+
+        if points.len() < 3 || points.iter().any(|pt| !pt.is_finite()) {
             return None;
         }
-        let mut min = [f64::INFINITY; 2];
-        let mut max = [f64::NEG_INFINITY; 2];
-        for &[u, v] in &points {
-            if !u.is_finite() || !v.is_finite() {
-                return None;
-            }
-            min[0] = min[0].min(u);
-            min[1] = min[1].min(v);
-            max[0] = max[0].max(u);
-            max[1] = max[1].max(v);
-        }
-        let twice_area: f64 = points
-            .iter()
-            .zip(points.iter().cycle().skip(1))
-            .take(points.len())
-            .map(|(a, b)| a[0] * b[1] - b[0] * a[1])
-            .sum();
-        let span = (max[0] - min[0]).max(max[1] - min[1]);
+        let [min, max] = points_bounds(points.iter().copied())?;
+        let twice_area = polygon_area_twice(&points)?.get();
+        let span = (max.u - min.u).max(max.v - min.v);
         let eps = span * span * LOOP_UV_AREA_RELATIVE_EPS;
-        if !twice_area.is_finite()
-            || twice_area.abs() <= eps.max(EPS_WRITE_DEGENERATE * EPS_WRITE_DEGENERATE)
-        {
+        if twice_area.abs() <= eps.max(EPS_WRITE_DEGENERATE * EPS_WRITE_DEGENERATE) {
             return None;
         }
         Some(Self {
@@ -1401,47 +1400,42 @@ impl LoopUvPolygon {
         })
     }
 
-    fn strictly_contains_point(&self, point: [f64; 2], tol: f64) -> bool {
-        let [px, py] = point;
-        if px <= self.min[0] + tol
-            || px >= self.max[0] - tol
-            || py <= self.min[1] + tol
-            || py >= self.max[1] - tol
+    fn strictly_contains_point(&self, point: cadmpeg_ir::math::Point2, tol: f64) -> bool {
+        use cadmpeg_ir::math::planar::{point_segment_distance, ray_crosses};
+        use cadmpeg_ir::units::FinitePoint2;
+
+        if point.u <= self.min.u + tol
+            || point.u >= self.max.u - tol
+            || point.v <= self.min.v + tol
+            || point.v >= self.max.v - tol
         {
             return false;
         }
+        let Some(probe) = FinitePoint2::new(point) else {
+            return false;
+        };
         let mut inside = false;
         let n = self.points.len();
         for i in 0..n {
-            let [ax, ay] = self.points[i];
-            let [bx, by] = self.points[(i + 1) % n];
-            let dx = bx - ax;
-            let dy = by - ay;
-            let len_sq = dx * dx + dy * dy;
-            if len_sq > 0.0 {
-                let t = ((px - ax) * dx + (py - ay) * dy) / len_sq;
-                let t = t.clamp(0.0, 1.0);
-                let cx = ax + t * dx;
-                let cy = ay + t * dy;
-                if (px - cx).hypot(py - cy) <= tol {
+            let a = self.points[i];
+            let b = self.points[(i + 1) % n];
+            if let (Some(fa), Some(fb)) = (FinitePoint2::new(a), FinitePoint2::new(b)) {
+                if point_segment_distance(probe, fa, fb) <= tol {
                     return false;
                 }
             }
-            if (ay > py) != (by > py) {
-                let intersect_x = ax + (py - ay) * (bx - ax) / (by - ay);
-                if px < intersect_x {
-                    inside = !inside;
-                }
-            }
+            inside ^= ray_crosses(point, a, b);
         }
         inside
     }
 
     fn strictly_encloses(&self, other: &Self) -> bool {
+        use cadmpeg_ir::math::planar::segments_intersect;
+
         if self.abs_twice_area <= other.abs_twice_area {
             return false;
         }
-        let span = (self.max[0] - self.min[0]).max(self.max[1] - self.min[1]);
+        let span = (self.max.u - self.min.u).max(self.max.v - self.min.v);
         let tol = (span * LOOP_UV_CONTAINMENT_RELATIVE_TOL).max(EPS_WRITE_DEGENERATE);
         if !other
             .points
@@ -1467,25 +1461,6 @@ impl LoopUvPolygon {
     }
 }
 
-fn orient_2d(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> f64 {
-    (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
-}
-
-fn segments_intersect(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2], tol: f64) -> bool {
-    if a[0].max(b[0]) + tol < c[0].min(d[0])
-        || c[0].max(d[0]) + tol < a[0].min(b[0])
-        || a[1].max(b[1]) + tol < c[1].min(d[1])
-        || c[1].max(d[1]) + tol < a[1].min(b[1])
-    {
-        return false;
-    }
-    let o1 = orient_2d(a, b, c);
-    let o2 = orient_2d(a, b, d);
-    let o3 = orient_2d(c, d, a);
-    let o4 = orient_2d(c, d, b);
-    (o1 > 0.0) != (o2 > 0.0) && (o3 > 0.0) != (o4 > 0.0)
-}
-
 fn assemble_loop_uv_polygon(
     loop_: &WritableLoop<'_>,
     coedge_uvs: &[Option<Vec<cadmpeg_ir::math::Point2>>],
@@ -1501,10 +1476,9 @@ fn assemble_loop_uv_polygon(
         } else {
             samples.len()
         };
-        for point in &samples[..take] {
-            let p = [point.u, point.v];
-            if points.last().copied() != Some(p) {
-                points.push(p);
+        for &point in &samples[..take] {
+            if points.last().copied() != Some(point) {
+                points.push(point);
             }
         }
     }
@@ -1521,6 +1495,8 @@ fn periodic_band_lower_pos(
     coedge_uvs: &[Option<Vec<cadmpeg_ir::math::Point2>>],
     surface: WritableFaceSurface<'_>,
 ) -> Option<usize> {
+    use cadmpeg_ir::eval::nurbs_domain_knots;
+
     let WritableFaceSurface::Nurbs { surface: nurbs, .. } = surface else {
         return None;
     };
@@ -1532,39 +1508,58 @@ fn periodic_band_lower_pos(
     {
         return None;
     }
-    let u_degree = usize::try_from(nurbs.u_degree()).ok()?;
-    let u_knots = nurbs.u_knots();
-    let s_u0 = *u_knots.get(u_degree)?;
-    let s_u1 = *u_knots.get(nurbs.u_count())?;
-    let u_span = (s_u1 - s_u0).abs();
-    if !u_span.is_finite() || u_span <= EPS_WRITE_DEGENERATE {
-        return None;
-    }
-    let tol = (u_span * LOOP_BAND_RELATIVE_TOL).max(EPS_WRITE_DEGENERATE);
-    let constant_v_ring = |loop_idx: usize| -> Option<f64> {
-        let [coedge_idx] = loops[loop_idx].coedges.as_slice() else {
-            return None;
+    let domains = [
+        nurbs_domain_knots(nurbs.u_degree(), nurbs.u_knots(), nurbs.u_count()),
+        nurbs_domain_knots(nurbs.v_degree(), nurbs.v_knots(), nurbs.v_count()),
+    ];
+    for (span_axis, domain) in domains.into_iter().enumerate() {
+        let Some([s0, s1]) = domain else {
+            continue;
         };
-        let samples = coedge_uvs.get(*coedge_idx)?.as_ref()?;
-        let first = samples.first()?;
-        let mut u_min = f64::INFINITY;
-        let mut u_max = f64::NEG_INFINITY;
-        for pt in samples {
-            if !pt.u.is_finite() || !pt.v.is_finite() || (pt.v - first.v).abs() > tol {
+        let domain_span = (s1 - s0).abs();
+        if !domain_span.is_finite() || domain_span <= EPS_WRITE_DEGENERATE {
+            continue;
+        }
+        let tol = (domain_span * LOOP_BAND_RELATIVE_TOL).max(EPS_WRITE_DEGENERATE);
+        let constant_ring = |loop_idx: usize| -> Option<f64> {
+            let coedges = loops[loop_idx].coedges.as_slice();
+            if coedges.is_empty() {
                 return None;
             }
-            u_min = u_min.min(pt.u);
-            u_max = u_max.max(pt.u);
+            let mut fixed: Option<f64> = None;
+            let mut span_min = f64::INFINITY;
+            let mut span_max = f64::NEG_INFINITY;
+            for &coedge_idx in coedges {
+                let samples = coedge_uvs.get(coedge_idx)?.as_ref()?;
+                for pt in samples {
+                    if !pt.is_finite() {
+                        return None;
+                    }
+                    let (span_coord, fixed_coord) = if span_axis == 0 {
+                        (pt.u, pt.v)
+                    } else {
+                        (pt.v, pt.u)
+                    };
+                    let target = *fixed.get_or_insert(fixed_coord);
+                    if (fixed_coord - target).abs() > tol {
+                        return None;
+                    }
+                    span_min = span_min.min(span_coord);
+                    span_max = span_max.max(span_coord);
+                }
+            }
+            let fixed = fixed?;
+            let span = span_max - span_min;
+            ((span - domain_span).abs() <= tol).then_some(fixed)
+        };
+        let (Some(a), Some(b)) = (constant_ring(*loop_a), constant_ring(*loop_b)) else {
+            continue;
+        };
+        if (a - b).abs() > tol {
+            return Some(usize::from(b < a));
         }
-        let span = u_max - u_min;
-        ((span - u_span).abs() <= tol).then_some(first.v)
-    };
-    let v_a = constant_v_ring(*loop_a)?;
-    let v_b = constant_v_ring(*loop_b)?;
-    if (v_a - v_b).abs() <= tol {
-        return None;
     }
-    Some(usize::from(v_b < v_a))
+    None
 }
 
 fn resolve_unspecified_loop_roles(
@@ -1573,7 +1568,9 @@ fn resolve_unspecified_loop_roles(
     declared_roles: &[LoopBoundaryRole],
     coedge_uvs: &[Option<Vec<cadmpeg_ir::math::Point2>>],
     surfaces: &[WritableFaceSurface<'_>],
-) -> Result<(), CodecError> {
+) -> Result<Vec<TrimMiss>, CodecError> {
+    let single_face = faces.len() == 1;
+    let mut misses = Vec::new();
     for face in faces.iter_mut() {
         let has_unspecified = face
             .loops
@@ -1603,17 +1600,29 @@ fn resolve_unspecified_loop_roles(
             face.loops.swap(0, lower_pos);
             continue;
         }
-        let polygons = face
+        let mut fail = |reason: String| -> Result<(), CodecError> {
+            if single_face {
+                Err(CodecError::NotImplemented(reason))
+            } else {
+                misses.push(TrimMiss {
+                    face: face.source.id.as_str().to_owned(),
+                    reason,
+                });
+                Ok(())
+            }
+        };
+        let Some(polygons) = face
             .loops
             .iter()
             .map(|&loop_idx| assemble_loop_uv_polygon(&loops[loop_idx], coedge_uvs))
             .collect::<Option<Vec<_>>>()
-            .ok_or_else(|| {
-                CodecError::NotImplemented(format!(
-                    "face {} has multiple loops with unspecified boundary roles that cannot be classified in parameter space",
-                    face.source.id.as_str()
-                ))
-            })?;
+        else {
+            fail(format!(
+                "face {} has multiple loops with unspecified boundary roles that cannot be classified in parameter space",
+                face.source.id.as_str()
+            ))?;
+            continue;
+        };
         let explicit_outers = face
             .loops
             .iter()
@@ -1630,10 +1639,11 @@ fn resolve_unspecified_loop_roles(
                         || polygons[outer].strictly_encloses(&polygons[other])
                 });
                 if !all_contained {
-                    return Err(CodecError::NotImplemented(format!(
+                    fail(format!(
                         "face {} has an unspecified loop not strictly contained in its explicit outer loop",
                         face.source.id.as_str()
-                    )));
+                    ))?;
+                    continue;
                 }
                 outer
             }
@@ -1649,18 +1659,20 @@ fn resolve_unspecified_loop_roles(
                 match candidates.as_slice() {
                     [pos] => *pos,
                     _ => {
-                        return Err(CodecError::NotImplemented(format!(
+                        fail(format!(
                             "face {} has multiple loops with unspecified boundary roles whose outer loop cannot be uniquely determined from parameter-space containment",
                             face.source.id.as_str()
-                        )));
+                        ))?;
+                        continue;
                     }
                 }
             }
             _ => {
-                return Err(CodecError::NotImplemented(format!(
+                fail(format!(
                     "face {} declares multiple outer loops",
                     face.source.id.as_str()
-                )));
+                ))?;
+                continue;
             }
         };
         for (pos, &loop_idx) in face.loops.iter().enumerate() {
@@ -1672,5 +1684,5 @@ fn resolve_unspecified_loop_roles(
         }
         face.loops.swap(0, outer_pos);
     }
-    Ok(())
+    Ok(misses)
 }

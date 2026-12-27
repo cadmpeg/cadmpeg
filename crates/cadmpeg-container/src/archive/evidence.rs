@@ -58,6 +58,7 @@ impl PackageEvidence {
             return Ok(Self::Zip);
         };
         let signed = index == 0
+            && !member.encrypted
             && member
                 .compression
                 .start(ctx, member.payload, HEAD_BYTES)?
@@ -117,6 +118,7 @@ impl PackageEvidence {
 struct LocalMember<'bytes> {
     name: Cow<'bytes, str>,
     compression: ZipCompression,
+    encrypted: bool,
     payload: &'bytes [u8],
 }
 
@@ -144,6 +146,7 @@ fn local_members(prefix: &[u8]) -> impl Iterator<Item = LocalMember<'_>> {
         Some(LocalMember {
             name,
             compression: ZipCompression::of(header.method),
+            encrypted: header.is_encrypted(),
             payload,
         })
     })
