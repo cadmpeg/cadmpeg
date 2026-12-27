@@ -37,7 +37,9 @@ use cadmpeg_f3d_native::records::feature::work_geometry::joint_origin::DirectJoi
 use cadmpeg_f3d_native::records::topology::construction::{
     DesignConstructionOperandGroup, DesignGroupEntity,
 };
-use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::topology::extrude_selection::{
+    DesignExtrudeFaceRole, DesignOperandRole,
+};
 use cadmpeg_f3d_native::{ids, records};
 use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
@@ -61,6 +63,27 @@ pub(super) fn extrude_limit_faces_hold<'a>(
             && group.frame.auxiliary_records.len() == 2
             && !limit.own.is_same_occurrence(&limit.target)
             && limit.face.entity == DesignGroupEntity::Face
+    })
+}
+
+pub(super) fn extrude_limit_vertices_hold<'a>(
+    scope: &DesignParameterScope,
+    groups: &(impl Iterator<Item = &'a DesignConstructionOperandGroup> + Clone),
+) -> bool {
+    let mut held = HashSet::new();
+    scope.extrude_limit_vertices().iter().all(|limit| {
+        let mut named = groups
+            .clone()
+            .filter(|group| group.record_index == limit.group_record_index);
+        let (Some(group), None) = (named.next(), named.next()) else {
+            return false;
+        };
+        held.insert(limit.group_record_index)
+            && group.extrude_face_role() == Some(DesignExtrudeFaceRole::Termination)
+            && matches!(group.members(), [member] if member.value == limit.record_index)
+            && group.frame.auxiliary_records.len() == 2
+            && !limit.own.is_same_occurrence(&limit.target)
+            && limit.slot >= 0
     })
 }
 
@@ -631,14 +654,7 @@ pub(super) fn validate_parameter_scopes(
                         && component_link
                 });
                 instances_link
-                    && scope_owners
-                        .clone()
-                        .filter(|owner| {
-                            design_stream(owner.id()) == native_stream
-                                && owner.scope_record_index() == scope.record_index
-                        })
-                        .count()
-                        == 4
+                    && scope_owners.clone().count() == 4
                     && construction
                         .owner_record_indices
                         .iter()
@@ -662,9 +678,7 @@ pub(super) fn validate_parameter_scopes(
                         .enumerate()
                         .all(|(ordinal, ((record_index, value_offset), value))| {
                             scope_owners.clone().any(|owner| {
-                                design_stream(owner.id()) == native_stream
-                                    && owner.record_index() == *record_index
-                                    && owner.scope_record_index() == scope.record_index
+                                owner.record_index() == *record_index
                                     && u32::try_from(ordinal) == Ok(owner.local_ordinal())
                                     && owner.evaluated_value().get() == value
                                     && owner.evaluated_value_offset() == value_offset
@@ -737,69 +751,22 @@ pub(super) fn validate_parameter_scopes(
                 let generation = design::assembly::AssemblyScopeGeneration::for_scope(scope);
                 let operand_frame_variant = generation.operand_frame_variant();
                 let compact_as_built = design::assembly::compact_placement_as_built_scope(scope);
-                let variable_reference = !compact_as_built
-                    && !design::assembly::rigid_as_built_scope(scope)
-                    && design::assembly::variable_reference_assembly_generation(
-                        scope.class_tag.as_str(),
-                        scope.paired_class_tag.as_str(),
-                    );
-                let compact_frames = matches!(
-                    operand_frame_variant,
-                    Some(design::assembly::AssemblyOperandFrameVariant::Compact)
-                );
-                let axial_frames = matches!(
-                    operand_frame_variant,
-                    Some(design::assembly::AssemblyOperandFrameVariant::Axial)
-                );
-                let wide_frames = matches!(
-                    operand_frame_variant,
-                    Some(design::assembly::AssemblyOperandFrameVariant::Wide)
-                );
-                let compact_wide_frames = matches!(
-                    operand_frame_variant,
-                    Some(design::assembly::AssemblyOperandFrameVariant::CompactWide)
-                );
+                let variable_reference = operand_frame_variant
+                    == Some(design::assembly::AssemblyOperandFrameVariant::VariableReference);
+                let axial_frames = operand_frame_variant
+                    == Some(design::assembly::AssemblyOperandFrameVariant::Axial);
+                let wide_family = operand_frame_variant
+                    .is_some_and(design::assembly::AssemblyOperandFrameVariant::is_wide_family);
                 let wide_as_built = design::assembly::wide_as_built_scope(scope);
                 let rigid_as_built = design::assembly::rigid_as_built_scope(scope);
                 let as_built_frames = scope.kind()
                     == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::AsBuilt
                     && (scope.frame_length() == 399 || wide_as_built || compact_as_built);
-                let as_built_421_generation = design::assembly::legacy_as_built_421_generation(
-                    scope.frame_length(),
-                    scope.class_tag.as_str(),
-                    scope.paired_class_tag.as_str(),
-                );
+                let as_built_421_generation =
+                    design::assembly::LegacyAsBuilt421Generation::for_scope(scope);
                 let as_built_421 = as_built_421_generation.is_some();
                 let operand_paths = alignment.operand_path_refs();
-                let wide_family_offsets = operand_frame_variant
-                    .and_then(crate::design::decode::scopes::wide_family_frame_offsets);
-                let frame_reference_offsets =
-                    if let Some([first, _, second, _]) = wide_family_offsets {
-                        [u64_from_index(first + 1), u64_from_index(second + 1)]
-                    } else if axial_frames {
-                        [29, 168]
-                    } else if compact_frames {
-                        [25, 165]
-                    } else {
-                        [29, 169]
-                    };
-                let frame_transform_offsets =
-                    if let Some([_, first, _, second]) = wide_family_offsets {
-                        [u64_from_index(first), u64_from_index(second)]
-                    } else if axial_frames {
-                        [39, 178]
-                    } else if compact_frames {
-                        [36, 176]
-                    } else {
-                        [40, 180]
-                    };
-                let assembly_owner_count = scope_owners
-                    .clone()
-                    .filter(|owner| {
-                        design_stream(owner.id()) == native_stream
-                            && owner.scope_record_index() == scope.record_index
-                    })
-                    .count();
+                let assembly_owner_count = scope_owners.clone().count();
                 let alignment_lane_bounds = generation.alignment_lane_bounds(assembly_owner_count);
                 let operand_frames_link = if let Some(
                     records::feature::assembly::DesignAssemblyAlignmentForm::LegacyAsBuilt421 {
@@ -842,14 +809,15 @@ pub(super) fn validate_parameter_scopes(
                                         )
                                     })
                                 } else {
-                                    Some(frame.reference_offset)
-                                        == scope
-                                            .byte_offset()
-                                            .checked_add(frame_reference_offsets[ordinal])
-                                        && Some(frame.transform_offset)
-                                            == scope
-                                                .byte_offset()
-                                                .checked_add(frame_transform_offsets[ordinal])
+                                    operand_frame_variant.is_some_and(|variant| {
+                                        let offsets = variant.frame_offsets();
+                                        frame.reference_offset.checked_sub(scope.byte_offset())
+                                            == Some(u64_from_index(offsets[2 * ordinal] + 1))
+                                            && frame
+                                                .transform_offset
+                                                .checked_sub(scope.byte_offset())
+                                                == Some(u64_from_index(offsets[2 * ordinal + 1]))
+                                    })
                                 };
                                 let reference_exists = if as_built_frames {
                                     frame.reference_record_index != 0
@@ -912,9 +880,7 @@ pub(super) fn validate_parameter_scopes(
                                 let first_start = paths[0].link().locator_byte_offset;
                                 let second_start = paths[1].link().locator_byte_offset;
                                 let counted_wrapper = variable_reference || wide_as_built || compact_as_built
-                                    || operand_frame_variant.is_some_and(
-                                        design::assembly::AssemblyOperandFrameVariant::is_wide_family,
-                                    );
+                                    || wide_family;
                                 let envelope_ends = paths.each_ref().map(|path| {
                                     let link = path.link();
                                     let skipped_index = design::assembly::path_has_wrapper_gap(
@@ -1075,10 +1041,8 @@ pub(super) fn validate_parameter_scopes(
                             limits.kind == generation.limit_kind()
                                 && alignment_lanes.into_iter().chain(limit_lanes).all(
                                     |(record_index, value_offset, value, local_ordinal)| {
-                                        native.design_parameter_owners.iter().any(|owner| {
-                                            design_stream(owner.id()) == native_stream
-                                                && owner.record_index() == record_index
-                                                && owner.scope_record_index() == scope.record_index
+                                        scope_owners.clone().any(|owner| {
+                                            owner.record_index() == record_index
                                                 && owner.local_ordinal() == local_ordinal
                                                 && owner.evaluated_value().get() == value
                                                 && owner.evaluated_value_offset() == value_offset
@@ -1096,9 +1060,7 @@ pub(super) fn validate_parameter_scopes(
                             ) && alignment.owners.iter().zip(&values).enumerate().all(
                                 |(ordinal, (lane, value))| {
                                     scope_owners.clone().any(|owner| {
-                                        design_stream(owner.id()) == native_stream
-                                            && owner.record_index() == lane.value
-                                            && owner.scope_record_index() == scope.record_index
+                                        owner.record_index() == lane.value
                                             && u32::try_from(alignment_start + ordinal)
                                                 == Ok(owner.local_ordinal())
                                             && owner.evaluated_value().get() == *value
@@ -1138,7 +1100,7 @@ pub(super) fn validate_parameter_scopes(
                                 .take(2)
                                 .eq(limit_reference_indices.iter())
                     })
-                } else if wide_frames || compact_wide_frames {
+                } else if wide_family {
                     scope
                         .reference_members()
                         .values()
@@ -1186,11 +1148,8 @@ pub(super) fn validate_parameter_scopes(
                                                 .count()
                                                 == 1
                                             && scope_owners.clone().any(|owner| {
-                                                design_stream(owner.id()) == native_stream
-                                                    && owner.scope_record_index()
-                                                        == scope.record_index
-                                                    && usize::try_from(owner.local_ordinal()).ok()
-                                                        == Some(ordinal)
+                                                usize::try_from(owner.local_ordinal()).ok()
+                                                    == Some(ordinal)
                                                     && owner.record_index() == reference.value
                                             })
                                     })
@@ -1198,10 +1157,6 @@ pub(super) fn validate_parameter_scopes(
                 } else if design::assembly::placement_ordered_as_built_scope(scope) {
                     let mut owners = scope_owners
                         .clone()
-                        .filter(|owner| {
-                            design_stream(owner.id()) == native_stream
-                                && owner.scope_record_index() == scope.record_index
-                        })
                         .map(|owner| (owner.local_ordinal(), owner.record_index()))
                         .collect::<Vec<_>>();
                     owners.sort_unstable();
@@ -1433,7 +1388,8 @@ pub(super) fn validate_parameter_scopes(
                                 .occurrence_guid
                                 .as_str()
                                 .eq_ignore_ascii_case(operation.source_occurrence_guid.as_str())
-                            && source.transform().is_none()
+                            && (source.transform().is_none()
+                                || source.stands_at(operation.source_transform))
                     })
                     && copied.is_some_and(|copied| {
                         copied
@@ -1444,8 +1400,8 @@ pub(super) fn validate_parameter_scopes(
                                 .occurrence_guid
                                 .as_str()
                                 .eq_ignore_ascii_case(operation.copied_occurrence_guid.as_str())
-                            && copied.transform().map(|frame| frame.value)
-                                == Some(operation.copied_transform)
+                            && copied.transform().is_some()
+                            && copied.stands_at(operation.copied_transform)
                     })
             }
         };
@@ -1749,7 +1705,7 @@ pub(super) fn validate_parameter_scopes(
             inline
                 || assembly_operand
                 || single_operand_assembly
-                || placement.as_ref() == Some(origin)
+                || placement.is_some_and(|(placement, _)| placement == *origin)
         });
         let work_point_link = valid_work_point_construction(ctx, scope, native_stream)?;
         let work_plane_link = valid_work_plane_construction(ctx, scope, native_stream);
@@ -1875,6 +1831,7 @@ pub(super) fn validate_parameter_scopes(
                     .is_some_and(|prologue| extrude_target_words_admitted(words, prologue))
             })
             && extrude_limit_faces_hold(scope, &scope_groups)
+            && extrude_limit_vertices_hold(scope, &scope_groups)
             && scope.extrude_opposed_normal().is_none_or(|opposed| {
                 scope
                     .extrude_prologue()

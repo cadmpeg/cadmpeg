@@ -5,6 +5,7 @@
 //! archive ids run over vertices, then edges, then faces, from 1; each
 //! component's `m_id` is its one-based index among its own type.
 
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
@@ -142,18 +143,14 @@ pub(super) fn cage_owners(ir: &CadIr) -> HashMap<&str, CageOwner<'_>> {
         .iter()
         .map(|face| face.shell.as_str())
         .collect::<HashSet<_>>();
+    let records = TopologyRecords::new(geometry);
     let body_owners = geometry.body_owners();
-    let bodies = geometry
-        .bodies
-        .iter()
-        .map(|body| (body.id.as_str(), body))
-        .collect::<HashMap<_, _>>();
     let mut owners = HashMap::new();
     let mut cages_by_body = HashMap::<&str, Option<()>>::new();
     let mut mixed_bodies = HashSet::new();
     for shell in &geometry.shells {
         let body = body_owners.of_shell(&shell.id);
-        let Some(body) = body.and_then(|body| bodies.get(body.as_str()).copied()) else {
+        let Some(body) = body.and_then(|body| records.bodies(body.as_str())) else {
             continue;
         };
         let cages = shell

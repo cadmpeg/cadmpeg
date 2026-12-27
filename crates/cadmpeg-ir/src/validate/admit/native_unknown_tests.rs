@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{admit_with_annotations, admit_with_native_unknowns, RHINO_DRAFT};
+use super::{admit_with_annotations, admit_with_native_unknowns, ANNOTATED_DRAFT};
 use crate::unknown::{NativeUnknownRecord, UnknownRecord};
 use cadmpeg_core::serde_erase::json;
 
@@ -58,10 +58,15 @@ fn native_unknown_admission_matches_product_projection_without_mutation() {
     }
     let annotations = builder.build();
     let before = json::to_value(&ir).unwrap();
-    let actual =
-        admit_with_native_unknowns(&ctx, &ir, ("rhino", &raw), Some(&annotations), RHINO_DRAFT)
-            .unwrap()
-            .unwrap();
+    let actual = admit_with_native_unknowns(
+        &ctx,
+        &ir,
+        ("rhino", &raw),
+        Some(&annotations),
+        ANNOTATED_DRAFT,
+    )
+    .unwrap()
+    .unwrap();
     let mut projected = ir.clone();
     projected
         .set_native_unknowns_from(
@@ -71,7 +76,7 @@ fn native_unknown_admission_matches_product_projection_without_mutation() {
                 .map(|record| NativeUnknownRecord::try_from(record).unwrap()),
         )
         .unwrap();
-    let expected = admit_with_annotations(&ctx, &projected, &annotations, RHINO_DRAFT).unwrap();
+    let expected = admit_with_annotations(&ctx, &projected, &annotations, ANNOTATED_DRAFT).unwrap();
     assert_eq!(
         json::to_value(&actual).unwrap(),
         json::to_value(&expected).unwrap()
@@ -108,7 +113,7 @@ fn native_unknown_admission_preserves_outer_depth_refusal() {
     policy.limits.max_recursion_depth = 0;
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
     let Err(CodecError::ResourceLimit(limit)) =
-        admit_with_native_unknowns(&ctx, &ir, ("rhino", &raw), None, RHINO_DRAFT)
+        admit_with_native_unknowns(&ctx, &ir, ("rhino", &raw), None, ANNOTATED_DRAFT)
     else {
         panic!("resource refusal remains outside semantic result");
     };
@@ -137,7 +142,7 @@ fn native_unknown_admission_preserves_product_link_grammar_failures() {
             vec![link.into()],
         )];
         let expected = NativeUnknownRecord::try_from(&raw[0]).unwrap_err();
-        let error = admit_with_native_unknowns(&ctx, &ir, ("rhino", &raw), None, RHINO_DRAFT)
+        let error = admit_with_native_unknowns(&ctx, &ir, ("rhino", &raw), None, ANNOTATED_DRAFT)
             .unwrap()
             .unwrap_err();
         assert_eq!(error.to_string(), expected.to_string());
@@ -177,10 +182,15 @@ fn native_unknown_annotation_collision_preserves_first_native_arena() {
         let mut builder = crate::AnnotationBuilder::new();
         builder.derived(id, "native_only").unwrap();
         let annotations = builder.build();
-        let actual =
-            admit_with_native_unknowns(&ctx, &ir, ("rhino", &raw), Some(&annotations), RHINO_DRAFT)
-                .unwrap()
-                .unwrap();
+        let actual = admit_with_native_unknowns(
+            &ctx,
+            &ir,
+            ("rhino", &raw),
+            Some(&annotations),
+            ANNOTATED_DRAFT,
+        )
+        .unwrap()
+        .unwrap();
         let mut projected = ir.clone();
         projected
             .set_native_unknowns_from(
@@ -190,7 +200,8 @@ fn native_unknown_annotation_collision_preserves_first_native_arena() {
                     .map(|record| NativeUnknownRecord::try_from(record).unwrap()),
             )
             .unwrap();
-        let expected = admit_with_annotations(&ctx, &projected, &annotations, RHINO_DRAFT).unwrap();
+        let expected =
+            admit_with_annotations(&ctx, &projected, &annotations, ANNOTATED_DRAFT).unwrap();
         assert_eq!(
             json::to_value(actual).unwrap(),
             json::to_value(expected).unwrap(),

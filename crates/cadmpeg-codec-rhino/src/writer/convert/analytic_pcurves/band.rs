@@ -77,7 +77,7 @@ impl Band {
 
 pub(super) fn seam(
     ctx: &DecodeContext<'_>,
-    chart: &FaceChart<'_>,
+    chart: &FaceChart<'_, '_>,
     face: &Face,
     face_loops: &[Vec<&Coedge>],
 ) -> Result<Option<(Vec<Trace>, Band)>, ResourceLimit> {

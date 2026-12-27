@@ -18,6 +18,7 @@ use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::{CoedgeId, EdgeId, LoopId, PcurveId, VertexId};
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::period::whole_periods;
 use cadmpeg_ir::math::{Point2, Point3};
@@ -50,14 +51,14 @@ fn is_bare_ring(index: &ModelIndex<'_>, id: &LoopId) -> bool {
 }
 
 /// A face of revolution whose trims are computed.
-struct FaceChart<'a> {
+struct FaceChart<'a, 'ir> {
     index: &'a ModelIndex<'a>,
     surface: &'a SurfaceGeometry,
     form: RevolvedForm,
     periods: [Option<f64>; 2],
     /// The surface that the pcurves of the face name as their support.
     support: &'a str,
-    pcurves: &'a HashMap<&'a str, &'a Pcurve>,
+    records: &'a TopologyRecords<'ir>,
 }
 
 fn projected_support(form: &RevolvedForm) -> Result<Support, String> {
@@ -234,7 +235,7 @@ type FacePcurves = (Option<(Hull, Vec<PatchPcurve>)>, Vec<Trace>);
 
 fn face_pcurves(
     ctx: &DecodeContext<'_>,
-    chart: &FaceChart<'_>,
+    chart: &FaceChart<'_, '_>,
     surface: &str,
     face_loops: &[Vec<&Coedge>],
 ) -> Result<Result<FacePcurves, String>, ResourceLimit> {
@@ -337,11 +338,7 @@ pub(super) fn state(
     {
         let geometry = &ir.geometry;
         let index = ModelIndex::new_model_only(ir);
-        let pcurves = geometry
-            .pcurves
-            .iter()
-            .map(|pcurve| (pcurve.id.as_str(), pcurve))
-            .collect::<HashMap<_, _>>();
+        let records = TopologyRecords::new(geometry);
         for face in &geometry.faces {
             let Some(surface) = index.surfaces(face.surface.as_str(), StandardIndex) else {
                 continue;
@@ -384,7 +381,7 @@ pub(super) fn state(
                 support: origins
                     .get(face.surface.as_str())
                     .map_or(face.surface.as_str(), String::as_str),
-                pcurves: &pcurves,
+                records: &records,
             };
             if let Some((chain, band)) = band::seam(ctx, &chart, face, &face_loops)? {
                 bands.push(band);
@@ -483,7 +480,7 @@ pub(super) fn state(
     Ok(projected)
 }
 
-impl FaceChart<'_> {
+impl FaceChart<'_, '_> {
     /// Whether a use with the tolerance `tolerance` that starts at the height `v`
     /// goes on from the use before it.
     fn meets(&self, joint: Joint, v: f64, tolerance: f64) -> bool {
@@ -619,7 +616,7 @@ impl FaceChart<'_> {
     fn stated(&self, edge: &Edge, coedge: &Coedge) -> Option<Path> {
         let range = edge.param_range().map(FiniteVector::get);
         let rule = super::PcurveRule::Rebuilt;
-        match super::coedge_pcurve(coedge, self.support, range, self.pcurves, rule) {
+        match super::coedge_pcurve(coedge, self.support, range, self.records, rule) {
             Ok(Some(super::CoedgePcurve {
                 form: super::PcurveForm::Stated(spline),
                 ..
