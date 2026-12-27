@@ -673,15 +673,21 @@ mod tests {
             &mut losses,
         );
         let incomplete_total = coverage
-            .get(&crate::coverage::TRANSFERRED_INCOMPLETE_RECOGNIZED_FEATURE_COUNT)
+            .get(crate::coverage::TRANSFERRED_INCOMPLETE_RECOGNIZED_FEATURE_COUNT.as_str())
             .copied()
             .unwrap_or(0)
             + coverage
-                .get(&crate::coverage::TRANSFERRED_INCOMPLETE_SURFACE_OPERATION_FEATURE_COUNT)
+                .get(
+                    crate::coverage::TRANSFERRED_INCOMPLETE_SURFACE_OPERATION_FEATURE_COUNT
+                        .as_str(),
+                )
                 .copied()
                 .unwrap_or(0)
             + coverage
-                .get(&crate::coverage::TRANSFERRED_INCOMPLETE_OTHER_CONSTRUCTION_FEATURE_COUNT)
+                .get(
+                    crate::coverage::TRANSFERRED_INCOMPLETE_OTHER_CONSTRUCTION_FEATURE_COUNT
+                        .as_str(),
+                )
                 .copied()
                 .unwrap_or(0);
         assert_eq!(incomplete_total, 3);
