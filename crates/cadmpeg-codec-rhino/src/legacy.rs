@@ -16,7 +16,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::decode::nurbs_curve_point_at;
-use cadmpeg_ir::eval::finite_or_refusal;
+use cadmpeg_ir::eval::{finite_or_refusal, nurbs_curve_parameter_domain};
 use cadmpeg_ir::geometry::{
     nurbs::{NurbsCurve, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes},
     Curve, CurveGeometry, SolvedCurveGeometry,
@@ -28,8 +28,7 @@ use cadmpeg_ir::presentation::PresentationItem;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal, PositiveReal};
 use cadmpeg_ir::tessellation::Tessellation;
-use cadmpeg_ir::topology::wire_body::WireBodyIds;
-use cadmpeg_ir::topology::{Edge, Point, Vertex};
+use cadmpeg_ir::topology::{Point, Vertex};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector};
 use cadmpeg_ir::unknown::part::{Cause, GivenUpPart};
 use cadmpeg_ir::unknown::UnknownRecord;
@@ -43,6 +42,8 @@ use crate::brep::{
 use crate::chunks::{chunk_at, parse_header, ArchiveVersion, BoundedReader, FramingError};
 use crate::container::{give_up_retained, V1_RECORD_PART};
 use crate::curves::{DecodedCurve, DecodedGeometry, NurbsJoin};
+use crate::decode::unplaced::{push_wire_body, wire_body_ids, Wire};
+use crate::decode::ObjectDisplay;
 use crate::layout::file_header;
 use crate::loss::{Diagnostics, RhinoLossCode};
 use crate::retention::SourceRetention;
@@ -1533,14 +1534,9 @@ fn legacy_surface(
 }
 
 fn curve_domain(curve: &NurbsCurve) -> Result<[f64; 2], CodecError> {
-    let degree = usize::try_from(curve.degree())
-        .map_err(|_| CodecError::Malformed("V1 curve degree overflow".to_string()))?;
-    let end = curve
-        .knots()
-        .len()
-        .checked_sub(degree + 1)
-        .ok_or_else(|| CodecError::Malformed("invalid V1 curve knot vector".to_string()))?;
-    Ok([curve.knots()[degree], curve.knots()[end]])
+    nurbs_curve_parameter_domain(curve)
+        .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+        .ok_or_else(|| CodecError::malformed("V1 curve domain is not finite and ordered"))
 }
 
 fn curve_interval(curve: &NurbsCurve) -> Result<Interval, CodecError> {
@@ -1970,9 +1966,6 @@ impl LegacyBrepReader<'_, '_> {
         open_counts: &[usize],
         mates: &[usize],
     ) -> Result<(), CodecError> {
-        if mates.is_empty() {
-            return Ok(());
-        }
         let missing = match mates.len().checked_sub(slots.len()) {
             Some(missing) if missing == 0 || !open_counts.is_empty() => missing,
             _ => {
@@ -2022,6 +2015,26 @@ impl LegacyBrepReader<'_, '_> {
         }
         Ok(())
     }
+}
+
+/// The unit system of a V1 document, and its linear and angular tolerance.
+fn v1_units(data: &[u8], chunk: &crate::chunks::Chunk) -> Result<(i32, [f64; 2]), CodecError> {
+    let body = chunk.body();
+    let read = || {
+        let mut reader = BoundedReader::new(data, body.start, body.end)?;
+        let version = reader.i32()?;
+        if version != 1 {
+            return Err(crate::chunks::FramingError::unsupported(
+                body.start,
+                format!("unsupported V1 unit structure {version}"),
+            ));
+        }
+        let unit = reader.i32()?;
+        let linear = reader.f64()?;
+        let _relative_tolerance = reader.f64()?;
+        Ok((unit, [linear, reader.f64()?]))
+    };
+    read().map_err(crate::container::framing_error)
 }
 
 fn legacy_mates(reader: &mut BoundedReader<'_>, label: &str) -> Result<Vec<usize>, CodecError> {
@@ -2288,96 +2301,35 @@ fn legacy_mesh(
     .map_err(|err| CodecError::Malformed(err.to_string()))
 }
 
-fn wire_body_ids(key: &IdentityKey) -> WireBodyIds {
-    WireBodyIds {
-        body: cadmpeg_ir::ids::BodyId::compose(
-            &cadmpeg_ir::identity_namespace!("rhino", "object", "body"),
-            key.clone(),
-        ),
-        region: cadmpeg_ir::ids::RegionId::compose(
-            &cadmpeg_ir::identity_namespace!("rhino", "object", "region"),
-            key.clone(),
-        ),
-        shell: cadmpeg_ir::ids::ShellId::compose(
-            &cadmpeg_ir::identity_namespace!("rhino", "object", "shell"),
-            key.clone(),
-        ),
-    }
-}
-
-struct WireCurve {
-    curve: NurbsCurve,
-    range: cadmpeg_ir::topology::ParameterInterval,
-    ends: [FinitePoint3; 2],
-}
-
-impl WireCurve {
-    fn new(ctx: &DecodeContext<'_>, curve: NurbsCurve) -> Result<Self, CodecError> {
-        let range = cadmpeg_ir::topology::ParameterInterval::new(curve_domain(&curve)?)
-            .map_err(|_| CodecError::malformed("V1 curve domain is not finite and ordered"))?;
-        let ends = curve_ends(ctx, &curve)?;
-        Ok(Self { curve, range, ends })
-    }
-}
-
 fn push_wire_curve(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
+    annotations: &mut cadmpeg_ir::Annotations,
     key: &str,
-    wire: WireCurve,
+    (curve, ends): (NurbsCurve, [FinitePoint3; 2]),
 ) -> Result<(), CodecError> {
     ctx.charge_entities(9, "Rhino V1 curve topology")?;
-    let entity = legacy_identity_key(key)?;
     let body = legacy_identity_key(format!("curve-{key}"))?;
-    let ends = [
-        legacy_identity_key(format!("{key}.start"))?,
-        legacy_identity_key(format!("{key}.end"))?,
-    ];
-    let curve_id = cadmpeg_ir::ids::CurveId::compose(
+    let key = legacy_identity_key(key)?;
+    let id = cadmpeg_ir::ids::CurveId::compose(
         &cadmpeg_ir::identity_namespace!("rhino", "object", "curve"),
-        entity.clone(),
+        key.clone(),
     );
-    let edge_id = cadmpeg_ir::ids::EdgeId::compose(
-        &cadmpeg_ir::identity_namespace!("rhino", "object", "edge"),
-        entity,
-    );
-    let vertices = ends.clone().map(|end| {
-        cadmpeg_ir::ids::VertexId::compose(
-            &cadmpeg_ir::identity_namespace!("rhino", "object", "vertex"),
-            end,
-        )
-    });
-    let points = ends.map(|end| {
-        cadmpeg_ir::ids::PointId::compose(
-            &cadmpeg_ir::identity_namespace!("rhino", "object", "point"),
-            end,
-        )
-    });
     ir.geometry.curves.push(Curve {
         parameter_range: None,
-        id: curve_id.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(wire.curve)),
+        id: id.clone(),
+        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
         source_object: None,
     });
-    for ((vertex, point), position) in vertices.iter().zip(points).zip(wire.ends) {
-        ir.geometry
-            .points
-            .push(Point::new(point.clone(), position, None));
-        ir.geometry.vertices.push(Vertex {
-            id: vertex.clone(),
-            point,
-            tolerance: None,
-        });
-    }
-    let [start, end] = vertices;
-    ir.geometry.edges.push(Edge {
-        id: edge_id.clone(),
-        carrier: cadmpeg_ir::topology::EdgeCarrier::Bounded(curve_id, wire.range),
-        ends: Some(cadmpeg_ir::topology::EdgeEnds::new(start, end)),
-        tolerance: None,
-    });
-    ir.geometry
-        .push_wire_body(wire_body_ids(&body), vec![edge_id], Vec::new());
+    let wire = Wire {
+        curve: id,
+        ends,
+        key: &key,
+        ids: wire_body_ids(&body),
+        association: None,
+        display: ObjectDisplay::default(),
+    };
+    push_wire_body(ir, annotations, wire)?;
     Ok(())
 }
 
@@ -2404,7 +2356,8 @@ fn transfer_direct(
         ),
         V1DirectPayload::NurbsCurve(curve) => {
             let curve = preclass::curve(curve, scale, offset).map_err(geometry_error)?;
-            push_wire_curve(ctx, ir, key, WireCurve::new(ctx, curve)?)?;
+            let ends = curve_ends(ctx, &curve)?;
+            push_wire_curve(ctx, ir, annotations, key, (curve, ends))?;
             Ok(Vec::new())
         }
         V1DirectPayload::NurbsSurface(surface) => {
@@ -2482,7 +2435,7 @@ pub(crate) fn decode_v1(
         given_up: Vec::new(),
         diagnostics: Vec::new(),
     };
-    let mut tolerance_losses = Vec::new();
+    let mut unit_losses = Vec::new();
     let mut brep_losses = Vec::new();
     let mut direct_losses = Vec::new();
     let mut direct_geometry = false;
@@ -2501,41 +2454,40 @@ pub(crate) fn decode_v1(
         let first_body = ir.geometry.bodies.len();
         let first_mesh = ir.model.tessellations.len();
         if chunk.typecode == TCODE_UNIT_AND_TOLERANCES && !chunk.short() {
-            let mut reader = BoundedReader::new(data, chunk.body().start, chunk.body().end)
-                .map_err(|error| malformed(&error))?;
-            let version = reader.i32().map_err(|error| malformed(&error))?;
-            if version != 1 {
-                return Err(CodecError::malformed(format_args!(
-                    "unsupported V1 unit structure {version}"
-                )));
+            match v1_units(data, &chunk) {
+                Ok((unit, [linear, angular])) => {
+                    if let Some(unit) = crate::settings::StandardUnit::from_value(unit) {
+                        scale = unit.into();
+                    } else {
+                        unit_losses.push(RhinoLossCode::GeometryLengthUnitAssumed.note(
+                            format_args!(
+                                "the V1 document stores unit system {unit}; length values are read as millimetres"
+                            ),
+                        ));
+                    }
+                    let linear = linear * scale.value();
+                    ir.tolerances.linear = crate::decode::admitted_tolerance(
+                        cadmpeg_ir::scalar::PositiveLength::new(linear),
+                        linear,
+                        CadIr::empty().tolerances.linear,
+                        "linear",
+                        &mut unit_losses,
+                    );
+                    ir.tolerances.angular = crate::decode::admitted_tolerance(
+                        cadmpeg_ir::scalar::PositiveAngle::new(angular),
+                        angular,
+                        CadIr::empty().tolerances.angular,
+                        "angular",
+                        &mut unit_losses,
+                    );
+                }
+                Err(error) => {
+                    unit_losses.push(RhinoLossCode::GeometryLengthUnitAssumed.note(
+                        "the unit record of the V1 document does not read; length values are read as millimetres",
+                    ));
+                    records.refuse(&chunk, "unit record", error)?;
+                }
             }
-            let unit = reader.i32().map_err(|error| malformed(&error))?;
-            scale = if unit == 0 {
-                MillimeterScale::IDENTITY
-            } else {
-                crate::settings::StandardUnit::from_value(unit)
-                    .map(MillimeterScale::from)
-                    .ok_or_else(|| {
-                        CodecError::malformed(format_args!("unsupported V1 unit system {unit}"))
-                    })?
-            };
-            let linear = reader.f64().map_err(|error| malformed(&error))? * scale.value();
-            ir.tolerances.linear = crate::decode::admitted_tolerance(
-                cadmpeg_ir::scalar::PositiveLength::new(linear),
-                linear,
-                CadIr::empty().tolerances.linear,
-                "linear",
-                &mut tolerance_losses,
-            );
-            let _relative_tolerance = reader.f64().map_err(|error| malformed(&error))?;
-            let angular = reader.f64().map_err(|error| malformed(&error))?;
-            ir.tolerances.angular = crate::decode::admitted_tolerance(
-                cadmpeg_ir::scalar::PositiveAngle::new(angular),
-                angular,
-                CadIr::empty().tolerances.angular,
-                "angular",
-                &mut tolerance_losses,
-            );
         } else if document::is_document_record(chunk.typecode) {
             match document::decode(data, &chunk, layer_count) {
                 Ok(payload) => {
@@ -2650,7 +2602,7 @@ pub(crate) fn decode_v1(
                 legacy_curve_segments(data, chunk.body().clone(), scale).and_then(|segments| {
                     segments
                         .into_iter()
-                        .map(|curve| WireCurve::new(ctx, curve))
+                        .map(|curve| curve_ends(ctx, &curve).map(|ends| (curve, ends)))
                         .collect::<Result<Vec<_>, _>>()
                 });
             match wires {
@@ -2659,6 +2611,7 @@ pub(crate) fn decode_v1(
                         push_wire_curve(
                             ctx,
                             &mut ir,
+                            &mut annotations,
                             &format!("legacy-{decoded_curves:06}"),
                             wire,
                         )?;
@@ -2780,7 +2733,7 @@ pub(crate) fn decode_v1(
             )),
         });
     }
-    losses.append(&mut tolerance_losses);
+    losses.append(&mut unit_losses);
     losses.append(&mut brep_losses);
     losses.append(&mut direct_losses);
     let mut notes = Vec::new();

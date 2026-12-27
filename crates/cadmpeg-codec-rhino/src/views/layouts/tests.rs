@@ -112,20 +112,12 @@ fn object(
     let mut attributes = tagged_attributes(&items, 0);
     attributes[1..17].copy_from_slice(&id);
 
-    let mut uuid = class.to_vec();
-    uuid.extend(crc32fast::hash(&class).to_le_bytes());
-    let class = [
-        long_chunk(ARCHIVE, 0x0002_fffb, &uuid),
-        crc_chunk(ARCHIVE, 0x0002_fffc, payload),
-        short_chunk(ARCHIVE, 0x8002_7fff, 0),
-    ]
-    .concat();
     nested_crc_chunk(
         ARCHIVE,
         0x2000_8070 | TCODE_CRC,
         &[
             short_chunk(ARCHIVE, 0x8200_0071, 0x200),
-            long_chunk(ARCHIVE, 0x0002_7ffa, &class),
+            crate::test_support::test_dump::class_wrapper(ARCHIVE, class, payload),
             crc_chunk(ARCHIVE, 0x0200_8072, &attributes),
             short_chunk(ARCHIVE, 0x8200_007f, 0),
         ]

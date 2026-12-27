@@ -2,7 +2,7 @@
 
 use crate::test_support::test_archive as support;
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
-use cadmpeg_ir::topology::BodyKind;
+use cadmpeg_ir::topology::{BodyKind, Sense};
 
 fn decode(payload: &[u8]) -> DecodeResult {
     let record = support::object_record(0x10, support::EXTRUSION_CLASS, payload);
@@ -32,6 +32,33 @@ fn a_closed_extrusion_with_both_caps_is_one_solid() {
         for edge in &geometry.edges {
             let uses = geometry.coedges.iter().filter(|use_| use_.edge == edge.id);
             assert_eq!(uses.count(), 2, "{}", edge.id);
+        }
+    }
+}
+
+#[test]
+fn extrusion_caps_build_outer_and_hole_loops_with_opposite_face_senses() {
+    for (caps, kind) in [
+        ([true, false], BodyKind::Sheet),
+        ([false, true], BodyKind::Sheet),
+        ([true, true], BodyKind::Solid),
+    ] {
+        let payload = crate::extrusion::tests::archive_payload(3, caps, true, false);
+        let result = decode(&payload);
+        let geometry = &result.ir().geometry;
+        assert_eq!(geometry.bodies[0].kind, kind);
+        for (cap, sense) in [Sense::Reversed, Sense::Forward].into_iter().enumerate() {
+            let suffix = format!(".cap-{cap}");
+            let face = geometry
+                .faces
+                .iter()
+                .find(|face| face.id.as_str().ends_with(&suffix));
+            assert_eq!(face.is_some(), caps[cap]);
+            if let Some(face) = face {
+                assert_eq!(face.sense, sense);
+                let loops = geometry.loops.iter().filter(|loop_| loop_.face == face.id);
+                assert_eq!(loops.count(), 2);
+            }
         }
     }
 }

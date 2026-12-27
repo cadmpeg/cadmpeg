@@ -21,21 +21,15 @@ const OPENNURBS5_APPLICATION: [u8; 16] = [
 ];
 
 fn legacy_text_payload(archive: ArchiveVersion) -> Vec<u8> {
-    let mut fields = 7_i32.to_le_bytes().to_vec();
-    fields.extend(0_i32.to_le_bytes());
-    fields.extend(plane());
-    fields.extend(0_i32.to_le_bytes());
-    fields.extend(utf16_bytes("legacy text"));
-    fields.extend(0_i32.to_le_bytes());
-    fields.extend(0_i32.to_le_bytes());
-    fields.extend(1.5_f64.to_le_bytes());
-    fields.extend(0_i32.to_le_bytes());
-    fields.push(0);
-    fields.extend(utf16_bytes(""));
-    fields.extend(0_i32.to_le_bytes());
-    fields.extend((-1_i32).to_le_bytes());
-
-    let base = crate::test_support::test_dump::anonymous_chunk(archive, 3, &fields);
+    let annotation = crate::test_support::test_dump::LegacyAnnotation {
+        kind: 7,
+        plane: plane(),
+        points: &[],
+        text: "legacy text",
+        user_positioned: 0,
+        style_index: 0,
+    };
+    let base = annotation.chunk(archive, 0, false, "", [0, -1]);
     crate::test_support::test_dump::anonymous_chunk(archive, 0, &base)
 }
 
@@ -159,4 +153,34 @@ fn a_second_v5_text_extra_is_reported_and_the_first_is_used() {
         .filter(|loss| loss.code == RhinoLossCode::DuplicateRecordResolved.kind())
         .count();
     assert_eq!(duplicates, 1);
+}
+
+#[test]
+fn a_damaged_dimension_extension_leaves_the_dimension() {
+    let archive = ArchiveVersion::V5;
+    let points = [[0.0, 0.0], [0.0, 5.0], [3.0, 0.0], [3.0, 5.0], [1.0, 5.0]];
+    let userdata = crate::test_support::test_dump::class_userdata_v2_with_direct_payload(
+        archive,
+        crate::dimensions::V5_DIM_EXTRA.to_wire(),
+        OPENNURBS5_APPLICATION,
+        50,
+        202_608_010,
+        &[],
+    );
+    let record = crate::test_support::test_dump::object_record_with_class_userdata(
+        archive,
+        0x200,
+        crate::dimensions::V5_LINEAR.to_wire(),
+        &crate::dimensions::tests::legacy_payload(1, &points, &[]),
+        &userdata,
+    );
+    let result = decode_object(202_608_010, &record);
+    assert_eq!(result.ir().model.pmi.len(), 1);
+    let dropped = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == RhinoLossCode::AnnotationUserdataDropped.kind())
+        .count();
+    assert_eq!(dropped, 1);
 }

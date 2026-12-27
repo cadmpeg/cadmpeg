@@ -398,13 +398,7 @@ fn line_wrapper(scale_source: f64) -> Vec<u8> {
         0xdb, 0xd4, 0xd7, 0x4e, 0x47, 0xe9, 0xd3, 0x11, 0xbf, 0xe5, 0x00, 0x10, 0x83, 0x01, 0x22,
         0xf0,
     ];
-    let mut uuid_body = wire_uuid.to_vec();
-    uuid_body.extend(crc32fast::hash(&wire_uuid).to_le_bytes());
-    let mut class_body = long_chunk(ArchiveVersion::V5, 0x0002_fffb, &uuid_body);
-    class_body.extend(crc_chunk(ArchiveVersion::V5, 0x0002_fffc, &line));
-    class_body.extend(0x8002_7fff_u32.to_le_bytes());
-    class_body.extend(0_i64.to_le_bytes());
-    long_chunk(ArchiveVersion::V5, 0x0002_7ffa, &class_body)
+    crate::test_support::test_dump::class_wrapper(ArchiveVersion::V5, wire_uuid, &line)
 }
 
 pub(crate) fn valid_revolution_payload(version: u8) -> Vec<u8> {
