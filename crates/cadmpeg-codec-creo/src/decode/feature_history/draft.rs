@@ -660,7 +660,10 @@ pub(in super::super) fn schema_operation(
             row.feature_id == feature_id && row.kind == crate::surface::SurfaceKind::Plane
         }) {
             return Ok(Operation::DatumPlane(nonvisible_datum_plane_frame(
-                ctx, scan, feature_id,
+                ctx,
+                scan,
+                source_carriers,
+                feature_id,
             )?));
         }
         if let Some(definition) = exactly_one(
