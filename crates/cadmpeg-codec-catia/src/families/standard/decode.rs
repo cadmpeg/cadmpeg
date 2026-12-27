@@ -2834,10 +2834,9 @@ fn try_decode_standard_population<'a>(
         None
     };
     let shared_pool_ref = shared.shared_freeform_pool.borrow();
-    let active_pool = built_pool
-        .as_ref()
-        .or(shared_pool_ref.as_ref())
-        .expect("shared freeform pool initialized");
+    let Some(active_pool) = built_pool.as_ref().or(shared_pool_ref.as_ref()) else {
+        return None;
+    };
     let mut consolidated_curve_bindings = try_pass!(append_resolved_consolidated_surface_curves(
         &mut ir,
         &mut annotations,

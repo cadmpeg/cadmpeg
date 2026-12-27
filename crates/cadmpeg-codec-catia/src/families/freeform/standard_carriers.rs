@@ -865,6 +865,9 @@ impl<'a> CarrierResolver<'a> {
                 .map(|(surface, _)| {
                     ResolvedJournalSurface::Solved(SolvedSurfaceGeometry::Nurbs(surface))
                 })),
+            (ConsolidatedFamily::B, 0x3d) => Ok(self
+                .decode_surface_copy(carrier_index, carrier, chart, refusal, depth)?
+                .map(|(moved, _)| ResolvedJournalSurface::Solved(moved))),
             (ConsolidatedFamily::B, 0x40) => Ok(self.decode_ruled(carrier, chart)),
             (ConsolidatedFamily::A, 0x39) => Ok(self.decode_guide(carrier, chart).map(|surface| {
                 ResolvedJournalSurface::Solved(SolvedSurfaceGeometry::Nurbs(surface))
@@ -1092,52 +1095,7 @@ impl<'a> CarrierResolver<'a> {
                 Ok(decoded)
             }
             (ConsolidatedFamily::B, 0x3d) => {
-                let Some(payload) = carrier.payload_bytes(self.data, self.sources) else {
-                    return Ok(None);
-                };
-                let mut at = 0;
-                let Some(base_ref) = allocation_reference(&payload, &mut at) else {
-                    return Ok(None);
-                };
-                let Some(map) = payload.get(at..).and_then(|bytes| {
-                    crate::families::b5::graph::surface_copy::CopyTail::read_rigid_3d(
-                        bytes,
-                        |b, pos| {
-                            let value = View::u32_le_at(b, *pos)?;
-                            *pos += std::mem::size_of::<u32>();
-                            Some(value)
-                        },
-                    )
-                }) else {
-                    return Ok(None);
-                };
-                let Some(base_record) = self.journal.resolve_reference(carrier_index, base_ref)
-                else {
-                    return Ok(None);
-                };
-                if base_record.byte_offset() == carrier.byte_offset() || base_record.class() == 0x3d
-                {
-                    return Ok(None);
-                }
-                let Some((base_geom, base_chart)) =
-                    self.resolve_surface_and_chart(base_record, chart, refusal, depth + 1)?
-                else {
-                    return Ok(None);
-                };
-                let position = carrier.byte_offset();
-                let moved = match base_geom {
-                    SolvedSurfaceGeometry::Nurbs(mut nurbs) => nurbs
-                        .try_map_control_points(|_, point| map.apply_point(point.get()).ok_or(()))
-                        .ok()
-                        .map(|()| SolvedSurfaceGeometry::Nurbs(nurbs)),
-                    _ => None,
-                };
-                let Some(moved) = moved else {
-                    refusal.push_surface_copy_unresolved(position);
-                    return Ok(None);
-                };
-                refusal.push_surface_copy_assumed(position);
-                Ok(Some((moved, base_chart)))
+                self.decode_surface_copy(carrier_index, carrier, chart, refusal, depth)
             }
             (ConsolidatedFamily::B, 0x40) => {
                 Ok(self
@@ -1151,6 +1109,57 @@ impl<'a> CarrierResolver<'a> {
             }
             _ => Ok(None),
         }
+    }
+
+    fn decode_surface_copy(
+        &self,
+        carrier_index: usize,
+        carrier: &'a ConsolidatedRecord,
+        chart: Option<&LoopChart>,
+        refusal: &mut crate::nurbs::LaneRefusals,
+        depth: usize,
+    ) -> Result<Option<(SolvedSurfaceGeometry, ConsolidatedCarrierChart)>, CodecError> {
+        let Some(payload) = carrier.payload_bytes(self.data, self.sources) else {
+            return Ok(None);
+        };
+        let mut at = 0;
+        let Some(base_ref) = allocation_reference(&payload, &mut at) else {
+            return Ok(None);
+        };
+        let Some(map) = payload.get(at..).and_then(|bytes| {
+            crate::families::b5::graph::surface_copy::CopyTail::read_rigid_3d(bytes, |b, pos| {
+                let value = View::u32_le_at(b, *pos)?;
+                *pos += std::mem::size_of::<u32>();
+                Some(value)
+            })
+        }) else {
+            return Ok(None);
+        };
+        let Some(base_record) = self.journal.resolve_reference(carrier_index, base_ref) else {
+            return Ok(None);
+        };
+        if base_record.byte_offset() == carrier.byte_offset() || base_record.class() == 0x3d {
+            return Ok(None);
+        }
+        let Some((base_geom, base_chart)) =
+            self.resolve_surface_and_chart(base_record, chart, refusal, depth + 1)?
+        else {
+            return Ok(None);
+        };
+        let position = carrier.byte_offset();
+        let moved = match base_geom {
+            SolvedSurfaceGeometry::Nurbs(mut nurbs) => nurbs
+                .try_map_control_points(|_, point| map.apply_point(point.get()).ok_or(()))
+                .ok()
+                .map(|()| SolvedSurfaceGeometry::Nurbs(nurbs)),
+            _ => None,
+        };
+        let Some(moved) = moved else {
+            refusal.push_surface_copy_unresolved(position);
+            return Ok(None);
+        };
+        refusal.push_surface_copy_assumed(position);
+        Ok(Some((moved, base_chart)))
     }
 
     #[inline(never)]

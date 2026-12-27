@@ -435,37 +435,28 @@ fn b2_3d_rigid_copy_moves_nurbs_surface_and_reports_assumed() {
 
 #[test]
 fn revolution_of_sloped_pcurve_on_cylinder_reports_directrix_curve_fitted() {
-    // Cylinder centered at origin, axis Z, radius 10.
+    // 0x52 layout cylinder centered at origin, axis X, reference Y, radius 10.
     let mut cylinder = Vec::new();
+    for v in [0.0_f64, 0.0, 0.0] {
+        cylinder.extend_from_slice(&v.to_le_bytes());
+    }
+    cylinder.push(0x1d);
     for v in [
-        0.0_f64,
-        0.0,
-        0.0,
-        1.0,
-        0.0,
-        0.0,
-        0.0,
-        1.0,
-        0.0,
-        0.0,
-        0.0,
+        1.0_f64,
         1.0,
         10.0,
         0.0,
-        std::f64::consts::TAU,
+        10.0 * std::f64::consts::TAU,
         0.0,
         10.0,
-        1.0,
-        1.0,
-        0.0,
-        0.0,
-        std::f64::consts::TAU,
     ] {
         cylinder.extend_from_slice(&v.to_le_bytes());
     }
-    // Sloped line in (u, v) on cylinder: (0, 0) -> (1, 5) over [0, 1].
-    let mut sloped = vec![0x05, 0x01, 0x00];
-    for v in [0.0_f64, 0.0, 1.0, 5.0, 0.0, 1.0] {
+    cylinder.push(0x07);
+    assert_eq!(cylinder.len(), 0x52);
+    // Sloped line in (u, v) on cylinder: control 0x00, [first, last, u, v, du, dv].
+    let mut sloped = vec![0x05, 0x00];
+    for v in [0.0_f64, 1.0, 0.0, 0.0, 0.6, 0.8] {
         sloped.extend_from_slice(&v.to_le_bytes());
     }
     let stream = face_stream(

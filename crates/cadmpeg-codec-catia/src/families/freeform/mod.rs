@@ -2806,29 +2806,6 @@ pub(in crate::families) fn append_shared_freeform_pools(
     })
 }
 
-#[cfg(test)]
-pub(super) fn append_freeform_surface_pools(
-    ir: &mut CadIr,
-    annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
-    source: FreeformSurfacePoolSource<'_>,
-    edge_blocks: &crate::families::consolidated::records::EdgeBlockCache,
-    records: &[crate::wire::records::ConsolidatedRecord],
-    surface_alias_tags: &HashMap<u32, Option<u32>>,
-    refusal: &mut crate::nurbs::LaneRefusals,
-    admission: &mut FamilyEntityAdmission<'_, '_>,
-) -> Result<ConsolidatedCurveBindingCounts, cadmpeg_core::CodecError> {
-    let pool = append_shared_freeform_pools(ir, annotations, source, records, refusal, admission)?;
-    append_resolved_consolidated_surface_curves(
-        ir,
-        annotations,
-        source.data,
-        records,
-        pool.as_pool(surface_alias_tags, edge_blocks),
-        refusal,
-        admission,
-    )
-}
-
 type ConsolidatedCarrierKey = (usize, Option<u64>);
 
 enum ConsolidatedCarrierChart {
@@ -4337,12 +4314,11 @@ mod tests {
     use crate::test_support::test_geometry::{self, cone_surface, line_pcurve};
 
     use super::{
-        append_consolidated_line_profiles, append_freeform_surface_pools,
-        append_resolved_consolidated_surface_curves, attach_standalone_wires,
-        consolidated_line_profiles, pcurve_lift_reaches_endpoints,
-        rechart_equivalent_surface_pcurve, same_locus_chart_shift, standard_carrier_surface_ids,
-        unique_paired_surface_lift_match, ConsolidatedCarrierChart, FreeformSurfacePool,
-        RechartFailure,
+        append_consolidated_line_profiles, append_resolved_consolidated_surface_curves,
+        append_shared_freeform_pools, attach_standalone_wires, consolidated_line_profiles,
+        pcurve_lift_reaches_endpoints, rechart_equivalent_surface_pcurve, same_locus_chart_shift,
+        standard_carrier_surface_ids, unique_paired_surface_lift_match, ConsolidatedCarrierChart,
+        FreeformSurfacePool, RechartFailure,
     };
     use cadmpeg_ir::document::CadIr;
     use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
@@ -4417,7 +4393,8 @@ mod tests {
         crate::test_support::with_entity_limit(0, |ctx| {
             let mut ir = CadIr::empty();
             let mut admission = super::FamilyEntityAdmission::new(ctx);
-            let Err(error) = append_freeform_surface_pools(
+            let records = crate::wire::records::consolidated_records(&bytes);
+            let Err(error) = append_shared_freeform_pools(
                 &mut ir,
                 &mut AnnotationBuilder::new(),
                 super::FreeformSurfacePoolSource {
@@ -4425,9 +4402,7 @@ mod tests {
                     sources: &[vec![crate::wire::records::SourceExtent::whole(&bytes)]],
                     predecoded_a5: None,
                 },
-                &crate::families::consolidated::records::EdgeBlockCache::default(),
-                &crate::wire::records::consolidated_records(&bytes),
-                &HashMap::new(),
+                &records,
                 &mut crate::nurbs::LaneRefusals::new(),
                 &mut admission,
             ) else {
@@ -4659,17 +4634,29 @@ mod tests {
             let mut refusal = crate::nurbs::LaneRefusals::new();
             let mut ir = CadIr::empty();
             with_admission(|admission| {
-                append_freeform_surface_pools(
+                let records = crate::wire::records::consolidated_records(&bytes);
+                let mut annotations = AnnotationBuilder::new();
+                let source = super::FreeformSurfacePoolSource {
+                    data: &bytes,
+                    sources: &[vec![crate::wire::records::SourceExtent::whole(&bytes)]],
+                    predecoded_a5: None,
+                };
+                let pool = append_shared_freeform_pools(
                     &mut ir,
-                    &mut AnnotationBuilder::new(),
-                    super::FreeformSurfacePoolSource {
-                        data: &bytes,
-                        sources: &[vec![crate::wire::records::SourceExtent::whole(&bytes)]],
-                        predecoded_a5: None,
-                    },
-                    &crate::families::consolidated::records::EdgeBlockCache::default(),
-                    &crate::wire::records::consolidated_records(&bytes),
-                    &HashMap::new(),
+                    &mut annotations,
+                    source,
+                    &records,
+                    &mut refusal,
+                    admission,
+                )?;
+                let alias_tags = HashMap::new();
+                let edge_blocks = crate::families::consolidated::records::EdgeBlockCache::default();
+                append_resolved_consolidated_surface_curves(
+                    &mut ir,
+                    &mut annotations,
+                    &bytes,
+                    &records,
+                    pool.as_pool(&alias_tags, &edge_blocks),
                     &mut refusal,
                     admission,
                 )
