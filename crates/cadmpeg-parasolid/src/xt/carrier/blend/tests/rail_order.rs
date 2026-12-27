@@ -368,9 +368,93 @@ fn a_ball_off_its_support_pair_edge_by_its_spine_fit_has_no_section() {
     });
 }
 
+/// The blend between two planes whose spine construction, with a cache
+/// tolerance of 0.25, states a row on the offset of the second plane. The row
+/// places the contact at `x` where the spine parameter is 1, and under the
+/// ball centre where it is 0.
+fn blend_with_a_spine_row(x: f64) -> CadIr {
+    let mut ir = blend_between_planes(Vector3::new(0.0, 0.0, 1.0));
+    ir.geometry.surfaces.push(Surface::new(
+        id!(SurfaceId, "second-offset"),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            PlaneSurface::try_new(
+                Point3::new(0.0, RADIUS, 0.0),
+                Vector3::new(0.0, 1.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+            )
+            .unwrap(),
+        )),
+    ));
+    ir.geometry
+        .add_procedural_curve(
+            &id!(CurveId, "spine"),
+            ProceduralCurve::new(
+                id!(ProceduralCurveId, "spine-construction"),
+                ProceduralCurveDefinition::Intersection {
+                    context: IntcurveSupportContext::try_new(
+                        [
+                            IntcurveSupportSide::new(),
+                            IntcurveSupportSide {
+                                surface: Some(id!(SurfaceId, "second-offset")),
+                                pcurve: Some(row_pcurve([RADIUS, x]).into()),
+                                ..IntcurveSupportSide::new()
+                            },
+                        ],
+                        [0.0, 1.0],
+                        [Vec::new(), Vec::new(), Vec::new()],
+                    )
+                    .unwrap(),
+                    asm: None,
+                    cache: Some(LegacyCache::try_new(0.25).unwrap()),
+                },
+            ),
+        )
+        .unwrap();
+    ir
+}
+
+/// The contact of the blend with its second plane at the spine parameter 1.
+fn second_contact(ir: &CadIr) -> Point3 {
+    crate::test_support::with_decode_context(|ctx| {
+        let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+        let budget = super::super::GeometryWorkBudget::from_context(
+            ctx,
+            super::super::MAX_ADAPTIVE_GEOMETRY_WORK,
+        );
+        super::super::blend_surface_point_inner_with_index_and_budget(
+            &index,
+            &id!(SurfaceId, "blend"),
+            1.0,
+            0.0,
+            0,
+            &budget,
+        )
+        .unwrap()
+        .expect("a rail point")
+    })
+}
+
+#[test]
+fn a_spine_row_that_misses_the_ball_is_no_contact() {
+    let contact = second_contact(&blend_with_a_spine_row(4.0));
+    assert!(contact.distance(Point3::new(RADIUS, 0.0, 1.0)) < 1.0e-9);
+}
+
+#[test]
+fn a_spine_row_on_the_ball_within_the_spine_tolerance_is_the_contact() {
+    let contact = second_contact(&blend_with_a_spine_row(2.5));
+    assert!(contact.distance(Point3::new(2.5, 0.0, 1.0)) < 1.0e-9);
+}
+
 fn rail_pcurve(s: f64) -> cadmpeg_ir::geometry::pcurve::PcurveGeometry {
+    row_pcurve([s, s])
+}
+
+/// The line over the parameters 0 to 1 whose second coordinate goes from
+/// `first` to `last`.
+fn row_pcurve([first, last]: [f64; 2]) -> cadmpeg_ir::geometry::pcurve::PcurveGeometry {
     use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs, PcurveNurbsPoles};
-    let points = [[0.0, s], [1.0, s]]
+    let points = [[0.0, first], [1.0, last]]
         .map(|[u, v]| {
             cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(u, v)).unwrap()
         })
