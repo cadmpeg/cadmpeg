@@ -29,7 +29,7 @@ use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::eval::swept::offset_base;
 use cadmpeg_ir::geometry::nurbs::bezier::{self, HomogeneousBezierSpan};
 use cadmpeg_ir::geometry::nurbs::homogeneous::{HomogeneousSpline, RANGE_ROUNDING};
-use cadmpeg_ir::geometry::nurbs::{NurbsError, NurbsPoles3};
+use cadmpeg_ir::geometry::nurbs::{NurbsError, NurbsPoles3, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::PcurveMetadata;
 use cadmpeg_ir::geometry::pcurve::{
     Pcurve, PcurveGeometry, PcurveNurbs, PcurveNurbsPoles, WeightedPole2,
@@ -2289,16 +2289,22 @@ fn support_evaluation_domain(
     Ok(nurbs_support_domain(index, surface_id))
 }
 
+/// The knot domain of `nurbs` on each axis.
+pub(super) fn knot_domains(nurbs: &NurbsSurface) -> [Option<[f64; 2]>; 2] {
+    [
+        cadmpeg_ir::eval::nurbs_domain_knots(nurbs.u_degree(), nurbs.u_knots(), nurbs.u_count()),
+        cadmpeg_ir::eval::nurbs_domain_knots(nurbs.v_degree(), nurbs.v_knots(), nurbs.v_count()),
+    ]
+}
+
 /// The knot domain of the NURBS surface `surface_id` on its two axes.
 fn nurbs_support_domain(index: &ModelIndex<'_>, surface_id: &SurfaceId) -> Option<[[f64; 2]; 2]> {
     let surface = index.surfaces(surface_id.as_str(), cadmpeg_ir::index::StandardIndex)?;
     let SolvedSurfaceGeometry::Nurbs(nurbs) = surface.geometry.solved()? else {
         return None;
     };
-    Some([
-        cadmpeg_ir::eval::nurbs_domain_knots(nurbs.u_degree(), nurbs.u_knots(), nurbs.u_count())?,
-        cadmpeg_ir::eval::nurbs_domain_knots(nurbs.v_degree(), nurbs.v_knots(), nurbs.v_count())?,
-    ])
+    let [u, v] = knot_domains(nurbs);
+    Some([u?, v?])
 }
 
 pub(super) fn mapped_pcurve_ends(
