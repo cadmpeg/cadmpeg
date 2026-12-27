@@ -36,6 +36,7 @@ default = [
   "rhino",
   "rvt",
   "sat",
+  "scdoc",
   "shapr3d",
   "skp",
   "sldprt",
@@ -44,6 +45,7 @@ default = [
   "step",
   "usd",
   "vwx",
+  "wire",
   "xt",
   "zw3d",
   # /generated: default formats
@@ -71,6 +73,7 @@ pvz = ["_reader", "dep:cadmpeg-codec-pvz"]
 rhino = ["_binary", "dep:cadmpeg-codec-rhino"]
 rvt = ["_reader", "dep:cadmpeg-codec-rvt"]
 sat = ["_reader", "dep:cadmpeg-codec-sat"]
+scdoc = ["_reader", "dep:cadmpeg-codec-scdoc"]
 shapr3d = ["_reader", "dep:cadmpeg-codec-shapr3d"]
 skp = ["_reader", "dep:cadmpeg-codec-skp"]
 sldprt = ["_binary", "dep:cadmpeg-codec-sldprt"]
@@ -79,6 +82,7 @@ solidedge = ["_reader", "dep:cadmpeg-codec-solidedge"]
 step = ["_writer", "dep:cadmpeg-codec-step"]
 usd = ["_writer", "dep:cadmpeg-codec-usd"]
 vwx = ["_reader", "dep:cadmpeg-codec-vwx"]
+wire = ["_reader", "dep:cadmpeg-codec-wire"]
 xt = ["_binary", "dep:cadmpeg-codec-xt"]
 zw3d = ["_reader", "dep:cadmpeg-codec-zw3d"]
 # /generated: format features
@@ -117,6 +121,7 @@ cadmpeg-codec-pvz = { workspace = true, optional = true }
 cadmpeg-codec-rhino = { workspace = true, optional = true }
 cadmpeg-codec-rvt = { workspace = true, optional = true }
 cadmpeg-codec-sat = { workspace = true, optional = true }
+cadmpeg-codec-scdoc = { workspace = true, optional = true }
 cadmpeg-codec-shapr3d = { workspace = true, optional = true }
 cadmpeg-codec-skp = { workspace = true, optional = true }
 cadmpeg-codec-sldprt = { workspace = true, optional = true }
@@ -125,6 +130,7 @@ cadmpeg-codec-solidedge = { workspace = true, optional = true }
 cadmpeg-codec-step = { workspace = true, optional = true }
 cadmpeg-codec-usd = { workspace = true, optional = true }
 cadmpeg-codec-vwx = { workspace = true, optional = true }
+cadmpeg-codec-wire = { workspace = true, optional = true }
 cadmpeg-codec-xt = { workspace = true, optional = true }
 cadmpeg-codec-zw3d = { workspace = true, optional = true }
 # /generated: format crates

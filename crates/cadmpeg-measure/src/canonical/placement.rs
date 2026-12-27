@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Composed placements and their classification.
 
+use crate::cached_values::Placement;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::transform::{Similarity, Transform};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
@@ -10,16 +11,6 @@ use crate::failure::{Measure, MeasureFailure};
 use crate::reason::UnavailableReason;
 use crate::report::PlacementClass;
 use crate::tolerance::{RIGID_SCALE_DEVIATION, SIMILARITY_GRAM_RELATIVE_DEVIATION};
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Placement {
-    transform: Transform,
-    inverse: Option<Transform>,
-    pub(crate) class: PlacementClass,
-    pub(crate) scale: f64,
-    pub(crate) deviation: f64,
-    pub(crate) reflection: bool,
-}
 
 const IDENTITY_ROWS: [[f64; 4]; 3] = [
     [1.0, 0.0, 0.0, 0.0],
@@ -162,7 +153,8 @@ fn non_finite() -> MeasureFailure {
 
 #[cfg(test)]
 mod tests {
-    use super::{Placement, PlacementClass};
+    use super::PlacementClass;
+    use crate::cached_values::Placement;
     use cadmpeg_ir::transform::Transform;
 
     fn transform(rows: [[f64; 4]; 3]) -> Placement {

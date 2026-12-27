@@ -1604,11 +1604,11 @@ pub(super) fn model_surface_jet(
     };
     let (du, dv) = (difference(true)?, difference(false)?);
     Ok(Some(FootJet {
-        point,
         partials: du
             .and_then(FiniteVector3::new)
             .zip(dv.and_then(FiniteVector3::new))
             .map(|(du, dv)| [du, dv]),
+        ..FootJet::new(point)
     }))
 }
 
@@ -2244,6 +2244,7 @@ pub(crate) fn intersection_side(
     Ok(IntcurveSupportSide {
         surface,
         pcurve: pcurve.map(Into::into),
+        ..IntcurveSupportSide::new()
     })
 }
 

@@ -22,6 +22,7 @@ use cadmpeg_ir::design::ops::sketch::{
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::math::planar::same_circle;
 use cadmpeg_ir::math::planar::segment::{angle_in_sweep, counterclockwise_sweep};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::string_values::string_values;
@@ -559,11 +560,11 @@ fn snap_line_ends_onto_rounds(
                 continue;
             }
             if let Some((prev_center, prev_radius)) = found {
-                let same_circle = (carrier.center[0] - prev_center[0])
-                    .hypot(carrier.center[1] - prev_center[1])
-                    <= SAME_CARRIER_AGREEMENT_MM
-                    && (carrier.radius - prev_radius).abs() <= SAME_CARRIER_AGREEMENT_MM;
-                if same_circle {
+                if same_circle(
+                    (carrier.center.into(), carrier.radius),
+                    (prev_center.into(), prev_radius),
+                    SAME_CARRIER_AGREEMENT_MM,
+                ) {
                     continue;
                 }
                 found = None;

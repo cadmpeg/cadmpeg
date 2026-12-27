@@ -336,6 +336,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-scdoc"
+version = "0.7.17"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "roxmltree",
+]
+
+[[package]]
 name = "cadmpeg-codec-shapr3d"
 version = "0.7.17"
 dependencies = [
@@ -410,6 +420,7 @@ dependencies = [
  "cadmpeg-lower",
  "hashbrown",
  "itoa",
+ "roxmltree",
  "serde",
  "serde_json",
  "thiserror",
@@ -440,6 +451,14 @@ dependencies = [
  "encoding_rs",
  "memchr",
  "serde_json",
+]
+
+[[package]]
+name = "cadmpeg-codec-wire"
+version = "0.7.17"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
 ]
 
 [[package]]
@@ -533,6 +552,7 @@ dependencies = [
  "cadmpeg-codec-rhino",
  "cadmpeg-codec-rvt",
  "cadmpeg-codec-sat",
+ "cadmpeg-codec-scdoc",
  "cadmpeg-codec-shapr3d",
  "cadmpeg-codec-skp",
  "cadmpeg-codec-sldprt",
@@ -541,6 +561,7 @@ dependencies = [
  "cadmpeg-codec-step",
  "cadmpeg-codec-usd",
  "cadmpeg-codec-vwx",
+ "cadmpeg-codec-wire",
  "cadmpeg-codec-xt",
  "cadmpeg-codec-zw3d",
  "cadmpeg-container",

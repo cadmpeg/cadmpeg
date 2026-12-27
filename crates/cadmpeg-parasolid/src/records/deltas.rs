@@ -9,10 +9,10 @@ use super::{
     base, own_definition, positive, read_definition, BaseVersion, SchemaBase, SchemaPlan,
     UnestablishedBase,
 };
-use crate::deltas::partition_prefix::PartitionPrefixState;
-use crate::deltas::pmark_state::PmarkState;
-use crate::deltas::section::{MapEntry, MapRead, SectionKind, TerminalBytes};
-use crate::deltas::transmit_state::TransmitState;
+use crate::records::deltas::partition_prefix::PartitionPrefixState;
+use crate::records::deltas::pmark_state::PmarkState;
+use crate::records::deltas::section::{MapEntry, MapRead, SectionKind, TerminalBytes};
+use crate::records::deltas::transmit_state::TransmitState;
 use crate::xmt::NonNullXmt;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
@@ -522,8 +522,8 @@ impl<'s> DeltasRecords<'s> {
     }
 
     /// Event counts of the stream.
-    pub fn census(&self) -> crate::deltas::census::Census<'_, 's> {
-        crate::deltas::census::Census::new(self)
+    pub fn census(&self) -> crate::records::deltas::census::Census<'_, 's> {
+        crate::records::deltas::census::Census::new(self)
     }
 
     /// Frame one Deltas stream.
@@ -715,7 +715,13 @@ impl<'s> DeltasRecords<'s> {
     }
 }
 
+pub(crate) mod census;
 pub mod node;
+pub mod partition_prefix;
+pub mod pmark_state;
+pub(crate) mod record_kind;
+pub mod section;
+pub mod transmit_state;
 
 #[cfg(test)]
 mod tests;

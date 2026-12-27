@@ -98,25 +98,21 @@ mod tests {
     use super::*;
     use cadmpeg_ir::design::ids::SketchId;
     use cadmpeg_ir::design::ops::sketch::{DefiningRole, EntityRole};
-    use cadmpeg_ir::design::options::NativeOptions;
+
     use cadmpeg_ir::design::selection::Picks;
     use cadmpeg_ir::math::Point2;
     use cadmpeg_ir::units::FinitePoint2;
 
     fn entity(name: &str, construction: bool) -> SketchEntity<Planar> {
         SketchEntity {
-            id: SketchEntityId::mint(format!("synthetic:test:entity#{name}")).unwrap(),
-            sketch: SketchId::mint("synthetic:test:sketch#points").unwrap(),
-            definition: EntityDefinition::Free(PlanarCurve::Point(
-                FinitePoint2::new(Point2::new(1.0, 2.0)).unwrap(),
-            )),
-            roles: Vec::new(),
             construction: Some(construction),
-            centerline: None,
-            native: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-            native_ref: None,
+            ..SketchEntity::new(
+                SketchEntityId::mint(format!("synthetic:test:entity#{name}")).unwrap(),
+                SketchId::mint("synthetic:test:sketch#points").unwrap(),
+                EntityDefinition::Free(PlanarCurve::Point(
+                    FinitePoint2::new(Point2::new(1.0, 2.0)).unwrap(),
+                )),
+            )
         }
     }
 

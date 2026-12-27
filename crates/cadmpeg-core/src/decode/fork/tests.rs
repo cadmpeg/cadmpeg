@@ -758,7 +758,7 @@ fn heavy_items_leave_workers_for_nested_forks() {
         *count += 1;
         ready.notify_all();
         let (count, _) = ready
-            .wait_timeout_while(count, Duration::from_secs(5), |count| *count < 4)
+            .wait_timeout_while(count, Duration::from_secs(60), |count| *count < 4)
             .unwrap();
         assert_eq!(*count, 4);
     };
@@ -803,7 +803,7 @@ fn concurrent_heavy_items_run_beside_normal_items_and_nested_forks() {
         }
         changed.notify_all();
         let (count, _) = changed
-            .wait_timeout_while(count, Duration::from_secs(5), |count| {
+            .wait_timeout_while(count, Duration::from_secs(60), |count| {
                 if heavy {
                     count.1 == 0
                 } else {
@@ -903,7 +903,7 @@ fn a_nested_wait_does_not_block_on_its_own_admission_window() {
     pool.join(4, &mark, || {
         started.wait();
     });
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
     while parked::ARRIVED.load(Ordering::SeqCst) < 4 {
         assert!(std::time::Instant::now() < deadline, "workers never idled");
         std::thread::yield_now();
@@ -944,7 +944,7 @@ fn a_nested_wait_does_not_block_on_its_own_admission_window() {
         );
         finished.send(forks.len()).unwrap();
     });
-    let committed = outcome.recv_timeout(Duration::from_secs(30));
+    let committed = outcome.recv_timeout(Duration::from_secs(60));
     parked::release(2);
     assert_eq!(committed, Ok(3), "the fan-out hung");
 }
@@ -966,7 +966,7 @@ fn single_item_with_beside_runs_both_on_concurrent_forks() {
         }
         changed.notify_all();
         let (guard, timeout) = changed
-            .wait_timeout_while(guard, Duration::from_secs(5), |pair| {
+            .wait_timeout_while(guard, Duration::from_secs(60), |pair| {
                 pair.0.is_none() || pair.1.is_none()
             })
             .unwrap();

@@ -1948,3 +1948,96 @@ refusal = "no-framing-grammar"
 reason = """
 `catiav4:unknown` means no CATIA V4 80-byte-framed model header matched.
 Detection returns Confidence::No and the forced codec path returns WrongFormat"""
+
+# wire
+# --------------------------------------------------------------------------
+
+[format.wire]
+level = 0
+scored = [
+  "wire:poweranimator-7",
+  "wire:studio-8.5",
+  "wire:poweranimator-9.0",
+  "wire:studio-9.0",
+]
+
+[[support]]
+dialect = "wire:poweranimator-7"
+read = "detected"
+write = "none"
+reason = "PRONOM fmt/1916 header detection at offset 0x0C, container region inspection, SourceMeta header extraction, and explicit pending losses for prefix, metadata/preview, and body decoding. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "wire:studio-8.5"
+read = "detected"
+write = "none"
+reason = "PRONOM fmt/1170 header detection at offset 0x0C, container region inspection, SourceMeta header extraction, and explicit pending losses for prefix, metadata/preview, and body decoding. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "wire:poweranimator-9.0"
+read = "detected"
+write = "none"
+reason = "PRONOM fmt/1171 header detection at offset 0x0C, container region inspection, SourceMeta header extraction, and explicit pending losses for prefix, metadata/preview, and body decoding. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "wire:studio-9.0"
+read = "detected"
+write = "none"
+reason = "PRONOM fmt/1175 header detection at offset 0x0C, container region inspection, SourceMeta header extraction, and explicit pending losses for prefix, metadata/preview, and body decoding. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "wire:unknown"
+read = "unclassified-recovered"
+write = "none"
+reason = """
+`wire:unknown` matches an `Alias PowerAnimator` or `Alias Studio` banner at
+offset 0x0C with `0x00`/`0x20` padding through 0x24 and an ASCII digit/dot
+version prefix outside the four published PRONOM signatures; decode charges
+`wire/source.dialect-unverified`"""
+
+# --------------------------------------------------------------------------
+# scdoc
+# --------------------------------------------------------------------------
+
+[format.scdoc]
+level = 0
+scored = [
+  "scdoc:acis",
+  "scdoc:parasolid",
+  "scdoc:dsco",
+  "scdoc:generic",
+]
+
+[[support]]
+dialect = "scdoc:acis"
+read = "detected"
+write = "none"
+reason = "Content detection, OPC/ZIP member classification, bounded XML metadata and entity-count extraction, ACIS .sab and facets.bin header probes, thumbnail probe, and explicit pending losses. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "scdoc:parasolid"
+read = "detected"
+write = "none"
+reason = "Content detection, OPC/ZIP member classification, bounded XML metadata and entity-count extraction, Parasolid .x_b header and SCH_* token probing, thumbnail probe, and explicit pending losses. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "scdoc:dsco"
+read = "detected"
+write = "none"
+reason = "Content detection, OPC/ZIP member classification, Discovery metadata extraction, Parasolid .x_b and facets.bin header probes, thumbnail probe, and explicit pending losses including simulation payloads. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "scdoc:generic"
+read = "detected"
+write = "none"
+reason = "Content detection, OPC/ZIP member classification, bounded XML metadata extraction, and explicit pending losses for SpaceClaim packages without recognized geometry kernel streams. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "scdoc:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`scdoc:unknown` means no SpaceClaim/Discovery OPC package carrying
+`SpaceClaim/document.xml` matched. Detection returns Confidence::No and the
+forced codec path returns WrongFormat"""

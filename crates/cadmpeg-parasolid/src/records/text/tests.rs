@@ -5,10 +5,10 @@ use super::{read, TextAssumptions, Tokens};
 use crate::records::fields::NULL_REAL;
 use crate::records::transcode::{Encoding, TransmitStop, TransmitStopReason};
 use crate::records::{DataType, PrimaryRecords};
+use crate::stream::{read as read_header, TransmitForm};
 use crate::test_support::transmit::{
     finish_transmit_stream, transferable_wire_stream, wrap_text_lines, TRANSFERABLE_WIRE_TEXT,
 };
-use crate::xt::stream::{read as read_header, TransmitForm};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
 
 const EMBEDDED_HEADER: &str = "T27 : TRANSMIT FILE (partition)17 SCH_999_999_13006250 0 ";

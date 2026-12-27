@@ -348,7 +348,7 @@ impl<'a> CompoundIndex<'a> {
             .into_iter()
             .map(|(curve, _)| curve)
             .collect::<Vec<_>>();
-        crate::curves::join_nurbs_segments(&curves, 0)
+        crate::nurbs_join::join_nurbs_segments(&curves, 0)
             .map(|join| (join.curve, widest))
             .map_err(|error| format!("the components do not join into one NURBS curve: {error}"))
     }
@@ -443,7 +443,7 @@ impl<'a> CompoundIndex<'a> {
                 .and_then(|target| <[FiniteReal; 2]>::try_from(target).ok())
                 .ok_or("a component interval leaves the finite range")?;
             pieces.push((
-                crate::curves::remap_nurbs_domain(piece, target, 0)
+                crate::nurbs_join::remap_nurbs_domain(piece, target, 0)
                     .map_err(|error| format!("component {id}: {error}"))?,
                 span,
             ));
@@ -546,7 +546,7 @@ fn over_range(nurbs: NurbsCurve, range: [f64; 2]) -> Result<NurbsCurve, String> 
     let [Some(start), Some(end)] = range.map(FiniteReal::new) else {
         return Err("the edge range is not finite".to_owned());
     };
-    crate::curves::remap_nurbs_domain(nurbs, [start, end], 0).map_err(|error| error.to_string())
+    crate::nurbs_join::remap_nurbs_domain(nurbs, [start, end], 0).map_err(|error| error.to_string())
 }
 
 fn face_uses<'a>(
@@ -1624,9 +1624,8 @@ fn plan_split(ir: &CadIr, edge: &str, cuts: &EdgeCuts, trims: &TrimCuts) -> Opti
             None,
         ));
         vertices.push(Vertex {
-            id: vertex.clone(),
-            point,
             tolerance: Some(reach),
+            ..Vertex::new(vertex.clone(), point)
         });
         chain.push(vertex);
     }
@@ -1705,9 +1704,9 @@ fn plan_split(ir: &CadIr, edge: &str, cuts: &EdgeCuts, trims: &TrimCuts) -> Opti
                 }
                 pcurves.push(copy);
                 uses[run].push(PcurveUse {
-                    pcurve: id,
                     isoparametric: use_.isoparametric,
                     parameter_range: Some(DirectedParameterRange::new(directed).ok()?),
+                    ..PcurveUse::new(id)
                 });
             }
         }
@@ -1720,13 +1719,14 @@ fn plan_split(ir: &CadIr, edge: &str, cuts: &EdgeCuts, trims: &TrimCuts) -> Opti
         for run in order {
             let id = piece_coedge(&coedge.id, run)?;
             written.push(Coedge {
-                id: id.clone(),
-                owner_loop: coedge.owner_loop.clone(),
-                edge: piece_ids[run].clone(),
-                radial_next: piece_coedge(&coedge.radial_next, run)?,
-                sense: coedge.sense,
                 pcurves: std::mem::take(&mut uses[run]),
-                use_curve: None,
+                ..Coedge::new(
+                    id.clone(),
+                    coedge.owner_loop.clone(),
+                    piece_ids[run].clone(),
+                    piece_coedge(&coedge.radial_next, run)?,
+                    coedge.sense,
+                )
             });
             ring.push(id);
         }
@@ -2285,9 +2285,8 @@ pub(super) fn convert_scope(
             continue;
         };
         use_coedge.pcurves = vec![PcurveUse {
-            pcurve: pcurve.clone(),
             isoparametric: Some(false),
-            parameter_range: None,
+            ..PcurveUse::new(pcurve.clone())
         }];
         let range = pcurve_knot_domain(&geometry);
         out.pcurves.push(Pcurve {

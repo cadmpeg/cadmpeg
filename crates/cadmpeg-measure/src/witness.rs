@@ -39,7 +39,7 @@ use crate::body::closure;
 use crate::boundary::EdgeGeometry;
 use crate::boundary::FaceFrame;
 use crate::budget::PassAllowance;
-use crate::canonical::placement::Placement;
+use crate::cached_values::Placement;
 use crate::canonical::surface::Chart;
 use crate::context::Eval;
 use crate::face::{FaceResult, Verdict};
@@ -627,7 +627,7 @@ mod tests {
 
     use super::{KnownVote, Vote, WitnessInput};
     use crate::budget::PassAllowance;
-    use crate::canonical::placement::Placement;
+    use crate::cached_values::Placement;
     use crate::canonical::Carrier;
     use crate::context::{Eval, Work};
     use crate::edges::measure_edge;

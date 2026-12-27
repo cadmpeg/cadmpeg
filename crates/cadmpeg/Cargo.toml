@@ -45,6 +45,7 @@ default = [
   "rhino",
   "rvt",
   "sat",
+  "scdoc",
   "shapr3d",
   "skp",
   "sldprt",
@@ -53,6 +54,7 @@ default = [
   "step",
   "usd",
   "vwx",
+  "wire",
   "xt",
   "zw3d",
   # /generated: default formats
@@ -84,6 +86,7 @@ pvz = ["cadmpeg-registry/pvz"]
 rhino = ["cadmpeg-registry/rhino", "dep:cadmpeg-codec-rhino"]
 rvt = ["cadmpeg-registry/rvt"]
 sat = ["cadmpeg-registry/sat"]
+scdoc = ["cadmpeg-registry/scdoc"]
 shapr3d = ["cadmpeg-registry/shapr3d"]
 skp = ["cadmpeg-registry/skp"]
 sldprt = ["cadmpeg-registry/sldprt", "dep:cadmpeg-codec-sldprt"]
@@ -92,6 +95,7 @@ solidedge = ["cadmpeg-registry/solidedge"]
 step = ["cadmpeg-registry/step", "dep:cadmpeg-codec-step"]
 usd = ["cadmpeg-registry/usd"]
 vwx = ["cadmpeg-registry/vwx"]
+wire = ["cadmpeg-registry/wire"]
 xt = ["cadmpeg-registry/xt"]
 zw3d = ["cadmpeg-registry/zw3d"]
 # /generated: format features

@@ -24,7 +24,7 @@ unreachable_pub = "forbid"
 [features]
 default = [
   "alibre", "solidedge", "ironcad", "f3d", "inventor", "freecad", "sldprt", "catia", "creo", "nx",
-  "rhino", "iges", "sat", "pvz", "edrawings", "usd", "step", "solidcraft", "shapr3d", "skp", "vwx", "prc", "rvt", "dwg", "zw3d", "plasticity", "dgn", "catiav4", "xt", "3dxml", "jt",
+  "rhino", "iges", "sat", "pvz", "edrawings", "usd", "step", "solidcraft", "shapr3d", "skp", "vwx", "prc", "rvt", "dwg", "zw3d", "plasticity", "dgn", "catiav4", "wire", "scdoc", "xt", "3dxml", "jt",
   "onshape",
 ]
 alibre = ["dep:cadmpeg-codec-alibre"]
@@ -55,6 +55,8 @@ zw3d = ["dep:cadmpeg-codec-zw3d"]
 plasticity = ["dep:cadmpeg-codec-plasticity"]
 dgn = ["dep:cadmpeg-codec-dgn"]
 catiav4 = ["dep:cadmpeg-codec-catiav4"]
+wire = ["dep:cadmpeg-codec-wire"]
+scdoc = ["dep:cadmpeg-codec-scdoc"]
 xt = ["dep:cadmpeg-codec-xt"]
 3dxml = ["dep:cadmpeg-codec-3dxml"]
 jt = ["dep:cadmpeg-codec-jt"]
@@ -96,6 +98,8 @@ cadmpeg-codec-zw3d = { path = "../cadmpeg-codec-zw3d", optional = true }
 cadmpeg-codec-plasticity = { path = "../cadmpeg-codec-plasticity", optional = true }
 cadmpeg-codec-dgn = { path = "../cadmpeg-codec-dgn", optional = true }
 cadmpeg-codec-catiav4 = { path = "../cadmpeg-codec-catiav4", optional = true }
+cadmpeg-codec-wire = { path = "../cadmpeg-codec-wire", optional = true }
+cadmpeg-codec-scdoc = { path = "../cadmpeg-codec-scdoc", optional = true }
 cadmpeg-codec-xt = { path = "../cadmpeg-codec-xt", optional = true }
 cadmpeg-codec-3dxml = { path = "../cadmpeg-codec-3dxml", optional = true }
 cadmpeg-codec-jt = { path = "../cadmpeg-codec-jt", optional = true }
@@ -1012,6 +1016,22 @@ test = false
 doc = false
 bench = false
 required-features = ["catiav4"]
+
+[[bin]]
+name = "wire_codec"
+path = "fuzz_targets/wire_codec.rs"
+test = false
+doc = false
+bench = false
+required-features = ["wire"]
+
+[[bin]]
+name = "scdoc_codec"
+path = "fuzz_targets/scdoc_codec.rs"
+test = false
+doc = false
+bench = false
+required-features = ["scdoc"]
 
 [[bin]]
 name = "xt_codec"

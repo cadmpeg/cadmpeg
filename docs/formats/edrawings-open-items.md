@@ -105,7 +105,7 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 ### EDR-18. Non-drawing annotation semantics
 **Question.** How do the primitive and image records inside reopened segments outside drawing sheets map to 3D annotations?
 
-**Known.** `edrawings.md` §3.12 decodes `0x10` poly-polylines and other 2D primitives inside drawing sheet `view<M>` and `borderview<M>` subtrees into CADIR drawing curves and texts. `edrawings.md` §3.9.2 decodes reopened `l`, `L`, and `G` strokes attached to a `layer*` segment inside `dim_annot` into model-space `Polyline` curves referenced from `Presentation.curves` and the matching `PresentationLayer`. Other geometry and image records in reopened segments outside drawing sheets remain reported as `edrawings/annotation.not-transferred`.
+**Known.** `edrawings.md` §3.12 decodes `0x10` poly-polylines and other 2D primitives inside drawing sheet `view<M>` and `borderview<M>` subtrees into CADIR drawing curves and texts. `edrawings.md` §3.9.2 decodes reopened `l`, `L`, `G`, and `C` strokes attached to a `layer*` segment inside `dim_annot` into model-space `Polyline` and `Circle` curves referenced from `Presentation.curves` and the matching `PresentationLayer`. Other geometry and image records in reopened segments outside drawing sheets remain reported as `edrawings/annotation.not-transferred`.
 
 **Need.** We must define the mapping for 3D annotations and markups outside drawing sheets.
 
