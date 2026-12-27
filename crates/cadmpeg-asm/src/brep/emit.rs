@@ -33,6 +33,7 @@ use crate::nurbs::proc_surface::{
     TaperReference,
 };
 use crate::sab::{Record, Token};
+use crate::units::tolerance_length;
 use cadmpeg_ir::attributes::AttributeTarget;
 use cadmpeg_ir::eval::edge_range::snap_to_domain;
 use cadmpeg_ir::geometry::blends::{
@@ -3965,8 +3966,7 @@ pub(super) fn emit_vertices_dense(
             if reach.has_index(view, pi, R_POINT) {
                 let vertex_id = <VertexId>::from(id_cache.for_pos(canon, i));
                 out.vertices.push(Vertex {
-                    tolerance: entity::evaluated_vertex_tolerance(r)
-                        .and_then(entity::tolerance_length),
+                    tolerance: entity::evaluated_vertex_tolerance(r).and_then(tolerance_length),
                     ..Vertex::new(
                         vertex_id.clone(),
                         <PointId>::from(id_cache.for_index(&view.lookup, pi)),
@@ -4090,7 +4090,7 @@ pub(super) fn emit_edges_dense(
                 CurveId::from(id_cache.for_index(&view.lookup, c))
             }
         });
-        let tolerance = entity::edge_tolerance(r).and_then(entity::tolerance_length);
+        let tolerance = entity::edge_tolerance(r).and_then(tolerance_length);
         if entity::invalid_edge_tolerance(r) {
             count_kind(
                 &mut out.stats.other_record_kinds,

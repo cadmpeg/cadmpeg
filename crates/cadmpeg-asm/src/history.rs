@@ -4,7 +4,7 @@
 
 use crate::kernel_header::{KernelFamily, RefWidth};
 use crate::nurbs::reader::take_tagged_int;
-use crate::sab::{Record, Token};
+use crate::sab::{past_terminator, Record, Token, TERMINATOR_TAG};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::identity_hash::FastBuildHasher;
@@ -76,7 +76,7 @@ pub fn walk_bulletin_boards(
     width: RefWidth,
     mut visit: impl FnMut(BulletinBoardItem),
 ) -> Option<usize> {
-    if bytes.get(position) == Some(&0x11) {
+    if bytes.get(position) == Some(&TERMINATOR_TAG) {
         return Some(position);
     }
     loop {
@@ -878,7 +878,7 @@ pub(crate) const fn holds_active(framed: usize, active: usize, archived: bool) -
 /// Whether the archived record of `bytes[span]` ends at its terminator. Only
 /// the end record of a history, which has no revision, can end without one.
 pub(crate) fn ends_at_terminator(bytes: &[u8], span: &std::ops::Range<usize>) -> bool {
-    bytes.get(span.clone()).and_then(<[u8]>::last) == Some(&0x11)
+    bytes.get(span.clone()).and_then(<[u8]>::last) == Some(&TERMINATOR_TAG)
 }
 
 /// Frame the active records and every archived record of a history stream.
@@ -1337,8 +1337,15 @@ pub enum StateRecords {
 /// body from the records after it. `None` where no such sequence is stored.
 #[must_use]
 pub fn after_state_separator(bytes: &[u8], mut position: usize, width: RefWidth) -> Option<usize> {
-    (take_tagged_int(bytes, &mut position, 0x04, width)? == 0 && bytes.get(position) == Some(&0x11))
-        .then_some(position + 1)
+    (take_tagged_int(bytes, &mut position, 0x04, width)? == 0
+        && bytes.get(position) == Some(&TERMINATOR_TAG))
+    .then_some(position + 1)
+}
+
+/// The offset of the records of the state whose body ends at `body_end`.
+pub(crate) fn state_records_start(bytes: &[u8], body_end: usize, width: RefWidth) -> usize {
+    let start = past_terminator(bytes, body_end);
+    after_state_separator(bytes, start, width).unwrap_or(start)
 }
 
 /// Frame the records of the state whose bulletin boards end at `state_end`;
@@ -1352,8 +1359,7 @@ pub fn frame_state_records(
     next_delta: Option<usize>,
     width: RefWidth,
 ) -> Result<StateRecords, CodecError> {
-    let start = state_end + usize::from(bytes.get(state_end) == Some(&0x11));
-    let start = after_state_separator(bytes, start, width).unwrap_or(start);
+    let start = state_records_start(bytes, state_end, width);
     let limit = next_delta.map_or(bytes.len(), |offset| offset + 1);
     if start >= limit {
         return Ok(StateRecords::Empty);

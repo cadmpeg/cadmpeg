@@ -9,7 +9,7 @@ use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::{CurveId, PcurveId, VertexId};
-use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
+use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::{
     CoedgeUseCurve, Edge, EdgeCarrier, IncreasingParameterInterval, ParameterInterval, PcurveUse,
     Point, Sense,
@@ -25,8 +25,8 @@ use super::geometry::{
 use super::records::TolerantCoedgeExtension;
 use super::{count_kind, stats, Stats};
 use crate::nurbs::{self, toks::SubtypeTable};
-use crate::sab::{Record, Token};
-use crate::units::{millimetres, LEN_TO_MM};
+use crate::sab::{self, Record, Token};
+use crate::units::{millimetres, tolerance_length, LEN_TO_MM};
 
 /// The records of one decode and what the topology walk found out about them.
 pub(super) trait RecordGraph {
@@ -81,12 +81,8 @@ pub(super) fn evaluated_vertex_tolerance(record: &Record) -> Option<f64> {
     if record.head() != "tvertex" {
         return None;
     }
-    let slot = if matches!(record.chunk(4), Some(Token::Long(_))) {
-        8
-    } else {
-        5
-    };
-    double_at(record, slot)
+    let long_fifth = matches!(record.chunk(4), Some(Token::Long(_)));
+    sab::vertex_tolerance(long_fifth, |chunk| double_at(record, chunk))
 }
 
 /// The tolerance that a `tedge` record stores, in stored units.
@@ -94,24 +90,13 @@ pub(super) fn edge_tolerance(record: &Record) -> Option<f64> {
     if record.head() != "tedge" {
         return None;
     }
-    let slot = if matches!(record.chunk(10), Some(Token::Double(_))) {
-        10
-    } else {
-        11
-    };
-    double_at(record, slot)
-}
-
-/// A stored tolerance as a neutral length.
-pub(super) fn tolerance_length(stored: f64) -> Option<PositiveLength> {
-    PositiveLength::new(stored * LEN_TO_MM)
+    sab::edge_tolerance(|chunk| double_at(record, chunk))
 }
 
 /// Whether a vertex record stores a tolerance that is neither a length nor
 /// unset.
 pub(super) fn invalid_vertex_tolerance(record: &Record) -> bool {
-    evaluated_vertex_tolerance(record)
-        .is_some_and(|value| value != -1.0 && tolerance_length(value).is_none())
+    evaluated_vertex_tolerance(record).is_some_and(sab::is_invalid_vertex_tolerance)
 }
 
 /// Whether an edge record stores a tolerance that is no length.

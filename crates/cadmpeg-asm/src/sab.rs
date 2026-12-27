@@ -14,6 +14,7 @@
 
 use crate::kernel_header::{BinaryHeader, KernelFamily, RefWidth};
 use crate::stream_error::{StreamError, StreamFailure, StreamFormat};
+use crate::units::tolerance_length;
 use cadmpeg_core::decode::{DecodeContext, DepthGuard, View};
 use cadmpeg_core::CodecError;
 use std::borrow::{Borrow, Cow};
@@ -1254,7 +1255,34 @@ fn windows_1252(byte: u8) -> char {
     }
 }
 
-const TERMINATOR_TAG: u8 = 0x11;
+pub(crate) const TERMINATOR_TAG: u8 = 0x11;
+
+/// The offset after the record terminator at `at`, or `at` where there is none.
+pub(crate) fn past_terminator(bytes: &[u8], at: usize) -> usize {
+    at + usize::from(bytes.get(at) == Some(&TERMINATOR_TAG))
+}
+
+/// The chunks that can hold the tolerance of a `tvertex` or `tedge` record.
+pub(crate) const TOLERANCE_CHUNKS: [usize; 4] = [5, 8, 10, 11];
+
+/// The evaluated tolerance of a `tvertex` record in stored units. `double_at`
+/// gives the double of a chunk, and `long_fifth` states that chunk 4 is a long.
+pub(crate) fn vertex_tolerance(
+    long_fifth: bool,
+    double_at: impl Fn(usize) -> Option<f64>,
+) -> Option<f64> {
+    double_at(if long_fifth { 8 } else { 5 })
+}
+
+/// The tolerance of a `tedge` record in stored units.
+pub(crate) fn edge_tolerance(double_at: impl Fn(usize) -> Option<f64>) -> Option<f64> {
+    double_at(10).or_else(|| double_at(11))
+}
+
+/// Whether the stored tolerance of a vertex is neither a length nor unset.
+pub(crate) fn is_invalid_vertex_tolerance(stored: f64) -> bool {
+    stored != -1.0 && tolerance_length(stored).is_none()
+}
 
 /// Class identifier of the untagged naming block (asm.md §2.5).
 const UNTAGGED_NAMING_CLASS_ID: [u8; 16] = [
@@ -1973,9 +2001,7 @@ impl<'b> RecordScanner<'b> {
                     if let Some(boundary) = self.extent.boundary(&self.parts) {
                         let next = match boundary {
                             Boundary::History => start,
-                            Boundary::End => {
-                                pos + usize::from(bytes.get(pos) == Some(&TERMINATOR_TAG))
-                            }
+                            Boundary::End => past_terminator(bytes, pos),
                         };
                         return Ok(RecordScan::Boundary { boundary, next });
                     }

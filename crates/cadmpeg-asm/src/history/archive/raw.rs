@@ -21,17 +21,18 @@ use super::summary::{
     BinderSubtypeMeta, ChunkRef, ChunkSummary, NeedsMaterialization, RecordKindTag, SparseChunk,
 };
 use crate::history::{
-    active_span, after_state_separator, delta_state_offsets, dense_revision_slots,
-    ends_at_terminator, holds_active, read_delta_state, BulletinBoardItem, DeltaStateHeader,
-    DeltaStateView, EntityChange, SnapshotBinding, SnapshotCensus, StateRecordView,
+    active_span, delta_state_offsets, dense_revision_slots, ends_at_terminator, holds_active,
+    read_delta_state, state_records_start, BulletinBoardItem, DeltaStateHeader, DeltaStateView,
+    EntityChange, SnapshotBinding, SnapshotCensus, StateRecordView,
 };
 use crate::kernel_header::RefWidth;
 use crate::sab::{
-    history_section_chain, is_attribute_name, AttributeBase, ChunkClass, Extent, FrameGate,
-    RecordScan, RecordScanner, RecordSink, ScanToken, SessionGate, Token,
+    edge_tolerance, history_section_chain, is_attribute_name, is_invalid_vertex_tolerance,
+    vertex_tolerance, AttributeBase, ChunkClass, Extent, FrameGate, RecordScan, RecordScanner,
+    RecordSink, ScanToken, SessionGate, Token, TOLERANCE_CHUNKS,
 };
 use crate::stream_error::StreamFailure;
-use crate::units::LEN_TO_MM;
+use crate::units::tolerance_length;
 use cadmpeg_core::decode::{
     index_from_u32, u64_from_index, DecodeArena, DecodeContext, DecodeTrace,
 };
@@ -786,8 +787,7 @@ struct RecordIndexer<'t, 'g, 'c, 'a> {
     chunk_index: u64,
     head: [ChunkClass; 5],
     head_refs: [Option<i64>; 5],
-    /// Scalar double values at chunks `[5, 8, 10, 11]` for exact zero-alloc
-    /// `tvertex` / `tedge` tolerance classification at any record size.
+    /// The doubles at [`TOLERANCE_CHUNKS`].
     tol_doubles: [Option<f64>; 4],
     state_bits: u8,
     geometry: GeometryRefState,
@@ -928,23 +928,17 @@ impl<'t, 'g, 'c, 'a> RecordIndexer<'t, 'g, 'c, 'a> {
         } else if summarized {
             flags |= RevisionMeta::SUMMARIZED;
         }
+        let stored = |chunk| {
+            let slot = TOLERANCE_CHUNKS.iter().position(|&at| at == chunk)?;
+            self.tol_doubles[slot]
+        };
         if head == "tvertex" {
-            let tol = if self.state_bits & IDX_CHUNK4_LONG != 0 {
-                self.tol_doubles[1]
-            } else {
-                self.tol_doubles[0]
-            };
-            if tol.is_some_and(|value| {
-                value != -1.0
-                    && cadmpeg_ir::scalar::PositiveLength::new(value * LEN_TO_MM).is_none()
-            }) {
+            let long_fifth = self.state_bits & IDX_CHUNK4_LONG != 0;
+            if vertex_tolerance(long_fifth, stored).is_some_and(is_invalid_vertex_tolerance) {
                 flags |= RevisionMeta::INVALID_TVERTEX_TOL;
             }
         } else if head == "tedge" {
-            let tol = self.tol_doubles[2].or(self.tol_doubles[3]);
-            if tol.is_some_and(|value| {
-                cadmpeg_ir::scalar::PositiveLength::new(value * LEN_TO_MM).is_none()
-            }) {
+            if edge_tolerance(stored).is_some_and(|value| tolerance_length(value).is_none()) {
                 flags |= RevisionMeta::INVALID_TEDGE_TOL;
             }
         }
@@ -1064,12 +1058,11 @@ impl<'b> RecordSink<'b> for RecordIndexer<'_, '_, '_, '_> {
                 self.state_bits |= IDX_CHUNK4_LONG;
             }
             if let Some(Token::Double(tol)) = value {
-                match index {
-                    5 => self.tol_doubles[0] = Some(*tol),
-                    8 => self.tol_doubles[1] = Some(*tol),
-                    10 => self.tol_doubles[2] = Some(*tol),
-                    11 => self.tol_doubles[3] = Some(*tol),
-                    _ => {}
+                if let Some(slot) = TOLERANCE_CHUNKS
+                    .iter()
+                    .position(|&at| u64_from_index(at) == index)
+                {
+                    self.tol_doubles[slot] = Some(*tol);
                 }
             }
             if let Some(tables) = self.tables.as_deref_mut() {
@@ -1244,8 +1237,7 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
                 Err(_) => return Ok(None),
             };
             let first_row = rows.len();
-            let start = body_end + usize::from(bytes.get(body_end) == Some(&0x11));
-            let start = after_state_separator(bytes, start, width).unwrap_or(start);
+            let start = state_records_start(bytes, body_end, width);
             let limit = offsets
                 .get(ordinal + 1)
                 .map_or(bytes.len(), |next| next + 1);

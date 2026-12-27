@@ -5,7 +5,7 @@ use cadmpeg_core::decode::View;
 use cadmpeg_ir::scalar::{PositiveAngle, PositiveLength};
 use cadmpeg_ir::units::Tolerances;
 
-use crate::units::LEN_TO_MM;
+use crate::units::tolerance_length;
 
 /// The kernel family of a stream: the magic of a binary stream names it, and
 /// the end line of a text stream does.
@@ -170,7 +170,7 @@ impl KernelHeader {
     /// is positive and finite.
     #[must_use]
     pub fn linear_tolerance(&self) -> Option<PositiveLength> {
-        PositiveLength::new(self.linear? * LEN_TO_MM)
+        tolerance_length(self.linear?)
     }
 
     /// The normal tolerance, where the stored value is positive and finite.

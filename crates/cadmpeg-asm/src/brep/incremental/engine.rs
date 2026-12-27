@@ -5436,7 +5436,7 @@ impl AsmIncrementalEngine {
     /// 2. Sets `shell.unstated = Some(Unstated::Members)` on the owning shell
     ///    of any withheld face (`O(1)` unlinking via `withheld_face_shell`),
     /// 3. Validates `unknown_record_id` on un-emitted children from
-    ///    `face_children_in_graph` (`given_up.rs:161-164`).
+    ///    [`face_children`].
     fn validate_withheld_and_shell_unstated(
         &mut self,
         delta: &Subphase0Delta,
@@ -5520,8 +5520,6 @@ impl AsmIncrementalEngine {
                     self.state.withheld_face_shell.insert(slot, shell_slot);
                     shells_to_refresh.insert(shell_slot);
                 }
-                // Validate `unknown_record_id` on un-emitted face children identically to
-                // `given_up.rs:161-164` (`face_children_dense`).
                 for (child_slot, child_rec) in face_children(&self.state.graph, slot, rec) {
                     if !self.is_entity_emitted(child_slot) {
                         minter.unknown_record_id(child_rec)?;

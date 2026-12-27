@@ -57,6 +57,7 @@ use crate::brep::{
 use crate::fast_hash::FastMap;
 use crate::nurbs::toks::SubtypeTable;
 use crate::sab::Token;
+use crate::units::tolerance_length;
 
 // ---------------------------------------------------------------------------
 // Subphase 1: Point, Vertex, Surface, RawPcurve
@@ -114,7 +115,7 @@ pub(super) fn compute_vertex_unit(
     }
     entity::vertex_leading_tolerances(kind, rec)?;
     let vertex = Arc::new(Vertex {
-        tolerance: entity::evaluated_vertex_tolerance(rec).and_then(entity::tolerance_length),
+        tolerance: entity::evaluated_vertex_tolerance(rec).and_then(tolerance_length),
         ..Vertex::new(minter.vertex(slot), minter.point(pi))
     });
     Ok(VertexUnitResult {
@@ -848,7 +849,7 @@ pub(super) fn compute_edge_unit(
 
     let edge = Arc::new(Edge {
         ends: Some(EdgeEnds::new(minter.vertex(start), minter.vertex(end))),
-        tolerance: entity::edge_tolerance(r).and_then(entity::tolerance_length),
+        tolerance: entity::edge_tolerance(r).and_then(tolerance_length),
         ..Edge::new(
             edge_id,
             EdgeCarrier::new(curve_id, param_range).map_err(CodecError::malformed)?,
