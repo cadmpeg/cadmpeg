@@ -2,10 +2,10 @@
 use super::body_closures::stable_ref;
 use super::edge_operand_history::SideOneEdge;
 use super::face_boundaries::face_boundary_contexts_for_slots;
-use super::face_resolution::effective_faces;
 use super::reference_edge::side_one_edge;
 use super::selection;
 use crate::design::edge_resolve::shared_edge::common_edges;
+use crate::design::face_resolve::effective_faces;
 use crate::history::topology_cache::TopologyQueryCache;
 use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
 
