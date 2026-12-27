@@ -41,9 +41,12 @@ fn history_only_pair(
     blob_name: &str,
 ) -> DesignBodyBinding {
     DesignBodyBinding::try_from(DesignBodyBindingWire {
-        history_only: true,
         asm_body_key,
         blob_name: blob_name.into(),
+        state: cadmpeg_f3d_native::records::bodies::DesignBodyBindingState {
+            history_only: true,
+            ..Default::default()
+        },
         ..pair_wire(ordinal, suffix)
     })
     .unwrap()

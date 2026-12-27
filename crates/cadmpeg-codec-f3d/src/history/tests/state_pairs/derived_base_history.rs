@@ -44,11 +44,6 @@ fn history(source: &str) -> AsmHistory {
 
 fn binding(entity_suffix: u64, source: &str) -> DesignBodyBinding {
     DesignBodyBinding::try_from(DesignBodyBindingWire {
-        component_owner: None,
-        component_owner_unresolved: false,
-        history_only: true,
-        selector_ordinal: false,
-        consumers: Vec::new(),
         id: format!("{STREAM}:design-body-binding#0"),
         stream: "Design/BulkStream.dat".into(),
         pair_count: 1,
@@ -59,7 +54,14 @@ fn binding(entity_suffix: u64, source: &str) -> DesignBodyBinding {
         entity_suffix_offset: 8,
         blob_name: format!("BREP.{source}.smbh"),
         blob_name_offset: 16,
-        body: None,
+        state: cadmpeg_f3d_native::records::bodies::DesignBodyBindingState {
+            component_owner: None,
+            component_owner_unresolved: false,
+            history_only: true,
+            selector_ordinal: false,
+            consumers: Vec::new(),
+            body: None,
+        },
     })
     .unwrap()
 }

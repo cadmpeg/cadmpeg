@@ -244,11 +244,6 @@ fn ambiguous_scope_histories_use_exact_result_body_sources() {
     .unwrap();
     let binding =
         DesignBodyBinding::try_from(cadmpeg_f3d_native::records::bodies::DesignBodyBindingWire {
-            component_owner: None,
-            component_owner_unresolved: false,
-            history_only: false,
-            selector_ordinal: false,
-            consumers: Vec::new(),
             id: format!("{stream}:design-body-binding#0"),
             stream: "Design/BulkStream.dat".into(),
             pair_count: 1,
@@ -259,7 +254,14 @@ fn ambiguous_scope_histories_use_exact_result_body_sources() {
             entity_suffix_offset: 8,
             blob_name: "BREP.second.smbh".into(),
             blob_name_offset: 16,
-            body: None,
+            state: cadmpeg_f3d_native::records::bodies::DesignBodyBindingState {
+                component_owner: None,
+                component_owner_unresolved: false,
+                history_only: false,
+                selector_ordinal: false,
+                consumers: Vec::new(),
+                body: None,
+            },
         })
         .unwrap();
     let scopes = vec![scope.clone(), next_scope];

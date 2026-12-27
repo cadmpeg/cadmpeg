@@ -93,11 +93,6 @@ fn extrude_history_identity_resolves_only_in_context_component_breps() {
     let binding = |at, entity_suffix, blob_name: &str| {
         cadmpeg_f3d_native::records::bodies::DesignBodyBinding::try_from(
             cadmpeg_f3d_native::records::bodies::DesignBodyBindingWire {
-                component_owner: None,
-                component_owner_unresolved: false,
-                history_only: false,
-                selector_ordinal: false,
-                consumers: Vec::new(),
                 id: cadmpeg_f3d_native::ids::native_design_body_binding_id(design_stream, at),
                 stream: design_stream.into(),
                 pair_count: 1,
@@ -108,7 +103,14 @@ fn extrude_history_identity_resolves_only_in_context_component_breps() {
                 entity_suffix_offset: at + 8,
                 blob_name: blob_name.into(),
                 blob_name_offset: at + 16,
-                body: None,
+                state: cadmpeg_f3d_native::records::bodies::DesignBodyBindingState {
+                    component_owner: None,
+                    component_owner_unresolved: false,
+                    history_only: false,
+                    selector_ordinal: false,
+                    consumers: Vec::new(),
+                    body: None,
+                },
             },
         )
         .unwrap()

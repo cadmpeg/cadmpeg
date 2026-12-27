@@ -2,6 +2,7 @@
 //! The two frames of a solid cut that goes through all on both sides.
 
 use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::bytes::Utf16Controls;
 
 use super::frame_layouts::{
     is_solid_cut, stream_offsets, FixedLayout, ScopeFrame, CLASS_323_THROUGH_ALL,
@@ -95,7 +96,8 @@ fn groups_hold(bytes: &[u8], start: usize, references: &[u32]) -> Option<bool> {
     let at = |offset: usize| start.checked_add(offset);
     let word = |offset: usize| View::u32_le_at(bytes, at(offset)?);
     let reference = |offset: usize| marked_record_reference(bytes, at(offset)?);
-    let (guid, guid_end) = lp_utf16_bounded_view(bytes, at(full::NULL_GUID)?, 36..=36)?;
+    let (guid, guid_end) =
+        lp_utf16_bounded_view(bytes, at(full::NULL_GUID)?, 36..=36, Utf16Controls::Allow)?;
     Some(
         zeros_in(
             bytes,

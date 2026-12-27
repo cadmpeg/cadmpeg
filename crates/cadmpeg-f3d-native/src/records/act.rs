@@ -541,37 +541,76 @@ impl From<ActEntity> for ActEntitySerde {
     }
 }
 
+#[derive(Debug, Clone, PartialEq)]
+struct ActEntryHeader {
+    id: NativeRecordId,
+    byte_offset: u64,
+}
+
+impl ActEntryHeader {
+    fn new(
+        id: String,
+        kind: &str,
+        byte_offset: u64,
+        span: u64,
+        overflow_msg: &str,
+    ) -> Result<Self, String> {
+        let id = NativeRecordId::try_new(id, kind, byte_offset)?;
+        byte_offset.checked_add(span).ok_or(overflow_msg)?;
+        Ok(Self { id, byte_offset })
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct ActWire<S, P> {
+    id: S,
+    ordinal: u32,
+    byte_offset: u64,
+    #[serde(flatten)]
+    payload: P,
+}
+
+fn try_from_act_wire<P, T>(
+    wire: ActWire<String, P>,
+    build: impl FnOnce(String, u32, u64, P) -> Result<T, String>,
+    check_offsets: impl FnOnce(&T) -> bool,
+    offset_err: &str,
+) -> Result<T, String> {
+    let record = build(wire.id, wire.ordinal, wire.byte_offset, wire.payload)?;
+    check_offsets(&record)
+        .then_some(record)
+        .ok_or_else(|| offset_err.into())
+}
+
 /// One GUID in the ordered ACT stream-wide asset/change-version pool.
 #[derive(Debug, PartialEq, Deserialize, Clone)]
 #[serde(try_from = "ActGuidWire")]
 pub struct ActGuid {
-    /// Globally unique deterministic identifier for this native record.
-    id: NativeRecordId,
-    /// Byte offset of the UTF-16 length prefix in the ACT `BulkStream`.
-    byte_offset: u64,
+    header: ActEntryHeader,
     /// Position in the pool in source order; does not assign a GUID to one table entry.
     pub ordinal: u32,
     /// The pooled GUID string.
     pub guid: DesignGuidText,
 }
 
-#[derive(Serialize)]
-struct ActGuidWireRef<'a> {
-    id: &'a str,
-    byte_offset: u64,
+#[derive(Serialize, Deserialize)]
+struct ActGuidPayload<S = String> {
     guid_offset: u64,
-    ordinal: u32,
-    guid: &'a str,
+    guid: S,
 }
+
+type ActGuidWire = ActWire<String, ActGuidPayload>;
 
 impl Serialize for ActGuid {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        ActGuidWireRef {
-            id: self.id.text(),
-            byte_offset: self.byte_offset,
-            guid_offset: self.guid_offset(),
+        ActWire {
+            id: self.header.id.text().as_str(),
             ordinal: self.ordinal,
-            guid: self.guid.as_str(),
+            byte_offset: self.header.byte_offset,
+            payload: ActGuidPayload {
+                guid_offset: self.guid_offset(),
+                guid: self.guid.as_str(),
+            },
         }
         .serialize(serializer)
     }
@@ -579,52 +618,46 @@ impl Serialize for ActGuid {
 
 impl ActGuid {
     pub fn id(&self) -> &String {
-        self.id.text()
+        self.header.id.text()
     }
     pub fn stream(&self) -> &str {
-        self.id.stream()
+        self.header.id.stream()
     }
     pub fn new(id: String, byte_offset: u64, ordinal: u32, guid: String) -> Result<Self, String> {
-        let id = NativeRecordId::try_new(id, "act-guid", byte_offset)?;
-        byte_offset
-            .checked_add(4)
-            .ok_or("ACT GUID byte_offset overflows guid_offset")?;
-        Ok(Self {
+        let header = ActEntryHeader::new(
             id,
+            "act-guid",
             byte_offset,
+            4,
+            "ACT GUID byte_offset overflows guid_offset",
+        )?;
+        Ok(Self {
+            header,
             ordinal,
             guid: guid.try_into()?,
         })
     }
 
     pub fn byte_offset(&self) -> u64 {
-        self.byte_offset
+        self.header.byte_offset
     }
 
     pub fn guid_offset(&self) -> u64 {
-        self.byte_offset + 4
+        self.header.byte_offset + 4
     }
-}
-
-#[derive(Deserialize)]
-#[cfg_attr(test, derive(Serialize))]
-struct ActGuidWire {
-    id: String,
-    byte_offset: u64,
-    guid_offset: u64,
-    ordinal: u32,
-    guid: String,
 }
 
 impl TryFrom<ActGuidWire> for ActGuid {
     type Error = String;
 
     fn try_from(wire: ActGuidWire) -> Result<Self, Self::Error> {
-        let guid = Self::new(wire.id, wire.byte_offset, wire.ordinal, wire.guid)?;
-        if wire.guid_offset != guid.guid_offset() {
-            return Err("ACT GUID guid_offset must follow byte_offset by four bytes".into());
-        }
-        Ok(guid)
+        let guid_offset = wire.payload.guid_offset;
+        try_from_act_wire(
+            wire,
+            |id, ordinal, byte_offset, payload| Self::new(id, byte_offset, ordinal, payload.guid),
+            |guid| guid_offset == guid.guid_offset(),
+            "ACT GUID guid_offset must follow byte_offset by four bytes",
+        )
     }
 }
 
@@ -633,11 +666,13 @@ impl From<ActGuid> for ActGuidWire {
     fn from(guid: ActGuid) -> Self {
         let guid_offset = guid.guid_offset();
         Self {
-            id: guid.id.into_string(),
-            byte_offset: guid.byte_offset,
-            guid_offset,
+            id: guid.header.id.into_string(),
             ordinal: guid.ordinal,
-            guid: guid.guid.into(),
+            byte_offset: guid.header.byte_offset,
+            payload: ActGuidPayload {
+                guid_offset,
+                guid: guid.guid.into(),
+            },
         }
     }
 }
@@ -646,33 +681,31 @@ impl From<ActGuid> for ActGuidWire {
 #[derive(Debug, PartialEq, Deserialize, Clone)]
 #[serde(try_from = "ActTableReferenceWire")]
 pub struct ActTableReference {
-    /// Globally unique deterministic identifier for this native record.
-    id: NativeRecordId,
+    header: ActEntryHeader,
     /// Position in the counted reference run, in source order.
     pub ordinal: u32,
-    /// Byte offset of the reference-presence marker in the ACT `BulkStream`.
-    byte_offset: u64,
     /// Target ACT record index.
     pub target_record: u32,
 }
 
-#[derive(Serialize)]
-struct ActTableReferenceWireRef<'a> {
-    id: &'a str,
-    ordinal: u32,
-    byte_offset: u64,
+#[derive(Serialize, Deserialize)]
+struct ActTableReferencePayload {
     target_record: u32,
     target_record_offset: u64,
 }
 
+type ActTableReferenceWire = ActWire<String, ActTableReferencePayload>;
+
 impl Serialize for ActTableReference {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        ActTableReferenceWireRef {
-            id: self.id.text(),
+        ActWire {
+            id: self.header.id.text().as_str(),
             ordinal: self.ordinal,
-            byte_offset: self.byte_offset,
-            target_record: self.target_record,
-            target_record_offset: self.target_record_offset(),
+            byte_offset: self.header.byte_offset,
+            payload: ActTableReferencePayload {
+                target_record: self.target_record,
+                target_record_offset: self.target_record_offset(),
+            },
         }
         .serialize(serializer)
     }
@@ -680,10 +713,10 @@ impl Serialize for ActTableReference {
 
 impl ActTableReference {
     pub fn id(&self) -> &String {
-        self.id.text()
+        self.header.id.text()
     }
     pub fn stream(&self) -> &str {
-        self.id.stream()
+        self.header.id.stream()
     }
     pub fn new(
         id: String,
@@ -691,46 +724,42 @@ impl ActTableReference {
         byte_offset: u64,
         target_record: u32,
     ) -> Result<Self, String> {
-        let id = NativeRecordId::try_new(id, "act-table-reference", byte_offset)?;
-        byte_offset
-            .checked_add(1)
-            .ok_or("ACT table reference byte_offset overflows target_record_offset")?;
-        Ok(Self {
+        let header = ActEntryHeader::new(
             id,
-            ordinal,
+            "act-table-reference",
             byte_offset,
+            1,
+            "ACT table reference byte_offset overflows target_record_offset",
+        )?;
+        Ok(Self {
+            header,
+            ordinal,
             target_record,
         })
     }
 
     pub fn byte_offset(&self) -> u64 {
-        self.byte_offset
+        self.header.byte_offset
     }
 
     fn target_record_offset(&self) -> u64 {
-        self.byte_offset + 1
+        self.header.byte_offset + 1
     }
-}
-
-#[derive(Deserialize)]
-#[cfg_attr(test, derive(Serialize))]
-struct ActTableReferenceWire {
-    id: String,
-    ordinal: u32,
-    byte_offset: u64,
-    target_record: u32,
-    target_record_offset: u64,
 }
 
 impl TryFrom<ActTableReferenceWire> for ActTableReference {
     type Error = String;
 
     fn try_from(wire: ActTableReferenceWire) -> Result<Self, Self::Error> {
-        let reference = Self::new(wire.id, wire.ordinal, wire.byte_offset, wire.target_record)?;
-        if wire.target_record_offset != reference.target_record_offset() {
-            return Err("ACT table reference target_record_offset must follow byte_offset".into());
-        }
-        Ok(reference)
+        let target_record_offset = wire.payload.target_record_offset;
+        try_from_act_wire(
+            wire,
+            |id, ordinal, byte_offset, payload| {
+                Self::new(id, ordinal, byte_offset, payload.target_record)
+            },
+            |reference| target_record_offset == reference.target_record_offset(),
+            "ACT table reference target_record_offset must follow byte_offset",
+        )
     }
 }
 
@@ -739,11 +768,13 @@ impl From<ActTableReference> for ActTableReferenceWire {
     fn from(reference: ActTableReference) -> Self {
         let target_record_offset = reference.target_record_offset();
         Self {
-            id: reference.id.into_string(),
+            id: reference.header.id.into_string(),
             ordinal: reference.ordinal,
-            byte_offset: reference.byte_offset,
-            target_record: reference.target_record,
-            target_record_offset,
+            byte_offset: reference.header.byte_offset,
+            payload: ActTableReferencePayload {
+                target_record: reference.target_record,
+                target_record_offset,
+            },
         }
     }
 }
@@ -752,34 +783,34 @@ impl From<ActTableReference> for ActTableReferenceWire {
 #[derive(Debug, PartialEq, Deserialize, Clone)]
 #[serde(try_from = "ActRegistryChannelWire")]
 pub struct ActRegistryChannel {
-    id: NativeRecordId,
+    header: ActEntryHeader,
     pub ordinal: u32,
-    byte_offset: u64,
     name: String,
     pub guid: DesignGuidText,
 }
 
-#[derive(Serialize)]
-struct ActRegistryChannelWireRef<'a> {
-    id: &'a str,
-    ordinal: u32,
-    byte_offset: u64,
-    name: &'a str,
+#[derive(Serialize, Deserialize)]
+struct ActRegistryChannelPayload<S = String> {
+    name: S,
     name_offset: u64,
-    guid: &'a str,
+    guid: S,
     guid_offset: u64,
 }
 
+type ActRegistryChannelWire = ActWire<String, ActRegistryChannelPayload>;
+
 impl Serialize for ActRegistryChannel {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        ActRegistryChannelWireRef {
-            id: self.id.text(),
+        ActWire {
+            id: self.header.id.text().as_str(),
             ordinal: self.ordinal,
-            byte_offset: self.byte_offset,
-            name: &self.name,
-            name_offset: self.name_offset(),
-            guid: self.guid.as_str(),
-            guid_offset: self.guid_offset(),
+            byte_offset: self.header.byte_offset,
+            payload: ActRegistryChannelPayload {
+                name: self.name.as_str(),
+                name_offset: self.name_offset(),
+                guid: self.guid.as_str(),
+                guid_offset: self.guid_offset(),
+            },
         }
         .serialize(serializer)
     }
@@ -787,10 +818,10 @@ impl Serialize for ActRegistryChannel {
 
 impl ActRegistryChannel {
     pub fn id(&self) -> &String {
-        self.id.text()
+        self.header.id.text()
     }
     pub fn stream(&self) -> &str {
-        self.id.stream()
+        self.header.id.stream()
     }
     pub fn new(
         id: String,
@@ -799,59 +830,48 @@ impl ActRegistryChannel {
         name: String,
         guid: String,
     ) -> Result<Self, String> {
-        let id = NativeRecordId::try_new(id, "act-registry-channel", byte_offset)?;
         validate_act_channel_name(&name)?;
-        byte_offset
-            .checked_add(8 + u64_from_index(name.len()))
-            .ok_or("ACT registry offset overflow")?;
-        Ok(Self {
+        let header = ActEntryHeader::new(
             id,
-            ordinal,
+            "act-registry-channel",
             byte_offset,
+            8 + u64_from_index(name.len()),
+            "ACT registry offset overflow",
+        )?;
+        Ok(Self {
+            header,
+            ordinal,
             name,
             guid: guid.try_into()?,
         })
     }
     pub fn byte_offset(&self) -> u64 {
-        self.byte_offset
+        self.header.byte_offset
     }
     pub fn name(&self) -> &str {
         &self.name
     }
     fn name_offset(&self) -> u64 {
-        self.byte_offset + 4
+        self.header.byte_offset + 4
     }
     pub fn guid_offset(&self) -> u64 {
-        self.byte_offset + 8 + u64_from_index(self.name.len())
+        self.header.byte_offset + 8 + u64_from_index(self.name.len())
     }
-}
-
-#[derive(Deserialize)]
-#[cfg_attr(test, derive(Serialize))]
-struct ActRegistryChannelWire {
-    id: String,
-    ordinal: u32,
-    byte_offset: u64,
-    name: String,
-    name_offset: u64,
-    guid: String,
-    guid_offset: u64,
 }
 
 impl TryFrom<ActRegistryChannelWire> for ActRegistryChannel {
     type Error = String;
     fn try_from(wire: ActRegistryChannelWire) -> Result<Self, Self::Error> {
-        let channel = Self::new(
-            wire.id,
-            wire.ordinal,
-            wire.byte_offset,
-            wire.name,
-            wire.guid,
-        )?;
-        if wire.name_offset != channel.name_offset() || wire.guid_offset != channel.guid_offset() {
-            return Err("ACT registry offsets must follow the stored name layout".into());
-        }
-        Ok(channel)
+        let name_offset = wire.payload.name_offset;
+        let guid_offset = wire.payload.guid_offset;
+        try_from_act_wire(
+            wire,
+            |id, ordinal, byte_offset, payload| {
+                Self::new(id, ordinal, byte_offset, payload.name, payload.guid)
+            },
+            |channel| name_offset == channel.name_offset() && guid_offset == channel.guid_offset(),
+            "ACT registry offsets must follow the stored name layout",
+        )
     }
 }
 
@@ -861,13 +881,15 @@ impl From<ActRegistryChannel> for ActRegistryChannelWire {
         let name_offset = channel.name_offset();
         let guid_offset = channel.guid_offset();
         Self {
-            id: channel.id.into_string(),
+            id: channel.header.id.into_string(),
             ordinal: channel.ordinal,
-            byte_offset: channel.byte_offset,
-            name: channel.name,
-            name_offset,
-            guid: channel.guid.as_str().into(),
-            guid_offset,
+            byte_offset: channel.header.byte_offset,
+            payload: ActRegistryChannelPayload {
+                name: channel.name,
+                name_offset,
+                guid: channel.guid.as_str().into(),
+                guid_offset,
+            },
         }
     }
 }

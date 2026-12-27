@@ -4675,9 +4675,8 @@ fn resolved_spatial_extrude_profile_selection(
         .into_iter()
         .map(|member| {
             let (primary, secondary) = picked_curve(member)?;
-            let curve = cadmpeg_f3d_native::ids::neutral_spatial_sketch_curve_id(
-                &sketch.id, primary, secondary,
-            );
+            let curve =
+                cadmpeg_f3d_native::ids::neutral_sketch_curve_id(&sketch.id, primary, secondary);
             let mut using = loops_using(&sketch.profiles, &curve);
             using.next().filter(|_| using.next().is_none())
         })
@@ -6551,7 +6550,7 @@ fn resolve_entity_selection_path(
         let curves = curve_ids
             .into_iter()
             .map(|(primary, secondary)| {
-                cadmpeg_f3d_native::ids::neutral_spatial_sketch_curve_id(
+                cadmpeg_f3d_native::ids::neutral_sketch_curve_id(
                     &spatial_sketch,
                     primary,
                     secondary,
@@ -6621,7 +6620,7 @@ fn spatial_curve_entity<'a>(
     spatial_entities: &'a [crate::design::sketches::SpatialSketchEntity],
 ) -> Option<&'a crate::design::sketches::SpatialSketchEntity> {
     let curve = name.sole_of(curve_identities)?;
-    let entity_id = cadmpeg_f3d_native::ids::neutral_spatial_sketch_curve_id(
+    let entity_id = cadmpeg_f3d_native::ids::neutral_sketch_curve_id(
         &spatial_sketch.id,
         curve.primary_id.get(),
         curve.secondary_id,
@@ -7725,7 +7724,7 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
         else {
             continue;
         };
-        let entity = cadmpeg_f3d_native::ids::neutral_spatial_sketch_curve_id(
+        let entity = cadmpeg_f3d_native::ids::neutral_sketch_curve_id(
             &spatial_sketch_id,
             curve.primary_id.get(),
             curve.secondary_id,
@@ -7985,7 +7984,7 @@ fn loft_spatial_section(
                         entry.primary_id
                     ));
                 }
-                let entity_id = cadmpeg_f3d_native::ids::neutral_spatial_sketch_curve_id(
+                let entity_id = cadmpeg_f3d_native::ids::neutral_sketch_curve_id(
                     &spatial_sketch.id,
                     curve.primary_id.get(),
                     curve.secondary_id,

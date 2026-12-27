@@ -31,8 +31,27 @@ struct StateLink {
     previous: Option<i64>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PredecessorRule {
+    TransitionOrHeader,
+    HeaderOnly,
+}
+
+impl PredecessorRule {
+    fn select(self, state: &AsmDeltaState, header: Option<i64>) -> Option<i64> {
+        match self {
+            Self::TransitionOrHeader => StateFollows::of(state, header).state(),
+            Self::HeaderOnly => header,
+        }
+    }
+}
+
 impl HistoryLinks {
     pub fn new(history: &AsmHistory) -> Self {
+        Self::new_with(history, PredecessorRule::TransitionOrHeader)
+    }
+
+    pub fn new_with(history: &AsmHistory, rule: PredecessorRule) -> Self {
         let states = history.states();
         let mut nodes = FastMap::with_capacity_and_hasher(
             states.len(),
@@ -49,7 +68,7 @@ impl HistoryLinks {
                 .next_ref
                 .and_then(|node| nodes.get(&node).copied().flatten());
             let header = linked.map(|index| states[index].state_id);
-            let previous = StateFollows::of(state, header).state();
+            let previous = rule.select(state, header);
             Some((
                 id,
                 StateLink {
@@ -207,15 +226,23 @@ pub fn scope_state_pair<'a>(
     )
 }
 
-pub fn effective_scope_previous_history_state_id(
+fn scope_previous_history_state_id_by(
     scope: &crate::records::feature::scope::DesignParameterScope,
     histories: &[AsmHistory],
+    previous_id: fn(&AsmHistory, &AsmDeltaState) -> Option<i64>,
 ) -> Option<i64> {
     scope.previous_history_state_id().or_else(|| {
         let state_id = scope.history_state_id()?;
         let (history, state) = unique_history_state(histories, state_id)?;
-        transition_or_header_previous_state_id(history, state)
+        previous_id(history, state)
     })
+}
+
+pub fn effective_scope_previous_history_state_id(
+    scope: &crate::records::feature::scope::DesignParameterScope,
+    histories: &[AsmHistory],
+) -> Option<i64> {
+    scope_previous_history_state_id_by(scope, histories, transition_or_header_previous_state_id)
 }
 
 #[derive(Clone, Copy)]
@@ -431,22 +458,14 @@ pub fn scope_states<S: ::std::hash::BuildHasher>(
 }
 
 pub fn bound_history_index(histories: &[AsmHistory], id: &str) -> Option<usize> {
-    let mut matching = histories
-        .iter()
-        .enumerate()
-        .filter(|(_, history)| history.id == id);
-    let (index, _) = matching.next()?;
-    matching.next().is_none().then_some(index)
+    crate::sole_position(histories, |history| history.id == id)
 }
 
 pub fn header_scope_previous_history_state_id(
     scope: &crate::records::feature::scope::DesignParameterScope,
     histories: &[AsmHistory],
 ) -> Option<i64> {
-    scope.previous_history_state_id().or_else(|| {
-        let (history, state) = unique_history_state(histories, scope.history_state_id()?)?;
-        header_previous_state_id(history, state)
-    })
+    scope_previous_history_state_id_by(scope, histories, header_previous_state_id)
 }
 
 pub fn unique_history_state_pair(
@@ -458,7 +477,7 @@ pub fn unique_history_state_pair(
         histories,
         state_id,
         previous_state_id,
-        transition_or_header_previous_state_id,
+        PredecessorRule::TransitionOrHeader,
     )
 }
 
@@ -471,7 +490,7 @@ pub fn unique_header_history_state_pair(
         histories,
         state_id,
         previous_state_id,
-        header_previous_state_id,
+        PredecessorRule::HeaderOnly,
     )
 }
 
@@ -479,19 +498,20 @@ pub fn unique_state_pair_by(
     histories: &[AsmHistory],
     state_id: i64,
     previous_state_id: i64,
-    predecessor: fn(&AsmHistory, &AsmDeltaState) -> Option<i64>,
+    rule: PredecessorRule,
 ) -> Option<(&AsmHistory, &AsmDeltaState, &AsmDeltaState)> {
-    let mut direct = histories.iter().filter_map(|history| {
-        state_pair_by(history, state_id, previous_state_id, true, predecessor)
-    });
-    if let Some(pair) = direct.next() {
-        return direct.next().is_none().then_some(pair);
-    }
-    let mut matches = histories.iter().filter_map(|history| {
-        state_pair_by(history, state_id, previous_state_id, false, predecessor)
-    });
-    let pair = matches.next()?;
-    matches.next().is_none().then_some(pair)
+    let links = histories
+        .iter()
+        .map(|history| HistoryLinks::new_with(history, rule))
+        .collect::<Vec<_>>();
+    let holders = pair_holders(links.iter().enumerate(), state_id, previous_state_id);
+    let &[index] = holders.as_slice() else {
+        return None;
+    };
+    let (state, previous) = links[index].pair(state_id, previous_state_id)?;
+    let history = &histories[index];
+    let states = history.states();
+    Some((history, &states[state], &states[previous]))
 }
 
 pub fn history_state_pair(
@@ -505,7 +525,7 @@ pub fn history_state_pair(
         state_id,
         previous_state_id,
         require_direct,
-        transition_or_header_previous_state_id,
+        PredecessorRule::TransitionOrHeader,
     )
 }
 
@@ -514,29 +534,15 @@ pub fn state_pair_by(
     state_id: i64,
     previous_state_id: i64,
     require_direct: bool,
-    predecessor: fn(&AsmHistory, &AsmDeltaState) -> Option<i64>,
+    rule: PredecessorRule,
 ) -> Option<(&AsmHistory, &AsmDeltaState, &AsmDeltaState)> {
-    let mut states = history
-        .states()
-        .iter()
-        .filter(|state| state.state_id == state_id);
-    let state = states.next()?;
-    if states.next().is_some()
-        || (require_direct && predecessor(history, state) != Some(previous_state_id))
-    {
+    let links = HistoryLinks::new_with(history, rule);
+    if require_direct && !links.follows(state_id, previous_state_id) {
         return None;
     }
-    let mut previous_states = history
-        .states()
-        .iter()
-        .filter(|state| state.state_id == previous_state_id);
-    let previous = previous_states.next()?;
-    if previous_states.next().is_some()
-        || (!require_direct && !state_reaches_by(history, state, previous_state_id, predecessor))
-    {
-        return None;
-    }
-    Some((history, state, previous))
+    let (state, previous) = links.pair(state_id, previous_state_id)?;
+    let states = history.states();
+    Some((history, &states[state], &states[previous]))
 }
 
 pub fn insert_scope_history_binding<S: ::std::hash::BuildHasher>(
@@ -554,39 +560,35 @@ pub fn history_state_reaches(
     state: &AsmDeltaState,
     previous_state_id: i64,
 ) -> bool {
-    if state.state_id == previous_state_id {
-        return true;
-    }
-    let Some(next) = transition_or_header_previous_state_id(history, state) else {
-        return false;
-    };
-    HistoryLinks::new(history)
-        .pair(next, previous_state_id)
-        .is_some()
+    state_reaches_by(
+        history,
+        state,
+        previous_state_id,
+        PredecessorRule::TransitionOrHeader,
+    )
 }
 
 pub fn state_reaches_by(
     history: &AsmHistory,
     state: &AsmDeltaState,
     previous_state_id: i64,
-    predecessor: fn(&AsmHistory, &AsmDeltaState) -> Option<i64>,
+    rule: PredecessorRule,
 ) -> bool {
-    let mut current = state;
-    let mut states = None;
-    for _ in 0..=history.states().len() {
-        if current.state_id == previous_state_id {
-            return true;
-        }
-        let Some(previous_state_id) = predecessor(history, current) else {
-            return false;
-        };
-        let index = states.get_or_insert_with(|| history_state_index(history));
-        let Some(Some(previous)) = index.remove(&previous_state_id) else {
-            return false;
-        };
-        current = previous;
+    if state.state_id == previous_state_id {
+        return true;
     }
-    false
+    let next = match rule {
+        PredecessorRule::TransitionOrHeader => {
+            transition_or_header_previous_state_id(history, state)
+        }
+        PredecessorRule::HeaderOnly => header_previous_state_id(history, state),
+    };
+    let Some(next) = next else {
+        return false;
+    };
+    HistoryLinks::new_with(history, rule)
+        .pair(next, previous_state_id)
+        .is_some()
 }
 
 pub fn header_previous_state_id(history: &AsmHistory, state: &AsmDeltaState) -> Option<i64> {

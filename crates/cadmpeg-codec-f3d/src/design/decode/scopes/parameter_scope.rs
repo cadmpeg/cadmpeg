@@ -13,6 +13,7 @@ use super::shared_frames::zeros_in;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
+use cadmpeg_f3d_native::bytes::Utf16Controls;
 
 use super::assembly_alignment::exact_assembly_alignment_with_types;
 use super::axial_assembly::bind_axial_assembly_operand_targets;
@@ -2579,20 +2580,27 @@ fn parse_registered_parameter_scope(
         let move_face_frame = type_family.as_ref().map_or_else(
             || {
                 kind_offsets.clone().any(|at| {
-                    cadmpeg_f3d_native::bytes::lp_utf16_bounded_view_no_control(bytes, at, 1..=256)
-                        .is_some_and(|(kind_view, _)| {
-                            let kind = kind_view.to_owned_string();
-                            scope_feature_kind(&kind, None)
-                                == Some(scope::DesignFeatureKind::MoveFace)
-                        })
+                    cadmpeg_f3d_native::bytes::lp_utf16_bounded_view(
+                        bytes,
+                        at,
+                        1..=256,
+                        Utf16Controls::Reject,
+                    )
+                    .is_some_and(|(kind_view, _)| {
+                        let kind = kind_view.to_owned_string();
+                        scope_feature_kind(&kind, None) == Some(scope::DesignFeatureKind::MoveFace)
+                    })
                 })
             },
             |family| *family == scope::DesignFeatureKind::MoveFace,
         );
         for at in kind_offsets {
-            let Some((kind_view, kind_end)) =
-                cadmpeg_f3d_native::bytes::lp_utf16_bounded_view_no_control(bytes, at, 1..=256)
-            else {
+            let Some((kind_view, kind_end)) = cadmpeg_f3d_native::bytes::lp_utf16_bounded_view(
+                bytes,
+                at,
+                1..=256,
+                Utf16Controls::Reject,
+            ) else {
                 continue;
             };
             let Some(tail_length) = paired_at.checked_sub(kind_end) else {

@@ -12,6 +12,7 @@
 use crate::design::decode::scopes::shared_frames::zeros_in;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::bytes::Utf16Controls;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::up_axis::UpAxis;
 
@@ -21,9 +22,7 @@ use crate::layout::asset_settings_v0 as first_form;
 use crate::layout::base_feature_asset_settings as settings;
 use crate::loss::F3dLossCode;
 use crate::metastream::IndexedRecordOffsets;
-use cadmpeg_f3d_native::bytes::{
-    local_reference_target, lp_utf16_bounded_view_no_control, TYPED_LOCAL_REFERENCE_LEN,
-};
+use cadmpeg_f3d_native::bytes::{local_reference_target, TYPED_LOCAL_REFERENCE_LEN};
 
 const RECORD_INDEX: u32 = 0;
 const PLAIN_REFERENCE_LEN: usize = 11;
@@ -155,7 +154,8 @@ fn client_type_names_len(record: &[u8], at: usize) -> Option<usize> {
     let names = at.checked_add(4)?;
     let mut end = names;
     for _ in 0..View::u32_le_at(record, at)? {
-        (_, end) = lp_utf16_bounded_view_no_control(record, end, 1..=CLIENT_TYPE_UNITS)?;
+        (_, end) =
+            lp_utf16_bounded_view(record, end, 1..=CLIENT_TYPE_UNITS, Utf16Controls::Reject)?;
     }
     end.checked_sub(names)
 }

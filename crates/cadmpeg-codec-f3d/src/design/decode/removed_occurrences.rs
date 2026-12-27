@@ -2,6 +2,7 @@
 //! Component occurrences that a Remove takes out of the product.
 
 use crate::design::decode::scopes::shared_frames::zeros_in;
+use cadmpeg_f3d_native::bytes::Utf16Controls;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::container::ContainerRole;
@@ -27,10 +28,7 @@ use crate::layout::{remove_instance_prefix as prefix, remove_instance_state_run 
 use crate::loss::F3dLossCode;
 use crate::metastream::{MetaStream, PrimaryRecordFrame, RecordIndex, MODERN_SERIALIZER_MAGIC};
 use cadmpeg_f3d_native::bytes::utf16::Utf16View;
-use cadmpeg_f3d_native::bytes::{
-    lp_utf16_bounded_view, lp_utf16_bounded_view_no_control, take_reference,
-    TYPED_LOCAL_REFERENCE_LEN,
-};
+use cadmpeg_f3d_native::bytes::{lp_utf16_bounded_view, take_reference, TYPED_LOCAL_REFERENCE_LEN};
 use cadmpeg_f3d_native::records::entity_header::{DesignFeatureTimeline, SegmentTypeData};
 use cadmpeg_f3d_native::records::feature::assembly_features::{
     DesignComponentOccurrence, DERIVED_INSTANCE_RELATION_TYPE_GUID, OCCURRENCE_PLACEMENT_TYPE_GUID,
@@ -643,13 +641,13 @@ pub(super) struct RemovalKey<'a> {
 pub(super) fn removal_key(record: &[u8]) -> Option<RemovalKey<'_>> {
     let length = 36_u32.to_le_bytes();
     let mut keys = memchr::memmem::find_iter(record, &length).filter_map(|key_at| {
-        let (key, zeros_at) = lp_utf16_bounded_view(record, key_at, 36..=36)?;
+        let (key, zeros_at) = lp_utf16_bounded_view(record, key_at, 36..=36, Utf16Controls::Allow)?;
         let history_at = zeros_at.checked_add(KEY_ZEROS)?;
         let kind_at = history_at.checked_add(run::KIND_LENGTH - run::HISTORY_STATE)?;
         if !key.is_guid_hyphenated() || record.get(zeros_at..history_at)? != [0; KEY_ZEROS] {
             return None;
         }
-        let (_, kind_end) = lp_utf16_bounded_view_no_control(record, kind_at, 1..=64)?;
+        let (_, kind_end) = lp_utf16_bounded_view(record, kind_at, 1..=64, Utf16Controls::Reject)?;
         Some(RemovalKey {
             at: key_at,
             key,

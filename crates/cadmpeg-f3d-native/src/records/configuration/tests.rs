@@ -95,4 +95,41 @@ fn configuration_table_mutators_reject_duplicate_component_names() {
     assert_eq!(payload, before);
 }
 
+#[test]
+fn configuration_table_mutators_report_missing_targets() {
+    let mut payload = table_document(
+        "1",
+        &[("H", object_target("202", "UserParameterValue"))],
+        &[("r", "Row", vec![])],
+        &["r"],
+    )
+    .as_object()
+    .unwrap()
+    .clone();
+    let before = payload.clone();
+    assert!(!super::table::rename_ids(
+        &mut payload,
+        99,
+        ("1", "2"),
+        ("r", "s")
+    ));
+    assert!(!super::table::set_row_name(
+        &mut payload,
+        0,
+        "missing",
+        "New"
+    ));
+    assert!(!super::table::set_cell(
+        &mut payload,
+        0,
+        "missing",
+        "H",
+        None
+    ));
+    assert!(!super::table::push_row(&mut payload, 99, json!({})));
+    assert!(!super::table::remove_row(&mut payload, 0, "missing"));
+    assert!(!super::table::set_row_order(&mut payload, 99, &["r"]));
+    assert_eq!(payload, before);
+}
+
 mod admission;

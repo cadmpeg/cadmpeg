@@ -44,11 +44,17 @@ impl<'a> FaceBoundaries<'a> {
 
     pub fn stated_edges(&self, face: i64) -> impl Iterator<Item = i64> + '_ {
         self.face_loops
-            .members(face)
+            .sole(face)
+            .map(|relation| relation.member_refs.as_slice())
             .unwrap_or_default()
             .iter()
-            .flat_map(move |&loop_| self.loop_coedges.members(loop_).unwrap_or_default())
-            .filter_map(move |&coedge| self.coedges.get(coedge))
+            .flat_map(move |&loop_| {
+                self.loop_coedges
+                    .sole(loop_)
+                    .map(|relation| relation.member_refs.as_slice())
+                    .unwrap_or_default()
+            })
+            .filter_map(move |&coedge| self.coedges.sole(coedge))
             .map(|coedge| coedge.edge)
     }
 

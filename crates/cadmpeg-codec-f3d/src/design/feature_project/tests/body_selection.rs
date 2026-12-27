@@ -10,11 +10,6 @@ pub(in crate::design::feature_project) fn fixture() -> (DesignParameterScope, De
     )
     .unwrap();
     let binding = DesignBodyBinding::try_from(DesignBodyBindingWire {
-        component_owner: None,
-        component_owner_unresolved: false,
-        history_only: false,
-        selector_ordinal: false,
-        consumers: Vec::new(),
         id: "f3d:Design/BulkStream.dat:design-body-binding#10".to_owned(),
         stream: "Design/BulkStream.dat".to_owned(),
         pair_count: 1,
@@ -25,7 +20,14 @@ pub(in crate::design::feature_project) fn fixture() -> (DesignParameterScope, De
         entity_suffix_offset: 18,
         blob_name: "BREP.body".to_owned(),
         blob_name_offset: 30,
-        body: Some(cadmpeg_ir::ids::BodyId::try_from("f3d:model:body#1").unwrap()),
+        state: cadmpeg_f3d_native::records::bodies::DesignBodyBindingState {
+            component_owner: None,
+            component_owner_unresolved: false,
+            history_only: false,
+            selector_ordinal: false,
+            consumers: Vec::new(),
+            body: Some(cadmpeg_ir::ids::BodyId::try_from("f3d:model:body#1").unwrap()),
+        },
     })
     .unwrap();
     (scope, binding)

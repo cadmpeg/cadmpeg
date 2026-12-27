@@ -1696,7 +1696,28 @@ fn face_carrier_walker_matches_full_topology_identity_faces() {
 
 #[test]
 fn memberships_apply_rejects_invalid_body_design_links() {
-    let mut absent = AsmHistoricalTransition::default();
+    let empty_transition = || AsmHistoricalTransition {
+        geometry_unchanged: false,
+        previous_state_id: None,
+        records: AsmHistoricalEntityDelta::default(),
+        topology: AsmHistoricalTopologyDelta {
+            bodies: AsmHistoricalEntityDelta::default(),
+            regions: AsmHistoricalEntityDelta::default(),
+            shells: AsmHistoricalEntityDelta::default(),
+            faces: AsmHistoricalEntityDelta::default(),
+            loops: AsmHistoricalEntityDelta::default(),
+            coedges: AsmHistoricalEntityDelta::default(),
+            edges: AsmHistoricalEntityDelta::default(),
+            vertices: AsmHistoricalEntityDelta::default(),
+            points: AsmHistoricalEntityDelta::default(),
+            surfaces: AsmHistoricalEntityDelta::default(),
+            curves: AsmHistoricalEntityDelta::default(),
+            pcurves: AsmHistoricalEntityDelta::default(),
+        },
+        record_revisions: Vec::new(),
+        rows: AsmHistoricalRowsDelta::default(),
+    };
+    let mut absent = empty_transition();
     absent.rows.body_design_links.removed.push(42);
     let mut membership = membership::Memberships::default();
     let mut topo = AsmHistoricalTopology::default();
@@ -1706,7 +1727,7 @@ fn memberships_apply_rejects_invalid_body_design_links() {
         Err(AsmTransitionError::RemovedRowAbsent)
     );
 
-    let mut unsorted = AsmHistoricalTransition::default();
+    let mut unsorted = empty_transition();
     unsorted.rows.body_design_links.set = vec![
         AsmHistoricalBodyDesignLink {
             body: 2,

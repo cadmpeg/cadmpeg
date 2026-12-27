@@ -1437,23 +1437,26 @@ fn push_body_map_bindings(
                 entity_suffix_offset: u64_from_index(binding.entity_suffix_offset()),
                 blob_name: record.blob_name.clone(),
                 blob_name_offset: u64_from_index(record.blob_name_offset),
-                body: body.cloned(),
-                component_owner: effective_owner
-                    .and_then(super::component_bodies::OwnerResolution::admitted)
-                    .cloned(),
-                component_owner_unresolved: effective_owner
-                    .is_some_and(|owner| owner.admitted().is_none()),
-                history_only,
-                selector_ordinal,
-                consumers: consumers
-                    .filter(|_| history_only)
-                    .map(|consumers| consumers.iter().copied().collect())
-                    .unwrap_or_default(),
+                state: cadmpeg_f3d_native::records::bodies::DesignBodyBindingState {
+                    body: body.cloned(),
+                    component_owner: effective_owner
+                        .and_then(super::component_bodies::OwnerResolution::admitted)
+                        .cloned(),
+                    component_owner_unresolved: effective_owner
+                        .is_some_and(|owner| owner.admitted().is_none()),
+                    history_only,
+                    selector_ordinal,
+                    consumers: consumers
+                        .filter(|_| history_only)
+                        .map(|consumers| consumers.iter().copied().collect())
+                        .unwrap_or_default(),
+                },
             });
         }
         for mut pair in pairs {
             // A body that two selectors name belongs to the lower one.
-            pair.body
+            pair.state
+                .body
                 .take_if(|body| lowest.get(body) != Some(&pair.asm_body_key));
             out.push(DesignBodyBinding::try_from(pair).map_err(CodecError::Malformed)?);
         }

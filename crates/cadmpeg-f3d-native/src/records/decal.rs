@@ -184,6 +184,13 @@ pub struct DesignDecalPrefix {
     pub target_group_record_index: u32,
 }
 
+struct DecalScopeOffsets {
+    asset_reference: usize,
+    scope_code: usize,
+    target_group_reference: usize,
+    len: usize,
+}
+
 impl DesignDecalScopeLayout {
     pub const ALL: [Self; 4] = [
         Self::Compact,
@@ -200,50 +207,54 @@ impl DesignDecalScopeLayout {
         matches!(self, Self::Extended | Self::TypedExtended)
     }
 
-    pub const fn asset_reference(self) -> usize {
+    const fn offsets(self) -> DecalScopeOffsets {
         match self {
-            Self::Compact => crate::layout::design_decal_scope_prefix::ASSET_REFERENCE,
-            Self::Extended => crate::layout::design_decal_scope_extended_prefix::ASSET_REFERENCE,
-            Self::TypedCompact => crate::layout::design_decal_scope_typed_prefix::ASSET_REFERENCE,
-            Self::TypedExtended => {
-                crate::layout::design_decal_scope_typed_extended_prefix::ASSET_REFERENCE
-            }
+            Self::Compact => DecalScopeOffsets {
+                asset_reference: crate::layout::design_decal_scope_prefix::ASSET_REFERENCE,
+                scope_code: crate::layout::design_decal_scope_prefix::SCOPE_CODE,
+                target_group_reference:
+                    crate::layout::design_decal_scope_prefix::TARGET_GROUP_REFERENCE,
+                len: crate::layout::design_decal_scope_prefix::LEN,
+            },
+            Self::Extended => DecalScopeOffsets {
+                asset_reference: crate::layout::design_decal_scope_extended_prefix::ASSET_REFERENCE,
+                scope_code: crate::layout::design_decal_scope_extended_prefix::SCOPE_CODE,
+                target_group_reference:
+                    crate::layout::design_decal_scope_extended_prefix::TARGET_GROUP_REFERENCE,
+                len: crate::layout::design_decal_scope_extended_prefix::LEN,
+            },
+            Self::TypedCompact => DecalScopeOffsets {
+                asset_reference: crate::layout::design_decal_scope_typed_prefix::ASSET_REFERENCE,
+                scope_code: crate::layout::design_decal_scope_typed_prefix::SCOPE_CODE,
+                target_group_reference:
+                    crate::layout::design_decal_scope_typed_prefix::TARGET_GROUP_REFERENCE,
+                len: crate::layout::design_decal_scope_typed_prefix::LEN,
+            },
+            Self::TypedExtended => DecalScopeOffsets {
+                asset_reference:
+                    crate::layout::design_decal_scope_typed_extended_prefix::ASSET_REFERENCE,
+                scope_code: crate::layout::design_decal_scope_typed_extended_prefix::SCOPE_CODE,
+                target_group_reference:
+                    crate::layout::design_decal_scope_typed_extended_prefix::TARGET_GROUP_REFERENCE,
+                len: crate::layout::design_decal_scope_typed_extended_prefix::LEN,
+            },
         }
+    }
+
+    pub const fn asset_reference(self) -> usize {
+        self.offsets().asset_reference
     }
 
     pub const fn scope_code(self) -> usize {
-        match self {
-            Self::Compact => crate::layout::design_decal_scope_prefix::SCOPE_CODE,
-            Self::Extended => crate::layout::design_decal_scope_extended_prefix::SCOPE_CODE,
-            Self::TypedCompact => crate::layout::design_decal_scope_typed_prefix::SCOPE_CODE,
-            Self::TypedExtended => {
-                crate::layout::design_decal_scope_typed_extended_prefix::SCOPE_CODE
-            }
-        }
+        self.offsets().scope_code
     }
 
     pub const fn target_group_reference(self) -> usize {
-        match self {
-            Self::Compact => crate::layout::design_decal_scope_prefix::TARGET_GROUP_REFERENCE,
-            Self::Extended => {
-                crate::layout::design_decal_scope_extended_prefix::TARGET_GROUP_REFERENCE
-            }
-            Self::TypedCompact => {
-                crate::layout::design_decal_scope_typed_prefix::TARGET_GROUP_REFERENCE
-            }
-            Self::TypedExtended => {
-                crate::layout::design_decal_scope_typed_extended_prefix::TARGET_GROUP_REFERENCE
-            }
-        }
+        self.offsets().target_group_reference
     }
 
     pub const fn len(self) -> usize {
-        match self {
-            Self::Compact => crate::layout::design_decal_scope_prefix::LEN,
-            Self::Extended => crate::layout::design_decal_scope_extended_prefix::LEN,
-            Self::TypedCompact => crate::layout::design_decal_scope_typed_prefix::LEN,
-            Self::TypedExtended => crate::layout::design_decal_scope_typed_extended_prefix::LEN,
-        }
+        self.offsets().len
     }
 
     pub const fn is_empty(self) -> bool {

@@ -751,8 +751,11 @@ mod tail_bodies {
         history_only: bool,
     ) -> DesignBodyBinding {
         DesignBodyBinding::try_from(DesignBodyBindingWire {
-            history_only,
-            body: body.map(|body| BodyId::mint(body).unwrap()),
+            state: cadmpeg_f3d_native::records::bodies::DesignBodyBindingState {
+                history_only,
+                body: body.map(|body| BodyId::mint(body).unwrap()),
+                ..Default::default()
+            },
             ..pair_wire(ordinal, suffix)
         })
         .unwrap()

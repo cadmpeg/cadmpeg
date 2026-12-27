@@ -4,6 +4,7 @@
 use crate::design::decode::scopes::shared_frames::zeros_in;
 use crate::loss::named_records::NamedRecords;
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_f3d_native::bytes::Utf16Controls;
 use cadmpeg_f3d_native::bytes::{lp_utf16_bounded, lp_utf16_bounded_view};
 
 use cadmpeg_f3d_native::records::sketch_placement::{DesignSketchFrame, DesignSketchFrameForm};
@@ -767,7 +768,7 @@ fn sketch_member_display_name_field(
         } if target != 0 => {}
         _ => return None,
     }
-    lp_utf16_bounded_view(bytes, collection_at, 0..=256)
+    lp_utf16_bounded_view(bytes, collection_at, 0..=256, Utf16Controls::Allow)
 }
 
 fn member_run_sketch_scope<'a>(
