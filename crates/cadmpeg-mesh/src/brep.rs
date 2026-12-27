@@ -649,10 +649,6 @@ fn finish_mesh(
                 .ok_or(MeshBrepError::Internal("inconsistent boundary pairing"))?,
         };
         let mut refused = run_set.fit_curves(&mesh, &adjacency.twin, &regions)?;
-        eprintln!(
-            refused.len(),
-            regions.list.iter().filter(|r| r.shape.is_some()).count()
-        );
         if refused.is_empty() && merged.is_some() {
             refused = clash::clashing(&run_set, &mesh, &regions, &adjacency.twin)?;
         }

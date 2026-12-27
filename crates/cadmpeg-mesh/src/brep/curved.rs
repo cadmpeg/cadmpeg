@@ -524,7 +524,6 @@ impl<'a> Curved<'a> {
         for &facet in &patch.members {
             self.taken[facet] = true;
         }
-        eprintln!(patch.members.len(), patch.exact, patch.shape);
         patches.push(patch);
     }
 
@@ -559,7 +558,6 @@ impl<'a> Curved<'a> {
                     found => small[middle] = found,
                 }
             }
-            eprintln!(clock.elapsed(), patches.len());
             loop {
                 let known = patches.len();
                 // The axes, each with the first patch that has it.
