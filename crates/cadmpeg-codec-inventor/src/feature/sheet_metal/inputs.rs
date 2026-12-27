@@ -47,12 +47,7 @@ pub(in crate::feature) fn project(
         let mut edges = Vec::new();
         for selector in selected {
             let key = (token.to_owned(), selector);
-            let geometry = || {
-                inventory
-                    .edge_inputs
-                    .geometry
-                    .get(&(token.to_owned(), selector.source))
-            };
+            let geometry = || inventory.edge_inputs.geometry.get(&key);
             let sample = if historical {
                 inventory
                     .edge_inputs

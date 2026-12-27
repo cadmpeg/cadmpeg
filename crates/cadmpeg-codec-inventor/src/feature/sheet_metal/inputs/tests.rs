@@ -112,7 +112,13 @@ fn paired_inputs_select_their_own_complete_independent_rows() {
             match_qualifier_assumed: 0,
             sweep_tail_assumed: 0,
             geometry: std::collections::HashMap::from([(
-                ("fixture".to_owned(), 61),
+                (
+                    "fixture".to_owned(),
+                    crate::feature::edge_selection::historical::EdgeKey {
+                        item: 52,
+                        source: 61,
+                    },
+                ),
                 sample.clone(),
             )]),
             ..crate::feature::edge_selection::EdgeInventory::default()
