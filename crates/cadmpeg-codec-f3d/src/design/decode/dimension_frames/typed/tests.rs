@@ -242,8 +242,8 @@ fn a_frame_outside_each_payload_needs_a_record_index_row() {
         (true, None, 1),
     ] {
         let frame = Frame {
-            indexed,
             holding_companion,
+            indexed,
             ..Frame::default()
         };
         assert_eq!(frame.decode().len(), read);
