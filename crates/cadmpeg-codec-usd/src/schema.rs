@@ -6,6 +6,7 @@
 //! readers could not read, for the loss notes.
 
 pub(crate) mod curves;
+pub(crate) mod intrinsic;
 pub(crate) mod mesh;
 pub(crate) mod patch;
 pub(crate) mod physics;
@@ -76,17 +77,24 @@ fn read_attribute<T>(
     taken
 }
 
-pub(crate) fn token(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Option<String> {
-    read_attribute(
-        prim,
-        name,
-        issues,
-        "expected one token",
-        |value| match value.texts() {
-            Some([text]) if !value.array => Some(text.clone()),
+/// The one value of attribute `name`, which is no array.
+fn scalar<T: Clone>(
+    prim: &Prim<'_>,
+    name: &str,
+    issues: &mut Issues,
+    expected: &str,
+    components: fn(&Typed) -> Option<&[T]>,
+) -> Option<T> {
+    read_attribute(prim, name, issues, expected, |value| {
+        match components(value) {
+            Some([one]) if !value.array => Some(one.clone()),
             _ => None,
-        },
-    )
+        }
+    })
+}
+
+pub(crate) fn token(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Option<String> {
+    scalar(prim, name, issues, "expected one token", Typed::texts)
 }
 
 pub(crate) fn tokens(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Option<Vec<String>> {
@@ -96,16 +104,7 @@ pub(crate) fn tokens(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Option
 }
 
 pub(crate) fn integer(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Option<i128> {
-    read_attribute(
-        prim,
-        name,
-        issues,
-        "expected one integer",
-        |value| match value.integers() {
-            Some([number]) if !value.array => Some(*number),
-            _ => None,
-        },
-    )
+    scalar(prim, name, issues, "expected one integer", Typed::integers)
 }
 
 pub(crate) fn integers(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Option<Vec<i128>> {
@@ -133,16 +132,7 @@ pub(crate) fn integer_tuples(
 }
 
 pub(crate) fn boolean(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Option<bool> {
-    read_attribute(
-        prim,
-        name,
-        issues,
-        "expected one bool",
-        |value| match value.bools() {
-            Some([flag]) if !value.array => Some(*flag),
-            _ => None,
-        },
-    )
+    scalar(prim, name, issues, "expected one bool", Typed::bools)
 }
 
 pub(crate) fn reals(

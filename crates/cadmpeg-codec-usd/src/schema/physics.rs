@@ -286,12 +286,7 @@ pub(crate) fn joint(prim: &Prim<'_>, kind: JointType, issues: &mut Issues) -> Jo
         &mut unread,
     );
     let schemas = crate::schema::physx::applied(prim);
-    let carried = |name: &str| {
-        schemas.iter().any(|schema| {
-            let (base, instance) = crate::schema::physx::split(schema);
-            crate::schema::physx::find(base, instance, name).is_some()
-        })
-    };
+    let carried = crate::schema::physx::Carried::by(&schemas);
     let mut dropped: Vec<String> = prim
         .property_names()
         .into_iter()
@@ -307,7 +302,7 @@ pub(crate) fn joint(prim: &Prim<'_>, kind: JointType, issues: &mut Issues) -> Jo
                 && (!coupling || !COUPLING_PROPERTIES.contains(name))
                 && !drive
                 && name.contains("physics:")
-                && !carried(name)
+                && !carried.holds(name)
         })
         .map(str::to_owned)
         .collect();
@@ -539,81 +534,15 @@ pub(crate) fn is_primitive_collider(prim: &Prim<'_>, issues: &mut Issues) -> boo
             || crate::schema::physx::holder(crate::schema::physx::split(schema).0)
                 == Some(crate::schema::physx::Holder::Collision)
     };
-    let carried = |name: &str| {
-        name.starts_with("xformOp")
-            || PRIMITIVE_PROPERTIES.contains(&name)
-            || schemas.iter().any(|schema| {
-                let (base, instance) = crate::schema::physx::split(schema);
-                crate::schema::physx::find(base, instance, name).is_some()
-            })
-    };
+    let carried = crate::schema::physx::Carried::by(&schemas);
     schemas.contains("PhysicsCollisionAPI")
         && schemas.iter().all(|schema| collision(schema))
-        && prim.property_names().into_iter().all(carried)
+        && prim.property_names().into_iter().all(|name| {
+            name.starts_with("xformOp")
+                || PRIMITIVE_PROPERTIES.contains(&name)
+                || carried.holds(name)
+        })
         && token(prim, "purpose", issues).as_deref() == Some("guide")
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) enum PrimitiveShape {
-    Capsule {
-        axis: usize,
-        height: f64,
-        radius: f64,
-    },
-    Sphere {
-        radius: f64,
-    },
-    Cube {
-        size: f64,
-    },
-}
-
-pub(crate) fn primitive_shape(
-    prim: &Prim<'_>,
-    issues: &mut Issues,
-) -> Result<PrimitiveShape, &'static str> {
-    let mut dimension = |name: &str, fallback: f64| {
-        vector(prim, name, 1, issues)
-            .and_then(|values| values.first().copied())
-            .unwrap_or(fallback)
-    };
-    let shape = match prim.type_name() {
-        Some("Capsule") => {
-            let height = dimension("height", 1.0);
-            let radius = dimension("radius", 0.5);
-            let axis = match token(prim, "axis", issues).as_deref() {
-                Some("X") => 0,
-                Some("Y") => 1,
-                None | Some("Z") => 2,
-                Some(_) => return Err("the axis is not X, Y, or Z"),
-            };
-            PrimitiveShape::Capsule {
-                axis,
-                height,
-                radius,
-            }
-        }
-        Some("Sphere") => PrimitiveShape::Sphere {
-            radius: dimension("radius", 1.0),
-        },
-        Some("Cube") => PrimitiveShape::Cube {
-            size: dimension("size", 2.0),
-        },
-        _ => return Err("the prim is not a capsule, sphere, or cube"),
-    };
-    let dimensions: &[f64] = match &shape {
-        PrimitiveShape::Capsule { height, radius, .. } => &[*height, *radius],
-        PrimitiveShape::Sphere { radius } => &[*radius],
-        PrimitiveShape::Cube { size } => &[*size],
-    };
-    if dimensions
-        .iter()
-        .all(|value| value.is_finite() && *value > 0.0)
-    {
-        Ok(shape)
-    } else {
-        Err("a dimension is not positive")
-    }
 }
 
 pub(crate) fn collision(prim: &Prim<'_>, issues: &mut Issues) -> CollisionData {

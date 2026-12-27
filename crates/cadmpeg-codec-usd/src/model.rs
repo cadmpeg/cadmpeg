@@ -819,7 +819,9 @@ impl Builder<'_, '_, '_, '_> {
                 self.curves(prim, key, curves, since)?
             }
             Role::NurbsPatch => self.patch(prim, key)?,
-            Role::Intrinsic => match crate::intrinsic::records(prim, &mut self.issues) {
+            Role::Intrinsic => match crate::schema::intrinsic::read(prim, &mut self.issues)
+                .and_then(crate::intrinsic::records)
+            {
                 Ok(records) => match self.brep_body(prim, key, &records)? {
                     Ok(body) => Some(body),
                     Err(reason) => {
