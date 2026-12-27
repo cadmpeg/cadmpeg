@@ -2426,6 +2426,25 @@ pub(crate) fn history_breps<'s>(
     })
 }
 
+/// The BREP entries of the Design asset that can hold a history: all but those
+/// whose parsed header states no history partition, or whose partition is
+/// empty.
+pub(crate) fn possible_history_entries<'s>(
+    scan: &'s ContainerScan<'_>,
+) -> impl Iterator<Item = &'s str> + 's {
+    let without = design_breps(scan)
+        .filter(|brep| {
+            let header = brep.kernel.as_ref().and_then(KernelFraming::asm_header);
+            brep.empty_history
+                || header.is_some_and(|header| !header.metadata.has_history_partition())
+        })
+        .map(|brep| brep.name.as_str())
+        .collect::<std::collections::HashSet<_>>();
+    brep_entries(scan)
+        .map(|entry| entry.name.as_str())
+        .filter(move |name| !without.contains(name))
+}
+
 pub(crate) fn select_history_brep<'s>(scan: &'s ContainerScan<'_>) -> Option<&'s BrepFacts> {
     let mut candidates = history_breps(scan);
     let candidate = candidates.next()?;

@@ -479,12 +479,12 @@ fn exact_assembly_axial_selector(
     let mut cursor = selector_at.checked_add(axial_selector::NESTED_RECORD_REFERENCE)?;
     let nested_record_index_offset = cursor.checked_add(1)?;
     let nested_record_index = selector_record_index.checked_add(3)?;
-    let head = take_external_selector_head(bytes, &mut cursor, nested_record_index)?;
-    let external = take_external_reference_identity(bytes, &mut cursor)?;
-    if !external
-        .asset_id
+    let selector = take_external_selector_head(bytes, &mut cursor, nested_record_index)?;
+    let (object, document) = take_external_reference_identity(bytes, &mut cursor)?;
+    if !document
+        .external_asset_id
         .as_str()
-        .eq_ignore_ascii_case(head.asset_id.value.as_str())
+        .eq_ignore_ascii_case(selector.selector_asset_id.as_str())
         || cursor > selector_paired_at
     {
         return None;
@@ -528,21 +528,10 @@ fn exact_assembly_axial_selector(
         selector_paired_byte_offset: u64::try_from(selector_paired_at).ok()?,
         nested_record_index,
         nested_record_index_offset: u64::try_from(nested_record_index_offset).ok()?,
-        selector_asset_id: head.asset_id.value,
-        selector_asset_id_offset: head.asset_id.offset,
-        selector_context_id: head.context_id.value,
-        selector_context_id_offset: head.context_id.offset,
-        occurrence_reference: head.occurrence.value,
-        occurrence_reference_offset: head.occurrence.offset,
-        external_object_reference: external.target,
-        external_object_reference_offset: external.target_offset,
-        external_segment: external.segment,
-        external_segment_offset: external.segment_offset,
-        external_asset_id: external.asset_id,
-        external_asset_id_offset: external.asset_id_offset,
-        external_link_name: external.link_name,
-        external_link_name_offset: external.link_name_offset,
-        external_version: external.version,
+        selector,
+        external_object_reference: object.value,
+        external_object_reference_offset: object.offset,
+        document,
         role_record_index,
         role_class_tag: role_class_tag.try_into().ok()?,
         role_byte_offset: u64::try_from(role_at).ok()?,

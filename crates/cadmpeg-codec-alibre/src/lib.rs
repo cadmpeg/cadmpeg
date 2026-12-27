@@ -111,7 +111,9 @@ impl CodecBackend for AlibreCodec {
     ) -> Result<Decoded, CodecError> {
         let container = container::AlibreContainer::open(ctx, root)?;
         match container.kind() {
-            container::DocumentKind::Part => decode::decode_part(ctx, token, root, &container),
+            container::DocumentKind::Part => {
+                decode::decode_part(ctx, token, root, &container, &mut nested::Facts::default())
+            }
             container::DocumentKind::Assembly => expand::decode_assembly(
                 ctx,
                 token,
@@ -119,6 +121,7 @@ impl CodecBackend for AlibreCodec {
                 &container,
                 None,
                 &mut expand::Expansion::default(),
+                &mut nested::Facts::default(),
             ),
         }
     }

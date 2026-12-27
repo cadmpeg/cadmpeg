@@ -22,7 +22,8 @@ fn body_reference(id: &str, body: u8, source_offset: u64) -> FeatureBodyReferenc
             u32::from(body),
             &[body],
         )
-        .unwrap(),
+        .unwrap()
+        .into(),
         source_offset,
     }
 }
@@ -118,6 +119,7 @@ fn segment_body_lineage_statuses_cover_every_bound_image() {
             value: "EXTRUDE".to_string(),
             objects: crate::om::header_references::HeaderReferences([None; 4]),
             stable_identity: None,
+            chain_place: None,
             source_offset: 0,
         },
         FeatureOperationLabel {
@@ -127,6 +129,7 @@ fn segment_body_lineage_statuses_cover_every_bound_image() {
             value: "UNITE".to_string(),
             objects: crate::om::header_references::HeaderReferences([None; 4]),
             stable_identity: None,
+            chain_place: None,
             source_offset: 1,
         },
     ];
@@ -220,7 +223,9 @@ fn feature_body_segment_uses_require_one_alias_pair() {
         ordinal: None,
         id: "nx:feature-history:body-reference#1".into(),
         operation_label: reference.operation_label.clone(),
-        body: crate::om::reference_index::FeatureReferenceToken::from_wire(12, &[12]).unwrap(),
+        body: crate::om::reference_index::FeatureReferenceToken::from_wire(12, &[12])
+            .unwrap()
+            .into(),
         source_offset: 91,
     };
     assert!(feature_body_segment_uses(
@@ -266,7 +271,8 @@ fn feature_body_segment_uses_bridge_unique_offset_store_aliases() {
         object: crate::om::compact::LocatedCompactIndex {
             atom: parsed_frames[0].atom,
             offset: 100,
-        },
+        }
+        .into(),
     };
     let uses = feature_body_segment_uses(
         std::slice::from_ref(&reference),
@@ -290,7 +296,7 @@ fn feature_body_segment_uses_bridge_unique_offset_store_aliases() {
     .is_empty());
 
     let mut mismatched_frame = object_frame.clone();
-    mismatched_frame.object.atom = crate::om::compact::CompactIndexAtom::read(&[12]).unwrap();
+    mismatched_frame.object.0.atom = crate::om::compact::CompactIndexAtom::read(&[12]).unwrap();
     assert!(feature_body_segment_uses(
         std::slice::from_ref(&reference),
         std::slice::from_ref(&data_block_use),
@@ -413,6 +419,7 @@ fn feature_body_lineage_closes_overlapping_alias_pairs_transitively() {
         value: value.to_string(),
         objects: crate::om::header_references::HeaderReferences([None; 4]),
         stable_identity: None,
+        chain_place: None,
         source_offset: 1 - u64::from(ordinal),
     };
     let labels = [label(1, "UNITE"), label(0, "EXTRUDE")];
@@ -571,6 +578,7 @@ fn section_label(
         value: value.to_string(),
         objects: crate::om::header_references::HeaderReferences([None; 4]),
         stable_identity: None,
+        chain_place: None,
         source_offset,
     }
 }
@@ -580,6 +588,23 @@ fn chronological_values(labels: &[FeatureOperationLabel]) -> Vec<&str> {
         .into_iter()
         .map(|label| label.value.as_str())
         .collect()
+}
+
+#[test]
+fn operation_history_follows_the_chain_of_its_section() {
+    let mut labels = [
+        section_label("only", 0, "second", 100),
+        section_label("only", 1, "apart", 200),
+        section_label("only", 2, "first", 300),
+        section_label("only", 3, "third", 400),
+    ];
+    for (label, place) in labels.iter_mut().zip([Some(1), None, Some(0), Some(2)]) {
+        label.chain_place = place;
+    }
+    assert_eq!(
+        chronological_values(&labels),
+        ["apart", "first", "second", "third"]
+    );
 }
 
 #[test]

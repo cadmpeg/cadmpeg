@@ -231,11 +231,22 @@ pub(crate) struct TubeSection {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct EdgeBlend {
     pub(crate) radius_expression: Option<String>,
+    pub(crate) edges: Option<Vec<PickedEdge>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct ChamferRecord {
     pub(crate) size: Option<ResolvedChamfer>,
+    pub(crate) edges: Option<Vec<PickedEdge>>,
+}
+
+/// An edge that an operation picks, by the two faces beside it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PickedEdge {
+    /// The feature that made each face, and the label of the face in it.
+    pub(crate) faces: [(FeatureId, u32); 2],
+    /// The number of the edge among the edges of the same two faces.
+    pub(crate) number: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]

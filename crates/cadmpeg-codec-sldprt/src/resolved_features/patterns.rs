@@ -14,12 +14,13 @@ use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use super::axes::{
-    circular_pattern_axes, line_blocks, line_segment, linear_pattern_display_directions,
+    line_block_axes, line_blocks, line_segment, linear_pattern_display_directions,
     temporary_axis_reference, typed_linear_pattern_dimensions, without_rounding, LineBlock,
     TypedRun,
 };
 use super::bindings::history_metadata_ids;
 use super::compact_reference_planes::CompactReferencePlaneIndex;
+use super::curve_cells::identity;
 use super::curves::lane_sketch_plane_frames;
 use super::datums::PlaneFrame;
 use super::is_class_token;
@@ -87,7 +88,8 @@ pub(crate) struct SketchPattern<'a> {
     pub(crate) at: usize,
     pub(crate) sketch: &'a Feature,
     pub(crate) reference: FinitePoint3,
-    pub(crate) stored_instances: Option<usize>,
+    /// The u32 before the reference position.
+    pub(crate) kind: u32,
 }
 
 pub(crate) fn pattern_operands<'a>(
@@ -170,11 +172,16 @@ pub(crate) fn pattern_operands<'a>(
                 let pattern = patterns.entry(record.id.clone()).or_default();
                 extend(&mut pattern.seeds, object.seeds(identities, &records));
                 let axis = temporary_axis_reference(&lane.native_payload, start, end);
-                let axis = axis.map(|(origin, direction)| AxisValue { origin, direction });
                 extend(&mut pattern.axes, axis);
                 extend(
                     &mut pattern.axes,
-                    circular_pattern_axes(&lane.native_payload, start, end, object.part_version),
+                    line_block_axes(
+                        &lane.native_payload,
+                        start,
+                        end,
+                        object.part_version,
+                        |block| block.terminated || block.flagged,
+                    ),
                 );
             } else if class == "moLPattern_c" {
                 let pattern = patterns.entry(record.id.clone()).or_default();
@@ -251,12 +258,9 @@ fn mirror_plane_block(payload: &[u8]) -> Option<(u32, usize)> {
         let Some(fid_offset) = m3.checked_sub(38) else {
             continue;
         };
-        let Some(fid) = View::u32_le_at(payload, fid_offset) else {
+        let Some(fid) = identity(payload, fid_offset) else {
             continue;
         };
-        if fid == 0 || fid == u32::MAX {
-            continue;
-        }
         let header_ok = payload.get(fid_offset + 8..fid_offset + 10) == Some(&[0, 0][..])
             && View::u32_le_at(payload, fid_offset + 10).is_some_and(|sel| sel <= 3)
             && View::u32_le_at(payload, fid_offset + 14) == Some(1)

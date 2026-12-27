@@ -11,8 +11,9 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+cadmpeg-check.workspace = true
 cadmpeg-core = { workspace = true, features = ["test-support"] }
-cadmpeg-ir.workspace = true
+cadmpeg-ir = { workspace = true, features = ["test-support"] }
 serde.workspace = true
 regex.workspace = true
 serde_json.workspace = true

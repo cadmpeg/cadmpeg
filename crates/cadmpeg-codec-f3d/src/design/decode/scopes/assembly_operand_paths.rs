@@ -4,7 +4,6 @@
 use super::shared_frames::exact_indexed_header_at;
 use super::shared_frames::exact_same_segment_record_reference;
 use super::shared_frames::rigid_transform_at;
-use super::shared_frames::zeros_in;
 use crate::design::assembly::{
     path_keys_allow_wrapper_gap, typed_path_wrapper_gap, RigidGroupLocatorLayout,
 };
@@ -22,14 +21,15 @@ use crate::layout::captured_position_v4_path_wrapper as v4_wrapper;
 use crate::metastream::next_indexed_record_offset;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
+use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyOperandPath;
 use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyOperandPathLink;
 use cadmpeg_f3d_native::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID;
+use cadmpeg_f3d_native::records::identity::{located_references_at, Located};
 
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
-use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText;
 
 pub(super) const WIDE_PATH_LOCATOR_TYPE_GUID: &str = "2E3AC990-483D-4A55-8662-C064B976A957";
@@ -243,11 +243,9 @@ pub(super) fn version_four_wide_prefix_loss(
     }
     let at = usize::try_from(link.locator_byte_offset).ok()?;
     let word = View::u32_le_at(bytes, at.checked_add(wide_locator::PREFIX_WORD)?)?;
-    let zeros = bytes.get(
-        at.checked_add(wide_locator::ZERO_RUN_13)?
-            ..at.checked_add(wide_locator::NONZERO_RECORD_REFERENCE)?,
-    )?;
-    (!(matches!(word, 2 | 3) && zeros.iter().all(|byte| *byte == 0))).then(|| {
+    let zero_run = at.checked_add(wide_locator::ZERO_RUN_13)?
+        ..at.checked_add(wide_locator::NONZERO_RECORD_REFERENCE)?;
+    (!(matches!(word, 2 | 3) && zeros_in(bytes, zero_run))).then(|| {
         crate::loss::F3dLossCode::AssemblyLocatorPrefixFrameAssumed.note(format!(
             "Version-four locator {} uses its matrix at offset 58 as the operand frame; the unaccounted prefix is assumed to leave that frame unchanged (DR-1195).",
             link.locator_record_index,
@@ -328,7 +326,6 @@ fn exact_assembly_operand_path_envelope(
         layout.wide
     });
     let typed = group_layout.is_some_and(|layout| layout.typed);
-    let reference_stride = group_layout.map_or(11, RigidGroupLocatorLayout::reference_stride);
     if let Some(layout) = group_layout {
         if bytes.get(locator_at.checked_add(layout.identity_flag)?)?
             != &u8::from(layout.transform.is_none())
@@ -478,12 +475,20 @@ fn exact_assembly_operand_path_envelope(
     let path_record_index = locator_record_index.checked_add(1)?;
     let counted_wrapper = variable_reference || wide || group_layout.is_some();
     let discriminator = View::u32_le_at(bytes, locator_at.checked_add(constant_two)?)?;
-    let earlier_identity = matches!(
-        position,
-        Some(cadmpeg_f3d_native::records::feature::position::DesignPositionVersion::V4)
-    ) && locator_length == v4_identity::LEN
-        && registered_locator.is_some_and(|(_, version)| version == 3)
-        && discriminator == v4_identity::DISCRIMINATOR_VALUE;
+    let position_identity = position.is_some_and(|position| {
+        use cadmpeg_f3d_native::records::feature::position::DesignPositionVersion;
+        let shape = match position {
+            DesignPositionVersion::V4 | DesignPositionVersion::V5 => {
+                locator_length == v4_identity::LEN
+                    && registered_locator.is_some_and(|(_, version)| version == 3)
+            }
+            DesignPositionVersion::V6 => {
+                locator_length == wide_identity::LEN
+                    && registered_locator.is_some_and(|(_, version)| version == 5)
+            }
+        };
+        shape && discriminator == v4_identity::DISCRIMINATOR_VALUE
+    });
     if scope_record_index != scope.record_index
         || if counted_wrapper {
             !(locator_record_index.checked_add(2)?..=locator_record_index.checked_add(65)?)
@@ -491,7 +496,7 @@ fn exact_assembly_operand_path_envelope(
         } else {
             wrapper_record_index != locator_record_index.checked_add(2)?
         }
-        || (discriminator != 2 && !earlier_identity)
+        || (discriminator != 2 && !position_identity)
         || bytes.get(locator_at.checked_add(zero_tail)?..locator_at.checked_add(locator_length)?)?
             != [0; 2]
     {
@@ -531,12 +536,12 @@ fn exact_assembly_operand_path_envelope(
     };
     let wrapper_class_tag = exact_indexed_header_at(bytes, wrapper_at, wrapper_record_index)?;
     let wrapper_end = next_indexed_record_offset(bytes, wrapper_at.checked_add(1)?)?;
-    let expected_wrapper_length = if counted_wrapper {
-        path_wrapper::PATH_REFERENCE.checked_add(path_spans.len().checked_mul(reference_stride)?)?
-    } else {
-        path_wrapper::LEN
-    };
-    let zero_marker_position_wrapper = earlier_identity
+    let (path_references, path_references_end) = located_references_at(
+        bytes,
+        wrapper_at.checked_add(path_wrapper::CONSTANT_ONE_WORD)?,
+        typed,
+    )?;
+    let zero_marker_position_wrapper = position_identity
         && path_spans.len() == 1
         && bytes.get(wrapper_at.checked_add(v4_wrapper::MARKER)?)
             == Some(&v4_wrapper::MARKER_VALUE)
@@ -552,39 +557,16 @@ fn exact_assembly_operand_path_envelope(
         )? != [0; 10]
         || (bytes.get(wrapper_at.checked_add(path_wrapper::CONSTANT_ONE_BYTE)?) != Some(&1)
             && !zero_marker_position_wrapper)
-        || View::u32_le_at(
-            bytes,
-            wrapper_at.checked_add(path_wrapper::CONSTANT_ONE_WORD)?,
-        )? != if counted_wrapper {
-            u32::try_from(path_spans.len()).ok()?
-        } else {
-            1
-        }
-        || wrapper_end != wrapper_at.checked_add(expected_wrapper_length)?
-    {
-        return None;
-    }
-    let (referenced_path_record_index, path_reference_offset) = local_record_reference(
-        bytes,
-        wrapper_at.checked_add(path_wrapper::PATH_REFERENCE)?,
-        typed,
-    )?;
-    if referenced_path_record_index != path_record_index
-        || path_spans
+        || (!counted_wrapper && path_references.len() != 1)
+        || wrapper_end != path_references_end
+        || !path_references
             .iter()
-            .enumerate()
-            .any(|(ordinal, (index, _, _))| {
-                local_record_reference(
-                    bytes,
-                    wrapper_at + path_wrapper::PATH_REFERENCE + ordinal * reference_stride,
-                    typed,
-                )
-                .map(|reference| reference.0)
-                    != Some(*index)
-            })
+            .map(|reference| reference.value)
+            .eq(path_spans.iter().map(|(index, _, _)| *index))
     {
         return None;
     }
+    let path_reference_offset = path_references.first()?.offset;
     let link = DesignAssemblyOperandPathLink {
         locator_reference_offset,
         locator_record_index,
@@ -785,7 +767,7 @@ fn exact_assembly_operand_path(
                             });
                         }
                     }
-                    if !bytes.get(position..limit)?.iter().all(|byte| *byte == 0) {
+                    if !zeros_in(bytes, position..limit) {
                         if type_guid.is_none() || View::u32_le_at(bytes, position)? > 1 {
                             return None;
                         }

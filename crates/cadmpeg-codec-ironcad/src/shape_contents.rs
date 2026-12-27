@@ -5,7 +5,7 @@ use cadmpeg_core::bytes::find_from;
 use cadmpeg_core::decode::View;
 
 use crate::layout::{shape_object_header as header, shape_object_item as item};
-use crate::placement::{name_at, NAME_MARKER};
+use crate::placement::{marked_text, NAME_MARKER};
 
 pub(crate) const BODY_ITEM: u16 = 20;
 
@@ -43,8 +43,7 @@ fn object_at(payload: &[u8], name: usize) -> Option<SceneObject> {
     if View::u32_le_at(payload, start + header::RESERVED)? != 0 {
         return None;
     }
-    let text = name_at(payload, name)?;
-    let after = name + NAME_MARKER.len() + 1 + 2 * text.encode_utf16().count();
+    let (text, after) = marked_text(payload, name).filter(|(text, _)| !text.is_empty())?;
     if View::u32_le_at(payload, after)? != 0 {
         return None;
     }

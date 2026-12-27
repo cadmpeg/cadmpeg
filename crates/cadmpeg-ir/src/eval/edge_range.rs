@@ -306,7 +306,7 @@ pub fn conic_angle_within(
     }
 }
 
-pub(crate) fn bounded_domain(curve: &Curve) -> Option<[f64; 2]> {
+pub fn bounded_domain(curve: &Curve) -> Option<[f64; 2]> {
     curve
         .parameter_range
         .or_else(|| {
@@ -479,6 +479,14 @@ pub fn closure<'ctx, 'arena: 'ctx>(
     };
     let gap = first.get().distance(last.get());
     Ok(gap.is_finite().then_some((first, gap)))
+}
+
+/// Whether a curve that starts at `start` and ends at the distance `gap` from
+/// it is closed. The gap can be the rounding of the coordinates, not more.
+#[must_use]
+pub fn closes_within_rounding(start: Point3, gap: f64) -> bool {
+    let scale = start.distance(Point3::new(0.0, 0.0, 0.0)).max(1.0);
+    gap <= scale * (f64::EPSILON * 1024.0)
 }
 
 #[cfg(test)]

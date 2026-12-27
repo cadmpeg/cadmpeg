@@ -114,6 +114,9 @@ fn class_1d_pcurve_decodes_a_sphere_great_circle_plane() {
     let reciprocal_offset = 2 + 32 + 2 + 24 + 1 + 16;
     approximate_reciprocal.payload[reciprocal_offset..reciprocal_offset + 8]
         .copy_from_slice(&f64::from_bits((1.0 / chart_scale).to_bits() + 1).to_le_bytes());
+    assert!(parse_sphere_great_circle_pcurve(&approximate_reciprocal, &sphere).is_some());
+    approximate_reciprocal.payload[reciprocal_offset..reciprocal_offset + 8]
+        .copy_from_slice(&(1.0 / chart_scale + 1.0e-6).to_le_bytes());
     assert_eq!(
         parse_sphere_great_circle_pcurve(&approximate_reciprocal, &sphere),
         None
@@ -124,6 +127,16 @@ fn class_1d_pcurve_decodes_a_sphere_great_circle_plane() {
     let scale_offset = 2 + 32 + 2 + 24 + 1;
     approximate_chart_scale.payload[scale_offset..scale_offset + 8]
         .copy_from_slice(&f64::from_bits(chart_scale.to_bits() + 1).to_le_bytes());
+    let rounded = parse_sphere_great_circle_pcurve(&approximate_chart_scale, &sphere)
+        .expect("a chart scale within rounding");
+    assert!(super::super::sphere_great_circle_point(
+        &rounded,
+        &sphere,
+        crate::test_support::test_b5::finite(chart_scale * 0.25),
+    )
+    .is_some());
+    approximate_chart_scale.payload[scale_offset..scale_offset + 8]
+        .copy_from_slice(&(chart_scale + 1.0e-6).to_le_bytes());
     assert_eq!(
         parse_sphere_great_circle_pcurve(&approximate_chart_scale, &sphere),
         None

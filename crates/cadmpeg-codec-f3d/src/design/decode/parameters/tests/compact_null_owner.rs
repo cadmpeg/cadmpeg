@@ -4,6 +4,8 @@
 use super::super::parse_design_parameter_record;
 use super::parameter_type_metadata;
 use crate::test_support::lp_utf16;
+use cadmpeg_core::serde_erase::json;
+use cadmpeg_f3d_native::records::parameters::{DesignParameter, DesignParameterKind};
 
 /// A compact null-owner parameter frame with class tag `372`, record index
 /// 901, and the twelve-byte tail naming collection 19.
@@ -92,4 +94,18 @@ fn decode_reads_a_compact_document_parameter_as_a_bound_parameter() {
     assert!(decoded.unparsed.is_empty());
     assert!(decoded.trailer_flags.is_empty());
     assert!(decoded.null_owners.is_empty());
+}
+
+#[test]
+fn the_document_trailer_states_a_document_parameter_in_every_language() {
+    for source_kind in ["User Parameter", "Benutzerparameter", "ユーザー パラメータ"] {
+        let parameter =
+            parse_design_parameter_record(&compact_document_parameter_record(b"280", source_kind))
+                .expect("document parameter");
+        assert_eq!(parameter.kind(), DesignParameterKind::User);
+        assert_eq!(parameter.source_kind(), source_kind);
+        let stored = json::to_value(&parameter).unwrap();
+        let read: DesignParameter = json::from_value(stored).unwrap();
+        assert_eq!(read, parameter);
+    }
 }

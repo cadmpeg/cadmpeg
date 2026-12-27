@@ -423,3 +423,25 @@ fn recovery_preserves_nested_root_offsets() {
     );
     assert_partition(&archive, local.len());
 }
+
+#[test]
+fn local_recovery_marks_aex_without_encrypted_bit_as_encrypted() {
+    let mut bytes = local(b"secret.bin", b"ciphertext");
+    put_u16(&mut bytes, 8, 99);
+    let extra = [0x01_u8, 0x99, 7, 0, 2, 0, b'A', b'E', 3, 0, 0];
+    put_u16(
+        &mut bytes,
+        28,
+        u16::try_from(extra.len()).expect("extra fits u16"),
+    );
+    let extra_at = 30 + b"secret.bin".len();
+    bytes.splice(extra_at..extra_at, extra);
+    with_snapshot(&bytes, |ctx, archive| {
+        let entry = archive.entry("secret.bin").expect("recovered entry");
+        assert!(entry.encrypted);
+        assert!(matches!(
+            archive.open(ctx, "secret.bin"),
+            Err(CodecError::NotImplemented(message)) if message.contains("encrypted ZIP entry")
+        ));
+    });
+}

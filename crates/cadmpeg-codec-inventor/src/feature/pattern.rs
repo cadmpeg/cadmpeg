@@ -81,7 +81,25 @@ pub(crate) enum Operand {
         #[serde(default = "single_segment", skip_serializing_if = "is_single_segment")]
         segments: u32,
     },
+    Arc {
+        state: i32,
+        reverse: crate::pmdc::PmDcReference,
+        geometry: crate::pmdc::PmDcReference,
+        links: [crate::pmdc::PmDcReference; 2],
+        center: Vector3,
+        axis: Vector3,
+        ref_dir: Vector3,
+        radius: f64,
+        start_angle: f64,
+        end_angle: f64,
+        pick: Vector3,
+    },
 }
+
+const ARC_CURVE_FORM_VALUE: u32 = 11;
+const CACHED_ARC_EDGE_BODY_LEN: usize = 151;
+const EPS_ARC_FRAME: f64 = 1e-9;
+const EPS_ARC_PICK: f64 = 1e-9;
 
 fn single_segment() -> u32 {
     1
@@ -343,6 +361,59 @@ fn parse(
             let zero = cursor.u16("pattern selection value")?;
             let curve_form = cursor.u32("pattern selection curve form")?;
             let chain = type_id == LINE_DIRECTION_TYPE && selection_form > 1;
+            if type_id == EDGE_DIRECTION_TYPE
+                && selection_form == cached_edge::SELECTION_FORM_VALUE
+                && zero == cached_edge::ZERO_VALUE
+                && curve_form == ARC_CURVE_FORM_VALUE
+            {
+                if body_len != CACHED_ARC_EDGE_BODY_LEN {
+                    return Ok(Operand::Unresolved);
+                }
+                let vec3 = |cursor: &mut Cursor<'_>, label: &'static str| {
+                    let v = cursor.f64_array::<3>(label)?;
+                    Ok::<_, CodecError>(Vector3::new(v[0].get(), v[1].get(), v[2].get()))
+                };
+                let center = vec3(&mut cursor, "pattern arc center")?;
+                let axis = vec3(&mut cursor, "pattern arc axis")?;
+                let ref_dir = vec3(&mut cursor, "pattern arc ref direction")?;
+                let radius = cursor.f64("pattern arc radius")?.get();
+                let start_angle = cursor.f64("pattern arc start angle")?.get();
+                let end_angle = cursor.f64("pattern arc end angle")?.get();
+                let pick = vec3(&mut cursor, "pattern arc selection point")?;
+                if cursor.u8("pattern arc state")? != cached_edge::LINE_STATE_VALUE {
+                    return Ok(Operand::Unresolved);
+                }
+                let links = [
+                    cursor.reference("pattern arc source")?,
+                    cursor.reference("pattern arc source")?,
+                ];
+                let norm = |v: Vector3| (v.x * v.x + v.y * v.y + v.z * v.z).sqrt();
+                let dot = |a: Vector3, b: Vector3| a.x * b.x + a.y * b.y + a.z * b.z;
+                let rel = Vector3::new(pick.x - center.x, pick.y - center.y, pick.z - center.z);
+                if radius <= 0.0
+                    || start_angle.to_bits() == end_angle.to_bits()
+                    || (norm(axis) - 1.0).abs() > EPS_ARC_FRAME
+                    || (norm(ref_dir) - 1.0).abs() > EPS_ARC_FRAME
+                    || dot(axis, ref_dir).abs() > EPS_ARC_FRAME
+                    || dot(rel, axis).abs() > EPS_ARC_PICK
+                    || (norm(rel) - radius).abs() > EPS_ARC_PICK * radius.max(1.0)
+                {
+                    return Ok(Operand::Unresolved);
+                }
+                return cursor.finish("pattern operand").map(|()| Operand::Arc {
+                    state,
+                    reverse,
+                    geometry,
+                    links,
+                    center,
+                    axis,
+                    ref_dir,
+                    radius,
+                    start_angle,
+                    end_angle,
+                    pick,
+                });
+            }
             if curve_form != cached_edge::CURVE_FORM_VALUE
                 || (selection_form != cached_edge::SELECTION_FORM_VALUE && !chain)
             {
@@ -493,6 +564,7 @@ fn operand_length(version: u8, type_id: [u8; 16], operand: &Operand) -> Option<u
                     cached_line::LEN
                 }
         }
+        Operand::Arc { .. } => prefix + CACHED_ARC_EDGE_BODY_LEN,
         Operand::Unresolved => return None,
     };
     Some(cadmpeg_core::decode::u64_from_index(len))
@@ -507,6 +579,7 @@ fn operand_type(operand: &Operand, type_id: [u8; 16]) -> bool {
             LINE_DIRECTION_TYPE => links.len() == 1,
             _ => false,
         },
+        Operand::Arc { .. } => type_id == EDGE_DIRECTION_TYPE,
         Operand::Unresolved => matches!(type_id, EDGE_DIRECTION_TYPE | LINE_DIRECTION_TYPE),
     }
 }

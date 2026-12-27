@@ -129,7 +129,7 @@ fn check(
                     record.id()
                 ));
             }
-        } else if let Some(sequence) = super::entity_sequence(source_entity) {
+        } else if let Some(sequence) = super::DirectoryId::sequence(source_entity) {
             charged.displays.insert(sequence);
         }
     }

@@ -109,8 +109,8 @@ fn decode(file: Vec<u8>) -> DecodeResult {
     let decoded = CatiaCodec
         .decode(&mut Cursor::new(file), &DecodeOptions::default())
         .expect("decode a legacy part");
-    let validation =
-        cadmpeg_ir::validate::validate_neutral(decoded.ir()).expect("validate the neutral model");
+    let validation = cadmpeg_check::validate::validate_neutral(decoded.ir())
+        .expect("validate the neutral model");
     assert!(validation.is_ok(), "{:?}", validation.findings);
     decoded
 }
