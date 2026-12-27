@@ -262,7 +262,7 @@ fn accepts_key(
         object_at_mut(document, path)?.insert(key.clone(), value);
         match read(document) {
             Ok(()) => accepted = true,
-            Err(error) if error.to_string().starts_with(&refusal) => {}
+            Err(error) if error.to_string().contains(&refusal) => {}
             Err(_) => continue,
         }
         break;
