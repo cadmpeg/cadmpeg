@@ -223,11 +223,7 @@ fn cone_envelope(
         .origin()
         .get()
         .translated(axis, -cone.radius().get() / slope);
-    let u = axis
-        .cross(Vector3::new(1.0, 0.0, 0.0))
-        .unit()
-        .or_else(|| axis.cross(Vector3::new(0.0, 1.0, 0.0)).unit())?;
-    let v = axis.cross(u);
+    let [u, v] = cone.frame().axis().derived_basis().map(Vector3::from);
     let excludes_apex = [u, v].into_iter().any(|radial| {
         let values: Vec<_> = [bounds.low.x, bounds.high.x]
             .into_iter()

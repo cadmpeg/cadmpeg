@@ -16,7 +16,12 @@ fn independent_subject_carrier_survives_neighboring_cylinder() {
     ir.geometry.surfaces.push(super::model_cylinder(12, 7.0));
     let before = ir.geometry.surfaces.clone();
     let mut losses = Vec::new();
-    super::super::report_unresolved_round_carriers(&scan, &ir, &mut losses);
+    super::super::report_unresolved_round_carriers(
+        &scan,
+        &super::source_carriers_of(&ir),
+        &mut losses,
+    )
+    .expect("round carriers");
     assert!(losses.is_empty());
     assert_eq!(ir.geometry.surfaces, before);
 }

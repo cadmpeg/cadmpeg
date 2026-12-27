@@ -609,3 +609,118 @@ fn a_reflected_placement_keeps_the_sketch_frame_right_handed() {
         "mirrored sketch should live at negative u, got max u = {x_max}"
     );
 }
+
+#[test]
+fn verified_loft_states_tool_solid_and_settles_record() {
+    let blend = boxed(
+        6,
+        Shape::EdgeTreatment {
+            kind: Some(3),
+            sizes: [None; 2],
+        },
+        0.0,
+    );
+    let loft = boxed(
+        8,
+        Shape::Loft {
+            removes: Some(false),
+        },
+        -25.0,
+    );
+    let (ir, held) = history(vec![blend, loft]);
+    assert!(held.is_some());
+    let FeatureOperation::Unresolved {
+        family: OperationFamily::Loft,
+        native_options,
+        ..
+    } = operation(&ir, 1)
+    else {
+        panic!("expected unresolved loft");
+    };
+    let removes: Vec<_> = native_options
+        .iter()
+        .map(|(key, value)| (key.as_str(), value))
+        .collect();
+    assert_eq!(
+        removes,
+        [(
+            "ironcad:removes",
+            &NativeOption::Bool(Dimension::Literal(false))
+        )]
+    );
+    assert_eq!(ir.design.evaluations.len(), 1);
+    assert!(matches!(
+        ir.design.evaluations[0].of,
+        Evaluated::Tool(ref id) if id.as_str() == "ironcad:design:feature#0-8"
+    ));
+}
+
+#[test]
+fn loft_without_sense_or_cut_loft_at_zero_stays_retained() {
+    let blend = boxed(
+        6,
+        Shape::EdgeTreatment {
+            kind: Some(3),
+            sizes: [None; 2],
+        },
+        0.0,
+    );
+    let (_, held) = history(vec![
+        blend.clone(),
+        boxed(8, Shape::Loft { removes: None }, -25.0),
+    ]);
+    assert_eq!(held, None);
+
+    let (_, held) = history(vec![
+        boxed(
+            8,
+            Shape::Loft {
+                removes: Some(true),
+            },
+            -25.0,
+        ),
+        blend,
+    ]);
+    assert_eq!(held, None);
+}
+
+#[test]
+fn shell_emits_thickness_and_stays_retained_when_unverified() {
+    let blend = boxed(
+        6,
+        Shape::EdgeTreatment {
+            kind: Some(3),
+            sizes: [None; 2],
+        },
+        0.0,
+    );
+    let (ir, held) = history(vec![
+        boxed(
+            3,
+            Shape::Shell {
+                thickness: Some(1.0),
+            },
+            -25.0,
+        ),
+        blend.clone(),
+    ]);
+    assert_eq!(held, None);
+    let FeatureOperation::Unresolved {
+        family: OperationFamily::Shell,
+        native_options,
+        ..
+    } = operation(&ir, 0)
+    else {
+        panic!("expected unresolved shell");
+    };
+    assert!(native_options
+        .iter()
+        .any(|(key, _)| key.as_str() == "ironcad:thickness"));
+
+    // At index != 0 without a thickness, a shell must not verify.
+    let (_, held) = history(vec![
+        blend,
+        boxed(3, Shape::Shell { thickness: None }, -25.0),
+    ]);
+    assert_eq!(held, None);
+}

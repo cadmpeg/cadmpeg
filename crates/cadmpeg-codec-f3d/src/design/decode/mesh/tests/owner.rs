@@ -4,7 +4,7 @@ use cadmpeg_core::serde_erase::json;
 #[test]
 fn named_collection_owner_rejects_ambiguous_entries() {
     let graph = synthetic_mesh_graph(false);
-    let design_type = registered_type(&graph.meta, MESH_COLLECTION_OWNER_TYPE_GUID);
+    let design_type = registered_type(&graph.meta, COMPONENT_GUID);
     let mut bytes = identity_record(268, 110);
     bytes.extend_from_slice(&[0; 10]);
     for target in [100, 101] {
@@ -24,8 +24,8 @@ fn named_collection_owner_rejects_ambiguous_entries() {
 fn named_collection_owner_keeps_its_frame() {
     for version in [15, 17, 19, 20, 21, 22, 23] {
         let mut graph = synthetic_mesh_graph(false);
-        registered_type_mut(&mut graph.meta, MESH_COLLECTION_OWNER_TYPE_GUID).version = version;
-        let frame = sole_typed_frame(&graph, MESH_COLLECTION_OWNER_TYPE_GUID);
+        registered_type_mut(&mut graph.meta, COMPONENT_GUID).version = version;
+        let frame = sole_typed_frame(&graph, COMPONENT_GUID);
         let start = frame.start;
         let old_end = frame.end;
         let mut owner = Vec::new();
@@ -59,7 +59,13 @@ fn named_collection_owner_keeps_its_frame() {
         let decoded: cadmpeg_f3d_native::records::mesh::DesignMeshFeature =
             json::from_value(wire).unwrap();
         assert_eq!(
-            decoded.collection_owner.native_frame().unwrap().as_ref(),
+            decoded
+                .collection_owner
+                .as_ref()
+                .unwrap()
+                .native_frame()
+                .unwrap()
+                .as_ref(),
             expected.as_slice()
         );
         assert_eq!(decoded, *feature);
@@ -74,8 +80,8 @@ fn named_collection_owner_keeps_its_frame() {
 
 pub(super) fn version_twenty_one_owner_graph() -> SyntheticMeshGraph {
     let mut graph = synthetic_mesh_graph(false);
-    registered_type_mut(&mut graph.meta, MESH_COLLECTION_OWNER_TYPE_GUID).version = 21;
-    let start = sole_typed_frame(&graph, MESH_COLLECTION_OWNER_TYPE_GUID).start;
+    registered_type_mut(&mut graph.meta, COMPONENT_GUID).version = 21;
+    let start = sole_typed_frame(&graph, COMPONENT_GUID).start;
     let name = [3, 0, 0, 0, b'1', 0, b'_', 0, b'3', 0];
     graph.splice(start + 25..start + 25, name);
     graph
@@ -84,7 +90,7 @@ pub(super) fn version_twenty_one_owner_graph() -> SyntheticMeshGraph {
 #[test]
 fn mesh_graph_joins_a_version_twenty_one_collection_owner() {
     let graph = version_twenty_one_owner_graph();
-    let start = sole_typed_frame(&graph, MESH_COLLECTION_OWNER_TYPE_GUID).start;
+    let start = sole_typed_frame(&graph, COMPONENT_GUID).start;
     let features = parse_mesh_design_records(
         &graph.bytes,
         &graph.meta,

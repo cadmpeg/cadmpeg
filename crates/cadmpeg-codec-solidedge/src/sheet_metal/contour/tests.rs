@@ -381,3 +381,12 @@ fn contour_flange_links_document_sheet_metal_rule() {
     };
     assert_eq!(rule.as_ref(), Some(&rule_id));
 }
+
+#[test]
+fn a_contour_flange_with_a_sharp_bend_states_the_radius_zero() {
+    let mut slots = full_slots();
+    slots.retain(|(after, _)| *after != 236);
+    slots.push((236, Slot::Double(0.0)));
+    let result = decode(&open_profile(), &slots);
+    assert_eq!(length(options(&result), "inside_bend_radius"), Some(0.0));
+}

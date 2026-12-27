@@ -169,12 +169,7 @@ pub(crate) fn read(
                 || frame.design_type.module != "Geometry"
                 || !frame
                     .design_type
-                    .base_type_guid
-                    .value()
-                    .is_some_and(|base| {
-                        base.as_str()
-                            .eq_ignore_ascii_case("A7AEA631-985B-4DD1-8CE2-DE2C-14B54081")
-                    })
+                    .has_base("A7AEA631-985B-4DD1-8CE2-DE2C-14B54081")
             {
                 continue;
             }

@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Presentation layers of the `Shared Objects` stream (`ironcad.md` §1.7).
 
-use std::collections::BTreeSet;
-
 use cadmpeg_container::compound::CompoundSnapshot;
 use cadmpeg_core::bytes::find_from;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
@@ -97,13 +95,9 @@ pub(crate) fn project(
         let id = LayerId::mint(format!("ironcad:presentation:layer#{index}"))
             .map_err(CodecError::malformed)?;
         ir.model.presentation_layers.push(PresentationLayer {
-            id,
-            name: layer.name,
-            parent: None,
             description: layer.description,
             visible: Some(layer.visible),
-            items: BTreeSet::new(),
-            native_ref: None,
+            ..PresentationLayer::new(id, layer.name)
         });
     }
     Ok(())

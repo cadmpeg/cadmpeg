@@ -21,7 +21,7 @@ fn a_named_fixed_carrier_names_its_occurrence_with_a_loss() {
     let unnamed = carrier(
         500,
         UNNAMED,
-        placed(2, super::super::IDENTITY),
+        placed(2, crate::xref::IDENTITY_ROWS),
         DOCUMENT_ROOT,
     );
     let projection = project_carriers(

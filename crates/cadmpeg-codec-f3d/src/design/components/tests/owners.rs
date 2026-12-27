@@ -784,7 +784,7 @@ fn a_body_owned_through_a_roster_takes_its_definition_with_an_assumed_owner() {
     let bodies = BTreeSet::from([body.clone()]);
     let direct = super::binding(1000, 194, super::COMPONENT_BODY);
     let through_roster = through_roster(direct.clone(), None);
-    let mut transform = super::super::IDENTITY;
+    let mut transform = crate::xref::IDENTITY_ROWS;
     transform[0][3] = 20.0;
     let carriers = [carrier(
         100,

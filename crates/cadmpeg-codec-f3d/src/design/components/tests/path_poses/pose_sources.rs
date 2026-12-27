@@ -61,7 +61,7 @@ fn a_current_pose_and_a_path_of_one_occurrence_place_it_together() {
 }
 
 #[test]
-fn every_carrier_of_a_pose_that_does_not_compose_is_counted() {
+fn every_path_to_a_carrier_out_of_range_is_counted() {
     const FAR: f64 = 1.0e307;
     let (mut carriers, components) = fixture(1);
     let sub = u32::try_from(SUB_MODULE).unwrap();
@@ -77,10 +77,8 @@ fn every_carrier_of_a_pose_that_does_not_compose_is_counted() {
         .iter_mut()
         .find(|carrier| carrier.record_index == sub)
         .unwrap() = far;
-    let opposite = pose(EYE, [0.0, -FAR, 0.0]);
     let elements = [(159, Kind::Component), (LEAF, Kind::Occurrence)];
-    let paths = [900, 901].map(|carrier| path(carrier, &elements, opposite));
-    let unplaced = project(&carriers, &components, &[]);
+    let paths = [900, 901].map(|carrier| path(carrier, &elements, pose(EYE, [0.0, 2.0, 0.0])));
     let bodies = BTreeSet::new();
     let sources = super::super::super::LocalComponentSources {
         scopes: &[],
@@ -93,10 +91,10 @@ fn every_carrier_of_a_pose_that_does_not_compose_is_counted() {
         limits: cadmpeg_core::decode::ResourceLimits::default(),
     };
     let mut projector = super::super::super::Projector::new(&sources);
-    projector.place_root_contained_carriers().unwrap();
+    projector.place_root_contained_carriers();
     projector.attach_root_occurrences();
-    projector.expand_nested_carriers().unwrap();
-    projector.apply_path_poses().unwrap();
+    projector.expand_nested_carriers();
+    projector.apply_path_poses();
     assert_eq!(
         projector.path_poses.unresolved,
         paths.iter().map(|path| path.id.as_str()).collect()
@@ -104,9 +102,11 @@ fn every_carrier_of_a_pose_that_does_not_compose_is_counted() {
     assert_eq!(projector.path_poses.unresolved.count(), 2);
     let projection = project(&carriers, &components, &paths);
     let id = instance(&carriers, &[100, sub, leaf]);
-    assert_close(local(&projection, &id), local(&unplaced, &id));
-    assert!(has(
-        &projection,
-        F3dLossCode::LocalOccurrencePathPoseUnresolved
-    ));
+    assert!(projection.occurrences.iter().all(|item| item.id != id));
+    for code in [
+        F3dLossCode::LocalOccurrenceUnplaced,
+        F3dLossCode::LocalOccurrencePathPoseUnresolved,
+    ] {
+        assert!(has(&projection, code), "{code:?}");
+    }
 }

@@ -33,10 +33,10 @@ use crate::stored::NATIVE_TO_IR;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::{NamedCount, NonBlankString};
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
-use cadmpeg_ir::design::edit::{cache_value, evaluate, Value};
 use cadmpeg_ir::design::expr::{
     self as expr, Expression, ExpressionDialect, ExpressionToken, Neutral, Node,
 };
+use cadmpeg_ir::design::expr_eval::{cache_value, evaluate, Value};
 use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::parameter::{
@@ -51,7 +51,7 @@ use cadmpeg_ir::units::Tolerances;
 
 use self::line::{Line, Parsed, Segment};
 use self::stored::Stored;
-use crate::container::{configuration_index, ContainerScan};
+use crate::container::{configuration_index, is_configuration, ContainerScan};
 use crate::equation;
 use crate::loss::SldprtLossCode;
 use crate::records::FeatureHistory;
@@ -101,7 +101,7 @@ pub(crate) fn managers(scan: &ContainerScan) -> Managers {
         scan.sections()
             .filter_map(|section| {
                 let name = section.name()?;
-                if !super::units::is_configuration(name) {
+                if !is_configuration(name) {
                     return None;
                 }
                 let slot = configuration_index(name)?;
