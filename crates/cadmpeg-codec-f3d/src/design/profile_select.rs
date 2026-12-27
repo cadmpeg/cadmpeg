@@ -427,7 +427,7 @@ pub(crate) fn bind_extrude_profile_selections(
                             &mut notes,
                         )
                         .ok()?;
-                        Some((extrusion, notes, local.completed(&forks)?))
+                        Some(((extrusion, notes), local.completed(&forks)?))
                     });
                     let mut ordered_results: Vec<Option<_>> = (done..end).map(|_| None).collect();
                     for (&idx, result) in order.iter().zip(results) {
