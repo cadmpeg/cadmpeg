@@ -1142,12 +1142,14 @@ observations support a save-local counter-row ordinal relation; they do not
 supply a Boolean suppression value or a unique operation-to-state-object binding.
 
 The object state-counter map is the contiguous suffix
-`05, row_kind:u8, object_index, introduced_state:u8, modified_state:u8, 4e`.
-Modern row kinds are `01` and `02`. The map retains every row and its exact
-trailing bytes. A section without the field-declared group table may carry
-message records directly before this map. The state block does not assign
-feature suppression: a status code, a group endpoint or an empty collection does
-not state it.
+`05, row_kind:u8, object_index, introduced_state, modified_state, 4e`.
+Modern row kinds are `01` and `02`. `object_index` uses 1..4-byte state-index
+encoding (`00..7f`, `80..8f lo`, `90|f1 hi lo`, `a0..af hi lo`, `c0..df b1 b2
+b3`); `introduced_state` and `modified_state` use compact `u15` (`00..7f` or
+`80..fe lo`). The map retains every row and its exact trailing bytes. A section
+without the field-declared group table may carry message records directly before
+this map. The state block does not assign feature suppression: a status code, a
+group endpoint or an empty collection does not state it.
 
 An audit-trail record area in an `audit_trail` or `assembly` OM section follows
 the record-area product header and its `41 00` marker. A complete audit row is
@@ -1164,7 +1166,7 @@ A `SKETCH` operation carries one ordered counted-reference field beginning `01 0
 
 Cross-section projection from `feature_history` into the `model` and `expressions` OM sections uses three framing structures:
 
-- **Extended `feature_history` external-object link table.** At the end of a `feature_history` OM section (immediately before the 16-byte section trailer ending in `c0 d1 f1 ed`), a contiguous sequence of rows `05, section_kind:u8, object_id, introduced, modified, 4e` maps each zero-based `f0`/`f1` feature reference index to `(section_kind, object_id)`. `section_kind` is `1..15`; `object_id` uses 1..4-byte variable encoding (`00..7f`, `80..9f lo`, `a0..bf b1 b2`, `c0..df b1 b2 b3`); `introduced` and `modified` use compact `u15` (`00..7f` or `80..fe lo`).
+- **Extended `feature_history` external-object link table.** At the end of a `feature_history` OM section (immediately before the 16-byte section trailer ending in `c0 d1 f1 ed`), a contiguous sequence of rows `05, section_kind:u8, object_id, introduced, modified, 4e` maps each zero-based `f0`/`f1` feature reference index to `(section_kind, object_id)`. `section_kind` is `01` or `02`; `object_id` uses the 1..4-byte state-index encoding (`00..7f`, `80..8f lo`, `90|f1 hi lo`, `a0..af hi lo`, `c0..df b1 b2 b3`); `introduced` and `modified` use compact `u15` (`00..7f` or `80..fe lo`).
 - **`model` OM section indexed object table.** Inside a framed `OM` section (`ff ff ff ff 00 00 00 00, payload_len:u32 BE, "OM"`), object byte offsets are measured from `section_start + 15`. The table begins with `00 00 00 00`, followed by `count + 1` or `count + 2` monotone little-endian `u32` byte offsets (`offs[0..count]` delimiting each object `[offs[i], offs[i+1])`), followed by `count:u32 LE` and `object_ids[count]:u32 LE`.
 - **`expressions` OM section indexed object table.** Inside a framed `OM` section declaring `UGS::EXP_expression`, the index table uses the same structure except `run` may equal `count` (omitting the trailing sentinel offset) and object starts are measured from `section_start + 14` (one byte before the `model` base). Named expressions begin `04, len:u8, name[len-2], 00` (optionally after a two-byte leading prefix) and carry either a direct numeric literal formula `04, len:u8, text[len-2], 00` or an evaluated OM scalar after `ff 00 (0a|0b) 00*10 11 <u15> <b1> <b2> (01 00 | <u15> 01 [00])` before `ff`, `00 00 ff`, or `f0 00`; unnamed constant scalar expressions begin `00 00 ff 00 00 21 01 01 01`, followed by `01 01 00` or `41 01`, one OM scalar, and a terminating `ff` (with optional zero padding).
 

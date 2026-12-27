@@ -1730,7 +1730,8 @@ pub(in crate::native) fn data_block_object_frames(
                 object: LocatedCompactIndex {
                     atom: frame.atom,
                     offset,
-                },
+                }
+                .into(),
             });
         }
     }

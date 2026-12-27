@@ -255,6 +255,7 @@ impl DecodeContext<'_> {
             object.class_data_range.clone(),
             scale,
             self.archive(),
+            self.scan.metadata.properties.writer_version,
         );
         let decoded = decoded.map_err(GeometryError::from);
         let Some(mut dimension) = self.decoded_payload(source_order, "dimension", decoded)? else {
@@ -321,12 +322,19 @@ impl DecodeContext<'_> {
                 return Ok(());
             }
         };
-        if dimension.override_present {
+        if let Some(reason) = &dimension.override_dropped {
             self.report
                 .typed_losses
                 .push(RhinoLossCode::DimensionOverrideDropped.note(format_args!(
-                    "dimension object at offset {} has an unapplied style override",
+                    "dimension object at offset {} has an unapplied style override: {reason}",
                     dimension.source_range.start
+                )));
+        } else if projected.unapplied_override_count > 0 {
+            self.report
+                .typed_losses
+                .push(RhinoLossCode::DimensionOverrideDropped.note(format_args!(
+                    "dimension object at offset {} has {} unapplied style override field(s)",
+                    dimension.source_range.start, projected.unapplied_override_count
                 )));
         }
         let links = projected
