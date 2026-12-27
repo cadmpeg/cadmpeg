@@ -17,11 +17,11 @@ use crate::records::{ArchiveParameterClass, FeatureInputLane};
 use crate::sole::sole;
 use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::Exactness;
-use std::collections::BTreeMap;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 const RESOLVED_FEATURES_SUFFIX: &str = "-resolvedfeatures";
 
@@ -535,6 +535,7 @@ fn type_scalars_from_archive(
     let mut marks = std::mem::take(&mut walk.marks);
     let stopped_in = walk.stopped_in;
     let patterns = std::mem::take(&mut walk.pattern_seeds);
+    losses.extend(parameters_without_scalars(&walk, lane, section));
     let object_ids = scalar_archive_object_ids(&walk);
     for scalar in &mut lane.scalars {
         scalar.archive_object_id = object_ids.get(&scalar.offset).copied();
@@ -705,6 +706,37 @@ fn empty_unfinished_marks(marks: &mut [crate::carchive::reader::MarkOwner], stop
     for mark in marks.iter_mut().filter(|mark| mark.at >= stopped_at) {
         mark.end = mark.at;
     }
+}
+
+fn parameters_without_scalars(
+    walk: &crate::carchive::Walk,
+    lane: &FeatureInputLane,
+    section: &str,
+) -> Option<LossNote> {
+    let scanned = lane
+        .scalars
+        .iter()
+        .map(|scalar| scalar.offset)
+        .collect::<HashSet<_>>();
+    let missed = walk
+        .parameters
+        .iter()
+        .filter(|parameter| {
+            ArchiveParameterClass::from_class_name(&parameter.class).is_some()
+                && !scanned.contains(&u64_from_index(parameter.value_at))
+        })
+        .map(|parameter| match &parameter.name {
+            crate::carchive::reader::V::Str(name) => format!("{name:?} at {}", parameter.at),
+            _ => format!("the one at {}", parameter.at),
+        });
+    let missed = NamedCount::of(missed);
+    (!missed.is_empty()).then(|| {
+        SldprtLossCode::FeatureInputParameterWithoutScalar.note(format!(
+            "the archive walk of {section} reads {} parameters that the scan of its named \
+             scalars does not take, and no feature gets their values: {missed}",
+            missed.count()
+        ))
+    })
 }
 
 fn scalar_archive_object_ids(walk: &crate::carchive::Walk) -> HashMap<u64, u32> {

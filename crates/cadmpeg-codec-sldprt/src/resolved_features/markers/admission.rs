@@ -8,35 +8,14 @@ use super::{
     sketch_marker_at,
 };
 use crate::records::{
-    FeatureInputLane, FeatureInputLaneWire, FeatureInputRelationInstance,
-    FeatureInputRelationInstanceWire, SketchInputEntity, SketchInputEntityWire, SketchInputKind,
+    FeatureInputLane, FeatureInputLaneWire, FeatureInputRelationInstance, SketchInputEntity,
+    SketchInputEntityWire, SketchInputKind,
 };
 
 impl FeatureInputLaneWire {
     pub(crate) fn admit(self) -> Result<FeatureInputLane, cadmpeg_core::CodecError> {
-        let relations = self
-            .relation_instances
-            .into_iter()
-            .map(FeatureInputRelationInstanceWire::admit)
-            .collect::<Result<Vec<_>, _>>()?;
-        let entities = sketch_entities_from_wire(self.sketch_entities, &self.native_payload)
-            .map_err(cadmpeg_core::CodecError::malformed)?;
-        Ok(FeatureInputLane {
-            id: self.id,
-            configuration: self.configuration,
-            native_payload: (self.native_payload),
-            classes: self.classes,
-            names: self.names,
-            scalars: self.scalars,
-            relation_bindings: self.relation_bindings,
-            relation_instances: relations,
-            body_selections: self.body_selections,
-            edge_selections: self.edge_selections,
-            surface_selections: self.surface_selections,
-            generated_surface_identities: self.generated_surface_identities,
-            references: self.references,
-            sketch_entities: entities,
-        })
+        self.try_into()
+            .map_err(|error: String| cadmpeg_core::CodecError::malformed(error))
     }
 }
 

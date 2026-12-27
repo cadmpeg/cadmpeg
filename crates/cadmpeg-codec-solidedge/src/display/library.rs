@@ -2,7 +2,7 @@
 //! Strict sequential parser for `Display/Styles/Library<n>` and
 //! `Display/Styles/DefaultStyles` (`docs/formats/solidedge.md` §16.2).
 
-use cadmpeg_core::decode::View;
+use cadmpeg_core::decode::{utf16le_lossy, View};
 use cadmpeg_ir::topology::Color;
 
 use super::{read_f32, read_u32};
@@ -292,13 +292,7 @@ fn skip_counted_block(bytes: &[u8], at: usize) -> Result<usize, String> {
 }
 
 fn decode_utf16le_trimmed(bytes: &[u8]) -> String {
-    let mut units = Vec::with_capacity(bytes.len() / 2);
-    let mut at = 0usize;
-    while let Some(unit) = View::u16_le_at(bytes, at) {
-        units.push(unit);
-        at += 2;
-    }
-    String::from_utf16_lossy(&units)
+    utf16le_lossy(bytes)
         .trim_end_matches('\0')
         .trim()
         .to_owned()

@@ -8,6 +8,7 @@ use crate::metastream::{raw_indexed_record_header_at, MetaStream};
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{index_from_u64, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::skip_empty_prologue;
 use cadmpeg_f3d_native::ids::native_stream;
 use std::collections::{BTreeMap, HashMap};
 
@@ -110,12 +111,7 @@ impl<'a> Records<'a> {
 
     fn curve(&self, entry: u32) -> Option<TrackedCurve> {
         let mut entry = self.body(entry, &ENTRY)?;
-        (entry.take(9)? == [0; 9]).then_some(())?;
-        match entry.u8()? {
-            0 => {}
-            1 if entry.u32_le()? == 0 => {}
-            _ => return None,
-        }
+        skip_empty_prologue(&mut entry)?;
         let mut record = self.body(local_reference(&mut entry)?, &CURVE)?;
         (record.take(10)? == [0; 10]).then_some(())?;
         if [record.u32_le()?, record.u32_le()?, record.u32_le()?] != [1, 0, 1]

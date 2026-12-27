@@ -21,6 +21,7 @@ use cadmpeg_f3d_native::records::feature::patterns::{
 };
 use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 use cadmpeg_f3d_native::records::mesh::DesignOccurrenceKey;
+use cadmpeg_f3d_native::records::sketch_placement::placements_agree;
 use cadmpeg_f3d_native::records::xref::XrefReference;
 
 pub(crate) struct Sources<'a> {
@@ -204,7 +205,7 @@ fn pasted(
                 .is_none_or(|component| component == carrier.component_record_index)
         })
         .map(|carrier| {
-            let stored = pose_rows(carrier.transform().map(|frame| frame.value));
+            let stored = carrier.pose().rows();
             (carrier.id.as_str(), stored)
         });
     let external = sources
@@ -237,7 +238,7 @@ fn pasted(
     };
     let reason = match intent.target_transform {
         None => Some("which does not read"),
-        Some(target) => (Some(target.rows()) != Some(stored))
+        Some(target) => (!placements_agree(target.rows(), stored))
             .then_some("which is not the placement that its occurrence stores"),
     };
     if let Some(reason) = reason {

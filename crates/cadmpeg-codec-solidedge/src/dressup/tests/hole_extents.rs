@@ -173,7 +173,7 @@ fn six_mm_both_sides_hole_removes_a_twenty_mm_cylinder() {
         let removed_volume = std::f64::consts::PI * radius.powi(2) * cut_length;
         let expected_volume = std::f64::consts::PI * 9.0 * 20.0;
         assert!(near(removed_volume, expected_volume));
-        let report = cadmpeg_ir::validate::validate_neutral(result.ir()).unwrap();
+        let report = cadmpeg_check::validate::validate_neutral(result.ir()).unwrap();
         let rules: Vec<_> = report
             .findings
             .iter()

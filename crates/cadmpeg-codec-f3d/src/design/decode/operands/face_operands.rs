@@ -495,14 +495,8 @@ pub(crate) fn decode_face_operands(
         }
     }
     for scope in scope_index.values().filter(|scope| {
-        let is_legacy_as_built_421 = scope.kind()
-            == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::AsBuilt
-            && crate::design::assembly::legacy_as_built_421_generation(
-                scope.frame_length(),
-                scope.class_tag.as_str(),
-                scope.paired_class_tag.as_str(),
-            )
-            .is_some();
+        let is_legacy_as_built_421 =
+            crate::design::assembly::LegacyAsBuilt421Generation::for_scope(scope).is_some();
         matches!(
             design_feature_family(&scope.kind()),
             Some(
@@ -537,14 +531,8 @@ pub(crate) fn decode_face_operands(
                 built
             }
         };
-        let legacy_as_built = scope.kind()
-            == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::AsBuilt
-            && crate::design::assembly::legacy_as_built_421_generation(
-                scope.frame_length(),
-                scope.class_tag.as_str(),
-                scope.paired_class_tag.as_str(),
-            )
-            .is_some();
+        let legacy_as_built =
+            crate::design::assembly::LegacyAsBuilt421Generation::for_scope(scope).is_some();
         let datum_types = matches!(
             scope.kind(),
             cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::WorkPlane
@@ -599,24 +587,17 @@ pub(crate) fn decode_face_operands(
             else {
                 continue;
             };
-            let caller_next_byte_offset = if scope.kind()
-                == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::AsBuilt
-                && crate::design::assembly::legacy_as_built_421_generation(
-                    scope.frame_length(),
-                    scope.class_tag.as_str(),
-                    scope.paired_class_tag.as_str(),
-                )
-                .is_some()
-            {
-                scope
-                    .reference_members()
-                    .values()
-                    .nth(ordinal + 1)
-                    .and_then(|record_index| header_index.get(&(stream, *record_index)))
-                    .map(|header| header.byte_offset)
-            } else {
-                None
-            };
+            let caller_next_byte_offset =
+                if crate::design::assembly::LegacyAsBuilt421Generation::for_scope(scope).is_some() {
+                    scope
+                        .reference_members()
+                        .values()
+                        .nth(ordinal + 1)
+                        .and_then(|record_index| header_index.get(&(stream, *record_index)))
+                        .map(|header| header.byte_offset)
+                } else {
+                    None
+                };
             if let Some(operand) = parse_face_operand(
                 ctx,
                 bytes,

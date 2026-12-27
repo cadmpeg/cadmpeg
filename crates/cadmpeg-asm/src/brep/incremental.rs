@@ -6,8 +6,8 @@
 //!   [`AdditiveTraceTotals`]
 //! - Layer B: [`AsmIncrementalEngine`], [`AsmEngineSnapshot`],
 //!   [`AsmRewindCheckpoint`], [`AsmStepOutput`], [`AsmPagedArenas`],
-//!   [`PagedArena`], [`OrderKey`], [`DirtyEditManifest`], [`SubphaseId`],
-//!   [`InputSource`], [`WholeDecodeReason`], [`AsmStepPlan`] / [`StepPlan`].
+//!   [`PagedArena`], [`OrderKey`], [`DirtyEditManifest`],
+//!   [`WholeDecodeReason`], [`AsmStepPlan`] / [`StepPlan`].
 
 mod admission;
 mod engine;
@@ -28,8 +28,8 @@ pub use engine::{
 };
 pub use paged::{PagedArena, SlotDiffEntry, SlotPagedMap};
 pub use types::{
-    AdditiveTraceTotals, ArenaDirtyKeys, ArenaKind, AsmSlotChange, AsmStepPlan, DirtyEditManifest,
-    InputSource, OrderKey, SlotRecord, StepPlan, SubphaseId, WholeDecodeReason,
+    materialize_slot_changes, AdditiveTraceTotals, ArenaDirtyKeys, ArenaKind, AsmSlotChange,
+    AsmStepPlan, DirtyEditManifest, OrderKey, SlotRecord, StepPlan, WholeDecodeReason,
 };
 
 #[cfg(test)]

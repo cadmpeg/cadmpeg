@@ -1,19 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Coil scopes whose driving dimensions occupy nullable reference slots.
 
+use super::super::shared_frames::extrude_operation_at;
 use super::CoilDiscriminators;
 use crate::design::decode::scopes::shared_frames::rigid_transform_at;
 use crate::layout::coil_compact_scope_discriminators as compact;
 use crate::layout::coil_prefixed_long_scope_prologue as prologue;
 use crate::layout::coil_ten_reference_compact_prologue as references;
 use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_f3d_native::bytes::empty_prologue_end;
 use cadmpeg_f3d_native::bytes::{local_reference_target, typed_local_reference_target};
 use cadmpeg_f3d_native::records::feature::coil::{
     DesignCoilExtent, DesignCoilSection, DesignCoilSectionPlacement, DesignCoilTransform,
 };
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
-use cadmpeg_f3d_native::records::identity::{MaybeRecordedValue, RecordedValue};
+use cadmpeg_f3d_native::records::identity::{Located, MaybeRecordedValue, RecordedValue};
 
 const PLAIN_REFERENCE_LEN: usize = 11;
 /// Bytes of a row-major f64 4x4 matrix.
@@ -52,11 +54,8 @@ impl Slots<'_> {
     }
 
     fn word(&mut self) -> Option<RecordedValue<u32>> {
-        let offset = u64_from_index(self.view.position());
-        Some(RecordedValue {
-            value: self.view.u32_le()?,
-            offset,
-        })
+        let Located { value, offset } = Located::read(&mut self.view, View::u32_le)?;
+        Some(RecordedValue { value, offset })
     }
 }
 
@@ -72,29 +71,24 @@ pub(super) fn read(
     }
     let bytes = bytes.get(..paired_at)?;
     let at = |offset: usize| start.checked_add(offset);
-    if bytes.get(at(prologue::ZERO_RUN_9)?..at(prologue::ONE_PREFIX)?)? != [0; 9]
-        || View::u32_le_at(bytes, at(prologue::ONE_PREFIX)?)? != 1
-        || bytes.get(at(prologue::ZERO_FLAG)?) != Some(&0)
-    {
+    let left_hand_at = at(prologue::LEFT_HAND)?;
+    if empty_prologue_end(bytes, start)? != left_hand_at {
         return None;
     }
-    let left_hand_at = at(prologue::LEFT_HAND)?;
     let clockwise = match bytes.get(left_hand_at)? {
         0 => true,
         1 => false,
         _ => return None,
     };
     let operation_at = at(prologue::OPERATION)?;
-    let operation = match (
-        reference_members.len(),
-        View::u32_le_at(bytes, operation_at)?,
-    ) {
-        (10, 1) => DesignExtrudeOperation::Join,
-        (10, 2) => DesignExtrudeOperation::Cut,
-        (10, 3) => DesignExtrudeOperation::Intersect,
-        (8, 4) => DesignExtrudeOperation::NewBody,
-        _ => return None,
+    let operation = extrude_operation_at(bytes, operation_at)?;
+    let references = match operation {
+        DesignExtrudeOperation::NewBody => 8,
+        _ => 10,
     };
+    if reference_members.len() != references {
+        return None;
+    }
     let extent_at = at(compact::EXTENT)?;
     let (extent, height, pitch, revolutions) = match View::u32_le_at(bytes, extent_at)? {
         1 => (DesignCoilExtent::RevolutionsHeight, true, false, true),

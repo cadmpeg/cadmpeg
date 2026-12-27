@@ -6,6 +6,7 @@
 //! carries a face of its feature, or a hole wall that runs from the profile
 //! plane to one face of another feature, confirms the reading of the extent.
 
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::construction::{FrameValue, PlaneValue};
@@ -106,12 +107,7 @@ struct FeatureFaces<'a> {
 
 impl<'a> FeatureFaces<'a> {
     fn build(ir: &'a CadIr) -> Self {
-        let by_id: BTreeMap<&FaceId, &Face> = ir
-            .geometry
-            .faces
-            .iter()
-            .map(|face| (&face.id, face))
-            .collect();
+        let records = TopologyRecords::new(&ir.geometry);
         let timeline_order: BTreeMap<&FeatureId, usize> = ir
             .design
             .features
@@ -134,7 +130,7 @@ impl<'a> FeatureFaces<'a> {
             let (EntityRef::Face(face), Some(name)) = (entity, &entry.name) else {
                 continue;
             };
-            let Some(&face) = by_id.get(face) else {
+            let Some(face) = records.faces(face.as_str()) else {
                 continue;
             };
             let features: BTreeSet<&FeatureId> = name.features().collect();
@@ -269,14 +265,13 @@ impl<'a> FeatureFaces<'a> {
 
     fn edge_faces(&self) -> BTreeMap<&'a EdgeId, BTreeSet<&'a FaceId>> {
         let geometry = &self.ir.geometry;
-        let loop_faces: BTreeMap<_, _> = geometry
-            .loops
-            .iter()
-            .map(|boundary| (&boundary.id, &boundary.face))
-            .collect();
+        let records = TopologyRecords::new(geometry);
         let mut faces: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();
         for coedge in &geometry.coedges {
-            if let Some(&face) = loop_faces.get(&coedge.owner_loop) {
+            if let Some(face) = records
+                .loops(coedge.owner_loop.as_str())
+                .map(|boundary| &boundary.face)
+            {
                 faces.entry(&coedge.edge).or_default().insert(face);
             }
         }

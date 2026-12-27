@@ -21,12 +21,10 @@ fn line_in_nurbs_carrier() -> (CadIr, CurveId) {
     )
     .unwrap();
     let mut ir = CadIr::empty();
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: curve_id.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
-        source_object: None,
-    });
+    ir.geometry.curves.push(Curve::new(
+        curve_id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+    ));
     (ir, curve_id)
 }
 
@@ -106,20 +104,17 @@ fn extrusion_breaks_lie_at_the_directrix_knots_inside_the_domain_past_an_unknown
     let surface = SurfaceId::mint("test:model:surface#square-extrusion").unwrap();
     let construction = ProceduralSurfaceId::mint("test:model:procedural#square-extrusion").unwrap();
     let mut ir = CadIr::empty();
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: directrix.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(square)),
-        source_object: None,
-    });
-    ir.geometry.surfaces.push(Surface {
-        id: surface.clone(),
-        geometry: SurfaceGeometry::Procedural {
+    ir.geometry.curves.push(Curve::new(
+        directrix.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(square)),
+    ));
+    ir.geometry.surfaces.push(Surface::new(
+        surface.clone(),
+        SurfaceGeometry::Procedural {
             construction: construction.clone(),
             cache: Some(SolvedSurfaceGeometry::Unknown { record: None }),
         },
-        source_object: None,
-    });
+    ));
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
         construction,
         ProceduralSurfaceDefinition::Extrusion(

@@ -10,13 +10,13 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::native::NativeToken;
 
 use crate::decode;
 use crate::loss::F3dLossCode;
-use crate::writer::primitives::f3d_native;
+use crate::writer::primitives::{f3d_native, native_edge_range};
 use crate::writer::read_written_document;
-use cadmpeg_asm::units::LEN_TO_MM;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_lower::edits::DesignEdit;
 pub(crate) mod design;
@@ -41,15 +41,12 @@ use edits::{
     validate_sketch_curve_edits, validate_sketch_point_edits, validate_sketch_relation_edits,
     validate_surface_edits, validate_tolerant_coedge_edits, validate_tolerant_edge_edits,
     validate_tolerant_vertex_edits, validate_transform_hint_edits, validate_vertex_ownership_edits,
-    validate_wire_topology_edits, NurbsCurveEdit, NurbsSurfaceEdit, PatchNatives,
+    validate_wire_topology_edits, NurbsCurveEdit, NurbsSurfaceEdit, PatchNatives, StreamEdits,
 };
 use geometry::patch_geometry;
 use records::{
-    patch_act_entities, patch_act_guids, patch_act_links, patch_body_members,
-    patch_body_native_keys, patch_body_visibilities, patch_construction_recipes,
-    patch_design_body_keys, patch_design_types, patch_edge_ownerships, patch_entity_headers,
-    patch_history_states, patch_lost_edge_references, patch_material_assignments,
-    patch_persistent_references, patch_sketch_curves, patch_sketch_points, patch_sketch_relations,
+    patch_body_members, patch_body_native_keys, patch_body_visibilities, patch_byte_edits,
+    patch_design_body_keys, patch_edge_ownerships, patch_history_states, patch_sketch_curves,
     patch_tolerant_coedge_parameters, patch_transform_hints, patch_wire_topologies,
 };
 
@@ -116,8 +113,7 @@ pub(crate) fn write_semantic<'c: 'a, 'a>(
         edits
     });
     let parameter_edits = parameters::Parameters::plan(
-        ctx,
-        source.bytes(),
+        scan,
         baseline,
         rebased_edits.as_deref().unwrap_or(&edits),
         baseline_native.as_ref(),
@@ -216,24 +212,30 @@ pub(crate) fn write_semantic<'c: 'a, 'a>(
         &baseline.ir().geometry.procedural_curves,
         &target.geometry.procedural_curves,
     )?;
-    let sketch_point_edits = validate_sketch_point_edits(natives)?;
+    let validators: [fn(PatchNatives<'_>) -> Result<StreamEdits, CodecError>; 12] = [
+        validate_sketch_point_edits,
+        validate_sketch_relation_edits,
+        validate_persistent_reference_edits,
+        validate_construction_recipe_edits,
+        validate_entity_header_edits,
+        validate_design_type_edits,
+        validate_lost_edge_edits,
+        validate_material_assignment_edits,
+        validate_act_guid_edits,
+        validate_act_registry_channel_edits,
+        validate_act_link_edits,
+        validate_act_entity_edits,
+    ];
+    let mut stream_edits = StreamEdits::new();
+    for validate in validators {
+        for (stream, edits) in validate(natives)? {
+            stream_edits.entry(stream).or_default().extend(edits);
+        }
+    }
     let sketch_curve_edits = validate_sketch_curve_edits(natives)?;
-    let sketch_relation_edits = validate_sketch_relation_edits(natives)?;
-    let persistent_reference_edits = validate_persistent_reference_edits(natives)?;
-    let construction_recipe_edits = validate_construction_recipe_edits(natives)?;
     let body_member_edits = validate_body_member_edits(natives)?;
-    let entity_header_edits = validate_entity_header_edits(natives)?;
-    let design_type_edits = validate_design_type_edits(natives)?;
-    let lost_edge_edits = validate_lost_edge_edits(natives)?;
-    let material_assignment_edits = validate_material_assignment_edits(natives)?;
     let protein_appearance_edits =
         validate_material_assignment_appearances(natives, baseline.ir(), target)?;
-    let mut act_guid_edits = validate_act_guid_edits(natives)?;
-    for (stream, edits) in validate_act_registry_channel_edits(natives)? {
-        act_guid_edits.entry(stream).or_default().extend(edits);
-    }
-    let act_link_edits = validate_act_link_edits(natives)?;
-    let act_entity_edits = validate_act_entity_edits(natives)?;
     let baseline_act_table_references = natives
         .baseline
         .map(|native| &native.act_table_references[..])
@@ -268,30 +270,13 @@ pub(crate) fn write_semantic<'c: 'a, 'a>(
     let entity_color_edits = validate_color_edits(&bodies, &faces)?;
     let mut edge_range_edits =
         validate_edge_range_edits(&baseline.ir().geometry.edges, &target.geometry.edges)?;
-    let mut edge_curves = BTreeMap::new();
-    let mut lines = std::collections::BTreeSet::new();
-    if !edge_range_edits.is_empty() {
-        for edge in &target.geometry.edges {
-            edge_curves
-                .entry(edge.id.as_str())
-                .or_insert_with(|| edge.curve());
-        }
-        for curve in &target.geometry.curves {
-            if matches!(
-                curve.geometry,
-                CurveGeometry::Solved(SolvedCurveGeometry::Line(_))
-            ) {
-                lines.insert(curve.id.as_str());
-            }
-        }
-    }
+    let records = TopologyRecords::new(&target.geometry);
     for (edge_id, range) in &mut edge_range_edits {
-        let Some(&Some(curve)) = edge_curves.get(edge_id.as_str()) else {
+        let Some(curve) = records.edges(edge_id).and_then(|edge| edge.curve()) else {
             continue;
         };
-        if lines.contains(curve.as_str()) {
-            range[0] /= LEN_TO_MM;
-            range[1] /= LEN_TO_MM;
+        if let Some(carrier) = records.curves(curve.as_str()) {
+            *range = native_edge_range(*range, &carrier.geometry);
         }
         if let Some(shift) = native_subset_shift(target, curve) {
             range[0] += shift;
@@ -335,12 +320,9 @@ pub(crate) fn write_semantic<'c: 'a, 'a>(
         .geometry
         .pcurves
         .clone_from(&target.geometry.pcurves);
-    let mut bodies = BTreeMap::new();
-    for body in &target.geometry.bodies {
-        bodies.entry(body.id.as_str()).or_insert(body);
-    }
+    let records = cadmpeg_ir::index::records::TopologyRecords::new(&target.geometry);
     for body in &mut supported_target.geometry.bodies {
-        if let Some(candidate) = bodies.get(body.id.as_str()) {
+        if let Some(candidate) = records.bodies(body.id.as_str()) {
             body.transform = candidate.transform;
             body.color = candidate.color;
             body.visible = candidate.visible;
@@ -705,20 +687,8 @@ pub(crate) fn write_semantic<'c: 'a, 'a>(
                     *bytes = patched_bytes;
                     patched_protein_appearances.extend(patched_guids);
                 }
-                if let Some(edits) = sketch_point_edits.get(name) {
-                    patch_sketch_points(bytes, edits)?;
-                }
                 if let Some(edits) = sketch_curve_edits.get(name) {
                     patch_sketch_curves(bytes, edits)?;
-                }
-                if let Some(edits) = sketch_relation_edits.get(name) {
-                    patch_sketch_relations(bytes, edits)?;
-                }
-                if let Some(edits) = persistent_reference_edits.get(name) {
-                    patch_persistent_references(bytes, edits)?;
-                }
-                if let Some(edits) = construction_recipe_edits.get(name) {
-                    patch_construction_recipes(bytes, edits)?;
                 }
                 if let Some(edits) = body_member_edits.get(name) {
                     patch_body_members(bytes, edits)?;
@@ -729,26 +699,8 @@ pub(crate) fn write_semantic<'c: 'a, 'a>(
                 if let Some(edits) = body_native_key_edits.design.get(name) {
                     patch_design_body_keys(bytes, edits)?;
                 }
-                if let Some(edits) = entity_header_edits.get(name) {
-                    patch_entity_headers(bytes, edits)?;
-                }
-                if let Some(edits) = design_type_edits.get(name) {
-                    patch_design_types(bytes, edits)?;
-                }
-                if let Some(edits) = lost_edge_edits.get(name) {
-                    patch_lost_edge_references(bytes, edits)?;
-                }
-                if let Some(edits) = material_assignment_edits.get(name) {
-                    patch_material_assignments(bytes, edits)?;
-                }
-                if let Some(edits) = act_guid_edits.get(name) {
-                    patch_act_guids(bytes, edits)?;
-                }
-                if let Some(edits) = act_link_edits.get(name) {
-                    patch_act_links(bytes, edits)?;
-                }
-                if let Some(edits) = act_entity_edits.get(name) {
-                    patch_act_entities(bytes, edits)?;
+                if let Some(edits) = stream_edits.get(name) {
+                    patch_byte_edits(bytes, edits)?;
                 }
             }
             parameter_edits.rewrite_bulk(name, bytes)

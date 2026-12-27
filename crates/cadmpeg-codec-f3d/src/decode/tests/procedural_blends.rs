@@ -522,7 +522,7 @@ fn parameterized_tail_form_decodes_in_every_blend_carrier() {
     };
     let Some([0.25, 0.75]) = definition_payload_0
         .parameter_interval()
-        .map(cadmpeg_ir::units::FiniteVector::get)
+        .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
     else {
         panic!("expected a parameterized revision-gated extrusion")
     };
@@ -610,7 +610,7 @@ fn stale_variable_blend_cache_yields_to_the_construction_carrier() {
                 construction.cache,
                 cadmpeg_ir::geometry::revision_forms::VariableBlendCache::Stale {}
             ))));
-    assert!(!cadmpeg_ir::validate_neutral(stale.ir())
+    assert!(!cadmpeg_check::validate::validate_neutral(stale.ir())
         .expect("validate the neutral model")
         .findings
         .iter()

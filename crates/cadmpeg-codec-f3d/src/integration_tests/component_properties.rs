@@ -6,7 +6,7 @@ use crate::loss::F3dLossCode;
 
 fn stated(bytes: &[u8]) -> Vec<(Option<String>, Option<String>)> {
     let result = crate::test_support::native_fixture::decode_full(bytes);
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+    let validation = cadmpeg_check::validate::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     for code in [
         F3dLossCode::ComponentPropertiesUnread,

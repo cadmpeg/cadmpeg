@@ -362,12 +362,10 @@ fn valid_three_point_plane(
         return false;
     };
     let transform_offset = frame.work_plane_transform_offset;
-    let Some(owner) = ctx.native.design_parameter_owners.iter().find(|owner| {
-        design_stream(owner.id()) == native_stream
-            && owner.record_index() == *extra_offset
-            && owner.scope_record_index() == scope.record_index
-            && owner.evaluated_value().get() == 0.0
-    }) else {
+    let Some(owner) = scope
+        .owners_at(*extra_offset, &ctx.native.design_parameter_owners)
+        .find(|owner| owner.evaluated_value().get() == 0.0)
+    else {
         return false;
     };
 
