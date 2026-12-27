@@ -162,6 +162,7 @@ fn binding_with_regions(
         group: profile_group.id.clone(),
         profile: None,
         inferred: false,
+        axis_stored: false,
         axis: None,
         axis_sense: None,
         face_against: None,

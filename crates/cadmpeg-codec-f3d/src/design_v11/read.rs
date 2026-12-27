@@ -52,6 +52,7 @@ use crate::design::decode::meta::{
 use crate::design::decode::operands::work_constructions::TRACKED_ENTITY_IDENTITY_TYPE_GUID;
 use crate::design::face_resolve::placement_origin;
 use cadmpeg_core::decode::unique_index;
+use cadmpeg_f3d_native::history_records::same_axis_line_within;
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::bodies::by_entity::BodyRows;
 use cadmpeg_f3d_native::records::canvas::DesignCanvasImage;
@@ -1935,6 +1936,7 @@ impl<'a> Read<'a> {
             return match self
                 .work_plane(scope, selection)
                 .or_else(|| self.work_point(scope, selection))
+                .or_else(|| self.work_axis(scope, selection.primary_identity))
             {
                 Some(datum) => self.datum(datum).map(|pick| pick.target),
                 None => self
@@ -2006,7 +2008,53 @@ impl<'a> Read<'a> {
             .planar_entities
             .iter()
             .find(|entity| entity.id == *id)?;
-        let frame = self.sketch_planes.get(&entity.sketch)?.as_ref()?;
+        self.placed_axis(&entity.sketch, curve)
+    }
+
+    /// The only line of the Sketch `sketch` that lies on `axis`.
+    pub(super) fn sole_line_on(
+        &self,
+        sketch: &SketchId,
+        axis: &AxisValue,
+    ) -> Option<SketchEntityId> {
+        let mut lines = self.planar_entities.iter().filter(|entity| {
+            let curve = match &entity.definition {
+                EntityDefinition::Free(curve) => Some(curve),
+                EntityDefinition::Defined { solved, .. } => solved.as_ref(),
+            };
+            entity.sketch == *sketch
+                && curve
+                    .filter(|curve| matches!(curve, PlanarCurve::Line { .. }))
+                    .and_then(|curve| self.placed_axis(sketch, curve))
+                    .is_some_and(|line| {
+                        same_axis_line_within(
+                            (line.origin.get(), line.direction),
+                            (axis.origin.get(), axis.direction),
+                            self.tolerances.linear.get(),
+                        )
+                    })
+        });
+        let line = lines.next()?;
+        lines.next().is_none().then(|| line.id.clone())
+    }
+
+    /// The direction of the work axis that `pick` names.
+    pub(super) fn datum_direction(&self, pick: &Picked) -> Option<Vector3> {
+        let PickTarget::Datum { feature, .. } = &pick.target else {
+            return None;
+        };
+        let axis = self
+            .index
+            .records
+            .design_parameter_scopes
+            .iter()
+            .filter(|scope| scope.kind() == DesignFeatureKind::WorkAxis)
+            .find(|scope| crate::record_ids::neutral_feature_id(scope) == *feature)?;
+        crate::design::datum::axis::direction(axis).map(Vector3::from)
+    }
+
+    fn placed_axis(&self, sketch: &SketchId, curve: &PlanarCurve) -> Option<AxisValue> {
+        let frame = self.sketch_planes.get(sketch)?.as_ref()?;
         let origin = frame.origin.get();
         let (x, y) = (frame.x_axis.as_raw(), frame.y_axis.as_raw());
         let place = |point: cadmpeg_ir::math::Point2| {

@@ -20264,6 +20264,7 @@ anchor = "It ends with eight zero bytes, the u64 record index of the Sketch's en
 
 [[record]]
 name = "revolve_axis_tracking_carrier"
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/operands/axis_lines.rs"
 kind = "byte"
 section = "Records of a sketch-driven Revolve"
 anchor = "ends the 104-byte record [`revolve_axis_tracking_carrier`]"

@@ -975,6 +975,7 @@ fn a_profile_that_the_states_show_has_an_exactness() {
             profile: Some(DesignSelectedProfile::Entities(vec![rim.clone()])),
             axis: None,
             axis_sense: None,
+            axis_stored: false,
             inferred,
         });
         let stated = document.stated();
@@ -986,6 +987,7 @@ fn a_profile_that_the_states_show_has_an_exactness() {
             profile: Some(DesignSelectedProfile::Sketch(sketch)),
             axis: None,
             axis_sense: None,
+            axis_stored: false,
             inferred,
         });
         assert!(document.stated().marks.is_empty());
@@ -1070,6 +1072,7 @@ fn a_profile_group_of_a_face_and_a_sketch_operand_names_both() {
                     profile: Some(DesignSelectedProfile::Sketch(sketch.clone())),
                     axis: None,
                     axis_sense: None,
+                    axis_stored: false,
                     inferred: false,
                 });
             let stated = document.stated();
@@ -1102,6 +1105,7 @@ fn an_unread_member_beside_a_sketch_operand_is_a_native_pick() {
         profile: Some(DesignSelectedProfile::Sketch(sketch.clone())),
         axis: None,
         axis_sense: None,
+        axis_stored: false,
         inferred: false,
     });
     let stated = document.stated();
