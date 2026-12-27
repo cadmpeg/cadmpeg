@@ -480,7 +480,7 @@ fn cam_losses_of_an_archive_member_scope_identities_and_keep_text_of_the_file() 
     let member = f3d_with_configuration(
         &synthetic_geometry_smbh(),
         MEMBER,
-        br#"<document><object id="job" strategy="setup"/><object id="op" parent="job" strategy="f3d:cam:x"><Parameters><Parameter name="tool_number" value="f3d:cam:y"/></Parameters></object><object id="next" parent="job" strategy="face"><Parameters><Parameter name="tool_number" value="f3d:cam:z"/></Parameters></object><tool id="t" unit="unknown"><Parameters><Parameter name="tool_diameter" value="6" expression="6."/><Parameter name="tool_number" value="f3d:cam:z"/></Parameters></tool></document>"#,
+        br#"<document><object id="job" strategy="setup"/><object id="op" parent="job" strategy="f3d:cam:x"><Parameters><Parameter name="tool_number" value="f3d:cam:y"/></Parameters></object><object id="next" parent="job" strategy="face"><Parameters><Parameter name="tool_number" value="f3d:cam:z"/></Parameters></object><tool id="t" unit="f3d:cam:unit"><Parameters><Parameter name="tool_diameter" value="6" expression="6."/><Parameter name="tool_number" value="f3d:cam:z"/></Parameters></tool></document>"#,
     );
     let root = f3d_with_identity_xrefs("assembly-design", "root.f3d", &[("first.f3d", "role")]);
     let decoded = crate::test_support::native_fixture::decode_full(&f3z_archive(
@@ -509,6 +509,7 @@ fn cam_losses_of_an_archive_member_scope_identities_and_keep_text_of_the_file() 
     let tools = crate::cam::project::retained(decoded.ir()).unwrap().tools;
     let tool = message(F3dLossCode::CamToolUnitUnread);
     assert!(tool.contains(tools[0].id.as_str()), "{tool}");
+    assert!(tool.contains(r#"unit "f3d:cam:unit""#), "{tool}");
 }
 
 #[test]

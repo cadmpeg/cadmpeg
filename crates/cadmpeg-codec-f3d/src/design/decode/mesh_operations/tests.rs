@@ -326,3 +326,77 @@ fn combine_and_plane_cut_charge_only_the_source_fields_read() {
         }
     }
 }
+
+#[test]
+fn a_scope_that_stops_names_the_field_where_it_stops() {
+    use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+
+    const ENTRY: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
+    let mut conversion = record(7, 25);
+    conversion.extend_from_slice(&2u32.to_le_bytes());
+    conversion.extend_from_slice(&reference(12));
+    conversion.push(1);
+    for (kind, guid, base, version, mut stream, field) in [
+        (
+            "MeshReverseNormals",
+            "4AB7A6BD-C40C-4C44-B7CA-0D415B6E4412",
+            "90B8D2C6-05BB-4D0F-89EF-83AAC46CA1FF",
+            0,
+            record(7, 40),
+            "output geometry reference",
+        ),
+        (
+            "Convert Mesh",
+            "62B85DC3-27B5-47BA-9F13-B2527B72EE49",
+            "2EDC2536-D95B-4469-8ACA-DC07124D9C43",
+            4,
+            conversion,
+            "conversion input wrapper reference",
+        ),
+        (
+            "Convert Mesh",
+            "62B85DC3-27B5-47BA-9F13-B2527B72EE49",
+            "2EDC2536-D95B-4469-8ACA-DC07124D9C43",
+            4,
+            record(7, 23),
+            "conversion control",
+        ),
+    ] {
+        stream[4..7].copy_from_slice(b"256");
+        let metadata = crate::test_support::streams_fixture::design_metastream_with_records(
+            &[(guid, base, version, "Fusion", &[7])],
+            &[(7, 0)],
+        );
+        let archive =
+            crate::test_support::zip_fixture::design_stream_archive(ENTRY, &stream, &metadata);
+        let scope = DesignParameterScope::try_empty(
+            &format!("f3d:{ENTRY}:design-parameter-scope#7"),
+            DesignFeatureKind::try_from(kind.to_owned()).unwrap(),
+            7,
+        )
+        .unwrap();
+        crate::test_support::zip_fixture::with_scan(&archive, |scan| {
+            let held = crate::test_support::with_decode_context(|ctx| {
+                read(
+                    ctx,
+                    scan,
+                    std::slice::from_ref(&scope),
+                    &HashSet::from([scope.id.clone()]),
+                )
+            })
+            .unwrap();
+            assert_eq!(
+                held.losses
+                    .iter()
+                    .filter(|loss| {
+                        loss.code == crate::loss::F3dLossCode::FeatureNativeValueOmitted.kind()
+                            && loss.message.contains(field)
+                    })
+                    .count(),
+                1,
+                "{kind}: {:?}",
+                held.losses
+            );
+        });
+    }
+}

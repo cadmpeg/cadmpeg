@@ -642,6 +642,101 @@ fn the_records_beside_an_empty_collection_are_reported() {
         .starts_with("mesh body 140 is in no joined mesh collection")));
 }
 
+#[test]
+fn a_registration_without_its_record_costs_only_what_names_it() {
+    let mut missing = synthetic_mesh_graph(true);
+    register(
+        &mut missing,
+        super::super::MESH_TEXTURE_FILENAME_TYPE_GUID,
+        140,
+    );
+    let parsed = parse_mesh_graph(&missing);
+    assert_eq!(joined(&parsed), [104]);
+    assert!(parsed.features[0].texture_table.is_some());
+    assert_eq!(
+        loss_codes(&parsed),
+        ["mesh.texture-unresolved", "mesh.record-unjoined"]
+    );
+
+    let mut member = synthetic_mesh_graph_with_body_count(false, 2);
+    member.meta.types.push(design_type(
+        super::super::MESH_OPERATION_MEMBER_TYPE_GUID,
+        None,
+        0,
+        PARAMESH_MODULE,
+        vec![140],
+    ));
+    let parsed = parse_mesh_graph(&member);
+    assert_eq!(joined(&parsed), [104, 117]);
+    assert_eq!(loss_codes(&parsed), ["mesh.record-unjoined"]);
+}
+
+#[test]
+fn a_texture_name_that_two_type_rows_register_costs_only_the_texture() {
+    let mut graph = synthetic_mesh_graph(true);
+    let row = registered_type(&graph.meta, super::super::MESH_TEXTURE_FILENAME_TYPE_GUID).clone();
+    graph.meta.types.push(row);
+    let parsed = parse_mesh_graph(&graph);
+    assert_eq!(joined(&parsed), [104]);
+    assert!(parsed.features[0].texture_table.is_none());
+    assert!(loss_codes(&parsed).contains(&"mesh.texture-unresolved"));
+    assert!(loss_codes(&parsed).contains(&"mesh.record-unjoined"));
+}
+
+#[test]
+fn a_record_that_its_row_lists_twice_is_one_record() {
+    let mut graph = synthetic_mesh_graph(true);
+    let filename = super::super::MESH_TEXTURE_FILENAME_TYPE_GUID;
+    let expected = loss_codes(&parse_mesh_graph(&graph))
+        .into_iter()
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    register(&mut graph, filename, 113);
+    let parsed = parse_mesh_graph(&graph);
+    assert_eq!(joined(&parsed), [104]);
+    assert!(parsed.features[0].texture_table.is_some());
+    assert_eq!(loss_codes(&parsed), expected);
+}
+
+#[test]
+fn a_wrapper_scope_or_texture_table_beside_an_empty_collection_is_reported() {
+    for (type_guid, record) in [
+        (
+            super::super::MESH_WRAPPER_TYPE_GUID,
+            mesh_wrapper_record(262, 140, 104),
+        ),
+        (
+            MESH_FEATURE_SCOPE_TYPE_GUID,
+            mesh_scope_record(263, 264, 140, &[104], 141, 112),
+        ),
+        (
+            super::super::MESH_TEXTURE_TABLE_TYPE_GUID,
+            mesh_texture_table_record(261, 140, &[], &[]),
+        ),
+    ] {
+        let mut graph = synthetic_mesh_graph_with_body_count(false, 0);
+        for kind in [
+            MESH_ENTRY_NAME_TYPE_GUID,
+            MESH_GUID_TYPE_GUID,
+            MESH_BODY_TYPE_GUID,
+        ] {
+            assert_eq!(registered_type(&graph.meta, kind).entities.len(), 0);
+        }
+        register(&mut graph, type_guid, 140);
+        push_primary_frame(&mut graph.bytes, &mut graph.meta.records, 140, record);
+        let parsed = parse_mesh_graph(&graph);
+        assert!(parsed.features.is_empty());
+        assert!(parsed.collections_joined);
+        assert!(
+            parsed.losses.iter().any(|loss| {
+                loss.code.local_code() == "mesh.record-unjoined" && loss.message.contains("[140]")
+            }),
+            "{type_guid}: {:?}",
+            parsed.losses
+        );
+    }
+}
+
 pub(super) fn parse_mesh_graph(graph: &SyntheticMeshGraph) -> super::super::MeshGraph {
     crate::test_support::with_decode_context(|ctx| {
         super::super::parse_mesh_design_records_with_frames(
