@@ -541,3 +541,14 @@ fn circles_about_different_lines_state_no_axis() {
     after.curve_axes = rows.into();
     assert!(axis_of(after).is_none());
 }
+
+/// A circle that is not read, or a face about another line, is no proof.
+#[test]
+fn a_face_that_does_not_turn_about_the_circles_states_no_axis() {
+    let mut unread = bodies(&[&CUP]);
+    unread.curve_axes.pop();
+    assert!(axis_of(unread).is_none());
+    let mut beside = bodies(&[&CUP]);
+    beside.surface_cylinders[0].origin.y = 0.5;
+    assert!(axis_of(beside).is_none());
+}

@@ -16,6 +16,7 @@ use crate::test_support::multiple_profiles::fixture_with_member_ring;
 use crate::test_support::zip_fixture::with_scan;
 use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
 use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+use cadmpeg_f3d_native::records::feature::swept_selection::DesignAxisSense;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::Length;
 use std::f64::consts::TAU;
@@ -26,13 +27,18 @@ const DISC: [Turned; 3] = [
     (Face::Plane, [(2.0, 4.0), (2.0, 0.0)]),
 ];
 
-/// The profile, whether the Revolve has an axis, and the codes of the losses.
+/// The profile, what the axis is assumed from, and the codes of the losses.
 /// The rings name the first three curves and one that the Sketch lost.
 fn bind(
     operation: &str,
     angle: f64,
     solid: Option<bool>,
-) -> (Option<PlanarProfileRef>, bool, Vec<String>) {
+    elsewhere: bool,
+) -> (
+    Option<PlanarProfileRef>,
+    Option<DesignAxisSense>,
+    Vec<String>,
+) {
     let shapes = vec![
         line((0.0, 0.0), (2.0, 0.0)),
         line((2.0, 0.0), (2.0, 4.0)),
@@ -78,6 +84,7 @@ fn bind(
         axis: None,
         axis_sense: None,
         face_against: None,
+        elsewhere,
     }];
     let resolution = SketchProfileResolution {
         entities: &entities,
@@ -99,13 +106,14 @@ fn bind(
     let codes = bound.losses.iter().map(|loss| loss.code.to_string());
     let codes = codes.collect();
     let [revolution] = revolutions;
-    (revolution.profile, revolution.axis.is_some(), codes)
+    assert_eq!(revolution.axis.is_some(), revolution.axis_sense.is_some());
+    (revolution.profile, revolution.axis_sense, codes)
 }
 
 #[test]
 fn a_full_turn_that_makes_a_body_states_its_profile_and_its_axis() {
     for solid in [None, Some(true)] {
-        let (profile, axis, codes) = bind("new_body", TAU, solid);
+        let (profile, axis, codes) = bind("new_body", TAU, solid, false);
         let Some(PlanarProfileRef::SketchRegions { regions, .. }) = profile else {
             panic!("regions: {codes:?}");
         };
@@ -113,27 +121,28 @@ fn a_full_turn_that_makes_a_body_states_its_profile_and_its_axis() {
             panic!("one region: {regions:?}");
         };
         assert_eq!(region.trimmed_uses().count(), 4);
-        assert!(axis);
+        assert_eq!(axis, Some(DesignAxisSense::NewBody));
         let assumed = F3dLossCode::FeatureProfileTransitionRegionAssumed;
         assert_eq!(codes, [assumed.kind().to_string()]);
     }
 }
 
 #[test]
-fn a_turn_that_does_not_make_a_whole_body_keeps_its_native_profile() {
-    for (operation, angle, solid) in [
-        ("new_body", 3.0, None),
-        ("new_body", TAU, Some(false)),
-        ("join", TAU, None),
-        ("cut", TAU, None),
+fn a_turn_without_a_whole_body_beside_its_sketch_keeps_its_native_profile() {
+    for (operation, angle, solid, elsewhere) in [
+        ("new_body", 3.0, None, false),
+        ("new_body", TAU, Some(false), false),
+        ("join", TAU, None, false),
+        ("cut", TAU, None, false),
+        ("new_body", TAU, None, true),
     ] {
-        let case = format!("{operation} {angle} {solid:?}");
-        let (profile, axis, codes) = bind(operation, angle, solid);
+        let case = format!("{operation} {angle} {solid:?} {elsewhere}");
+        let (profile, axis, codes) = bind(operation, angle, solid, elsewhere);
         assert!(
             matches!(profile, Some(PlanarProfileRef::SketchSelection { .. })),
             "{case}"
         );
-        assert!(!axis, "{case}");
+        assert_eq!(axis, None, "{case}");
         let native = F3dLossCode::FeatureProfileRegionUnresolved;
         assert_eq!(codes, [native.kind().to_string()], "{case}");
     }

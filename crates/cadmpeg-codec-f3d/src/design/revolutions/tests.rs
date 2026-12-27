@@ -104,6 +104,7 @@ fn directed_by(
             types: &[],
         },
         body: (&[], &[]),
+        places: &[],
     };
     let mut revolutions = read(std::slice::from_ref(scope), &sources);
     let [revolution] = revolutions.as_mut_slice() else {

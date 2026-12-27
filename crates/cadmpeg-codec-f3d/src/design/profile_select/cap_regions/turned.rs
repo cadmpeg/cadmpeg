@@ -711,13 +711,16 @@ fn selected(
 
 struct SeveralSets;
 
-/// The axis that all closed edges of the new bodies of a full turn share.
+/// The axis about which each face of the new bodies of a full turn turns.
 pub(in crate::design::profile_select) fn axis_of_new_bodies(
     resolution: ScopedExtrudeProfileResolution<'_>,
     state_ids: (i64, i64),
 ) -> Option<AxisValue> {
     let step = Step::of(resolution.histories, state_ids)?;
-    let axis = NewBodies::of(&step)?.axis(resolution.linear_tolerance)?;
+    let tolerance = resolution.linear_tolerance;
+    let bodies = NewBodies::of(&step)?;
+    let axis = bodies.axis(tolerance)?;
+    bodies.traces(&axis, tolerance)?;
     Some(AxisValue {
         origin: cadmpeg_ir::units::FinitePoint3::new(axis.origin)?,
         direction: cadmpeg_ir::units::UnitVector3::normalized(axis.direction)?,

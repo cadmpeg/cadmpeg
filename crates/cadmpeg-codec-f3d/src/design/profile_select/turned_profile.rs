@@ -4,6 +4,7 @@
 
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::feature::swept_selection::DesignAxisSense;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::{
@@ -14,7 +15,7 @@ use crate::design::profiles::PlanarProfileRef;
 use crate::design::revolutions::Revolution;
 
 /// Give `revolution` the axis of its new body when its axis selection states
-/// none, and return the regions that the body shows when `profile` is a native
+/// none and it works in the component of its operands, and return the regions that the body shows when `profile` is a native
 /// pick in a Sketch, with the loss that states the reading.
 pub(super) fn read(
     revolution: &mut Revolution<'_>,
@@ -23,7 +24,8 @@ pub(super) fn read(
     scoped: ScopedExtrudeProfileResolution<'_>,
 ) -> Result<Option<(PlanarProfileRef, LossNote)>, CodecError> {
     let (scope, stored) = (revolution.scope, revolution.stored);
-    if stored.operation != DesignExtrudeOperation::NewBody
+    if revolution.elsewhere
+        || stored.operation != DesignExtrudeOperation::NewBody
         || stored.solid == Some(false)
         || !stored.turns_full()
     {
@@ -39,6 +41,7 @@ pub(super) fn read(
     };
     if revolution.axis.is_none() {
         revolution.axis = cap_regions::turned::axis_of_new_bodies(scoped, states);
+        revolution.axis_sense = revolution.axis.as_ref().map(|_| DesignAxisSense::NewBody);
     }
     let (PlanarProfileRef::SketchSelection { sketch, .. }, Some(axis)) =
         (profile, revolution.axis.as_ref())

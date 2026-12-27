@@ -359,6 +359,9 @@ pub(crate) enum F3dLossCode {
     FeaturePatternFeatureSeedSubstituted,
     FeatureRevolvePlaneWorkPlaneAssumed,
     FeatureRevolveAxisSenseAssumed,
+    /// The axis selection of a Revolve resolves to no line, so the axis is that of
+    /// the new body.
+    FeatureRevolveAxisTransitionAssumed,
     FeatureMirrorPlaneWorkPlaneAssumed,
     FeatureMirrorOriginPlaneFrameAssumed,
     FeatureMirrorWorkPlaneFrameAssumed,
@@ -1409,6 +1412,7 @@ impl F3dLossCode {
             Self::FeatureMirrorPlaneUnresolved => "feature.mirror-plane-unresolved",
             Self::FeatureRevolvePlaneWorkPlaneAssumed => "feature.revolve-plane-work-plane-assumed",
             Self::FeatureRevolveAxisSenseAssumed => "feature.revolve-axis-sense-assumed",
+            Self::FeatureRevolveAxisTransitionAssumed => "feature.revolve-axis-transition-assumed",
             Self::FeatureCircularPatternControlsAssumed => {
                 "feature.circular-pattern-controls-assumed"
             }
@@ -2599,6 +2603,7 @@ impl F3dLossCode {
             | Self::FeatureMirrorPlaneUnresolved
             | Self::FeatureRevolvePlaneWorkPlaneAssumed
             | Self::FeatureRevolveAxisSenseAssumed
+            | Self::FeatureRevolveAxisTransitionAssumed
             | Self::FeatureCircularPatternControlsAssumed
             | Self::FeaturePatternPayloadSeedUnconfirmed
             | Self::FeatureRectangularPatternDistanceFormAssumed
@@ -3376,6 +3381,7 @@ impl F3dLossCode {
             | Self::FeatureMirrorPlaneUnresolved
             | Self::FeatureRevolvePlaneWorkPlaneAssumed
             | Self::FeatureRevolveAxisSenseAssumed
+            | Self::FeatureRevolveAxisTransitionAssumed
             | Self::FeatureCircularPatternControlsAssumed
             | Self::FeaturePatternPayloadSeedUnconfirmed
             | Self::FeatureRectangularPatternDistanceFormAssumed
@@ -4390,6 +4396,7 @@ mod tests {
                 "feature.pattern-feature-seed-substituted",
                 "feature.revolve-plane-work-plane-assumed",
                 "feature.revolve-axis-sense-assumed",
+                "feature.revolve-axis-transition-assumed",
                 "feature.mirror-plane-work-plane-assumed",
                 "feature.mirror-origin-plane-frame-assumed",
                 "feature.mirror-work-plane-frame-assumed",

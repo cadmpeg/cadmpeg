@@ -16,6 +16,7 @@ use crate::design::feature_project::revolve::{
 use crate::design::profile_select::named_curves::named_curves;
 use crate::design::profile_select::SketchProfileResolution;
 use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
 use cadmpeg_f3d_native::records::feature::path_features::DesignRevolveConstruction;
 use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 use cadmpeg_f3d_native::records::feature::swept_selection::DesignAxisSense;
@@ -32,6 +33,8 @@ pub(crate) struct Revolution<'a> {
     pub(crate) axis: Option<AxisValue>,
     pub(crate) axis_sense: Option<DesignAxisSense>,
     pub(crate) face_against: Option<bool>,
+    /// Whether an operand group selects in another component.
+    pub(crate) elsewhere: bool,
 }
 
 pub(crate) struct Sources<'a> {
@@ -39,6 +42,8 @@ pub(crate) struct Sources<'a> {
     pub(crate) faces: &'a [DesignFaceOperand],
     pub(crate) axes: AxisSources<'a>,
     pub(crate) body: (&'a [Face], &'a [Surface]),
+    /// The groups that select in another component.
+    pub(crate) places: &'a [(String, DesignProfilePlaces)],
 }
 
 pub(crate) fn read<'a>(
@@ -58,6 +63,11 @@ pub(crate) fn read<'a>(
             let group = held.next()?;
             held.next().is_none().then_some(group)
         };
+        let elsewhere = sources.groups.iter().any(|group| {
+            native_stream(&group.id) == native_stream(&scope.id)
+                && group.scope_record_index == scope.record_index
+                && sources.places.iter().any(|(id, _)| *id == group.id)
+        });
         Some(Revolution {
             scope,
             stored,
@@ -67,6 +77,7 @@ pub(crate) fn read<'a>(
             axis: sole(DesignOperandRole::ROLE_0X21).and_then(|group| axis(scope, group, sources)),
             axis_sense: None,
             face_against: None,
+            elsewhere,
         })
     };
     scopes.iter().filter_map(read).collect()
