@@ -176,10 +176,16 @@ fn edge_line_at(bytes: &[u8], at: usize) -> Option<EdgeLine> {
 }
 
 pub(crate) fn vertex_point(bytes: &[u8]) -> Option<Vector3> {
+    if !holds_one_record(bytes) {
+        return None;
+    }
     Some(vector(bytes, geometry_at(bytes)?)?.scale(MM_PER_M))
 }
 
 pub(crate) fn key_point(bytes: &[u8]) -> Option<Vector3> {
+    if !holds_one_record(bytes) {
+        return None;
+    }
     let at = geometry_at(bytes)?;
     if bytes.get(at.checked_sub(16)?..at.checked_sub(10)?)? != [0x72, 0xc7, 0xd4, 0x1d, 0x15, 0x3a]
     {
