@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 #![allow(clippy::unwrap_used)]
 
-use crate::layout::{part_copy, reference_plane};
+use crate::layout::{hole_prop_data, hole_slots, part_copy, reference_plane};
 use crate::test_support::{
     cluster_and_map, cluster_table, document, navigator_body_last, part_body_state,
-    part_owner_bodies, role_partition_with_identifier, type_table, Object,
+    part_owner_bodies, profile_group, role_partition_with_identifier, type_table, Member2d, Object,
+    ProfileFrame, DRESSUP_CLASSES,
 };
 
 pub(crate) struct CopySpec<'a> {
@@ -59,6 +60,8 @@ pub(crate) fn copy_document(spec: &CopySpec<'_>) -> Vec<u8> {
             ] {
                 body[end + offset..end + offset + 4].copy_from_slice(&value.to_le_bytes());
             }
+        } else if *function == "JMHoleFunction" {
+            add_hole(&mut body, &mut objects, 2000 + id * 10);
         }
         objects.push(Object {
             id,
@@ -69,13 +72,13 @@ pub(crate) fn copy_document(spec: &CopySpec<'_>) -> Vec<u8> {
     }
     objects.push(Object {
         id: 7,
-        form: 2,
+        form: 3,
         flags: 0,
         body: part_owner_bodies(1, spec.records)[8..].to_vec(),
     });
     objects.push(Object {
         id: 5000,
-        form: 3,
+        form: 4,
         flags: 0,
         body: navigator_body_last(
             [1, 2, 3],
@@ -85,14 +88,14 @@ pub(crate) fn copy_document(spec: &CopySpec<'_>) -> Vec<u8> {
     });
     objects.push(Object {
         id: 1100,
-        form: 4,
+        form: 20,
         flags: 0,
         body: vec![0; 24],
     });
     for (index, value) in spec.scales.into_iter().chain([1.0]).enumerate() {
         objects.push(Object {
             id: 1101 + u32::try_from(index).unwrap(),
-            form: 5,
+            form: 14,
             flags: 0,
             body: value.to_le_bytes().to_vec(),
         });
@@ -124,14 +127,7 @@ pub(crate) fn copy_document(spec: &CopySpec<'_>) -> Vec<u8> {
         (
             "PSMtypetable",
             type_table(
-                &[
-                    "ReferencePlaneObject",
-                    "CLSID_JMPart",
-                    "CLSID_JMPartOwner",
-                    "FeatureNavigatorObject",
-                    "CLSID_JMPartReference",
-                    "Double Value Object",
-                ],
+                &[DRESSUP_CLASSES.as_slice(), &["CLSID_JMPartReference"]].concat(),
                 &[],
             ),
         ),
@@ -147,4 +143,66 @@ pub(crate) fn copy_document(spec: &CopySpec<'_>) -> Vec<u8> {
         ));
     }
     document(&streams)
+}
+
+fn add_hole(body: &mut Vec<u8>, objects: &mut Vec<Object>, set: u32) {
+    let end = body.len();
+    body.resize(end + hole_slots::HEAD_DIAMETER + 4, 0);
+    for (offset, value) in [
+        (hole_slots::PROFILE, set + 1),
+        (hole_slots::PROPERTIES, set + 4),
+        (hole_slots::KIND, set + 5),
+        (hole_slots::SIDE, set + 6),
+    ] {
+        body[end + offset..end + offset + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    objects.extend(profile_group(
+        set,
+        &ProfileFrame {
+            origin: [0.0; 3],
+            normal: [0.0, 0.0, 1.0],
+            x_axis: [1.0, 0.0, 0.0],
+        },
+        1,
+        set + 3,
+        &[Member2d::Hole([0.0; 2])],
+    ));
+    let mut properties = vec![0; 80 - 8];
+    for (offset, value) in [
+        (hole_prop_data::DIAMETER, 0.005_f64),
+        (hole_prop_data::DEPTH, 0.01),
+    ] {
+        properties[offset - 8..offset].copy_from_slice(&value.to_le_bytes());
+    }
+    objects.push(Object {
+        id: set + 4,
+        form: 18,
+        flags: 0,
+        body: properties,
+    });
+    for (index, value) in [13.0_f64, 1.0].into_iter().enumerate() {
+        objects.push(Object {
+            id: set + 5 + u32::try_from(index).unwrap(),
+            form: 14,
+            flags: 0,
+            body: value.to_le_bytes().to_vec(),
+        });
+    }
+}
+
+#[allow(dead_code)]
+pub(crate) fn part_copy_body_record(body: u32, creator: &str, features: &[u32]) -> Vec<u8> {
+    let mut bytes = vec![1, 0, 1, 0x9c];
+    bytes.extend(0x0c_u32.to_le_bytes());
+    bytes.extend(body.to_le_bytes());
+    bytes.extend(0_u32.to_le_bytes());
+    bytes.push(2);
+    bytes.extend(u32::try_from(creator.len()).unwrap().to_le_bytes());
+    bytes.extend(creator.as_bytes());
+    bytes.extend(u32::try_from(features.len()).unwrap().to_le_bytes());
+    bytes.extend(features.iter().flat_map(|feature| feature.to_le_bytes()));
+    bytes.extend(6_u32.to_le_bytes());
+    bytes.extend(b"Source");
+    bytes.extend(1_u32.to_le_bytes());
+    bytes
 }

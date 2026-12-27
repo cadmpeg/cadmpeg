@@ -7,7 +7,7 @@ use cadmpeg_ir::design::options::{Boolean, Targets};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 
-use crate::body_records::DesignBody;
+use crate::body_records::{DesignBody, RecordedBody};
 use crate::feature_list::{feature_id, Kind, Listed};
 use crate::feature_list::{EXTRUDE_FUNCTION, INTERSECTION_FUNCTION};
 use crate::loss::SolidEdgeLossCode;
@@ -94,6 +94,46 @@ fn starts_body(entry: &Listed) -> bool {
     creates_body(entry)
         || (entry.suppressed == Some(false)
             && matches!(&entry.kind, Kind::Function(Some(name)) if name == "JMPartCopyFunction"))
+}
+
+pub(crate) fn copy_is_unchanged(
+    listed: &[Listed],
+    index: usize,
+    made: &RecordedBody,
+    bodies: &[RecordedBody],
+) -> bool {
+    made.features.iter().all(|object| {
+        Some(*object) == made.creator
+            || listed
+                .iter()
+                .any(|entry| entry.object == *object && entry.suppressed == Some(true))
+    }) && listed.iter().skip(index + 1).all(|entry| {
+        effect(entry) == BodyEffect::None || works_elsewhere(entry, made.body_id, bodies)
+    })
+}
+
+fn works_elsewhere(entry: &Listed, body: u32, bodies: &[RecordedBody]) -> bool {
+    if entry.suppressed != Some(false) {
+        return false;
+    }
+    let Kind::Function(Some(name)) = &entry.kind else {
+        return false;
+    };
+    let mut others = bodies.iter().filter(|record| record.body_id != body);
+    if name == "JMPartCopyFunction" {
+        return others.any(|body| body.creator == Some(entry.object));
+    }
+    let listed_kind = creates_body(entry)
+        || matches!(
+            name.as_str(),
+            "JMCutoutFunction"
+                | "JMRevolvedCutoutFunction"
+                | crate::feature_list::SHEET_CUTOUT_FUNCTION
+                | "JMHoleFunction"
+                | "JMRoundFunction"
+                | "JMChamferFunction"
+        );
+    listed_kind && others.any(|body| body.features.contains(&entry.object))
 }
 
 fn creates_body(entry: &Listed) -> bool {

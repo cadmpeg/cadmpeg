@@ -9,6 +9,8 @@ use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget, Picks};
 
 use crate::SolidEdgeCodec;
 
+pub(crate) mod body_records;
+
 const SECTOR: usize = 512;
 const MINI_SECTOR: usize = 64;
 const MINI_CUTOFF: usize = 4096;
