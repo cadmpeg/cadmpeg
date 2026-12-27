@@ -726,13 +726,11 @@ pub(super) fn owned_by_containing_object(
     selections: Vec<FeatureInputSurfaceSelection>,
     ranges: &[std::ops::Range<usize>],
 ) -> Vec<FeatureInputSurfaceSelection> {
-    let mut claims = HashMap::<u64, usize>::new();
-    for selection in &selections {
-        *claims.entry(selection.offset).or_default() += 1;
-    }
+    let unique_offsets =
+        cadmpeg_core::decode::unique_keys(selections.iter().map(|selection| selection.offset));
     let mut kept = Vec::new();
     for (selection, range) in selections.into_iter().zip(ranges) {
-        let shared = claims.get(&selection.offset).copied().unwrap_or_default() > 1;
+        let shared = !unique_offsets.contains(&selection.offset);
         let contains =
             usize::try_from(selection.offset).is_ok_and(|offset| range.contains(&offset));
         if shared && !contains {

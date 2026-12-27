@@ -12,7 +12,7 @@ use crate::container::{ContainerScan, Section};
 use crate::declaration::schema_one_declarations;
 use crate::framed_string::text_range;
 use crate::sole::unanimous;
-use crate::stored::NATIVE_TO_IR;
+use crate::stored::millimetres;
 use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
 use cadmpeg_core::parallelism::Schedule;
@@ -681,11 +681,10 @@ fn probe_table(
                 let (Some(x), Some(y), Some(z)) = (read(p), read(p + 4), read(p + 8)) else {
                     return Ok(None);
                 };
-                vertices.push(Point3::new(
-                    x * NATIVE_TO_IR,
-                    y * NATIVE_TO_IR,
-                    z * NATIVE_TO_IR,
-                ));
+                let Some(vertex) = millimetres([x, y, z]) else {
+                    return Ok(None);
+                };
+                vertices.push(vertex.get());
             }
         } else if index == 2 {
             for i in 0..count {

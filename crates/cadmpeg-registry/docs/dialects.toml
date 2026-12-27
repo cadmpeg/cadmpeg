@@ -288,8 +288,9 @@ witness = "code:crates/cadmpeg-codec-iges/src/dialect.rs"
 #
 #   FILE_SCHEMA identifier -- the identity axis used below. It is what the
 #     encoder's write targets name (`StepSchema::file_schema`,
-#     crates/cadmpeg-codec-step/src/options.rs:81-90). The registry pins
-#     `step:ap242-e3`. Decode never branches on it: it is read after
+#     crates/cadmpeg-codec-step/src/dialect.rs). The registry pins
+#     `step:ap242-e3` as the newest writable target and `step:ap242-e4` as a
+#     read-only row. Decode never branches on it: it is read after
 #     the parse, for reporting (reader/mod.rs:1076-1101) and for DATA-section
 #     name matching (parse.rs:790-797).
 #
@@ -399,8 +400,8 @@ discriminants = { file_schema_identifier = "AP242_MANAGED_MODEL_BASED_3D_ENGINEE
 witness = "corpus:crates/cadmpeg-codec-step/tests/fixtures/ap242_minimal.p21"
 
 [[dialect]]
-# `StepSchema::Ap242Edition3` (options.rs:88); arcs [1,0,10303,442,4,1,4]
-# (options.rs:100). No fixture carries these arcs.
+# `StepSchema::Ap242Edition3` (dialect.rs); arcs [1,0,10303,442,4,1,4].
+# Fixture verified: ap242_e3_solid.p21 line 5 carries these arcs.
 # ap242_ed3_sections.p21 is a genuine Part-21 edition-3 file (implementation
 # level "4;2") but declares the bare name 'AP242', so `ap242_edition` returns
 # None and it reports "edition unspecified" (codec.rs:202-204). That file
@@ -408,7 +409,19 @@ witness = "corpus:crates/cadmpeg-codec-step/tests/fixtures/ap242_minimal.p21"
 id = "step:ap242-e3"
 title = "STEP AP242 edition 3"
 discriminants = { file_schema_identifier = "AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF", long_form_arcs = "1 0 10303 442 4 1 4" }
-witness = "code:crates/cadmpeg-codec-step/src/options.rs:100"
+witness = "corpus:crates/cadmpeg-codec-step/tests/fixtures/ap242_e3_solid.p21"
+
+[[dialect]]
+# `Part21Dialect::Ap242Edition4` (dialect.rs); arcs [1,0,10303,442,7,1,4].
+# Read-only identity row: no `StepSchema` write target exists yet. Entities
+# introduced in Edition 4 (tessellated B-rep shells, hybrid B-rep
+# representations, UUID attributes, and new PMI entities) are not yet decoded
+# and remain named opaque records.
+id = "step:ap242-e4"
+title = "STEP AP242 edition 4"
+discriminants = { file_schema_identifier = "AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF", long_form_arcs = "1 0 10303 442 7 1 4" }
+seam = "read-only row; Edition 4-specific entities are not yet decoded and remain named opaque records"
+witness = "spec:ISO/TS 10303-442 ed-7"
 
 [[dialect]]
 # `is_part28_xml` (codec.rs:416-437), namespaces at codec.rs:441-444.
@@ -2439,3 +2452,90 @@ unknown_kind = "detect-unreachable"
 title = "Input outside the SpaceClaim/Discovery OPC package identity"
 discriminants = { container = "any other input" }
 witness = "code:crates/cadmpeg-codec-scdoc/src/container.rs"
+
+# --------------------------------------------------------------------------
+# AutoCAD DXF (.dxf)
+# --------------------------------------------------------------------------
+# An AutoCAD DXF drawing is either line-oriented ASCII/text group-code and
+# value pairs opening with optional 999 comments and (0, "SECTION"), (2, name),
+# or a binary DXF stream opening with the 22-byte sentinel
+# "AutoCAD Binary DXF\r\n\x1a\x00" followed by 1-byte (pre-R13) or 2-byte LE
+# (R13+) group codes.
+[format.dxf]
+complete = false
+
+[[dialect]]
+id = "dxf:ac1006"
+title = "AutoCAD R10 DXF (AC1006)"
+discriminants = { acadver = "AC1006" }
+witness = "spec:docs/formats/dxf.md"
+
+[[dialect]]
+id = "dxf:ac1009"
+title = "AutoCAD R11/R12 DXF (AC1009)"
+discriminants = { acadver = "AC1009" }
+witness = "spec:docs/formats/dxf.md"
+
+[[dialect]]
+id = "dxf:ac1012"
+title = "AutoCAD R13 DXF (AC1012)"
+discriminants = { acadver = "AC1012" }
+witness = "spec:docs/formats/dxf.md"
+
+[[dialect]]
+id = "dxf:ac1014"
+title = "AutoCAD R14 DXF (AC1014)"
+discriminants = { acadver = "AC1014" }
+witness = "spec:docs/formats/dxf.md"
+
+[[dialect]]
+id = "dxf:ac1015"
+title = "AutoCAD 2000-2002 DXF (AC1015)"
+discriminants = { acadver = "AC1015" }
+witness = "spec:docs/formats/dxf.md"
+
+[[dialect]]
+id = "dxf:ac1018"
+title = "AutoCAD 2004-2006 DXF (AC1018)"
+discriminants = { acadver = "AC1018" }
+witness = "spec:docs/formats/dxf.md"
+
+[[dialect]]
+id = "dxf:ac1021"
+title = "AutoCAD 2007-2009 DXF (AC1021)"
+discriminants = { acadver = "AC1021" }
+witness = "spec:docs/formats/dxf.md"
+
+[[dialect]]
+id = "dxf:ac1024"
+title = "AutoCAD 2010-2012 DXF (AC1024)"
+discriminants = { acadver = "AC1024" }
+witness = "spec:docs/formats/dxf.md"
+
+[[dialect]]
+id = "dxf:ac1027"
+title = "AutoCAD 2013-2017 DXF (AC1027)"
+discriminants = { acadver = "AC1027" }
+witness = "spec:docs/formats/dxf.md"
+
+[[dialect]]
+id = "dxf:ac1032"
+title = "AutoCAD 2018+ DXF (AC1032)"
+discriminants = { acadver = "AC1032" }
+witness = "spec:docs/formats/dxf.md"
+
+[[dialect]]
+id = "dxf:unversioned"
+title = "Headerless or unrecognized-version AutoCAD DXF"
+discriminants = { acadver = "absent or outside AC1006..AC1032" }
+witness = "spec:docs/formats/dxf.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection returns `Confidence::No` and a forced
+# decode or inspect returns `CodecError::WrongFormat` for every input outside
+# ASCII or binary DXF section framing.
+id = "dxf:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input outside AutoCAD DXF framing"
+discriminants = { framing = "any other input" }
+witness = "code:crates/cadmpeg-codec-dxf/src/stream.rs"

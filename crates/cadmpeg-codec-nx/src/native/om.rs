@@ -610,19 +610,18 @@ pub(crate) fn stated_expressions(
         .map(|declaration| (declaration.id, declaration.cached_value))
         .collect::<BTreeMap<_, _>>();
     let expressions = namespace.arena_as::<ParameterFormula>("expressions")?;
-    let mut uses = BTreeMap::new();
-    for expression in &expressions {
-        if let Some(declaration) = &expression.declaration {
-            *uses.entry(declaration.clone()).or_insert(0_usize) += 1;
-        }
-    }
+    let unique_declarations = cadmpeg_core::decode::unique_keys(
+        expressions
+            .iter()
+            .filter_map(|expression| expression.declaration.clone()),
+    );
     Ok(expressions
         .into_iter()
         .map(|expression| StatedExpression {
             cached_value: expression
                 .declaration
                 .as_ref()
-                .filter(|id| uses.get(id.as_str()) == Some(&1))
+                .filter(|id| unique_declarations.contains(id.as_str()))
                 .and_then(|id| declarations.get(id).copied().flatten())
                 .or(expression.cached_value),
             id: expression.id,
@@ -4837,15 +4836,12 @@ pub(super) fn expressions(
             });
         }
     }
-    let mut uses = BTreeMap::<(String, String), usize>::new();
-    for expression in &expressions {
-        *uses
-            .entry((
-                expression.source_entry.clone(),
-                expression.name.as_str().to_owned(),
-            ))
-            .or_default() += 1;
-    }
+    let unique_names = cadmpeg_core::decode::unique_keys(expressions.iter().map(|expression| {
+        (
+            expression.source_entry.clone(),
+            expression.name.as_str().to_owned(),
+        )
+    }));
     for expression in &mut expressions {
         if expression.declaration.is_some() {
             continue;
@@ -4856,7 +4852,7 @@ pub(super) fn expressions(
         );
         if let Some([(_, value)]) = unindexed
             .get(&key)
-            .filter(|_| uses.get(&key) == Some(&1))
+            .filter(|_| unique_names.contains(&key))
             .filter(|values| match values.as_slice() {
                 [(formula, _)] => formula
                     .as_ref()

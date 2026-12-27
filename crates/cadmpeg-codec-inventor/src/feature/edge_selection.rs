@@ -528,7 +528,7 @@ pub(super) fn inventory(
                 .iter()
                 .map(|record| (record.ordinal, record.type_id)),
         );
-        let mut selector_sources = HashMap::<u32, usize>::new();
+        let mut selector_sources = HashMap::<u32, Option<()>>::new();
         let mut record_sources = HashSet::<u32>::new();
         let stored_start = stored_selectors.len();
         let face_start = face_selectors.len();
@@ -544,7 +544,7 @@ pub(super) fn inventory(
                     ))
                 }),
         );
-        let mut face_sources = HashMap::<u32, usize>::new();
+        let mut face_sources = HashMap::<u32, Option<()>>::new();
         for record in &table.records {
             has_flange |= record.type_id == super::sheet_metal::flange::TYPE;
             sample_geometry |= record.type_id == super::sheet_metal::flange::TYPE
@@ -561,7 +561,7 @@ pub(super) fn inventory(
                 super::face_selection::SELECTOR_TYPE | super::face_selection::DIRECT_SELECTOR_TYPE
             ) {
                 if let Ok(source) = crate::pmdc::state_source_index(record.payload, version) {
-                    *face_sources.entry(source).or_default() += 1;
+                    cadmpeg_core::decode::insert_unique(&mut face_sources, source, ());
                 }
                 let parsed = if record.type_id == super::face_selection::DIRECT_SELECTOR_TYPE {
                     super::face_selection::parse_direct(ctx, record.payload, version)
@@ -587,7 +587,7 @@ pub(super) fn inventory(
                 continue;
             }
             if let Ok(source) = crate::pmdc::state_source_index(record.payload, version) {
-                *selector_sources.entry(source).or_default() += 1;
+                cadmpeg_core::decode::insert_unique(&mut selector_sources, source, ());
             }
             let stored = match historical::parse(ctx, record.payload, version) {
                 Ok(stored) => stored,
@@ -617,14 +617,15 @@ pub(super) fn inventory(
         }
         let mut face_position = 0;
         face_selectors.retain(|face: &super::face_selection::FaceSelector| {
-            let keep = face_position < face_start || face_sources.get(&face.source) == Some(&1);
+            let keep =
+                face_position < face_start || face_sources.get(&face.source) == Some(&Some(()));
             face_position += 1;
             keep
         });
         let mut position = 0;
         stored_selectors.retain(|selector| {
             let keep = position < stored_start
-                || (selector_sources.get(&selector.source) == Some(&1)
+                || (selector_sources.get(&selector.source) == Some(&Some(()))
                     && historical::secondary_names_known(selector, &record_sources));
             position += 1;
             keep

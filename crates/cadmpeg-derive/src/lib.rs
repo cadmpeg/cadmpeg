@@ -35,6 +35,17 @@ mod tagged;
 ///     A,
 /// }
 /// ```
+///
+/// The same holds for an attribute of a variant:
+///
+/// ```compile_fail
+/// #[derive(cadmpeg_derive::DeserializeName)]
+/// enum Variant {
+///     A,
+///     #[serde(untagged)]
+///     B,
+/// }
+/// ```
 #[proc_macro_derive(DeserializeName, attributes(serde))]
 pub fn deserialize_name(input: TokenStream) -> TokenStream {
     tokens(parse(input).map(|enumeration| expand(&enumeration)))
@@ -109,7 +120,7 @@ fn compile_error(message: &str) -> String {
     format!("::core::compile_error!({message:?});")
 }
 
-const REFUSED_KEYS: [&str; 9] = [
+const REFUSED_KEYS: [&str; 12] = [
     "tag",
     "content",
     "untagged",
@@ -119,6 +130,9 @@ const REFUSED_KEYS: [&str; 9] = [
     "transparent",
     "variant_identifier",
     "field_identifier",
+    "with",
+    "serialize_with",
+    "deserialize_with",
 ];
 
 struct Enumeration {
@@ -132,22 +146,31 @@ struct Variant {
     serde: Vec<String>,
 }
 
+/// The `#[serde(...)]` attributes at `tokens[*at..]`, all of which keep a
+/// variant's name as its wire form.
+fn naming_attrs(tokens: &[TokenTree], at: &mut usize) -> Result<Vec<String>, String> {
+    attrs::outer_serde_attrs(tokens, at, "DeserializeName")?
+        .into_iter()
+        .map(|attribute| {
+            let refused = attribute
+                .items
+                .iter()
+                .find(|item| REFUSED_KEYS.contains(&item.key.as_str()));
+            match refused {
+                Some(item) => Err(format!(
+                    "DeserializeName reads the variant's name; serde `{}` gives the enum another wire form",
+                    item.key
+                )),
+                None => Ok(attribute.raw),
+            }
+        })
+        .collect()
+}
+
 fn parse(input: TokenStream) -> Result<Enumeration, String> {
     let tokens: Vec<TokenTree> = input.into_iter().collect();
     let mut at = 0;
-    let serde_attrs = attrs::outer_serde_attrs(&tokens, &mut at, "DeserializeName")?;
-    for attribute in &serde_attrs {
-        if let Some(key) = attribute
-            .items
-            .iter()
-            .find_map(|item| REFUSED_KEYS.iter().find(|&&key| key == item.key))
-        {
-            return Err(format!(
-                "DeserializeName reads the variant's name; serde `{key}` gives the enum another wire form"
-            ));
-        }
-    }
-    let serde = serde_attrs.into_iter().map(|attr| attr.raw).collect();
+    let serde = naming_attrs(&tokens, &mut at)?;
     let keyword = tokens[at..].iter().position(|token| {
         matches!(attrs::unwrapped(token), TokenTree::Ident(ident)
             if ["enum", "struct", "union"].contains(&&*ident.to_string()))
@@ -186,10 +209,7 @@ fn variants(owner: &str, body: TokenStream) -> Result<Vec<Variant>, String> {
     let mut found = Vec::new();
     let mut at = 0;
     while at < tokens.len() {
-        let serde = attrs::outer_serde_attrs(&tokens, &mut at, "DeserializeName")?
-            .into_iter()
-            .map(|attr| attr.raw)
-            .collect();
+        let serde = naming_attrs(&tokens, &mut at)?;
         let name = match tokens.get(at).map(attrs::unwrapped) {
             Some(TokenTree::Ident(ident)) => ident.to_string(),
             _ => return Err(format!("DeserializeName cannot read a variant of {owner}")),

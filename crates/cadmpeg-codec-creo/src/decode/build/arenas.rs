@@ -316,7 +316,7 @@ pub(super) fn emit_geometry_arenas(
             exactness: Exactness::ByteExact,
         },
     )?;
-    let curve_parameters = curve_parameter_records(scan, &scan.curves.parameters, "visibgeom")?;
+    let curve_parameters = curve_parameter_records(scan, &scan.curves.parameters, "visibgeom");
     emit_uniform(
         ctx,
         token,
@@ -333,7 +333,7 @@ pub(super) fn emit_geometry_arenas(
         },
     )?;
     let nonvisible_curve_parameters =
-        curve_parameter_records(scan, &scan.curves.nonvisible_parameters, "novisgeom")?;
+        curve_parameter_records(scan, &scan.curves.nonvisible_parameters, "novisgeom");
     emit_uniform(
         ctx,
         token,
@@ -449,7 +449,7 @@ pub(super) fn emit_geometry_arenas(
         },
     )?;
     let curve_topology_rows =
-        curve_topology_row_records(scan, &scan.curves.topology_rows, "visibgeom")?;
+        curve_topology_row_records(scan, &scan.curves.topology_rows, "visibgeom");
     emit_uniform(
         ctx,
         token,
@@ -466,7 +466,7 @@ pub(super) fn emit_geometry_arenas(
         },
     )?;
     let nonvisible_curve_topology_rows =
-        curve_topology_row_records(scan, &scan.curves.nonvisible_topology_rows, "novisgeom")?;
+        curve_topology_row_records(scan, &scan.curves.nonvisible_topology_rows, "novisgeom");
     emit_uniform(
         ctx,
         token,
@@ -482,7 +482,7 @@ pub(super) fn emit_geometry_arenas(
             exactness: Exactness::ByteExact,
         },
     )?;
-    let cross_section_curve_rows = cross_section_curve_row_records(scan)?;
+    let cross_section_curve_rows = cross_section_curve_row_records(scan);
     emit_uniform(
         ctx,
         token,
