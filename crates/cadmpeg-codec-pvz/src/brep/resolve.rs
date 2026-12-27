@@ -514,23 +514,42 @@ pub(crate) fn face_regions(
             classified: closed(*outer).is_some(),
         })
         .collect();
-    for hole in holes {
-        let mut owner: Option<usize> = None;
-        if let Some(point) = closed(hole).and_then(|polygon| polygon.points.first().copied()) {
-            for (rank, outer) in outers.iter().enumerate() {
-                let Some(polygon) = closed(*outer) else {
-                    continue;
-                };
-                if !budget.charge_by(work_units(polygon.points.len())) {
-                    return None;
-                }
-                if encloses(&polygon.points, point, periods)
-                    && owner.is_none_or(|current| areas[rank] < areas[current])
-                {
-                    owner = Some(rank);
-                }
+    let nesting =
+        cadmpeg_ir::design::regions::nesting::Nesting::try_new(inner.len(), |outer, target| {
+            if inner[outer] || !inner[target] {
+                return Ok(false);
             }
+            let (Some(outer_poly), Some(target_poly)) = (closed(outer), closed(target)) else {
+                return Ok(false);
+            };
+            if !budget.charge_by(work_units(outer_poly.points.len())) {
+                return Err(());
+            }
+            Ok(target_poly
+                .points
+                .iter()
+                .copied()
+                .any(|point| encloses_mode(&outer_poly.points, point, periods, true)))
+        })
+        .ok()?;
+    let rank_of: Vec<Option<usize>> = {
+        let mut map = vec![None; inner.len()];
+        for (rank, &outer) in outers.iter().enumerate() {
+            map[outer] = Some(rank);
         }
+        map
+    };
+    for hole in holes {
+        let owner = nesting
+            .around(hole)
+            .iter()
+            .copied()
+            .min_by(|a, b| {
+                let rank_a = rank_of[*a].unwrap_or(0);
+                let rank_b = rank_of[*b].unwrap_or(0);
+                areas[rank_a].total_cmp(&areas[rank_b])
+            })
+            .and_then(|outer| rank_of[outer]);
         match owner.and_then(|rank| regions.get_mut(rank)) {
             Some(region) => region.loops.push(hole),
             None => regions.push(RegionLoops {
@@ -542,7 +561,12 @@ pub(crate) fn face_regions(
     Some(regions)
 }
 
-pub(crate) fn encloses(polygon: &[Vec2], point: Vec2, periods: [Option<f64>; 2]) -> bool {
+fn encloses_mode(
+    polygon: &[Vec2],
+    point: Vec2,
+    periods: [Option<f64>; 2],
+    skip_boundary: bool,
+) -> bool {
     let Some(first) = polygon.first() else {
         return false;
     };
@@ -556,10 +580,30 @@ pub(crate) fn encloses(polygon: &[Vec2], point: Vec2, periods: [Option<f64>; 2])
         });
     let centre = [low[0].midpoint(high[0]), low[1].midpoint(high[1])];
     let shift = joint(centre, point, periods).shift;
-    planar::encloses(
-        polygon.iter().copied(),
-        [point[0] + shift[0], point[1] + shift[1]],
-    )
+    let shifted = [point[0] + shift[0], point[1] + shift[1]];
+    if skip_boundary {
+        let p = cadmpeg_ir::math::Point2::new(shifted[0], shifted[1]);
+        let on_edge = polygon.iter().enumerate().any(|(i, a)| {
+            let b = polygon[(i + 1) % polygon.len()];
+            shifted[0] >= a[0].min(b[0])
+                && shifted[0] <= a[0].max(b[0])
+                && shifted[1] >= a[1].min(b[1])
+                && shifted[1] <= a[1].max(b[1])
+                && planar::orientation(
+                    cadmpeg_ir::math::Point2::new(a[0], a[1]),
+                    cadmpeg_ir::math::Point2::new(b[0], b[1]),
+                    p,
+                ) == Some(std::cmp::Ordering::Equal)
+        });
+        if on_edge {
+            return false;
+        }
+    }
+    planar::encloses(polygon.iter().copied(), shifted)
+}
+
+pub(crate) fn encloses(polygon: &[Vec2], point: Vec2, periods: [Option<f64>; 2]) -> bool {
+    encloses_mode(polygon, point, periods, false)
 }
 
 #[cfg(test)]

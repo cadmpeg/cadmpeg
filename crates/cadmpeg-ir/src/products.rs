@@ -600,6 +600,44 @@ impl crate::document::CadIr {
         Ok(root)
     }
 
+    /// Places multiple top-level `roots` under a synthetic root definition
+    /// with identity occurrences (§8.1), stopping when
+    /// `self.model.occurrences.len() >= max_occurrences`. Returns the slot of
+    /// the first unplaced root if stopped.
+    pub fn place_multiple_roots(
+        &mut self,
+        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        document_id: ProductDefinitionId,
+        roots: &[ProductDefinitionId],
+        max_occurrences: usize,
+        admitted: &mut u64,
+        label: &'static str,
+        mut occurrence_id: impl FnMut(usize) -> OccurrenceId,
+    ) -> Result<Option<usize>, cadmpeg_core::CodecError> {
+        let mut document = ProductDefinition::root(document_id, ExternalDocument::default());
+        let mut stopped_at = None;
+        for (slot, root) in roots.iter().enumerate() {
+            if self.model.occurrences.len() >= max_occurrences {
+                stopped_at = Some(slot);
+                break;
+            }
+            let id = occurrence_id(slot);
+            self.model.occurrences.push(Occurrence::new(
+                id.clone(),
+                root.clone(),
+                Some(Transform::identity()),
+            ));
+            document.occurrences.push(id);
+            ctx.admit_entities(
+                cadmpeg_core::decode::u64_from_index(self.entity_count()),
+                admitted,
+                label,
+            )?;
+        }
+        self.model.product_definitions.push(document);
+        Ok(stopped_at)
+    }
+
     /// States each tessellation whose role is `Unresolved` as a display of
     /// `definition`: for a decoder whose stored meshes each display the
     /// geometry of the one definition its file holds at its top.

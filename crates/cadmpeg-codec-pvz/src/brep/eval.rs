@@ -173,27 +173,35 @@ pub(crate) fn curve_ends<const N: usize>(curve: &CurveGeometry<N>) -> Option<[[f
 }
 
 /// Distance from `point` to `curve` over `interval`: the nearest of
-/// [`NEAREST_SAMPLES`] samples, refined by a golden-section search in
-/// the sample intervals next to it. Absent where a point does not evaluate.
+/// [`NEAREST_SAMPLES`] samples (per knot span on B-splines), refined by a
+/// golden-section search in the sample intervals next to it. Unevaluable
+/// parameters are skipped.
 pub(crate) fn nearest_distance<const N: usize>(
     curve: &CurveGeometry<N>,
     interval: Vec2,
     point: [f64; N],
 ) -> Option<f64> {
-    let gap = |t: f64| {
-        curve_point(curve, t)
-            .map(|at| distance(at, point))
-            .ok_or(())
+    let gap = |t: f64| -> Result<f64, std::convert::Infallible> {
+        Ok(curve_point(curve, t).map_or(f64::INFINITY, |at| distance(at, point)))
     };
-    minimum::sampled(
-        interval,
-        NEAREST_SAMPLES,
-        NEAREST_REFINEMENT_STEPS,
-        f64::NEG_INFINITY,
-        gap,
-    )
-    .ok()?
-    .map(|nearest| nearest.value)
+    let Ok(found) = match curve {
+        CurveGeometry::Bspline(bspline) => minimum::sampled_spans(
+            interval,
+            &bspline.knots,
+            NEAREST_SAMPLES,
+            NEAREST_REFINEMENT_STEPS,
+            f64::NEG_INFINITY,
+            gap,
+        ),
+        _ => minimum::sampled(
+            interval,
+            NEAREST_SAMPLES,
+            NEAREST_REFINEMENT_STEPS,
+            f64::NEG_INFINITY,
+            gap,
+        ),
+    };
+    found.map(|nearest| nearest.value)
 }
 
 #[cfg(test)]

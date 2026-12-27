@@ -5,7 +5,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_test_support::zip_fixture::gzip_member;
 
 use super::with_root;
-use crate::compression::{gzip_start, inflate_gzip, is_gzip, PROBE_BYTES};
+use crate::compression::{gzip_start, inflate_gzip, inflate_gzip_member, is_gzip, PROBE_BYTES};
 
 #[test]
 fn a_gzip_stream_expands_to_the_text_of_all_its_members() {
@@ -69,4 +69,27 @@ fn the_start_of_a_gzip_stream_expands_from_a_prefix_of_it() {
     assert_eq!(gzip_start(&stream[..100]), long[..85]);
     assert_eq!(gzip_start(&stream[..4]), b"");
     assert_eq!(gzip_start(b"plain text"), b"");
+}
+
+#[test]
+fn a_single_gzip_member_refuses_reserved_flags_and_trailing_members() {
+    let mut reserved = gzip_member(b"payload");
+    reserved[3] = 0x80;
+    let mut two_members = gzip_member(b"first");
+    two_members.extend(gzip_member(b"second"));
+    for stream in [reserved, two_members] {
+        with_root(&stream, &DecodePolicy::default(), |ctx, root| {
+            assert!(matches!(
+                inflate_gzip_member(ctx, root),
+                Err(CodecError::Malformed(_))
+            ));
+        });
+    }
+    let single = gzip_member(b"payload");
+    with_root(&single, &DecodePolicy::default(), |ctx, root| {
+        assert_eq!(
+            inflate_gzip_member(ctx, root).expect("one member").window(),
+            b"payload"
+        );
+    });
 }

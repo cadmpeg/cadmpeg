@@ -406,30 +406,29 @@ pub(super) fn decode(
         }
         _ => {
             let document = document_definition_id();
-            let mut root = ProductDefinition::root(document.clone(), ExternalDocument::default());
-            for (definition, prototype) in &roots {
-                if ir.model.occurrences.len() >= max_occurrences {
-                    output_truncated_at =
-                        Some((format!("root PRODUCT_DEFINITION #{definition}"), None));
-                    break;
-                }
-                let id = OccurrenceId::from(ids::product(
-                    kind!("occurrence"),
-                    key_word!("definition").dash(*definition),
+            let root_ids: Vec<_> = roots
+                .iter()
+                .map(|(_, prototype)| prototype.clone())
+                .collect();
+            if let Some(stopped) = ir.place_multiple_roots(
+                ctx,
+                document.clone(),
+                &root_ids,
+                max_occurrences,
+                admitted_ir_entities,
+                "step_assembly_occurrence",
+                |slot| {
+                    OccurrenceId::from(ids::product(
+                        kind!("occurrence"),
+                        key_word!("definition").dash(roots[slot].0),
+                    ))
+                },
+            )? {
+                output_truncated_at = Some((
+                    format!("root PRODUCT_DEFINITION #{}", roots[stopped].0),
+                    None,
                 ));
-                ir.model.occurrences.push(Occurrence::new(
-                    id.clone(),
-                    prototype.clone(),
-                    Some(Transform::identity()),
-                ));
-                root.occurrences.push(id);
-                ctx.admit_entities(
-                    u64_from_index(ir.entity_count()),
-                    admitted_ir_entities,
-                    "step_assembly_occurrence",
-                )?;
             }
-            ir.model.product_definitions.push(root);
             owned.entry(document).or_default();
         }
     }
