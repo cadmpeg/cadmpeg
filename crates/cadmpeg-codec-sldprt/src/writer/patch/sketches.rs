@@ -19,8 +19,8 @@ use crate::design_read::sketches::{EllipseRadii, SketchGeometry, SketchGeometryD
 use crate::design_read::spatial_sketches::{
     SpatialSketchGeometry, SpatialSketchGeometryDefinition,
 };
-use crate::resolved_features::sketch_write::patch_line_profile;
-use crate::resolved_features::write_prepare::patch_spatial_sketch;
+use crate::writer::patch::sketch_write::patch_line_profile;
+use crate::writer::write_prepare::patch_spatial_sketch;
 
 fn set_curve<S: SketchSpace>(definition: &mut EntityDefinition<S>, value: S::Curve) {
     match definition {

@@ -3,6 +3,8 @@
 //! states it: the shape and the size of the cut, and the two bends that meet
 //! at its corner (`docs/formats/sldprt.md` §2, sheet metal).
 
+use crate::sheet_classes::BEND_CLASS;
+use crate::sheet_classes::CORNER_RELIEF_CLASS;
 use std::collections::HashMap;
 use std::ops::Range;
 
@@ -10,7 +12,6 @@ use cadmpeg_core::decode::View;
 
 use super::is_class_token;
 use super::lane_objects::{declared, from_object, DECLARATION_PREFIX};
-use super::sheet_classes::{BEND_CLASS, CORNER_RELIEF_CLASS};
 use crate::layout::{
     corner_relief_bend_component as component, corner_relief_round_parameters as round,
     corner_relief_round_parameters_long as round_long, corner_relief_square_parameters as square,

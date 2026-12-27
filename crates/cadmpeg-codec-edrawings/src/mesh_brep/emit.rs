@@ -11,6 +11,7 @@ use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, IdentityKey, LoopId, PointId, RegionId, ShellId,
     SurfaceId, VertexId,
 };
+use cadmpeg_ir::math::array::{norm, sub};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Color, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop,
@@ -18,7 +19,7 @@ use cadmpeg_ir::topology::{
 };
 use cadmpeg_ir::units::FinitePoint3;
 
-use super::geom::{norm, sub, to_u32, to_usize, Slot, NONE, V3};
+use super::geom::{to_u32, to_usize, Slot, NONE, V3};
 use super::loops::Loops;
 use super::mesh::Mesh;
 use super::regions::Regions;
