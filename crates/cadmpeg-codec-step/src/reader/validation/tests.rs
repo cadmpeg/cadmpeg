@@ -577,8 +577,8 @@ fn composite_shape_aspect_resolves_validation_target_bodies() {
         "{}#900=COMPOSITE_SHAPE_ASPECT('','two boxes',#{},.F.);\n\
          #901=SHAPE_ASPECT('','first',#{},.F.);\n\
          #902=SHAPE_ASPECT('','second',#{},.F.);\n\
-         #903=COMPONENT_SHAPE_ASPECT('','',#900,#901);\n\
-         #904=COMPONENT_SHAPE_ASPECT('','',#900,#902);\n\
+         #903=SHAPE_ASPECT_RELATIONSHIP('','',#900,#901);\n\
+         #904=SHAPE_ASPECT_RELATIONSHIP('','',#900,#902);\n\
          #905=ITEM_IDENTIFIED_REPRESENTATION_USAGE('','',#901,#{},(#{}));\n\
          #906=ITEM_IDENTIFIED_REPRESENTATION_USAGE('','',#902,#{},(#{}));\n\
          {validation}",

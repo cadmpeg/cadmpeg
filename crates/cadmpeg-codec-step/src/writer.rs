@@ -1470,14 +1470,14 @@ fn without_members(line: &str, dropped: &BTreeSet<usize>) -> Option<String> {
     out.push('=');
     let mut open: Vec<(usize, bool)> = Vec::new();
     let mut quoted = false;
-    let mut feed = |slice: &str| -> Option<()> {
+    let feed = |slice: &str, out: &mut String, open: &mut Vec<(usize, bool)>, quoted: &mut bool| {
         for character in slice.chars() {
             match character {
                 '\'' => {
-                    quoted = !quoted;
+                    *quoted = !*quoted;
                     out.push(character);
                 }
-                _ if quoted => out.push(character),
+                _ if *quoted => out.push(character),
                 '(' => {
                     open.push((out.len(), false));
                     out.push(character);
@@ -1496,18 +1496,19 @@ fn without_members(line: &str, dropped: &BTreeSet<usize>) -> Option<String> {
     };
     let mut cursor = 0;
     for (range, index) in instance_tokens(parameters) {
-        if range.start < cursor {
-            continue;
-        }
         if !dropped.contains(&index) {
             continue;
         }
-        feed(&parameters[cursor..range.start])?;
+        feed(
+            &parameters[cursor..range.start],
+            &mut out,
+            &mut open,
+            &mut quoted,
+        )?;
         if open.len() < 2 {
             return None;
         }
-        let (_, removed) = open.last_mut()?;
-        *removed = true;
+        open.last_mut()?.1 = true;
         if parameters.as_bytes().get(range.end) == Some(&b',') {
             cursor = range.end + 1;
         } else {
@@ -1517,7 +1518,7 @@ fn without_members(line: &str, dropped: &BTreeSet<usize>) -> Option<String> {
             cursor = range.end;
         }
     }
-    feed(&parameters[cursor..])?;
+    feed(&parameters[cursor..], &mut out, &mut open, &mut quoted)?;
     Some(out)
 }
 

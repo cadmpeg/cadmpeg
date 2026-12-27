@@ -13,7 +13,7 @@ use cadmpeg_ir::declared_measures::{
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{DeclaredMeasureId, IdentityKey, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::unknown::part::Cause;
 
@@ -39,10 +39,12 @@ enum Stated {
 }
 
 pub(super) fn decode(
+    input: &[u8],
     exchange: &Exchange,
     geometry: &GeometryData,
     topology: &TopologyData,
     definitions_by_shape: &BTreeMap<u64, ProductDefinitionId>,
+    aspects: &mut super::pmi::Aspects<'_>,
     ir: &mut CadIr,
     ctx: &DecodeContext<'_>,
 ) -> Result<StageOutcome<()>, CodecError> {
@@ -111,8 +113,8 @@ pub(super) fn decode(
             properties.insert(id, (description, definition));
         }
     }
-    let (aspect_items, aspect_claims) =
-        aspect_items(exchange, &property_definitions, &representations);
+    let (sdr_items, sdr_claims) =
+        sdr_aspect_items(exchange, &property_definitions, &representations);
     let mut resolved_targets = BTreeMap::new();
     let mut measures = BTreeMap::new();
     let mut typed = HashSet::new();
@@ -139,20 +141,30 @@ pub(super) fn decode(
             continue;
         };
         validation_representations.insert(representation_id);
-        let target = definition.map_or(DeclaredTarget::Unresolved, |definition| {
-            resolved_targets
-                .entry(definition)
-                .or_insert_with(|| {
-                    resolve_target(
+        let target = match definition {
+            None => DeclaredTarget::Unresolved,
+            Some(&definition) => {
+                if let Some(target) = resolved_targets.get(&definition) {
+                    target.clone()
+                } else {
+                    let (target, aspect_claims) = resolve_target(
                         definition,
                         exchange,
                         topology,
                         definitions_by_shape,
-                        &aspect_items,
-                    )
-                })
-                .clone()
-        });
+                        &sdr_items,
+                        aspects,
+                        ctx,
+                    )?;
+                    let resolved = (target.clone(), aspect_claims);
+                    resolved_targets.insert(definition, target.clone());
+                    if !matches!(resolved.0, DeclaredTarget::Unresolved) {
+                        typed.extend(resolved.1);
+                    }
+                    resolved.0
+                }
+            }
+        };
         for &item_id in item_ids {
             if given_up_items.contains(&item_id) {
                 continue;
@@ -176,7 +188,9 @@ pub(super) fn decode(
                 given_up_items.insert(item_id);
                 continue;
             };
-            let Some(quantity) = scaled(stated, item_id, item, exchange, scale, ctx)? else {
+            let Some((quantity, precision)) =
+                scaled(input, stated, item_id, item, exchange, scale, ctx)?
+            else {
                 given_up_items.insert(item_id);
                 continue;
             };
@@ -185,7 +199,7 @@ pub(super) fn decode(
             }
             if let Some(definition_id) = definition {
                 if !matches!(target, DeclaredTarget::Unresolved) {
-                    if let Some(claims) = aspect_claims.get(definition_id) {
+                    if let Some(claims) = sdr_claims.get(definition_id) {
                         typed.extend(claims.iter().copied());
                     }
                 }
@@ -199,6 +213,9 @@ pub(super) fn decode(
             ));
             let mut measure = DeclaredMeasure::new(id.clone(), target.clone(), quantity)
                 .with_basis(MeasureBasis::Validation);
+            if let Some(precision) = precision.and_then(NonNegativeReal::new) {
+                measure = measure.with_precision(precision);
+            }
             if let Some(description) = description {
                 measure = measure.with_label(description.clone());
             }
@@ -270,7 +287,7 @@ pub(super) fn decode(
     })
 }
 
-fn aspect_items(
+fn sdr_aspect_items(
     exchange: &Exchange,
     property_definitions: &BTreeMap<u64, u64>,
     representations: &BTreeMap<u64, BTreeSet<u64>>,
@@ -307,35 +324,14 @@ fn aspect_items(
             .or_default()
             .extend([aspect, property_id, sdr_id]);
     }
-    for (&usage_id, record) in exchange.records() {
-        let Some(usage) = record
-            .partial("ITEM_IDENTIFIED_REPRESENTATION_USAGE")
-            .or_else(|| record.partial("GEOMETRIC_ITEM_SPECIFIC_USAGE"))
-        else {
-            continue;
-        };
-        let Some(aspect) = usage.parameters.get(2).and_then(ValueExt::reference) else {
-            continue;
-        };
-        let Some(identified) = usage.parameters.get(4).and_then(identified_items) else {
-            continue;
-        };
-        items.entry(aspect).or_default().extend(identified);
-        claims.entry(aspect).or_default().extend([aspect, usage_id]);
-    }
     (items, claims)
 }
 
-fn identified_items(value: &Value) -> Option<Vec<u64>> {
-    let items = |value: &Value| match value {
-        Value::Reference(item) => Some(vec![*item]),
-        Value::List(values) => Some(values.iter().filter_map(ValueExt::reference).collect()),
-        _ => None,
-    };
-    match value {
-        Value::Typed(_, inner) => items(inner),
-        value => items(value),
-    }
+fn is_placement_record(exchange: &Exchange, id: u64) -> bool {
+    exchange.records().get(id).is_some_and(|record| {
+        record.partial("AXIS2_PLACEMENT_3D").is_some()
+            || record.partial("AXIS2_PLACEMENT_2D").is_some()
+    })
 }
 
 fn resolve_target(
@@ -343,45 +339,72 @@ fn resolve_target(
     exchange: &Exchange,
     topology: &TopologyData,
     definitions_by_shape: &BTreeMap<u64, ProductDefinitionId>,
-    aspect_items: &BTreeMap<u64, BTreeSet<u64>>,
-) -> DeclaredTarget {
+    sdr_items: &BTreeMap<u64, BTreeSet<u64>>,
+    aspects: &mut super::pmi::Aspects<'_>,
+    ctx: &DecodeContext<'_>,
+) -> Result<(DeclaredTarget, HashSet<u64>), CodecError> {
     let Some(record) = exchange.records().get(definition) else {
-        return DeclaredTarget::Unresolved;
+        return Ok((DeclaredTarget::Unresolved, HashSet::new()));
     };
     if record.partial("PRODUCT_DEFINITION_SHAPE").is_some() {
-        return definitions_by_shape.get(&definition).map_or(
+        let target = definitions_by_shape.get(&definition).map_or(
             DeclaredTarget::Unresolved,
             |definition| DeclaredTarget::Definition {
                 definition: definition.clone(),
             },
         );
+        return Ok((target, HashSet::new()));
     }
-    if record.partial("SHAPE_ASPECT").is_none() {
-        return DeclaredTarget::Unresolved;
+    if !aspects.is_aspect(definition) {
+        return Ok((DeclaredTarget::Unresolved, HashSet::new()));
     }
-    let Some(items) = aspect_items.get(&definition) else {
-        return DeclaredTarget::Unresolved;
-    };
-    let mut bodies = BTreeSet::new();
-    for item in items {
-        let placement = exchange.records().get(*item).is_some_and(|record| {
-            record.partial("AXIS2_PLACEMENT_3D").is_some()
-                || record.partial("AXIS2_PLACEMENT_2D").is_some()
-        });
-        if placement {
-            continue;
+    if let Some(items) = sdr_items.get(&definition) {
+        let mut bodies = BTreeSet::new();
+        for &item in items {
+            if is_placement_record(exchange, item) {
+                continue;
+            }
+            let Some(item_bodies) = topology.body_by_root.get(&item) else {
+                return Ok((DeclaredTarget::Unresolved, HashSet::new()));
+            };
+            bodies.extend(item_bodies.iter().cloned());
         }
-        let Some(item_bodies) = topology.body_by_root.get(item) else {
-            return DeclaredTarget::Unresolved;
+        let target = if bodies.is_empty() {
+            DeclaredTarget::Unresolved
+        } else {
+            DeclaredTarget::Bodies {
+                bodies: bodies.into_iter().collect(),
+            }
         };
-        bodies.extend(item_bodies.iter().cloned());
+        return Ok((target, HashSet::new()));
+    }
+    let members = aspects.members(definition, ctx)?;
+    let (claims, _) = aspects.take_outcome();
+    if members
+        .unresolved
+        .iter()
+        .any(|&id| !is_placement_record(exchange, id))
+    {
+        return Ok((DeclaredTarget::Unresolved, HashSet::new()));
+    }
+    let mut bodies = BTreeSet::new();
+    for target in members.targets {
+        match target.entity {
+            super::source_entities::SourceEntity::Body(body) => {
+                bodies.insert(body);
+            }
+            _ => return Ok((DeclaredTarget::Unresolved, HashSet::new())),
+        }
     }
     if bodies.is_empty() {
-        return DeclaredTarget::Unresolved;
+        return Ok((DeclaredTarget::Unresolved, HashSet::new()));
     }
-    DeclaredTarget::Bodies {
-        bodies: bodies.into_iter().collect(),
-    }
+    Ok((
+        DeclaredTarget::Bodies {
+            bodies: bodies.into_iter().collect(),
+        },
+        claims,
+    ))
 }
 
 fn stated(
@@ -445,14 +468,65 @@ fn item_name(record: &RawRecord) -> Option<&Value> {
     .and_then(|partial| partial.parameters.first())
 }
 
+/// Half a unit in the last stored decimal digit of a Part 21 real literal.
+fn real_literal_precision(literal: &str) -> Option<f64> {
+    let literal = literal.trim();
+    let unsigned = literal.strip_prefix(['+', '-']).unwrap_or(literal);
+    let (mantissa, exponent) = match unsigned.split_once(['E', 'e']) {
+        Some((mantissa, exponent)) => (mantissa, exponent.parse::<i32>().ok()?),
+        None => (unsigned, 0),
+    };
+    let (whole, fraction) = mantissa.split_once('.')?;
+    if (whole.is_empty() && fraction.is_empty())
+        || !whole.bytes().all(|byte| byte.is_ascii_digit())
+        || !fraction.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return None;
+    }
+    let digits = i32::try_from(fraction.len()).ok()?;
+    let precision = 0.5 * 10_f64.powi(exponent.checked_sub(digits)?);
+    (precision.is_finite() && precision > 0.0).then_some(precision)
+}
+
+fn item_literal_precision(input: &[u8], record: &RawRecord, stated: Stated) -> Option<f64> {
+    let raw = std::str::from_utf8(input.get(record.span.clone())?).ok()?;
+    let upper = raw.to_ascii_uppercase();
+    match stated {
+        Stated::Volume(_) | Stated::SolidArea(_) | Stated::WettedArea(_) | Stated::SheetArea(_) => {
+            let tag = if matches!(stated, Stated::Volume(_)) {
+                "VOLUME_MEASURE("
+            } else {
+                "AREA_MEASURE("
+            };
+            let start = upper.find(tag)? + tag.len();
+            let rest = &upper[start..];
+            let end = rest.find(')')?;
+            real_literal_precision(&rest[..end])
+        }
+        Stated::SolidCentroid(_) | Stated::SheetCentroid(_) => {
+            let start = upper.find("CARTESIAN_POINT(")? + "CARTESIAN_POINT(".len();
+            let rest = &upper[start..];
+            let open = rest.rfind('(')? + 1;
+            let close = rest[open..].find(')')?;
+            let mut max_error = 0.0_f64;
+            for part in rest[open..open + close].split(',') {
+                max_error = max_error.max(real_literal_precision(part)?);
+            }
+            (max_error > 0.0).then_some(max_error)
+        }
+    }
+}
+
 fn scaled(
+    input: &[u8],
     stated: Stated,
     id: u64,
     record: &RawRecord,
     exchange: &Exchange,
     length_scale: f64,
     ctx: &DecodeContext<'_>,
-) -> Result<Option<DeclaredQuantity>, CodecError> {
+) -> Result<Option<(DeclaredQuantity, Option<f64>)>, CodecError> {
+    let literal_precision = item_literal_precision(input, record, stated);
     let point = |[x, y, z]: [f64; 3]| {
         FinitePoint3::new(cadmpeg_ir::math::Point3::new(
             x * length_scale,
@@ -465,36 +539,40 @@ fn scaled(
             ))
         })
     };
+    let point_precision = literal_precision.map(|precision| precision * length_scale);
     let measure = |value: f64, kind: &str| {
         measure_scale(id, record, exchange, kind, ctx)?
             .map(|scale| {
-                FiniteReal::new(value * scale).ok_or_else(|| {
+                let value = FiniteReal::new(value * scale).ok_or_else(|| {
                     CodecError::malformed(format_args!(
                         "validation measure #{id} is not finite after unit conversion"
                     ))
-                })
+                })?;
+                Ok((value, literal_precision.map(|precision| precision * scale)))
             })
             .transpose()
     };
     Ok(match stated {
-        Stated::Volume(value) => {
-            measure(value, "VOLUME_MEASURE")?.map(|value| DeclaredQuantity::Volume { value })
-        }
-        Stated::SolidArea(value) => {
-            measure(value, "AREA_MEASURE")?.map(|value| DeclaredQuantity::SolidArea { value })
-        }
-        Stated::WettedArea(value) => {
-            measure(value, "AREA_MEASURE")?.map(|value| DeclaredQuantity::WettedArea { value })
-        }
-        Stated::SheetArea(value) => {
-            measure(value, "AREA_MEASURE")?.map(|value| DeclaredQuantity::SheetArea { value })
-        }
-        Stated::SolidCentroid(value) => Some(DeclaredQuantity::SolidCentroid {
-            value: point(value)?,
-        }),
-        Stated::SheetCentroid(value) => Some(DeclaredQuantity::SheetCentroid {
-            value: point(value)?,
-        }),
+        Stated::Volume(value) => measure(value, "VOLUME_MEASURE")?
+            .map(|(value, precision)| (DeclaredQuantity::Volume { value }, precision)),
+        Stated::SolidArea(value) => measure(value, "AREA_MEASURE")?
+            .map(|(value, precision)| (DeclaredQuantity::SolidArea { value }, precision)),
+        Stated::WettedArea(value) => measure(value, "AREA_MEASURE")?
+            .map(|(value, precision)| (DeclaredQuantity::WettedArea { value }, precision)),
+        Stated::SheetArea(value) => measure(value, "AREA_MEASURE")?
+            .map(|(value, precision)| (DeclaredQuantity::SheetArea { value }, precision)),
+        Stated::SolidCentroid(value) => Some((
+            DeclaredQuantity::SolidCentroid {
+                value: point(value)?,
+            },
+            point_precision,
+        )),
+        Stated::SheetCentroid(value) => Some((
+            DeclaredQuantity::SheetCentroid {
+                value: point(value)?,
+            },
+            point_precision,
+        )),
     })
 }
 

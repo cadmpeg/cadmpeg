@@ -931,17 +931,24 @@ fn reversed_closed_shell_reverses_face_sense_and_loop_traversal() {
 
 #[test]
 fn missing_edge_in_closed_shell_keeps_valid_faces_and_marks_shell() {
-    let source = include_str!("../../../tests/fixtures/ap242_sheet.p21")
-        .replace("#14=OPEN_SHELL('',(#13));", "#14=CLOSED_SHELL('',(#13,#95));")
-        .replace(
-            "#15=SHELL_BASED_SURFACE_MODEL('',(#14));",
-            "#15=MANIFOLD_SOLID_BREP('box',#14);",
-        )
-        .replace(
-            "ENDSEC;\nEND-ISO-10303-21;",
-            "#70=CARTESIAN_POINT('',(20.,0.,0.));#71=CARTESIAN_POINT('',(30.,0.,0.));#72=CARTESIAN_POINT('',(20.,10.,0.));#73=VERTEX_POINT('',#70);#74=VERTEX_POINT('',#71);#75=VERTEX_POINT('',#72);#76=DIRECTION('',(0.,0.,1.));#77=DIRECTION('',(1.,0.,0.));#78=DIRECTION('',(-1.,1.,0.));#79=DIRECTION('',(0.,-1.,0.));#80=VECTOR('',#77,10.);#81=VECTOR('',#78,14.142135623730951);#82=VECTOR('',#79,10.);#83=LINE('',#70,#80);#84=LINE('',#71,#81);#85=LINE('',#72,#82);#86=EDGE_CURVE('',#73,#74,#83,.T.);#87=EDGE_CURVE('',#74,#75,#84,.T.);#88=EDGE_CURVE('',#75,#73,#85,.T.);#89=ORIENTED_EDGE('',*,*,#999,.T.);#90=ORIENTED_EDGE('',*,*,#87,.T.);#91=ORIENTED_EDGE('',*,*,#88,.T.);#92=EDGE_LOOP('',(#89,#90,#91));#93=FACE_OUTER_BOUND('',#92,.T.);#94=AXIS2_PLACEMENT_3D('',#70,#76,#77);#95=ADVANCED_FACE('',(#93),#12,.T.);\nENDSEC;\nEND-ISO-10303-21;",
-        );
-    let result = decode_source(source);
+    let second_face = SECOND_TRIANGLE_FACE.replace(
+        "#89=ORIENTED_EDGE('',*,*,#86,.T.);",
+        "#89=ORIENTED_EDGE('',*,*,#999,.T.);",
+    );
+    let result = decode_patched(
+        AP214_SHEET,
+        &[
+            (
+                "#30=OPEN_SHELL('',(#29));",
+                "#30=CLOSED_SHELL('',(#29,#92));",
+            ),
+            (
+                "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
+                "#31=MANIFOLD_SOLID_BREP('box',#30);",
+            ),
+        ],
+        &second_face,
+    );
     let ir = result.ir();
     assert_eq!(ir.geometry.bodies.len(), 1);
     assert_eq!(

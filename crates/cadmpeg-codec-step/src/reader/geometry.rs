@@ -998,7 +998,7 @@ pub(super) fn decode(
         let representation_id = named_parameter(record, "PCURVE", 2).and_then(Value::reference);
         let Some(items) = representation_id
             .and_then(|representation| exchange.records().get(representation))
-            .and_then(representation_items)
+            .and_then(super::representation::items)
         else {
             continue;
         };
@@ -2411,7 +2411,7 @@ pub(super) fn decode(
             .and_then(Value::reference)
             .and_then(|representation| exchange.records().get(representation));
         let curve_steps = representation
-            .and_then(representation_items)
+            .and_then(super::representation::items)
             .into_iter()
             .flatten();
         let mut decoded = None;

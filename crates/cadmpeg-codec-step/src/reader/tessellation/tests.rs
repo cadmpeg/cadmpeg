@@ -847,9 +847,9 @@ fn tessellated_geometric_set_mesh_is_owned_by_product_definition() {
     );
     let direct_mesh = mesh_by_id(&direct, "step:data:mesh#7");
     let wrapped_mesh = mesh_by_id(&wrapped, "step:data:mesh#7");
-    assert_eq!(wrapped_mesh.target, direct_mesh.target);
+    assert_eq!(wrapped_mesh.of, direct_mesh.of);
     assert!(matches!(
-        wrapped_mesh.target,
+        wrapped_mesh.of,
         cadmpeg_ir::tessellation::Meshed::Definition { .. }
     ));
 }

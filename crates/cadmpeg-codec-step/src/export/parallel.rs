@@ -30,7 +30,7 @@ use crate::loss::StepLossCode;
 use crate::writer::{
     checked_ref_u32, checked_span_u32, coordinate_key, instance_tokens, push_coordinate,
     push_intern_key, push_ref, take_non_finite_since, usize_from_u32, ChunkPiece, CoordinateKey,
-    DeferredChunk, Emitter, NonFiniteMark, Ref, StepEmit,
+    DeferredChunk, NonFiniteMark, Ref, StepEmit,
 };
 
 const WAVE_REGIONS: usize = 256;

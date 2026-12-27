@@ -501,7 +501,7 @@ fn complex_product_relationships_preserve_mapped_occurrence_placement() {
     )
     .replace(
         "#40=MAPPED_ITEM('Mapped child',#39,#35);",
-        "#40=(MAPPED_ITEM('Mapped child',#39,#35) REPRESENTATION_ITEM());",
+        "#40=(MAPPED_ITEM(#39,#35) REPRESENTATION_ITEM('Mapped child'));",
     );
     let result = decode_source(source);
 
@@ -1326,8 +1326,12 @@ fn non_finite_mapped_item_placement_warns_instead_of_refusing_file() {
         "#30=CARTESIAN_POINT('',(0.,0.,0.));\n#31=CARTESIAN_POINT('',(40.,5.,0.));",
         "#30=CARTESIAN_POINT('',(1.0E308,0.,0.));\n#31=CARTESIAN_POINT('',(-1.0E308,0.,0.));",
     );
-    let result = crate::test_support::exchange::decode_source_result(source)
-        .expect("non-finite MAPPED_ITEM placement should warn, not refuse the file");
+    let result = <crate::StepCodec as cadmpeg_ir::codec::Codec>::decode(
+        &crate::StepCodec::default(),
+        &mut std::io::Cursor::new(source),
+        &cadmpeg_ir::codec::DecodeOptions::default(),
+    )
+    .expect("non-finite MAPPED_ITEM placement should warn, not refuse the file");
     assert!(result
         .report()
         .losses

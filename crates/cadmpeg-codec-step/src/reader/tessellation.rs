@@ -101,9 +101,10 @@ pub(super) fn decode(
         if !is_tessellated_shape_representation(record) {
             continue;
         }
-        let Some(items) = representation_items(record) else {
+        let Some(items) = representation::items(record) else {
             continue;
         };
+        let items = items.collect::<Vec<_>>();
         let bodies = represented.of(id, exchange, topology, ctx)?;
         let product_linked = product_representations.contains(&id)
             || items
@@ -623,11 +624,14 @@ impl TessellationItemAssociator<'_, '_, '_> {
             None
         };
         let placement = match (inherited_placement, local_placement) {
-            (Some(parent), Some(local)) => Some(parent.compose(local).map_err(|error| {
-                CodecError::malformed(format_args!(
-                    "invalid STEP tessellation placement #{id}: {error}"
-                ))
-            })?),
+            (Some(parent), Some(local)) => match parent.compose(local) {
+                Ok(composed) => Some(composed),
+                Err(_) => {
+                    self.unresolved_placements.insert(id);
+                    self.walk.active.remove(&id);
+                    return Ok(());
+                }
+            },
             (parent, None) => parent,
             (None, local) => local,
         };
@@ -844,17 +848,27 @@ fn definition_items(
         };
         let joined = representation::joined(representation, &related);
         let mut items = product_representation_items(exchange, &joined);
-        let containers = items.clone();
-        for container in containers {
+        let mut pending = items.iter().copied().collect::<Vec<_>>();
+        while let Some(container) = pending.pop() {
             let Some(record) = exchange.records().get(container) else {
                 continue;
             };
-            let Some(kind) = entity_kind(record, &["TESSELLATED_SOLID", "TESSELLATED_SHELL"])
-            else {
+            let Some(kind) = entity_kind(
+                record,
+                &[
+                    "TESSELLATED_SOLID",
+                    "TESSELLATED_SHELL",
+                    "TESSELLATED_GEOMETRIC_SET",
+                ],
+            ) else {
                 continue;
             };
             if let Some(members) = entity_parameter(record, kind, 0, 1).and_then(ValueExt::list) {
-                items.extend(members.iter().filter_map(ValueExt::reference));
+                for member in members.iter().filter_map(ValueExt::reference) {
+                    if items.insert(member) {
+                        pending.push(member);
+                    }
+                }
             }
         }
         for item in items {
