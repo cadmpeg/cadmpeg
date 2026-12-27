@@ -6,11 +6,9 @@ use std::collections::{BTreeMap, HashMap};
 use cadmpeg_ir::design::feature::Feature;
 
 use super::{Patcher, Unwritable};
-use crate::design_read::configurations::Configuration;
 use crate::history::extrude_direction::{label, REVERSE};
 use crate::layout::extrusion_end_spec_header::REVERSAL;
 use crate::loss::SldprtLossCode;
-use crate::resolved_features::assembly::configuration_lane_assignments;
 use crate::resolved_features::terminations::reversed_end_specs;
 
 impl Patcher<'_> {
@@ -28,13 +26,11 @@ impl Patcher<'_> {
             return Err("no stored end spec states the reversal".into());
         }
         let configurations = &self.source.configurations;
-        let lane_configurations = configuration_lane_assignments(
-            configurations.iter().map(Configuration::slot),
-            &self.native.feature_input_lanes,
-        )
-        .into_iter()
-        .map(|(configuration, lane)| (lane, &configurations[configuration]))
-        .collect::<HashMap<_, _>>();
+        let lane_configurations = self
+            .lanes
+            .iter()
+            .map(|&(configuration, lane)| (lane, &configurations[configuration]))
+            .collect::<HashMap<_, _>>();
         let mut elsewhere = BTreeMap::new();
         let mut payloads = BTreeMap::new();
         for anchor in &anchors {

@@ -225,12 +225,14 @@ pub(super) fn append<'a>(
             .map_or(&[][..], Vec::as_slice)
     };
     let is_feature = |object: &ObjectRecord| is_feature_object(object, properties_by_owner);
-    let is_legacy_draft_array = |object: &ObjectRecord| {
-        object.type_name == "Part::FeaturePython"
-            && owned(object)
+    let is_array_without_feature = |object: &ObjectRecord| {
+        let owned = owned(object);
+        (object.type_name == "Part::FeaturePython"
+            && owned
                 .iter()
                 .filter(|property| property.name == "Proxy")
-                .any(|proxy| proxy.is_python_class("Draft", "_Array"))
+                .any(|proxy| proxy.is_python_class("Draft", "_Array")))
+            || crate::product::copies::is_draft_path_array(object, owned)
     };
     let mut existing = HashSet::<ParameterId>::new();
     let mut existing_owned = HashSet::<(FeatureId, String)>::new();
@@ -249,7 +251,7 @@ pub(super) fn append<'a>(
     for object in objects.iter().filter(|object| {
         is_feature(object)
             || body_members.contains_key(object.id().as_str())
-            || is_legacy_draft_array(object)
+            || is_array_without_feature(object)
     }) {
         if super::is_spreadsheet(&object.type_name) {
             for text in cells.get(&feature_id(object)?).into_iter().flatten() {

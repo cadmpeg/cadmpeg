@@ -7272,8 +7272,9 @@ fn bind(histories: &[History<'_>], tail: &Tail<'_>, state: i64) -> Kind {
     }
 }
 
-const HEAVY_WS_BUDGET: u64 = 768 << 20;
+const HEAVY_WS_BUDGET: u64 = 512 << 20;
 const MASSIVE_HEAVY_BLOB_BYTES: usize = 16 << 20;
+const LARGE_HEAVY_BLOB_BYTES: usize = 32 << 20;
 const EXTREME_HEAVY_BLOB_BYTES: usize = 128 << 20;
 
 fn heavy_concurrency_plan(
@@ -7287,11 +7288,16 @@ fn heavy_concurrency_plan(
     let ws_cap = if max_heavy_blob >= EXTREME_HEAVY_BLOB_BYTES {
         1
     } else {
+        let (min_cap, max_cap) = if max_heavy_blob >= LARGE_HEAVY_BLOB_BYTES {
+            (1, 4)
+        } else {
+            (2, 8)
+        };
         u64_from_index(max_heavy_blob)
             .checked_mul(6)
             .map(|ws| ws.max(64 << 20))
             .and_then(|est_ws| usize::try_from(HEAVY_WS_BUDGET / est_ws).ok())
-            .map_or(1, |n| n.clamp(2, 8))
+            .map_or(1, |n| n.clamp(min_cap, max_cap))
     };
     let heavy_concurrent = (workers / 2).clamp(2, 8).min(workers).min(ws_cap);
     let heavy_wave_cap = heavy_concurrent.min(if max_heavy_blob >= MASSIVE_HEAVY_BLOB_BYTES {

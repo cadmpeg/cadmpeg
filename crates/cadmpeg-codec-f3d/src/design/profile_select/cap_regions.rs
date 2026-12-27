@@ -1986,11 +1986,11 @@ fn sample_regions<'a>(
     Some(
         regions
             .iter()
-            .zip(samples)
+            .zip(samples.iter())
             .map(|(region, (point, nested))| Sampled {
                 region,
-                point,
-                nested,
+                point: *point,
+                nested: nested.clone(),
             })
             .collect(),
     )
@@ -2059,33 +2059,91 @@ fn sample_points(
         }
         None
     }
+    #[derive(Clone, Copy)]
+    struct SegGeom {
+        a: Point2,
+        b: Point2,
+        dx: f64,
+        dy: f64,
+        len_sq: f64,
+        inv_len_sq: f64,
+    }
+    #[inline]
+    fn point_geom_distance_sq_fast(point: Point2, seg: &SegGeom) -> Option<f64> {
+        if seg.inv_len_sq == 0.0 {
+            return None;
+        }
+        let px = point.u - seg.a.u;
+        let py = point.v - seg.a.v;
+        if px.abs() < SAFE_BOUND && py.abs() < SAFE_BOUND {
+            let t = ((px * seg.dx + py * seg.dy) * seg.inv_len_sq).clamp(0.0, 1.0);
+            let rx = px - t * seg.dx;
+            let ry = py - t * seg.dy;
+            let dist_sq = rx * rx + ry * ry;
+            if dist_sq == 0.0 || (dist_sq > SAFE_MIN_LEN_SQ && dist_sq.is_finite()) {
+                return Some(dist_sq);
+            }
+        }
+        None
+    }
     struct IndexedRingSegs {
-        segs: Vec<SegAabb>,
-        by_min_v: Vec<usize>,
+        /// Hot 32-byte AABBs (`[min_u, max_u, min_v, max_v]`), stored in `min_v`-sorted
+        /// order when `prefix_max_v` is non-empty (`len > 32`).
+        aabbs: Vec<[f64; 4]>,
+        /// Cold segment geometry, permuted identically to `aabbs`.
+        geoms: Vec<SegGeom>,
         prefix_max_v: Vec<f64>,
     }
     let build_indexed_segs = |ring: &[Point2]| -> IndexedRingSegs {
         let len = ring.len();
-        let segs: Vec<SegAabb> = (0..len)
+        let raw: Vec<SegAabb> = (0..len)
             .map(|segment| SegAabb::new(ring[segment], ring[(segment + 1) % len]))
             .collect();
-        let (by_min_v, prefix_max_v) = if len > 32 {
+        if len > 32 {
             let mut order: Vec<usize> = (0..len).collect();
-            order.sort_by(|&a, &b| segs[a].min_v.total_cmp(&segs[b].min_v));
-            let mut pmax = Vec::with_capacity(len);
+            order.sort_by(|&a, &b| raw[a].min_v.total_cmp(&raw[b].min_v));
+            let mut aabbs = Vec::with_capacity(len);
+            let mut geoms = Vec::with_capacity(len);
+            let mut prefix_max_v = Vec::with_capacity(len);
             let mut cur_max = f64::NEG_INFINITY;
-            for &idx in &order {
-                cur_max = cur_max.max(segs[idx].max_v);
-                pmax.push(cur_max);
+            for idx in order {
+                let seg = &raw[idx];
+                cur_max = cur_max.max(seg.max_v);
+                aabbs.push([seg.min_u, seg.max_u, seg.min_v, seg.max_v]);
+                geoms.push(SegGeom {
+                    a: seg.a,
+                    b: seg.b,
+                    dx: seg.dx,
+                    dy: seg.dy,
+                    len_sq: seg.len_sq,
+                    inv_len_sq: seg.inv_len_sq,
+                });
+                prefix_max_v.push(cur_max);
             }
-            (order, pmax)
+            IndexedRingSegs {
+                aabbs,
+                geoms,
+                prefix_max_v,
+            }
         } else {
-            (Vec::new(), Vec::new())
-        };
-        IndexedRingSegs {
-            segs,
-            by_min_v,
-            prefix_max_v,
+            let mut aabbs = Vec::with_capacity(len);
+            let mut geoms = Vec::with_capacity(len);
+            for seg in raw {
+                aabbs.push([seg.min_u, seg.max_u, seg.min_v, seg.max_v]);
+                geoms.push(SegGeom {
+                    a: seg.a,
+                    b: seg.b,
+                    dx: seg.dx,
+                    dy: seg.dy,
+                    len_sq: seg.len_sq,
+                    inv_len_sq: seg.inv_len_sq,
+                });
+            }
+            IndexedRingSegs {
+                aabbs,
+                geoms,
+                prefix_max_v: Vec::new(),
+            }
         }
     };
     let areas: Vec<f64> = regions
@@ -2235,66 +2293,78 @@ fn sample_points(
         let ring_segs: Vec<IndexedRingSegs> =
             rings.iter().map(|ring| build_indexed_segs(ring)).collect();
         let mut best: Option<(Point2, f64)> = None;
-        let mut nearest = 0;
+        let mut ring_nearest: Vec<usize> = vec![0; ring_segs.len()];
         let consider_interior =
-            |best: &mut Option<(Point2, f64)>, nearest: &mut usize, point: Point2| {
+            |best: &mut Option<(Point2, f64)>, ring_nearest: &mut [usize], point: Point2| {
                 let floor = best.map(|(_, most)| most);
                 let floor_sq = floor.map(|most| most * most).filter(|sq| sq.is_finite());
                 let mut room = f64::INFINITY;
                 let mut room_sq = f64::INFINITY;
-                let check_seg = |seg: &SegAabb, room: &mut f64, room_sq: &mut f64| -> bool {
-                    if point.u + *room <= seg.min_u
-                        || point.u - *room >= seg.max_u
-                        || point.v + *room <= seg.min_v
-                        || point.v - *room >= seg.max_v
+                // Returns `(rejected_by_floor, tightened_room)`.
+                let check_seg = |aabb: [f64; 4],
+                                 geom: &SegGeom,
+                                 room: &mut f64,
+                                 room_sq: &mut f64|
+                 -> (bool, bool) {
+                    if point.u + *room <= aabb[0]
+                        || point.u - *room >= aabb[1]
+                        || point.v + *room <= aabb[2]
+                        || point.v - *room >= aabb[3]
                     {
-                        return false;
+                        return (false, false);
                     }
-                    if let Some(dist_sq) = point_segment_distance_sq_fast(point, seg) {
+                    if let Some(dist_sq) = point_geom_distance_sq_fast(point, geom) {
                         if let Some(fsq) = floor_sq {
-                            if dist_sq + FAST_DIST_SQ_SLACK * (fsq + seg.len_sq) < fsq {
-                                return true;
+                            if dist_sq + FAST_DIST_SQ_SLACK * (fsq + geom.len_sq) < fsq {
+                                return (true, true);
                             }
                         }
                         if room_sq.is_finite()
-                            && dist_sq > *room_sq + FAST_DIST_SQ_SLACK * (*room_sq + seg.len_sq)
+                            && dist_sq > *room_sq + FAST_DIST_SQ_SLACK * (*room_sq + geom.len_sq)
                         {
-                            return false;
+                            return (false, false);
                         }
                     }
-                    let dist = point_chord_distance(point, (seg.a, seg.b));
+                    let dist = point_chord_distance(point, (geom.a, geom.b));
+                    let mut improved = false;
                     if dist < *room {
                         *room = dist;
                         *room_sq = dist * dist;
+                        improved = true;
                     }
-                    floor.is_some_and(|most| *room <= most)
+                    (floor.is_some_and(|most| *room <= most), improved)
                 };
                 for (order, (indexed, ring_box)) in ring_segs.iter().zip(&ring_boxes).enumerate() {
                     if order > 0 && ring_box.distance_to_point(point) >= room {
                         continue;
                     }
-                    let segs = &indexed.segs;
-                    let ring_len = segs.len();
+                    let aabbs = &indexed.aabbs;
+                    let geoms = &indexed.geoms;
+                    let ring_len = aabbs.len();
                     if ring_len == 0 {
                         continue;
                     }
-                    if indexed.by_min_v.is_empty() {
-                        let start = if order == 0 { *nearest } else { 0 };
+                    if indexed.prefix_max_v.is_empty() {
+                        let start = ring_nearest[order];
                         for step in 0..ring_len {
                             let segment = (start + step) % ring_len;
-                            if check_seg(&segs[segment], &mut room, &mut room_sq) {
-                                if order == 0 {
-                                    *nearest = segment;
-                                }
+                            let (rejected, improved) =
+                                check_seg(aabbs[segment], &geoms[segment], &mut room, &mut room_sq);
+                            if improved {
+                                ring_nearest[order] = segment;
+                            }
+                            if rejected {
                                 return;
                             }
                         }
                     } else {
-                        let hint = if order == 0 { *nearest % ring_len } else { 0 };
-                        if check_seg(&segs[hint], &mut room, &mut room_sq) {
-                            if order == 0 {
-                                *nearest = hint;
-                            }
+                        let hint = ring_nearest[order] % ring_len;
+                        let (rejected, improved) =
+                            check_seg(aabbs[hint], &geoms[hint], &mut room, &mut room_sq);
+                        if improved {
+                            ring_nearest[order] = hint;
+                        }
+                        if rejected {
                             return;
                         }
                         let start_idx = if room.is_finite() {
@@ -2305,18 +2375,20 @@ fn sample_points(
                         } else {
                             0
                         };
-                        for &segment in &indexed.by_min_v[start_idx..] {
-                            let seg = &segs[segment];
-                            if room.is_finite() && seg.min_v >= point.v + room {
+                        for seg_idx in start_idx..ring_len {
+                            let aabb = aabbs[seg_idx];
+                            if room.is_finite() && aabb[2] >= point.v + room {
                                 break;
                             }
-                            if segment == hint {
+                            if seg_idx == hint {
                                 continue;
                             }
-                            if check_seg(seg, &mut room, &mut room_sq) {
-                                if order == 0 {
-                                    *nearest = segment;
-                                }
+                            let (rejected, improved) =
+                                check_seg(aabb, &geoms[seg_idx], &mut room, &mut room_sq);
+                            if improved {
+                                ring_nearest[order] = seg_idx;
+                            }
+                            if rejected {
                                 return;
                             }
                         }
@@ -2423,7 +2495,7 @@ fn sample_points(
                 if in_hole {
                     continue;
                 }
-                consider_interior(&mut best, &mut nearest, point);
+                consider_interior(&mut best, &mut ring_nearest, point);
             }
         }
         if best.is_none_or(|(_, room)| room <= SAMPLE_SEARCH_CLEARANCE_FACTOR * tolerance) {
@@ -2439,7 +2511,7 @@ fn sample_points(
                 {
                     continue;
                 }
-                consider_interior(&mut best, &mut nearest, point);
+                consider_interior(&mut best, &mut ring_nearest, point);
             }
         }
         let (point, room) = best?;

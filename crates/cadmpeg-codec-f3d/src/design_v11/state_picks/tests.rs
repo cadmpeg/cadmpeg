@@ -1654,7 +1654,14 @@ mod extrude_extents {
                 head_consumed: &head_consumed,
             })
             .collect();
-        for picks in super::super::resolve_scopes(&mut shared_ir, &records, &requests).unwrap() {
+        for picks in super::super::resolve_scopes(
+            &mut shared_ir,
+            &records,
+            &requests,
+            &cadmpeg_core::decode::ResourceLimits::default(),
+        )
+        .unwrap()
+        {
             picks.settle(&mut shared_marks, &mut shared_losses);
         }
 
@@ -1769,6 +1776,7 @@ mod extrude_extents {
             &ir.design.evaluations,
             &empty_scope_def,
             meta_empty,
+            &cadmpeg_core::decode::ResourceLimits::default(),
         )
         .is_none());
 
@@ -1779,6 +1787,7 @@ mod extrude_extents {
             &ir.design.evaluations,
             &scope_def,
             meta,
+            &cadmpeg_core::decode::ResourceLimits::default(),
         )
         .unwrap();
         assert_eq!(states.evaluations.len(), 1);
@@ -1882,6 +1891,7 @@ fn sweep_path_keeps_its_native_seed_when_the_input_edge_resolves() {
 }
 
 mod body_tail_resolution;
+mod component_tool_node;
 mod consumed_face_slots;
 mod copied_bodies;
 mod datum_elements;

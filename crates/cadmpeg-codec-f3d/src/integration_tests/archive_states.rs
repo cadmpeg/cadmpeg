@@ -56,6 +56,74 @@ fn an_archive_root_states_the_evaluations_that_its_document_states_alone() {
     assert!(unread.is_empty(), "{unread:#?}");
 }
 
+fn design_losses(result: &DecodeResult) -> Vec<(&str, &str)> {
+    let families = [
+        "configuration.",
+        "design.",
+        "feature.",
+        "history.",
+        "parameter.",
+        "sketch.",
+    ];
+    let mut losses: Vec<_> = result
+        .report()
+        .losses
+        .iter()
+        .map(|loss| (loss.code.local_code(), loss.message.as_str()))
+        .filter(|(code, _)| families.iter().any(|family| code.starts_with(family)))
+        .collect();
+    losses.sort_unstable();
+    losses
+}
+
+#[test]
+fn an_archive_states_the_design_that_its_root_document_states_alone() {
+    for (name, document) in [
+        (
+            "1WireRGBWController",
+            &include_bytes!("../../../../corpus/f3d/1WireRGBWController.f3d")[..],
+        ),
+        (
+            "chamfer_mixed_sets",
+            &include_bytes!("../../../../corpus/f3d/chamfer_mixed_sets.f3d")[..],
+        ),
+        (
+            "combine_keep_tools",
+            &include_bytes!("../../../../corpus/f3d/combine_keep_tools.f3d")[..],
+        ),
+        (
+            "edge_flange_two_mitered",
+            &include_bytes!("../../../../corpus/f3d/edge_flange_two_mitered.f3d")[..],
+        ),
+        (
+            "fillet_three_edges_at_corner",
+            &include_bytes!("../../../../corpus/f3d/fillet_three_edges_at_corner.f3d")[..],
+        ),
+        (
+            "mirror_body_combine",
+            &include_bytes!("../../../../corpus/f3d/mirror_body_combine.f3d")[..],
+        ),
+        (
+            "thin_extrude_two_sided",
+            &include_bytes!("../../../../corpus/f3d/thin_extrude_two_sided.f3d")[..],
+        ),
+    ] {
+        let alone = decode(document);
+        let archived = decode(&f3z_archive("root.f3d", &[("root.f3d", document)]));
+        assert!(
+            archived.ir().design == alone.ir().design,
+            "{name}: the design differs"
+        );
+        assert_eq!(design_losses(&archived), design_losses(&alone), "{name}");
+        let archived = archived.source_fidelity().annotations.exactness();
+        for feature in &alone.ir().design.features {
+            let id = feature.id.as_str();
+            let stated = alone.source_fidelity().annotations.exactness().get(id);
+            assert_eq!(archived.get(id), stated, "{name}: {id}");
+        }
+    }
+}
+
 #[test]
 fn a_demand_without_stored_states_omits_them_and_keeps_the_rest() {
     let document = include_bytes!("../../../../corpus/f3d/combine_join_control.f3d");
@@ -341,7 +409,7 @@ const UNPROVEN: &[u8] = include_bytes!("../../../../corpus/f3d/joint_revolute_li
 /// holds none. The items of the second one stay unproven.
 #[test]
 fn an_archive_proves_the_held_states_that_its_documents_prove_alone() {
-    let root = f3d_that_places("part.f3d");
+    let root = f3d_that_places(&["part.f3d"]);
     for (document, losses) in [(PROVEN, 0), (UNPROVEN, 1)] {
         let alone = held(&decode(document));
         assert_eq!(alone.len(), losses, "{alone:#?}");
@@ -372,7 +440,13 @@ fn a_document_with_an_unread_history_proves_no_held_state() {
         .expect("a snapshot blob");
     let with_blob = |bytes: &[u8]| super::configuration_wire::replaced(PROVEN, &name, bytes);
     let unread = with_blob(b"no BREP header");
-    let root = f3d_that_places("part.f3d");
+    let root = f3d_that_places(&["part.f3d"]);
+    let both_root = f3d_that_places(&["damaged.f3d", "part.f3d"]);
+    let both = [
+        ("root.f3d", both_root.as_slice()),
+        ("damaged.f3d", &unread),
+        ("part.f3d", PROVEN),
+    ];
     let part = [("root.f3d", root.as_slice()), ("part.f3d", &unread)];
     let evaluations = decode(PROVEN).ir().design.evaluations.len();
     for (document, losses) in [
@@ -386,10 +460,15 @@ fn a_document_with_an_unread_history_proves_no_held_state() {
         assert_eq!(decoded.ir().design.evaluations.len(), evaluations);
         assert_eq!(held(&decoded).len(), losses);
     }
+    // The other document of the archive keeps its proof.
+    let decoded = decode(&f3z_archive("root.f3d", &both));
+    assert_eq!(decoded.ir().design.evaluations.len(), 2 * evaluations);
+    assert_eq!(held(&decoded).len(), 1);
 }
 
-/// A document without a BREP blob that places the document `part`.
-fn f3d_that_places(part: &str) -> Vec<u8> {
-    let xref = (part, crate::test_support::assembly_fixture::XREF_ROLE);
-    crate::test_support::assembly_fixture::f3d_without_brep("assembly-design", "root.f3d", &[xref])
+/// A document without a BREP blob that places the documents `parts`.
+fn f3d_that_places(parts: &[&str]) -> Vec<u8> {
+    let role = crate::test_support::assembly_fixture::XREF_ROLE;
+    let xrefs = parts.iter().map(|part| (*part, role)).collect::<Vec<_>>();
+    crate::test_support::assembly_fixture::f3d_without_brep("assembly-design", "root.f3d", &xrefs)
 }

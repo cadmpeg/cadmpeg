@@ -20,7 +20,7 @@ pub(super) struct Evidence<'a> {
 
 impl<'a> Evidence<'a> {
     pub(super) fn new(records: &'a Records, tails: &'a Tails<'a>) -> Self {
-        let facts = &records.history_facts;
+        let facts = &records.item_histories;
         let mut named = HashMap::new();
         let mut states = HashSet::new();
         for scope in &records.design_parameter_scopes {

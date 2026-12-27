@@ -41,11 +41,7 @@ pub(super) fn project(
     else {
         return Ok(());
     };
-    let raw = unique_index(
-        parameters
-            .iter()
-            .map(|parameter| (parameter.id(), parameter)),
-    );
+    let raw = crate::record_identity::records_by_id(parameters);
     let kinds = admitted
         .iter()
         .map(|parameter| (parameter.id.clone(), kind_of(parameter.dimension)))
@@ -115,6 +111,9 @@ fn kind_of(dimension: PmDcUnitDimension) -> ValueKind {
         PmDcUnitDimension::Length => Quantity::LENGTH,
         PmDcUnitDimension::Angle => Quantity::ANGLE,
         PmDcUnitDimension::Dimensionless => Quantity::REAL,
+        PmDcUnitDimension::Force => crate::design::FORCE_QUANTITY,
+        PmDcUnitDimension::Mass => crate::design::MASS_QUANTITY,
+        PmDcUnitDimension::Time => crate::design::TIME_QUANTITY,
     })
 }
 

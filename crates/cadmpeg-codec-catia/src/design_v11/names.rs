@@ -46,7 +46,7 @@ const TOPO_STORAGE: &str = "CATSHM_FeatForTopoStorage";
 const SHEET_WALL: &str = "CATSmd_Wall";
 const WIRES: &str = "Skt2DWire";
 const BLENDS: [&str; 4] = ["EdgeFillet", "TritangentFillet", "FaceFillet", "Chamfer"];
-const PATTERNS: [&str; 2] = ["RectPattern", "CircPattern"];
+const PATTERNS: [&str; 3] = ["RectPattern", "CircPattern", "UserPattern"];
 const KEEPS: [&str; 12] = [
     "GSMTranslate",
     "GSMRotate",
@@ -179,7 +179,7 @@ pub(super) struct Names<'r, 'a> {
     cells: HashMap<u32, Option<Rc<Cell>>>,
     origins: BTreeMap<TopoName, usize>,
     origin_of: HashMap<u32, usize>,
-    makers: HashMap<usize, usize>,
+    makers: HashMap<usize, Option<()>>,
     whole: Option<bool>,
     room: usize,
     entering: HashMap<u32, u32>,
@@ -530,7 +530,7 @@ impl<'r, 'a> Names<'r, 'a> {
             return Ok(None);
         }
         let origin = self.origins.get(&label.origin).copied();
-        Ok(origin.filter(|origin| !label.partial || self.makers.get(origin) == Some(&1)))
+        Ok(origin.filter(|origin| !label.partial || self.makers.get(origin) == Some(&Some(()))))
     }
 
     fn named_member(&self, id: u32) -> Option<&TopoName> {
@@ -1003,7 +1003,7 @@ impl<'r, 'a> Names<'r, 'a> {
                     .flat_map(|member| &member.sources)
                     .any(|source| self.origin_of.get(source) == Some(&origin));
                 if !derived {
-                    *self.makers.entry(origin).or_default() += 1;
+                    cadmpeg_core::decode::insert_unique(&mut self.makers, origin, ());
                 }
                 self.origin_of.insert(top, origin);
             }
@@ -1466,6 +1466,17 @@ impl<'r, 'a> Names<'r, 'a> {
                     (None, _) => Some(None),
                 })
                 .collect::<Option<Vec<_>>>()?
+        } else if class == "UserPattern" {
+            let numbers = pattern.properties().integers("InstanceNumberList")?;
+            let points = pattern.fields().entities("VertexList").len();
+            (second == 0 && first >= 1 && numbers.len() == points).then_some(())?;
+            let mut matches = numbers
+                .iter()
+                .enumerate()
+                .filter_map(|(position, &number)| (number == first).then_some(position));
+            let position = matches.next()?;
+            matches.next().is_none().then_some(())?;
+            vec![i32::try_from(position.checked_add(1)?).ok()?]
         } else {
             (opens("AngularPosition") && opens("RadialPosition")).then_some(())?;
             selects("Direction")?;

@@ -119,6 +119,42 @@ fn a_look_keeps_each_numeric_parameter_and_reports_the_others() {
 }
 
 #[test]
+fn an_opacity_that_is_not_a_number_is_opaque_and_is_named() {
+    let code = SolidcraftLossCode::LookOpacityUnread.kind().to_string();
+    let body = |opacity: serde_json::Value| {
+        looks(move |document| {
+            document["appearances"] =
+                json!({"bodies": {"Body1": {"color": [255, 0, 0], "opacity": opacity}}});
+        })
+    };
+    for opacity in [json!("0.5"), json!([0.5]), json!(-0.5)] {
+        let (ir, codes, _) = body(opacity.clone());
+        let look = &ir.model.appearances[0];
+        assert_eq!(look.base_color.unwrap().a(), 1.0, "{opacity}");
+        assert!(codes.contains(&code), "{opacity}: {codes:?}");
+    }
+    let (_, codes, _) = body(json!(null));
+    assert!(!codes.contains(&code), "{codes:?}");
+}
+
+#[test]
+fn a_material_whose_look_has_no_colour_that_reads_is_reported() {
+    let code = SolidcraftLossCode::LookUnplaced.kind().to_string();
+    let material = |color: serde_json::Value| {
+        looks(move |document| {
+            document["appearances"] = json!({});
+            document["materials"] = json!({"Body1": "Brass"});
+            document["user_materials"] =
+                json!([{"name": "Brass", "density": 8.4, "appearance": {"color": color}}]);
+        })
+    };
+    let (_, codes, _) = material(json!([255, 0, 300]));
+    assert!(codes.contains(&code), "{codes:?}");
+    let (_, codes, _) = material(json!([255, 0, 30]));
+    assert!(!codes.contains(&code), "{codes:?}");
+}
+
+#[test]
 fn a_look_of_a_design_without_cached_bodies_is_reported() {
     let mut document = crate::test_support::box_document("solidcraft/57");
     let code = SolidcraftLossCode::LookUnplaced.kind().to_string();

@@ -106,6 +106,10 @@ names = [
     "StepSchema",
     "RegionShells",
     "ShellRoles",
+    "ArchiveRoots",
+    "ArchiveRootSource",
+    "ArchiveRootChoice",
+    "ArchiveRootKind",
 ]
 fuzz = "required"
 
@@ -214,3 +218,33 @@ id = "wire"
 names = ["WireCodec"]
 fuzz = "absent"
 fuzz_reason = "the codec target calls WireCodec directly"
+
+[[crate]]
+id = "scdoc"
+names = ["ScdocCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls ScdocCodec directly"
+
+[[crate]]
+id = "dxf"
+names = ["DxfCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls DxfCodec directly"
+
+[[crate]]
+id = "pln"
+names = ["PlnCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls PlnCodec directly"
+
+[[crate]]
+id = "slvs"
+names = ["SlvsCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls SlvsCodec directly"
+
+[[crate]]
+id = "ifc"
+names = ["IfcCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls IfcCodec directly"

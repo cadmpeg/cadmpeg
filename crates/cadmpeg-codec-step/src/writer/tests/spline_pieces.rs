@@ -91,11 +91,9 @@ fn a_face_on_a_part_of_one_patch_of_a_surface_is_kept() {
         cache: None,
     });
     let support = SurfaceId::mint("test:model:surface#broken").expect("identity grammar");
-    ir.geometry.surfaces.push(Surface {
-        id: support.clone(),
-        geometry: broken_surface(),
-        source_object: None,
-    });
+    ir.geometry
+        .surfaces
+        .push(Surface::new(support.clone(), broken_surface()));
     let ranges = [[0.0, 10.0], [0.0, 10.0]];
     let part = SubsetSurfaceConstruction::try_new(support, ranges, Some(true), Some(true), None);
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(

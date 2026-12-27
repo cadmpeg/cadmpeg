@@ -3,9 +3,9 @@
 
 use super::{
     append_record_links, hatch_plane_transform, region_shell_groups, seal_for_test, set_exactness,
-    stage_brep, stage_extrusion_caps, transform_decoded_curve, with_expand, with_expand_bytes,
-    BrepDraft, BrepTransferInput, BrepTransferKind, CandidateError, CommittedExtrusionBoundary,
-    DecodeContext, ObjectDisplay, ShellGrouping,
+    stage_brep, transform_decoded_curve, with_expand, with_expand_bytes, BrepDraft,
+    BrepTransferInput, BrepTransferKind, CandidateError, DecodeContext, ObjectDisplay,
+    ShellGrouping,
 };
 use crate::chunks::ArchiveVersion;
 use crate::loss::Diagnostics;
@@ -23,19 +23,22 @@ use cadmpeg_ir::draft::ModelCheckpoint;
 use cadmpeg_ir::geometry::{nurbs::NurbsCurve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::geometry::{pcurve::PcurveGeometry, Curve, SolvedSurfaceGeometry, Surface};
 use cadmpeg_ir::ids::UnknownId;
-use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::Severity;
-use cadmpeg_ir::topology::{Body, BodyKind, Point, Sense};
+use cadmpeg_ir::topology::{Body, BodyKind, Point};
 use cadmpeg_ir::unknown::part::Cause;
 use cadmpeg_ir::unknown::NativeUnknownRecord;
 use cadmpeg_ir::{Exactness, SourceObjectAssociation};
 
 mod carrier_copy;
+mod display;
+mod extrusion_body;
 mod given_up;
 mod hidden_layers;
 mod local_limits;
 mod polycurve_continuity;
+mod procedural_surfaces;
+mod rational_ranges;
 
 fn line_nurbs(start: f64, end: f64, rational: bool) -> NurbsCurve {
     NurbsCurve::from_lanes(
@@ -126,7 +129,7 @@ fn point_commit_propagates_entity_limit() {
     );
     let mut scan = scan_with_objects(&[object]);
     set_test_units(&mut scan, 1.0);
-    let refusal = entity_limit_boundary(&scan, 4, |session| {
+    let refusal = entity_limit_boundary(&scan, 5, |session| {
         assert_eq!(session.geometry.points.len(), 1);
     });
     assert!(matches!(
@@ -134,6 +137,18 @@ fn point_commit_propagates_entity_limit() {
         cadmpeg_core::CodecError::ResourceLimit(ref limit)
             if limit.operation == "rhino_instance_entities"
     ));
+}
+
+#[test]
+fn each_retained_object_record_counts_toward_the_entity_limit() {
+    let records = [0_u8; 3].map(|_| object_record(ArchiveVersion::V5, 1, [0; 16]));
+    let scan = scan_with_objects(&records);
+    for (limit, fits) in [(2, false), (3, true)] {
+        with_entity_limit(&scan, limit, |expand| {
+            let context = DecodeContext::new(RhinoCodec.native_token(), &scan, expand);
+            assert_eq!(context.is_ok(), fits, "{limit}");
+        });
+    }
 }
 
 #[test]
@@ -637,71 +652,6 @@ fn unequal_degree_c2_polycurve_elevates_lower_degree() {
     );
 }
 
-fn cap_boundary(points: &[Point3]) -> crate::extrusion::ExtrusionBoundary {
-    let knots = vec![0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 4.0];
-    let start = NurbsCurve::from_lanes(1, knots.clone(), points.to_vec(), None, false)
-        .expect("valid cap start");
-    let end_points = points
-        .iter()
-        .map(|point| Point3::new(point.x, point.y, point.z + 5.0))
-        .collect::<Vec<_>>();
-    let end =
-        NurbsCurve::from_lanes(1, knots.clone(), end_points, None, false).expect("valid cap end");
-    let pcurve_points = points
-        .iter()
-        .map(|point| Point2::new(point.x, point.y))
-        .collect::<Vec<_>>();
-    let pcurve = crate::extrusion::CapPcurve {
-        degree: 1,
-        knots,
-        control_points: pcurve_points,
-        weights: None,
-        periodic: false,
-    };
-    crate::extrusion::ExtrusionBoundary {
-        start_curve: decoded_nurbs(start.clone()),
-        start_nurbs: start.clone(),
-        end_nurbs: end.clone(),
-        start_pcurve: pcurve.clone(),
-        end_pcurve: pcurve,
-        lateral: crate::surfaces::extrusion_nurbs(
-            &start,
-            &end,
-            cadmpeg_ir::units::FiniteVector::new([0.0, 5.0]).expect("finite path domain"),
-            false,
-            0,
-        )
-        .expect("valid cap lateral"),
-    }
-}
-
-fn cap_extrusion(caps: [bool; 2]) -> crate::extrusion::DecodedExtrusion {
-    let outer = cap_boundary(&[
-        Point3::new(0.0, 0.0, 0.0),
-        Point3::new(4.0, 0.0, 0.0),
-        Point3::new(4.0, 4.0, 0.0),
-        Point3::new(0.0, 4.0, 0.0),
-        Point3::new(0.0, 0.0, 0.0),
-    ]);
-    let inner = cap_boundary(&[
-        Point3::new(1.0, 1.0, 0.0),
-        Point3::new(1.0, 2.0, 0.0),
-        Point3::new(2.0, 2.0, 0.0),
-        Point3::new(2.0, 1.0, 0.0),
-        Point3::new(1.0, 1.0, 0.0),
-    ]);
-    crate::extrusion::DecodedExtrusion {
-        boundaries: vec![outer, inner],
-        direction: Vector3::new(0.0, 0.0, 5.0),
-        cap_origins: [Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 0.0, 5.0)],
-        cap_normals: [cadmpeg_ir::units::UnitVector3::Z_AXIS; 2],
-        cap_u_axes: [cadmpeg_ir::units::UnitVector3::X_AXIS; 2],
-        caps,
-        meshes: Vec::new(),
-        warnings: Diagnostics::new(),
-    }
-}
-
 fn test_association() -> SourceObjectAssociation {
     SourceObjectAssociation::new(
         cadmpeg_ir::codec_id!("rhino"),
@@ -848,64 +798,6 @@ fn successful_candidate_keeps_preceding_arena_order_for_instance_checkpoints() {
             "rhino:test:point#z"
         );
     });
-}
-
-#[test]
-fn extrusion_caps_build_outer_and_hole_loops_with_opposite_face_senses() {
-    for (caps, expected_faces) in [([true, false], 1), ([false, true], 1), ([true, true], 2)] {
-        let mut ir = CadIr::empty();
-        let association = test_association();
-        let extrusion = cap_extrusion(caps);
-        let boundaries = extrusion
-            .boundaries
-            .iter()
-            .enumerate()
-            .map(|(index, boundary)| {
-                let id: cadmpeg_ir::ids::CurveId = format!("rhino:object:curve#cap-{index}")
-                    .try_into()
-                    .expect("valid identity");
-                ir.geometry.curves.push(Curve {
-                    source_object: Some(association.clone()),
-                    ..Curve::new(
-                        id.clone(),
-                        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
-                            boundary.start_nurbs.clone(),
-                        )),
-                    )
-                });
-                CommittedExtrusionBoundary {
-                    boundary,
-                    directrix: id,
-                }
-            })
-            .collect::<Vec<_>>();
-        assert!(stage_extrusion_caps(
-            &mut ir,
-            &mut cadmpeg_ir::Annotations::default(),
-            "caps",
-            &association,
-            &ObjectDisplay::default(),
-            &extrusion,
-            &boundaries,
-        )
-        .is_ok());
-        assert_eq!(ir.geometry.faces.len(), expected_faces);
-        assert_eq!(ir.geometry.regions.len(), expected_faces);
-        assert_eq!(ir.geometry.shells.len(), expected_faces);
-        assert_eq!(ir.geometry.loops.len(), expected_faces * 2);
-        assert_eq!(ir.geometry.pcurves.len(), expected_faces * 2);
-        if expected_faces == 2 {
-            assert_eq!(ir.geometry.faces[0].sense, Sense::Reversed);
-            assert_eq!(ir.geometry.faces[1].sense, Sense::Forward);
-        }
-        cadmpeg_ir::examples::add_document_root(&mut ir);
-        assert_eq!(
-            cadmpeg_ir::validate_neutral(&ir)
-                .expect("validate the neutral model")
-                .error_count(),
-            0
-        );
-    }
 }
 
 #[test]
@@ -1163,21 +1055,6 @@ fn source_record_links_refuse_retained_limit() {
             );
         },
     );
-}
-
-#[test]
-fn unknown_surface_placeholder_does_not_report_geometry_transfer() {
-    let archive = ArchiveVersion::V5;
-    let object = object_record_with_payload(archive, 8, REV_SURFACE_CLASS, &[0]);
-    let mut scan = scan_with_objects(&[object]);
-    set_test_units(&mut scan, 1.0);
-    let result = crate::decode::decode_for_test(&scan);
-    assert_eq!(result.ir().geometry.surfaces.len(), 1);
-    assert!(matches!(
-        result.ir().geometry.surfaces[0].geometry,
-        cadmpeg_ir::geometry::SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. })
-    ));
-    assert!(!result.report().geometry_transferred());
 }
 
 #[test]

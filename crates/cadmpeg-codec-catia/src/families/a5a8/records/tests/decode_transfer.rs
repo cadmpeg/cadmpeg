@@ -106,3 +106,32 @@ fn decode_object_stream_transfers_a8_rolling_ball_jet() {
         Some(("catia", "cgm-surface:12345678"))
     );
 }
+
+#[test]
+fn a_jet_pcurve_states_a_range_inside_its_knots() {
+    let consolidated = |bytes: &[u8]| {
+        crate::wire::records::family_pcurves_from_records(
+            bytes,
+            &crate::wire::records::consolidated_records(bytes),
+            crate::wire::records::ConsolidatedFamily::A,
+        )
+        .len()
+    };
+    let object = |bytes: &[u8]| {
+        crate::families::a5a8::records::object_stream_pcurves(
+            bytes,
+            crate::families::object_frames::object_stream_frames(bytes),
+        )
+        .len()
+    };
+    for (upper, admitted) in [(1.0, 1), (0.5, 1), (1.0 + 1.0e-10, 1), (1.5, 0)] {
+        let stated = |mut bytes: Vec<u8>| {
+            let at = bytes.len() - 9;
+            bytes[at..at + 8].copy_from_slice(&f64::to_le_bytes(upper));
+            bytes
+        };
+        assert_eq!(object(&stated(a8_pcurve_stream())), admitted, "{upper}");
+        let a5 = stated(crate::test_support::test_a5a8::a5_pcurve_stream());
+        assert_eq!(consolidated(&a5), admitted, "{upper}");
+    }
+}
