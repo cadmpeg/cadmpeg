@@ -46,9 +46,9 @@ use super::{
     is_neutral_extrusion, single_vertex, will_emit_procedural_curve, will_emit_procedural_surface,
     FastMap, FastSet, PcurveEnds, PcurveUse, SeamRing, WrittenAnalyticSurface, WrittenSurface,
 };
+use crate::dialect::StepSchema;
 use crate::geometry;
 use crate::loss::StepLossCode;
-use crate::options::StepSchema;
 use crate::writer::{push_ref, push_refs, Emitter, Ref, StepEmit};
 
 const START_CLEARANCE_GAIN: f64 = 1.0e-12;

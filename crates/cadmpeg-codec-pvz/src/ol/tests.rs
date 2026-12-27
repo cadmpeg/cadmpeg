@@ -436,3 +436,49 @@ fn an_edge_stream_past_the_expansion_limit_costs_only_itself() {
     };
     assert_eq!(edges.loss().code, record_undecoded_kind());
 }
+
+fn raw_patch_header(appearance: u32, face_ref: u32, flag: u8, refs: &[u32]) -> Vec<u8> {
+    let mut payload = appearance.to_le_bytes().to_vec();
+    payload.extend(face_ref.to_le_bytes());
+    payload.push(flag);
+    payload.extend(u32::try_from(refs.len()).unwrap().to_le_bytes());
+    for value in refs {
+        payload.extend(value.to_le_bytes());
+    }
+    tlv(TESS_PATCH_HEADER, &payload)
+}
+
+#[test]
+fn patch_headers_report_fields_only_when_present() {
+    let absent = surface_member(
+        &[],
+        &[
+            raw_patch_header(0xffff_ffff, 0xffff_ffff, 0, &[]),
+            vertex_block(&SQUARE, None),
+            primitive(0x1b, &[0, 1, 2]),
+        ],
+    );
+    let decoded = geometry(&absent).unwrap();
+    assert_eq!(decoded.meshes.len(), 1);
+    assert!(losses(&decoded).is_empty());
+
+    for header in [
+        raw_patch_header(0xffff_ffff, 0, 0, &[]),
+        raw_patch_header(0xffff_ffff, 0xffff_ffff, 1, &[]),
+        raw_patch_header(0xffff_ffff, 0xffff_ffff, 0, &[0]),
+    ] {
+        let bytes = surface_member(
+            &[],
+            &[
+                header,
+                vertex_block(&SQUARE, None),
+                primitive(0x1b, &[0, 1, 2]),
+            ],
+        );
+        let decoded = geometry(&bytes).unwrap();
+        assert_eq!(
+            losses(&decoded),
+            [PvzLossCode::TessellationPatchFields.kind()]
+        );
+    }
+}

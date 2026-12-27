@@ -1496,3 +1496,162 @@ fn aggregates_structure_and_annotation_encoding_assumed_into_one_loss() {
         enc_losses[0].message
     );
 }
+
+fn side_polyline(out: &mut Stream, id: u32, pts_m: &[[f32; 3]]) {
+    out.raw(b"s");
+    out.raw(&id.to_le_bytes());
+    out.raw(b"L");
+    out.raw(&u32::try_from(pts_m.len()).unwrap().to_le_bytes());
+    for pt in pts_m {
+        push_f32s(out, pt);
+    }
+    out.close();
+}
+
+fn side_polygon(out: &mut Stream, id: u32, pts_m: &[[f32; 3]]) {
+    out.raw(b"s");
+    out.raw(&id.to_le_bytes());
+    out.raw(b"G");
+    out.raw(&u32::try_from(pts_m.len()).unwrap().to_le_bytes());
+    for pt in pts_m {
+        push_f32s(out, pt);
+    }
+    out.close();
+}
+
+#[test]
+fn projects_dim_annot_strokes_into_presentation_curves_and_layer() {
+    let mut s = Stream::new();
+    s.header(2).camera("").user_option("length=3,angle=0");
+    s.open("config0")
+        .open("sheet0")
+        .open("view0")
+        .open("2dmodel")
+        .open("dim_annot")
+        .open("dim1")
+        .user_option("annot_view_id=200,entitytype=0:,annotdimcategory=2:,n=0 0 1")
+        .open("layer-1")
+        .open("sub0")
+        .open("filled")
+        .close()
+        .slot()
+        .close()
+        .slot()
+        .open("text0");
+    font_record(&mut s, "`Sans`", 0.002);
+    s.open("textseg0")
+        .v_text()
+        .close()
+        .slot()
+        .close()
+        .close()
+        .slot()
+        .close()
+        .close()
+        .close()
+        .close()
+        .close()
+        .close();
+    s.separator();
+    // 0: filled arrowhead polygon (closed triangle)
+    side_polygon(
+        &mut s,
+        0,
+        &[[0.0, 0.0, 0.0], [0.002, 0.001, 0.0], [0.002, -0.001, 0.0]],
+    );
+    // 1: extension line
+    side_line(&mut s, 1, [0.0, 0.0, 0.0], [0.01, 0.0, 0.0]);
+    // 2: text label
+    side_text_at(&mut s, 2, [0.005, 0.002, 0.0], "10.00");
+    // 3: polyline stroke
+    side_polyline(
+        &mut s,
+        3,
+        &[[0.0, 0.0, 0.0], [0.005, 0.005, 0.0], [0.01, 0.0, 0.0]],
+    );
+    s.separator().trailer_and_end();
+
+    let (ir, losses) = run_annotations(s, true);
+    let report = validate_neutral(&ir).unwrap();
+    assert!(report.is_ok(), "{:#?}", report.findings);
+    assert!(
+        !losses
+            .iter()
+            .any(|l| l.code == EdrawingsLossCode::AnnotationNotTransferred.kind()),
+        "{losses:#?}"
+    );
+    assert_eq!(ir.geometry.curves.len(), 3);
+    let pres = ir
+        .model
+        .pmi
+        .iter()
+        .find_map(|ann| match &ann.definition {
+            PmiDefinition::Presentation(p) => Some(p),
+            _ => None,
+        })
+        .expect("presentation");
+    assert_eq!(pres.curves.len(), 3);
+    let layer = ir
+        .model
+        .presentation_layers
+        .iter()
+        .find(|l| l.name == "layer-1")
+        .expect("layer-1");
+    assert_eq!(layer.items.len(), 3);
+}
+
+#[test]
+fn keeps_dim_annot_strokes_unclaimed_without_layer_or_with_marker() {
+    let mut s = Stream::new();
+    s.header(2).camera("").user_option("length=3,angle=0");
+    s.open("config0")
+        .open("sheet0")
+        .open("view0")
+        .open("2dmodel")
+        .open("dim_annot")
+        .open("dim1")
+        .user_option("annot_view_id=200,entitytype=0:,annotdimcategory=2:,n=0 0 1")
+        .open("sub0")
+        .close()
+        .slot()
+        .open("layer-1")
+        .open("sub1")
+        .close()
+        .slot()
+        .close()
+        .close()
+        .close()
+        .close()
+        .close()
+        .close()
+        .close();
+    s.separator();
+    // 0: line without layer ancestor — left unclaimed
+    side_line(&mut s, 0, [0.0, 0.0, 0.0], [0.01, 0.0, 0.0]);
+    // 1: reopened object mixing a line and an unsupported marker — left unclaimed
+    s.raw(b"s");
+    s.raw(&1_u32.to_le_bytes());
+    s.raw(b"l");
+    push_f32s(&mut s, &[0.0, 0.0, 0.0, 0.01, 0.0, 0.0]);
+    s.raw(b"X");
+    push_f32s(&mut s, &[0.0, 0.0, 0.0]);
+    s.close();
+    s.separator().trailer_and_end();
+
+    let bytes = s.into_bytes();
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, view) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+    let tree = SegmentTree::collect(&ctx, view, Grammar::new(19, 10)).unwrap();
+    let structure = Structure::from_tree_with_header(&ctx, &tree, None, None).unwrap();
+    let mut ir = CadIr::empty();
+    let mut root = ProductDefinition::root(crate::ids::definition(0), ExternalDocument::default());
+    root.kind = Some(ProductDefinitionKind::Part);
+    ir.model.product_definitions.push(root);
+    let mut claimed = ClaimedSide::default();
+    let mut losses = Vec::new();
+    super::apply(&ctx, &tree, &structure, &mut ir, &mut claimed, &mut losses).unwrap();
+    ir.finalize();
+    assert!(ir.geometry.curves.is_empty());
+    assert_eq!(tree.annotation_object_count(&claimed.objects), 2);
+}

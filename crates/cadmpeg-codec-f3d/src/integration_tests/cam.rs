@@ -474,6 +474,44 @@ fn with_documents(archive: &[u8], paths: &[&str]) -> Vec<u8> {
 }
 
 #[test]
+fn cam_losses_of_an_archive_member_scope_identities_and_keep_text_of_the_file() {
+    use crate::loss::F3dLossCode;
+    use crate::test_support::assembly_fixture::{f3d_with_identity_xrefs, f3z_archive};
+    let member = f3d_with_configuration(
+        &synthetic_geometry_smbh(),
+        MEMBER,
+        br#"<document><object id="job" strategy="setup"/><object id="op" parent="job" strategy="f3d:cam:x"><Parameters><Parameter name="tool_number" value="f3d:cam:y"/></Parameters></object><object id="next" parent="job" strategy="face"><Parameters><Parameter name="tool_number" value="f3d:cam:z"/></Parameters></object><tool id="t" unit="unknown"><Parameters><Parameter name="tool_diameter" value="6" expression="6."/><Parameter name="tool_number" value="f3d:cam:z"/></Parameters></tool></document>"#,
+    );
+    let root = f3d_with_identity_xrefs("assembly-design", "root.f3d", &[("first.f3d", "role")]);
+    let decoded = crate::test_support::native_fixture::decode_full(&f3z_archive(
+        "root.f3d",
+        &[("root.f3d", &root), ("first.f3d", &member)],
+    ));
+    let message = |code: F3dLossCode| {
+        let mut losses = decoded.report().losses.iter();
+        &losses
+            .find(|loss| loss.code == code.kind())
+            .unwrap()
+            .message
+    };
+    let strategy = message(F3dLossCode::CamRecordFormUnread);
+    assert!(strategy.contains(r#"strategy "f3d:cam:x""#), "{strategy}");
+    let unnamed = message(F3dLossCode::CamToolUnreadable);
+    assert!(
+        unnamed.contains(r#"tool number "f3d:cam:y" names no tool"#),
+        "{unnamed}"
+    );
+    let assumed = message(F3dLossCode::CamToolNumberReferenceAssumed);
+    assert!(
+        assumed.contains(r#"tool number "f3d:cam:z" selects"#),
+        "{assumed}"
+    );
+    let tools = crate::cam::project::retained(decoded.ir()).unwrap().tools;
+    let tool = message(F3dLossCode::CamToolUnitUnread);
+    assert!(tool.contains(tools[0].id.as_str()), "{tool}");
+}
+
+#[test]
 fn cam_member_documents_keep_occurrence_identities() {
     use crate::test_support::assembly_fixture::{f3d_with_identity_xrefs, f3z_archive};
     let root = f3d_with_identity_xrefs(

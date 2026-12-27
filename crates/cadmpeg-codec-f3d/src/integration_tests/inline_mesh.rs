@@ -9,7 +9,9 @@ use serde_json::Value;
 
 use crate::loss::F3dLossCode;
 use crate::test_support::design_facts::{rows, wire};
-use crate::test_support::inline_mesh_fixture::{f3d_with_inline_mesh, POSITIONS, TRIANGLES};
+use crate::test_support::inline_mesh_fixture::{
+    f3d_with_inline_mesh, f3d_with_inline_mesh_versions, POSITIONS, TRIANGLES,
+};
 use crate::F3dCodec;
 
 fn decode(count: u32, named: Option<u32>) -> DecodeResult {
@@ -79,5 +81,26 @@ fn a_mesh_scope_that_does_not_name_the_mesh_record_keeps_its_native_feature() {
         let operation = &feature(&result)["definition"]["operation"];
         assert_ne!(operation["kind"], "stored", "{operation}");
         assert_eq!(assumptions(&result), [0, 0]);
+    }
+}
+
+#[test]
+fn a_mesh_of_another_type_version_is_reported() {
+    for (versions, record) in [([1, 9], None), ([2, 9], Some(1400)), ([1, 10], Some(1410))] {
+        let bytes = f3d_with_inline_mesh_versions(1, None, versions);
+        let result = F3dCodec
+            .decode(&mut Cursor::new(&bytes[..]), &DecodeOptions::default())
+            .expect("decode the generated design");
+        assert_eq!(
+            result.ir().model.tessellations.len(),
+            usize::from(record.is_none())
+        );
+        let mut unread = result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code == F3dLossCode::MeshInlineUndecoded.kind());
+        assert_eq!(unread.next().is_some(), record.is_some());
+        assert!(unread.next().is_none());
     }
 }

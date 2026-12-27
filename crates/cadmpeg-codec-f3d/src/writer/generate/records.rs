@@ -365,10 +365,7 @@ pub(super) fn encode_design_bulkstream(
             .iter()
             .enumerate()
             .filter(|(_, design_type)| {
-                design_type
-                    .type_guid
-                    .as_str()
-                    .eq_ignore_ascii_case(expected.0)
+                design_type.is_type(expected.0)
                     && design_type.version == expected.1
                     && design_type.module == expected.2
                     && design_type
