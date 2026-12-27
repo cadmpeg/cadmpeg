@@ -52,6 +52,7 @@ use crate::design::decode::meta::{
 };
 use crate::design::decode::operands::work_constructions::TRACKED_ENTITY_IDENTITY_TYPE_GUID;
 use crate::design::face_resolve::placement_origin;
+use crate::loss::F3dLossCode;
 use cadmpeg_core::decode::unique_index;
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::bodies::by_entity::BodyRows;

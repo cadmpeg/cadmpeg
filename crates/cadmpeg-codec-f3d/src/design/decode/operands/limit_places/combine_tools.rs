@@ -80,7 +80,7 @@ pub(crate) fn bind(
             .values()
             .step_by(2)
             .zip(references.values().skip(1).step_by(2))
-            .filter(|(_, selection)| tools.contains(selection))
+            .filter(|(_, selection)| tools.contains(*selection))
             .filter_map(|(operation, selection)| {
                 reader.combine_tool(scope.record_index, *operation, *selection)
             })
