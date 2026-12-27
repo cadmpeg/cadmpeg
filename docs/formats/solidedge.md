@@ -1789,6 +1789,52 @@ Read the double objects as in §6.1. Read the first three as x, y and z scale fa
 
 If the first slot names a `CLSID_JMPartReference`, state `FeatureOperation::Stored` with `StoredOrigin::Linked`. Otherwise keep the native operation. The linked source picks, placement, associativity and mirror controls are unread. Mark the feature `unstated`. The document stores each body in its final state only. State the body in `bodies` when all of these conditions hold: the part copy is not suppressed, it is the only unsuppressed feature that can change body state, no feature is rolled back, and the root product definition has one body with the design role (§12.1). Otherwise the result body is unresolved. Charge `feature.part-copy-unread` for an unresolved result body and for the absent operands, including an unread document path or numeric slot. Omit a value that does not read. DR-1017 lists the saves needed to resolve these operands.
 
+### 6.7 Stored result of an older feature
+
+An object of the older class `PartObject` (§4.2) can list faces with the
+geometry class identifiers and geometry records of §7.6. The `u32` count of
+these records is 9 bytes before the first geometry class identifier. The list
+states the faces that the feature created. Its count must equal the number of
+geometry records, and each record must have a face geometry class.
+
+For an active protrusion or revolved protrusion with a stated open-profile
+side (§6.2), the decoder compares the face count with the number of selected
+profile curves plus the number of ends. Points and construction curves do not
+add a face. A finite extrusion and a partial turn have two ends. A full turn
+has none. When the counts agree, the decoder assumes that faces of the earlier
+body close the profile on its stated side. It states the native text
+`solidedge:open-profile-closure` with the value `earlier-faces` and charges
+`feature.open-profile-closure-assumed` (DR-5494). The specific earlier faces
+remain unresolved. A different count, an unread face list or an extent without
+a finite amount leaves the closure unresolved. The decoder keeps the profile,
+side and extent and reports the reason with
+`feature.open-profile-closure-unread`.
+
+An object of the older class `PartObject` (§4.2) can end with a box whose sides
+are parallel to the model axes. The box has two forms. The long form has 84 bytes.
+The short form has 64 bytes. Each form ends at the end of the object. Offsets
+count from the start of the form:
+
+| Offset | Field |
+| ---: | --- |
+| 0 | 12 bytes that differ between the two forms |
+| 12 | three `f64`: least x, y and z in metres |
+| 36 | three `f64`: greatest x, y and z in metres |
+| 60 | zero bytes to the end of the object |
+
+In the long form, the 12 bytes `00 00 00 00 88 00 00 0b 00 00 00 00` come
+before the box, and 24 zero bytes follow the box. In the short form,
+12 zero bytes come before the box and four zero bytes follow it. Each corner
+must be finite in metres and in millimetres. The greatest coordinate must
+exceed the least coordinate along each axis.
+
+For an active protrusion or revolved protrusion with a stated open-profile
+side, the decoder assumes that this box encloses the body after the feature
+and charges `feature.body-box-assumed` (DR-5494). The native points
+`solidedge:body-box-min` and `solidedge:body-box-max` hold the corners in
+millimetres. The box is read independently of the face list. An unread box
+leaves these native points absent and keeps a readable closure.
+
 ## 7. Holes, rounds, chamfers and thin walls
 
 ### 7.1 Dimension values

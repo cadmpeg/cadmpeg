@@ -241,7 +241,10 @@ fn compute_surface_unit_inner(
             unqualified_surface_id,
             &mut carriers,
             &mut cached_unknown,
-            minter.format(),
+            super::super::emit::SurfaceEmitContext {
+                format: minter.format(),
+                token_table,
+            },
         )?;
         if emission == SurfaceEmission::Undecoded {
             undecoded_carrier = true;

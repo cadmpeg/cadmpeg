@@ -186,7 +186,7 @@ impl CarrierReader<'_, '_> {
                 if fit == SurfaceCacheFit::OnCache {
                     let tolerance = solved.cache_fit_tolerance().map(FitTolerance::get);
                     untyped.insert(index, tolerance);
-                    count_kind(&mut stats.other_record_kinds, stats::CACHED_SURFACE_UNTYPED);
+                    stats::count_cached_surface(stats, record, decodes.table);
                 }
                 carriers.surface_geo.insert(
                     index,

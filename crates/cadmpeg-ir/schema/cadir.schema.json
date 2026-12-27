@@ -2058,6 +2058,11 @@
         "entity"
       ]
     },
+    "Area": {
+      "description": "A finite area in square millimetres.",
+      "type": "number",
+      "format": "double"
+    },
     "AreaStation": {
       "description": "A section of a stated area placed along a loft's centerline.",
       "type": "object",
@@ -4004,7 +4009,7 @@
     "BlankText": {
       "description": "A text of white space only, the empty text included.",
       "type": "string",
-      "pattern": "^\\s*$"
+      "pattern": "^[\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]*$"
     },
     "BlendControls": {
       "description": "The controls that a fillet's or a chamfer's sets share.",
@@ -14101,6 +14106,65 @@
             },
             "value": {
               "$ref": "#/$defs/ParamRef"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "Dimension_Area_ParameterId": {
+      "description": "A value that a parameter can drive: a literal, or a binding to a\nparameter. A bound dimension stores no value.",
+      "oneOf": [
+        {
+          "description": "The value itself.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "literal"
+            },
+            "value": {
+              "$ref": "#/$defs/Area"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A binding to a parameter of the scope that holds the dimension.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "parameter"
+            },
+            "value": {
+              "$ref": "#/$defs/ParameterId"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A binding to a parameter with the opposite sign, or the complement\nwhere `T` is `bool`. It occurs only where `T` is a quantity or `bool`.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "negated"
+            },
+            "value": {
+              "$ref": "#/$defs/ParameterId"
             }
           },
           "required": [
@@ -33920,6 +33984,24 @@
             },
             "value": {
               "$ref": "#/$defs/Dimension_Angle_ParameterId"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "An area.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "area"
+            },
+            "value": {
+              "$ref": "#/$defs/Dimension_Area_ParameterId"
             }
           },
           "required": [

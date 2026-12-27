@@ -146,6 +146,7 @@ pub(crate) enum CreoLossCode {
     FeatureDatumPlaneUnplaced,
     ExtrudeDirectionUnresolved,
     ExtrudeStartUnresolved,
+    ExtrudeExtentUnresolved,
     FeatureSurfaceOperationIncomplete,
     FeatureConstructionIncomplete,
     FeatureRecognizedIncomplete,
@@ -344,6 +345,7 @@ impl CreoLossCode {
             Self::FeatureDatumPlaneUnplaced => "feature.datum-plane-unplaced",
             Self::ExtrudeDirectionUnresolved => "feature.extrude-direction-unresolved",
             Self::ExtrudeStartUnresolved => "feature.extrude-start-unresolved",
+            Self::ExtrudeExtentUnresolved => "feature.extrude-extent-unresolved",
             Self::FeatureSurfaceOperationIncomplete => "feature.surface-operation-incomplete",
             Self::FeatureConstructionIncomplete => "feature.construction-incomplete",
             Self::FeatureRecognizedIncomplete => "feature.recognized-incomplete",
@@ -523,6 +525,7 @@ impl CreoLossCode {
             | Self::FeatureDatumPlaneUnplaced
             | Self::ExtrudeDirectionUnresolved
             | Self::ExtrudeStartUnresolved
+            | Self::ExtrudeExtentUnresolved
             | Self::FeatureSurfaceOperationIncomplete
             | Self::FeatureConstructionIncomplete
             | Self::FeatureRecognizedIncomplete
@@ -702,6 +705,7 @@ impl CreoLossCode {
             | Self::FeatureDatumPlaneUnplaced
             | Self::ExtrudeDirectionUnresolved
             | Self::ExtrudeStartUnresolved
+            | Self::ExtrudeExtentUnresolved
             | Self::FeatureSurfaceOperationIncomplete
             | Self::FeatureConstructionIncomplete
             | Self::FeatureRecognizedIncomplete
@@ -932,6 +936,7 @@ mod tests {
                 "feature.datum-plane-unplaced",
                 "feature.extrude-direction-unresolved",
                 "feature.extrude-start-unresolved",
+                "feature.extrude-extent-unresolved",
                 "feature.surface-operation-incomplete",
                 "feature.construction-incomplete",
                 "feature.recognized-incomplete",

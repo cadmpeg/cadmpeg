@@ -163,7 +163,7 @@ fn assert_untyped(out: &AsmBrep, form_has_no_cache: bool) {
         assert_eq!(
             out.stats
                 .other_record_kinds
-                .get("cached-procedural-surface-untyped"),
+                .get("cached-procedural-surface-untyped:t_spl_sur"),
             Some(&1)
         );
         assert!(matches!(

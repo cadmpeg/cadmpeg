@@ -18,12 +18,12 @@ use crate::nurbs::proc_curve::{
 };
 use crate::nurbs::proc_surface::{
     ClassicLoftProfileData, DecodedProceduralSurface, DecodedProceduralSurfaceDefinition,
-    EmbeddedCompoundLoft, EmbeddedCompoundLoftDirection, EmbeddedCompoundLoftScale,
-    EmbeddedCompoundLoftTail, EmbeddedDeformableSurface, EmbeddedDeformableSurfaceData,
-    EmbeddedDeformableSurfaceLayout, EmbeddedG2Blend, EmbeddedG2FirstShape, EmbeddedG2Side,
-    EmbeddedLawExpression, EmbeddedLawFormula, EmbeddedLawSurface, EmbeddedLoft,
-    EmbeddedLoftLayout, EmbeddedLoftPath, EmbeddedLoftPathLayout, EmbeddedLoftProfileMember,
-    EmbeddedLoftSectionEntry, EmbeddedNetSurface, EmbeddedOffsetLayout,
+    EmbeddedBlendSurface, EmbeddedCompoundLoft, EmbeddedCompoundLoftDirection,
+    EmbeddedCompoundLoftScale, EmbeddedCompoundLoftTail, EmbeddedDeformableSurface,
+    EmbeddedDeformableSurfaceData, EmbeddedDeformableSurfaceLayout, EmbeddedG2Blend,
+    EmbeddedG2FirstShape, EmbeddedG2Side, EmbeddedLawExpression, EmbeddedLawFormula,
+    EmbeddedLawSurface, EmbeddedLoft, EmbeddedLoftLayout, EmbeddedLoftPath, EmbeddedLoftPathLayout,
+    EmbeddedLoftProfileMember, EmbeddedLoftSectionEntry, EmbeddedNetSurface, EmbeddedOffsetLayout,
     EmbeddedRevisionCompoundLoft, EmbeddedRevisionG2Blend, EmbeddedRevisionSkin,
     EmbeddedRevisionSkinEntry, EmbeddedRollingBall, EmbeddedScaledCompoundLoft,
     EmbeddedScaledCompoundLoftBranch, EmbeddedScaledCompoundLoftShape, EmbeddedSkinSurface,
@@ -222,6 +222,12 @@ pub(crate) enum SurfaceEmission {
     Undecoded,
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct SurfaceEmitContext<'a> {
+    pub(super) format: IdFormat,
+    pub(super) token_table: &'a nurbs::toks::SubtypeTable,
+}
+
 pub(super) fn emit_carrier_surface_dense(
     out: &mut AsmBrep,
     r: &Record,
@@ -229,8 +235,12 @@ pub(super) fn emit_carrier_surface_dense(
     surface_id: SurfaceId,
     carriers: &mut Carriers,
     cached_unknown_procedural_surfaces: &mut FastMap<i64, Option<f64>>,
-    format: IdFormat,
+    inputs: SurfaceEmitContext<'_>,
 ) -> Result<(Option<u32>, SurfaceEmission), cadmpeg_core::CodecError> {
+    let SurfaceEmitContext {
+        format,
+        token_table,
+    } = inputs;
     let Carriers {
         surface_geo,
         procedural_surface_defs,
@@ -291,10 +301,7 @@ pub(super) fn emit_carrier_surface_dense(
                         }
                         untyped = Some(fit);
                         cached_unknown_procedural_surfaces.insert(i, fit);
-                        count_kind(
-                            &mut out.stats.other_record_kinds,
-                            super::stats::CACHED_SURFACE_UNTYPED,
-                        );
+                        super::stats::count_cached_surface(&mut out.stats, r, token_table);
                     }
                 }
             }
@@ -670,28 +677,18 @@ fn construct_surface(
             direction,
             native_position,
             revision_form,
-        } => {
-            let directrix_id = brep_id!(
-                format,
-                CurveId,
-                "procedural_surface",
-                brep_key!(i, ":directrix")
-            );
-            out.curves.push(Curve::new(
-                directrix_id.clone(),
-                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(directrix)),
-            ));
-            ProceduralSurfaceDefinition::Extrusion(
-                cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction::try_new(
-                    directrix_id,
-                    Some(parameter_interval),
-                    direction,
-                    Some(native_position),
-                    cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(revision_form),
-                )
-                .map_err(cadmpeg_core::CodecError::malformed)?,
-            )
-        }
+        } => emit_extrusion_surface(
+            out,
+            format,
+            brep_key!(i),
+            ExtrusionParts {
+                directrix,
+                parameter_interval,
+                direction,
+                native_position,
+                revision_form,
+            },
+        )?,
         DecodedProceduralSurfaceDefinition::VariableBlend(construction) => {
             emit_variable_blend_surface(out, i, construction, format)?
         }
@@ -2479,6 +2476,121 @@ fn emit_rolling_ball_side(
     })
 }
 
+struct ExtrusionParts {
+    directrix: NurbsCurve,
+    parameter_interval: [f64; 2],
+    direction: cadmpeg_ir::math::Vector3,
+    native_position: cadmpeg_ir::math::Point3,
+    revision_form: Option<cadmpeg_ir::geometry::revision_forms::RevisionSurfaceForm>,
+}
+
+fn emit_extrusion_surface(
+    out: &mut AsmBrep,
+    format: IdFormat,
+    prefix: cadmpeg_ir::ids::IdentityKey,
+    parts: ExtrusionParts,
+) -> Result<ProceduralSurfaceDefinition, cadmpeg_core::CodecError> {
+    let directrix_id = brep_id!(
+        format,
+        CurveId,
+        "procedural_surface",
+        prefix.then(cadmpeg_ir::identity_key!(":directrix"))
+    );
+    out.curves.push(Curve::new(
+        directrix_id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(parts.directrix)),
+    ));
+    Ok(ProceduralSurfaceDefinition::Extrusion(
+        cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction::try_new(
+            directrix_id,
+            Some(parts.parameter_interval),
+            parts.direction,
+            Some(parts.native_position),
+            cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(parts.revision_form),
+        )
+        .map_err(cadmpeg_core::CodecError::malformed)?,
+    ))
+}
+
+fn emit_variable_blend_side(
+    out: &mut AsmBrep,
+    format: IdFormat,
+    prefix: cadmpeg_ir::ids::IdentityKey,
+    side: RollingBallSide<EmbeddedBlendSurface, CurveGeometry, PcurveNurbs>,
+) -> Result<RollingBallSide, cadmpeg_core::CodecError> {
+    let surface = side
+        .surface
+        .map(|support| -> Result<_, cadmpeg_core::CodecError> {
+            let surface = match support.surface {
+                EmbeddedBlendSurface::Solved(surface) => surface,
+                EmbeddedBlendSurface::Extrusion(extrusion) => {
+                    let DecodedProceduralSurfaceDefinition::Extrusion {
+                        directrix,
+                        parameter_interval,
+                        direction,
+                        native_position,
+                        revision_form,
+                    } = extrusion.into_parts().0
+                    else {
+                        return Err(cadmpeg_core::CodecError::malformed(
+                            "expected blend extrusion support",
+                        ));
+                    };
+                    let definition = emit_extrusion_surface(
+                        out,
+                        format,
+                        prefix.clone(),
+                        ExtrusionParts {
+                            directrix,
+                            parameter_interval,
+                            direction,
+                            native_position,
+                            revision_form,
+                        },
+                    )?;
+                    let id = brep_id!(
+                        format,
+                        ProceduralSurfaceId,
+                        "procedural_surface",
+                        prefix.clone().then(cadmpeg_ir::identity_key!(":extrusion"))
+                    );
+                    let surface_id = brep_id!(
+                        format,
+                        SurfaceId,
+                        "procedural_surface",
+                        prefix.clone().then(cadmpeg_ir::identity_key!(":surface"))
+                    );
+                    out.procedural_surfaces.push((
+                        surface_id,
+                        ProceduralSurface::new(id.clone(), definition, None),
+                    ));
+                    SurfaceGeometry::Procedural {
+                        construction: id,
+                        cache: None,
+                    }
+                }
+            };
+            Ok(RollingBallSupportSurface {
+                surface,
+                parameter_ranges: support.parameter_ranges,
+            })
+        })
+        .transpose()?;
+    emit_rolling_ball_side(
+        out,
+        format,
+        prefix,
+        RollingBallSide {
+            surface,
+            curve: side.curve,
+            pcurve: side.pcurve,
+            secondary_pcurve: side.secondary_pcurve,
+            extension: side.extension,
+            ..RollingBallSide::new(side.support_kind, side.location)
+        },
+    )
+}
+
 fn emit_variable_blend_surface(
     out: &mut AsmBrep,
     i: i64,
@@ -2489,11 +2601,11 @@ fn emit_variable_blend_surface(
     let sides = [
         {
             let prefix = brep_key!(i, ":variable_side0");
-            emit_rolling_ball_side(out, format, prefix, first_side)?
+            emit_variable_blend_side(out, format, prefix, first_side)?
         },
         {
             let prefix = brep_key!(i, ":variable_side1");
-            emit_rolling_ball_side(out, format, prefix, second_side)?
+            emit_variable_blend_side(out, format, prefix, second_side)?
         },
     ];
     let mut add_curve = |suffix: cadmpeg_ir::ids::IdentityKey,
@@ -3836,9 +3948,10 @@ pub(super) fn emit_carrier_records_dense(
     carriers: &mut Carriers,
     reach: &mut ReachableBits,
     id_cache: &mut IdCache,
-    format: IdFormat,
+    inputs: SurfaceEmitContext<'_>,
 ) -> Result<Vec<u32>, cadmpeg_core::CodecError> {
     const CARRIER_MASK: u32 = R_SURFACE | R_UNKNOWN_SURFACE | R_CURVE;
+    let format = inputs.format;
     let mut surface_out_idx = vec![NONE_POS; view.indices.len()];
     for (pos, raw) in records.iter().enumerate() {
         let canon = view.canon_pos(pos);
@@ -3857,7 +3970,7 @@ pub(super) fn emit_carrier_records_dense(
                 surface_id,
                 carriers,
                 &mut reach.cached_unknown_procedural_surfaces,
-                format,
+                inputs,
             )?;
             if let Some(idx) = out_idx {
                 surface_out_idx[canon] = idx;
@@ -4989,7 +5102,12 @@ pub(super) fn emit_carrier_records(
         carriers,
         &mut reach_bits,
         &mut id_cache,
-        format,
+        SurfaceEmitContext {
+            format,
+            token_table: &nurbs::toks::SubtypeTable::from_record_refs(
+                &records.iter().map(AsRef::as_ref).collect::<Vec<_>>(),
+            ),
+        },
     )?;
     Ok(())
 }
