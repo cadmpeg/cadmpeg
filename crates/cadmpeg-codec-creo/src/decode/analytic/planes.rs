@@ -729,13 +729,10 @@ fn fc05_cylinder_branch_witnesses(
         cylinder_frames.insert(pair.surface_id, witness);
     }
 
+    let topology_rows =
+        crate::uniqueness::UniqueById::new(&scan.curves.topology_rows, |row| row.id);
     for circle in &scan.curves.fc05_circles {
-        let Some(topology) = scan
-            .curves
-            .topology_rows
-            .iter()
-            .find(|row| row.id == circle.curve_id)
-        else {
+        let Some(topology) = topology_rows.get(circle.curve_id) else {
             continue;
         };
         let mut planes = topology
