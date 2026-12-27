@@ -483,11 +483,10 @@ impl<T: std::fmt::Debug> std::fmt::Debug for SharedVecInner<T> {
 #[derive(Debug)]
 pub struct SharedVec<T>(std::sync::Arc<SharedVecInner<T>>);
 
-type SharedVecFlatten<'a, T> = std::iter::Flatten<
-    std::iter::Map<
-        std::slice::Iter<'a, Arc<Vec<T>>>,
-        fn(&'a Arc<Vec<T>>) -> std::slice::Iter<'a, T>,
-    >,
+type SharedVecFlatten<'a, T> = std::iter::FlatMap<
+    std::slice::Iter<'a, Arc<Vec<T>>>,
+    std::slice::Iter<'a, T>,
+    fn(&'a Arc<Vec<T>>) -> std::slice::Iter<'a, T>,
 >;
 
 pub struct SharedVecIter<'a, T> {
@@ -693,16 +692,9 @@ impl<T> SharedVec<T> {
 
     #[inline]
     pub fn iter(&self) -> SharedVecIter<'_, T> {
-        fn page_iter<T>(page: &Arc<Vec<T>>) -> std::slice::Iter<'_, T> {
-            page.iter()
-        }
+        let page_iter: fn(&Arc<Vec<T>>) -> std::slice::Iter<'_, T> = |page| page.iter();
         SharedVecIter {
-            inner: self
-                .0
-                .pages
-                .iter()
-                .map(page_iter as fn(&Arc<Vec<T>>) -> _)
-                .flatten(),
+            inner: self.0.pages.iter().flat_map(page_iter),
             remaining: self.0.len,
         }
     }

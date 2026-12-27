@@ -10,13 +10,11 @@ pub fn unique_history_state(
     histories: &[AsmHistory],
     state_id: i64,
 ) -> Option<(&AsmHistory, &AsmDeltaState)> {
-    let mut matches = histories.iter().filter_map(|history| {
-        let mut states = history
-            .states()
-            .iter()
-            .filter(|state| state.state_id == state_id);
-        let state = states.next()?;
-        states.next().is_none().then_some((history, state))
+    let mut matches = histories.iter().flat_map(|history| {
+        let states = history.states().iter();
+        states
+            .filter(|state| state.state_id == state_id)
+            .map(move |state| (history, state))
     });
     let state = matches.next()?;
     matches.next().is_none().then_some(state)

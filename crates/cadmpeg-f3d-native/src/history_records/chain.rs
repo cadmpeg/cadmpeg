@@ -372,7 +372,7 @@ fn check_row_delta_order<R: AsmHistoricalRow>(
 }
 
 fn check_persistent_tags_order(
-    tags: &AsmHistoricalRowDelta<AsmHistoricalTagGroup>,
+    tags: &AsmHistoricalRowDelta<AsmHistoricalEntityTags>,
 ) -> Result<(), AsmTransitionError> {
     if tags.set.iter().any(|group| {
         group.tags.is_empty()

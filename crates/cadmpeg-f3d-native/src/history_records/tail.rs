@@ -35,8 +35,8 @@ impl TailRecord {
 }
 
 trait TailBackend: Sync {
-    type Slot: Copy + Eq + Ord + Send;
-    type Key: Copy + Send;
+    type Slot: Copy + Eq + Ord + Send + Sync;
+    type Key: Copy + Send + Sync;
 
     fn collect_rows(&self) -> Vec<(Self::Slot, i64, Self::Key)>;
     fn record_meta(&self, key: Self::Key) -> Option<(usize, bool, Option<[i64; 5]>)>;

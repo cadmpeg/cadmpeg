@@ -14,15 +14,12 @@ fn staged_document() -> CadIr {
             .expect("a finite position is a point"),
         None,
     ));
-    ir.model.assets.push(Asset {
-        id: "test:append:asset#new".try_into().unwrap(),
-        name: None,
-        media_type: None,
-        content: AssetContent::Embedded {
+    ir.model.assets.push(Asset::new(
+        "test:append:asset#new".try_into().unwrap(),
+        AssetContent::Embedded {
             data: AssetData::new(vec![1, 2, 3]).unwrap(),
         },
-        native_ref: None,
-    });
+    ));
     for (format, arena, key) in [
         ("test", "existing", "appended"),
         ("test", "new", "new-arena"),

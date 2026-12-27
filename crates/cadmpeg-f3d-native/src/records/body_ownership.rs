@@ -552,7 +552,7 @@ pub fn terminal_membership_for_bodies(
     valid_body: impl Fn(u64) -> bool,
 ) -> Option<usize> {
     for start in [
-        terminal_inline_membership(bytes),
+        terminal_single_membership(bytes, Form::InlineTyped),
         terminal_single_membership(bytes, Form::LocalSingleZero),
         terminal_single_membership(bytes, Form::LocalSingle),
         terminal_local_membership(bytes),
