@@ -2,7 +2,7 @@
 //! A stored helix feature: its form, its driving quantities and its geometry.
 
 use cadmpeg_ir::design::options::Hand;
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use serde_json::Value;
 
 use super::features;
@@ -194,16 +194,11 @@ impl Helix {
             -turns
         };
         let sweep = std::f64::consts::TAU * turned;
-        let SketchFrame {
-            origin,
-            normal: z,
-            u_axis: x,
-        } = self.frame;
+        let (z, x) = (self.frame.normal, self.frame.u_axis);
         let y = topology::cross(z, x);
         let (sin, cos) = sweep.sin_cos();
-        let point = std::array::from_fn(|i| {
-            origin[i] + self.radius * (cos * x[i] + sin * y[i]) + height * z[i]
-        });
+        let turned = Point2::new(self.radius * cos, self.radius * sin);
+        let point = self.frame.offset(height).at(turned);
         let rate = sweep * self.radius;
         let tangent = std::array::from_fn(|i| rate * (-sin * x[i] + cos * y[i]) + height * z[i]);
         Ok((point, topology::unit(tangent)?))

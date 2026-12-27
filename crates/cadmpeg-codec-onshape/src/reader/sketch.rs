@@ -922,21 +922,15 @@ fn projected_origin(plane: &Value) -> Mapping<[f64; 2]> {
 }
 
 fn projected(at: [f64; 3], plane: &Value) -> Mapping<[f64; 2]> {
-    let origin = topology::vector(
-        plane.get("origin").ok_or("the sketch frame is missing")?,
-        1.0,
-    )?;
-    let normal = topology::unit(topology::vector(
-        plane.get("normal").ok_or("the sketch frame is missing")?,
-        1.0,
-    )?)?;
-    let u = topology::unit(topology::vector(
-        plane.get("u_axis").ok_or("the sketch frame is missing")?,
-        1.0,
-    )?)?;
+    let frame = SketchFrame::from_json(plane)?;
+    let normal = topology::unit(frame.normal)?;
+    let u = topology::unit(frame.u_axis)?;
     let v = topology::cross(normal, u);
     let dot = |a: [f64; 3], b: [f64; 3]| a.iter().zip(b).map(|(a, b)| a * b).sum::<f64>();
-    Ok([dot(at, u) - dot(origin, u), dot(at, v) - dot(origin, v)])
+    Ok([
+        dot(at, u) - dot(frame.origin, u),
+        dot(at, v) - dot(frame.origin, v),
+    ])
 }
 
 pub(super) struct ConstraintOutput {

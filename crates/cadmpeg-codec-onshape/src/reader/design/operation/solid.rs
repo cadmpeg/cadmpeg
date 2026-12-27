@@ -264,17 +264,7 @@ fn mirror_plane(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<super
             .join(", ");
         Refusal::form(format!("mirrorPlane query kind {kinds}: {reason}"))
     })?;
-    let axis = |v: [f64; 3]| {
-        cadmpeg_ir::units::FiniteVector3::new(v.into())
-            .and_then(cadmpeg_ir::units::UnitVector3::normalized_nonzero)
-            .ok_or("the mirror plane frame is degenerate")
-    };
-    Ok(super::PlaneValue {
-        origin: cadmpeg_ir::units::FinitePoint3::new(frame.origin.into())
-            .ok_or("the mirror plane origin is not finite")?,
-        normal: axis(frame.normal)?,
-        x_axis: axis(frame.u_axis)?,
-    })
+    Ok(frame.plane()?)
 }
 
 pub(super) fn thicken(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {

@@ -299,21 +299,16 @@ pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
                         use cadmpeg_ir::design::construction::{
                             Construction, ConstructionInput, InputReference,
                         };
-                        ProjectionDirection::Along(Construction {
-                            inputs: vec![ConstructionInput {
-                                reference: Some(InputReference::Picks(picks::selected_in(
-                                    source,
-                                    "directionQuery",
-                                    context.state(source).as_deref(),
-                                )?)),
-                                ..ConstructionInput::new()
-                            }],
-                            after: Vec::new(),
-                            solution: None,
-                            mode: None,
-                            resolved: None,
-                            resolved_in: std::collections::BTreeMap::new(),
-                        })
+                        let picks = picks::selected_in(
+                            source,
+                            "directionQuery",
+                            context.state(source).as_deref(),
+                        )?;
+                        let input = ConstructionInput {
+                            reference: Some(InputReference::Picks(picks)),
+                            ..ConstructionInput::new()
+                        };
+                        ProjectionDirection::Along(Construction::new(vec![input], None))
                     }
                     None => return Err("split: FACE projectionType is absent".into()),
                     _ => return Err("split: unknown projectionType".into()),
