@@ -784,7 +784,7 @@ fn frame_span(
     span: std::ops::Range<usize>,
     width: RefWidth,
 ) -> Result<Option<Vec<Record>>, CodecError> {
-    match crate::sab::frame(ctx, bytes, span.start, span.end, width, None) {
+    match crate::sab::frame(ctx, bytes, span.start, span.end, width) {
         Ok(records) => Ok(Some(records)),
         Err(StreamFailure::Resource(error)) => Err(error.into()),
         Err(StreamFailure::Operation(error)) => Err(error.into_codec_error()),
@@ -1300,7 +1300,7 @@ pub fn frame_state_records(
     if start >= limit {
         return Ok(StateRecords::Empty);
     }
-    match crate::sab::frame_history(ctx, bytes, start, limit, width, None) {
+    match crate::sab::frame_history(ctx, bytes, start, limit, width) {
         Ok(records) => Ok(StateRecords::Framed(records)),
         Err(StreamFailure::Resource(error)) => Err(error.into()),
         Err(StreamFailure::Operation(error)) => Err(error.into_codec_error()),

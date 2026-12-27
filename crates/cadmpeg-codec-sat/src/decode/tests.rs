@@ -285,22 +285,11 @@ fn unrepresentable_text_length_is_not_implemented() {
 }
 
 #[test]
-fn text_decode_preflights_header_entities_and_counts_actual_records() {
+fn text_decode_counts_actual_records() {
     use cadmpeg_core::decode::ResourceDimension;
 
     let bytes = text_sphere_stream(1.0);
     let mut options = cadmpeg_ir::codec::DecodeOptions::default();
-    options.policy.limits.max_entities = 1;
-    let error = SatCodec
-        .decode(&mut Cursor::new(&bytes), &options)
-        .expect_err("header entity count exceeds one");
-    assert!(matches!(
-        error,
-        cadmpeg_ir::DecodeFailure::Codec(CodecError::ResourceLimit(limit))
-            if limit.dimension == ResourceDimension::Entities
-                && limit.operation == "preflight SAT header entities"
-    ));
-
     options.policy.limits.max_entities = 5;
     let error = SatCodec
         .decode(&mut Cursor::new(&bytes), &options)
@@ -538,7 +527,7 @@ fn a_non_stream_input_is_refused() {
 }
 
 #[test]
-fn sat_encodings_admit_declared_and_actual_entities_once() {
+fn sat_encodings_admit_actual_entities_once() {
     let mut options = cadmpeg_ir::codec::DecodeOptions::default();
     options.policy.limits.max_entities = 12;
     for bytes in [
@@ -548,7 +537,7 @@ fn sat_encodings_admit_declared_and_actual_entities_once() {
     ] {
         let decoded = SatCodec
             .decode(&mut Cursor::new(bytes), &options)
-            .expect("declared records share the actual population admission");
+            .expect("the records and their entities fit the limit");
         assert_eq!(decoded.ir().geometry.bodies.len(), 1);
         assert_eq!(decoded.ir().geometry.surfaces.len(), 1);
     }

@@ -1489,8 +1489,7 @@ impl<'a> NameTable<'a> {
 /// Frame `bytes[start..limit]` into an indexed record table.
 ///
 /// `ref_width` is the stream's reference width (8 for `BinaryFile8`). Framing
-/// stops at `limit` or at the `delta_state` history boundary. The declared
-/// entity population is admitted once; actual records charge only its excess. A `limit` past
+/// stops at `limit` or at the `delta_state` history boundary. A `limit` past
 /// the end of `bytes` is a truncated stream, and it is refused with both the
 /// declared end and the available length.
 pub fn frame(
@@ -1499,7 +1498,6 @@ pub fn frame(
     start: usize,
     limit: usize,
     ref_width: RefWidth,
-    declared_entities: Option<u64>,
 ) -> Result<Vec<Record>, StreamFailure> {
     frame_impl(
         ctx,
@@ -1507,7 +1505,6 @@ pub fn frame(
         start,
         limit,
         ref_width,
-        declared_entities,
         FrameMode {
             extent: Extent::Exact,
             intern_names: false,
@@ -1553,7 +1550,6 @@ pub fn frame_parallel(
     start: usize,
     limit: usize,
     ref_width: RefWidth,
-    declared_entities: Option<u64>,
     workers: usize,
 ) -> Result<Vec<Record>, StreamFailure> {
     let mode = FrameMode {
@@ -1565,19 +1561,10 @@ pub fn frame_parallel(
         || start > limit
         || limit - start < PARALLEL_FRAME_MIN_BYTES
     {
-        return frame_impl(ctx, bytes, start, limit, ref_width, declared_entities, mode)
-            .map(|framed| framed.records);
+        return frame_impl(ctx, bytes, start, limit, ref_width, mode).map(|framed| framed.records);
     }
-    frame_parallel_impl(
-        ctx,
-        bytes,
-        (start, limit),
-        ref_width,
-        declared_entities,
-        mode,
-        workers,
-    )
-    .map(|framed| framed.records)
+    frame_parallel_impl(ctx, bytes, (start, limit), ref_width, mode, workers)
+        .map(|framed| framed.records)
 }
 
 /// The solved records of a binary model stream.
@@ -1687,20 +1674,11 @@ pub fn frame_solved_with_workers(
             bytes,
             (start, bytes.len()),
             header.width,
-            header.metadata.entity_count,
             mode,
             workers,
         )?
     } else {
-        frame_impl(
-            ctx,
-            bytes,
-            start,
-            bytes.len(),
-            header.width,
-            header.metadata.entity_count,
-            mode,
-        )?
+        frame_impl(ctx, bytes, start, bytes.len(), header.width, mode)?
     };
     let removed = if extended {
         normalize_extended_base(&mut records)
@@ -1729,7 +1707,6 @@ pub fn frame_history(
     start: usize,
     limit: usize,
     ref_width: RefWidth,
-    declared_entities: Option<u64>,
 ) -> Result<Vec<Record>, StreamFailure> {
     frame_impl(
         ctx,
@@ -1737,7 +1714,6 @@ pub fn frame_history(
         start,
         limit,
         ref_width,
-        declared_entities,
         FrameMode {
             extent: Extent::OpenEnd,
             intern_names: false,
@@ -2368,18 +2344,12 @@ fn frame_parallel_impl(
     bytes: &[u8],
     range: (usize, usize),
     ref_width: RefWidth,
-    declared_entities: Option<u64>,
     mode: FrameMode,
     workers: usize,
 ) -> Result<Framed, StreamFailure> {
     let (start, limit) = range;
     if bytes.get(..limit).is_none() || start > limit || ctx.resource_refusal().is_some() {
-        return frame_impl(ctx, bytes, start, limit, ref_width, declared_entities, mode);
-    }
-    let mut admitted_entities = 0_u64;
-    if let Some(count) = declared_entities {
-        ctx.admit_entities(count, &mut admitted_entities, "admit SAT header entities")
-            .map_err(StreamFailure::from_operation)?;
+        return frame_impl(ctx, bytes, start, limit, ref_width, mode);
     }
 
     let nesting_headroom = usize::try_from(ctx.nesting_headroom()).ok();
@@ -2389,41 +2359,17 @@ fn frame_parallel_impl(
     let entity_cap = usize::try_from(ctx.policy().limits.max_entities).map_or(span, |cap| cap);
     let k = workers.min(8);
     let Some(min_parallel_entities) = k.checked_mul(PARALLEL_ENTITY_BATCH) else {
-        return frame_impl_admitted(
-            ctx,
-            bytes,
-            (start, limit),
-            ref_width,
-            declared_entities,
-            admitted_entities,
-            mode,
-        );
+        return frame_impl_admitted(ctx, bytes, (start, limit), ref_width, mode);
     };
     if entity_cap < min_parallel_entities {
-        return frame_impl_admitted(
-            ctx,
-            bytes,
-            (start, limit),
-            ref_width,
-            declared_entities,
-            admitted_entities,
-            mode,
-        );
+        return frame_impl_admitted(ctx, bytes, (start, limit), ref_width, mode);
     }
 
     let mut splits = Vec::with_capacity(k + 1);
     splits.push(start);
     for i in 1..k {
         let Some(offset) = span.checked_mul(i).map(|scaled| scaled / k) else {
-            return frame_impl_admitted(
-                ctx,
-                bytes,
-                (start, limit),
-                ref_width,
-                declared_entities,
-                admitted_entities,
-                mode,
-            );
+            return frame_impl_admitted(ctx, bytes, (start, limit), ref_width, mode);
         };
         let target = start + offset;
         if let Some(candidate) = find_candidate_record_start(bytes, target, limit, ref_width) {
@@ -2435,15 +2381,7 @@ fn frame_parallel_impl(
     splits.sort_unstable();
     splits.dedup();
     if splits.len() <= 1 {
-        return frame_impl_admitted(
-            ctx,
-            bytes,
-            (start, limit),
-            ref_width,
-            declared_entities,
-            admitted_entities,
-            mode,
-        );
+        return frame_impl_admitted(ctx, bytes, (start, limit), ref_width, mode);
     }
     splits.push(limit);
 
@@ -2485,29 +2423,13 @@ fn frame_parallel_impl(
 
     if chunks[0].err_flag || chunks[0].records.len() > entity_cap {
         drop(chunks);
-        return frame_impl_admitted(
-            ctx,
-            bytes,
-            (start, limit),
-            ref_width,
-            declared_entities,
-            admitted_entities,
-            mode,
-        );
+        return frame_impl_admitted(ctx, bytes, (start, limit), ref_width, mode);
     }
 
     let total_hint: usize = chunks.iter().map(|c| c.records.len()).sum();
     let mut chunk_iter = chunks.into_iter();
     let Some(first) = chunk_iter.next() else {
-        return frame_impl_admitted(
-            ctx,
-            bytes,
-            (start, limit),
-            ref_width,
-            declared_entities,
-            admitted_entities,
-            mode,
-        );
+        return frame_impl_admitted(ctx, bytes, (start, limit), ref_width, mode);
     };
     let mut records = Vec::with_capacity(total_hint.min(entity_cap));
     let mut max_depth = first.max_depth;
@@ -2537,15 +2459,7 @@ fn frame_parallel_impl(
                         drop(next_chunk);
                         drop(chunk_iter);
                         drop(records);
-                        return frame_impl_admitted(
-                            ctx,
-                            bytes,
-                            (start, limit),
-                            ref_width,
-                            declared_entities,
-                            admitted_entities,
-                            mode,
-                        );
+                        return frame_impl_admitted(ctx, bytes, (start, limit), ref_width, mode);
                     }
                     let offset = records.len();
                     for mut rec in chunk.records {
@@ -2568,15 +2482,7 @@ fn frame_parallel_impl(
             drop(next_chunk);
             drop(chunk_iter);
             drop(records);
-            return frame_impl_admitted(
-                ctx,
-                bytes,
-                (start, limit),
-                ref_width,
-                declared_entities,
-                admitted_entities,
-                mode,
-            );
+            return frame_impl_admitted(ctx, bytes, (start, limit), ref_width, mode);
         };
         let repair_budget = AtomicUsize::new(repair_remaining);
         let repair = match ref_width {
@@ -2610,15 +2516,7 @@ fn frame_parallel_impl(
             drop(next_chunk);
             drop(chunk_iter);
             drop(records);
-            return frame_impl_admitted(
-                ctx,
-                bytes,
-                (start, limit),
-                ref_width,
-                declared_entities,
-                admitted_entities,
-                mode,
-            );
+            return frame_impl_admitted(ctx, bytes, (start, limit), ref_width, mode);
         }
         let offset = records.len();
         for mut rec in repair.records {
@@ -2632,15 +2530,12 @@ fn frame_parallel_impl(
     drop(next_chunk);
     drop(chunk_iter);
 
-    let population = cadmpeg_core::decode::u64_from_index(records.len());
-    if population > admitted_entities {
-        ctx.admit_entities(
-            population,
-            &mut admitted_entities,
-            "admit SAB native record",
-        )
-        .map_err(StreamFailure::from_operation)?;
-    }
+    ctx.admit_entities(
+        cadmpeg_core::decode::u64_from_index(records.len()),
+        &mut 0,
+        "admit SAB native record",
+    )
+    .map_err(StreamFailure::from_operation)?;
     let mut max_guards = Vec::with_capacity(max_depth);
     for _ in 0..max_depth {
         let guard = ctx
@@ -2663,7 +2558,6 @@ fn frame_impl(
     start: usize,
     limit: usize,
     ref_width: RefWidth,
-    declared_entities: Option<u64>,
     mode: FrameMode,
 ) -> Result<Framed, StreamFailure> {
     if bytes.get(..limit).is_none() {
@@ -2685,20 +2579,7 @@ fn frame_impl(
         }
         .into());
     }
-    let mut admitted_entities = 0_u64;
-    if let Some(count) = declared_entities {
-        ctx.admit_entities(count, &mut admitted_entities, "admit SAT header entities")
-            .map_err(StreamFailure::from_operation)?;
-    }
-    frame_impl_admitted(
-        ctx,
-        bytes,
-        (start, limit),
-        ref_width,
-        declared_entities,
-        admitted_entities,
-        mode,
-    )
+    frame_impl_admitted(ctx, bytes, (start, limit), ref_width, mode)
 }
 
 fn frame_impl_admitted(
@@ -2706,30 +2587,12 @@ fn frame_impl_admitted(
     bytes: &[u8],
     range: (usize, usize),
     ref_width: RefWidth,
-    declared_entities: Option<u64>,
-    admitted_entities: u64,
     mode: FrameMode,
 ) -> Result<Framed, StreamFailure> {
     let (start, limit) = range;
     match ref_width {
-        RefWidth::Four => frame_impl_wide::<false>(
-            ctx,
-            bytes,
-            start,
-            limit,
-            declared_entities,
-            admitted_entities,
-            mode,
-        ),
-        RefWidth::Eight => frame_impl_wide::<true>(
-            ctx,
-            bytes,
-            start,
-            limit,
-            declared_entities,
-            admitted_entities,
-            mode,
-        ),
+        RefWidth::Four => frame_impl_wide::<false>(ctx, bytes, start, limit, mode),
+        RefWidth::Eight => frame_impl_wide::<true>(ctx, bytes, start, limit, mode),
     }
 }
 
@@ -2738,8 +2601,6 @@ fn frame_impl_wide<const WIDE: bool>(
     bytes: &[u8],
     start: usize,
     limit: usize,
-    declared_entities: Option<u64>,
-    mut admitted_entities: u64,
     mode: FrameMode,
 ) -> Result<Framed, StreamFailure> {
     let FrameMode {
@@ -2766,9 +2627,7 @@ fn frame_impl_wide<const WIDE: bool>(
         .into());
     }
     let mut records = Vec::new();
-    if let Some(count) = declared_entities.and_then(|c| usize::try_from(c).ok()) {
-        records.reserve(count.min((limit - start) / 2));
-    }
+    let mut admitted_entities = 0_u64;
     let mut pos = start;
     let mut index = 0usize;
     let mut names = NameTable {
@@ -3037,7 +2896,7 @@ mod tests {
             set_limit(&mut policy);
             let (ctx, _) = DecodeContext::from_root_bytes(bytes, &arena, &policy)
                 .expect("source fits input limit");
-            let error = frame_stream(&ctx, bytes, 0, bytes.len(), RefWidth::Eight, None)
+            let error = frame_stream(&ctx, bytes, 0, bytes.len(), RefWidth::Eight)
                 .expect_err("resource limit must refuse");
             let StreamFailure::Resource(limit) = error else {
                 panic!("expected resource refusal, got {error:?}");
@@ -3061,9 +2920,9 @@ mod tests {
         let (ctx, _) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::service())
             .expect("test stream fits the service input limit");
         let outcome = if history {
-            frame_history_stream(&ctx, bytes, start, limit, width, None)
+            frame_history_stream(&ctx, bytes, start, limit, width)
         } else {
-            frame_stream(&ctx, bytes, start, limit, width, None)
+            frame_stream(&ctx, bytes, start, limit, width)
         };
         crate::test_support::stream_outcome(outcome)
     }
@@ -3217,7 +3076,6 @@ mod tests {
             0,
             bytes.len(),
             RefWidth::Four,
-            None,
             super::FrameMode {
                 extent: super::Extent::Exact,
                 intern_names,
@@ -3266,7 +3124,7 @@ mod tests {
             policy.limits.max_recursion_depth = 3;
             let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy)
                 .expect("stream fits service limits");
-            let framed = frame_stream(&ctx, &bytes, 0, bytes.len(), ref_width, None)
+            let framed = frame_stream(&ctx, &bytes, 0, bytes.len(), ref_width)
                 .expect("depth 3 fits limit 3");
             assert_eq!(framed.len(), 2);
             assert_eq!(framed[0].name, "face");
@@ -3278,7 +3136,7 @@ mod tests {
             let tight_arena = DecodeArena::new();
             let (tight_ctx, _) = DecodeContext::from_root_bytes(&bytes, &tight_arena, &tight)
                 .expect("stream fits input limit");
-            let refused = frame_stream(&tight_ctx, &bytes, 0, bytes.len(), ref_width, None)
+            let refused = frame_stream(&tight_ctx, &bytes, 0, bytes.len(), ref_width)
                 .expect_err("depth 3 must refuse under limit 2");
             let StreamFailure::Resource(limit) = refused else {
                 panic!("expected resource limit refusal, got {refused:?}");
@@ -3306,7 +3164,7 @@ mod tests {
         let policy = DecodePolicy::service();
         let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy)
             .expect("stream fits service limits");
-        let mut framed = frame_stream(&ctx, &bytes, 0, bytes.len(), ref_width, None)
+        let mut framed = frame_stream(&ctx, &bytes, 0, bytes.len(), ref_width)
             .expect("500 records frame cleanly");
         assert_eq!(framed.len(), 500);
         assert!(framed[0].tokens.has_flat_chunks());
@@ -3439,15 +3297,14 @@ mod tests {
         let arena_s = DecodeArena::new();
         let policy = DecodePolicy::desktop();
         let (ctx_s, _) = DecodeContext::from_root_bytes(&bytes, &arena_s, &policy).unwrap();
-        let serial = frame_stream(&ctx_s, &bytes, 0, limit, RefWidth::Eight, None).unwrap();
+        let serial = frame_stream(&ctx_s, &bytes, 0, limit, RefWidth::Eight).unwrap();
         let serial_usage = ctx_s.usage();
 
         for workers in [1, 2, 4, 8] {
             let arena_p = DecodeArena::new();
             let (ctx_p, _) = DecodeContext::from_root_bytes(&bytes, &arena_p, &policy).unwrap();
             let parallel =
-                super::frame_parallel(&ctx_p, &bytes, 0, limit, RefWidth::Eight, None, workers)
-                    .unwrap();
+                super::frame_parallel(&ctx_p, &bytes, 0, limit, RefWidth::Eight, workers).unwrap();
             assert_eq!(parallel.len(), serial.len(), "workers={workers}");
             for (p, s) in parallel.iter().zip(&serial) {
                 assert_eq!(p.index, s.index);
@@ -3490,14 +3347,13 @@ mod tests {
 
         let arena_s = DecodeArena::new();
         let (ctx_s, _) = DecodeContext::from_root_bytes(&bytes, &arena_s, &policy).unwrap();
-        let serial = frame_stream(&ctx_s, &bytes, 0, limit, RefWidth::Eight, None).unwrap();
+        let serial = frame_stream(&ctx_s, &bytes, 0, limit, RefWidth::Eight).unwrap();
 
         for workers in [2, 4] {
             let arena_p = DecodeArena::new();
             let (ctx_p, _) = DecodeContext::from_root_bytes(&bytes, &arena_p, &policy).unwrap();
             let parallel =
-                super::frame_parallel(&ctx_p, &bytes, 0, limit, RefWidth::Eight, None, workers)
-                    .unwrap();
+                super::frame_parallel(&ctx_p, &bytes, 0, limit, RefWidth::Eight, workers).unwrap();
             assert_eq!(parallel.len(), serial.len(), "workers={workers}");
             assert_eq!(ctx_p.usage(), ctx_s.usage(), "workers={workers}");
         }
@@ -3509,18 +3365,17 @@ mod tests {
         let bad_limit = bad.len();
         let arena_bs = DecodeArena::new();
         let (ctx_bs, _) = DecodeContext::from_root_bytes(&bad, &arena_bs, &policy).unwrap();
-        let serial_err = frame_stream(&ctx_bs, &bad, 0, bad_limit, RefWidth::Eight, None)
+        let serial_err = frame_stream(&ctx_bs, &bad, 0, bad_limit, RefWidth::Eight)
             .expect_err("serial must reject invalid tag");
         let arena_bp = DecodeArena::new();
         let (ctx_bp, _) = DecodeContext::from_root_bytes(&bad, &arena_bp, &policy).unwrap();
-        let parallel_err =
-            super::frame_parallel(&ctx_bp, &bad, 0, bad_limit, RefWidth::Eight, None, 4)
-                .expect_err("parallel must reject invalid tag");
+        let parallel_err = super::frame_parallel(&ctx_bp, &bad, 0, bad_limit, RefWidth::Eight, 4)
+            .expect_err("parallel must reject invalid tag");
         assert_eq!(parallel_err.to_string(), serial_err.to_string());
     }
 
     #[test]
-    fn frame_parallel_preserves_resource_refusal_order_and_declared_cap() {
+    fn frame_parallel_preserves_resource_refusal_order() {
         use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
 
         let mut bytes = Vec::new();
@@ -3550,26 +3405,14 @@ mod tests {
         policy.limits.max_entities = 1_500;
         policy.limits.max_recursion_depth = 8;
 
-        let arena_d = DecodeArena::new();
-        let (ctx_d, _) = DecodeContext::from_root_bytes(&bytes, &arena_d, &policy).unwrap();
-        let err_d =
-            super::frame_parallel(&ctx_d, &bytes, 0, limit, RefWidth::Eight, Some(2_000), 4)
-                .expect_err("declared_entities > max_entities must refuse");
-        assert!(matches!(
-            ctx_d.resource_refusal().map(|r| r.dimension),
-            Some(ResourceDimension::Entities)
-        ));
-        assert!(matches!(err_d, super::StreamFailure::Resource(_)));
-
         let arena_s = DecodeArena::new();
         let (ctx_s, _) = DecodeContext::from_root_bytes(&bytes, &arena_s, &policy).unwrap();
-        let _serial_err = frame_stream(&ctx_s, &bytes, 0, limit, RefWidth::Eight, None)
+        let _serial_err = frame_stream(&ctx_s, &bytes, 0, limit, RefWidth::Eight)
             .expect_err("serial must refuse");
         let arena_p = DecodeArena::new();
         let (ctx_p, _) = DecodeContext::from_root_bytes(&bytes, &arena_p, &policy).unwrap();
-        let _parallel_err =
-            super::frame_parallel(&ctx_p, &bytes, 0, limit, RefWidth::Eight, None, 4)
-                .expect_err("parallel must refuse");
+        let _parallel_err = super::frame_parallel(&ctx_p, &bytes, 0, limit, RefWidth::Eight, 4)
+            .expect_err("parallel must refuse");
         assert_eq!(
             ctx_p.resource_refusal().map(|r| r.dimension),
             Some(ResourceDimension::Entities)

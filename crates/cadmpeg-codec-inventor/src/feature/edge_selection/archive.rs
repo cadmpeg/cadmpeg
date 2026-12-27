@@ -121,7 +121,7 @@ fn branch_records(
     width: RefWidth,
     has_history: bool,
 ) -> Result<(Vec<sab::Record>, bool), CodecError> {
-    let mut records = sab::frame_history(ctx, bytes, start, bytes.len(), width, None)
+    let mut records = sab::frame_history(ctx, bytes, start, bytes.len(), width)
         .map_err(|error| error.into_codec_error(ctx, CodecError::malformed))?;
     let Some((preamble, branch)) = records.last().and_then(|record| {
         [&ASM, &ACIS]
@@ -138,7 +138,7 @@ fn branch_records(
     let start = snapshot_start(bytes, preamble.offset + preamble.len, width)?;
     records.pop();
     let base = records.len();
-    let mut archive = sab::frame_history(ctx, bytes, start, bytes.len(), width, None)
+    let mut archive = sab::frame_history(ctx, bytes, start, bytes.len(), width)
         .map_err(|error| error.into_codec_error(ctx, CodecError::malformed))?;
     let starts_with_marker = archive.first().is_some_and(|record| {
         record.name == branch.section
