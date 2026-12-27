@@ -1,61 +1,46 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Dimensions that bind design parameters (§5.12, §5.14).
 //!
-//! A bound design dimension is `{"kind": "parameter" | "negated", "value":
-//! <id>}` on the wire, and the only other design value of that form is a
-//! parameter reference's `target`, so a record's wire form names every
-//! parameter its dimensions bind. Whether a bound parameter's kind matches
-//! the dimension's value type is checked on the typed walk of each record,
-//! which knows that type.
+//! The typed walk of a design record ([`super::walk`]) gives each parameter its
+//! dimensions bind and the value type of the dimension. A PMI annotation and
+//! the process model have no such walk: there a bound dimension is `{"kind":
+//! "parameter" | "negated", "value": <id>}` on the wire, and the only other
+//! value of that form is a parameter reference's `target`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
+use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::CodecError;
 use serde::Serialize;
 use serde_json::Value as Json;
 
-use super::walk::BoundDimension;
-use super::Held;
+use super::walk::{BoundDimension, Collect};
+use super::{Held, Holder};
 use crate::design::dimension::{Bound, Dimension};
 use crate::design::ops::sketch::{RadialMeasure, SketchConstraint, SketchRelation, SketchSpace};
 use crate::design::parameter::{ParameterDefinition, ParameterValue};
 use crate::design::units::ValueKind;
+use crate::design::walk::Walk;
+use crate::ids::ProductDefinitionId;
 use crate::queries::design::{DesignRecords, MemberKey};
 use crate::report::check::Finding;
 
-struct Binding<'a> {
-    holder: &'a str,
-    scope: Option<&'a str>,
-    parameter: String,
-}
-
-pub(super) fn check_dimensions(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
-    let bindings = design_bindings(index);
-    for binding in &bindings {
-        match index.parameters.get(binding.parameter.as_str()) {
-            None => super::error(
-                findings,
-                binding.holder,
-                crate::rule!(
-                    "design.dimension-binds-no-parameter-design",
-                    "a dimension binds {}, which is no parameter of the design",
-                    binding.parameter
-                ),
-            ),
-            Some(parameter) => {
-                if let Some(scope) = binding.scope {
-                    if parameter.scope.as_str() != scope {
-                        super::error(
-                            findings,
-                            binding.holder,
-                            crate::rule!("design.dimension-binds-parameter-not-owner-scope", 
-                                "a dimension binds {}, a parameter of {}, not of its owner's scope {scope}",
-                                binding.parameter,
-                                parameter.scope.as_str()
-                            ),
-                        );
-                    }
-                }
-            }
+pub(super) fn check_dimensions(
+    index: &DesignRecords<'_>,
+    held: &[Held<'_>],
+    findings: &mut Vec<Finding>,
+) {
+    for held in held {
+        let holder = held.holder.record();
+        let scope = match held.holder {
+            Holder::Definition(_) | Holder::Owned { .. } => held
+                .holder
+                .feature()
+                .and_then(|feature| index.scope_of(MemberKey::Feature(feature))),
+            Holder::Record { scope, .. } => scope.map(ProductDefinitionId::as_str),
+        };
+        for dimension in &held.dimensions {
+            check_bound(index, holder, scope, dimension, findings);
         }
     }
     let has_driven = index
@@ -65,11 +50,13 @@ pub(super) fn check_dimensions(index: &DesignRecords<'_>, findings: &mut Vec<Fin
         .iter()
         .any(|parameter| matches!(parameter.definition, ParameterDefinition::Driven));
     if has_driven {
-        let mut bound: BTreeSet<String> = bindings
-            .into_iter()
-            .map(|binding| binding.parameter)
-            .collect();
-        bound.extend(other_bindings(index));
+        let other = other_bindings(index);
+        let mut bound: BTreeSet<&str> = other.iter().map(String::as_str).collect();
+        bound.extend(
+            held.iter()
+                .flat_map(|held| &held.dimensions)
+                .map(|dimension| dimension.parameter.as_str()),
+        );
         for parameter in &index.ir.design.parameters {
             if matches!(parameter.definition, ParameterDefinition::Driven)
                 && !bound.contains(parameter.id.as_str())
@@ -100,128 +87,22 @@ pub(super) fn check_dimensions(index: &DesignRecords<'_>, findings: &mut Vec<Fin
     );
 }
 
-fn design_bindings<'a>(index: &DesignRecords<'a>) -> Vec<Binding<'a>> {
+pub(super) fn sketch_constraint_bindings<'a>(
+    ctx: &DecodeContext<'_>,
+    index: &DesignRecords<'a>,
+) -> Result<BTreeSet<&'a str>, CodecError> {
     let design = &index.ir.design;
-    let mut found = Vec::new();
-    let mut scratch = Vec::new();
-    let mut add = |holder: &'a str, scope: Option<&'a str>, wire: Option<Json>| {
-        for parameter in wire.iter().flat_map(bound_parameters) {
-            found.push(Binding {
-                holder,
-                scope,
-                parameter,
-            });
-        }
-    };
-    for feature in &design.features {
-        let id = feature.id.as_str();
-        add(
-            id,
-            index.scope_of(MemberKey::Feature(id)),
-            wire_if_bound(&mut scratch, feature),
-        );
-    }
-    for configuration in &design.configurations {
-        let scope = Some(configuration.scope.as_str());
-        for state in configuration.overrides.features.values() {
-            add(
-                configuration.id.as_str(),
-                scope,
-                wire_if_bound(&mut scratch, state),
-            );
-        }
-    }
-    for arrangement in &design.arrangements {
-        let scope = Some(arrangement.scope.as_str());
-        for state in arrangement.overrides.features.values() {
-            add(
-                arrangement.id.as_str(),
-                scope,
-                wire_if_bound(&mut scratch, state),
-            );
-        }
-    }
-    for container in &design.containers {
-        let id = container.id().as_str();
-        add(
-            id,
-            index.scope_of(MemberKey::Container(id)),
-            wire_if_bound(&mut scratch, container),
-        );
-    }
-    let mut owners: BTreeMap<&str, Option<&'a str>> = BTreeMap::new();
-    for sketch in &design.sketches {
-        let scope = index.scope_of(MemberKey::Feature(sketch.owner.as_str()));
-        owners.insert(sketch.id.as_str(), scope);
-        add(
-            sketch.id.as_str(),
-            scope,
-            wire_if_bound(&mut scratch, sketch),
-        );
-    }
-    for sketch in &design.spatial_sketches {
-        let scope = index.scope_of(MemberKey::Feature(sketch.owner.as_str()));
-        owners.insert(sketch.id.as_str(), scope);
-        add(
-            sketch.id.as_str(),
-            scope,
-            wire_if_bound(&mut scratch, sketch),
-        );
-    }
-    let owner = |sketch: &str| owners.get(sketch).copied().flatten();
-    for entity in &design.sketch_entities {
-        add(
-            entity.id.as_str(),
-            owner(entity.sketch.as_str()),
-            wire_if_bound(&mut scratch, entity),
-        );
-    }
+    let mut walked = Collect::default();
     for constraint in &design.sketch_constraints {
-        add(
-            constraint.id.as_str(),
-            owner(constraint.sketch.as_str()),
-            wire_if_bound(&mut scratch, constraint),
-        );
-    }
-    for entity in &design.spatial_sketch_entities {
-        add(
-            entity.id.as_str(),
-            owner(entity.sketch.as_str()),
-            wire_if_bound(&mut scratch, entity),
-        );
+        constraint.walk(ctx, &mut walked)?;
     }
     for constraint in &design.spatial_sketch_constraints {
-        add(
-            constraint.id.as_str(),
-            owner(constraint.sketch.as_str()),
-            wire_if_bound(&mut scratch, constraint),
-        );
+        constraint.walk(ctx, &mut walked)?;
     }
-    for rule in &design.sheet_metal_rules {
-        add(
-            rule.id.as_str(),
-            Some(rule.scope.as_str()),
-            wire_if_bound(&mut scratch, rule),
-        );
-    }
-    found
-}
-
-pub(super) fn sketch_constraint_bindings(index: &DesignRecords<'_>) -> BTreeSet<String> {
-    let design = &index.ir.design;
-    let mut scratch = Vec::new();
-    let mut found = BTreeSet::new();
-    for constraint in &design.sketch_constraints {
-        if let Some(wire) = wire_if_bound(&mut scratch, constraint) {
-            found.extend(bound_parameters(&wire));
-        }
-    }
-    for constraint in &design.spatial_sketch_constraints {
-        if let Some(wire) = wire_if_bound(&mut scratch, constraint) {
-            found.extend(bound_parameters(&wire));
-        }
-    }
-    found
+    let bound = walked.dimensions.iter();
+    Ok(bound
+        .map(|dimension| dimension.parameter.as_str())
+        .collect())
 }
 
 fn other_bindings(index: &DesignRecords<'_>) -> Vec<String> {
@@ -338,22 +219,10 @@ pub(super) fn from_cache<T: Bound>(value: &ParameterValue, negated: bool) -> Opt
     cadmpeg_core::serde_erase::from_json_value::<T>(&wire).ok()
 }
 
-pub(super) fn check_bound_dimensions(
-    index: &DesignRecords<'_>,
-    held: &[Held<'_>],
-    findings: &mut Vec<Finding>,
-) {
-    for held in held {
-        let holder = held.holder.record();
-        for dimension in &held.dimensions {
-            check_bound(index, holder, dimension, findings);
-        }
-    }
-}
-
 fn check_bound(
     index: &DesignRecords<'_>,
     holder: &str,
+    scope: Option<&str>,
     dimension: &BoundDimension<'_>,
     findings: &mut Vec<Finding>,
 ) {
@@ -371,8 +240,27 @@ fn check_bound(
         );
     }
     let Some(record) = index.parameters.get(id) else {
+        super::error(
+            findings,
+            holder,
+            crate::rule!(
+                "design.dimension-binds-no-parameter-design",
+                "a dimension binds {id}, which is no parameter of the design"
+            ),
+        );
         return;
     };
+    if let Some(scope) = scope.filter(|scope| record.scope.as_str() != *scope) {
+        super::error(
+            findings,
+            holder,
+            crate::rule!(
+                "design.dimension-binds-parameter-not-owner-scope",
+                "a dimension binds {id}, a parameter of {}, not of its owner's scope {scope}",
+                record.scope.as_str()
+            ),
+        );
+    }
     let Some(kind) = &record.kind else { return };
     if matches!(kind, ValueKind::Native(_)) {
         return;

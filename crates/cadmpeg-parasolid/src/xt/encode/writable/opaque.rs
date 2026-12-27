@@ -10,6 +10,7 @@
 //! face set gives a reader. An edge on such a curve states no curve, as an
 //! edge on a degenerate curve does, and keeps its vertices and fins.
 
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -94,16 +95,7 @@ impl<'a> OpaqueCarriers<'a> {
             })
             .map(|curve| &curve.id)
             .collect();
-        let surface_definitions: BTreeMap<_, _> = model
-            .procedural_surfaces
-            .iter()
-            .map(|procedural| (&procedural.id, procedural.definition()))
-            .collect();
-        let curve_definitions: BTreeMap<_, _> = model
-            .procedural_curves
-            .iter()
-            .map(|procedural| (&procedural.id, procedural.definition()))
-            .collect();
+        let records = TopologyRecords::new(model);
         let mut surface_constructions = BTreeSet::new();
         let mut curve_constructions = BTreeSet::new();
         let mut unstated: BTreeSet<CarrierId<'_>> = model
@@ -135,7 +127,10 @@ impl<'a> OpaqueCarriers<'a> {
                 else {
                     continue;
                 };
-                let Some(definition) = surface_definitions.get(construction) else {
+                let Some(definition) = records
+                    .procedural_surfaces(construction.as_str())
+                    .map(cadmpeg_ir::geometry::ProceduralSurface::definition)
+                else {
                     continue;
                 };
                 if SurfaceRecord::of(definition).map_or(true, |record| {
@@ -154,7 +149,10 @@ impl<'a> OpaqueCarriers<'a> {
                 else {
                     continue;
                 };
-                let Some(definition) = curve_definitions.get(construction) else {
+                let Some(definition) = records
+                    .procedural_curves(construction.as_str())
+                    .map(cadmpeg_ir::geometry::ProceduralCurve::definition)
+                else {
                     continue;
                 };
                 if SurfaceCurveRecord::of(definition)

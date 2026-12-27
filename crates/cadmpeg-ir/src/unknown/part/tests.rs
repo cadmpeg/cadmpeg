@@ -442,25 +442,28 @@ fn committing_several_parts_matches_committing_each_part() {
     ];
     let mut batched_ir = CadIr::empty();
     let mut batched_fidelity = SourceFidelity::for_root(root);
-    let batched_losses = GivenUpPart::commit_all(
+    let mut batched_losses = Vec::new();
+    GivenUpPart::commit_all(
         vec![give_up(0, 4), give_up(5, 6)],
         &ctx,
         &mut batched_ir,
         &mut batched_fidelity,
+        &mut batched_losses,
     )
     .expect("batch");
     assert_eq!(batched_losses, sequential_losses);
     assert_eq!(batched_ir, sequential_ir);
     assert_eq!(batched_fidelity, sequential_fidelity);
 
-    let repeated_losses = GivenUpPart::commit_all(
+    GivenUpPart::commit_all(
         [give_up(0, 4), give_up(0, 4)],
         &ctx,
         &mut batched_ir,
         &mut batched_fidelity,
+        &mut batched_losses,
     )
     .expect("a piece given up again");
-    assert!(repeated_losses.is_empty(), "{repeated_losses:?}");
+    assert_eq!(batched_losses, sequential_losses);
     assert_eq!(batched_ir, sequential_ir);
     assert_eq!(batched_fidelity, sequential_fidelity);
 }
@@ -485,20 +488,29 @@ fn a_piece_given_up_twice_has_one_stub_and_each_distinct_loss() {
         .expect("given up")
     };
     let (one, two) = ("synthetic:native:scope#one", "synthetic:native:scope#two");
-    let mut ir = CadIr::empty();
-    let mut fidelity = SourceFidelity::for_root(root);
-    let losses = GivenUpPart::commit_all(
-        [
-            give_up(4, "first", two),
-            give_up(4, "second", one),
-            give_up(4, "first", two),
-            give_up(6, "longer", one),
-        ],
-        &ctx,
-        &mut ir,
-        &mut fidelity,
-    )
-    .expect("batch");
+    let calls = |calls: &[&[GivenUpPart]]| {
+        let mut ir = CadIr::empty();
+        let mut fidelity = SourceFidelity::for_root(root);
+        let mut losses = Vec::new();
+        for parts in calls {
+            GivenUpPart::commit_all(
+                parts.iter().cloned(),
+                &ctx,
+                &mut ir,
+                &mut fidelity,
+                &mut losses,
+            )
+            .expect("batch");
+        }
+        (ir, fidelity, losses)
+    };
+    let parts = [
+        give_up(4, "first", two),
+        give_up(4, "second", one),
+        give_up(4, "first", two),
+        give_up(6, "longer", one),
+    ];
+    let (ir, fidelity, losses) = calls(&[&parts]);
     assert_eq!(losses.len(), 3, "{losses:?}");
     for (loss, why) in losses.iter().zip([": first;", ": second;", ": longer;"]) {
         assert!(loss.message.contains(why), "{losses:?}");
@@ -507,6 +519,7 @@ fn a_piece_given_up_twice_has_one_stub_and_each_distinct_loss() {
     assert_eq!(stubs.len(), 1);
     assert_eq!(stubs[0].links, [identity(one), identity(two)]);
     assert_eq!(fidelity.retained_records().len(), 1);
+    assert_eq!(calls(&[&parts[..1], &parts[1..]]), (ir, fidelity, losses));
 }
 
 #[test]
