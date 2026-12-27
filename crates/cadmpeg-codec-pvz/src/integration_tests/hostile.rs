@@ -209,7 +209,7 @@ fn two_parts_with_one_name_stay_two_parts() {
     assert_ne!(first.bodies, second.bodies);
     assert_eq!(result.ir().geometry.bodies.len(), 2);
     assert_eq!(model.occurrences.len(), 2);
-    let report = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+    let report = cadmpeg_check::validate::validate_neutral(result.ir()).unwrap();
     assert!(report.is_ok(), "{report:?}");
 }
 

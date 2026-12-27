@@ -77,7 +77,8 @@ fn assert_two_placed_components(result: &EditableDecodeResult) {
         loss_messages(result, CreoLossCode::AssemblyConstraintsNotTransferred).len(),
         1
     );
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 
@@ -230,12 +231,32 @@ fn a_component_record_that_does_not_read_reports_its_feature() {
 }
 
 #[test]
-fn a_component_frame_that_is_not_rigid_gives_up_its_occurrence() {
+fn a_mirrored_component_frame_places_its_occurrence() {
     let mirrored = Component {
         frame: "$BFF,0,0,0,3FF,0,0,0,3FF,0,0,0",
         ..TURNED
     };
     let result = decode(plain(&body(&[mirrored])));
+    let [occurrence] = occurrences(&result) else {
+        panic!("one occurrence: {:?}", occurrences(&result));
+    };
+    assert_eq!(
+        occurrence.transform.expect("placed").affine_rows(),
+        [
+            [-1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0]
+        ]
+    );
+}
+
+#[test]
+fn a_component_frame_that_is_not_rigid_gives_up_its_occurrence() {
+    let flat = Component {
+        frame: "$0,0,0,0,3FF,0,0,0,3FF,0,0,0",
+        ..TURNED
+    };
+    let result = decode(plain(&body(&[flat])));
     assert!(occurrences(&result).is_empty());
     assert!(result
         .report()

@@ -39,6 +39,7 @@ pub(crate) fn controls<'a>(
         | Operation::SplitBody { .. }
         | Operation::SplitFace { .. } => &[6],
         Operation::Stitch { .. } => &super::stitch::CONTROL_SLOTS,
+        Operation::DeleteFaces { .. } => &super::delete_face::CONTROL_SLOTS,
         Operation::Sweep { .. } | Operation::Loft { .. } => &[2, 9],
         Operation::MoveBody { .. } | Operation::MoveFaces { .. } => &[11],
         _ => &[],

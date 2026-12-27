@@ -33,6 +33,7 @@ pub(crate) enum IronCadLossCode {
     PcurveUndecoded,
     UseCurveIntervalInvalid,
     HelixAxisAssumed,
+    IntersectionWayAssumed,
     GeometrySupportChartUnresolved,
     PlacementBoundByOrder,
     PlacementBoundByIdentity,
@@ -133,6 +134,10 @@ impl IronCadLossCode {
             ),
             Self::HelixAxisAssumed => (
                 "geometry.helix-axis-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::IntersectionWayAssumed => (
+                "geometry.intersection-way-assumed",
                 LossTaxonomy::DecodeDiagnostic,
             ),
             Self::GeometrySupportChartUnresolved => (

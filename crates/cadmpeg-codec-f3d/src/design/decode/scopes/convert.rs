@@ -2,9 +2,8 @@
 //! The point pick and the rule of a `ConvertToSheetMetal` scope.
 
 use super::parameter_scope::ParameterScopeSources;
-use super::point_data::POINT_DATA_TYPE_GUID;
-use super::shared_frames::zeros;
-use super::sheet_metal_rule::{local, rule_values, typed};
+use super::shared_frames::{bind_typed_scope, zeros};
+use super::sheet_metal_rule::{local, rule_values};
 use crate::design::decode::meta::StreamTypes;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::View;
@@ -15,6 +14,7 @@ use cadmpeg_f3d_native::records::feature::scope::{
 use cadmpeg_f3d_native::records::feature::sheet_metal::convert::{
     DesignConvertOperation, DesignConvertRule,
 };
+use cadmpeg_f3d_native::records::feature::work_geometry::POINT_DATA_TYPE_GUID;
 use cadmpeg_f3d_native::records::sheet_metal_settings::{CONVERT_GUID, RULE_GUID};
 
 const RULE_NAME_END: &str = "(Convert)";
@@ -132,18 +132,21 @@ pub(super) fn bind(
     sources: &ParameterScopeSources<'_>,
     scopes: &mut [DesignParameterScope],
 ) {
-    for scope in scopes.iter_mut().filter(|scope| {
-        scope.kind() == DesignFeatureKind::ConvertToSheetMetal
-            && typed(types, scope.record_index, CONVERT_GUID, 0)
-    }) {
-        let operation = DesignConvertOperation {
-            point_pick_repeats_first_face: point_pick_repeats_first_face(
-                bytes, records, types, scope,
-            ),
-            rule: rule(bytes, records, types, sources, scope),
-        };
-        if let DesignScopePayloadMut::ConvertToSheetMetal(slot) = scope.payload_mut() {
-            *slot = Some(operation);
-        }
-    }
+    bind_typed_scope(
+        scopes,
+        types,
+        (DesignFeatureKind::ConvertToSheetMetal, CONVERT_GUID, 0),
+        |scope| {
+            Some(DesignConvertOperation {
+                point_pick_repeats_first_face: point_pick_repeats_first_face(
+                    bytes, records, types, scope,
+                ),
+                rule: rule(bytes, records, types, sources, scope),
+            })
+        },
+        |payload| match payload {
+            DesignScopePayloadMut::ConvertToSheetMetal(slot) => Some(slot),
+            _ => None,
+        },
+    );
 }
