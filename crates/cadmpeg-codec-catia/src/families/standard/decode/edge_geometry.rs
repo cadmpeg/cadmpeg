@@ -1298,10 +1298,8 @@ pub(super) fn build_standard_edge_curve_with_deferred(
     admission.charge()?;
     let curve_index = ir.geometry.curves.len();
     ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: id.clone(),
-        geometry,
         source_object: Some(cgm_source("edge-support", support.tag)?),
+        ..Curve::new(id.clone(), geometry)
     });
     if matches!(
         &support.geometry,
@@ -1342,6 +1340,7 @@ pub(super) fn build_standard_edge_curve_with_deferred(
                         first_pcurve,
                         DirectedParameterRange::new(native.parameter_range).ok(),
                     )),
+                    ..IntcurveSupportSide::new()
                 },
                 IntcurveSupportSide {
                     surface: Some(second_surface),
@@ -1349,6 +1348,7 @@ pub(super) fn build_standard_edge_curve_with_deferred(
                         second_pcurve,
                         DirectedParameterRange::new(native.parameter_range).ok(),
                     )),
+                    ..IntcurveSupportSide::new()
                 },
             ]
         } else {
@@ -1359,7 +1359,7 @@ pub(super) fn build_standard_edge_curve_with_deferred(
                 };
                 Ok(IntcurveSupportSide {
                     surface,
-                    pcurve: None,
+                    ..IntcurveSupportSide::new()
                 })
             };
             [side(support.faces[0])?, side(support.faces[1])?]
@@ -1533,9 +1533,8 @@ pub(super) fn ensure_native_edge_support_surface(
         Exactness::ByteExact,
     )?;
     ir.geometry.surfaces.push(Surface {
-        id: id.clone(),
-        geometry,
         source_object: Some(source),
+        ..Surface::new(id.clone(), geometry)
     });
     if let (
         Some(procedural_id),
@@ -1791,10 +1790,11 @@ pub(super) fn attach_standard_circles(
         annotations.derived(&id, "geometry.value.axis")?;
         admission.charge()?;
         ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id,
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(payload)),
             source_object: Some(cgm_source("edge-support", support.tag)?),
+            ..Curve::new(
+                id,
+                CurveGeometry::Solved(SolvedCurveGeometry::Circle(payload)),
+            )
         });
     }
     Ok(())
@@ -2012,10 +2012,8 @@ pub(super) fn attach_standard_lines(
         annotations.derived(&id, "geometry.value.direction")?;
         admission.charge()?;
         ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id,
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(line)),
             source_object: Some(cgm_source("edge-support", support.tag)?),
+            ..Curve::new(id, CurveGeometry::Solved(SolvedCurveGeometry::Line(line)))
         });
     }
     Ok(())
@@ -2168,27 +2166,22 @@ mod edge_curve_miss_tests {
             FinitePoint3::new(end).expect("end"),
             None,
         ));
-        ir.geometry.vertices.push(Vertex {
-            id: start_vertex.clone(),
-            point: start_point,
-            tolerance: None,
-        });
-        ir.geometry.vertices.push(Vertex {
-            id: end_vertex.clone(),
-            point: end_point,
-            tolerance: None,
-        });
-        ir.geometry.curves.push(Curve {
-            id: curve.clone(),
-            parameter_range: None,
-            geometry: line_curve(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0)),
-            source_object: None,
-        });
+        ir.geometry
+            .vertices
+            .push(Vertex::new(start_vertex.clone(), start_point));
+        ir.geometry
+            .vertices
+            .push(Vertex::new(end_vertex.clone(), end_point));
+        ir.geometry.curves.push(Curve::new(
+            curve.clone(),
+            line_curve(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0)),
+        ));
         ir.geometry.edges.push(Edge {
-            id: edge,
             ends: Some(EdgeEnds::new(start_vertex, end_vertex)),
-            carrier: EdgeCarrier::new(Some(curve), Some([0.0, 1.0])).expect("range"),
-            tolerance: None,
+            ..Edge::new(
+                edge,
+                EdgeCarrier::new(Some(curve), Some([0.0, 1.0])).expect("range"),
+            )
         });
         ir
     }

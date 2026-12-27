@@ -467,3 +467,24 @@ fn a_later_pass_that_draws_a_named_marker_withdraws_the_note() {
     let losses = decisions.into_notes().collect::<Vec<_>>();
     assert!(losses.is_empty(), "{losses:?}");
 }
+
+#[test]
+fn a_relation_point_that_two_readings_place_apart_is_drawn_and_charged() {
+    for (marks, place, charged) in [
+        (&[][..], FITTED, true),
+        (&[Mark::Curve(FRAMED)][..], FRAMED, false),
+        (&[Mark::Curve(FITTED)][..], FITTED, false),
+    ] {
+        let mut readings = Readings::new(SWAPPED_ANCHORS, marks);
+        readings.lane.relation_instances = fixture([0.003, 0.009]).2.relation_instances;
+        let losses = readings.project().into_notes().collect::<Vec<_>>();
+        assert_near(drawn_at(&readings.entities, &readings.marker), place);
+        let codes = losses.iter().map(|loss| loss.code.clone());
+        let unsettled = SldprtLossCode::SketchRelationPointPlaceUnsettled.kind();
+        assert_eq!(
+            codes.collect::<Vec<_>>(),
+            vec![unsettled; usize::from(charged)],
+            "{marks:?}"
+        );
+    }
+}

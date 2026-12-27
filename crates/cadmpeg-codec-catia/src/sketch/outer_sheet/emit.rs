@@ -204,11 +204,7 @@ fn prepare_component(
             if line.forward { start_point } else { end_point },
             None,
         ));
-        prepared.geometry.vertices.push(Vertex {
-            id: vertex,
-            point,
-            tolerance: None,
-        });
+        prepared.geometry.vertices.push(Vertex::new(vertex, point));
 
         let line_key = format!("{key}:{}", line.source_offset);
         let curve = sheet_id("curve", &line_key, CurveId::mint)?;
@@ -239,15 +235,13 @@ fn prepare_component(
             &["owner_loop", "edge", "radial_next", "sense"],
         )?;
         prepared.geometry.curves.push(Curve {
-            id: curve.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(geometry)),
             parameter_range: Some(interval),
-            source_object: None,
+            ..Curve::new(
+                curve.clone(),
+                CurveGeometry::Solved(SolvedCurveGeometry::Line(geometry)),
+            )
         });
         prepared.geometry.edges.push(Edge {
-            id: edge.clone(),
-            carrier: EdgeCarrier::new(Some(curve), Some(line.interval))
-                .map_err(CodecError::malformed)?,
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                 sheet_id(
                     "vertex",
@@ -260,21 +254,23 @@ fn prepare_component(
                     VertexId::mint,
                 )?,
             )),
-            tolerance: None,
+            ..Edge::new(
+                edge.clone(),
+                EdgeCarrier::new(Some(curve), Some(line.interval))
+                    .map_err(CodecError::malformed)?,
+            )
         });
-        prepared.geometry.coedges.push(Coedge {
-            id: coedge.clone(),
-            owner_loop: loop_id.clone(),
+        prepared.geometry.coedges.push(Coedge::new(
+            coedge.clone(),
+            loop_id.clone(),
             edge,
-            radial_next: coedge.clone(),
-            sense: if line.forward {
+            coedge.clone(),
+            if line.forward {
                 Sense::Forward
             } else {
                 Sense::Reversed
             },
-            pcurves: Vec::new(),
-            use_curve: None,
-        });
+        ));
         coedges.push(coedge);
     }
     let Some(area) = polygon_area_twice(&polygon).filter(|area| area.get() != 0.0) else {
@@ -314,15 +310,10 @@ fn prepare_component(
     ] {
         annotation(prepared, existing, &key, plan.source_offset, tag, fields)?;
     }
-    prepared.geometry.bodies.push(Body {
-        id: body.clone(),
-        kind: BodyKind::Sheet,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
+    prepared
+        .geometry
+        .bodies
+        .push(Body::new(body.clone(), BodyKind::Sheet));
     prepared
         .geometry
         .regions
@@ -331,25 +322,21 @@ fn prepare_component(
         .geometry
         .shells
         .push(Shell::new(shell.clone(), region));
-    prepared.geometry.surfaces.push(Surface {
-        id: surface.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(carrier)),
-        source_object: None,
-    });
-    prepared.geometry.faces.push(Face {
-        id: face.clone(),
+    prepared.geometry.surfaces.push(Surface::new(
+        surface.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(carrier)),
+    ));
+    prepared.geometry.faces.push(Face::new(
+        face.clone(),
         shell,
         surface,
-        sense: if area.get() > 0.0 {
+        if area.get() > 0.0 {
             Sense::Forward
         } else {
             Sense::Reversed
         },
-        loops: FaceLoops::classified(loop_id.clone(), Vec::new()),
-        name: None,
-        color: None,
-        tolerance: None,
-    });
+        FaceLoops::classified(loop_id.clone(), Vec::new()),
+    ));
     prepared.geometry.loops.push(Loop {
         id: loop_id,
         face,

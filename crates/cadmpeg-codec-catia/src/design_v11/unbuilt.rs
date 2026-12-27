@@ -345,13 +345,10 @@ mod tests {
                     .expect("a stated feature")
             };
             let (state, mirror) = (feature(after), feature(5));
-            ir.design.scopes[0].current = vec![CurrentState {
-                at: Position::After(Member::Feature(ir.design.features[state].id.clone())),
-                bodies: Vec::new(),
-                poses: BTreeMap::new(),
-                status: EvaluationStatus::Current,
-                native_ref: None,
-            }];
+            ir.design.scopes[0].current = vec![CurrentState::new(
+                Position::After(Member::Feature(ir.design.features[state].id.clone())),
+                EvaluationStatus::Current,
+            )];
             settle(&service_decode_context(), &mut ir, &StaleRecords::default())
                 .expect("settled picks");
             let FeatureOperation::Pattern(pattern) =
@@ -383,7 +380,6 @@ mod tests {
         use cadmpeg_ir::design::feature::{Feature, FeatureDefinition};
         use cadmpeg_ir::design::ids::FeatureId;
         use cadmpeg_ir::design::ops::sheet_metal::{BendSpec, Flange, SheetMetal};
-        use cadmpeg_ir::design::options::NativeOptions;
 
         fn pick<O: MemberOrder>() -> Selection<O> {
             let picked = picked_record(
@@ -410,24 +406,9 @@ mod tests {
                 }]
             ));
         }
-        let empty_bend = || BendSpec {
-            radius: None,
-            radius_side: None,
-            relief: None,
-        };
+        let empty_bend = || BendSpec::new();
         let kinds = vec![
-            SheetMetalKind::Flange(Flange {
-                edges: pick(),
-                height: None,
-                angle: None,
-                width: None,
-                bend: empty_bend(),
-                rule: None,
-                height_datum: None,
-                position: None,
-                corner: None,
-                outline: None,
-            }),
+            SheetMetalKind::Flange(Flange::new(pick(), empty_bend())),
             SheetMetalKind::Connect {
                 between: ConnectBetween::Apart([pick(), pick()]),
                 radius: None,
@@ -466,27 +447,12 @@ mod tests {
         for (i, kind) in kinds.into_iter().enumerate() {
             let id = FeatureId::try_from(format!("catia:test:feature#{i}")).expect("feature id");
             features.insert(id.clone());
-            ir.design.features.push(Feature {
+            ir.design.features.push(Feature::new(
                 id,
-                name: None,
-                suppressed: None,
-                definition: FeatureDefinition {
-                    operation: FeatureOperation::SheetMetal(Box::new(SheetMetal {
-                        kind,
-                        allowance: None,
-                        native_options: NativeOptions::new(),
-                        source_settings: NativeOptions::new(),
-                    })),
-                    assembly: None,
-                    refine: None,
-                    fuzzy_tolerance: None,
-                },
-                placement: None,
-                component: None,
-                driven_by: None,
-                unstated: None,
-                native_ref: None,
-            });
+                FeatureDefinition::new(FeatureOperation::SheetMetal(Box::new(SheetMetal::new(
+                    kind,
+                )))),
+            ));
         }
         let mut records = Records::new(&ir);
         let datum = FeatureId::try_from("catia:test:datum#1").expect("feature id");
@@ -540,22 +506,19 @@ mod tests {
         let make_rule = |terms: Vec<Vec<Picked>>, excluded: Vec<Vec<Picked>>| {
             let wrap = |list: Vec<Vec<Picked>>| {
                 list.into_iter()
-                    .map(|seeds| RuleTerm {
-                        rule: SelectionRule::Explicit,
-                        seeds: Members::new(seeds).expect("seeds"),
-                        propagation: None,
+                    .map(|seeds| {
+                        RuleTerm::new(SelectionRule::Explicit, Members::new(seeds).expect("seeds"))
                     })
                     .collect()
             };
-            Selection {
-                at: Anchor::Current,
-                picks: Picks::Rule {
+            Selection::new(
+                Anchor::Current,
+                Picks::Rule {
                     terms: wrap(terms),
                     excluded: wrap(excluded),
                     resolved: None,
                 },
-                native: None,
-            }
+            )
         };
         let outside_id = FeatureId::try_from("catia:test:outside#1").expect("id");
         let inside_id = FeatureId::try_from("catia:test:inside#1").expect("id");
@@ -586,27 +549,10 @@ mod tests {
         for (i, source) in cases.into_iter().enumerate() {
             let id = FeatureId::try_from(format!("catia:test:extract#{i}")).expect("id");
             features.insert(id.clone());
-            ir.design.features.push(Feature {
+            ir.design.features.push(Feature::new(
                 id,
-                name: None,
-                suppressed: None,
-                definition: FeatureDefinition {
-                    operation: FeatureOperation::Extract(Box::new(Extract {
-                        source,
-                        reversed: None,
-                        native_options: cadmpeg_ir::design::options::NativeOptions::new(),
-                        source_settings: cadmpeg_ir::design::options::NativeOptions::new(),
-                    })),
-                    assembly: None,
-                    refine: None,
-                    fuzzy_tolerance: None,
-                },
-                placement: None,
-                component: None,
-                driven_by: None,
-                unstated: None,
-                native_ref: None,
-            });
+                FeatureDefinition::new(FeatureOperation::Extract(Box::new(Extract::new(source)))),
+            ));
         }
         let mut records = Records::new(&ir);
         records.outside = BTreeSet::from([outside_id]);
@@ -721,12 +667,9 @@ mod tests {
             ]),
         });
         let extract_op = |source| {
-            FeatureOperation::Extract(Box::new(cadmpeg_ir::design::ops::body::Extract {
+            FeatureOperation::Extract(Box::new(cadmpeg_ir::design::ops::body::Extract::new(
                 source,
-                reversed: None,
-                native_options: cadmpeg_ir::design::options::NativeOptions::new(),
-                source_settings: cadmpeg_ir::design::options::NativeOptions::new(),
-            }))
+            )))
         };
         let current_pick = |feature: &FeatureId| {
             crate::design_v11::selections::named(
@@ -741,22 +684,10 @@ mod tests {
         ] {
             ir.design
                 .features
-                .push(cadmpeg_ir::design::feature::Feature {
+                .push(cadmpeg_ir::design::feature::Feature::new(
                     id,
-                    name: None,
-                    suppressed: None,
-                    definition: cadmpeg_ir::design::feature::FeatureDefinition {
-                        operation: extract_op(source),
-                        assembly: None,
-                        refine: None,
-                        fuzzy_tolerance: None,
-                    },
-                    placement: None,
-                    component: None,
-                    driven_by: None,
-                    unstated: None,
-                    native_ref: None,
-                });
+                    cadmpeg_ir::design::feature::FeatureDefinition::new(extract_op(source)),
+                ));
         }
         for container in &mut ir.design.containers {
             if let Container::Ordered { rollback, .. } = container {
@@ -772,13 +703,10 @@ mod tests {
             .expect("pad2")
             .definition
             .operation = extract_op(current_pick(&u1_id));
-        ir.design.scopes[0].current = vec![CurrentState {
-            at: Position::After(Member::Feature(pad1.clone())),
-            bodies: Vec::new(),
-            poses: BTreeMap::new(),
-            status: EvaluationStatus::Current,
-            native_ref: None,
-        }];
+        ir.design.scopes[0].current = vec![CurrentState::new(
+            Position::After(Member::Feature(pad1.clone())),
+            EvaluationStatus::Current,
+        )];
         let mut rolled = ir.clone();
         let loss = settle(
             &service_decode_context(),

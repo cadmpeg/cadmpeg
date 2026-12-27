@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::sole::sole_in;
 use std::collections::HashMap;
 
 use super::scalars::FeatureObjectNames;
@@ -8,7 +9,7 @@ use crate::records::{FeatureHistory, FeatureInputLane};
 pub(crate) fn bind(
     histories: &mut [FeatureHistory],
     lanes: &[FeatureInputLane],
-    inputs: &HashMap<String, Vec<(String, String)>>,
+    exact: &super::profiles::ExactProfiles,
 ) {
     let mut name_counts = HashMap::<String, usize>::new();
     for feature in histories.iter().flat_map(|history| &history.features) {
@@ -41,16 +42,14 @@ pub(crate) fn bind(
                     valid = false;
                     break;
                 }
-                let mut candidates = inputs
-                    .get(&lane.id)
-                    .into_iter()
-                    .flatten()
-                    .filter(|(name, _)| name == &owner.name);
-                let Some((_, name)) = candidates.next() else {
+                let read = exact.walks.get(&lane.id).and_then(|walk| {
+                    crate::sole::sole_in(&walk.profile_inputs, |(name, _)| *name == owner.name)
+                });
+                let Some((_, name)) = read else {
                     valid = false;
                     break;
                 };
-                if candidates.next().is_some() || profile.is_some_and(|previous| previous != name) {
+                if profile.is_some_and(|previous| previous != name) {
                     valid = false;
                     break;
                 }
@@ -65,19 +64,13 @@ pub(crate) fn bind(
             if name_counts.get(name) != Some(&1) {
                 continue;
             }
-            let mut sketches = history
-                .features
-                .iter()
-                .filter(|feature| &feature.name == name);
-            let Some(sketch) = sketches.next() else {
+            let Some(sketch) = sole_in(&history.features, |feature| &feature.name == name) else {
                 continue;
             };
             let Some(source) = sketch.source_value() else {
                 continue;
             };
-            if sketches.next().is_none()
-                && sketch.input_class.as_deref() == Some("moProfileFeature_c")
-            {
+            if sketch.input_class.as_deref() == Some("moProfileFeature_c") {
                 bindings.push((owner.id.clone(), source));
             }
         }

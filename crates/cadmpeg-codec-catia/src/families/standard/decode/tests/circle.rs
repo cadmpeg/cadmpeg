@@ -50,13 +50,12 @@ fn standard_circle_without_an_admissible_plane_normal_retains_unknown_carrier() 
         SurfaceId::mint("catia:test:surface#sphere-0".to_string()).expect("identity grammar"),
         SurfaceId::mint("catia:test:surface#sphere-1".to_string()).expect("identity grammar"),
     ];
-    ir.geometry
-        .surfaces
-        .extend(surface_ids.iter().cloned().map(|id| Surface {
-            id,
-            geometry: sphere_geometry.clone(),
-            source_object: None,
-        }));
+    ir.geometry.surfaces.extend(
+        surface_ids
+            .iter()
+            .cloned()
+            .map(|id| Surface::new(id, sphere_geometry.clone())),
+    );
     let bindings = [
         (surface_ids[0].clone(), false, 0),
         (surface_ids[1].clone(), false, 1),

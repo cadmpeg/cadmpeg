@@ -11,7 +11,7 @@ use crate::records::{
 use crate::resolved_features::relation_loci::profile_loci_by_marker;
 use crate::resolved_features::relation_loci::relation_contradicts_geometry;
 use crate::resolved_features::relation_loci::single_marker_line_entity;
-use crate::resolved_features::relation_loci::typed_relation_definition;
+use crate::resolved_features::relation_loci::{typed_relation_definition, MarkerLoci};
 use crate::test_support::design::front_sketch;
 use crate::test_support::design::point_entity;
 use crate::test_support::history::bare_lane;
@@ -137,6 +137,7 @@ fn line_operand_rejects_a_circular_geometry_alias() {
             vec![SketchLocus::Entity(circle_id.clone())],
         ),
     ]);
+    let loci = MarkerLoci::new(loci, &HashMap::new());
 
     assert_eq!(
         single_marker_line_entity(
@@ -184,6 +185,7 @@ fn dimension_preserves_structurally_typed_operands_when_geometry_disagrees() {
             vec![SketchLocus::Entity(entities[1].id().clone())],
         ),
     ]);
+    let loci = MarkerLoci::new(loci, &markers);
     let relation = FeatureInputRelationInstance {
         id: "relation".into(),
         parent: "lane".into(),
@@ -243,7 +245,7 @@ fn dimension_preserves_structurally_typed_operands_when_geometry_disagrees() {
             &sketch,
             &exact_entities,
             &markers,
-            &HashMap::new(),
+            &MarkerLoci::default(),
         ).unwrap(),
         Some(SketchConstraintDefinitionInput::DistanceLoci {
             first: SketchLocus::Entity(first),
