@@ -10964,10 +10964,13 @@ Each type below is given by the JSON Schema of its wire form, generated from the
   "type": "object",
   "properties": {
     "parameter_ranges": {
-      "description": "Ordered U and V native parameter intervals.",
+      "description": "U and V native parameter intervals, `None` in a direction where the\nsource records none.",
       "type": "array",
       "items": {
-        "type": "array",
+        "type": [
+          "array",
+          "null"
+        ],
         "items": {
           "type": "number",
           "format": "double"
