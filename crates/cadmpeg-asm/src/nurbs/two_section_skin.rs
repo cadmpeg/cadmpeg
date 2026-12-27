@@ -174,8 +174,7 @@ mod tests {
     use super::ruled_two_section_skin;
     use crate::sab::Token;
 
-    #[test]
-    fn degenerate_straight_section_rejects_curved_boundary_row() {
+    fn two_section_skin_scope(direction: [f64; 3], mid_pole: [f64; 3], end_x: f64) -> Vec<Token> {
         let mut scope = vec![
             Token::SubtypeOpen,
             Token::Ident("skinsur".into()),
@@ -184,8 +183,6 @@ mod tests {
             Token::Ident("SKIN".into()),
             Token::Long(2),
         ];
-        // Two straight sections with zero direction and bounds [0.0, 1.0], so
-        // line.over succeeds with start == end.
         for parameter in [0.0, 1.0] {
             for value in [-1.0, -1.0, -1.0, -1.0, parameter] {
                 scope.push(Token::Double(value));
@@ -193,7 +190,7 @@ mod tests {
             scope.extend([
                 Token::Ident("straight".into()),
                 Token::Position([0.0, 0.0, parameter]),
-                Token::Vector3([0.0, 0.0, 0.0]),
+                Token::Vector3(direction),
                 Token::True,
                 Token::Double(0.0),
                 Token::True,
@@ -204,8 +201,7 @@ mod tests {
                 Token::Str("null_law".into()),
             ]);
         }
-        // Degree-2 u, degree-1 v Bezier surface whose first boundary row bulges
-        // to (100, 0, 0) between identical endpoints (0, 0, 0).
+        // Degree-2 u, degree-1 v Bezier surface with v-major pole layout.
         scope.extend([
             Token::Long(0),
             Token::Enum(0),
@@ -226,18 +222,35 @@ mod tests {
             Token::Long(1),
             Token::Double(1.0),
             Token::Long(1),
-            Token::Position([0.0, 0.0, 0.0]),
-            Token::Position([10.0, 0.0, 0.0]),
-            Token::Position([0.0, 0.0, 0.0]),
-            Token::Position([0.0, 0.0, 1.0]),
-            Token::Position([0.0, 0.0, 1.0]),
-            Token::Position([0.0, 0.0, 1.0]),
-            Token::Double(0.001),
         ]);
+        for [x, y, z] in [
+            [0.0, 0.0, 0.0],
+            mid_pole,
+            [end_x, 0.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [end_x * 0.5, 0.0, 1.0],
+            [end_x, 0.0, 1.0],
+        ] {
+            scope.extend([Token::Double(x), Token::Double(y), Token::Double(z)]);
+        }
+        scope.push(Token::Double(0.001));
         for _ in 0..6 {
             scope.push(Token::Long(0));
         }
         scope.push(Token::SubtypeClose);
-        assert!(ruled_two_section_skin(&scope).is_none());
+        scope
+    }
+
+    #[test]
+    fn degenerate_straight_section_rejects_curved_boundary_row() {
+        let valid = two_section_skin_scope([1.0, 0.0, 0.0], [0.5, 0.0, 0.0], 1.0);
+        assert!(
+            ruled_two_section_skin(&valid).is_some(),
+            "control fixture must parse as a ruled two-section skin"
+        );
+        // Zero direction with bounds [0.0, 1.0] gives section.start == section.end;
+        // a bulging interior pole must not pass via 0.0 / 0.0 = NaN.
+        let degenerate = two_section_skin_scope([0.0, 0.0, 0.0], [10.0, 0.0, 0.0], 0.0);
+        assert!(ruled_two_section_skin(&degenerate).is_none());
     }
 }
