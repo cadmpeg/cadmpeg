@@ -37,6 +37,7 @@ use crate::layout::fbb_face_row as fbb_row;
 use crate::loss::CatiaLossCode;
 use crate::math::unit_vector;
 use crate::surface_distance::{binary32_spacing, point_box};
+use crate::wire::bytes::parse_count;
 
 #[path = "point_run_analytic.rs"]
 mod analytic;
@@ -264,17 +265,6 @@ fn parse_spine(main: &[u8]) -> Option<Spine> {
     })
 }
 
-pub(crate) fn parse_count(bytes: &[u8], position: &mut usize) -> Option<usize> {
-    let first = *bytes.get(*position)?;
-    *position = position.checked_add(1)?;
-    if first != 0xff {
-        return Some(usize::from(first));
-    }
-    let value = View::u32_le_at(bytes, *position)?;
-    *position = position.checked_add(4)?;
-    usize::try_from(value).ok()
-}
-
 pub(super) fn parse_point_row(bytes: &[u8], mut position: usize) -> Option<(Vec<[f64; 3]>, usize)> {
     if bytes.get(position) != Some(&0x03) {
         return None;
@@ -365,7 +355,7 @@ fn analytic_len(kind: AnalyticSurfaceKind) -> usize {
 }
 
 fn planes_from_frames(
-    trims: &[crate::families::standard::topology::TrimRecord],
+    trims: &[crate::trim_packet::TrimRecord],
     surfaces: &[u8],
     chain: &[usize],
 ) -> Option<Vec<Plane>> {
@@ -382,7 +372,7 @@ fn planes_from_frames(
 }
 
 fn planes_from_handles(
-    trims: &[crate::families::standard::topology::TrimRecord],
+    trims: &[crate::trim_packet::TrimRecord],
     vertices: &[[f64; 3]],
 ) -> Option<Vec<Plane>> {
     let mut planes = Vec::with_capacity(trims.len());

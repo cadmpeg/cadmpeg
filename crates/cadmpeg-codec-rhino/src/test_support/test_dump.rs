@@ -839,11 +839,11 @@ pub(crate) fn minimal_document(version: &str, tables: &[Vec<u8>]) -> Vec<u8> {
     bytes
 }
 
-pub(crate) fn metadata_record(typecode: u32, data: Vec<u8>) -> (Vec<u8>, crate::container::Record) {
+pub(crate) fn metadata_record(typecode: u32, data: Vec<u8>) -> (Vec<u8>, crate::records::Record) {
     let length = data.len();
     (
         data,
-        crate::container::Record::long(typecode, 0..length, 0..length),
+        crate::records::Record::long(typecode, 0..length, 0..length),
     )
 }
 

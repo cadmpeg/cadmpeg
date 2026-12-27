@@ -594,6 +594,80 @@ fn assembly_walks_occurrences_and_counts_a_bom() {
 }
 
 #[test]
+fn assembly_names_a_prototype_with_a_blank_label_by_its_source_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut document = assembly_document();
+    let bolt = document
+        .model
+        .product_definitions
+        .iter_mut()
+        .find(|definition| definition.label.as_deref() == Some("Bolt"))
+        .unwrap();
+    bolt.label = Some("   ".to_owned());
+    bolt.source_name = Some("bolt".to_owned());
+    let path = save(dir.path(), "blank.cadir.json", document);
+    let (header, rows) = table(&query_ok(&["query", "assembly", path.to_str().unwrap()]));
+    let bolt = id::<OccurrenceId>("occurrence", "bolt");
+    let row = find_row(&header, &rows, "id", bolt.as_str());
+    assert_eq!(cell(&header, row, "prototype_name"), "bolt");
+}
+
+#[test]
+fn assembly_lists_each_cycle_of_definitions_that_no_root_reaches() {
+    let dir = tempfile::tempdir().unwrap();
+    let definition = |key: &str, placed: &[&str]| {
+        let mut definition = embedded(key, key);
+        definition.occurrences = placed.iter().map(|key| id("occurrence", key)).collect();
+        definition
+    };
+    let places = |key: &str, prototype: &str| {
+        occurrence(
+            key,
+            id("product-definition", prototype),
+            Transform::identity(),
+        )
+    };
+    let listed = |name: &str, more: Vec<ProductDefinition>, placed: Vec<Occurrence>| {
+        let mut document = CadIr::empty();
+        document.model.product_definitions = vec![
+            definition("a", &["a-b"]),
+            definition("aa", &[]),
+            definition("b", &["b-a", "b-leaf"]),
+            definition("c", &["c-d"]),
+            definition("d", &["d-c"]),
+        ];
+        document.model.product_definitions.extend(more);
+        document.model.occurrences = vec![
+            places("a-b", "b"),
+            places("b-a", "a"),
+            places("b-leaf", "aa"),
+            places("c-d", "d"),
+            places("d-c", "c"),
+        ];
+        document.model.occurrences.extend(placed);
+        let path = save(dir.path(), name, document);
+        let (header, rows) = table(&query_ok(&["query", "assembly", path.to_str().unwrap()]));
+        rows.iter()
+            .map(|row| {
+                let (_, key) = cell(&header, row, "id").rsplit_once('#').unwrap();
+                key.to_owned()
+            })
+            .collect::<Vec<_>>()
+    };
+    let expected = ["a-b", "b-a", "b-leaf", "c-d", "d-c"];
+    assert_eq!(listed("cycles.cadir.json", vec![], vec![]), expected);
+    let root = vec![root_part("root", "Root")];
+    assert_eq!(listed("beside-a-root.cadir.json", root, vec![]), expected);
+
+    let above = vec![definition("y", &["y-z"]), definition("z", &["z-y", "z-b"])];
+    let placed = vec![places("y-z", "z"), places("z-y", "y"), places("z-b", "b")];
+    assert_eq!(
+        listed("cycle-above-a-cycle.cadir.json", above, placed),
+        ["c-d", "d-c", "y-z", "z-y", "z-b", "b-a", "a-b", "b-leaf"]
+    );
+}
+
+#[test]
 fn dependents_lists_downstream_and_upstream_reads() {
     let dir = tempfile::tempdir().unwrap();
     let path = save(dir.path(), "dependents.cadir.json", dependents_document());

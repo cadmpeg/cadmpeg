@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Scoped lookup of borrowed identity text.
 
-use std::collections::{hash_map::Entry, HashMap};
+use std::collections::{hash_map::Entry, BTreeSet, HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
 
 /// Fast deterministic hasher for bounded internal document identity tables.
@@ -85,6 +85,7 @@ struct FlatStrSlot<'a, V> {
 }
 
 pub(crate) struct FlatStrMap<'a, V> {
+    tags: Vec<u8>,
     slots: Vec<Option<FlatStrSlot<'a, V>>>,
     len: usize,
 }
@@ -98,9 +99,15 @@ impl<V> Default for FlatStrMap<'_, V> {
 impl<'a, V> FlatStrMap<'a, V> {
     pub(crate) const fn new() -> Self {
         Self {
+            tags: Vec::new(),
             slots: Vec::new(),
             len: 0,
         }
+    }
+
+    #[inline]
+    fn tag(hash: u64) -> u8 {
+        u8::try_from((hash >> 56) & 0x7f).unwrap_or(0) | 0x80
     }
 
     pub(crate) fn with_capacity(capacity: usize) -> Self {
@@ -114,7 +121,12 @@ impl<'a, V> FlatStrMap<'a, V> {
         let cap = target.checked_next_power_of_two().unwrap_or(8);
         let mut slots = Vec::with_capacity(cap);
         slots.resize_with(cap, || None);
-        Self { slots, len: 0 }
+        let tags = vec![0_u8; slots.len()];
+        Self {
+            tags,
+            slots,
+            len: 0,
+        }
     }
 
     #[inline]
@@ -133,14 +145,17 @@ impl<'a, V> FlatStrMap<'a, V> {
         };
         let mut new_slots = Vec::with_capacity(new_cap);
         new_slots.resize_with(new_cap, || None);
+        let mut new_tags = vec![0_u8; new_slots.len()];
         let mask = new_cap - 1;
         for slot in self.slots.drain(..).flatten() {
             let mut idx = Self::slot_index(slot.hash, mask);
-            while new_slots[idx].is_some() {
+            while new_tags[idx] != 0 {
                 idx = (idx + 1) & mask;
             }
+            new_tags[idx] = Self::tag(slot.hash);
             new_slots[idx] = Some(slot);
         }
+        self.tags = new_tags;
         self.slots = new_slots;
     }
 
@@ -167,18 +182,26 @@ impl<'a, V> FlatStrMap<'a, V> {
 
     #[inline]
     pub(crate) fn get_with_hash(&self, key: &str, hash: u64) -> Option<&V> {
-        if self.slots.is_empty() {
+        if self.tags.is_empty() {
             return None;
         }
-        let mask = self.slots.len() - 1;
+        let mask = self.tags.len() - 1;
+        let tag = Self::tag(hash);
         let mut idx = Self::slot_index(hash, mask);
         loop {
-            let slot = self.slots[idx].as_ref()?;
-            if slot.hash == hash
-                && slot.key.len() == key.len()
-                && (std::ptr::eq(slot.key.as_ptr(), key.as_ptr()) || slot.key == key)
-            {
-                return Some(&slot.value);
+            let cur = self.tags[idx];
+            if cur == 0 {
+                return None;
+            }
+            if cur == tag {
+                if let Some(slot) = self.slots[idx].as_ref() {
+                    if slot.hash == hash
+                        && slot.key.len() == key.len()
+                        && (std::ptr::eq(slot.key.as_ptr(), key.as_ptr()) || slot.key == key)
+                    {
+                        return Some(&slot.value);
+                    }
+                }
             }
             idx = (idx + 1) & mask;
         }
@@ -191,24 +214,28 @@ impl<'a, V> FlatStrMap<'a, V> {
 
     pub(crate) fn insert_with_hash(&mut self, key: &'a str, hash: u64, value: V) -> Option<V> {
         self.ensure_space();
-        let mask = self.slots.len() - 1;
+        let mask = self.tags.len() - 1;
+        let tag = Self::tag(hash);
         let mut idx = Self::slot_index(hash, mask);
         loop {
-            match &mut self.slots[idx] {
-                Some(slot)
+            let cur = self.tags[idx];
+            if cur == 0 {
+                self.tags[idx] = tag;
+                self.slots[idx] = Some(FlatStrSlot { hash, key, value });
+                self.len += 1;
+                return None;
+            }
+            if cur == tag {
+                if let Some(slot) = self.slots[idx].as_mut() {
                     if slot.hash == hash
                         && slot.key.len() == key.len()
-                        && (std::ptr::eq(slot.key.as_ptr(), key.as_ptr()) || slot.key == key) =>
-                {
-                    return Some(std::mem::replace(&mut slot.value, value));
-                }
-                Some(_) => idx = (idx + 1) & mask,
-                empty @ None => {
-                    *empty = Some(FlatStrSlot { hash, key, value });
-                    self.len += 1;
-                    return None;
+                        && (std::ptr::eq(slot.key.as_ptr(), key.as_ptr()) || slot.key == key)
+                    {
+                        return Some(std::mem::replace(&mut slot.value, value));
+                    }
                 }
             }
+            idx = (idx + 1) & mask;
         }
     }
 
@@ -229,26 +256,31 @@ impl<'a, V> FlatStrMap<'a, V> {
         value: impl FnOnce() -> V,
     ) -> &mut V {
         self.ensure_space();
-        let mask = self.slots.len() - 1;
+        let mask = self.tags.len() - 1;
+        let tag = Self::tag(hash);
         let mut idx = Self::slot_index(hash, mask);
         let target_idx = loop {
-            match &self.slots[idx] {
-                Some(slot)
+            let cur = self.tags[idx];
+            if cur == 0 {
+                break idx;
+            }
+            if cur == tag {
+                if let Some(slot) = self.slots[idx].as_ref() {
                     if slot.hash == hash
                         && slot.key.len() == key.len()
-                        && (std::ptr::eq(slot.key.as_ptr(), key.as_ptr()) || slot.key == key) =>
-                {
-                    break idx;
+                        && (std::ptr::eq(slot.key.as_ptr(), key.as_ptr()) || slot.key == key)
+                    {
+                        break idx;
+                    }
                 }
-                Some(_) => idx = (idx + 1) & mask,
-                None => break idx,
             }
+            idx = (idx + 1) & mask;
         };
-        let slot = &mut self.slots[target_idx];
-        if slot.is_none() {
+        if self.tags[target_idx] == 0 {
+            self.tags[target_idx] = tag;
             self.len += 1;
         }
-        &mut slot
+        &mut self.slots[target_idx]
             .get_or_insert_with(|| FlatStrSlot {
                 hash,
                 key,
@@ -277,6 +309,18 @@ impl<T> IdentitySet for BorrowedIdentities<'_, T> {
 impl IdentitySet for super::ModelIndex<'_> {
     fn contains(&self, id: &str) -> bool {
         super::ModelIndex::contains(self, id, super::StandardIndex)
+    }
+}
+
+impl IdentitySet for BTreeSet<&str> {
+    fn contains(&self, id: &str) -> bool {
+        self.contains(id)
+    }
+}
+
+impl IdentitySet for HashSet<&str, FastBuildHasher> {
+    fn contains(&self, id: &str) -> bool {
+        self.contains(id)
     }
 }
 

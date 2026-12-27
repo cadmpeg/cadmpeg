@@ -22,7 +22,7 @@ fn assert_first_candidate_refused(native: &CatiaNative) {
                 ctx,
                 &crate::native::named_records::NamedRecords::new(&[], native),
                 native,
-                &crate::decode::ModelingGraphScope::Unscoped,
+                &crate::object_graph::ModelingGraphScope::Unscoped,
                 None,
             )
         else {

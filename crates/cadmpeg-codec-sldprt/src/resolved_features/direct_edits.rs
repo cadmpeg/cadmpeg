@@ -136,12 +136,6 @@ pub(super) fn move_body_translation_record(
     candidate
 }
 
-pub(super) fn move_body_selection_at(payload: &[u8], offset: usize) -> Option<Vec<u32>> {
-    move_body_translation_record(payload, offset, payload.len(), u64_from_index(offset))
-        .filter(|record| record.selection_offset == offset)
-        .map(|record| record.local_body_ids)
-}
-
 pub(crate) fn enrich_history_move_face_translations(
     histories: &mut [crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],

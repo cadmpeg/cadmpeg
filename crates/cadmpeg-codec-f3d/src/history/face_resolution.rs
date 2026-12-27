@@ -10,9 +10,11 @@ use super::topology_cache::TopologyQueryCache;
 use super::{
     EPS_HISTORY_CYCLIC_POINT_SUBSEQUENCE_E12, EPS_HISTORY_RESOLVE_THREAD_FACE_BY_TRANSITION_E9,
 };
-use cadmpeg_f3d_native::history_records::sole_relation_members;
+use cadmpeg_f3d_native::history_records::body_index::CompleteBodyIndex;
+use cadmpeg_f3d_native::history_records::fast_map::FastSet;
 use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, AsmHistory};
 use std::collections::{BTreeSet, HashSet};
+use std::hash::BuildHasher;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum DraftSurfaceGeometry {
@@ -113,7 +115,7 @@ pub(super) fn resolve_draft_face_by_surface_transition(
     {
         return None;
     }
-    let mut candidate_slots = HashSet::new();
+    let mut candidate_slots = FastSet::default();
     for face in operand
         .candidate_faces
         .iter()
@@ -178,13 +180,13 @@ pub(super) fn resolve_draft_face_by_surface_transition(
     changed
 }
 
-pub(super) fn resolve_pattern_face_by_surface_radius(
+pub(super) fn resolve_pattern_face_by_surface_radius<S: BuildHasher>(
     candidates: &[cadmpeg_ir::ids::FaceId],
     preceding: &cadmpeg_f3d_native::history_records::AsmHistoricalTopology,
     result: &cadmpeg_f3d_native::history_records::AsmHistoricalTopology,
-    changed_faces: &HashSet<i64>,
+    changed_faces: &HashSet<i64, S>,
 ) -> Option<i64> {
-    let mut candidate_faces = HashSet::new();
+    let mut candidate_faces = FastSet::default();
     for face in candidates
         .iter()
         .filter_map(|face| stable_ref(face.as_str()))
@@ -195,7 +197,7 @@ pub(super) fn resolve_pattern_face_by_surface_radius(
         return None;
     }
     let mut result_radius = None;
-    let mut bound_candidates = HashSet::new();
+    let mut bound_candidates = FastSet::default();
     for binding in result
         .face_surfaces
         .iter()
@@ -271,12 +273,12 @@ pub(crate) fn effective_faces(
     }
 }
 
-pub(super) fn resolve_thread_face_by_transition(
+pub(super) fn resolve_thread_face_by_transition<S: BuildHasher>(
     scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
     candidates: &[cadmpeg_ir::ids::FaceId],
     history: &AsmHistory,
     topology: &AsmHistoricalTopology,
-    changed_faces: &HashSet<i64>,
+    changed_faces: &HashSet<i64, S>,
 ) -> Option<(i64, bool)> {
     let construction = scope.thread_construction()?;
     let source = historical_brep_source(&history.id)?;
@@ -340,10 +342,10 @@ pub(super) fn resolve_thread_face_by_transition(
     sole(cylinders.iter().map(|(face, _)| *face).collect()).map(|face| (face, true))
 }
 
-pub(super) fn grouped_reference_face_candidate(
+pub(super) fn grouped_reference_face_candidate<S: BuildHasher>(
     operand: &cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
     topology: &AsmHistoricalTopology,
-    changed_faces: &HashSet<i64>,
+    changed_faces: &HashSet<i64, S>,
 ) -> Option<cadmpeg_ir::ids::FaceId> {
     if operand.recipe_kind
         != cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::BoundedFace
@@ -407,7 +409,7 @@ pub(super) fn resolve_bounded_face_recipe_target<'a>(
         target_candidates.insert(face);
     }
     for reference in first_clause.iter().skip(1) {
-        let mut candidates = HashSet::new();
+        let mut candidates = FastSet::default();
         for face in effective_faces(reference)
             .iter()
             .filter_map(|face| stable_ref(face.as_str()))
@@ -418,32 +420,16 @@ pub(super) fn resolve_bounded_face_recipe_target<'a>(
         target_candidates.retain(|face| candidates.contains(face));
     }
     let mut construction_faces = Vec::new();
-    'bodies: for body in inserted_bodies {
-        let Some(regions) = sole_relation_members(&result.body_regions, *body) else {
-            continue;
-        };
-        let mut unique = None;
-        let mut ambiguous = false;
-        for region in regions {
-            let Some(shells) = sole_relation_members(&result.region_shells, *region) else {
-                continue 'bodies;
-            };
-            for shell in shells {
-                let Some(faces) = sole_relation_members(&result.shell_faces, *shell) else {
-                    continue 'bodies;
-                };
-                for face in faces {
-                    if unique.is_some_and(|prior| prior != *face) {
-                        ambiguous = true;
-                    }
-                    unique = Some(*face);
-                }
-            }
-        }
-        if !ambiguous {
-            if let Some(face) = unique {
-                construction_faces.push(face);
-            }
+    let result_bodies = CompleteBodyIndex::new(result);
+    for body in inserted_bodies {
+        if let Some([face]) = result_bodies
+            .relation_faces(
+                cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind::Body,
+                *body,
+            )
+            .as_deref()
+        {
+            construction_faces.push(*face);
         }
     }
     if construction_faces.is_empty() {
@@ -567,10 +553,10 @@ pub(super) enum LegacyFaceResolution {
     Active(cadmpeg_ir::ids::FaceId),
 }
 
-pub(super) fn select_legacy_extrude_face_candidate(
+pub(super) fn select_legacy_extrude_face_candidate<S: BuildHasher>(
     mut candidates: Vec<cadmpeg_ir::ids::FaceId>,
     topology: &AsmHistoricalTopology,
-    changed_faces: &HashSet<i64>,
+    changed_faces: &HashSet<i64, S>,
     history_source: Option<&str>,
 ) -> Option<LegacyFaceResolution> {
     for changed_only in [true, false] {
@@ -609,10 +595,10 @@ pub(super) fn select_legacy_extrude_face_candidate(
     }
 }
 
-pub(super) fn resolve_direct_face_recipe_clauses(
+pub(super) fn resolve_direct_face_recipe_clauses<S: BuildHasher>(
     references: &[cadmpeg_f3d_native::records::dimensions::DesignRecipeReference],
     topology: &cadmpeg_f3d_native::history_records::AsmHistoricalTopology,
-    changed_faces: &HashSet<i64>,
+    changed_faces: &HashSet<i64, S>,
 ) -> Vec<i64> {
     let mut clauses = Vec::<(
         u64,
@@ -634,14 +620,14 @@ pub(super) fn resolve_direct_face_recipe_clauses(
     let topology_faces = cadmpeg_f3d_native::history_records::FamilySlots::new(&topology.faces);
     let mut resolved = Vec::new();
     for (_, _, references) in clauses {
-        let mut intersection = None::<HashSet<i64>>;
+        let mut intersection = None::<FastSet<i64>>;
         for reference in references {
             let candidates = if reference.candidate_faces.is_empty() {
                 &reference.alternate_selector_faces
             } else {
                 &reference.candidate_faces
             };
-            let mut eligible = HashSet::new();
+            let mut eligible = FastSet::default();
             for face in candidates
                 .iter()
                 .filter_map(|face| stable_ref(face.as_str()))

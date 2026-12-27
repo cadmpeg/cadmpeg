@@ -28,7 +28,7 @@ use crate::design::selection::{OrderedSelection, PickContext, PickDomain, PickTa
 use crate::report::check::Finding;
 
 use super::super::names::{layout_coordinates, literal_count, stated_count, LayoutCoordinates};
-use super::super::records::{DesignRecords, MemberKey};
+use crate::queries::design::{DesignRecords, MemberKey};
 
 #[derive(Clone, Copy)]
 pub(super) struct RunKind {
@@ -74,7 +74,7 @@ type Binds<'a> = &'a dyn Fn(&str) -> bool;
 fn seed_bindings<'a>(index: &DesignRecords<'a>, seeds: &[&'a Feature]) -> BTreeSet<String> {
     let mut held = BTreeSet::new();
     for seed in seeds {
-        let definition = super::wire_strings(&seed.definition);
+        let definition = crate::string_values::strings_in(&seed.definition);
         let mut sketches: BTreeSet<&str> = index
             .owned_sketches(seed.id.as_str())
             .iter()
@@ -87,10 +87,10 @@ fn seed_bindings<'a>(index: &DesignRecords<'a>, seeds: &[&'a Feature]) -> BTreeS
         }
         for sketch in sketches {
             for constraint in index.sketch_constraints(sketch) {
-                held.extend(super::wire_strings(&constraint.relation));
+                held.extend(crate::string_values::strings_in(&constraint.relation));
             }
             for entity in index.sketch_entities_of(sketch) {
-                held.extend(super::wire_strings(&entity.definition));
+                held.extend(crate::string_values::strings_in(&entity.definition));
             }
         }
         held.extend(definition);

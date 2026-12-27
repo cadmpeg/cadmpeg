@@ -193,7 +193,7 @@ anchor = "archive version >= 50  length = 8, u64 file_size"
 
 [[record]]
 name = "class_uuid_chunk_body"
-parsed_by = "crates/cadmpeg-codec-rhino/src/objects.rs"
+parsed_by = "crates/cadmpeg-codec-rhino/src/class_wrapper.rs"
 kind = "byte"
 section = "7"
 anchor = "The UUID chunk has declared body length 20 in V2+: sixteen UUID bytes and four checksum bytes."

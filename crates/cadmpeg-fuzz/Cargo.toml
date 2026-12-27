@@ -24,7 +24,8 @@ unreachable_pub = "forbid"
 [features]
 default = [
   "alibre", "solidedge", "ironcad", "f3d", "inventor", "freecad", "sldprt", "catia", "creo", "nx",
-  "rhino", "iges", "sat", "pvz", "edrawings", "usd", "step", "solidcraft", "shapr3d", "skp", "vwx", "prc", "rvt", "dwg", "zw3d", "plasticity", "xt", "3dxml", "jt",
+  "rhino", "iges", "sat", "pvz", "edrawings", "usd", "step", "solidcraft", "shapr3d", "skp", "vwx", "prc", "rvt", "dwg", "zw3d", "plasticity", "dgn", "xt", "3dxml", "jt",
+  "onshape",
 ]
 alibre = ["dep:cadmpeg-codec-alibre"]
 f3d = ["dep:cadmpeg-codec-f3d"]
@@ -52,9 +53,11 @@ rvt = ["dep:cadmpeg-codec-rvt"]
 dwg = ["dep:cadmpeg-codec-dwg"]
 zw3d = ["dep:cadmpeg-codec-zw3d"]
 plasticity = ["dep:cadmpeg-codec-plasticity"]
+dgn = ["dep:cadmpeg-codec-dgn"]
 xt = ["dep:cadmpeg-codec-xt"]
 3dxml = ["dep:cadmpeg-codec-3dxml"]
 jt = ["dep:cadmpeg-codec-jt"]
+onshape = ["dep:cadmpeg-codec-onshape", "step"]
 
 [dependencies]
 libfuzzer-sys = "0.4"
@@ -90,9 +93,11 @@ cadmpeg-codec-rvt = { path = "../cadmpeg-codec-rvt", optional = true }
 cadmpeg-codec-dwg = { path = "../cadmpeg-codec-dwg", optional = true }
 cadmpeg-codec-zw3d = { path = "../cadmpeg-codec-zw3d", optional = true }
 cadmpeg-codec-plasticity = { path = "../cadmpeg-codec-plasticity", optional = true }
+cadmpeg-codec-dgn = { path = "../cadmpeg-codec-dgn", optional = true }
 cadmpeg-codec-xt = { path = "../cadmpeg-codec-xt", optional = true }
 cadmpeg-codec-3dxml = { path = "../cadmpeg-codec-3dxml", optional = true }
 cadmpeg-codec-jt = { path = "../cadmpeg-codec-jt", optional = true }
+cadmpeg-codec-onshape = { path = "../cadmpeg-codec-onshape", optional = true }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 flate2 = "1"
 crc32fast = "1"
@@ -100,10 +105,12 @@ crc32fast = "1"
 [[bin]]
 name = "generate_seeds"
 path = "src/bin/generate_seeds.rs"
+required-features = ["f3d"]
 
 [[bin]]
 name = "generate_comprehensive_seeds"
 path = "src/bin/generate_comprehensive_seeds.rs"
+required-features = ["nx"]
 
 [[bin]]
 name = "generate_fcstd_seeds"
@@ -595,10 +602,12 @@ bench = false
 [[bin]]
 name = "generate_all_seeds"
 path = "src/bin/generate_all_seeds.rs"
+required-features = ["f3d"]
 
 [[bin]]
 name = "generate_submodule_seeds"
 path = "src/bin/generate_submodule_seeds.rs"
+required-features = ["step"]
 
 [[bin]]
 name = "generate_rhino_seeds"
@@ -987,6 +996,14 @@ bench = false
 required-features = ["plasticity"]
 
 [[bin]]
+name = "dgn_codec"
+path = "fuzz_targets/dgn_codec.rs"
+test = false
+doc = false
+bench = false
+required-features = ["dgn"]
+
+[[bin]]
 name = "xt_codec"
 path = "fuzz_targets/xt_codec.rs"
 test = false
@@ -1001,6 +1018,22 @@ test = false
 doc = false
 bench = false
 required-features = ["jt"]
+
+[[bin]]
+name = "xt_roundtrip"
+path = "fuzz_targets/xt_roundtrip.rs"
+test = false
+doc = false
+bench = false
+required-features = ["xt"]
+
+[[bin]]
+name = "onshape_codec"
+path = "fuzz_targets/onshape_codec.rs"
+test = false
+doc = false
+bench = false
+required-features = ["onshape"]
 
 [[bin]]
 name = "alibre_codec"

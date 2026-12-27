@@ -248,6 +248,9 @@ impl EncoderBackend for F3dCodec {
     }
 }
 
+#[doc(hidden)]
+pub mod fuzz;
+
 #[cfg(test)]
 mod golden_tests;
 #[cfg(test)]

@@ -1,10 +1,10 @@
-use super::CatiaFieldToken::{Tag, Wide};
 use super::{CatiaFeatureContainer, CatiaFeatureMember, CatiaFeatureReference, CatiaSegmentValue};
 use crate::native::CatiaNative;
 use crate::test_support::test_feature_tree::{
     compact, escaped, part, stream, stream_with_catalog, wide, CATALOG, CURRENT_FEATURE, FTR_LIST,
     MAIN_TOOL, MECHANICAL_PART, PAD, REFERENCE_PLANES,
 };
+use crate::wire::tokens::CatiaFieldToken::{Tag, Wide};
 
 fn container(native: &CatiaNative, entity_id: u32) -> &CatiaFeatureContainer {
     native

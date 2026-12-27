@@ -16,17 +16,69 @@ use crate::loss::VwxLossCode;
 use crate::snappy::{self, FramingSummary};
 
 pub(crate) const OUTER_HEADER_LEN: usize = 0x94;
+pub(crate) const LEGACY_OUTER_HEADER_LEN: usize = 0x54;
 const OUTER_HEADER_LEN_U32: u32 = 0x94;
+const LEGACY_OUTER_HEADER_LEN_U32: u32 = 0x54;
 const HEADER_TAG_0C: [u8; 2] = [0x00, 0x20];
 const VECTORWORKS_MARKER: &[u8; 12] = b"VectorWorks\0";
 const VERSION_BANNER_LEN: usize = 0x12;
 const BUILD_FIELD_LEN: usize = 0x12;
 
-/// Body stream compression mode recorded at offset `0x90`.
+/// Outer header framing variant identified by the length field at `0x08`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HeaderKind {
+    Modern148,
+    Legacy84,
+}
+
+impl HeaderKind {
+    pub(crate) const fn len(self) -> usize {
+        match self {
+            Self::Modern148 => OUTER_HEADER_LEN,
+            Self::Legacy84 => LEGACY_OUTER_HEADER_LEN,
+        }
+    }
+
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::Modern148 => "modern-148",
+            Self::Legacy84 => "legacy-84",
+        }
+    }
+}
+
+/// Body byte order and flags recorded at offset `0x38`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BodyEndianness {
+    Little,
+    Big,
+    Unknown(u16),
+}
+
+impl BodyEndianness {
+    pub(crate) fn from_flags(flags: u16) -> Self {
+        match flags {
+            0x0100 => Self::Little,
+            0x0000 => Self::Big,
+            other => Self::Unknown(other),
+        }
+    }
+
+    pub(crate) fn label(self) -> String {
+        match self {
+            Self::Little => "little".to_owned(),
+            Self::Big => "big".to_owned(),
+            Self::Unknown(flag) => format!("unknown(0x{flag:04x})"),
+        }
+    }
+}
+
+/// Body stream compression mode recorded at offset `0x90` in 148-byte headers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BodyCompression {
     Uncompressed,
     SnappyBlocks,
+    LegacyUnspecified,
     Unknown(u16),
 }
 
@@ -35,22 +87,25 @@ impl BodyCompression {
         match self {
             Self::Uncompressed => "uncompressed".to_owned(),
             Self::SnappyBlocks => "snappy".to_owned(),
+            Self::LegacyUnspecified => "legacy-unspecified".to_owned(),
             Self::Unknown(flag) => format!("unknown({flag})"),
         }
     }
 }
 
-/// Parsed fields of the 148-byte big-endian outer header.
+/// Parsed fields of the big-endian outer header.
 ///
 /// Bytes `0x20..0x2e` (license/serial prefix) are intentionally never read,
 /// retained, or emitted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct OuterHeader {
+    pub(crate) kind: HeaderKind,
     pub(crate) doc_header_len: u32,
     pub(crate) version_banner: String,
     pub(crate) format_version: u32,
     pub(crate) body_flags: u16,
-    pub(crate) declared_file_len: u32,
+    pub(crate) endianness: BodyEndianness,
+    pub(crate) declared_file_len: Option<u32>,
     pub(crate) build: Option<String>,
     pub(crate) compression: BodyCompression,
 }
@@ -59,6 +114,7 @@ pub(crate) struct OuterHeader {
 #[derive(Debug)]
 pub(crate) struct OpenedDocument<'a> {
     pub(crate) header: OuterHeader,
+    pub(crate) doc_view: View<'a>,
     pub(crate) body_raw: View<'a>,
     pub(crate) snappy_framing: Option<FramingSummary>,
     pub(crate) losses: Vec<LossNote>,
@@ -83,8 +139,9 @@ pub(crate) fn open<'a>(
         CodecError::WrongFormat("input does not start with a Vectorworks `.vwx` header".into())
     })?;
 
+    let outer_len = header.kind.len();
     let doc_len = index_from_u32(header.doc_header_len);
-    let body_start = OUTER_HEADER_LEN.checked_add(doc_len).ok_or_else(|| {
+    let body_start = outer_len.checked_add(doc_len).ok_or_else(|| {
         CodecError::Malformed("Vectorworks document header length overflows address space".into())
     })?;
     let total_len = root.window().len();
@@ -96,7 +153,7 @@ pub(crate) fn open<'a>(
 
     let doc_start = root
         .start()
-        .checked_add(OUTER_HEADER_LEN)
+        .checked_add(outer_len)
         .ok_or_else(|| CodecError::Malformed("Vectorworks header offset overflow".into()))?;
     let body_abs = root
         .start()
@@ -111,25 +168,33 @@ pub(crate) fn open<'a>(
 
     let mut losses = Vec::new();
 
-    let mut doc_cursor = doc_view;
-    match doc_cursor.u32_le() {
-        Some(doc_len_le) if doc_len_le == header.doc_header_len => {}
-        Some(doc_len_le) => losses.push(VwxLossCode::ContainerNoncanonical.note(format!(
-            "document header record length ({doc_len_le}) disagrees with outer header ({})",
-            header.doc_header_len
-        ))),
-        None => losses.push(VwxLossCode::ContainerNoncanonical.note(format!(
-            "document header record ({} bytes) is shorter than its 4-byte length prefix",
-            header.doc_header_len
-        ))),
+    if header.kind == HeaderKind::Modern148 {
+        let mut doc_cursor = doc_view;
+        match doc_cursor.u32_le() {
+            Some(doc_len_le) if doc_len_le == header.doc_header_len => {}
+            Some(doc_len_le) => losses.push(VwxLossCode::ContainerNoncanonical.note(format!(
+                "document header record length ({doc_len_le}) disagrees with outer header ({})",
+                header.doc_header_len
+            ))),
+            None => losses.push(VwxLossCode::ContainerNoncanonical.note(format!(
+                "document header record ({} bytes) is shorter than its 4-byte length prefix",
+                header.doc_header_len
+            ))),
+        }
+    } else {
+        losses.push(VwxLossCode::LayoutUnsupported.note(format!(
+            "legacy 84-byte outer header (format version {}) framing is not yet supported for body decoding",
+            header.format_version
+        )));
     }
 
-    let actual_len = u64_from_index(total_len);
-    if u64::from(header.declared_file_len) != actual_len {
-        losses.push(VwxLossCode::ContainerNoncanonical.note(format!(
-            "outer header declares file length {} bytes for {actual_len}-byte input",
-            header.declared_file_len
-        )));
+    if let Some(declared_file_len) = header.declared_file_len {
+        let actual_len = u64_from_index(total_len);
+        if u64::from(declared_file_len) != actual_len {
+            losses.push(VwxLossCode::ContainerNoncanonical.note(format!(
+                "outer header declares file length {declared_file_len} bytes for {actual_len}-byte input"
+            )));
+        }
     }
 
     let snappy_framing = match header.compression {
@@ -143,11 +208,14 @@ pub(crate) fn open<'a>(
             }
             Some(framing)
         }
-        BodyCompression::Uncompressed | BodyCompression::Unknown(_) => None,
+        BodyCompression::Uncompressed
+        | BodyCompression::LegacyUnspecified
+        | BodyCompression::Unknown(_) => None,
     };
 
     Ok(OpenedDocument {
         header,
+        doc_view,
         body_raw,
         snappy_framing,
         losses,
@@ -164,12 +232,20 @@ pub(crate) fn summary(
 
     let mut header_attrs = BTreeMap::new();
     header_attrs.insert(
+        "header_kind".to_owned(),
+        opened.header.kind.label().to_owned(),
+    );
+    header_attrs.insert(
         "version_banner".to_owned(),
         opened.header.version_banner.clone(),
     );
     header_attrs.insert(
         "format_version".to_owned(),
         opened.header.format_version.to_string(),
+    );
+    header_attrs.insert(
+        "body_endianness".to_owned(),
+        opened.header.endianness.label(),
     );
     header_attrs.insert("compression".to_owned(), opened.header.compression.label());
     if let Some(build) = &opened.header.build {
@@ -182,6 +258,7 @@ pub(crate) fn summary(
         match opened.header.compression {
             BodyCompression::Uncompressed => "raw".to_owned(),
             BodyCompression::SnappyBlocks => "snappy-blocks".to_owned(),
+            BodyCompression::LegacyUnspecified => "legacy-unspecified".to_owned(),
             BodyCompression::Unknown(flag) => format!("unknown({flag})"),
         },
     );
@@ -203,7 +280,7 @@ pub(crate) fn summary(
             role: ContainerRole::Metadata,
             storage: EntryStorage::verbatim(
                 VerbatimLabel::Stored,
-                u64_from_index(OUTER_HEADER_LEN),
+                u64_from_index(opened.header.kind.len()),
             ),
             attributes: header_attrs,
         },
@@ -228,8 +305,9 @@ pub(crate) fn summary(
     ];
 
     let mut notes = vec![format!(
-        "Vectorworks document ({}, format version {}, compression {})",
+        "Vectorworks document ({}, header {}, format version {}, compression {})",
         opened.header.version_banner,
+        opened.header.kind.label(),
         opened.header.format_version,
         opened.header.compression.label()
     )];
@@ -272,7 +350,7 @@ pub(crate) fn declared_entries(header: &OuterHeader) -> Vec<(NonBlankString, Str
 }
 
 fn parse_outer_header(mut cursor: View<'_>) -> Option<OuterHeader> {
-    if cursor.remaining() < OUTER_HEADER_LEN {
+    if cursor.remaining() < LEGACY_OUTER_HEADER_LEN {
         return None;
     }
 
@@ -280,11 +358,15 @@ fn parse_outer_header(mut cursor: View<'_>) -> Option<OuterHeader> {
     let reserved_04 = cursor.u32_be()?; // 0x04..0x08
     let outer_hdr_len = cursor.u32_be()?; // 0x08..0x0c
     let tag_0c = cursor.array::<2>()?; // 0x0c..0x0e
-    if doc_header_len == 0
-        || reserved_04 != 0
-        || outer_hdr_len != OUTER_HEADER_LEN_U32
-        || tag_0c != HEADER_TAG_0C
-    {
+    let kind = match outer_hdr_len {
+        OUTER_HEADER_LEN_U32 => HeaderKind::Modern148,
+        LEGACY_OUTER_HEADER_LEN_U32 => HeaderKind::Legacy84,
+        _ => return None,
+    };
+    if doc_header_len == 0 || reserved_04 != 0 || tag_0c != HEADER_TAG_0C {
+        return None;
+    }
+    if cursor.remaining() < kind.len().checked_sub(0x0e)? {
         return None;
     }
 
@@ -299,15 +381,30 @@ fn parse_outer_header(mut cursor: View<'_>) -> Option<OuterHeader> {
 
     let format_version = cursor.u32_be()?; // 0x34..0x38
     let body_flags = cursor.u16_be()?; // 0x38..0x3a
+    let endianness = BodyEndianness::from_flags(body_flags);
     let magic = cursor.array::<12>()?; // 0x3a..0x46
     if &magic != VECTORWORKS_MARKER {
         return None;
     }
 
+    if kind == HeaderKind::Legacy84 {
+        return Some(OuterHeader {
+            kind,
+            doc_header_len,
+            version_banner,
+            format_version,
+            body_flags,
+            endianness,
+            declared_file_len: None,
+            build: None,
+            compression: BodyCompression::LegacyUnspecified,
+        });
+    }
+
     // Skip 0x46..0x54.
     cursor.skip(0x0e)?;
 
-    let declared_file_len = cursor.u32_be()?; // 0x54..0x58
+    let declared_file_len = Some(cursor.u32_be()?); // 0x54..0x58
 
     // Skip 0x58..0x62.
     cursor.skip(0x0a)?;
@@ -329,10 +426,12 @@ fn parse_outer_header(mut cursor: View<'_>) -> Option<OuterHeader> {
     cursor.skip(2)?;
 
     Some(OuterHeader {
+        kind,
         doc_header_len,
         version_banner,
         format_version,
         body_flags,
+        endianness,
         declared_file_len,
         build,
         compression,

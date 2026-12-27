@@ -4,7 +4,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::drawings::{
     Drawing, DrawingDefinition, DrawingId, DrawingSet, Placed, ProjectionGroup, Sheet, SheetSize,
     Template, View,
@@ -401,12 +400,7 @@ fn owners(definitions: &[ProductDefinition]) -> HashMap<&str, Option<&str>> {
 fn states(ir: &CadIr) -> HashMap<&str, &[BodyId]> {
     let states = ir.design.scopes.iter().flat_map(|scope| &scope.current);
     states
-        .filter_map(|state| match &state.at {
-            Position::After(Member::Feature(feature)) => {
-                Some((feature.as_str(), state.bodies.as_slice()))
-            }
-            _ => None,
-        })
+        .filter_map(|state| Some((state.at.feature()?.as_str(), state.bodies.as_slice())))
         .collect()
 }
 

@@ -11,8 +11,6 @@ use crate::ids::{
     ProductDefinitionId, SurfaceId, VertexId,
 };
 
-pub mod carriers;
-
 /// A model or presentation object assigned to a layer.
 #[derive(
     Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, cadmpeg_derive::DeserializeTagged,

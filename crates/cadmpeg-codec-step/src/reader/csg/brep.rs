@@ -8,6 +8,7 @@
 
 use std::f64::consts::TAU;
 
+use cadmpeg_ir::design::regions::linear_form::Side;
 use cadmpeg_ir::draft::ModelDraft;
 use cadmpeg_ir::geometry::analytic::{
     CircleCurve, ConeSurface, CylinderSurface, LineCurve, PlaneSurface, SphereSurface, TorusSurface,
@@ -590,9 +591,10 @@ pub(super) fn revolve(
         if offset.dot(sweep_direction).abs() > tolerance {
             return Err("the profile plane does not contain the revolution axis".to_owned());
         }
-        if axis.radial(*point).dot(away) < -tolerance {
-            return Err("the profile crosses the revolution axis".to_owned());
-        }
+    }
+    let distances = samples.iter().map(|point| axis.radial(*point).dot(away));
+    if Side::of_values(distances, tolerance) == Side::Both {
+        return Err("the profile crosses the revolution axis".to_owned());
     }
     let profile = meridian(profile, axis, away, tolerance).oriented(sweep_direction.scale(-1.0));
     let full = full_turn(angle);
