@@ -417,10 +417,10 @@ fn unicode_path(bytes: &[u8], at: usize) -> Option<(NonBlankString, usize)> {
         base.checked_add(file_moniker_extension::LEN)?,
         1,
     )?;
-    if size != raw.len().checked_add(EXTENSION_FIXED)? || raw.len() % 2 != 0 {
+    if size != raw.len().checked_add(EXTENSION_FIXED)? {
         return None;
     }
-    let text = crate::utf16le(raw)?;
+    let text = cadmpeg_core::decode::utf16le(raw)?;
     let text = text.trim_end_matches('\0');
     if text.contains('\0') {
         return None;

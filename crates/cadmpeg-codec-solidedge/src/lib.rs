@@ -141,14 +141,6 @@ pub(crate) fn counted_utf16(bytes: &[u8], at: usize) -> Option<(String, usize)> 
     Some((utf16le(raw)?, end))
 }
 
-pub(crate) fn utf16le(bytes: &[u8]) -> Option<String> {
-    let units = bytes
-        .chunks_exact(2)
-        .map(|unit| View::u16_le_at(unit, 0))
-        .collect::<Option<Vec<_>>>()?;
-    String::from_utf16(&units).ok()
-}
-
 #[cfg(test)]
 mod golden_tests;
 #[cfg(test)]

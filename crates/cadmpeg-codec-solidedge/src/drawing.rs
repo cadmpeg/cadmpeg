@@ -1632,7 +1632,9 @@ fn annotation_text(class: &str, bytes: &[u8]) -> Option<String> {
         BALLOON_CLASS => {
             let size = usize::from(View::u16_le_at(bytes, balloon::COUNT)?).checked_mul(2)?;
             let raw = bytes.get(balloon::LEN..)?.get(..size)?;
-            let text = crate::utf16le(raw)?.strip_suffix('\0')?.to_owned();
+            let text = cadmpeg_core::decode::utf16le(raw)?
+                .strip_suffix('\0')?
+                .to_owned();
             if text.contains('\0') {
                 return None;
             }

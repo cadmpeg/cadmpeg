@@ -3,6 +3,7 @@
 use super::{record, rows};
 use crate::native::privacy::{NativeFields, RecordFields};
 use crate::string_values::string_values;
+use cadmpeg_core::decode::utf16le_units;
 use cadmpeg_core::text::{hex_value, is_guid_hyphenated};
 use cadmpeg_core::CodecError;
 use serde_json::Value;
@@ -426,13 +427,7 @@ fn holds_text(hex: &str) -> bool {
         .collect();
     clear_guids(&mut bytes);
     let wide = |from: usize| -> String {
-        let units = bytes
-            .get(from..)
-            .unwrap_or_default()
-            .chunks_exact(2)
-            // endian-exception: reconstructed-scalar
-            .map(|unit| u16::from_le_bytes([unit[0], unit[1]]));
-        char::decode_utf16(units)
+        char::decode_utf16(utf16le_units(bytes.get(from..).unwrap_or_default()))
             .map(|unit| unit.unwrap_or('\0'))
             .collect()
     };

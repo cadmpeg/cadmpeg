@@ -11,14 +11,16 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use cadmpeg_container::compression::inflate_zlib_exact_owned;
-use cadmpeg_core::decode::{u64_from_index, DecodeContext, ExpandSpec, ResourceLimit, View};
+use cadmpeg_core::decode::{
+    u64_from_index, utf16le_lossy, DecodeContext, ExpandSpec, ResourceLimit, View,
+};
 
 use super::declaration::declaration_at;
 use super::layered_map::LayeredMap;
 use super::word::{word_at, Word, CLASS_TAG_BIT, LONG_CLASS_TAG_BIT, LONG_TAG_WORD};
 use crate::archive::clipped;
 use crate::axis_tail::AxisTail;
-use crate::framed_string::{text_range, utf16_units, MARKER};
+use crate::framed_string::{text_range, MARKER};
 use crate::layout::stream_end_trailer;
 use crate::sole::sole;
 
@@ -2323,10 +2325,7 @@ impl<'b> Reader<'b> {
     pub(crate) fn cstring(&mut self) -> Res<String> {
         let text = self.cstring_text()?;
         let end = text.end;
-        let units = utf16_units(self.b.get(text).ok_or(Stop::End(end))?);
-        let value = char::decode_utf16(units)
-            .map(|unit| unit.unwrap_or(char::REPLACEMENT_CHARACTER))
-            .collect::<String>();
+        let value = utf16le_lossy(self.b.get(text).ok_or(Stop::End(end))?);
         self.p = end;
         self.ctx
             .retain_bytes(u64_from_index(value.len()), "retain SLDPRT archive CString")

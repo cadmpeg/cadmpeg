@@ -1053,8 +1053,8 @@ fn item_names(bytes: &[u8], wanted: &BTreeSet<u32>) -> BTreeMap<u32, String> {
         let Some(id) = View::u32_le_at(bytes, end).filter(|id| wanted.contains(id)) else {
             continue;
         };
-        let Some(name) =
-            crate::utf16le(text).and_then(|text| text.strip_suffix('\0').map(str::to_owned))
+        let Some(name) = cadmpeg_core::decode::utf16le(text)
+            .and_then(|text| text.strip_suffix('\0').map(str::to_owned))
         else {
             continue;
         };
