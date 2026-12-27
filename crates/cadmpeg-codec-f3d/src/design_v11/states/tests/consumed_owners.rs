@@ -276,6 +276,7 @@ fn consumed_of(
             pairs,
             bindings,
             body_states: &BTreeSet::new(),
+            evidence: crate::design_v11::states::unchanged::Evidence::default(),
             shared_ids: &shared_ids,
             digests: crate::design_v11::states::DigestCache::default(),
             losses: &mut Vec::new(),

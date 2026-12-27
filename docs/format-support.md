@@ -851,6 +851,7 @@ Feature history (L4), design completeness (L6), and assemblies (L7) are inapplic
 | --- | --- |
 | `xt:writer.occurrence-assumed` | Placement or definition written under an assumption (including a root part naming one body twice). |
 | `xt:writer.pcurve-ends-unreached` | Parameter-space use misses its edge vertices beyond endpoint allowance; pcurve omitted. |
+| `xt:writer.curve-fitted` | Edge curve that states only a construction lacking an XT record, such as the offset of an ellipse, written as a curve fitted to it within the model tolerance. |
 | `xt:writer.pcurve-fitted` | Polar harmonic or polar NURBS pcurve fitted as a non-rational B-curve (`<= 1e-11` residual). |
 | `xt:writer.pcurve-omitted` | Polar pcurve without 3D curves on all edge uses omitted, or pcurve on an edge that states a 3D curve and no tolerance omitted. |
 | `xt:writer.procedural-reduced-to-carrier` | Procedural carrier written as its solved cache. |
@@ -1411,16 +1412,16 @@ See [`formats/ifc.md`](formats/ifc.md) and [`formats/ifc-open-items.md`](formats
 
 **Ladder: L3.**
 
-| Dialect          | Read     | Write |
-| ---------------- | -------- | ----- |
-| `brep:text-v1`   | detected | none  |
-| `brep:text-v2`   | detected | none  |
-| `brep:text-v3`   | detected | none  |
-| `brep:binary-v1` | detected | none  |
-| `brep:binary-v2` | detected | none  |
-| `brep:binary-v3` | detected | none  |
-| `brep:binary-v4` | detected | none  |
-| `brep:unknown`   | refused  | none  |
+| Dialect          | Read     | Write   |
+| ---------------- | -------- | ------- |
+| `brep:text-v1`   | detected | none    |
+| `brep:text-v2`   | detected | none    |
+| `brep:text-v3`   | detected | emitted |
+| `brep:binary-v1` | detected | none    |
+| `brep:binary-v2` | detected | none    |
+| `brep:binary-v3` | detected | none    |
+| `brep:binary-v4` | detected | none    |
+| `brep:unknown`   | refused  | none    |
 
 <!-- /generated: dialects brep -->
 
@@ -1430,7 +1431,7 @@ Exact B-rep topology, analytic/NURBS/procedural curves and surfaces, parameter-s
 
 - **Container and headers:** Detects text V1–V3 (with or without `DBRep_DrawableShape`) and binary V1–V4 headers from stream bytes regardless of whether the filename extension is `.brep` or `.brp`, and reports section table and family counts during `inspect`.
 - **Geometry and topology (Partial):** Transfers solids, shells, faces, loops, coedges, edges, vertices, points, pcurves, analytic/NURBS/procedural curves and surfaces, composed locations, and triangulations via `cadmpeg-brep`, emitting explicit `brep/*` losses for repeated records, unstated surfaces or boundaries, zero-area seam faces, ambiguous or untransferred pcurves, redundant free vertices or wire owners, empty streams, and assumed millimeter units.
-- **Write:** None.
+- **Native write (Partial):** Writes `CASCADE Topology V3` text files (`brep:text-v3`) with every shown placed body through the `cadmpeg-codec-freecad` shape writer supplied by `cadmpeg-registry`.
 
 See [`formats/brep.md`](formats/brep.md) and [`formats/brep-open-items.md`](formats/brep-open-items.md).
 

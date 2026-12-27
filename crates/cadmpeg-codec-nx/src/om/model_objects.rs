@@ -106,7 +106,7 @@ impl ExtLinkTable {
                 Some((
                     ExtLink {
                         section_kind: u8::from(row.kind()),
-                        object_id: row.object().value(),
+                        object_id: row.object().object_number()?,
                     },
                     width,
                 ))
@@ -131,6 +131,23 @@ impl ExtLinkTable {
     pub(crate) fn len(&self) -> usize {
         self.rows.len()
     }
+}
+
+/// Reads an object number.
+pub(super) fn read_state_object_id(bytes: &[u8], at: &mut usize) -> Option<u32> {
+    let token = super::state_index::StateIndexToken::read_at(bytes, *at)?;
+    let number = token.object_number()?;
+    *at += token.raw().len();
+    Some(number)
+}
+
+/// Reads the length of a list that is not empty. The one-byte form is one more
+/// than the length.
+pub(super) fn read_list_len(bytes: &[u8], at: &mut usize) -> Option<usize> {
+    let one_byte = *bytes.get(*at)? < 0x80;
+    usize::from(read_compact_u15(bytes, at)?)
+        .checked_sub(usize::from(one_byte))
+        .filter(|len| *len != 0)
 }
 
 fn read_compact_u15(bytes: &[u8], at: &mut usize) -> Option<u16> {
@@ -597,7 +614,7 @@ pub(crate) fn read_model_ref(bytes: &[u8], at: &mut usize, self_idx: usize) -> O
             *at += 1;
             Some(ModelRef::Null)
         }
-        0x01..=0x7f => {
+        0x00..=0x7f => {
             *at += 1;
             let delta = isize::from(b0) - 0x40;
             let target = self_idx.checked_add_signed(delta)?;
