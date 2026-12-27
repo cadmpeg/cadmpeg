@@ -666,17 +666,19 @@ fn decode_header_chunk(
             .filter(|row| row.is_type(EXTRUDE_TYPE_GUID))
             .map(|row| row.version);
         withhold_absent_walls(&mut scope, extrude_version);
+        let assemble_grammar = super::assembly_v3::parse(bytes, &scope, stream_types);
         losses.extend(super::assembly_v3::unverified_slot_reference(
-            bytes,
             &scope,
             type_guid,
-            stream_types,
+            assemble_grammar.as_ref(),
         ));
-        losses.extend(super::assembly_v3::assumed_tail_state(
-            bytes,
-            &scope,
-            stream_types,
-        ));
+        if let Some(grammar) = &assemble_grammar {
+            losses.extend(super::assembly_v3::assumed_tail_state(
+                &scope,
+                stream_types,
+                grammar,
+            ));
+        }
         let parameter_owners = if mode == PrereqMode::GeometryOnly
             && !component_occurrences.is_empty()
             && matches!(
@@ -1388,9 +1390,10 @@ fn decode_header_chunk(
                 &scope,
                 parameter_owners,
                 stream_types,
+                assemble_grammar.as_ref(),
             )?;
             if let Some(alignment) = &mut construction {
-                super::assembly_v3::separate_joint::bind(
+                losses.extend(super::assembly_v3::separate_joint::bind(
                     &super::assembly_v3::separate_joint::Sources {
                         bytes,
                         records,
@@ -1400,21 +1403,23 @@ fn decode_header_chunk(
                     },
                     &scope,
                     alignment,
+                    assemble_grammar.as_ref(),
                     || {
                         stream_ctx.joint_claims.get_or_init(|| {
                             super::assembly_v3::separate_joint::joint_claims(
                                 bytes,
                                 records,
                                 stream_types,
+                                |record, at| stated_joint(bytes, records, stream_types, record, at),
                             )
                         })
                     },
-                )?;
+                ));
                 losses.extend(super::assembly_v3::fixed_layout_losses(
-                    bytes,
                     &scope,
                     alignment,
                     stream_types,
+                    assemble_grammar.as_ref(),
                 ));
             }
             if let Some(alignment) = construction
@@ -2521,6 +2526,29 @@ struct ParsedScope {
     scope: DesignParameterScope,
     /// Why no layout reads the prologue of an Extrude scope.
     extrude_loss: Option<cadmpeg_ir::report::loss::LossNote>,
+}
+
+/// The joint that the `Assemble` scope record at `at` names, when the grammar
+/// of its type version reads it.
+fn stated_joint(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
+    record: u32,
+    at: usize,
+) -> Option<u32> {
+    let class_tag = super::shared_frames::exact_indexed_header_at(bytes, at, record)?;
+    let parsed = parse_registered_parameter_scope(
+        bytes,
+        records,
+        record,
+        &class_tag.try_into().ok()?,
+        u64_from_index(at),
+        Some(types.get(u64::from(record))?.0),
+        None,
+    )
+    .ok()??;
+    super::assembly_v3::parse(bytes, &parsed.scope, types).map(|grammar| grammar.joint)
 }
 
 fn parse_registered_parameter_scope(

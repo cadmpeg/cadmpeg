@@ -3,7 +3,9 @@
 
 use cadmpeg_core::decode::{index_from_u32, u64_from_index};
 
-use super::assembly_operand_paths::{envelope_search_start, separate_envelopes, unique_envelope};
+use super::assembly_operand_paths::{
+    envelope_search_start, path_locator_body, separate_envelopes, unique_envelope,
+};
 use super::shared_frames::exact_indexed_header_at;
 use super::shared_frames::exact_record_frame;
 use super::shared_frames::exact_same_segment_record_reference;
@@ -534,21 +536,10 @@ fn exact_legacy_class_388_operand_path_envelope(
     if locator_class_tag != "451"
         || next_indexed_record_offset(bytes, locator_at.checked_add(1)?)?
             != locator_at.checked_add(path_locator::LEN)?
-        || bytes.get(
-            locator_at.checked_add(path_locator::ZERO_RUN_10)?
-                ..locator_at.checked_add(path_locator::NONZERO_RECORD_REFERENCE)?,
-        )? != [0; 10]
-        || exact_same_segment_record_reference(
-            bytes,
-            locator_at.checked_add(path_locator::NONZERO_RECORD_REFERENCE)?,
-        )?
-        .0 == 0
-        || bytes.get(locator_at.checked_add(path_locator::ZERO_32)?) != Some(&0)
-        || rigid_transform_at(bytes, locator_at.checked_add(path_locator::TRANSFORM)?).is_none()
-        || bytes.get(locator_at.checked_add(path_locator::ZERO_161)?) != Some(&0)
     {
         return None;
     }
+    path_locator_body(bytes, locator_at)?;
     let (scope_record_index, locator_scope_reference_offset) = exact_same_segment_record_reference(
         bytes,
         locator_at.checked_add(path_locator::SCOPE_BACKLINK)?,

@@ -26,10 +26,13 @@ use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyOperandPath;
 use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyOperandPathLink;
 use cadmpeg_f3d_native::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID;
 
-pub(super) const WIDE_PATH_LOCATOR_TYPE_GUID: &str = "2E3AC990-483D-4A55-8662-C064B976A957";
-use cadmpeg_core::decode::View;
+use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText;
+
+pub(super) const WIDE_PATH_LOCATOR_TYPE_GUID: &str = "2E3AC990-483D-4A55-8662-C064B976A957";
 
 const RETAINED_BYTES_PER_SOURCE_BYTE: u64 = 16;
 pub(super) const POSITION_PATH_WRAPPER_TYPE_GUID: &str = "FF415D89-A1DB-44AC-B824-E9A772B86ED4";
@@ -39,24 +42,21 @@ pub(super) fn exact_assembly_operand_paths(
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
     stream_types: &StreamTypes<'_>,
+    grammar: Option<&super::assembly_v3::ScopeGrammar>,
 ) -> Option<[DesignAssemblyOperandPath; 2]> {
     let scope_at = usize::try_from(scope.byte_offset()).ok()?;
     let rigid =
         cadmpeg_f3d_native::records::feature::scope_layout::RigidGroupLayout::for_scope(scope);
-    let v3 = super::assembly_v3::parse(bytes, scope, stream_types);
-    let locator_offsets = v3
-        .as_ref()
-        .map(|grammar| grammar.locator_offsets)
-        .or_else(|| {
-            crate::design::assembly::AssemblyScopeGeneration::for_scope(scope)
-                .operand_path_locator_offsets()
-        })?;
+    let locator_offsets = grammar.map(|grammar| grammar.locator_offsets).or_else(|| {
+        crate::design::assembly::AssemblyScopeGeneration::for_scope(scope)
+            .operand_path_locator_offsets()
+    })?;
     let count_at = scope_at.checked_add(rigid.map_or(
         locator_offsets[0].checked_sub(path_locator_run::FIRST_LOCATOR_REFERENCE)?,
         |layout| layout.count_at,
     ))?;
     let expected = rigid.map_or(2, |layout| layout.members);
-    let typed_references = v3.as_ref().is_some_and(|grammar| {
+    let typed_references = grammar.is_some_and(|grammar| {
         grammar.stride == cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN
     }) || rigid.is_some_and(|layout| {
         layout.stride == cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN
@@ -193,7 +193,7 @@ pub(super) fn exact_position_operand_path(
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
     types: &StreamTypes<'_>,
-    target: &cadmpeg_f3d_native::records::identity::Located<u32>,
+    target: &Located<u32>,
 ) -> Result<Option<DesignAssemblyOperandPath>, CodecError> {
     let Some(position) = super::position::registered(scope, types) else {
         return Ok(None);
@@ -240,9 +240,7 @@ pub(super) fn version_four_wide_prefix_loss(
     if version != 4
         || !guid.eq_ignore_ascii_case(WIDE_PATH_LOCATOR_TYPE_GUID)
         || path.byte_offset().checked_sub(link.locator_byte_offset)?
-            != cadmpeg_core::decode::u64_from_index(
-                crate::layout::assembly_wide_null_matrix_locator::LEN,
-            )
+            != u64_from_index(crate::layout::assembly_wide_null_matrix_locator::LEN)
     {
         return None;
     }
@@ -265,6 +263,19 @@ fn local_record_reference(bytes: &[u8], at: usize, typed: bool) -> Option<(u32, 
         cadmpeg_f3d_native::bytes::local_reference_target(bytes, at, typed)?,
         u64::try_from(at.checked_add(1)?).ok()?,
     ))
+}
+
+pub(super) fn path_locator_body(bytes: &[u8], locator_at: usize) -> Option<()> {
+    let construction_at = locator_at.checked_add(path_locator::NONZERO_RECORD_REFERENCE)?;
+    let clear = |at| Some(bytes.get(locator_at.checked_add(at)?)? == &0);
+    rigid_transform_at(bytes, locator_at.checked_add(path_locator::TRANSFORM)?)?;
+    (zeros_in(
+        bytes,
+        locator_at.checked_add(path_locator::ZERO_RUN_10)?..construction_at,
+    ) && exact_same_segment_record_reference(bytes, construction_at)?.0 != 0
+        && clear(path_locator::ZERO_32)?
+        && clear(path_locator::ZERO_161)?)
+    .then_some(())
 }
 
 fn exact_assembly_operand_path_envelope(
@@ -457,22 +468,7 @@ fn exact_assembly_operand_path_envelope(
                 variable_path_locator::ZERO_TAIL,
             )
         } else {
-            if bytes.get(
-                locator_at.checked_add(path_locator::ZERO_RUN_10)?
-                    ..locator_at.checked_add(path_locator::NONZERO_RECORD_REFERENCE)?,
-            )? != [0; 10]
-                || exact_same_segment_record_reference(
-                    bytes,
-                    locator_at.checked_add(path_locator::NONZERO_RECORD_REFERENCE)?,
-                )?
-                .0 == 0
-                || bytes.get(locator_at.checked_add(path_locator::ZERO_32)?) != Some(&0)
-                || rigid_transform_at(bytes, locator_at.checked_add(path_locator::TRANSFORM)?)
-                    .is_none()
-                || bytes.get(locator_at.checked_add(path_locator::ZERO_161)?) != Some(&0)
-            {
-                return None;
-            }
+            path_locator_body(bytes, locator_at)?;
             (
                 path_locator::LEN,
                 path_locator::SCOPE_BACKLINK,
@@ -650,6 +646,22 @@ fn exact_assembly_operand_path_envelope(
     Some(path)
 }
 
+fn push_identity_pair(
+    bytes: &[u8],
+    position: &mut usize,
+    guids: &mut Vec<Located<DesignRelaxedGuidText>>,
+) -> Option<()> {
+    for _ in 0..2 {
+        let (value, after) = fixed_relaxed_guid_text(bytes, *position)?;
+        guids.push(Located {
+            value,
+            offset: u64_from_index(position.checked_add(4)?),
+        });
+        *position = after;
+    }
+    Some(())
+}
+
 fn exact_assembly_operand_path(
     bytes: &[u8],
     start: usize,
@@ -679,31 +691,17 @@ fn exact_assembly_operand_path(
             let mut position = after_tag + 18;
             let (occurrence, after_occurrence) =
                 fixed_relaxed_guid_text(bytes.get(..end)?, position)?;
-            occurrence_guids.push(cadmpeg_f3d_native::records::identity::Located {
+            occurrence_guids.push(Located {
                 value: occurrence.into(),
                 offset: u64::try_from(position + 4).ok()?,
             });
             position = after_occurrence;
-            for _ in 0..2 {
-                let (guid, after_guid) = fixed_relaxed_guid_text(bytes.get(..end)?, position)?;
-                identity_guids.push(cadmpeg_f3d_native::records::identity::Located {
-                    value: guid,
-                    offset: u64::try_from(position + 4).ok()?,
-                });
-                position = after_guid;
-            }
+            push_identity_pair(bytes.get(..end)?, &mut position, &mut identity_guids)?;
             if View::u64_le_at(bytes, position)? != 2 {
                 return None;
             }
             position += 8;
-            for _ in 0..2 {
-                let (guid, after_guid) = fixed_relaxed_guid_text(bytes.get(..end)?, position)?;
-                identity_guids.push(cadmpeg_f3d_native::records::identity::Located {
-                    value: guid,
-                    offset: u64::try_from(position + 4).ok()?,
-                });
-                position = after_guid;
-            }
+            push_identity_pair(bytes.get(..end)?, &mut position, &mut identity_guids)?;
             if View::u32_le_at(bytes, position)? != 2 || !zeros_in(bytes, position + 4..end) {
                 return None;
             }
@@ -727,14 +725,14 @@ fn exact_assembly_operand_path(
                 if key.as_str() != "00000000-0000-0000-0000-000000000000" {
                     return None;
                 }
-                occurrence_guids.push(cadmpeg_f3d_native::records::identity::Located {
+                occurrence_guids.push(Located {
                     value: key.into(),
                     offset: u64::try_from(start.checked_add(root::ROOT_KEY + 4)?).ok()?,
                 });
                 for relative in [root::FIRST_IDENTITY, root::SECOND_IDENTITY] {
                     let at = start.checked_add(relative)?;
                     let (guid, _) = fixed_relaxed_guid_text(bytes, at)?;
-                    identity_guids.push(cadmpeg_f3d_native::records::identity::Located {
+                    identity_guids.push(Located {
                         value: guid,
                         offset: u64::try_from(at.checked_add(4)?).ok()?,
                     });
@@ -750,7 +748,7 @@ fn exact_assembly_operand_path(
                         bytes.get(..limit)?,
                         position,
                     )?;
-                    occurrence_guids.push(cadmpeg_f3d_native::records::identity::Located {
+                    occurrence_guids.push(Located {
                         value: guid,
                         offset: u64::try_from(position + 4).ok()?,
                     });
@@ -761,15 +759,7 @@ fn exact_assembly_operand_path(
                         return None;
                     }
                 } else {
-                    for _ in 0..2 {
-                        let (guid, after_guid) =
-                            fixed_relaxed_guid_text(bytes.get(..limit)?, position)?;
-                        identity_guids.push(cadmpeg_f3d_native::records::identity::Located {
-                            value: guid,
-                            offset: u64::try_from(position + 4).ok()?,
-                        });
-                        position = after_guid;
-                    }
+                    push_identity_pair(bytes.get(..limit)?, &mut position, &mut identity_guids)?;
                     // A typed path stores a word after each u32 value 2
                     // that closes an identity pair.
                     if View::u32_le_at(bytes, position)? != 2 {
@@ -777,7 +767,7 @@ fn exact_assembly_operand_path(
                     }
                     let word = View::u32_le_at(bytes, position + 4)?;
                     if type_guid.is_some() {
-                        pair_words.push(cadmpeg_f3d_native::records::identity::Located {
+                        pair_words.push(Located {
                             value: word,
                             offset: u64::try_from(position + 4).ok()?,
                         });
@@ -785,15 +775,7 @@ fn exact_assembly_operand_path(
                         return None;
                     }
                     position += 8;
-                    for _ in 0..2 {
-                        let (guid, after_guid) =
-                            fixed_relaxed_guid_text(bytes.get(..limit)?, position)?;
-                        identity_guids.push(cadmpeg_f3d_native::records::identity::Located {
-                            value: guid,
-                            offset: u64::try_from(position + 4).ok()?,
-                        });
-                        position = after_guid;
-                    }
+                    push_identity_pair(bytes.get(..limit)?, &mut position, &mut identity_guids)?;
                     if View::u32_le_at(bytes, position)? != 2 {
                         return None;
                     }
@@ -803,7 +785,7 @@ fn exact_assembly_operand_path(
                             .get(..limit)
                             .and_then(|slice| View::u32_le_at(slice, position))
                         {
-                            pair_words.push(cadmpeg_f3d_native::records::identity::Located {
+                            pair_words.push(Located {
                                 value: word,
                                 offset: u64::try_from(position).ok()?,
                             });
@@ -831,7 +813,7 @@ fn exact_assembly_operand_path(
                                         bytes.get(..limit)?,
                                         position,
                                     )?;
-                                list.push(cadmpeg_f3d_native::records::identity::Located {
+                                list.push(Located {
                                     value: key,
                                     offset: u64::try_from(position + 4).ok()?,
                                 });
