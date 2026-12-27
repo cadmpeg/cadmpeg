@@ -3878,16 +3878,14 @@ fn solve_planar_chart_rechart(
     // Two-dimensional orthogonal Procrustes. `dot` and `cross` accumulate the
     // rotation's cosine and sine lanes; the reflected solution swaps the sign
     // of the image's second chart coordinate.
-    let centered = |values: &[[f64; 2]],
-                    center: [f64; 2]|
-     -> Result<Option<Vec<[f64; 2]>>, cadmpeg_core::CodecError> {
+    let centered = |values: &[[f64; 2]], center: [f64; 2]| -> Option<Vec<[f64; 2]>> {
         if values
             .iter()
             .flatten()
             .chain(&center)
             .any(|value| !value.is_finite())
         {
-            return Ok(None);
+            return None;
         }
         let mut offsets = values
             .iter()
@@ -3918,19 +3916,19 @@ fn solve_planar_chart_rechart(
                 .fold(0.0_f64, |scale, value| scale.max(value.abs()));
         }
         if scale == 0.0 {
-            return Ok(None);
+            return None;
         }
-        Ok(Some(
+        Some(
             offsets
                 .into_iter()
                 .map(|value| [value[0] / scale, value[1] / scale])
                 .collect::<Vec<_>>(),
-        ))
+        )
     };
-    let Some(stored_offsets) = centered(sites, stored_center)? else {
+    let Some(stored_offsets) = centered(sites, stored_center) else {
         return Ok(None);
     };
-    let Some(image_offsets) = centered(&images, image_center)? else {
+    let Some(image_offsets) = centered(&images, image_center) else {
         return Ok(None);
     };
     let (mut dot, mut cross) = (0.0, 0.0);

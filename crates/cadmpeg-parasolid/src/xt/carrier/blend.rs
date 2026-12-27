@@ -189,7 +189,7 @@ pub(in crate::xt) fn parameter_in_closed_spine(
 }
 
 /// The parameters of one turn of a blend `spine` that closes: its period, or
-/// the knot domain of a B-spline whose ends meet within the linear resolution.
+/// the knot domain of a B-spline whose ends meet.
 pub(in crate::xt) fn spine_turn<'ctx, 'arena: 'ctx>(
     admission: impl Into<cadmpeg_ir::eval::admission::EvaluationAdmission<'ctx, 'arena>>,
     spine: &SolvedCurveGeometry,
@@ -206,7 +206,9 @@ pub(in crate::xt) fn spine_turn<'ctx, 'arena: 'ctx>(
     };
     let gap = cadmpeg_ir::eval::edge_range::closure(admission, spine, domain)?;
     Ok(gap
-        .is_some_and(|(_, gap)| gap <= crate::xt::emitted::carrier::LINEAR_RESOLUTION_MM)
+        .is_some_and(|(start, gap)| {
+            cadmpeg_ir::eval::edge_range::closes_within_rounding(start.get(), gap)
+        })
         .then_some(domain))
 }
 

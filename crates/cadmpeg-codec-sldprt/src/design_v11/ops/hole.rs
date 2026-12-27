@@ -26,6 +26,7 @@ use super::super::read::selections::Stored;
 use super::super::swept::Context;
 use super::sizes::{ANGLE, LENGTH};
 use super::Reader;
+use crate::brep::feature_source::FeatureSourceId;
 use crate::classification::FeatureClass;
 use crate::design_v11::sketch::{model_point, off_plane};
 use crate::frame::Frame;
@@ -1056,7 +1057,7 @@ fn scope_bodies<O: MemberOrder>(ids: &[u32]) -> Option<Picks<O>> {
         return None;
     }
     super::picks::named(ids.iter().map(|&id| {
-        (!matches!(id, 0 | u32::MAX)).then(|| {
+        FeatureSourceId::try_from(id).is_ok().then(|| {
             let mut picked = Picked::new(PickTarget::Native { within: None });
             picked.native = Some(native(&[id]));
             picked

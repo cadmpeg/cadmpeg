@@ -101,20 +101,6 @@ thread_local! {
 
 const EPS_DEGREE_ZERO_SURFACE_BOUND: f64 = 1.0e-12;
 
-fn contact_track(point: Point3, tangent: Vector3) -> crate::eval::ContactTrack {
-    let finite = |vector| crate::units::FiniteVector3::new(vector).unwrap();
-    crate::eval::ContactTrack {
-        support: crate::eval::SurfaceFirstOrder {
-            point: crate::units::FinitePoint3::new(point).unwrap(),
-            first: Ok([finite(tangent), finite(Vector3::new(0.0, 0.0, 0.0))]),
-        },
-        uv_tangent: Ok(
-            crate::units::FinitePoint2::new(crate::math::Point2::new(1.0, 0.0)).unwrap(),
-        ),
-        normal_derivative: Err(crate::eval::EvaluationFailure::NoValue),
-    }
-}
-
 fn law_operand(value: f64, derivative: f64) -> crate::eval::sweep_law::ScalarSweepDifferential {
     crate::eval::sweep_law::ScalarSweepDifferential {
         value: crate::scalar::FiniteReal::new(value).unwrap(),

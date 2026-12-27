@@ -5,7 +5,6 @@ use crate::eval::model_surface_partials_by_id;
 use crate::eval::model_surface_point;
 use crate::eval::model_surface_point_by_id;
 use crate::eval::tests::bilinear_surface;
-use crate::eval::tests::contact_track;
 use crate::eval::tests::overflowing_curve_arms::overflowing_placed_line;
 use crate::eval::variable_blend_is_zero_radius;
 use crate::eval::variable_blend_radius_eval;
@@ -1035,26 +1034,31 @@ fn rolling_ball_partials_follow_a_changing_section_angle() {
     let section_angle = std::f64::consts::FRAC_PI_3;
     let radius = 3.0;
     let zero = Vector3::new(0.0, 0.0, 0.0);
-    let first = contact_track(Point3::new(radius, 0.0, 0.0), zero);
-    let second = contact_track(
-        Point3::new(
-            radius * section_angle.cos(),
-            0.0,
-            radius * section_angle.sin(),
-        ),
-        Vector3::new(
-            -radius * section_angle.sin(),
-            0.0,
-            radius * section_angle.cos(),
-        ),
+    let first = Point3::new(radius, 0.0, 0.0);
+    let second = Point3::new(
+        radius * section_angle.cos(),
+        0.0,
+        radius * section_angle.sin(),
+    );
+    let second_tangent = Vector3::new(
+        -radius * section_angle.sin(),
+        0.0,
+        radius * section_angle.cos(),
     );
     let u = 0.4;
     let angle = u * section_angle;
     let center = Point3::new(0.0, 0.0, 0.0);
-    let partials = circular_arc_first_order(center, Ok(zero), &first, &second, radius, Ok(0.0), u)
-        .and_then(crate::eval::SurfaceFirstOrder::partials)
-        .expect("rolling-ball partials")
-        .into_raw();
+    let partials = circular_arc_first_order(
+        center,
+        Ok(zero),
+        [(first, Ok(zero)), (second, Ok(second_tangent))],
+        radius,
+        Ok(0.0),
+        u,
+    )
+    .and_then(crate::eval::SurfaceFirstOrder::partials)
+    .expect("rolling-ball partials")
+    .into_raw();
     let tolerance = 128.0 * f64::EPSILON;
     assert!((partials.point.x - radius * angle.cos()).abs() <= tolerance);
     assert!(partials.point.y.abs() <= tolerance);

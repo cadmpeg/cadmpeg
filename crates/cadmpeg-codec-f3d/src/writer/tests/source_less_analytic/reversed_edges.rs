@@ -12,8 +12,10 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::{EdgeCarrier, Sense};
 
 use crate::test_support::native_fixture::{f3d_native, f3d_native_mut};
-use crate::test_support::round_trip::{decode_full_smbh, into_source_less};
+use crate::test_support::round_trip::{decode_full_smbh, into_source_less, write};
+use crate::test_support::smbh_curves_fixture::synthetic_geometry_with_cacheless_helix_curve_smbh;
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
+use crate::test_support::smbh_records::solved_records;
 use crate::F3dCodec;
 
 const EPS_EDGE_POINT_MM: f64 = 1.0e-9;
@@ -129,4 +131,64 @@ fn a_retained_reversed_edge_writes_its_curve_reversed() {
             "{name}"
         );
     }
+}
+
+/// A helix without a solved cache is written and read back by the same rule
+/// (asm.md §5, "Edge"): the curve record of a reversed edge is the reverse of
+/// the neutral helix.
+#[test]
+fn a_retained_reversed_edge_writes_its_cacheless_helix_reversed() {
+    let mut source_less = into_source_less(decode_full_smbh(
+        &synthetic_geometry_with_cacheless_helix_curve_smbh(),
+    ));
+    let expected = source_less.geometry.procedural_curves[0]
+        .definition()
+        .clone();
+    let helix = source_less
+        .geometry
+        .procedural_curve_owner(&source_less.geometry.procedural_curves[0].id)
+        .expect("the helix has its curve")
+        .clone();
+    let edge = source_less
+        .geometry
+        .edges
+        .iter()
+        .find(|edge| edge.curve() == Some(&helix))
+        .expect("an edge lies on the helix")
+        .id
+        .clone();
+    f3d_native_mut(&mut source_less)
+        .edge_continuities
+        .iter_mut()
+        .find(|metadata| metadata.edge == edge)
+        .expect("generated edge continuity")
+        .sense = Sense::Reversed;
+
+    let encoded = write(&source_less, "a reversed edge on a helix");
+    let mut smbh = Vec::new();
+    std::io::Read::read_to_end(
+        &mut zip::ZipArchive::new(std::io::Cursor::new(&encoded))
+            .expect("the output is an archive")
+            .by_name("FusionAssetName[Active]/Breps.BlobParts/BREP.generated.smbh")
+            .expect("the output holds a B-rep"),
+        &mut smbh,
+    )
+    .expect("the B-rep reads");
+    let record = solved_records(&smbh)
+        .into_iter()
+        .find(|record| record.head() == "intcurve")
+        .expect("the helix record");
+    assert!(matches!(
+        record.chunk(3),
+        Some(cadmpeg_asm::sab::Token::True)
+    ));
+    let read = crate::test_support::native_fixture::decode_full(&encoded);
+    assert_eq!(
+        read.ir().geometry.procedural_curves[0].definition(),
+        &expected
+    );
+    assert_eq!(
+        f3d_native(read.ir()).edge_continuities[0].sense,
+        Sense::Reversed
+    );
 }

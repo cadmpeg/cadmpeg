@@ -12,7 +12,7 @@ use std::cell::RefCell;
 use std::collections::{btree_map::Entry, BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use crate::families::b2::records::B2_SINGLE_CHILD_ALLOCATION_PAYLOAD;
+use crate::families::b2::records::is_group_separator;
 use crate::wire::bytes::{allocation_reference, AllocationReference, AllocationReferenceEncoding};
 use crate::wire::records::{
     parse_consolidated_allocation_record, ConsolidatedFamily as Family,
@@ -35,14 +35,6 @@ fn identity_token(record: &ConsolidatedRecord) -> Option<usize> {
     }
     let token = usize::try_from(record.header_token()).ok()?;
     (token != 0).then_some(token)
-}
-
-fn apply_signed_delta(address: usize, delta: i64) -> Option<usize> {
-    if delta >= 0 {
-        address.checked_add(usize::try_from(delta).ok()?)
-    } else {
-        address.checked_sub(usize::try_from(delta.unsigned_abs()).ok()?)
-    }
 }
 
 pub(super) fn root(record: &ConsolidatedRecord, bytes: &[u8]) -> bool {
@@ -120,7 +112,7 @@ fn unwrap_lump_shell(
             && frame.class() == class
             && payload(bytes, frame) == Some(body)
     };
-    let (shell, control) = if stores(frame, 0x65, B2_SINGLE_CHILD_ALLOCATION_PAYLOAD) {
+    let (shell, control) = if is_group_separator(bytes, frame) && frame.flag() == Flag::Flag03 {
         let run = records.get(target..=target + 2)?;
         if !crate::wire::records::records_are_contiguous(run)
             || !stores(&run[1], 0x60, &[0x81, 0x03])
@@ -560,7 +552,7 @@ impl Allocations {
                 Journal::Signed => frame
                     .token()
                     .allocation_delta()
-                    .and_then(|delta| apply_signed_delta(limit, delta)),
+                    .and_then(|delta| limit.checked_add_signed(isize::try_from(delta).ok()?)),
                 Journal::Identity => identity_token(&frame).filter(|&token| token > limit),
             }) else {
                 break;
@@ -721,9 +713,7 @@ impl Allocations {
                 (frame.family() == Family::B
                     && frame.flag() == Flag::Flag13
                     && frame.class() == 0x5b)
-                    || (frame.class() == 0x65
-                        && payload(bytes, frame)
-                            == Some(B2_SINGLE_CHILD_ALLOCATION_PAYLOAD.as_slice()))
+                    || is_group_separator(bytes, frame)
             })
             .map_or(self.limit, |(index, _)| self.starts[index]);
         self.faces_and_containers_in_range(bytes, &shells, base, group_limit, governing)
