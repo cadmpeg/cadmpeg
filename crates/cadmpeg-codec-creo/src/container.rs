@@ -592,10 +592,7 @@ fn scan_sections(data: &[u8], body_start: usize) -> Result<Vec<ScannedSection<'_
         };
         let name_bytes = &data[name_start..nl];
         i = nl;
-        if !name_bytes.iter().all(|&b| is_name_byte(b))
-            || name_bytes.len() < 2
-            || !name_bytes.iter().any(u8::is_ascii_alphanumeric)
-        {
+        if !is_section_name(name_bytes) {
             continue;
         }
         let name = std::str::from_utf8(name_bytes)
@@ -874,10 +871,7 @@ fn legacy_directory_rows(data: &[u8], banner_offset: usize) -> Vec<DirectoryRow>
         {
             continue;
         }
-        if raw_name.len() < 2
-            || !raw_name.bytes().all(is_name_byte)
-            || !raw_name.bytes().any(|byte| byte.is_ascii_alphanumeric())
-        {
+        if !is_section_name(raw_name.as_bytes()) {
             continue;
         }
         let (Ok(relative_offset), Ok(length)) = (
@@ -995,8 +989,12 @@ fn toc_listed_names(toc: &[u8]) -> BTreeSet<&[u8]> {
     names
 }
 
-fn is_name_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || matches!(b, b'_' | b':' | b'.' | b'-' | b'#')
+fn is_section_name(name: &[u8]) -> bool {
+    name.len() >= 2
+        && name.iter().any(u8::is_ascii_alphanumeric)
+        && name.iter().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b':' | b'.' | b'-' | b'#')
+        })
 }
 
 const DEPDB_ROOT_RECORD: &[u8] = b"\xe0\x00p_dep_db\0\xe3";
