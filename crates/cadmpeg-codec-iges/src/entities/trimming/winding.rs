@@ -9,6 +9,7 @@ use cadmpeg_ir::eval::foot::{nearest_starts, surface_foot, FootAxis, FootJet, Fo
 use cadmpeg_ir::geometry::nurbs::bezier::value;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, SurfaceParameterAxis};
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
+use cadmpeg_ir::geometry::periods::band_above;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
@@ -2088,7 +2089,7 @@ fn strip_windings(turns: &[Turning], normal_reversed: bool) -> Vec<(usize, Bound
     [(lower, true), (upper, false)]
         .into_iter()
         .map(|(&Turning { position, turn, .. }, strip_above)| {
-            let left_above = (turn.forward == (turn.axis == 0)) != normal_reversed;
+            let left_above = band_above(turn.axis, turn.forward, normal_reversed);
             let winding = if left_above == strip_above {
                 BoundaryWinding::Kept
             } else {

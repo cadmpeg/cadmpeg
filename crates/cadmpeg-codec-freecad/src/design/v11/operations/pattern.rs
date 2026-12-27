@@ -150,8 +150,8 @@ enum Center {
     Placement(Option<FeatureId>),
 }
 
-struct Layout<'a> {
-    stating: &'a Stating<'a>,
+struct Layout<'a, 'c> {
+    stating: &'a Stating<'c>,
     member: Option<&'a ReadMember>,
     center: Center,
     dropped: &'a mut Vec<&'static str>,
@@ -159,7 +159,7 @@ struct Layout<'a> {
     native_options: NativeOptions,
 }
 
-impl Layout<'_> {
+impl Layout<'_, '_> {
     fn stage(&mut self, stage: &ReadStage) -> Option<CompositeStage> {
         Some(match stage {
             ReadStage::Linear(read) => CompositeStage::Linear(self.linear(read, None)?),

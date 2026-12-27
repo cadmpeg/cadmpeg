@@ -96,6 +96,9 @@ pub(crate) enum StepLossCode {
     /// nearer end of that range; beside a value inside it, it is not read.
     SurfaceTransparencyOutOfRange,
     DrawingFactUnstated,
+    ViewAnnotationsUnnamed,
+    ViewCountDiffers,
+    DefaultViewUnstated,
     TessellationItemBodyUnresolved,
     TessellationItemUndeclared,
     TessellationPlacementUnresolved,
@@ -374,6 +377,9 @@ impl StepLossCode {
             Self::SurfaceTransparencyMisplaced => "presentation.surface-transparency-misplaced",
             Self::SurfaceTransparencyOutOfRange => "presentation.surface-transparency-out-of-range",
             Self::DrawingFactUnstated => "drawing.fact-unstated",
+            Self::ViewAnnotationsUnnamed => "drawing.view-annotations-unnamed",
+            Self::ViewCountDiffers => "drawing.view-count-differs",
+            Self::DefaultViewUnstated => "drawing.default-view-unstated",
             Self::TessellationItemBodyUnresolved => "tessellation.item-body-unresolved",
             Self::TessellationItemUndeclared => "tessellation.item-undeclared",
             Self::TessellationPlacementUnresolved => "tessellation.placement-unresolved",
@@ -668,6 +674,9 @@ impl StepLossCode {
             | Self::SurfaceTransparencyMisplaced
             | Self::SurfaceTransparencyOutOfRange
             | Self::DrawingFactUnstated
+            | Self::ViewAnnotationsUnnamed
+            | Self::ViewCountDiffers
+            | Self::DefaultViewUnstated
             | Self::ProductNonPartKind
             | Self::ProductBomPropertyOmitted
             | Self::ProductTitleOmitted
@@ -1016,6 +1025,9 @@ mod tests {
                 "presentation.surface-transparency-misplaced",
                 "presentation.surface-transparency-out-of-range",
                 "drawing.fact-unstated",
+                "drawing.view-annotations-unnamed",
+                "drawing.view-count-differs",
+                "drawing.default-view-unstated",
                 "tessellation.item-body-unresolved",
                 "tessellation.item-undeclared",
                 "tessellation.placement-unresolved",

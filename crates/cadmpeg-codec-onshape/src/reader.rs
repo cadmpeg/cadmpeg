@@ -456,12 +456,13 @@ pub(super) fn read(
     }
     if ctx.container_only() {
         let mut model = Model::from_decoded(empty(ctx, root));
-        report.notes.extend(GivenUpPart::commit_all(
+        GivenUpPart::commit_all(
             std::mem::take(&mut report.parts),
             ctx,
             &mut model.ir,
             &mut model.source_fidelity,
-        )?);
+            &mut report.notes,
+        )?;
         return Ok(model);
     }
     let document = manifest.get("document").unwrap_or(&Value::Null);
@@ -491,12 +492,13 @@ pub(super) fn read(
     report
         .notes
         .extend(bundle.retain_assets(ctx, &mut model.ir)?);
-    report.notes.extend(GivenUpPart::commit_all(
+    GivenUpPart::commit_all(
         std::mem::take(&mut report.parts),
         ctx,
         &mut model.ir,
         &mut model.source_fidelity,
-    )?);
+        &mut report.notes,
+    )?;
     let element = studio.or_else(|| assembly::root_element(manifest, elements));
     let document = root_document(manifest, element);
     if let Some(root) = model.ir.state_root_definition(

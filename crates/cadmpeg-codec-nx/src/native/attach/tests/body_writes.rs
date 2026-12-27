@@ -245,6 +245,7 @@ fn repeated_body_identity_builds_output_lineage() {
         );
     }
     let (ir, _report, fidelity) = result.into_parts();
-    let validation = cadmpeg_ir::validate_neutral_with_source_fidelity(&ir, &fidelity).unwrap();
+    let validation =
+        cadmpeg_check::validate::validate_neutral_with_source_fidelity(&ir, &fidelity).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
 }

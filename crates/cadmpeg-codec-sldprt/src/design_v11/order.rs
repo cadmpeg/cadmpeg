@@ -9,9 +9,9 @@
 //! members form in that order; a folder whose members no longer form one run
 //! is dropped.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
-use cadmpeg_core::graph::dependency_order;
+use cadmpeg_core::graph::{dependency_order, keyed_cycles};
 use cadmpeg_ir::design::container::Remapped;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::report::loss::LossNote;
@@ -54,6 +54,7 @@ pub(super) fn regeneration_order<'a>(
     })
 }
 
+/// The members of `timeline` in regeneration order, `None` where that is the
 /// present order. Picks that form a cycle move no member of it.
 fn order<'a>(
     timeline: &Timeline,
@@ -106,24 +107,25 @@ fn order<'a>(
     moved.then_some(order)
 }
 
-/// `edges` without those that close a cycle: an edge on a cycle, or on a way
-/// from one cycle to another, stays only where its source is serialized before
-/// its consumer.
+/// `edges` without those that close a cycle: an edge between two members of
+/// one cycle stays only where its source is serialized before its consumer.
 fn acyclic(mut edges: HashSet<(usize, usize)>) -> HashSet<(usize, usize)> {
-    let mut cyclic = edges.clone();
-    loop {
-        let sources = cyclic.iter().map(|(source, _)| *source);
-        let sources = sources.collect::<HashSet<_>>();
-        let consumers = cyclic.iter().map(|(_, consumer)| *consumer);
-        let consumers = consumers.collect::<HashSet<_>>();
-        let held = cyclic.len();
-        cyclic
-            .retain(|(source, consumer)| consumers.contains(source) && sources.contains(consumer));
-        if cyclic.len() == held {
-            break;
-        }
+    let mut consumers = BTreeMap::<usize, Vec<usize>>::new();
+    for &(source, consumer) in &edges {
+        consumers.entry(source).or_default().push(consumer);
     }
-    edges.retain(|edge| edge.0 < edge.1 || !cyclic.contains(edge));
+    let set_of = keyed_cycles(consumers)
+        .sets
+        .into_iter()
+        .enumerate()
+        .flat_map(|(set, members)| members.into_iter().map(move |member| (member, set)))
+        .collect::<HashMap<_, _>>();
+    edges.retain(|(source, consumer)| {
+        source < consumer
+            || set_of
+                .get(source)
+                .is_none_or(|set| set_of.get(consumer) != Some(set))
+    });
     edges
 }
 
@@ -154,5 +156,12 @@ mod tests {
         let kept = acyclic(edges);
         assert_eq!(kept, HashSet::from([(1, 2), (3, 0), (2, 4)]));
         assert_eq!(sorted(&kept, &[0, 1, 2, 3, 4]), Some(vec![1, 2, 3, 0, 4]));
+    }
+
+    #[test]
+    fn a_pick_that_joins_two_cycles_stays() {
+        let kept = acyclic(HashSet::from([(0, 1), (1, 0), (2, 3), (3, 2), (2, 0)]));
+        assert_eq!(kept, HashSet::from([(0, 1), (2, 3), (2, 0)]));
+        assert_eq!(sorted(&kept, &[0, 1, 2, 3]), Some(vec![2, 0, 1, 3]));
     }
 }

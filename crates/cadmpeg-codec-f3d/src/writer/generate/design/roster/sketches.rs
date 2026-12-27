@@ -12,6 +12,7 @@ use cadmpeg_core::CodecError;
 
 use super::super::base_feature::{timestamp_table, DURATION, EPOCH};
 use super::super::frames::DesignRecords;
+use super::super::shapes::{SketchPointShape, SketchRelationShape};
 use super::super::sketch::{
     CurveGeometry, Entity, OriginPlane, PlannedSketch, RelationKind, Support,
 };
@@ -459,8 +460,8 @@ impl Item<'_> {
             .zeros(9)
             .byte(1)
             .u32(1);
-        genesis(out, GENESIS)?;
-        out.lp_utf16(&format!("0_{}", records.container))?
+        out.genesis(GENESIS)?
+            .lp_utf16(&format!("0_{}", records.container))?
             .u32(u32::MAX)
             .u32(u32::MAX)
             .byte(1)
@@ -583,30 +584,19 @@ impl Item<'_> {
             identity,
             origin,
         } = point;
-        out.record(&classes.point, record).zeros(9).byte(1).u32(2);
-        genesis(out, GENESIS)?;
-        property(out, "pt_tag", identity)?;
-        out.reference(companion)
-            .raw(&if origin { ORIGIN_FLAGS } else { [0; 8] })
-            .f64(at[0])
-            .f64(at[1])
-            .f64(0.0)
-            .u64(0)
-            .byte(u8::from(!origin))
-            .zeros(12)
-            .f32(1.0)
-            .f32(1.0)
-            .raw(&[0, 1, 0, 0, 0])
-            .reference(companion)
-            .reference(self.records.container);
-        out.record(&classes.companion, companion)
-            .zeros(10)
-            .u32(count(curves.len())?);
-        for curve in curves {
-            out.reference(*curve);
-        }
-        out.byte(0).reference(record);
-        Ok(())
+        out.sketch_point(&SketchPointShape {
+            class: &classes.point,
+            record,
+            genesis: Some(GENESIS),
+            identity,
+            companion,
+            companion_padding: 0,
+            flags: if origin { ORIGIN_FLAGS } else { [0; 8] },
+            at: [at[0], at[1], 0.0],
+            closure: (0, u8::from(!origin)),
+            owner: self.records.container,
+        })?;
+        out.sketch_point_companion(&classes.companion, companion, false, curves, record)
     }
 
     fn curve(
@@ -623,13 +613,12 @@ impl Item<'_> {
             }
         };
         let payload = curve_payload(&curve.geometry, &self.planned.points)?;
-        out.record(&self.ctx.class(row.guid)?, record)
-            .zeros(9)
-            .byte(1)
-            .u32(3);
-        genesis(out, genesis_value)?;
-        property(out, "crv_primary_id", identity)?;
-        property(out, "crv_secondary_id", CURVE_SECONDARY_IDENTITY)?;
+        out.sketch_curve_head(
+            &self.ctx.class(row.guid)?,
+            record,
+            Some(genesis_value),
+            [identity, CURVE_SECONDARY_IDENTITY],
+        )?;
         for value in payload {
             out.f64(value);
         }
@@ -637,20 +626,9 @@ impl Item<'_> {
         for point in &references {
             out.reference(self.record_of(Entity::Point(*point))?);
         }
-        let curve_flag = u8::from(!self.planned.relations.is_empty());
-        let pad = if references.len() == 1 { 5 } else { 3 };
-        out.zeros(pad)
-            .byte(curve_flag)
-            .byte(0)
-            .zeros(2)
-            .u32(u32::from(curve.construction))
-            .byte(1)
+        out.zeros(if references.len() == 1 { 2 } else { 0 })
+            .sketch_curve_members(9, curve.construction, !self.planned.relations.is_empty())
             .zeros(4)
-            .byte(1)
-            .zeros(12)
-            .f32(1.0)
-            .f32(1.0)
-            .zeros(5)
             .reference(self.records.container);
         Ok(())
     }
@@ -671,26 +649,25 @@ impl Item<'_> {
                 _ => None,
             };
             let row = relation_row(relation.kind);
-            out.record(&self.ctx.class(row.guid)?, *record)
-                .zeros(8)
-                .byte(1)
-                .u32(count(ascending.len())?);
-            for member in &ascending {
-                let ordinal = named.entry(*member).or_insert(0);
-                out.reference(*member).u32(*ordinal);
-                *ordinal += 1;
-            }
-            out.byte(0);
-            for flag in tangent.into_iter().flatten() {
-                out.byte(flag);
-            }
-            out.reference(self.records.container)
-                .u64(mask(relation.kind))
-                .u32(count(semantic.len())?);
-            for member in &semantic {
-                out.reference(*member);
-            }
-            out.byte(0);
+            let members = ascending
+                .iter()
+                .map(|member| {
+                    let ordinal = named.entry(*member).or_insert(0);
+                    *ordinal += 1;
+                    (*member, *ordinal - 1)
+                })
+                .collect::<Vec<_>>();
+            out.sketch_relation(&SketchRelationShape {
+                class: &self.ctx.class(row.guid)?,
+                record: *record,
+                members: &members,
+                genesis: None,
+                subclass: tangent.as_ref().map_or(&[], |flags| flags.as_slice()),
+                references: &[self.records.container],
+                state: mask(relation.kind),
+                results: &semantic,
+                last: 0,
+            })?;
         }
         Ok(named)
     }
@@ -1086,17 +1063,6 @@ pub(super) fn item_companion(
     record: u32,
 ) {
     out.record(class, record).zeros(9).byte(1).zeros(8).u32(0);
-}
-
-pub(super) fn genesis(out: &mut DesignRecords, value: u64) -> Result<(), CodecError> {
-    property(out, "EntityGenesis", value)
-}
-
-fn property(out: &mut DesignRecords, name: &str, value: u64) -> Result<(), CodecError> {
-    out.lp_ascii(name)?
-        .lp_ascii("IntrinsicMetaTypeuint64")?
-        .u64(value);
-    Ok(())
 }
 
 fn mask(kind: RelationKind) -> u64 {
