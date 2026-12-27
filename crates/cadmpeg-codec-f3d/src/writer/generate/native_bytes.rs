@@ -306,3 +306,36 @@ pub(super) fn native_history_tail(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::derived_transform_hints;
+    use cadmpeg_ir::transform::Transform;
+
+    #[test]
+    fn a_scale_or_a_mirror_is_no_rotation() {
+        let diagonal = |[x, y, z]: [f64; 3]| {
+            Transform::affine([[x, 0.0, 0.0, 5.0], [0.0, y, 0.0, 0.0], [0.0, 0.0, z, 0.0]]).unwrap()
+        };
+        for (linear, hints) in [
+            ([1.0, 1.0, 1.0], [false, false, false]),
+            ([2.0, 2.0, 2.0], [false, false, false]),
+            ([-1.0, 1.0, 1.0], [false, true, false]),
+            ([-2.0, -2.0, -2.0], [false, true, false]),
+            ([-1.0, -1.0, 1.0], [true, false, false]),
+        ] {
+            assert_eq!(
+                derived_transform_hints(diagonal(linear)),
+                hints,
+                "{linear:?}"
+            );
+        }
+        let turned = Transform::affine([
+            [0.0, -2.0, 0.0, 0.0],
+            [2.0, 0.0, 0.0, 0.0],
+            [0.0, 0.0, 2.0, 0.0],
+        ])
+        .unwrap();
+        assert_eq!(derived_transform_hints(turned), [true, false, false]);
+    }
+}

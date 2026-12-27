@@ -190,3 +190,81 @@ fn body_boxes(target: &CadIr) -> Vec<Option<BodyBox>> {
         .map(|found| found.filter(|found| (0..3).any(|axis| found.max[axis] > found.min[axis])))
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::body_boxes;
+    use cadmpeg_ir::geometry::analytic::{CircleCurve, SphereSurface};
+    use cadmpeg_ir::geometry::{
+        CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
+    };
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::topology::{EdgeCarrier, FaceLoops};
+
+    const EPS_BOX_CM: f64 = 1e-9;
+
+    fn assert_box(ir: &cadmpeg_ir::CadIr, min: [f64; 3], max: [f64; 3]) {
+        let [Some(found)] = body_boxes(ir)[..] else {
+            panic!("one body with a box: {:?}", body_boxes(ir));
+        };
+        for axis in 0..3 {
+            assert!(
+                (found.min[axis] - min[axis]).abs() < EPS_BOX_CM
+                    && (found.max[axis] - max[axis]).abs() < EPS_BOX_CM,
+                "{found:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_box_of_a_whole_sphere_holds_the_sphere() {
+        let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture");
+        let geometry = &mut ir.geometry;
+        geometry.faces.truncate(1);
+        geometry.faces[0].loops = FaceLoops::Unspecified { loops: Vec::new() };
+        geometry.loops.clear();
+        geometry.coedges.clear();
+        geometry.edges.clear();
+        let surface = geometry.faces[0].surface.clone();
+        geometry
+            .surfaces
+            .iter_mut()
+            .find(|row| row.id == surface)
+            .expect("the surface of the face")
+            .geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
+            SphereSurface::try_new(
+                Point3::new(10.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.6, 0.8),
+                Vector3::new(1.0, 0.0, 0.0),
+                5.0,
+            )
+            .expect("sphere"),
+        ));
+        assert_box(&ir, [0.5, -0.5, -0.5], [1.5, 0.5, 0.5]);
+    }
+
+    #[test]
+    fn the_box_of_a_body_holds_an_arc_past_its_ends() {
+        let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture");
+        assert_box(&ir, [0.0; 3], [1.0; 3]);
+        let geometry = &mut ir.geometry;
+        let id = geometry.edges[0].curve().cloned().expect("a curve");
+        geometry
+            .curves
+            .iter_mut()
+            .find(|row| row.id == id)
+            .expect("the curve of the edge")
+            .geometry = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+            CircleCurve::try_new(
+                Point3::new(5.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(-1.0, 0.0, 0.0),
+                5.0,
+            )
+            .expect("circle"),
+        ));
+        geometry.edges[0].carrier =
+            EdgeCarrier::new(Some(id), Some([0.0, std::f64::consts::PI])).expect("half a turn");
+        assert_box(&ir, [0.0, -0.5, 0.0], [1.0, 1.0, 1.0]);
+    }
+}

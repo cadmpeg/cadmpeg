@@ -4289,6 +4289,40 @@ mod native_interval_curve_tests {
     }
 
     #[test]
+    fn a_spline_is_cut_to_its_interval() {
+        let whole = cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            vec![
+                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(4.0, 8.0, 0.0),
+                Point3::new(8.0, 0.0, 0.0),
+            ],
+            None,
+            false,
+        )
+        .unwrap();
+        let cut = native_interval_curve(&SolvedCurveGeometry::Nurbs(whole.clone()), [0.25, 0.75])
+            .unwrap();
+        assert_eq!(
+            [cut.knots().first(), cut.knots().last()],
+            [Some(&0.25), Some(&0.75)]
+        );
+        for parameter in [0.25, 0.5, 0.75] {
+            let [stated, written] = [&whole, &cut].map(|curve| {
+                cadmpeg_ir::eval::decode::nurbs_curve_point_at(
+                    cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+                    curve,
+                    parameter,
+                )
+                .unwrap()
+                .get()
+            });
+            assert!(stated.distance(written) < EPS_GENERATED_CURVE);
+        }
+    }
+
+    #[test]
     fn source_less_sweep_with_unallocatable_conic_intervals_writes_with_a_loss() {
         use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
         use cadmpeg_ir::codec::{Codec, DecodeOptions};
