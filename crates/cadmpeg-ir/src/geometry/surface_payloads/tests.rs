@@ -1520,3 +1520,20 @@ fn an_extrusion_states_a_rising_directrix_interval() {
         );
     }
 }
+
+#[test]
+fn extrusion_refuses_zero_direction_and_compound_surface_refuses_empty_components() {
+    use super::{CompoundSurfacePayload, ExtrusionSurfaceConstruction};
+    use crate::ids::CurveId;
+    use crate::math::Vector3;
+
+    assert!(ExtrusionSurfaceConstruction::try_new(
+        CurveId::mint("test:model:curve#directrix").unwrap(),
+        None,
+        Vector3::new(0.0, 0.0, 0.0),
+        None,
+        None,
+    )
+    .is_err());
+    assert!(CompoundSurfacePayload::try_new(Vec::new(), None).is_err());
+}

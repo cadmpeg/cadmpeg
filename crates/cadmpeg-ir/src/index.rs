@@ -1315,4 +1315,76 @@ mod tests {
             lazy.child_lists().stated_shell_faces(&shell_id).len()
         );
     }
+
+    #[test]
+    fn duplicate_procedural_ids_resolve_to_the_same_record_across_lookups() {
+        use crate::geometry::procedural_curves::ProceduralCurveDefinition;
+        use crate::geometry::{Curve, CurveGeometry, ProceduralCurve};
+        use crate::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId};
+        use crate::math::Vector3;
+
+        let mut ir = CadIr::empty();
+        let ps_id = ProceduralSurfaceId::mint("test:model:proc_surf#dup").unwrap();
+        let s_id = SurfaceId::mint("test:model:surface#owner").unwrap();
+        let first_curve = CurveId::mint("test:model:curve#first").unwrap();
+        let second_curve = CurveId::mint("test:model:curve#second").unwrap();
+        let make_ps = |directrix: CurveId| {
+            ProceduralSurface::new(
+                ps_id.clone(),
+                ProceduralSurfaceDefinition::Extrusion(
+                    crate::geometry::surface_payloads::ExtrusionSurfaceConstruction::try_new(
+                        directrix,
+                        None,
+                        Vector3::new(0.0, 0.0, 1.0),
+                        None,
+                        None,
+                    )
+                    .unwrap(),
+                ),
+                None,
+            )
+        };
+        ir.geometry.procedural_surfaces.push(make_ps(first_curve));
+        ir.geometry.procedural_surfaces.push(make_ps(second_curve));
+        ir.geometry.surfaces.push(Surface {
+            id: s_id.clone(),
+            geometry: SurfaceGeometry::Procedural {
+                construction: ps_id.clone(),
+                cache: None,
+            },
+            source_object: None,
+        });
+        let pc_id = ProceduralCurveId::mint("test:model:proc_curve#dup").unwrap();
+        let c_id = CurveId::mint("test:model:curve#owner_c").unwrap();
+        let make_pc = |native_kind: i64| {
+            ProceduralCurve::new(
+                pc_id.clone(),
+                ProceduralCurveDefinition::Unknown {
+                    native_kind: Some(native_kind.to_string()),
+                    record: None,
+                    cache: None,
+                },
+            )
+        };
+        ir.geometry.procedural_curves.push(make_pc(1));
+        ir.geometry.procedural_curves.push(make_pc(2));
+        ir.geometry.curves.push(Curve {
+            id: c_id.clone(),
+            geometry: CurveGeometry::Procedural {
+                construction: pc_id.clone(),
+                cache: None,
+            },
+            parameter_range: None,
+            source_object: None,
+        });
+        let index = ModelIndex::new(&ir);
+        let direct = index.procedural_surfaces(ps_id.as_str(), super::StandardIndex);
+        let via_owner = index.procedural_surface_for_surface(s_id.as_str(), super::StandardIndex);
+        assert_eq!(direct, via_owner);
+        let direct_curve = index.procedural_curves(pc_id.as_str(), super::StandardIndex);
+        let curve_via_owner = index
+            .procedural_curves_for_curve(c_id.as_str(), super::StandardIndex)
+            .and_then(|curves| curves.first().copied());
+        assert_eq!(direct_curve, curve_via_owner);
+    }
 }
