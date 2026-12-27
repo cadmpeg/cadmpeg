@@ -15,7 +15,6 @@ use cadmpeg_ir::design::construction::{
 };
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::edit::Literal;
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::expr::{Expression, Neutral, Node};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
@@ -38,6 +37,7 @@ use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, Members, PickTarget, Picked, Picks, Selection,
 };
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
+use cadmpeg_ir::edit::Literal;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, NonNegativeReal, PositiveLength};
 use cadmpeg_ir::units::FinitePoint3;

@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Projection of non-geometry, non-colour model data from a [`SegmentTree`]:
 //!
-//! - 3D annotations (`dim_annot` children) into neutral PMI dimensions and
-//!   presentation notes;
+//! - 3D annotations (`dim_annot` children) into neutral PMI dimensions,
+//!   presentation notes, and (for `l`/`L`/`G` strokes inside `layer*`
+//!   sub-segments) model-space `Polyline` curves referenced from
+//!   [`Presentation::curves`] and [`PresentationLayer`];
 //! - hole markers (`hole markers/axisN`) into diameter PMI dimensions and
 //!   center-mark presentations;
 //! - mass properties (`massprops`, SI units) into [`MassProperties`],
@@ -34,16 +36,20 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::geometry::sampled::{PolylineCurve, PolylineSamples};
+use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::{
-    AttributeId, DeclaredMeasureId, IdentityKey, MassPropertiesId, OccurrenceId,
+    AttributeId, CurveId, DeclaredMeasureId, IdentityKey, LayerId, MassPropertiesId, OccurrenceId,
     PhysicalMaterialId, PmiId, ProductDefinitionId,
 };
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::members::NonEmptyMembers;
 use cadmpeg_ir::physics::{MassProperties, PhysicalMaterial, PhysicsTarget, PrincipalInertia};
 use cadmpeg_ir::pmi::{
     MeasuredAlong, MeasuredIn, Placement, PmiAnnotation, PmiDefinition, PmiDimension,
     PmiDimensionKind, PmiQuantity, PmiTarget, PmiValue, Presentation, PresentationForm,
 };
+use cadmpeg_ir::presentation::{PresentationItem, PresentationLayer};
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength, NonNegativeReal, PositiveReal};
@@ -66,6 +72,9 @@ use crate::loss::EdrawingsLossCode;
 
 const ADMIT_ANNOTATIONS: &str = "edrawings_annotations";
 const RETAIN_IMAGE: &str = "edrawings_sketch_image";
+const RETAIN_ANNOT_CURVE: &str = "edrawings_annotation_curve";
+const CURVE_OVERHEAD_BYTES: u64 = 64;
+const CURVE_POINT_BYTES: u64 = 24;
 const SQUARE_MM_PER_SQUARE_M: f64 = 1.0e6;
 const CUBIC_MM_PER_CUBIC_M: f64 = 1.0e9;
 const KG_MM2_PER_KG_M2: f64 = 1.0e6;
@@ -146,6 +155,7 @@ struct Projector<'a, 'r> {
     next_pmi: usize,
     next_asset: usize,
     next_attr: usize,
+    next_curve: usize,
     admitted: u64,
     pending_entities: usize,
     counters: Counters,
@@ -203,6 +213,7 @@ pub(super) fn apply<'a>(
         next_pmi: ir.model.pmi.len(),
         next_asset: ir.model.assets.len(),
         next_attr: ir.model.attributes.len(),
+        next_curve: ir.geometry.curves.len(),
         admitted: u64_from_index(ir.entity_count()),
         pending_entities: 0,
         counters: Counters {
@@ -257,6 +268,15 @@ impl Projector<'_, '_> {
         self.next_attr += 1;
         AttributeId::compose(
             &cadmpeg_ir::identity_namespace!("edrawings", "model", "attribute"),
+            IdentityKey::encode_segment(&key),
+        )
+    }
+
+    fn next_curve_id(&mut self) -> CurveId {
+        let key = format!("annot-curve-{}", self.next_curve);
+        self.next_curve += 1;
+        CurveId::compose(
+            &cadmpeg_ir::identity_namespace!("edrawings", "model", "curve"),
             IdentityKey::encode_segment(&key),
         )
     }
@@ -461,10 +481,12 @@ impl Projector<'_, '_> {
             }
             for (key, value) in pairs {
                 ir.model.attributes.push(SourceAttribute {
-                    id: self.next_attr_id("doc"),
-                    target: AttributeTarget::Document.into(),
-                    name: key,
                     values: vec![Some(AttributeValue::String(value))],
+                    ..SourceAttribute::new(
+                        self.next_attr_id("doc"),
+                        AttributeTarget::Document.into(),
+                        key,
+                    )
                 });
                 self.maybe_admit(ir)?;
             }
@@ -517,10 +539,8 @@ impl Projector<'_, '_> {
             }
             for (key, value) in pairs {
                 ir.model.attributes.push(SourceAttribute {
-                    id: self.next_attr_id("node"),
-                    target: target.clone().into(),
-                    name: key,
                     values: vec![Some(AttributeValue::String(value))],
+                    ..SourceAttribute::new(self.next_attr_id("node"), target.clone().into(), key)
                 });
                 self.maybe_admit(ir)?;
             }
@@ -542,10 +562,12 @@ impl Projector<'_, '_> {
                     claimed.texts.insert(slot_id);
                     if emitted_keys.insert(attr_name.to_owned()) {
                         ir.model.attributes.push(SourceAttribute {
-                            id: self.next_attr_id("node"),
-                            target: target.clone().into(),
-                            name: attr_name.to_owned(),
                             values: vec![Some(AttributeValue::String(value.to_owned()))],
+                            ..SourceAttribute::new(
+                                self.next_attr_id("node"),
+                                target.clone().into(),
+                                attr_name.to_owned(),
+                            )
                         });
                         self.maybe_admit(ir)?;
                     }
@@ -572,12 +594,14 @@ impl Projector<'_, '_> {
                             } else if emitted_keys.insert("display name".to_owned()) {
                                 claimed.texts.insert(name_slot);
                                 ir.model.attributes.push(SourceAttribute {
-                                    id: self.next_attr_id("node"),
-                                    target: target.clone().into(),
-                                    name: "display name".to_owned(),
                                     values: vec![Some(AttributeValue::String(
                                         name_text.to_owned(),
                                     ))],
+                                    ..SourceAttribute::new(
+                                        self.next_attr_id("node"),
+                                        target.clone().into(),
+                                        "display name".to_owned(),
+                                    )
                                 });
                                 self.maybe_admit(ir)?;
                             }
@@ -639,7 +663,7 @@ impl Projector<'_, '_> {
         }
 
         let mut collected = DimCollect::default();
-        collect_dim_subtree(tree, claimed, seg_id, None, &mut collected);
+        collect_dim_subtree(tree, claimed, seg_id, None, None, &mut collected);
         self.counters.undecoded_texts += collected.undecoded_texts;
         self.counters.non_rigid_text_matrices += collected.non_rigid_matrices;
         self.counters.extra_matrices += collected.extra_matrices;
@@ -660,9 +684,66 @@ impl Projector<'_, '_> {
         let placement = anchor_mm
             .map(|anchor| build_placement(anchor, collected.r_u, plane_normal, matrix.as_ref()));
 
-        if joined.is_none() && placement.is_none() {
+        if joined.is_none() && placement.is_none() && collected.curves.is_empty() {
             self.counters.empty_annotations += 1;
             return Ok(());
+        }
+
+        let mut curve_ids = Vec::new();
+        for (slot_id, layer_name, polylines) in collected.curves {
+            let layer_pos = if let Some(pos) = ir
+                .model
+                .presentation_layers
+                .iter()
+                .position(|layer| layer.name == layer_name)
+            {
+                pos
+            } else {
+                let bytes = u64_from_index(layer_name.len())
+                    .checked_add(CURVE_OVERHEAD_BYTES)
+                    .ok_or_else(|| CodecError::malformed("annotation layer size overflow"))?;
+                self.ctx.retain_bytes(bytes, RETAIN_ANNOT_CURVE)?;
+                let pos = ir.model.presentation_layers.len();
+                let id = LayerId::from(cadmpeg_ir::ids::Identity::compose(
+                    &cadmpeg_ir::identity_namespace!("edrawings", "model", "layer"),
+                    pos,
+                ));
+                ir.model.presentation_layers.push(PresentationLayer {
+                    id,
+                    name: layer_name,
+                    parent: None,
+                    description: None,
+                    visible: None,
+                    items: BTreeSet::new(),
+                    native_ref: None,
+                });
+                pos
+            };
+            for polyline in polylines {
+                let bytes = u64_from_index(polyline.point_count())
+                    .checked_mul(CURVE_POINT_BYTES)
+                    .and_then(|n| n.checked_add(CURVE_OVERHEAD_BYTES))
+                    .ok_or_else(|| CodecError::malformed("annotation curve size overflow"))?;
+                self.ctx.retain_bytes(bytes, RETAIN_ANNOT_CURVE)?;
+                let curve_id = self.next_curve_id();
+                ir.geometry.curves.push(Curve {
+                    id: curve_id.clone(),
+                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Polyline(polyline)),
+                    parameter_range: None,
+                    source_object: None,
+                });
+                if let Some(layer) = ir.model.presentation_layers.get_mut(layer_pos) {
+                    layer.items.insert(
+                        PresentationItem::Curve {
+                            curve: curve_id.clone(),
+                        }
+                        .into(),
+                    );
+                }
+                curve_ids.push(curve_id);
+                self.maybe_admit(ir)?;
+            }
+            claimed.objects.insert(slot_id);
         }
 
         let targets = self.root_targets();
@@ -704,6 +785,7 @@ impl Projector<'_, '_> {
         let mut presentation = Presentation::new(joined, placement, semantics);
         presentation.form = form;
         presentation.text_style = collected.text_font.to_text_style();
+        presentation.curves = curve_ids;
         let mut pres_ann =
             PmiAnnotation::new(pres_id, targets, PmiDefinition::Presentation(presentation));
         pres_ann.name = Some(segment.name.clone());
@@ -898,8 +980,8 @@ impl Projector<'_, '_> {
                         _ => None,
                     };
                     Some(PrincipalInertia {
-                        moments: [mx, my, mz],
                         axes,
+                        ..PrincipalInertia::new([mx, my, mz])
                     })
                 } else {
                     None
@@ -921,12 +1003,8 @@ impl Projector<'_, '_> {
                     ir.model.physical_materials.len(),
                 );
                 ir.model.physical_materials.push(PhysicalMaterial {
-                    id: id.clone(),
                     name: Some(name),
-                    density: None,
-                    static_friction: None,
-                    dynamic_friction: None,
-                    restitution: None,
+                    ..PhysicalMaterial::new(id.clone())
                 });
                 id
             });
@@ -1458,17 +1536,23 @@ fn first_segment_matrix(
     (first, extra)
 }
 
-fn collect_dim_subtree(
-    tree: &SegmentTree<'_>,
+fn collect_dim_subtree<'t>(
+    tree: &'t SegmentTree<'_>,
     claimed: &mut ClaimedSide,
     seg_id: SegmentId,
     inherited_matrix: Option<[f32; 12]>,
+    inherited_layer: Option<&'t str>,
     out: &mut DimCollect,
 ) {
     let Some(segment) = tree.segment(seg_id) else {
         return;
     };
     let name = segment.name.as_str();
+    let local_layer = if name.starts_with("layer") {
+        Some(name)
+    } else {
+        inherited_layer
+    };
     let mut saw_local_matrix = false;
     let mut local_matrix = inherited_matrix;
     let version = tree.grammar.version();
@@ -1506,14 +1590,11 @@ fn collect_dim_subtree(
             RecordKind::Slot {
                 id, closed_segment, ..
             } => {
-                let closed = slot_segment(closed_segment);
-                let closed_is_text = closed
-                    .and_then(|cid| tree.segment(cid))
-                    .is_some_and(|s| s.name.starts_with("textseg"));
+                let closed_seg = slot_segment(closed_segment).and_then(|cid| tree.segment(cid));
+                let closed_is_text = closed_seg.is_some_and(|s| s.name.starts_with("textseg"));
                 if closed_is_text || name.starts_with("textseg") || name.starts_with("text") {
-                    let child_matrix = closed
-                        .and_then(|cid| tree.segment(cid))
-                        .and_then(|child_seg| first_segment_matrix(tree, child_seg).0);
+                    let child_matrix =
+                        closed_seg.and_then(|child_seg| first_segment_matrix(tree, child_seg).0);
                     let mat = match child_matrix {
                         Some(inner) => Some(out.composed(inner, local_matrix)),
                         None => local_matrix,
@@ -1530,12 +1611,34 @@ fn collect_dim_subtree(
                         claimed.texts.insert(id);
                     }
                 }
+                if !claimed.objects.contains(&id) && has_dim_curve_record(tree, id) {
+                    let slot_layer = local_layer.or_else(|| {
+                        closed_seg
+                            .map(|s| s.name.as_str())
+                            .filter(|n| n.starts_with("layer"))
+                    });
+                    if let Some(layer_name) = slot_layer {
+                        if out.seen_curve_slots.insert(id) {
+                            let child_matrix = closed_seg
+                                .and_then(|child_seg| first_segment_matrix(tree, child_seg).0);
+                            let mat = match child_matrix {
+                                Some(inner) => Some(out.composed(inner, local_matrix)),
+                                None => local_matrix,
+                            };
+                            if let Some(curves) =
+                                read_dim_curves(tree, id, mat.unwrap_or(IDENTITY_MATRIX))
+                            {
+                                out.curves.push((id, layer_name.to_owned(), curves));
+                            }
+                        }
+                    }
+                }
             }
             _ => {}
         }
     }
     for &child in &segment.children {
-        collect_dim_subtree(tree, claimed, child, local_matrix, out);
+        collect_dim_subtree(tree, claimed, child, local_matrix, local_layer, out);
     }
 }
 
@@ -1670,6 +1773,96 @@ fn find_texture_image_name(tree: &SegmentTree<'_>, seg_id: SegmentId) -> Option<
     None
 }
 
+fn has_dim_curve_record(tree: &SegmentTree<'_>, id: u32) -> bool {
+    tree.reopened_object(id).is_some_and(|reopened| {
+        reopened.records.iter().any(|record| {
+            matches!(
+                record.kind,
+                RecordKind::Line { .. } | RecordKind::Polyline(_) | RecordKind::Polygon(_)
+            )
+        })
+    })
+}
+
+fn transform_points_mm(bytes: &[u8], matrix: [f32; 12]) -> Option<Vec<FinitePoint3>> {
+    if !bytes.len().is_multiple_of(12) {
+        return None;
+    }
+    let mut pts = Vec::with_capacity(bytes.len() / 12);
+    for chunk in bytes.chunks_exact(12) {
+        let p = [
+            View::f32_le_at(chunk, 0)?,
+            View::f32_le_at(chunk, 4)?,
+            View::f32_le_at(chunk, 8)?,
+        ];
+        pts.push(transform_point_mm(p, matrix)?);
+    }
+    Some(pts)
+}
+
+fn build_dim_polyline(pts: Vec<FinitePoint3>) -> Option<PolylineCurve> {
+    let points = NonEmptyMembers::try_from(pts).ok()?;
+    PolylineCurve::from_checked_samples(PolylineSamples::Unparameterized { points }, None).ok()
+}
+
+fn read_dim_curves(
+    tree: &SegmentTree<'_>,
+    id: u32,
+    matrix: [f32; 12],
+) -> Option<Vec<PolylineCurve>> {
+    let reopened = tree.reopened_object(id)?;
+    let mut out = Vec::new();
+    for record in &reopened.records {
+        match record.kind {
+            RecordKind::Line { points } => {
+                if points.len() != 24 {
+                    return None;
+                }
+                let pts = transform_points_mm(points, matrix)?;
+                if pts.len() != 2 {
+                    return None;
+                }
+                out.push(build_dim_polyline(pts)?);
+            }
+            RecordKind::Polyline(span) => {
+                let Some(Record::Polyline { points }) = tree.parse_record(span) else {
+                    return None;
+                };
+                let pts = transform_points_mm(points, matrix)?;
+                if pts.len() < 2 {
+                    return None;
+                }
+                out.push(build_dim_polyline(pts)?);
+            }
+            RecordKind::Polygon(span) => {
+                let Some(Record::Polygon { points }) = tree.parse_record(span) else {
+                    return None;
+                };
+                let mut pts = transform_points_mm(points, matrix)?;
+                if pts.len() < 3 {
+                    return None;
+                }
+                if pts.last() != pts.first() {
+                    if let Some(&first) = pts.first() {
+                        pts.push(first);
+                    }
+                }
+                out.push(build_dim_polyline(pts)?);
+            }
+            RecordKind::Image(_)
+            | RecordKind::Marker(_)
+            | RecordKind::Circle { .. }
+            | RecordKind::CircularArc { .. }
+            | RecordKind::Ellipse { .. }
+            | RecordKind::EllipticalArc(_)
+            | RecordKind::PolyPolyline(_)
+            | RecordKind::Grid => return None,
+            _ => {}
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
 #[derive(Default)]
 struct DimCollect {
     r_normal: Option<Vector3>,
@@ -1677,6 +1870,8 @@ struct DimCollect {
     text_font: DecodedFont,
     fallback_matrix: Option<[f32; 12]>,
     texts: Vec<DimText>,
+    curves: Vec<(u32, String, Vec<PolylineCurve>)>,
+    seen_curve_slots: BTreeSet<u32>,
     undecoded_texts: usize,
     non_rigid_matrices: usize,
     extra_matrices: usize,
