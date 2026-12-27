@@ -151,7 +151,8 @@ fn point(v: V3) -> Point3 {
     Point3::new(v[0], v[1], v[2])
 }
 
-fn surface(shape: &Shape) -> Result<SolvedSurfaceGeometry, MeshBrepError> {
+fn surface(shape: &Shape, frame: Option<(V3, V3)>) -> Result<SolvedSurfaceGeometry, MeshBrepError> {
+    let reference = |axis| frame.map_or_else(|| perpendicular(axis), |(_, reference)| reference);
     Ok(match *shape {
         Shape::Plane { origin, normal } => {
             let normal = vector(normal);
@@ -165,13 +166,8 @@ fn surface(shape: &Shape) -> Result<SolvedSurfaceGeometry, MeshBrepError> {
             axis,
             radius,
         } => SolvedSurfaceGeometry::Cylinder(
-            CylinderSurface::try_new(
-                point(origin),
-                vector(axis),
-                vector(perpendicular(axis)),
-                radius,
-            )
-            .map_err(model_error)?,
+            CylinderSurface::try_new(point(origin), vector(axis), vector(reference(axis)), radius)
+                .map_err(model_error)?,
         ),
         Shape::Cone {
             apex,
@@ -181,22 +177,20 @@ fn surface(shape: &Shape) -> Result<SolvedSurfaceGeometry, MeshBrepError> {
             ConeSurface::try_new(
                 point(apex),
                 vector(axis),
-                vector(perpendicular(axis)),
+                vector(reference(axis)),
                 0.0,
                 1.0,
                 half_angle,
             )
             .map_err(model_error)?,
         ),
-        Shape::Sphere { center, radius } => SolvedSurfaceGeometry::Sphere(
-            SphereSurface::try_new(
-                point(center),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                radius,
+        Shape::Sphere { center, radius } => {
+            let (axis, reference) = frame.unwrap_or(([0.0, 0.0, 1.0], [1.0, 0.0, 0.0]));
+            SolvedSurfaceGeometry::Sphere(
+                SphereSurface::try_new(point(center), vector(axis), vector(reference), radius)
+                    .map_err(model_error)?,
             )
-            .map_err(model_error)?,
-        ),
+        }
         Shape::Torus {
             center,
             axis,
@@ -206,7 +200,7 @@ fn surface(shape: &Shape) -> Result<SolvedSurfaceGeometry, MeshBrepError> {
             TorusSurface::try_new(
                 point(center),
                 vector(axis),
-                vector(perpendicular(axis)),
+                vector(reference(axis)),
                 major,
                 minor,
             )
@@ -428,7 +422,7 @@ fn emit_inner(
         let surface_id = SurfaceId::compose(&names.surface, key(face_index));
         geometry.surfaces.push(Surface::new(
             surface_id.clone(),
-            SurfaceGeometry::Solved(surface(&region.carrier())?),
+            SurfaceGeometry::Solved(surface(&region.carrier(), region.frame)?),
         ));
         let face_id = FaceId::compose(&names.face, key(face_index));
         let mut loop_ids = Vec::with_capacity(region_rings.len());

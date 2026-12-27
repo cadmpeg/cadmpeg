@@ -111,18 +111,15 @@ impl Writer<'_> {
             cadmpeg_ir::identity_key!("sketch").colon(at)
         );
         let name = format!("Sketch{}", at + 1);
-        self.ir.design.sketches.push(Sketch {
-            name: Some(name.clone()),
-            ..Sketch::new(
-                id.clone(),
-                owner.clone(),
-                SketchPlane::Placed(Box::new(Construction::new(
-                    Vec::new(),
-                    Some(placed(frame, sweep.level)?),
-                ))),
-                SketchSolve::new(EvaluationStatus::Current),
-            )
-        });
+        self.ir.design.sketches.push(Sketch::new(
+            id.clone(),
+            owner.clone(),
+            SketchPlane::Placed(Box::new(Construction::new(
+                Vec::new(),
+                Some(placed(frame, sweep.level)?),
+            ))),
+            SketchSolve::new(EvaluationStatus::Current),
+        ));
         for (index, segment) in sweep.outlines.iter().flatten().enumerate() {
             self.ir.design.sketch_entities.push(SketchEntity::new(
                 record!(

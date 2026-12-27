@@ -375,11 +375,11 @@ impl<'a> Curved<'a> {
             let Some(side) = self.side(&patch.shape, start) else {
                 continue;
             };
-            let halves = match self.turn(&patch.shape, &triangles)? {
-                Turn::Open => vec![triangles],
-                Turn::Closed([a, b], pole) => {
+            let (halves, axis) = match self.turn(&patch.shape, &triangles)? {
+                Turn::Open => (vec![triangles], None),
+                Turn::Closed([a, b], pole, axis) => {
                     poles.extend(pole);
-                    vec![a, b]
+                    (vec![a, b], Some(axis))
                 }
                 Turn::NoSeam => continue,
             };
@@ -392,16 +392,53 @@ impl<'a> Curved<'a> {
                     origin: self.facets[start].middle,
                     normal: self.facets[start].normal,
                     shape: Some((patch.shape, side)),
+                    frame: self.frame(&patch.shape, axis, &half)?,
                 });
             }
         }
         Ok(poles)
     }
 
-    /// Returns the triangles of region `index` to their plane regions.
-    pub(super) fn undo(&self, regions: &mut Regions, index: u32) {
+    /// The axis and the reference direction for a face of `triangles`: the
+    /// reference direction points away from the face. A sphere without an axis
+    /// turns about one across the direction of the face.
+    fn frame(
+        &self,
+        shape: &Shape,
+        axis: Option<V3>,
+        triangles: &[u32],
+    ) -> Result<Option<(V3, V3)>, MeshBrepError> {
+        let (origin, axis) = match (shape.axis(), *shape) {
+            (Some((origin, axis)), _) => (origin, Some(axis)),
+            (None, Shape::Sphere { center, .. }) => (center, axis),
+            _ => return Ok(None),
+        };
+        let mut toward = [0.0; 3];
+        for &t in triangles {
+            let t = to_usize(t)?;
+            let area = *self.mesh.area.slot(t)?;
+            for &v in self.mesh.tris.slot(t)? {
+                let offset = sub(*self.mesh.pos.slot(to_usize(v)?)?, origin);
+                for (total, c) in toward.iter_mut().zip(offset) {
+                    *total += area * c;
+                }
+            }
+        }
+        let axis = match (axis, unit(toward)) {
+            (Some(axis), _) => axis,
+            (None, Some(toward)) => perpendicular(toward),
+            (None, None) => [0.0, 0.0, 1.0],
+        };
+        let reference = unit(about(toward, [0.0; 3], axis).1)
+            .map_or_else(|| perpendicular(axis), |v| v.map(|c| -c));
+        Ok(Some((axis, reference)))
+    }
+
+    /// Returns the triangles of the regions `undone`, in ascending order, to
+    /// their plane regions.
+    pub(super) fn undo(&self, regions: &mut Regions, undone: &[u32]) {
         for (region, &plane) in regions.region_of.iter_mut().zip(&self.plane_of) {
-            if *region == index {
+            if undone.binary_search(region).is_ok() {
                 *region = plane;
             }
         }
@@ -520,7 +557,7 @@ impl<'a> Curved<'a> {
             best = if halves.iter().any(Vec::is_empty) {
                 Turn::NoSeam
             } else {
-                Turn::Closed(halves, pole.into_iter().collect())
+                Turn::Closed(halves, pole.into_iter().collect(), axis)
             };
         }
         if sphere && best_length == 0.0 {
@@ -537,9 +574,9 @@ const NEAREST_AXES: usize = 8;
 enum Turn {
     /// The patch leaves a gap around its axis.
     Open,
-    /// The two halves of a patch that closes around its axis, and the
-    /// vertices on the axis.
-    Closed([Vec<u32>; 2], Vec<u32>),
+    /// The two halves of a patch that closes around its axis, the
+    /// vertices on the axis, and the axis.
+    Closed([Vec<u32>; 2], Vec<u32>, V3),
     /// The patch closes, and the mesh has no line to split it at.
     NoSeam,
 }

@@ -78,6 +78,7 @@ use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::unknown::part::Cause;
 
 mod adjacency;
+mod clash;
 mod curved;
 mod edges;
 mod emit;
@@ -638,13 +639,14 @@ fn finish_mesh(
             None => runs::build(&mesh, &adjacency.twin, &loops, &on_boundary, &regions)?
                 .ok_or(MeshBrepError::Internal("inconsistent boundary pairing"))?,
         };
-        let refused = run_set.fit_curves(&mesh, &adjacency.twin, &regions)?;
+        let mut refused = run_set.fit_curves(&mesh, &adjacency.twin, &regions)?;
+        if refused.is_empty() && merged.is_some() {
+            refused = clash::clashing(&run_set, &mesh, &regions, &adjacency.twin)?;
+        }
         let Some(curved) = merged.as_ref().filter(|_| !refused.is_empty()) else {
             break run_set;
         };
-        for region in refused {
-            curved.undo(&mut regions, region);
-        }
+        curved.undo(&mut regions, &refused);
     };
     let collapsed_faces = run_set.collapse_digons()?;
     let mut component_of_region = vec![geom::NONE; regions.list.len()];

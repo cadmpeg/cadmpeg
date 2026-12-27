@@ -17,6 +17,9 @@ pub(super) struct Region {
     /// The curved surface, and 1 where the face looks along its natural normal
     /// or -1 where it looks against it. `None` is a plane.
     pub(super) shape: Option<(Shape, f64)>,
+    /// The axis and the reference direction of a curved surface. Its seam and,
+    /// where possible, its poles are away from the face.
+    pub(super) frame: Option<(V3, V3)>,
 }
 
 impl Region {
@@ -149,6 +152,7 @@ impl Regions {
                     origin: centroid(mesh, t)?,
                     normal: *mesh.normal.slot(t)?,
                     shape: None,
+                    frame: None,
                 };
                 if position == 0 {
                     *self.list.slot_mut(region)? = plane;
@@ -196,6 +200,7 @@ pub(super) fn build(mesh: &Mesh, twin: &[u32]) -> Result<Regions, MeshBrepError>
                     origin: centroid(mesh, seed)?,
                     normal: *mesh.normal.slot(seed)?,
                     shape: None,
+                    frame: None,
                 });
                 break;
             }
@@ -243,6 +248,7 @@ fn grow_region(
         origin: centroid(mesh, reference)?,
         normal: *mesh.normal.slot(reference)?,
         shape: None,
+        frame: None,
     });
     Ok(())
 }
