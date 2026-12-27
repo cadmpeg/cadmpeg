@@ -8,6 +8,9 @@ use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, UnitVector3};
 use serde::{Deserialize, Serialize};
 
+cadmpeg_core::named_optional_field!(deserialize_count, u32, "count");
+cadmpeg_core::named_optional_field!(deserialize_count_record_index, u32, "count_record_index");
+cadmpeg_core::named_optional_field!(deserialize_count_offset, u64, "count_offset");
 cadmpeg_core::named_optional_field!(deserialize_combine, bool, "combine");
 cadmpeg_core::named_optional_field!(deserialize_combine_offset, u64, "combine_offset");
 cadmpeg_core::named_optional_field!(
@@ -70,10 +73,9 @@ cadmpeg_core::named_optional_field!(
     into = "DesignMirrorConstructionWire"
 )]
 pub struct DesignMirrorConstruction {
-    /// Parameter-owner record carrying the fixed count two.
-    pub count_record_index: u32,
-    /// Byte offset of the evaluated count scalar.
-    pub count_offset: u64,
+    /// Parameter-owner record carrying the fixed count two, at the evaluated
+    /// count scalar. Absent when the scope names no such record.
+    pub count_record_index: Option<Located<u32>>,
     /// Stitch tolerance, when the scope owns one.
     pub stitch_tolerance: Option<DesignMirrorStitchTolerance>,
     /// Seed group selected by the source operation.
@@ -115,11 +117,26 @@ pub struct DesignMirrorStitchTolerance {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct DesignMirrorConstructionWire {
     /// Fixed instance count, including the seed.
-    count: u32,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_count"
+    )]
+    count: Option<u32>,
     /// Parameter-owner record carrying `count`.
-    count_record_index: u32,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_count_record_index"
+    )]
+    count_record_index: Option<u32>,
     /// Byte offset of the evaluated count scalar.
-    count_offset: u64,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_count_offset"
+    )]
+    count_offset: Option<u64>,
     /// Positive model-space stitch tolerance in source centimetres.
     #[serde(
         default,
@@ -289,8 +306,11 @@ pub enum DesignMirrorPlaneFaceDefect {
 impl TryFrom<DesignMirrorConstructionWire> for DesignMirrorConstruction {
     type Error = String;
     fn try_from(wire: DesignMirrorConstructionWire) -> Result<Self, Self::Error> {
-        if wire.count != 2 {
+        if wire.count.is_some_and(|count| count != 2) {
             return Err("count must be 2 for Mirror".into());
+        }
+        if wire.count.is_some() != wire.count_record_index.is_some() {
+            return Err("count and count_record_index must occur together".into());
         }
         let stitch_tolerance = match (
             wire.stitch_tolerance,
@@ -309,8 +329,7 @@ impl TryFrom<DesignMirrorConstructionWire> for DesignMirrorConstruction {
             _ => return Err("stitch_tolerance, stitch_tolerance_record_index and stitch_tolerance_offset must occur together".into()),
         };
         Ok(Self {
-            count_record_index: wire.count_record_index,
-            count_offset: wire.count_offset,
+            count_record_index: Located::from_wire(wire.count_record_index, wire.count_offset, "count_record_index").map_err(|_| "count_record_index and count_offset must occur together")?,
             stitch_tolerance,
             seed_group_record_index: wire.seed_group_record_index,
             plane_group_record_index: wire.plane_group_record_index,
@@ -340,9 +359,9 @@ impl TryFrom<DesignMirrorConstructionWire> for DesignMirrorConstruction {
 impl From<DesignMirrorConstruction> for DesignMirrorConstructionWire {
     fn from(record: DesignMirrorConstruction) -> Self {
         Self {
-            count: 2,
-            count_record_index: record.count_record_index,
-            count_offset: record.count_offset,
+            count: record.count_record_index.map(|_| 2),
+            count_record_index: record.count_record_index.map(|count| count.value),
+            count_offset: record.count_record_index.map(|count| count.offset),
             stitch_tolerance: record
                 .stitch_tolerance
                 .map(|tolerance| tolerance.value.get()),
