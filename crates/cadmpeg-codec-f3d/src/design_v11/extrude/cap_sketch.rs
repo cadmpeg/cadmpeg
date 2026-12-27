@@ -101,7 +101,11 @@ fn boundary(
             .collect::<Vec<_>>()
     });
     let outer = loops.next().unwrap_or_default();
-    SketchRegion::new(outer, loops.collect())
+    SketchRegion {
+        outer,
+        holes: loops.collect(),
+        ..SketchRegion::new()
+    }
 }
 
 #[cfg(test)]
