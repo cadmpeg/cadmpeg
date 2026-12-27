@@ -109,7 +109,7 @@ pub(super) fn creations(
         }
     }
     let mut candidates = HashMap::new();
-    let mut count = HashMap::<OccurrenceId, usize>::new();
+    let mut placed = HashMap::<OccurrenceId, Option<()>>::new();
     for feature in features.iter() {
         if !listed.contains(&feature.id) {
             continue;
@@ -141,13 +141,13 @@ pub(super) fn creations(
         {
             continue;
         }
-        *count.entry(occurrence.id.clone()).or_default() += 1;
+        cadmpeg_core::decode::insert_unique(&mut placed, occurrence.id.clone(), ());
         candidates.insert(
             feature.id.clone(),
             (stream.as_str(), group, carrier, occurrence.id.clone()),
         );
     }
-    candidates.retain(|_, (_, _, _, occurrence)| count.get(occurrence) == Some(&1));
+    candidates.retain(|_, (_, _, _, occurrence)| placed.get(occurrence) == Some(&Some(())));
     let by_feature = features
         .iter()
         .map(|feature| (&feature.id, feature))

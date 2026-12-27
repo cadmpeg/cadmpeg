@@ -13,7 +13,9 @@ use crate::design::decode::scopes::base_feature::BODY_TO_COMPONENT_TYPE_GUID;
 use crate::design::decode::scopes::parameter_scope::family::from_type_guid;
 use crate::design::features::item_suppressed;
 use crate::loss::F3dLossCode;
-use cadmpeg_f3d_native::ids::{document_prefix, native_stream};
+use cadmpeg_f3d_native::ids::{
+    document_prefix, meta_stream_pairs_entry, native_stream, stream_entry_name,
+};
 use cadmpeg_f3d_native::records::entity_header::{DesignFeatureTimeline, SegmentType};
 use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence;
 use cadmpeg_f3d_native::records::feature::new_component::DesignNewComponent;
@@ -463,19 +465,14 @@ fn creations<'a>(sources: &Sources<'a>) -> (BTreeMap<String, Created>, Vec<Open<
 
 /// The records of the Design stream `stream` whose type creates occurrences.
 fn creating_types(types: &[SegmentType], stream: &str) -> HashMap<u64, Creator> {
-    let Some(entry) = stream
-        .strip_prefix("f3d:")
-        .and_then(cadmpeg_core::text::percent_decoded)
-    else {
+    let Some(entry) = stream_entry_name(stream) else {
         return HashMap::new();
     };
     types
         .iter()
         .filter_map(|row| Some((Creator::of_type(row.type_guid.as_str())?, row)))
         .filter(|(_, row)| {
-            native_stream(row.id()).is_some_and(|scope| {
-                crate::design::decode::meta::meta_scope_matches_bulk(scope, &entry)
-            })
+            native_stream(row.id()).is_some_and(|scope| meta_stream_pairs_entry(scope, &entry))
         })
         .flat_map(|(creator, row)| row.entities.values().map(move |entity| (*entity, creator)))
         .collect()

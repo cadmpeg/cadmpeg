@@ -23,6 +23,8 @@ use cadmpeg_codec_creo::CreoCodec;
 use cadmpeg_codec_dgn::DgnCodec;
 #[cfg(feature = "dwg")]
 use cadmpeg_codec_dwg::DwgCodec;
+#[cfg(feature = "dxf")]
+use cadmpeg_codec_dxf::DxfCodec;
 #[cfg(feature = "edrawings")]
 use cadmpeg_codec_edrawings::EdrawingsCodec;
 #[cfg(feature = "f3d")]
@@ -181,6 +183,8 @@ fuzz_target!(|data: &[u8]| {
         Box::new(WireCodec),
         #[cfg(feature = "scdoc")]
         Box::new(ScdocCodec),
+        #[cfg(feature = "dxf")]
+        Box::new(DxfCodec),
         #[cfg(feature = "xt")]
         Box::new(XtCodec),
         #[cfg(feature = "jt")]

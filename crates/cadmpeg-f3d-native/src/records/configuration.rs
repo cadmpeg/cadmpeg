@@ -64,37 +64,10 @@ struct DesignConfigurationWire {
     active_row: Option<DesignConfigurationActiveRow>,
 }
 
-struct ConfigurationIdentity<'a>(&'a DesignConfiguration);
-
-impl std::fmt::Display for ConfigurationIdentity<'_> {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        use std::fmt::Write;
-
-        write!(formatter, "f3d:{}:entry#", self.0.identity_scope.as_str())?;
-        for character in self.0.entry_name.chars() {
-            if cadmpeg_ir::ids::IdentityKeyTail::escapes(character) {
-                let mut bytes = [0; 4];
-                for byte in character.encode_utf8(&mut bytes).as_bytes() {
-                    write!(formatter, "%{byte:02X}")?;
-                }
-            } else {
-                formatter.write_char(character)?;
-            }
-        }
-        Ok(())
-    }
-}
-
-impl Serialize for ConfigurationIdentity<'_> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_str(self)
-    }
-}
-
 impl Serialize for DesignConfiguration {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut map = serializer.serialize_map(Some(4 + usize::from(self.active_row.is_some())))?;
-        map.serialize_entry("id", &ConfigurationIdentity(self))?;
+        map.serialize_entry("id", &self.id())?;
         map.serialize_entry("entry_name", &self.entry_name)?;
         map.serialize_entry("kind", &self.kind())?;
         map.serialize_entry("payload", &self.payload)?;

@@ -804,16 +804,17 @@ fn distinct_names<'n>(entries: &[(&'n str, Option<&'n str>)]) -> Vec<&'n str> {
     fn key(id: &str) -> &str {
         id.split_once('#').map_or(id, |(_, key)| key)
     }
-    let mut uses = HashMap::<&str, usize>::new();
-    for &(id, name) in entries {
-        *uses.entry(name.unwrap_or_else(|| key(id))).or_default() += 1;
-    }
+    let unique = cadmpeg_core::decode::unique_keys(
+        entries
+            .iter()
+            .map(|&(id, name)| name.unwrap_or_else(|| key(id))),
+    );
     entries
         .iter()
         .map(|&(id, name)| {
             name.unwrap_or_else(|| {
                 let key = key(id);
-                if uses.get(key) == Some(&1) {
+                if unique.contains(key) {
                     key
                 } else {
                     ""

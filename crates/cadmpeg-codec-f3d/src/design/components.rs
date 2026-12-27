@@ -104,9 +104,7 @@ pub(crate) fn project_local_components_with_types(
                 return false;
             }
             let stream_types = types_by_stream.entry(stream).or_insert_with(|| {
-                stream
-                    .strip_prefix("f3d:")
-                    .and_then(cadmpeg_core::text::percent_decoded)
+                cadmpeg_f3d_native::ids::stream_entry_name(stream)
                     .map(|entry| super::decode::meta::stream_types_by_entity(types, &entry))
                     .unwrap_or_default()
             });
@@ -435,7 +433,7 @@ fn carrier_ids(carriers: &[&DesignComponentOccurrence]) -> NamedRecords {
 struct Projector<'a> {
     sources: &'a LocalComponentSources<'a>,
     native_by_guid: BTreeMap<(String, String), Option<&'a DesignComponentOccurrence>>,
-    guid_stream_counts: BTreeMap<String, usize>,
+    shared_guids: BTreeSet<String>,
     definitions: BTreeMap<String, ProductDefinition>,
     occurrences: BTreeMap<String, (Occurrence, Option<&'a DesignComponentOccurrence>)>,
     parents: BTreeMap<String, OccurrenceId>,
@@ -565,14 +563,12 @@ impl<'a> Projector<'a> {
                 )
             }),
         );
-        let mut guid_stream_counts = BTreeMap::new();
-        for (_, key) in native_by_guid.keys() {
-            *guid_stream_counts.entry(key.clone()).or_default() += 1;
-        }
+        let shared_guids =
+            cadmpeg_core::decode::repeated_keys(native_by_guid.keys().map(|(_, key)| key.clone()));
         Self {
             sources,
             native_by_guid,
-            guid_stream_counts,
+            shared_guids,
             definitions: BTreeMap::new(),
             occurrences: BTreeMap::new(),
             parents: BTreeMap::new(),
@@ -596,9 +592,8 @@ impl<'a> Projector<'a> {
         key: &impl cadmpeg_f3d_native::records::mesh::OccurrenceIdentity,
     ) -> OccurrenceId {
         if self
-            .guid_stream_counts
-            .get(&key.identity_text().to_ascii_lowercase())
-            .is_some_and(|count| *count > 1)
+            .shared_guids
+            .contains(&key.identity_text().to_ascii_lowercase())
         {
             crate::record_ids::stream_component_occurrence_id(stream, key)
         } else {
@@ -950,13 +945,12 @@ impl<'a> Projector<'a> {
             else {
                 continue;
             };
-            let mut owners = BTreeMap::new();
-            for definition in components.roots.values() {
-                owners
-                    .entry(definition.root_entity)
-                    .and_modify(|unique| *unique = false)
-                    .or_insert(true);
-            }
+            let owners = cadmpeg_core::decode::unique_keys(
+                components
+                    .roots
+                    .values()
+                    .map(|definition| definition.root_entity),
+            );
             let mut children = BTreeMap::<u64, Vec<&DesignComponentOccurrence>>::new();
             for carrier in self.sources.occurrences.iter().filter(|carrier| {
                 cadmpeg_f3d_native::ids::native_stream(&carrier.id) == Some(stream.as_str())
@@ -967,7 +961,7 @@ impl<'a> Projector<'a> {
                 );
                 let rejection = if self.native_by_guid.get(&key).copied().flatten().is_none() {
                     Some(Unplaced::RepeatedGuid)
-                } else if owners.get(&carrier.owner_entity) != Some(&true) {
+                } else if !owners.contains(&carrier.owner_entity) {
                     Some(Unplaced::OwnerUnbound)
                 } else {
                     None

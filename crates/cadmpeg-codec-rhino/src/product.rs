@@ -6,7 +6,6 @@ use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::UnknownId;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::unknown::part::GivenUpPart;
@@ -178,13 +177,12 @@ pub(crate) fn install(
     ir: &mut CadIr,
 ) -> Result<Vec<GivenUpPart>, CodecError> {
     let mut given_up = Vec::new();
-    let mut object_records = HashMap::<Uuid, Vec<UnknownId>>::new();
-    for identity in scan.objects.iter().filter_map(ObjectRecord::identity) {
-        object_records
-            .entry(identity.object_id)
-            .or_default()
-            .push(identity.record_id());
-    }
+    let object_records = cadmpeg_core::decode::unique_index(
+        scan.objects
+            .iter()
+            .filter_map(ObjectRecord::identity)
+            .map(|identity| (identity.object_id, identity.record_id())),
+    );
 
     let mut definitions = Vec::new();
     let mut external = Vec::new();
@@ -194,15 +192,11 @@ pub(crate) fn install(
         if let Some(value) = external_reference {
             external.push(value);
         }
-        let mut links = Vec::new();
-        for matches in definition
+        let mut links = definition
             .members
             .iter()
-            .filter_map(|id| object_records.get(id))
-            .filter(|matches| matches.len() == 1)
-        {
-            links.push(matches[0].to_string());
-        }
+            .filter_map(|id| Some(object_records.get(id)?.as_ref()?.to_string()))
+            .collect::<Vec<_>>();
         if let Some(id) = &external_id {
             links.push(id.to_owned());
         }
