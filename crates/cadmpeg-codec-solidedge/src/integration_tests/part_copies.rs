@@ -53,7 +53,7 @@ fn part_copy_linked_stored_and_wrong_class() {
         assert!(feature.unstated.is_some());
         let mut ir = result.ir().clone();
         ir.source = None;
-        let report = cadmpeg_ir::validate::validate_neutral(&ir).unwrap();
+        let report = cadmpeg_check::validate::validate_neutral(&ir).unwrap();
         assert!(
             report
                 .findings

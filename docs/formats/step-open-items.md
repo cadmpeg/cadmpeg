@@ -161,7 +161,7 @@ relation is a `PcurveUse` field of a `Coedge`
 relation stays keyless. `Exactness`
 (`crates/cadmpeg-ir/src/provenance.rs:427-437`) holds `ByteExact`, `Derived`,
 `Inferred`, and `Unknown`. An admitted relation transfers the source value as-is with its global
-invariant unproved; `Exactness` offers no transferred-unproved value. `ModelDraft::exactness` (`crates/cadmpeg-ir/src/draft.rs:502-509`)
+invariant unproved; `Exactness` offers no transferred-unproved value. `ModelDraft::exactness` (`crates/cadmpeg-check/src/draft.rs:488-495`)
 writes an entity value only. `crates/cadmpeg-codec-step/src/reader/mod.rs:610-618`
 builds `SourceFidelity::new(decode_digest)` and records `Exactness::Derived`
 for `csg.value.derived` entities only; admitted pcurve relations carry no

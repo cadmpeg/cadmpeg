@@ -22,7 +22,8 @@ const ASSUMED: &str = "appearance.occurrence-appearance-assumed";
 
 fn design(own: Option<BodyRecord>, appearances: &[Record]) -> EditableDecodeResult {
     let result = decode(f3d_with_occurrence_appearances(own, appearances));
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the design");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the design");
     assert!(validation.is_ok(), "{validation:#?}");
     result
 }

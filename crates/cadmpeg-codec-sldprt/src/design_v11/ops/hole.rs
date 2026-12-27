@@ -14,7 +14,7 @@ use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::options::Targets;
 use cadmpeg_ir::design::selection::{Anchor, MemberOrder, Members, PickTarget, Picked, Picks};
-use cadmpeg_ir::design::units::ValueKind;
+use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::{InteriorAngle, PositiveLength, SlopeAngle};
@@ -382,6 +382,21 @@ impl<'a> ProfileEvidence<'a> {
     }
 }
 
+/// The length that a dimension displays as `text`. A number without a unit is
+/// in the document's length unit, and in millimetres where that is unread.
+fn displayed_length(context: &Context<'_>, text: &str) -> Option<PositiveLength> {
+    parse_positive_length_mm(DimensionText::of(text).number).or_else(|| {
+        let (factor, quantity) = context
+            .entries
+            .length_unit
+            .map_or((1.0, Quantity::LENGTH), UnitSymbol::canonical);
+        let number = DisplayNumber::of(text)?.number;
+        (quantity == Quantity::LENGTH)
+            .then(|| PositiveLength::new(number * factor))
+            .flatten()
+    })
+}
+
 pub(super) fn hole_profile<'a>(
     context: &Context<'a>,
     profile: &'a records::Feature,
@@ -394,13 +409,7 @@ pub(super) fn hole_profile<'a>(
         match held {
             Some((kind, Some(value))) if *kind == LENGTH => PositiveLength::new(*value),
             Some((kind, _)) if *kind != LENGTH && !matches!(kind, ValueKind::Native(_)) => None,
-            _ => parse_positive_length_mm(DimensionText::of(text).number).or_else(|| {
-                let (factor, quantity) = context.entries.length_unit?.canonical();
-                if quantity != cadmpeg_ir::design::units::Quantity::LENGTH {
-                    return None;
-                }
-                PositiveLength::new(DisplayNumber::of(text)?.number * factor)
-            }),
+            _ => displayed_length(context, text),
         }
     };
     let sizes = ProfileSizes::of(profile, &length)?;
@@ -449,17 +458,9 @@ fn sketch_hole_start(
         } => {
             let rejected_hop =
                 rejected.is_some_and(|hop| hops.first().map(Vec::as_slice) == Some(hop));
-            let stored_identity = hops.first().is_some_and(|list| {
-                let names = &reader.context.names;
-                names
-                    .identities()
-                    .iter()
-                    .any(|identity| identity.values == *list)
-                    || names
-                        .wrapped()
-                        .iter()
-                        .any(|identity| identity.values == *list)
-            });
+            let stored_identity = hops
+                .first()
+                .is_some_and(|list| reader.context.names.faces_of(list).next().is_some());
             let holds = on_placement(reader, position, &hops);
             if !rejected_hop && (!stopped_inside || stored_identity) && holds != Some(false) {
                 let stored = Stored {
@@ -497,31 +498,22 @@ fn sketch_hole_start(
     }
 }
 
+/// The surface of the one face whose identity, written plain or wrapped, is
+/// `list`.
+fn surface_named<'a>(
+    context: &Context<'a>,
+    list: &[u32],
+) -> Option<&'a cadmpeg_ir::geometry::Surface> {
+    context.surface_of(unanimous(context.names.faces_of(list))?)
+}
+
 fn on_placement(
     reader: &Reader<'_>,
     position: &records::Feature,
     hops: &[Vec<u32>],
 ) -> Option<bool> {
     let context = reader.context;
-    let list = hops.first()?;
-    let named = context
-        .names
-        .identities()
-        .iter()
-        .chain(context.names.wrapped())
-        .filter(|identity| &identity.values == list)
-        .map(|identity| &identity.target);
-    let face = unanimous(named)?;
-    let surface = context
-        .faces
-        .iter()
-        .find(|held| &held.id == face)
-        .and_then(|held| {
-            context
-                .surfaces
-                .iter()
-                .find(|surface| surface.id == held.surface)
-        })?;
+    let surface = surface_named(context, hops.first()?)?;
     let sketch = reader.sketch_of(&position.id)?;
     let frame = context
         .stored
@@ -608,9 +600,7 @@ fn plane_start(
     let frame = context.stored.get(&sketch)?.frame?;
     let face = sole(context.faces.iter().filter(|face| {
         context
-            .surfaces
-            .iter()
-            .find(|surface| surface.id == face.surface)
+            .surface(face)
             .is_some_and(|surface| on_sketch_plane(surface, frame))
     }))?;
     let id = face.id.clone();
@@ -659,9 +649,7 @@ fn point_start(
     }
     let face = sole(context.faces.iter().filter(|face| {
         context
-            .surfaces
-            .iter()
-            .find(|surface| surface.id == face.surface)
+            .surface(face)
             .and_then(|surface| surface.geometry.solved())
             .filter(|geometry| matches!(geometry, SolvedSurfaceGeometry::Plane(_)))
             .is_some_and(|geometry| points.iter().all(|at| holds(geometry, *at)))
@@ -872,33 +860,11 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
             let rejected = match faces.as_slice() {
                 [face] => {
                     let off_plane = match face.hops {
-                        [list] => {
-                            let faces = context
-                                .names
-                                .identities()
-                                .iter()
-                                .filter(|identity| identity.values == *list)
-                                .map(|identity| &identity.target);
-                            let frame = reader
-                                .sketch_of(&position.id)
-                                .and_then(|sketch| context.stored.get(&sketch)?.frame);
-                            match (unanimous(faces), frame) {
-                                (Some(id), Some(frame)) => context
-                                    .faces
-                                    .iter()
-                                    .find(|face| &face.id == id)
-                                    .and_then(|face| {
-                                        context
-                                            .surfaces
-                                            .iter()
-                                            .find(|surface| surface.id == face.surface)
-                                    })
-                                    .is_some_and(|surface| {
-                                        crate::design_v11::sketch::off_plane(surface, frame)
-                                    }),
-                                _ => false,
-                            }
-                        }
+                        [list] => reader
+                            .sketch_of(&position.id)
+                            .and_then(|sketch| context.stored.get(&sketch)?.frame)
+                            .zip(surface_named(context, list))
+                            .is_some_and(|(frame, surface)| off_plane(surface, frame)),
                         _ => false,
                     };
                     // The single surface selection states the start face, which the
@@ -1146,18 +1112,7 @@ fn other_length(
             _ => {}
         }
     }
-    if let Some(value) = parse_positive_length_mm(DimensionText::of(text).number) {
-        return Some(Dimension::Literal(value));
-    }
-    let factor = match reader.context.entries.length_unit {
-        Some(unit) => {
-            let (factor, quantity) = unit.canonical();
-            (quantity == cadmpeg_ir::design::units::Quantity::LENGTH).then_some(factor)?
-        }
-        None => 1.0,
-    };
-    let number = DisplayNumber::of(text)?.number;
-    PositiveLength::new(number * factor).map(Dimension::Literal)
+    displayed_length(reader.context, text).map(Dimension::Literal)
 }
 
 /// The names of the dimensions that a cosmetic-thread record states as its
@@ -1180,6 +1135,17 @@ fn thread_dimensions(record: &records::Feature) -> (Option<&str>, Option<&str>) 
         }
     }
     (diameter, blind)
+}
+
+/// The length of a thread whose blind length is the dimension `blind`, which
+/// `read` reads. A thread without one is as long as its hole.
+fn thread_length(
+    blind: Option<&str>,
+    read: impl FnOnce(&str) -> Option<Dimension<PositiveLength>>,
+) -> Option<ThreadLength> {
+    blind.map_or(Some(ThreadLength::Full), |name| {
+        read(name).map(ThreadLength::Blind)
+    })
 }
 
 /// The thread of the hole `hole`: its nominal diameter and its thread length
@@ -1226,10 +1192,7 @@ fn attached_thread(reader: &mut Reader<'_>, hole: &str) -> Option<ThreadSpec> {
     let record = context.read.record_of_id(&thread)?;
     let (diameter, blind) = thread_dimensions(record);
     let major_diameter = other_length(reader, record, diameter?)?;
-    let length = match blind {
-        None => Some(ThreadLength::Full),
-        Some(name) => other_length(reader, record, name).map(ThreadLength::Blind),
-    };
+    let length = thread_length(blind, |name| other_length(reader, record, name));
     let pitch = reader.named_size("ThreadPitch", &LENGTH, PositiveLength::new);
     reader.inferred("definition.operation.value.thread.major_diameter");
     reader.inferred("definition.operation.value.thread.length");
@@ -1245,16 +1208,12 @@ pub(super) fn thread(mut reader: Reader<'_>) -> FeatureOperation {
     let (diameter, blind) = thread_dimensions(reader.record);
     let mut major_diameter =
         diameter.and_then(|name| reader.named_size(name, &LENGTH, PositiveLength::new));
-    let length = match blind {
-        None => Some(ThreadLength::Full),
-        Some(name) => {
-            let value = reader.named_size(name, &LENGTH, PositiveLength::new);
-            if value.is_none() {
-                reader.unread("the length of a thread");
-            }
-            value.map(ThreadLength::Blind)
-        }
-    };
+    let length = thread_length(blind, |name| {
+        reader.named_size(name, &LENGTH, PositiveLength::new)
+    });
+    if length.is_none() {
+        reader.unread("the length of a thread");
+    }
     let context = reader.context;
     let faces = context.read.faces(reader.record);
     let holes = holes_on_path(context, &faces);

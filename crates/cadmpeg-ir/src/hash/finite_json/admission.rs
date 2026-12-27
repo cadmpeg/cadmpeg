@@ -4,12 +4,12 @@
 use cadmpeg_core::decode::DecodeContext;
 
 #[derive(Clone, Copy)]
-pub(crate) struct CanonicalAdmission<'ctx, 'input> {
+pub struct CanonicalAdmission<'ctx, 'input> {
     context: Option<(&'ctx DecodeContext<'input>, &'static str)>,
 }
 
 impl<'ctx, 'input> CanonicalAdmission<'ctx, 'input> {
-    pub(crate) fn unlimited() -> Self {
+    pub fn unlimited() -> Self {
         Self { context: None }
     }
 

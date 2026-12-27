@@ -79,8 +79,11 @@ pub(super) fn project(
                     .ok_or_else(|| {
                         CodecError::malformed("Inventor section parameter key is blank")
                     })?;
+                    let Some(option) = parameter_option(read) else {
+                        continue;
+                    };
                     ctx.charge_entities(1, "retain Inventor loft section parameter")?;
-                    options.insert(key, parameter_option(read));
+                    options.insert(key, option);
                 }
             }
             let mut sections = Vec::with_capacity(partial.sections.len());

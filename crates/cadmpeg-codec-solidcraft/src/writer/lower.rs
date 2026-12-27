@@ -20,10 +20,9 @@ use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::timeline::{ScopeTimeline, Timelines};
 use cadmpeg_ir::design::units::{UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::edit::{
-    ConfiguredFeature, ConfiguredParameter, DependencyEdgeKind, DependencyNode,
-};
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
+use cadmpeg_ir::queries::configured::{ConfiguredFeature, ConfiguredParameter};
+use cadmpeg_ir::queries::history::{DependencyEdgeKind, DependencyNode};
 use cadmpeg_ir::queries::state_view::ResolvedState;
 use cadmpeg_lower::parameter_table::{parameter_table, NoExpression};
 

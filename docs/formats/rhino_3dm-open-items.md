@@ -384,7 +384,8 @@ that measures its sheet along neither sheet axis, and an annotation of an
 instance definition?
 
 **Known.** `along` names a sheet axis or a model direction. An annotation that
-is a member of an instance definition is retained.
+is a member of an instance definition is retained and charges
+`reference.annotation-not-placed`; the expansion holds the other members.
 
 **Need.** A home for each, or a reason for its absence.
 
@@ -474,7 +475,7 @@ relationship.
 model grows?
 
 **Known.** `decode.rs:637` calls `try_admit_append`, which uses
-`AdmittedState` (`crates/cadmpeg-ir/src/validate/admit/incremental.rs`) with
+`AdmittedState` (`crates/cadmpeg-check/src/validate/admit/incremental.rs`) with
 hashed identity lookup (`FastBuildHasher`) to validate independent appended
 graphs without re-validating the accumulated document. History records also
 bypass full-model re-validation by writing directly into the document.
