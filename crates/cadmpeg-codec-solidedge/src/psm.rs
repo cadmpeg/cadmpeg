@@ -339,8 +339,8 @@ impl<'a> Cluster<'a> {
     pub(crate) fn parse_many(bytes: &'a [u8], maps: &'a [(u32, SpaceMap)]) -> Option<Self> {
         let work = bytes
             .len()
-            .saturating_mul(OBJECT_WORK_PER_BYTE)
-            .saturating_add(OBJECT_WORK_FLOOR);
+            .checked_mul(OBJECT_WORK_PER_BYTE)?
+            .checked_add(OBJECT_WORK_FLOOR)?;
         Self::parse_with_work(bytes, maps, work)
     }
 

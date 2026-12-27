@@ -108,7 +108,8 @@ fn compound(streams: Vec<(&str, Vec<u8>)>) -> Vec<u8> {
     }
     let mini_sectors = mini.len().div_ceil(SECTOR);
     let fat_at = dirs + 1 + mini_sectors;
-    let mut file = vec![0; (fat_at + 2) * SECTOR];
+    let mut file = [0_u8; SECTOR].to_vec();
+    file.resize((fat_at + 2) * SECTOR, 0);
     file[..8].copy_from_slice(&[0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
     for (at, value) in [(24, 0x3e), (26, 3), (28, 0xfffe), (30, 9), (32, 6)] {
         half(&mut file, at, value);
