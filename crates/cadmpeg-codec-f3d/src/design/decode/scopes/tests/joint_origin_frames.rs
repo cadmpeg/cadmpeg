@@ -2,6 +2,7 @@
 //! The frames that assemblies store for a `JointOrigin`.
 
 use super::super::axial_assembly::bind_joint_origin_frames_from_assemblies;
+use crate::loss::F3dLossCode;
 use crate::test_support::translation;
 use cadmpeg_f3d_native::records::feature::assembly::{
     DesignAssemblyAlignment, DesignAssemblyAlignmentForm, DesignAssemblyOperandFrame,
@@ -58,6 +59,10 @@ fn assemblies_that_store_different_frames_of_a_joint_origin_are_one_loss() {
         let mut losses = Vec::new();
         bind_joint_origin_frames_from_assemblies(&[], &mut scopes, &HashSet::new(), &mut losses);
         assert_eq!(scopes[2].joint_origin_frame().is_some(), bound);
-        assert_eq!(losses.len(), usize::from(!bound), "{losses:?}");
+        let expected = (!bound).then(|| F3dLossCode::AssemblyJointOriginFramesDisagree.kind());
+        assert_eq!(
+            losses.iter().map(|loss| &loss.code).collect::<Vec<_>>(),
+            expected.iter().collect::<Vec<_>>()
+        );
     }
 }

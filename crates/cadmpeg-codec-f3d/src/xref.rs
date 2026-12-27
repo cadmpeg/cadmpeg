@@ -44,6 +44,7 @@ use cadmpeg_f3d_native::bytes::{
 };
 use cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID;
 use cadmpeg_f3d_native::records::scene::ROOT_INSTANCE_NAME;
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_f3d_native::records::{
     feature::{assembly_features::DesignComponentInsertConstruction, scope::DesignParameterScope},
     xref::{DerivedReference, XrefDesign, XrefLocalOwner, XrefPlacementSource, XrefReference},
@@ -2165,12 +2166,19 @@ fn reference_role_offset(body: &[u8], start: usize) -> Option<usize> {
     at.checked_add(4)
 }
 
+/// Whether a carrier with `matrix`, or with the identity marker in its place,
+/// stores the placement `expected`.
+fn stores_placement(matrix: Option<[[f64; 4]; 4]>, expected: SketchPlacementMatrix) -> bool {
+    SketchPlacementMatrix::try_from(pose_rows(matrix))
+        .is_ok_and(|stored| stored.agrees_with(expected))
+}
+
 pub(crate) fn repeated_target_component_insert(
     bytes: &[u8],
     carrier_at: usize,
     relation_at: usize,
     carrier_record_index: u32,
-    expected_transform: [[f64; 4]; 4],
+    expected: SketchPlacementMatrix,
 ) -> Result<Option<(String, usize, Option<usize>)>, CodecError> {
     let (role, role_offset, transform) = xref_some!(repeated_target_component_insert_carrier(
         bytes,
@@ -2178,7 +2186,7 @@ pub(crate) fn repeated_target_component_insert(
         relation_at,
         carrier_record_index
     )?);
-    if pose_rows(transform.map(|(_, matrix)| matrix)) != expected_transform {
+    if !stores_placement(transform.map(|(_, matrix)| matrix), expected) {
         return Ok(None);
     }
     Ok(Some((
@@ -3659,15 +3667,14 @@ pub(crate) fn legacy_typed_component_insert_carrier(
     carrier_at: usize,
     relation_at: usize,
     carrier_record_index: u32,
-    expected_transform: [[f64; 4]; 4],
+    expected: SketchPlacementMatrix,
 ) -> Option<(String, usize, Option<usize>)> {
     let body = bytes.get(carrier_at..relation_at)?;
     if View::u64_le_at(body, 7)? != u64::from(carrier_record_index) {
         return None;
     }
     let (role, role_offset, transform) = legacy_occurrence_placement_details(body)?;
-    let matrix = pose_rows(transform.map(|(_, matrix)| matrix));
-    (matrix == expected_transform).then(|| {
+    stores_placement(transform.map(|(_, matrix)| matrix), expected).then(|| {
         (
             role.to_string(),
             carrier_at + role_offset,

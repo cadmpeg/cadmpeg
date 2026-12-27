@@ -24,7 +24,6 @@ use crate::layout::combine_operand_list_operation_prefix as combine_lists;
 use crate::layout::combine_standard_operation_prefix as combine_standard;
 use crate::loss::F3dLossCode;
 use cadmpeg_core::decode::View;
-use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::records::entity_header::SegmentType;
 use cadmpeg_f3d_native::records::feature::combine;
 use cadmpeg_f3d_native::records::feature::combine::DesignCombineBodyNode;
@@ -243,7 +242,6 @@ struct OperandLists {
 enum PrologueReading {
     Operation(Box<DesignCombineOperation>, UnconfirmedConsumption),
     Contradicted(&'static str),
-    Refused,
 }
 
 fn combine_prologues(
@@ -394,180 +392,180 @@ fn combine_operation_with(
         keep_tools_offset,
         lists,
     } = prologue;
-        let first_operation_code = u32::from(form != DesignCombineForm::OperandLists);
-        let operation = match View::u32_le_at(bytes, operation_offset)
-            .and_then(|code| code.checked_sub(first_operation_code))
-        {
-            Some(0) => Some(cadmpeg_f3d_native::records::feature::combine::BooleanKind::Join),
-            Some(1) => Some(cadmpeg_f3d_native::records::feature::combine::BooleanKind::Cut),
-            Some(2) => Some(cadmpeg_f3d_native::records::feature::combine::BooleanKind::Intersect),
+    let first_operation_code = u32::from(form != DesignCombineForm::OperandLists);
+    let operation = match View::u32_le_at(bytes, operation_offset)
+        .and_then(|code| code.checked_sub(first_operation_code))
+    {
+        Some(0) => Some(cadmpeg_f3d_native::records::feature::combine::BooleanKind::Join),
+        Some(1) => Some(cadmpeg_f3d_native::records::feature::combine::BooleanKind::Cut),
+        Some(2) => Some(cadmpeg_f3d_native::records::feature::combine::BooleanKind::Intersect),
+        _ => None,
+    };
+    let keep_tools = match bytes.get(keep_tools_offset) {
+        Some(0) => Some(false),
+        Some(1) => Some(true),
+        _ => None,
+    };
+    let mut target = None;
+    let mut target_body_node = None;
+    let mut target_operation = None;
+    let mut tool_operations = Vec::new();
+    let mut tool_identities = Vec::new();
+    let mut tool_nodes = Vec::new();
+    let mut first_tool = None;
+    let mut additional_tools = Vec::new();
+    for (operation_record_index, selection_record_index) in scope
+        .reference_members()
+        .values()
+        .step_by(2)
+        .zip(scope.reference_members().values().skip(1).step_by(2))
+    {
+        let [operation_at, operation_end] = records.offsets(*operation_record_index) else {
+            return None;
+        };
+        let role = combine_operation_identity_role(
+            bytes.get(*operation_at..*operation_end)?,
+            *selection_record_index,
+        )?;
+        let [selection_at, selection_end] = records.offsets(*selection_record_index) else {
+            return None;
+        };
+        if !contains_consecutive_guid_pair(bytes.get(*selection_at..*selection_end)?) {
+            return None;
+        }
+        let body_nodes = (form == DesignCombineForm::OperandLists)
+            .then(|| {
+                selection_body_nodes(
+                    (bytes, records, stream_types),
+                    *selection_at,
+                    *selection_end,
+                )
+            })
+            .flatten()
+            .unwrap_or_default();
+        let body_node = match body_nodes[..] {
+            [node] => Some(node),
             _ => None,
         };
-        let keep_tools = match bytes.get(keep_tools_offset) {
-            Some(0) => Some(false),
-            Some(1) => Some(true),
-            _ => None,
-        };
-        let mut target = None;
-        let mut target_body_node = None;
-        let mut target_operation = None;
-        let mut tool_operations = Vec::new();
-        let mut tool_identities = Vec::new();
-        let mut tool_nodes = Vec::new();
-        let mut first_tool = None;
-        let mut additional_tools = Vec::new();
-        for (operation_record_index, selection_record_index) in scope
-            .reference_members()
-            .values()
-            .step_by(2)
-            .zip(scope.reference_members().values().skip(1).step_by(2))
-        {
-            let [operation_at, operation_end] = records.offsets(*operation_record_index) else {
-                return None;
-            };
-            let role = combine_operation_identity_role(
-                bytes.get(*operation_at..*operation_end)?,
-                *selection_record_index,
-            )?;
-            let [selection_at, selection_end] = records.offsets(*selection_record_index) else {
-                return None;
-            };
-            if !contains_consecutive_guid_pair(bytes.get(*selection_at..*selection_end)?) {
-                return None;
-            }
-            let body_nodes = (form == DesignCombineForm::OperandLists)
-                .then(|| {
-                    selection_body_nodes(
-                        (bytes, records, stream_types),
-                        *selection_at,
-                        *selection_end,
-                    )
-                })
-                .flatten()
-                .unwrap_or_default();
-            let body_node = match body_nodes[..] {
-                [node] => Some(node),
-                _ => None,
-            };
-            match role {
-                CombineOperandRole::Target => {
-                    if target.replace(*selection_record_index).is_some() {
-                        return None;
-                    }
-                    target_body_node = body_node;
-                    target_operation = Some(*operation_record_index);
+        match role {
+            CombineOperandRole::Target => {
+                if target.replace(*selection_record_index).is_some() {
+                    return None;
                 }
-                CombineOperandRole::Tool { identity } => {
-                    tool_operations.push(*operation_record_index);
-                    tool_identities.push(identity);
-                    if body_nodes.is_empty() {
-                        tool_nodes.push(None);
-                    }
-                    tool_nodes.extend(body_nodes.iter().map(|node| Some(node.record_index)));
-                    let additional = first_tool.is_some();
-                    let external_selector = exact_combine_external_body_identity(
-                        bytes,
-                        *selection_at,
-                        *selection_end,
-                        scope.record_index,
-                        *selection_record_index,
-                    );
-                    let (external_identity, legacy_external_identity) = match external_selector {
-                        Some(CombineExternalSelector::Linked(identity)) => (Some(identity), None),
-                        Some(CombineExternalSelector::Legacy(identity)) => (None, Some(identity)),
-                        None => (None, None),
-                    };
-                    let selection = DesignCombineBodySelection {
-                        record_index: *selection_record_index,
-                        external_identity,
-                        legacy_external_identity,
-                        body_node,
-                    };
-                    if additional {
-                        additional_tools.push(selection);
-                    } else {
-                        first_tool = Some(selection);
-                    }
+                target_body_node = body_node;
+                target_operation = Some(*operation_record_index);
+            }
+            CombineOperandRole::Tool { identity } => {
+                tool_operations.push(*operation_record_index);
+                tool_identities.push(identity);
+                if body_nodes.is_empty() {
+                    tool_nodes.push(None);
+                }
+                tool_nodes.extend(body_nodes.iter().map(|node| Some(node.record_index)));
+                let additional = first_tool.is_some();
+                let external_selector = exact_combine_external_body_identity(
+                    bytes,
+                    *selection_at,
+                    *selection_end,
+                    scope.record_index,
+                    *selection_record_index,
+                );
+                let (external_identity, legacy_external_identity) = match external_selector {
+                    Some(CombineExternalSelector::Linked(identity)) => (Some(identity), None),
+                    Some(CombineExternalSelector::Legacy(identity)) => (None, Some(identity)),
+                    None => (None, None),
+                };
+                let selection = DesignCombineBodySelection {
+                    record_index: *selection_record_index,
+                    external_identity,
+                    legacy_external_identity,
+                    body_node,
+                };
+                if additional {
+                    additional_tools.push(selection);
+                } else {
+                    first_tool = Some(selection);
                 }
             }
         }
-        let target = target?;
-        let tools = combine::DesignCombineTools {
-            first: first_tool?,
-            additional: additional_tools,
-        };
-        let mut destination = DesignCombineDestination::default();
-        let mut body_lists = (Vec::new(), Vec::new());
-        let (operation, keep_tools, unconfirmed) = match &lists {
-            None => (operation?, keep_tools?, UnconfirmedConsumption::default()),
-            Some(lists) => {
-                let table_at = usize::try_from(scope.reference_count_offset()).ok()?;
-                let stored = stored_operand_lists(
-                    bytes.get(..table_at)?,
-                    (lists, list_form),
-                    scope.reference_members().len(),
-                    &tool_operations,
-                    target_operation?,
-                )?;
-                let Some(operation) = operation else {
-                    return Some(PrologueReading::Contradicted(
-                        "its operation is not 0, 1 or 2",
-                    ));
-                };
-                let Some(keep_tools) = keep_tools else {
-                    return Some(PrologueReading::Contradicted(
-                        "its keep-tools byte is not a Boolean",
-                    ));
-                };
-                if let Err(reason) = operand_list_fields_hold(
-                    (bytes, records, stream_types),
-                    lists,
-                    &stored,
-                    keep_tools,
-                    (scope.record_index, tool_nodes.as_slice()),
-                    list_form.guid_tail,
-                ) {
-                    return Some(PrologueReading::Contradicted(reason));
-                }
-                let ([_, created, consumed] | [created, consumed]) = &stored.middle[..] else {
-                    return None;
-                };
-                let mut unconfirmed = unconfirmed_consumption(
-                    (bytes, records, stream_types),
-                    &lists.companions,
-                    (stored.guid, list_form.guid_tail),
-                    (&tools, consumed.as_slice()),
-                );
-                unconfirmed.entries_unmatched =
-                    !entries_name_tools(&lists.entry_identities, &tool_identities);
-                unconfirmed.middle_list_assumed = list_form.middle == MiddleLists::Unstated
-                    && stored.middle.len() == 2
-                    && lists.companions.is_empty();
-                if lists.new_component == 1 {
-                    destination = DesignCombineDestination::NewComponent {
-                        browser_node_record_index: created.first().copied(),
-                    };
-                }
-                body_lists = (created.clone(), consumed.clone());
-                (operation, keep_tools, unconfirmed)
-            }
-        };
-        Some(PrologueReading::Operation(
-            Box::new(DesignCombineOperation {
-                form,
-                operation,
-                operation_offset: u64::try_from(operation_offset).ok()?,
+    }
+    let target = target?;
+    let tools = combine::DesignCombineTools {
+        first: first_tool?,
+        additional: additional_tools,
+    };
+    let mut destination = DesignCombineDestination::default();
+    let mut body_lists = (Vec::new(), Vec::new());
+    let (operation, keep_tools, unconfirmed) = match &lists {
+        None => (operation?, keep_tools?, UnconfirmedConsumption::default()),
+        Some(lists) => {
+            let table_at = usize::try_from(scope.reference_count_offset()).ok()?;
+            let stored = stored_operand_lists(
+                bytes.get(..table_at)?,
+                (lists, list_form),
+                scope.reference_members().len(),
+                &tool_operations,
+                target_operation?,
+            )?;
+            let Some(operation) = operation else {
+                return Some(PrologueReading::Contradicted(
+                    "its operation is not 0, 1 or 2",
+                ));
+            };
+            let Some(keep_tools) = keep_tools else {
+                return Some(PrologueReading::Contradicted(
+                    "its keep-tools byte is not a Boolean",
+                ));
+            };
+            if let Err(reason) = operand_list_fields_hold(
+                (bytes, records, stream_types),
+                lists,
+                &stored,
                 keep_tools,
-                keep_tools_offset: u64::try_from(keep_tools_offset).ok()?,
-                target_record_index: target,
-                target_body_node,
-                tools,
-                destination,
-                created_body_nodes: body_lists.0,
-                consumed_body_nodes: body_lists.1,
-            }),
-            unconfirmed,
-        ))
+                (scope.record_index, tool_nodes.as_slice()),
+                list_form.guid_tail,
+            ) {
+                return Some(PrologueReading::Contradicted(reason));
+            }
+            let ([_, created, consumed] | [created, consumed]) = &stored.middle[..] else {
+                return None;
+            };
+            let mut unconfirmed = unconfirmed_consumption(
+                (bytes, records, stream_types),
+                &lists.companions,
+                (stored.guid, list_form.guid_tail),
+                (&tools, consumed.as_slice()),
+            );
+            unconfirmed.entries_unmatched =
+                !entries_name_tools(&lists.entry_identities, &tool_identities);
+            unconfirmed.middle_list_assumed = list_form.middle == MiddleLists::Unstated
+                && stored.middle.len() == 2
+                && lists.companions.is_empty();
+            if lists.new_component == 1 {
+                destination = DesignCombineDestination::NewComponent {
+                    browser_node_record_index: created.first().copied(),
+                };
+            }
+            body_lists = (created.clone(), consumed.clone());
+            (operation, keep_tools, unconfirmed)
+        }
+    };
+    Some(PrologueReading::Operation(
+        Box::new(DesignCombineOperation {
+            form,
+            operation,
+            operation_offset: u64::try_from(operation_offset).ok()?,
+            keep_tools,
+            keep_tools_offset: u64::try_from(keep_tools_offset).ok()?,
+            target_record_index: target,
+            target_body_node,
+            tools,
+            destination,
+            created_body_nodes: body_lists.0,
+            consumed_body_nodes: body_lists.1,
+        }),
+        unconfirmed,
+    ))
 }
 
 struct StoredOperandLists<'a> {
@@ -960,61 +958,61 @@ pub(super) fn take_external_reference_identity(
     bytes: &[u8],
     cursor: &mut usize,
 ) -> Option<ExternalReferenceIdentity> {
-        if bytes.get(*cursor) != Some(&1) {
-            return None;
+    if bytes.get(*cursor) != Some(&1) {
+        return None;
+    }
+    let target_at = cursor.checked_add(1)?;
+    let target = View::u64_le_at(bytes, target_at)?;
+    if target == 0 || bytes.get(target_at.checked_add(8)?) != Some(&1) {
+        return None;
+    }
+    let segment_at = target_at.checked_add(9)?;
+    let segment = View::u32_le_at(bytes, segment_at)?;
+    let asset_at = segment_at.checked_add(4)?;
+    let (asset_id, after_asset_id) = lp_utf16_bounded(bytes, asset_at, 1..=256)?;
+    let asset_id = DesignRelaxedGuidText::try_from(asset_id).ok()?;
+    if bytes.get(after_asset_id) != Some(&0) {
+        return None;
+    }
+    let link_name_at = after_asset_id.checked_add(1)?;
+    let (link_name, after_link_name) = lp_utf16_bounded(bytes, link_name_at, 1..=256)?;
+    let (version, end) = match bytes.get(after_link_name)? {
+        0 => (None, after_link_name.checked_add(1)?),
+        1 => {
+            let property_key_at = after_link_name.checked_add(1)?;
+            let (property_key, after_property_key) =
+                lp_utf16_bounded(bytes, property_key_at, 1..=256)?;
+            let version_urn_at = after_property_key;
+            let (version_urn, end) = lp_utf16_bounded(bytes, version_urn_at, 1..=256)?;
+            let property_key = DesignRelaxedGuidText::try_from(property_key).ok()?;
+            (
+                Some(combine::DesignExternalVersion {
+                    property_key: Located {
+                        value: property_key,
+                        offset: u64::try_from(property_key_at.checked_add(4)?).ok()?,
+                    },
+                    version_urn: Located {
+                        value: version_urn,
+                        offset: u64::try_from(version_urn_at.checked_add(4)?).ok()?,
+                    },
+                }),
+                end,
+            )
         }
-        let target_at = cursor.checked_add(1)?;
-        let target = View::u64_le_at(bytes, target_at)?;
-        if target == 0 || bytes.get(target_at.checked_add(8)?) != Some(&1) {
-            return None;
-        }
-        let segment_at = target_at.checked_add(9)?;
-        let segment = View::u32_le_at(bytes, segment_at)?;
-        let asset_at = segment_at.checked_add(4)?;
-        let (asset_id, after_asset_id) = lp_utf16_bounded(bytes, asset_at, 1..=256)?;
-        let asset_id = DesignRelaxedGuidText::try_from(asset_id).ok()?;
-        if bytes.get(after_asset_id) != Some(&0) {
-            return None;
-        }
-        let link_name_at = after_asset_id.checked_add(1)?;
-        let (link_name, after_link_name) = lp_utf16_bounded(bytes, link_name_at, 1..=256)?;
-        let (version, end) = match bytes.get(after_link_name)? {
-            0 => (None, after_link_name.checked_add(1)?),
-            1 => {
-                let property_key_at = after_link_name.checked_add(1)?;
-                let (property_key, after_property_key) =
-                    lp_utf16_bounded(bytes, property_key_at, 1..=256)?;
-                let version_urn_at = after_property_key;
-                let (version_urn, end) = lp_utf16_bounded(bytes, version_urn_at, 1..=256)?;
-                let property_key = DesignRelaxedGuidText::try_from(property_key).ok()?;
-                (
-                    Some(combine::DesignExternalVersion {
-                        property_key: Located {
-                            value: property_key,
-                            offset: u64::try_from(property_key_at.checked_add(4)?).ok()?,
-                        },
-                        version_urn: Located {
-                            value: version_urn,
-                            offset: u64::try_from(version_urn_at.checked_add(4)?).ok()?,
-                        },
-                    }),
-                    end,
-                )
-            }
-            _ => return None,
-        };
-        *cursor = end;
-        Some(ExternalReferenceIdentity {
-            target,
-            target_offset: u64::try_from(target_at).ok()?,
-            segment,
-            segment_offset: u64::try_from(segment_at).ok()?,
-            asset_id,
-            asset_id_offset: u64::try_from(asset_at.checked_add(4)?).ok()?,
-            link_name,
-            link_name_offset: u64::try_from(link_name_at.checked_add(4)?).ok()?,
-            version,
-        })
+        _ => return None,
+    };
+    *cursor = end;
+    Some(ExternalReferenceIdentity {
+        target,
+        target_offset: u64::try_from(target_at).ok()?,
+        segment,
+        segment_offset: u64::try_from(segment_at).ok()?,
+        asset_id,
+        asset_id_offset: u64::try_from(asset_at.checked_add(4)?).ok()?,
+        link_name,
+        link_name_offset: u64::try_from(link_name_at.checked_add(4)?).ok()?,
+        version,
+    })
 }
 
 pub(super) struct ExternalSelectorHead {
@@ -1090,116 +1088,109 @@ pub(super) fn exact_combine_external_body_identity(
     scope_record_index: u32,
     record_index: u32,
 ) -> Option<CombineExternalSelector> {
-        if bytes.get(
-            start + combine_external::ZERO_RUN_14
-                ..start + combine_external::NESTED_REFERENCE_MARKER,
-        )? != [0; 14]
-        {
-            return None;
-        }
-        let mut cursor = start.checked_add(combine_external::NESTED_REFERENCE_MARKER)?;
-        let head = take_external_selector_head(bytes, &mut cursor, record_index.checked_add(3)?)?;
-        if let Some((browser_node, source_occurrence, tail_values, tail_value_offsets)) =
-            legacy_external_body_reference(
-                bytes,
-                cursor,
-                paired_at,
-                scope_record_index,
-                record_index,
-            )
-        {
-            return Some(CombineExternalSelector::Legacy(
-                DesignCombineLegacyExternalBodyIdentity {
-                    selector_asset_id: head.asset_id.value,
-                    selector_asset_id_offset: head.asset_id.offset,
-                    selector_context_id: head.context_id.value,
-                    selector_context_id_offset: head.context_id.offset,
-                    occurrence_reference: head.occurrence.value,
-                    occurrence_reference_offset: head.occurrence.offset,
-                    browser_node_entity: browser_node.0,
-                    browser_node_entity_offset: browser_node.1,
-                    source_occurrence_identity: source_occurrence.0,
-                    source_occurrence_identity_offset: source_occurrence.1,
-                    tail_values,
-                    tail_value_offsets,
-                },
-            ));
-        }
-        let external = take_external_reference_identity(bytes, &mut cursor)?;
-        let tail_at = cursor;
-        if View::u32_le_at(bytes, tail_at.checked_add(combine_tail::CONSTANT_NINE)?)? != 9
-            || View::u16_le_at(bytes, tail_at.checked_add(combine_tail::CONSTANT_TWO)?)? != 2
-        {
-            return None;
-        }
-        let first_tail_value_at = tail_at.checked_add(combine_tail::SELECTION_PAYLOAD_STAMP)?;
-        let first_tail_value = View::u64_le_at(bytes, first_tail_value_at)?;
-        let second_tail_value_at = tail_at.checked_add(combine_tail::EVALUATION_SCALAR)?;
-        let evaluation_scalar = View::f64_le_at(bytes, second_tail_value_at)?;
-        if !evaluation_scalar.is_finite() || evaluation_scalar < 0.0 {
-            return None;
-        }
-        let second_tail_value = View::u64_le_at(bytes, second_tail_value_at)?;
-        cursor = tail_at.checked_add(combine_tail::NESTED_TWO_REFERENCE)?;
-        let take_local = |cursor: &mut usize, expected| {
-            let reference = take_reference(bytes, cursor)?;
-            (reference.local()?.0 == u64::from(expected)).then_some(())
-        };
-        take_local(&mut cursor, record_index.checked_add(2)?)?;
-        if bytes.get(cursor..cursor.checked_add(2)?)? != [0; 2] {
-            return None;
-        }
-        cursor = cursor.checked_add(2)?;
-        take_local(&mut cursor, record_index.checked_add(1)?)?;
-        if bytes.get(cursor) != Some(&0) {
-            return None;
-        }
-        cursor = cursor.checked_add(1)?;
-        take_local(&mut cursor, scope_record_index)?;
-        if cursor != paired_at {
-            return None;
-        }
-        let (
-            external_property_key,
-            external_property_key_offset,
-            external_version_urn,
-            external_version_urn_offset,
-        ) = match external.version {
-            Some(version) => (
-                Some(version.property_key.value),
-                Some(version.property_key.offset),
-                Some(version.version_urn.value),
-                Some(version.version_urn.offset),
-            ),
-            None => (None, None, None, None),
-        };
-        DesignCombineExternalBodyIdentity::try_from(DesignCombineExternalBodyIdentityWire {
-            selector_asset_id: head.asset_id.value,
-            selector_asset_id_offset: head.asset_id.offset,
-            selector_context_id: head.context_id.value,
-            selector_context_id_offset: head.context_id.offset,
-            occurrence_reference: head.occurrence.value,
-            occurrence_reference_offset: head.occurrence.offset,
-            external_body_reference: external.target,
-            external_body_reference_offset: external.target_offset,
-            external_segment: external.segment,
-            external_segment_offset: external.segment_offset,
-            external_asset_id: external.asset_id,
-            external_asset_id_offset: external.asset_id_offset,
-            external_link_name: external.link_name,
-            external_link_name_offset: external.link_name_offset,
-            external_property_key,
-            external_property_key_offset,
-            external_version_urn,
-            external_version_urn_offset,
-            tail_values: [first_tail_value, second_tail_value],
-            tail_value_offsets: [
-                u64::try_from(first_tail_value_at).ok()?,
-                u64::try_from(second_tail_value_at).ok()?,
-            ],
-        })
-        .ok()
-        .map(CombineExternalSelector::Linked)
+    if bytes.get(
+        start + combine_external::ZERO_RUN_14..start + combine_external::NESTED_REFERENCE_MARKER,
+    )? != [0; 14]
+    {
+        return None;
+    }
+    let mut cursor = start.checked_add(combine_external::NESTED_REFERENCE_MARKER)?;
+    let head = take_external_selector_head(bytes, &mut cursor, record_index.checked_add(3)?)?;
+    if let Some((browser_node, source_occurrence, tail_values, tail_value_offsets)) =
+        legacy_external_body_reference(bytes, cursor, paired_at, scope_record_index, record_index)
+    {
+        return Some(CombineExternalSelector::Legacy(
+            DesignCombineLegacyExternalBodyIdentity {
+                selector_asset_id: head.asset_id.value,
+                selector_asset_id_offset: head.asset_id.offset,
+                selector_context_id: head.context_id.value,
+                selector_context_id_offset: head.context_id.offset,
+                occurrence_reference: head.occurrence.value,
+                occurrence_reference_offset: head.occurrence.offset,
+                browser_node_entity: browser_node.0,
+                browser_node_entity_offset: browser_node.1,
+                source_occurrence_identity: source_occurrence.0,
+                source_occurrence_identity_offset: source_occurrence.1,
+                tail_values,
+                tail_value_offsets,
+            },
+        ));
+    }
+    let external = take_external_reference_identity(bytes, &mut cursor)?;
+    let tail_at = cursor;
+    if View::u32_le_at(bytes, tail_at.checked_add(combine_tail::CONSTANT_NINE)?)? != 9
+        || View::u16_le_at(bytes, tail_at.checked_add(combine_tail::CONSTANT_TWO)?)? != 2
+    {
+        return None;
+    }
+    let first_tail_value_at = tail_at.checked_add(combine_tail::SELECTION_PAYLOAD_STAMP)?;
+    let first_tail_value = View::u64_le_at(bytes, first_tail_value_at)?;
+    let second_tail_value_at = tail_at.checked_add(combine_tail::EVALUATION_SCALAR)?;
+    let evaluation_scalar = View::f64_le_at(bytes, second_tail_value_at)?;
+    if !evaluation_scalar.is_finite() || evaluation_scalar < 0.0 {
+        return None;
+    }
+    let second_tail_value = View::u64_le_at(bytes, second_tail_value_at)?;
+    cursor = tail_at.checked_add(combine_tail::NESTED_TWO_REFERENCE)?;
+    let take_local = |cursor: &mut usize, expected| {
+        let reference = take_reference(bytes, cursor)?;
+        (reference.local()?.0 == u64::from(expected)).then_some(())
+    };
+    take_local(&mut cursor, record_index.checked_add(2)?)?;
+    if bytes.get(cursor..cursor.checked_add(2)?)? != [0; 2] {
+        return None;
+    }
+    cursor = cursor.checked_add(2)?;
+    take_local(&mut cursor, record_index.checked_add(1)?)?;
+    if bytes.get(cursor) != Some(&0) {
+        return None;
+    }
+    cursor = cursor.checked_add(1)?;
+    take_local(&mut cursor, scope_record_index)?;
+    if cursor != paired_at {
+        return None;
+    }
+    let (
+        external_property_key,
+        external_property_key_offset,
+        external_version_urn,
+        external_version_urn_offset,
+    ) = match external.version {
+        Some(version) => (
+            Some(version.property_key.value),
+            Some(version.property_key.offset),
+            Some(version.version_urn.value),
+            Some(version.version_urn.offset),
+        ),
+        None => (None, None, None, None),
+    };
+    DesignCombineExternalBodyIdentity::try_from(DesignCombineExternalBodyIdentityWire {
+        selector_asset_id: head.asset_id.value,
+        selector_asset_id_offset: head.asset_id.offset,
+        selector_context_id: head.context_id.value,
+        selector_context_id_offset: head.context_id.offset,
+        occurrence_reference: head.occurrence.value,
+        occurrence_reference_offset: head.occurrence.offset,
+        external_body_reference: external.target,
+        external_body_reference_offset: external.target_offset,
+        external_segment: external.segment,
+        external_segment_offset: external.segment_offset,
+        external_asset_id: external.asset_id,
+        external_asset_id_offset: external.asset_id_offset,
+        external_link_name: external.link_name,
+        external_link_name_offset: external.link_name_offset,
+        external_property_key,
+        external_property_key_offset,
+        external_version_urn,
+        external_version_urn_offset,
+        tail_values: [first_tail_value, second_tail_value],
+        tail_value_offsets: [
+            u64::try_from(first_tail_value_at).ok()?,
+            u64::try_from(second_tail_value_at).ok()?,
+        ],
+    })
+    .ok()
+    .map(CombineExternalSelector::Linked)
 }
 
 type LocatedU64 = (u64, u64);
