@@ -441,9 +441,144 @@ fn a_spine_row_that_misses_the_ball_is_no_contact() {
 }
 
 #[test]
-fn a_spine_row_on_the_ball_within_the_spine_tolerance_is_the_contact() {
+fn a_spine_row_off_the_ball_by_less_than_the_spine_tolerance_gives_way_to_the_solved_contact() {
     let contact = second_contact(&blend_with_a_spine_row(2.5));
-    assert!(contact.distance(Point3::new(2.5, 0.0, 1.0)) < 1.0e-9);
+    assert!(contact.distance(Point3::new(RADIUS, 0.0, 1.0)) < 1.0e-9);
+}
+
+/// A blend whose supports meet the ball ten degrees apart, in rail order, on a
+/// spine that runs through the ball centres at its nodes 0, 1 and 2 and bulges
+/// away from the supports between them. The row of the spine on the offset of
+/// the second support names a point beyond the contact with the first. The
+/// face reaches from 0.5 to 1.5 along the spine.
+fn blend_on_a_bulging_spine() -> CadIr {
+    use cadmpeg_ir::geometry::nurbs::{
+        NurbsCurve, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes,
+    };
+
+    const HALF_WIDTH: f64 = 5.0;
+    let (sine, cosine) = 10.0_f64.to_radians().sin_cos();
+    let mut ir = blend_with_a_spine_row(0.0);
+    let geometry = &mut ir.geometry;
+    geometry.surfaces[0].geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        PlaneSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 1.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+        )
+        .unwrap(),
+    ));
+    let across = |distance: f64, along: f64, z: f64| {
+        Point3::new(
+            -distance * sine + along * cosine,
+            RADIUS - distance * cosine - along * sine,
+            z,
+        )
+    };
+    geometry.surfaces[1].geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+        NurbsSurface::from_lanes(
+            NurbsSurfaceAxis::new(
+                1,
+                vec![-HALF_WIDTH, -HALF_WIDTH, HALF_WIDTH, HALF_WIDTH],
+                false,
+            ),
+            NurbsSurfaceAxis::new(1, vec![-1.0, -1.0, 3.0, 3.0], false),
+            NurbsSurfaceLanes::new(
+                [-HALF_WIDTH, HALF_WIDTH]
+                    .map(|along| [-1.0, 3.0].map(|z| across(RADIUS, along, z)).to_vec())
+                    .to_vec(),
+                None,
+            ),
+            false,
+        )
+        .unwrap(),
+    ));
+    let offset = id!(ProceduralSurfaceId, "offset-construction");
+    let offset_surface = geometry
+        .surfaces
+        .iter_mut()
+        .find(|surface| surface.id == id!(SurfaceId, "second-offset"))
+        .unwrap();
+    offset_surface.geometry = SurfaceGeometry::Procedural {
+        construction: offset.clone(),
+        cache: None,
+    };
+    geometry.procedural_surfaces.push(ProceduralSurface::new(
+        offset,
+        ProceduralSurfaceDefinition::Offset(
+            cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::neutral(
+                id!(SurfaceId, "second-plane"),
+                cadmpeg_ir::scalar::FiniteReal::new(RADIUS).unwrap(),
+            ),
+        ),
+        None,
+    ));
+    geometry.curves[0].geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+        NurbsCurve::from_lanes(
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 2.0],
+            [
+                [RADIUS, 0.0],
+                [RADIUS + 0.4, 0.5],
+                [RADIUS, 1.0],
+                [RADIUS + 0.4, 1.5],
+                [RADIUS, 2.0],
+            ]
+            .map(|[y, z]| Point3::new(0.0, y, z))
+            .to_vec(),
+            None,
+            false,
+        )
+        .unwrap(),
+    ));
+    geometry.procedural_curves[0].edit_definition(|definition| {
+        let ProceduralCurveDefinition::Intersection { context, .. } = definition else {
+            panic!("the fixture's spine is an intersection");
+        };
+        context.set_unmapped_pcurve(1, Some(beyond_the_first_contact()));
+    });
+    for (point, z) in geometry.points.iter_mut().zip([0.5, 1.5]) {
+        *point = Point::new(
+            point.id.clone(),
+            FinitePoint3::new(Point3::new(0.0, 0.0, z)).unwrap(),
+            None,
+        );
+    }
+    ir
+}
+
+/// The row at 0.7 across the second support, from 0 to 2 along the spine.
+fn beyond_the_first_contact() -> cadmpeg_ir::geometry::pcurve::PcurveGeometry {
+    use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs, PcurveNurbsPoles};
+    let points = [0.0, 2.0]
+        .map(|z| {
+            cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(0.7, z)).unwrap()
+        })
+        .to_vec();
+    PcurveGeometry::Nurbs {
+        nurbs: PcurveNurbs::new(
+            1,
+            vec![0.0, 0.0, 2.0, 2.0],
+            PcurveNurbsPoles::Polynomial { points },
+            false,
+        )
+        .unwrap(),
+    }
+}
+
+#[test]
+fn a_coarse_spine_states_the_rail_order_at_its_nodes() {
+    crate::test_support::with_decode_context(|ctx| {
+        let mut ir = blend_on_a_bulging_spine();
+        let first = blend(&ir).supports()[0].clone();
+        super::super::state_blend_supports_in_rail_order(
+            ctx,
+            &mut ir,
+            &super::super::CompletedRailOrders::default(),
+        )
+        .unwrap();
+        assert_eq!(blend(&ir).supports()[0], first);
+    });
 }
 
 fn rail_pcurve(s: f64) -> cadmpeg_ir::geometry::pcurve::PcurveGeometry {
