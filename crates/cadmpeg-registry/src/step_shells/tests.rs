@@ -468,7 +468,8 @@ fn a_spent_decode_budget_leaves_shell_roles_undecided() {
     let mut policy = DecodePolicy::service();
     policy.limits.max_entities = 0;
     let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).expect("context");
-    let _ = ctx.charge_entities(1, "budget spent");
+    ctx.charge_entities(1, "budget spent")
+        .expect_err("a budget of no entities is spent at once");
     let mut meshes = super::ShellMeshes::new(&ir, &ctx);
     let box0 = MeasuredShell {
         positive: true,
