@@ -2991,4 +2991,39 @@ mod tests {
             "expected a loss note for face-shell collision, got: {losses:?}"
         );
     }
+
+    #[test]
+    fn trimmed_intersection_ring_refuses_partial_chart_limits() {
+        use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
+        let radius = 1.0_f64;
+        let quarter = [
+            [radius, 0.0, 0.0],
+            [0.0, radius, 0.0],
+            [-radius, 0.0, 0.0],
+            [0.0, -radius, 0.0],
+            [radius, 0.0, 0.0],
+        ];
+        let mut builder = XtNodes::new();
+        builder
+            .plane(2, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0])
+            .cylinder(3, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], radius)
+            .chart(4, (0.0, 1.0), 0.01, &quarter)
+            .limit(5, b'L', [radius, 0.0, 0.0])
+            .limit(6, b'L', [radius, 0.0, 0.0])
+            .intersection(7, [2, 3], 4, (5, 6))
+            .trimmed_curve(
+                8,
+                7,
+                [[radius, 0.0, 0.0], [-radius, 0.0, 0.0]],
+                [0.0, 2.0 * radius.hypot(radius)],
+            );
+        let bytes = crate::test_support::carrier_partition(builder.stream_body());
+        let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
+        let nodes: Nodes<'_> = records.nodes().map(|node| (node.index(), node)).collect();
+        let result = super::ring_limits(&nodes, nodes[&8]);
+        assert!(
+            result.is_err(),
+            "partial trim over a closed intersection curve must be refused, got {result:?}"
+        );
+    }
 }
