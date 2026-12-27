@@ -2254,6 +2254,23 @@ Unstated regions:
 
 - `0..156` (156 B): Other feature fields.
 
+## `cutout_target_slot`
+
+Spec §6.1 · layout: byte offsets · size: 472 B
+
+Offsets are relative to the end of the function name.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/body_targets/recorded.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 468 | 4 | `target` | `u32` | little | spec | A `JMCutoutFunction` feature with one profile stores its target slot 468 bytes |
+
+Unstated regions:
+
+- `0..468` (468 B): Other feature fields.
+
 ## `reference_plane_construction`
 
 Spec §8.2 · layout: byte offsets · size: 526 B
@@ -3782,6 +3799,43 @@ Unstated regions:
 - `0..16` (16 B): Fields before the marker are not read.
 - `18..21` (3 B): Fields before the body identifier are not read.
 - `25..30` (5 B): Fields before the face name count are not read.
+
+## `topology_proxy_bodies`
+
+Spec §7.6 · layout: byte offsets · size: 29 B
+
+The entries of the bodies follow the record.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/proxy.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 16 | 1 | `marker` | `u8` | little | spec | \| 16 \| `u8` `0xC8` \| · value `200` |
+| 17 | 1 | `entity_kind` | `u8` | little | spec | \| 17 \| `u8` entity kind: |
+| 25 | 4 | `count` | `u32` | little | spec | It stores a `u32` body count at object offset 25 |
+
+Unstated regions:
+
+- `0..16` (16 B): Fields before the marker are not read.
+- `18..25` (7 B): Fields before the body count are not read.
+
+## `topology_proxy_body`
+
+Spec §7.6 · layout: byte offsets · size: 17 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/proxy.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `entity_kind` | `u8` | little | spec | \| 0 \| `u8` entity kind `15` \| |
+| 4 | 4 | `body_key` | `u32` | little | spec | \| 4 \| `u32` body identifier (§12.1) \| |
+
+Unstated regions:
+
+- `1..4` (3 B): Fields before the body identifier are not read.
+- `8..17` (9 B): Fields after the body identifier are not read.
 
 ## `spline_face`
 
