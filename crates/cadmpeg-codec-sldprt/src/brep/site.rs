@@ -3,6 +3,7 @@
 //! facts bound to its faces and bodies, and the site qualification that
 //! merges alternate configuration sites into one document.
 
+use crate::sole::unanimous;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, PoisonError};
 
@@ -196,11 +197,7 @@ pub(crate) fn unique_face_colors(
     }
     let mut out = Vec::new();
     for candidates in by_color.into_values() {
-        let first = &candidates[0];
-        if candidates
-            .iter()
-            .all(|candidate| candidate.color == first.color)
-        {
+        if unanimous(candidates.iter().map(|candidate| candidate.color)).is_some() {
             out.extend(candidates);
         } else {
             unresolved += candidates.len();

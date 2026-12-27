@@ -32,6 +32,7 @@ use crate::carchive::references::ReferenceList;
 use crate::classification::{classify, FeatureClass};
 use crate::history::project::modify::body_retention_mode;
 use crate::records::{self, BodyRetention, FeatureInputBodySelection};
+use crate::sole::sole;
 
 impl Reader<'_> {
     fn body<O: MemberOrder>(&mut self, path: &str) -> Option<Selection<O>> {
@@ -88,15 +89,14 @@ impl Reader<'_> {
     }
 
     fn body_selection(&self) -> Option<&FeatureInputBodySelection> {
-        let mut selections = self
-            .context
-            .read
-            .lanes
-            .iter()
-            .flat_map(|lane| &lane.body_selections)
-            .filter(|selection| selection.feature_ref == self.record.id);
-        let selection = selections.next()?;
-        selections.next().is_none().then_some(selection)
+        sole(
+            self.context
+                .read
+                .lanes
+                .iter()
+                .flat_map(|lane| &lane.body_selections)
+                .filter(|selection| selection.feature_ref == self.record.id),
+        )
     }
 
     fn bodies(&mut self, selection: Option<&FeatureInputBodySelection>) -> SetSelection {

@@ -6,6 +6,7 @@ pub(super) mod section;
 
 use super::scalars::LaneObjects;
 use super::selections::{header_word_source_at, short_component_source_at};
+use super::stream_votes::StreamVotes;
 use super::terminations::sweep_source_feature;
 use crate::design_read::nodes::{Node, Role};
 use crate::design_read::sketches::{Sketch, SketchEntity};
@@ -13,7 +14,7 @@ use crate::design_read::spatial_sketches::SpatialSketchEntity;
 use crate::design_read::SweepPath;
 use crate::loss::SldprtLossCode;
 use crate::records::{Feature, FeatureHistory, FeatureInputLane};
-use crate::sole::{sole, unanimous, unanimous_by};
+use crate::sole::{sole, unanimous_by};
 use cadmpeg_ir::design::ids::{SketchEntityId, SpatialSketchEntityId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveLength;
@@ -290,15 +291,22 @@ pub(crate) fn operands(
     record: &Feature,
     histories: &[FeatureHistory],
     lanes: &[FeatureInputLane],
+    streams: &StreamVotes,
 ) -> Option<SweepOperands> {
     let (votes, _) = votes(record, &LaneObjects::new(histories, lanes));
-    let stored = || votes.iter().filter_map(|(_, read)| read.operand());
+    let stored = || {
+        votes
+            .iter()
+            .filter_map(|(lane, read)| Some((*lane, read.operand()?)))
+    };
     stored().next()?;
     Some(SweepOperands {
-        path: unanimous(stored().filter_map(|operand| operand.source))
+        path: streams
+            .stored(stored().map(|(lane, operand)| (lane, operand.source)))
             .and_then(|source| sweep_source_feature(source, record, histories))
             .map(|feature| feature.id.clone()),
-        radius: unanimous(stored().filter_map(|operand| operand.radius_mm))
+        radius: streams
+            .stored(stored().map(|(lane, operand)| (lane, operand.radius_mm)))
             .and_then(PositiveLength::new),
     })
 }
