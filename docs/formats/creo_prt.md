@@ -7395,6 +7395,8 @@ its `SOLVE` line through its `FOR` line, or through the end of the program when
 unterminated; no bounded line is interpreted as a sequential assignment.
 
 `itos` and `rtos` accept every non-string scalar in canonical relation units.
+`itos` gives the nearest integer. A zero result of `itos` and a zero argument of
+`rtos` give the empty string.
 The `rtos` decimal count and scientific selector are dimensionless.
 
 The context-dependent function names `cable_len`, `cable_thick`,
