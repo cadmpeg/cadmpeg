@@ -3,8 +3,9 @@
 use cadmpeg_ir::topology::FaceLoops;
 
 use super::{import, pcurve_geometry, unit};
-use crate::brep::primitive::{plane, sphere, Axis};
+use crate::brep::primitive::{plane, sphere};
 use crate::brep::{AnalyticPcurve, Brep, Catalog, PcurveKind};
+use crate::schema::intrinsic::Axis;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::math::Point2;
 

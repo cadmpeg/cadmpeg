@@ -178,3 +178,87 @@ fn a_variant_name_can_hold_a_dot() {
     assert_eq!(variant.name, "1.5");
     assert_eq!(variant.body.properties[0].name(), "depth");
 }
+
+fn written(text: &str) -> (Vec<u8>, Vec<String>) {
+    with_context(text.as_bytes(), |ctx| {
+        write(&parse_layer(ctx, text.as_bytes()).expect("parse")).expect("write")
+    })
+}
+
+#[test]
+fn numeric_list_metadata_is_written_with_its_values() {
+    use crate::text::syntax::{MetaValue, Value};
+    use crate::text::value::typed;
+    for (list, type_name) in [
+        ("[1, -2, 3]", "int"),
+        ("[1, 3000000000]", "int64"),
+        ("[0.5, 2]", "double"),
+        ("[(1, 2), (3, 4.5)]", "double2"),
+        ("[(1, 2, 3, 4)]", "int4"),
+        ("[((1, 2), (3, 4.5))]", "matrix2d"),
+    ] {
+        let text = format!("#usda 1.0\ndef Xform \"A\" (\n    sizes = {list}\n)\n{{\n}}\n");
+        let (bytes, left_out) = written(&text);
+        assert!(left_out.is_empty(), "{list}: {left_out:?}");
+        let (layer, unread) = crate::test_support::with_root(&bytes, |ctx, root| {
+            crate::usdc::read(ctx, root).expect("read")
+        });
+        assert!(unread.is_empty(), "{unread:?}");
+        let source = with_context(text.as_bytes(), |ctx| {
+            parse_layer(ctx, text.as_bytes()).expect("parse")
+        });
+        let [expected, read] = [&source, &layer].map(|layer| {
+            let MetaValue::Value(value) = &layer.prims[0].metadata[0].value else {
+                panic!("{:?}", layer.prims[0].metadata);
+            };
+            let Value::Packed(packed) = value else {
+                panic!("{value:?}");
+            };
+            (packed.rows, typed(value, type_name, true).expect("typed"))
+        });
+        assert_eq!(expected, read, "{list}");
+    }
+}
+
+#[test]
+fn a_metadata_list_with_no_written_form_is_left_out() {
+    let (_, left_out) =
+        written("#usda 1.0\ndef Xform \"A\" (\n    parts = [@a.usd@, @b.usd@]\n)\n{\n}\n");
+    assert_eq!(left_out.len(), 1, "{left_out:?}");
+}
+
+#[test]
+fn sample_times_in_a_double_array_read_as_a_double_vector_does() {
+    use super::values::rep;
+    use crate::usdc::value::ty;
+    const DOUBLE: u8 = 9;
+    let text = "#usda 1.0\ndef Xform \"A\"\n{\n    double size.timeSamples = {\n        1: 2,\n        3: 5,\n    }\n}\n";
+    let (mut bytes, _) = written(text);
+    let vector = rep(ty::DOUBLE_VECTOR, 0, false, false).to_le_bytes();
+    let at = bytes
+        .windows(16)
+        .position(|window| window[..8] == 8_i64.to_le_bytes() && window[14..] == vector[6..])
+        .expect("the sample times")
+        + 8;
+    bytes[at + 6..at + 8].copy_from_slice(&rep(DOUBLE, 0, true, false).to_le_bytes()[6..]);
+    let (layer, _) = crate::test_support::with_root(&bytes, |ctx, root| {
+        crate::usdc::read(ctx, root).expect("read")
+    });
+    let source = with_context(text.as_bytes(), |ctx| {
+        parse_layer(ctx, text.as_bytes()).expect("parse")
+    });
+    let [expected, read] = [&source, &layer].map(|layer| {
+        use crate::text::syntax::{AttributeField, PropertySpec};
+        let PropertySpec::Attribute(attribute) = &layer.prims[0].body.properties[0] else {
+            panic!("no attribute");
+        };
+        let AttributeField::TimeSamples(samples) = &attribute.field else {
+            panic!("no samples");
+        };
+        samples
+            .iter()
+            .map(|sample| sample.time.float)
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(expected, read);
+}
