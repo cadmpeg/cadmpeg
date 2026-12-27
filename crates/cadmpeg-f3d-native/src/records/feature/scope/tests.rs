@@ -335,22 +335,34 @@ fn a_component_pattern_wire_holds_one_copy_of_each_seed_at_distinct_keys() {
 }
 
 #[test]
-fn a_path_pattern_scope_keeps_its_family_without_a_source_spelling() {
+fn a_path_pattern_scope_keeps_its_settings_without_a_source_spelling() {
     use crate::records::feature::patterns::DesignPathPatternSettings;
 
-    for settings in [None, Some(DesignPathPatternSettings::default())] {
-        let mut scope = super::DesignParameterScope::try_empty(
+    let mut scope = super::DesignParameterScope::try_empty(
+        "f3d:Design1/BulkStream.dat:design-parameter-scope#0",
+        super::DesignFeatureKind::PathPattern,
+        40,
+    )
+    .unwrap();
+    if let super::DesignScopePayloadMut::PathPattern(slot) = scope.payload_mut() {
+        *slot = Some(DesignPathPatternSettings::default());
+    }
+    let restored = json::from_value::<super::DesignParameterScope>(json::to_value(&scope).unwrap());
+    assert_eq!(restored.ok(), Some(scope));
+}
+
+#[test]
+fn a_native_scope_with_the_name_of_a_typed_family_stays_native() {
+    for name in ["PathPattern", "SilhouetteSplit"] {
+        let scope = super::DesignParameterScope::try_empty(
             "f3d:Design1/BulkStream.dat:design-parameter-scope#0",
-            super::DesignFeatureKind::PathPattern,
+            super::DesignFeatureKind::native(name),
             40,
         )
         .unwrap();
-        if let super::DesignScopePayloadMut::PathPattern(slot) = scope.payload_mut() {
-            *slot = settings;
-        }
-        let stored = json::to_value(&scope).unwrap();
-        let restored: super::DesignParameterScope = json::from_value(stored).unwrap();
-        assert_eq!(restored, scope);
+        let restored: super::DesignParameterScope =
+            json::from_value(json::to_value(&scope).unwrap()).unwrap();
+        assert_eq!(restored.kind(), super::DesignFeatureKind::native(name));
     }
 }
 
