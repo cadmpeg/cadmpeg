@@ -3,7 +3,7 @@
 
 use cadmpeg_core::convert::{f64_from_index, truncate_f64_to_u32};
 use cadmpeg_core::decode::u64_from_index;
-use cadmpeg_f3d_native::bytes::{located_references, located_references_at};
+use cadmpeg_f3d_native::records::identity::{located_references, located_references_at, Located};
 
 use super::point_direction::sole_start;
 use super::shared_frames::exact_fixed_scalar;
@@ -30,7 +30,6 @@ use cadmpeg_f3d_native::records::feature::patterns::DesignRectangularPatternCons
 use cadmpeg_f3d_native::records::feature::patterns::DesignRectangularPatternInstances;
 use cadmpeg_f3d_native::records::feature::patterns::RectangularPatternSearchCap;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
-use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_f3d_native::records::parameters::DesignParameterOwner;
 use cadmpeg_ir::scalar::FiniteReal;
 

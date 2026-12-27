@@ -21,15 +21,15 @@ use crate::layout::captured_position_v4_path_wrapper as v4_wrapper;
 use crate::metastream::next_indexed_record_offset;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
-use cadmpeg_f3d_native::bytes::{located_references_at, zeros_in};
+use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyOperandPath;
 use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyOperandPathLink;
 use cadmpeg_f3d_native::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID;
+use cadmpeg_f3d_native::records::identity::{located_references_at, Located};
 
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
-use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText;
 
 pub(super) const WIDE_PATH_LOCATOR_TYPE_GUID: &str = "2E3AC990-483D-4A55-8662-C064B976A957";

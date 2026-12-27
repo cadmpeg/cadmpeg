@@ -13,12 +13,12 @@ use crate::layout::{
 use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_f3d_native::bytes::located_references_at;
 use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::ids::{self, native_stream};
 use cadmpeg_f3d_native::records::feature::form_evidence as native;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::identity::located_references_at;
 
 use crate::loss::F3dLossCode;
 use cadmpeg_ir::ids::{NativeId, SubdId};

@@ -2,7 +2,8 @@
 //! Parse solid primitive construction frames and their parameter owners.
 
 use cadmpeg_core::decode::u64_from_index;
-use cadmpeg_f3d_native::bytes::{empty_prologue_end, located_references_at};
+use cadmpeg_f3d_native::bytes::empty_prologue_end;
+use cadmpeg_f3d_native::records::identity::located_references_at;
 
 use super::shared_frames::exact_fixed_scalar;
 use super::shared_frames::extrude_operation_at;

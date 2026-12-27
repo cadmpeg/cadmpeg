@@ -11,9 +11,10 @@ pub(crate) fn scan_kind(
 
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::parallelism::Schedule;
+use cadmpeg_f3d_native::bytes::local_reference_len;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
 use cadmpeg_f3d_native::bytes::zeros_in;
-use cadmpeg_f3d_native::bytes::{local_reference_len, located_references_at};
+use cadmpeg_f3d_native::records::identity::{located_references_at, Located};
 
 use super::assembly_alignment::exact_assembly_alignment_with_types;
 use super::axial_assembly::bind_axial_assembly_operand_targets;
@@ -115,7 +116,6 @@ use cadmpeg_f3d_native::records::feature::scope_layout::{
 use cadmpeg_f3d_native::records::feature::{
     assembly, coil, direct_face, scope, scope::DesignParameterScope,
 };
-use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 

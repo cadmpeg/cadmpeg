@@ -13,11 +13,12 @@ use crate::layout::{
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::local_reference_len;
 use cadmpeg_f3d_native::bytes::{is_guid_relaxed, lp_ascii_filtered_view, lp_utf16_bounded};
-use cadmpeg_f3d_native::bytes::{local_reference_len, located_references_at};
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::identity::located_references_at;
 use cadmpeg_f3d_native::records::sketch_geometry::{SketchCurveIdentity, SketchPoint};
 use cadmpeg_f3d_native::records::sketch_relations::SketchRelationOperand;
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandIdentity;

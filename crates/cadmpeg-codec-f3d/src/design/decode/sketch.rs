@@ -3,9 +3,10 @@
 
 use crate::loss::named_records::NamedRecords;
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_f3d_native::bytes::empty_prologue_end;
 use cadmpeg_f3d_native::bytes::zeros_in;
-use cadmpeg_f3d_native::bytes::{empty_prologue_end, located_references};
 use cadmpeg_f3d_native::bytes::{lp_utf16_bounded, lp_utf16_bounded_view};
+use cadmpeg_f3d_native::records::identity::located_references;
 
 use cadmpeg_f3d_native::records::sketch_placement::{DesignSketchFrame, DesignSketchFrameForm};
 

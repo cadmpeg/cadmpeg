@@ -13,11 +13,10 @@ use crate::layout::{
 };
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_f3d_native::bytes::empty_prologue_end;
-use cadmpeg_f3d_native::bytes::located_references;
 use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_f3d_native::records::feature::rib::{DesignRibCurve, DesignRibOperation};
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::identity::{located_references, Located};
 
 pub(super) const RIB_TYPE_GUID: &str = "3ADC8F37-EE17-4A94-AFC6-36188081F201";
 pub(super) const WEB_TYPE_GUID: &str = "0D9CECE3-B155-4796-8422-2F1F29C072AC";

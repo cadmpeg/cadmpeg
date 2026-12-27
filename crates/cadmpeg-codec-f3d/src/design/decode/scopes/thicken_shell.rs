@@ -9,14 +9,13 @@ use crate::design::DesignFeatureFamily;
 use crate::layout::shell_scope_options as shell_options;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::View;
-use cadmpeg_f3d_native::bytes::{
-    empty_prologue_end, local_reference_len, located_references, reference_run,
-};
+use cadmpeg_f3d_native::bytes::{empty_prologue_end, local_reference_len, reference_run};
 use cadmpeg_f3d_native::records::feature::direct_face;
 use cadmpeg_f3d_native::records::feature::direct_face::DesignDirectFaceOperation;
 use cadmpeg_f3d_native::records::feature::direct_face::DesignThickenOperation;
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::identity::located_references;
 use cadmpeg_ir::report::loss::LossNote;
 
 const U32_LEN: usize = 4;

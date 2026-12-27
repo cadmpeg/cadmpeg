@@ -33,14 +33,14 @@ use crate::layout::unmarked_to_object_revolve_prologue as unmarked_to_object;
 use crate::layout::unmarked_u32_one_revolve_scope_frame as unmarked_u32_one;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::View;
-use cadmpeg_f3d_native::bytes::{empty_prologue_end, located_references_at};
+use cadmpeg_f3d_native::bytes::empty_prologue_end;
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_f3d_native::records::feature::path_features;
 use cadmpeg_f3d_native::records::feature::path_features::{
     DesignPathFeatureConstruction, DesignSweepBodyForm as SweepForm,
 };
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
-use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::identity::{located_references_at, Located};
 use cadmpeg_f3d_native::records::parameters::DesignParameterOwner;
 
 #[derive(Clone, Copy)]

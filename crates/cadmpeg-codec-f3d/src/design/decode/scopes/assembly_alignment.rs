@@ -17,7 +17,6 @@ use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::{u64_from_index, View};
-use cadmpeg_f3d_native::bytes::{located_references, located_references_at};
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::assembly;
 use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyAlignment;
@@ -27,7 +26,7 @@ use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyOperandQualifi
 use cadmpeg_f3d_native::records::feature::scope;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::feature::scope_layout::sole;
-use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::identity::{located_references, located_references_at, Located};
 use cadmpeg_f3d_native::records::parameters::DesignParameterOwner;
 
 struct AsBuiltAlignmentDraft {

@@ -5,13 +5,13 @@ use super::shared_frames::marked_record_reference;
 use crate::layout::copy_paste_bodies_scope_prefix as prefix;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::View;
-use cadmpeg_f3d_native::bytes::located_references_at;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_f3d_native::records::feature::body_ops;
 use cadmpeg_f3d_native::records::feature::body_ops::DesignCopyPasteBodiesOperation;
 use cadmpeg_f3d_native::records::feature::scope;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::identity::located_references_at;
 
 /// Body-group reference offset of a scope without the marker word at offset 21.
 const UNMARKED_BODY_GROUP_REFERENCE: usize = 29;

@@ -173,7 +173,7 @@ fn read_insert_prologue(bytes: &[u8], scope: &DesignParameterScope) -> Option<In
     }
     let typed = bytes.get(
         relation_at + RELATION_ZERO_TAIL_AT
-            ..relation_at + assembly_features::PLAIN_LOCAL_REFERENCE_LEN,
+            ..relation_at + cadmpeg_f3d_native::bytes::PLAIN_LOCAL_REFERENCE_LEN,
     )? != [0; 6];
     let flags_at = if typed {
         let (target, type_guid) = typed_local_reference(bytes, relation_at)?;
@@ -190,7 +190,7 @@ fn read_insert_prologue(bytes: &[u8], scope: &DesignParameterScope) -> Option<In
         {
             return None;
         }
-        relation_at + assembly_features::PLAIN_LOCAL_REFERENCE_LEN
+        relation_at + cadmpeg_f3d_native::bytes::PLAIN_LOCAL_REFERENCE_LEN
     };
     let transform_at = flags_at + PLACEMENT_MARKERS_LEN;
     let (matrix, null_guid_at) = match bytes.get(flags_at..transform_at)? {

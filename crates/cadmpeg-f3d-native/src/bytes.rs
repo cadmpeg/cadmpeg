@@ -12,9 +12,7 @@
 use cadmpeg_core::text::is_guid_hyphenated;
 use std::ops::RangeInclusive;
 
-use crate::records::feature::assembly_features::PLAIN_LOCAL_REFERENCE_LEN;
-use crate::records::identity::Located;
-use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::FiniteReal;
 
@@ -335,6 +333,10 @@ pub fn take_reference_lossless<'a>(
     Some(reference)
 }
 
+pub const PLAIN_LOCAL_REFERENCE_LEN: usize =
+    crate::layout::component_insert_identity_scope_272_prefix::IDENTITY_MARKERS
+        - crate::layout::component_insert_identity_scope_272_prefix::RELATION_REFERENCE;
+
 pub const TYPED_LOCAL_REFERENCE_LEN: usize = 51;
 
 /// The u32 target and type GUID of the typed local reference that occupies
@@ -385,34 +387,6 @@ pub fn reference_run<'a>(view: &mut View<'a>, typed: bool) -> Option<&'a [u8]> {
     run.chunks_exact(width)
         .all(|entry| local_reference_target(entry, 0, typed).is_some())
         .then_some(run)
-}
-
-/// The records that a [`reference_run`] names, and where it stores their indices.
-pub fn located_references(view: &mut View<'_>, typed: bool) -> Option<Vec<Located<u32>>> {
-    let first = view.position().checked_add(COUNT_LEN)?;
-    let width = local_reference_len(typed);
-    reference_run(view, typed)?
-        .chunks_exact(width)
-        .enumerate()
-        .map(|(ordinal, entry)| {
-            Some(Located {
-                value: local_reference_target(entry, 0, typed)?,
-                offset: u64_from_index(first + ordinal * width + 1),
-            })
-        })
-        .collect()
-}
-
-/// The [`located_references`] whose count is at `at`, and the position after them.
-pub fn located_references_at(
-    bytes: &[u8],
-    at: usize,
-    typed: bool,
-) -> Option<(Vec<Located<u32>>, usize)> {
-    let mut view = View::over_retained(bytes);
-    view.seek(at)?;
-    let references = located_references(&mut view, typed)?;
-    Some((references, view.position()))
 }
 
 /// The records that a run of marked references names.

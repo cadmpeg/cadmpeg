@@ -3,9 +3,10 @@
 
 use super::shared_frames::MARKED_REFERENCE_LEN;
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_f3d_native::bytes::empty_prologue_end;
 use cadmpeg_f3d_native::bytes::reference_run;
 use cadmpeg_f3d_native::bytes::zeros_in;
-use cadmpeg_f3d_native::bytes::{empty_prologue_end, located_references_at};
+use cadmpeg_f3d_native::records::identity::located_references_at;
 
 use super::shared_frames::exact_fixed_scalar;
 use super::shared_frames::marked_record_reference;

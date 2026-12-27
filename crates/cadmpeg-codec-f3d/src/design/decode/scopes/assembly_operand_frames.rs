@@ -4,7 +4,8 @@
 use crate::layout::assembly_compact_wide_limit_owner_run as limit_run;
 use crate::layout::assembly_compact_wide_scope as compact_wide;
 use cadmpeg_core::decode::u64_from_index;
-use cadmpeg_f3d_native::bytes::{empty_prologue_end, located_references_at, zeros_in};
+use cadmpeg_f3d_native::bytes::{empty_prologue_end, zeros_in};
+use cadmpeg_f3d_native::records::identity::located_references_at;
 
 use super::legacy_operand_paths::exact_legacy_class_388_scope;
 use super::shared_frames::marked_record_reference;

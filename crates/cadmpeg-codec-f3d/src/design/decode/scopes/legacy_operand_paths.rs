@@ -2,7 +2,7 @@
 //! Exact legacy class 383, 388 and 412 assembly operand paths.
 
 use cadmpeg_core::decode::index_from_u32;
-use cadmpeg_f3d_native::bytes::located_references_at;
+use cadmpeg_f3d_native::records::identity::located_references_at;
 
 use super::assembly_operand_paths::{
     envelope_search_start, path_locator_body, separate_envelopes, unique_envelope,
