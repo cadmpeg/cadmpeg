@@ -73,6 +73,9 @@ const GROWTH_ROUNDS: usize = 6;
 
 const NEIGHBOUR_PAIRS: usize = 6;
 
+/// Most pairs of neighbours that a search about known axes starts from.
+const TURNED_PAIRS: usize = 3;
+
 /// Least angle between the two seams of a full turn.
 const MIN_SEAM_ANGLE: f64 = 1.0;
 
@@ -188,6 +191,13 @@ impl<'a> Curved<'a> {
         }
         for (a, b) in pairs {
             facets.slot_mut(a)?.smooth.push(b);
+        }
+        // The first pairs of neighbours are tried, and slivers tell least.
+        let areas: Vec<f64> = facets.iter().map(|facet| facet.area).collect();
+        for facet in &mut facets {
+            facet
+                .smooth
+                .sort_by(|&a, &b| areas[b].total_cmp(&areas[a]).then(a.cmp(&b)));
         }
         let mut around = vec![0; mesh.pos.len()];
         for &v in mesh.tris.iter().flatten() {
@@ -462,19 +472,29 @@ impl<'a> Curved<'a> {
 
     /// The largest patch around `middle` that turns about one of `axes`.
     fn turned(&self, middle: usize, axes: &[(V3, V3)]) -> Option<Patch> {
-        let mut near = BTreeSet::from([middle]);
-        for &facet in &self.facets[middle].smooth {
-            if !self.taken[facet] {
-                near.insert(facet);
+        let free: Vec<usize> = self.facets[middle]
+            .smooth
+            .iter()
+            .copied()
+            .filter(|&facet| !self.taken[facet])
+            .collect();
+        let mut seeds = Vec::new();
+        for (index, &a) in free.iter().enumerate() {
+            for &c in &free[index + 1..] {
+                if seeds.len() < TURNED_PAIRS {
+                    seeds.push(BTreeSet::from([a, middle, c]));
+                }
             }
         }
-        if near.len() < MIN_PATCH {
-            return None;
-        }
-        let points = self.points(near.iter());
-        axes.iter()
-            .filter_map(|&(origin, axis)| revolved(origin, axis, &points, FIT_TOLERANCE_MM))
-            .filter(|shape| self.tight(shape, &near, &points))
+        seeds
+            .iter()
+            .flat_map(|seed| {
+                let points = self.points(seed.iter());
+                axes.iter()
+                    .filter_map(|&(origin, axis)| revolved(origin, axis, &points, FIT_TOLERANCE_MM))
+                    .filter(|shape| self.tight(shape, seed, &points))
+                    .collect::<Vec<Shape>>()
+            })
             .filter_map(|shape| self.grown(middle, shape))
             .max_by_key(Patch::rank)
     }
