@@ -46,7 +46,11 @@ pub fn utf16le_text(bytes: &[u8], units: usize, trim_nul: bool) -> Result<String
 
 /// Decodes `units` UTF-16LE code units, replacing unpaired surrogates with
 /// U+FFFD.
-pub fn utf16le_lossy_text(bytes: &[u8], units: usize, trim_nul: bool) -> Result<String, CodecError> {
+pub fn utf16le_lossy_text(
+    bytes: &[u8],
+    units: usize,
+    trim_nul: bool,
+) -> Result<String, CodecError> {
     counted_units(bytes, units, trim_nul).map(lossy)
 }
 
