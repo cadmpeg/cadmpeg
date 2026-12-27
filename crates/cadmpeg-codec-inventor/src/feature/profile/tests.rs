@@ -232,19 +232,16 @@ fn a_profile_face_loop_uses_its_body_key_and_custom_edge_names() {
         id(3).try_into().expect("synthetic identity"),
         id(2).try_into().expect("synthetic identity"),
     ));
-    brep.faces.push(Face {
-        id: id(4).try_into().expect("synthetic identity"),
-        shell: id(3).try_into().expect("synthetic identity"),
-        surface: id(6).try_into().expect("synthetic identity"),
-        sense: Sense::Forward,
-        loops: FaceLoops::Classified {
+    brep.faces.push(Face::new(
+        id(4).try_into().expect("synthetic identity"),
+        id(3).try_into().expect("synthetic identity"),
+        id(6).try_into().expect("synthetic identity"),
+        Sense::Forward,
+        FaceLoops::Classified {
             outer: id(5).try_into().expect("synthetic identity"),
             inner: vec![],
         },
-        name: None,
-        color: None,
-        tolerance: None,
-    });
+    ));
     brep.loops.push(Loop {
         id: id(5).try_into().expect("synthetic identity"),
         face: id(4).try_into().expect("synthetic identity"),
@@ -266,29 +263,27 @@ fn a_profile_face_loop_uses_its_body_key_and_custom_edge_names() {
             }))
             .expect("synthetic profile fixture"),
         );
-        brep.vertices.push(Vertex {
-            id: id(31 + i).try_into().expect("synthetic identity"),
-            point: id(41 + i).try_into().expect("synthetic identity"),
-            tolerance: None,
-        });
+        brep.vertices.push(Vertex::new(
+            id(31 + i).try_into().expect("synthetic identity"),
+            id(41 + i).try_into().expect("synthetic identity"),
+        ));
         brep.edges.push(Edge {
-            id: id(11 + i).try_into().expect("synthetic identity"),
-            carrier: EdgeCarrier::unbounded(None),
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                 id(31 + i).try_into().expect("synthetic identity"),
                 id(31 + (i + 1) % 4).try_into().expect("synthetic identity"),
             )),
-            tolerance: None,
+            ..Edge::new(
+                id(11 + i).try_into().expect("synthetic identity"),
+                EdgeCarrier::unbounded(None),
+            )
         });
-        brep.coedges.push(Coedge {
-            id: id(21 + i).try_into().expect("synthetic identity"),
-            owner_loop: id(5).try_into().expect("synthetic identity"),
-            edge: id(11 + i).try_into().expect("synthetic identity"),
-            radial_next: id(21 + i).try_into().expect("synthetic identity"),
-            sense: Sense::Forward,
-            pcurves: vec![],
-            use_curve: None,
-        });
+        brep.coedges.push(Coedge::new(
+            id(21 + i).try_into().expect("synthetic identity"),
+            id(5).try_into().expect("synthetic identity"),
+            id(11 + i).try_into().expect("synthetic identity"),
+            id(21 + i).try_into().expect("synthetic identity"),
+            Sense::Forward,
+        ));
         let mut values = naming_values(i64::from(NAMING_TYPE), i64::from(i + 1), 2);
         values.splice(
             5..5,
@@ -298,25 +293,28 @@ fn a_profile_face_loop_uses_its_body_key_and_custom_edge_names() {
             ],
         );
         brep.attributes.push(SourceAttribute {
-            id: format!("inventor:brep:attribute#{}", 51 + i)
-                .try_into()
-                .expect("synthetic profile fixture"),
-            target: AttributeTarget::Edge(id(11 + i).try_into().expect("synthetic identity"))
-                .into(),
-            name: super::CUSTOM_NAMING_ATTRIBUTE.into(),
             values,
+            ..SourceAttribute::new(
+                format!("inventor:brep:attribute#{}", 51 + i)
+                    .try_into()
+                    .expect("synthetic profile fixture"),
+                AttributeTarget::Edge(id(11 + i).try_into().expect("synthetic identity")).into(),
+                super::CUSTOM_NAMING_ATTRIBUTE.into(),
+            )
         });
     }
     brep.attributes.push(SourceAttribute {
-        id: "inventor:brep:attribute#60"
-            .try_into()
-            .expect("synthetic identity"),
-        target: AttributeTarget::Edge(id(11).try_into().expect("synthetic identity")).into(),
-        name: super::CUSTOM_NAMING_ATTRIBUTE.into(),
         values: vec![Some(AttributeValue::Integer(0)); 5]
             .into_iter()
             .chain([Some(AttributeValue::String("other_family".into()))])
             .collect(),
+        ..SourceAttribute::new(
+            "inventor:brep:attribute#60"
+                .try_into()
+                .expect("synthetic identity"),
+            AttributeTarget::Edge(id(11).try_into().expect("synthetic identity")).into(),
+            super::CUSTOM_NAMING_ATTRIBUTE.into(),
+        )
     });
     brep.body_native_keys.push(BodyNativeKey {
         source_namespace: cadmpeg_asm::brep::records::identity::NativeRecordNamespace::new(

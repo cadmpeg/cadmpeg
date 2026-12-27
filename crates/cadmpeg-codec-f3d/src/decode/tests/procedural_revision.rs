@@ -18,6 +18,7 @@ use std::io::{Cursor, Write};
 
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry};
 use zip::CompressionMethod;
 
@@ -205,6 +206,22 @@ fn generated_revision_t_spline_surface_round_trips() {
     assert_revision_surface_round_trip(smbh, "t_spline");
 }
 
+/// A parameterized revision surface round-trips as its kind, states no cache
+/// fit tolerance and keeps the parameterized tail in its cache.
+fn assert_parameterized_revision_round_trip(
+    smbh: &[u8],
+    kind: &str,
+    raw_cache: impl Fn(
+        &ProceduralSurfaceDefinition,
+    ) -> cadmpeg_ir::geometry::revision_forms::RevisionCacheForm,
+) {
+    assert_revision_surface_round_trip(smbh.to_vec(), kind);
+    let result = decode_smbh(smbh, kind);
+    let procedural = &result.ir().geometry.procedural_surfaces[0];
+    assert_eq!(procedural.cache_fit_tolerance(), None);
+    assert_parameterized_tail(&raw_cache(procedural.definition()));
+}
+
 #[test]
 fn generated_parameterized_revision_g2_blend_round_trips() {
     let smbh = synthetic_revision_surface_smbh("g2_blend_spl_sur", |surface| {
@@ -230,18 +247,14 @@ fn generated_parameterized_revision_g2_blend_round_trips() {
             t_long(surface, value);
         }
     });
-    assert_revision_surface_round_trip(smbh.clone(), "revision_g2_blend");
-
-    let result = decode_smbh(&smbh, "parameterized revision g2 blend decode");
-    let procedural = &result.ir().geometry.procedural_surfaces[0];
-    assert_eq!(procedural.cache_fit_tolerance(), None);
-    let cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::RevisionG2Blend {
-        construction,
-    } = procedural.definition()
-    else {
-        panic!("expected a revision g2 blend construction")
-    };
-    assert_parameterized_tail(&construction.cache().to_raw());
+    assert_parameterized_revision_round_trip(&smbh, "revision_g2_blend", |definition| {
+        match definition {
+            ProceduralSurfaceDefinition::RevisionG2Blend { construction } => {
+                construction.cache().to_raw()
+            }
+            other => panic!("another construction: {other:?}"),
+        }
+    });
 }
 
 #[test]
@@ -354,17 +367,14 @@ fn generated_parameterized_revision_compound_loft_round_trips() {
         surface.push(0x0b);
         surface.push(0x0b);
     });
-    assert_revision_surface_round_trip(smbh.clone(), "revision_compound_loft");
-
-    let result = decode_smbh(&smbh, "parameterized revision compound loft decode");
-    let procedural = &result.ir().geometry.procedural_surfaces[0];
-    assert_eq!(procedural.cache_fit_tolerance(), None);
-    let cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::RevisionCompoundLoft { construction } =
-        procedural.definition()
-    else {
-        panic!("expected a revision compound loft construction")
-    };
-    assert_parameterized_tail(&construction.cache().to_raw());
+    assert_parameterized_revision_round_trip(&smbh, "revision_compound_loft", |definition| {
+        match definition {
+            ProceduralSurfaceDefinition::RevisionCompoundLoft { construction } => {
+                construction.cache().to_raw()
+            }
+            other => panic!("another construction: {other:?}"),
+        }
+    });
 }
 
 #[test]

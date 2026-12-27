@@ -8,7 +8,7 @@ use crate::parse::implementation_level::ImplementationLevel;
 // resource-cap: MAX_STORED_STRING_OCTETS = 2
 const MAX_STORED_STRING_OCTETS: usize = 32_767;
 
-pub(crate) fn decode(input: &[u8], level: ImplementationLevel) -> Result<String, StringError> {
+pub(super) fn decode(input: &[u8], level: ImplementationLevel) -> Result<String, StringError> {
     if input.len() > MAX_STORED_STRING_OCTETS {
         return Err(StringError::new(0, "string exceeds maximum stored length"));
     }

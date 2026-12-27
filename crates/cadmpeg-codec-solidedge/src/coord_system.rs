@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! User coordinate systems (`CLSID_JMCoordinateSystem`, `docs/formats/solidedge.md` §8.2).
 
-use std::collections::BTreeMap;
-
 use cadmpeg_ir::design::construction::{kinds, Construction, FrameValue};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -133,10 +131,8 @@ pub(crate) fn project(
         match frame(&object) {
             Ok(built) => {
                 feature.definition.operation = FeatureOperation::Datum(Box::new(Datum {
-                    element: DatumElement::Frame(built),
-                    link: None,
                     native_options,
-                    source_settings: BTreeMap::new(),
+                    ..Datum::new(DatumElement::Frame(built))
                 }));
                 losses.push(
                     SolidEdgeLossCode::FeatureCsysConstructionAssumed.note(format!(

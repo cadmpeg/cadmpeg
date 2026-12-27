@@ -10,9 +10,8 @@ pub(crate) fn input_selection(
     invalid: &str,
 ) -> Result<OrderedSelection, String> {
     let picks = targets.map(Picked::new).collect();
-    Ok(Selection {
-        at: Anchor::Input,
-        picks: Picks::Named(Members::new(picks).map_err(|_| invalid.to_owned())?),
-        native: None,
-    })
+    Ok(Selection::new(
+        Anchor::Input,
+        Picks::Named(Members::new(picks).map_err(|_| invalid.to_owned())?),
+    ))
 }

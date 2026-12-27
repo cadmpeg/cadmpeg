@@ -175,15 +175,7 @@ fn point(at: Vector3) -> Option<FinitePoint3> {
 }
 
 fn empty_witness() -> Witness {
-    Witness {
-        point: None,
-        direction: None,
-        endpoints: None,
-        frame: None,
-        curves: Vec::new(),
-        surface: None,
-        body: None,
-    }
+    Witness::new()
 }
 
 fn geometry_class(bytes: &[u8], at: usize, class: [u8; 6]) -> Option<()> {
@@ -507,23 +499,21 @@ pub(crate) fn dressup_edge_selection<O: MemberOrder>(proxy: &Object<'_>) -> (Sel
                 (Members::new(seed_picks), Members::new(picks.clone()))
             {
                 return (
-                    Selection {
-                        at: Anchor::Input,
-                        picks: Picks::Rule {
+                    Selection::new(
+                        Anchor::Input,
+                        Picks::Rule {
                             terms: vec![RuleTerm {
-                                rule: SelectionRule::Explicit,
-                                seeds,
                                 propagation: Some(Propagation::Connected {
                                     continuity: Some(Continuity::G1),
                                     angle: None,
                                     gap: None,
                                 }),
+                                ..RuleTerm::new(SelectionRule::Explicit, seeds)
                             }],
                             excluded: Vec::new(),
                             resolved: Some(resolved),
                         },
-                        native: None,
-                    },
+                    ),
                     true,
                 );
             }
@@ -659,14 +649,7 @@ fn selection<O: MemberOrder>(picks: Vec<Picked>, complete: bool) -> (Selection<O
         .flatten();
     let stated = complete && read.is_some();
     let picks = read.map_or(Picks::Unread, Picks::Named);
-    (
-        Selection {
-            at: Anchor::Input,
-            picks,
-            native: None,
-        },
-        stated,
-    )
+    (Selection::new(Anchor::Input, picks), stated)
 }
 
 #[cfg(test)]

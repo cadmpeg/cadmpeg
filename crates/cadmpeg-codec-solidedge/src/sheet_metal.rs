@@ -232,10 +232,9 @@ fn rule(
         }
     }
     let relief = (width.is_some() || depth.is_some()).then_some(Relief {
-        shape: None,
         width,
-        width_ratio: None,
         depth,
+        ..Relief::new()
     });
     let method = values[BEND_METHOD];
     let allowance = match (method, values[NEUTRAL_FACTOR]) {
@@ -305,19 +304,20 @@ fn rule(
         }
     }
     Ok(Some(SheetMetalRule {
-        id: rule_id(),
-        scope: scope.clone(),
-        name: None,
         thickness: Some(thickness),
-        bend: BendSpec {
-            radius_side: radius.is_some().then_some(RadiusSide::Inside),
-            radius,
-            relief,
-        },
         allowance,
         native_options,
         source_settings,
-        native_ref: None,
+        ..SheetMetalRule::new(
+            rule_id(),
+            scope.clone(),
+            BendSpec {
+                radius_side: radius.is_some().then_some(RadiusSide::Inside),
+                radius,
+                relief,
+                ..BendSpec::new()
+            },
+        )
     }))
 }
 
@@ -404,7 +404,8 @@ fn wall(
         return Err(format!("the side value {side_raw} is not 1 or 2"));
     };
     Ok(FeatureOperation::SheetMetal(Box::new(SheetMetal {
-        kind: SheetMetalKind::Wall {
+        native_options,
+        ..SheetMetal::new(SheetMetalKind::Wall {
             profile: selection,
             thickness: Some(thickness),
             side,
@@ -413,10 +414,7 @@ fn wall(
                 .sheet_metal_rules
                 .first()
                 .map(|rule| rule.id.clone()),
-        },
-        allowance: None,
-        native_options,
-        source_settings: BTreeMap::new(),
+        })
     })))
 }
 
@@ -593,19 +591,19 @@ fn insert_bend(
             Err(reason) => unread_options.push(format!("{name}: {reason}")),
         }
     }
-    let line = Selection {
-        at: Anchor::Input,
-        picks: Picks::Named(
+    let line = Selection::new(
+        Anchor::Input,
+        Picks::Named(
             Members::new(vec![Picked::new(PickTarget::SketchEntity(
                 line_entity.id.clone(),
             ))])
             .map_err(|_| "the bend line selection is invalid".to_owned())?,
         ),
-        native: None,
-    };
+    );
     Ok((
         FeatureOperation::SheetMetal(Box::new(SheetMetal {
-            kind: SheetMetalKind::Bend {
+            native_options,
+            ..SheetMetal::new(SheetMetalKind::Bend {
                 line,
                 angle: Some(angle),
                 radius: Some(radius),
@@ -614,10 +612,7 @@ fn insert_bend(
                 zone: None,
                 line_face: None,
                 fixed_side: None,
-            },
-            allowance: None,
-            native_options,
-            source_settings: BTreeMap::new(),
+            })
         })),
         unread_options,
     ))
