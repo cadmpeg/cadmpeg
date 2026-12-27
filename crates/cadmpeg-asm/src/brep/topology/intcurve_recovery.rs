@@ -1122,7 +1122,7 @@ fn span_residuals(
     distance: impl Fn(f64, Point3) -> Result<Option<f64>, CodecError>,
 ) -> Result<Option<Vec<f64>>, CodecError> {
     let solved = SolvedCurveGeometry::Nurbs(curve.clone());
-    let mut residuals = Vec::with_capacity(params.len().saturating_sub(1));
+    let mut residuals = Vec::with_capacity(params.len());
     for pair in params.windows(2) {
         let mut residual = 0.0_f64;
         for fraction in [0.25, 0.5, 0.75] {
