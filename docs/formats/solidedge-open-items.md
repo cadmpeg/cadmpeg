@@ -915,7 +915,7 @@ bytes, operand entries and trailing value block.
 
 **Need.** Save a chamfer of each of the two types with one edge set, with two and with three, with a different reference face for each set.
 
-### DR-TODO. Lofted flange operands
+### DR-5491. Lofted flange operands
 
 **Question.** Which side and bend options do the five lofted flange slots select?
 
@@ -928,7 +928,7 @@ and option code. Side 1 is read as the left of the open section walk.
 thickness and radius values. Change thickness, radius, side, factor and bend
 method separately. Compare the slots and the resulting sheet surfaces.
 
-### DR-TODO. Lofted construction surface end operands
+### DR-5492. Lofted construction surface end operands
 
 **Question.** What do the end values and the operand lists after them select?
 

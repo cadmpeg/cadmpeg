@@ -3865,7 +3865,7 @@ an earlier feature. The decoder assumes that the two end kinds have the values
 of a lofted protrusion: `44` states an open loft and `47` a closed loft. The two
 values are the native options `solidedge:loft_first_end_value` and
 `solidedge:loft_last_end_value`. The meaning of these values and of the
-lists after them is not known (DR-TODO). These readings charge
+lists after them is not known (DR-5492). These readings charge
 `feature.construction-loft-assumed`. End kinds that hold another value or that
 disagree, and a value that does not read, mark the feature members unstated and
 charge `feature.construction-loft-unread`. A surface with fewer than two
@@ -5039,7 +5039,7 @@ The decoder states a loft through the section sketches with a thin wall. The
 wall has the thickness on one side of the profiles. Its corners are round with
 the inside bend radius on the concave side, and with the sum of the radius and
 the thickness on the convex side. The reading of
-the five slots is an assumption (DR-TODO). The decoder also assumes that the
+the five slots is an assumption (DR-5491). The decoder also assumes that the
 section profiles lie on one surface of the sheet, and that side `1` is the left and side `2` the right of the walk of each
 section profile, which starts as the walk of a base contour flange does
 (§15.5). It charges `sheet-metal.lofted-flange-assumed` for these readings.
