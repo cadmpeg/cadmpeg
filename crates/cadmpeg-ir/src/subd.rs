@@ -1256,7 +1256,10 @@ impl SubdFace {
         Self::new(
             edges
                 .into_iter()
-                .map(|edge| SubdFaceSide { edges: vec![edge] })
+                .map(|edge| SubdFaceSide {
+                    edges: vec![edge],
+                    ..SubdFaceSide::new()
+                })
                 .collect(),
         )
     }

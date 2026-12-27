@@ -205,7 +205,7 @@ fn pasted(
                 .is_none_or(|component| component == carrier.component_record_index)
         })
         .map(|carrier| {
-            let stored = pose_rows(carrier.transform().map(|frame| frame.value));
+            let stored = carrier.pose().rows();
             (carrier.id.as_str(), stored)
         });
     let external = sources

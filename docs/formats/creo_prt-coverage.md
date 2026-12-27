@@ -1316,7 +1316,7 @@ Synthetic checks distinguish the owning feature, another feature, and a sheet.
 
 `NeuAsmSld.members` rows transfer as placed child occurrences of the root
 occurrence. A row's prototype is the external `.asm` or `.prt` model file it
-names. A placement transfers only when its frame is a proper rigid transform.
+names. A placement transfers only when its frame is a rigid transform; a mirrored frame is one.
 The first row that the row grammar does not admit ends the table; the rows
 before it transfer, and the decoder gives up the rest of the section as one
 `component-rows` part. A table that closes with a row count other than its

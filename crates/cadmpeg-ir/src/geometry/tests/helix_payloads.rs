@@ -209,51 +209,54 @@ fn helix_reversal_accepts_an_overflowing_finite_angle_span() {
     assert_eq!(value.angle_range().get(), [-f64::MAX, f64::MAX]);
 }
 
+fn admitted([major, minor]: [f64; 2]) -> [Result<(), &'static str>; 2] {
+    let frame = HelixFrame {
+        center: Point3::new(0.0, 0.0, 0.0),
+        major: Vector3::new(major, 0.0, 0.0),
+        minor: Vector3::new(0.0, minor, 0.0),
+        pitch: Vector3::new(0.0, 0.0, 1.0),
+        axis: Vector3::new(0.0, 0.0, 1.0),
+    };
+    [
+        HelixPathConstruction::try_new([0.0, 1.0], frame, 0.0).map(drop),
+        HelixCurveConstruction::try_new([0.0, 1.0], frame, 0.0, None).map(drop),
+    ]
+}
+
 #[test]
-fn helix_surface_and_curve_keep_distinct_radius_tolerances() {
-    const RADIUS_DIFFERENCE: f64 = 5.0e-7;
-    let center = Point3::new(0.0, 0.0, 0.0);
-    let major = Vector3::new(1000.0, 0.0, 0.0);
-    let minor = Vector3::new(0.0, 1000.0 + RADIUS_DIFFERENCE, 0.0);
-    let pitch = Vector3::new(0.0, 0.0, 1.0);
-    let axis = Vector3::new(0.0, 0.0, 1.0);
-    assert!(HelixPathConstruction::try_new(
+fn a_helix_path_and_a_helix_curve_have_one_relative_radius_rule() {
+    for (radii, circular) in [
+        ([1.0e-9, 2.0e-9], false),
+        ([1000.0, 1001.0], false),
+        ([1.0, 1.0 + 2.0e-9], false),
+        ([1000.0, 1000.0 + 5.0e-7], true),
+        ([1.0e4, 1.0e4 + 2.0e-9], true),
+    ] {
+        assert_eq!(
+            admitted(radii).map(|result| result.is_ok()),
+            [circular; 2],
+            "{radii:?}"
+        );
+    }
+}
+
+#[test]
+fn a_helix_curve_stays_admitted_in_another_length_unit() {
+    let mut value = HelixCurveConstruction::try_new(
         [0.0, 1.0],
         HelixFrame {
-            center,
-            major,
-            minor,
-            pitch,
-            axis
-        },
-        0.0
-    )
-    .is_ok());
-    assert!(HelixCurveConstruction::try_new(
-        [0.0, 1.0],
-        HelixFrame {
-            center,
-            major,
-            minor,
-            pitch,
-            axis
+            center: Point3::new(0.0, 0.0, 0.0),
+            major: Vector3::new(1.0, 0.0, 0.0),
+            minor: Vector3::new(0.0, 1.0 + 5.0e-10, 0.0),
+            pitch: Vector3::new(0.0, 0.0, 1.0),
+            axis: Vector3::new(0.0, 0.0, 1.0),
         },
         0.0,
-        None
+        None,
     )
-    .is_err());
-    assert!(HelixPathConstruction::try_new(
-        [0.0, 1.0],
-        HelixFrame {
-            center,
-            major,
-            minor: Vector3::new(0.0, 1001.0, 0.0),
-            pitch,
-            axis
-        },
-        0.0
-    )
-    .is_err());
+    .unwrap();
+    assert_eq!(value.try_scale_lengths(1000.0), Ok(()));
+    assert_eq!(*value.major(), Vector3::new(1000.0, 0.0, 0.0));
 }
 
 #[test]

@@ -28,7 +28,7 @@ fn rim_radii(ir: &CadIr, z: f64) -> Vec<f64> {
 
 fn assert_cut(bytes: &[u8], reversed: bool, draft: [Option<f64>; 2], rims: [f64; 2]) {
     let result = decode_full(bytes);
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+    let validation = cadmpeg_check::validate::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     let losses = &result.report().losses;
     assert!(

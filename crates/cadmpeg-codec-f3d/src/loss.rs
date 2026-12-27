@@ -483,6 +483,7 @@ pub(crate) enum F3dLossCode {
     /// Decoded parameters set the uninterpreted header flag at offset 21.
     ParameterHeaderFlagUninterpreted,
     ParameterDrivenFlagAssumed,
+    ParameterRoleAssumed,
     ParameterCompanionPayloadAssumed,
     DimensionFrameIntervalAssumed,
     DimensionFrameUnread,
@@ -955,6 +956,7 @@ pub(crate) enum F3dLossCode {
     PcurveUndecoded,
     BlendSupportPartial,
     HelixAxisAssumed,
+    IntersectionWayAssumed,
     BodyMapSelectorsOrdinalAssumed,
     BodyLinkLengthAssumed,
     SolvedRecordUntyped,
@@ -1555,6 +1557,7 @@ impl F3dLossCode {
             Self::ParameterTrailerFlagUninterpreted => "parameter.trailer-flag-uninterpreted",
             Self::ParameterHeaderFlagUninterpreted => "parameter.header-flag-uninterpreted",
             Self::ParameterDrivenFlagAssumed => "parameter.driven-flag-assumed",
+            Self::ParameterRoleAssumed => "parameter.role-assumed",
             Self::ParameterCompanionPayloadAssumed => "parameter.companion-payload-assumed",
             Self::DimensionFrameIntervalAssumed => "dimension.frame-interval-assumed",
             Self::DimensionFrameUnread => "dimension.frame-unread",
@@ -2173,6 +2176,7 @@ impl F3dLossCode {
             Self::PcurveUndecoded => "geometry.pcurve-undecoded",
             Self::BlendSupportPartial => "geometry.blend-support-partial",
             Self::HelixAxisAssumed => "geometry.helix-axis-assumed",
+            Self::IntersectionWayAssumed => "geometry.intersection-way-assumed",
             Self::BodyMapSelectorsOrdinalAssumed => "geometry.body-map-selectors-ordinal-assumed",
             Self::BodyLinkLengthAssumed => "geometry.body-link-length-assumed",
             Self::SolvedRecordUntyped => "geometry.solved-record-untyped",
@@ -2692,6 +2696,7 @@ impl F3dLossCode {
             | Self::ParameterTrailerFlagUninterpreted
             | Self::ParameterHeaderFlagUninterpreted
             | Self::ParameterDrivenFlagAssumed
+            | Self::ParameterRoleAssumed
             | Self::ParameterCompanionPayloadAssumed
             | Self::DimensionFrameIntervalAssumed
             | Self::DimensionFrameUnread
@@ -3075,6 +3080,7 @@ impl F3dLossCode {
             | Self::PcurveUndecoded
             | Self::BlendSupportPartial
             | Self::HelixAxisAssumed
+            | Self::IntersectionWayAssumed
             | Self::BodyMapSelectorsOrdinalAssumed
             | Self::BodyLinkLengthAssumed
             | Self::SolvedRecordUntyped
@@ -3491,6 +3497,7 @@ impl F3dLossCode {
             | Self::ParameterTrailerFlagUninterpreted
             | Self::ParameterHeaderFlagUninterpreted
             | Self::ParameterDrivenFlagAssumed
+            | Self::ParameterRoleAssumed
             | Self::ParameterCompanionPayloadAssumed
             | Self::DimensionFrameIntervalAssumed
             | Self::DimensionFrameUnread
@@ -3981,6 +3988,7 @@ impl F3dLossCode {
             | Self::MeshSurfaceSentinel => LossTaxonomy::CarrierSummary,
             Self::VertexToleranceWidened
             | Self::HelixAxisAssumed
+            | Self::IntersectionWayAssumed
             | Self::TsplineSharpListAssumed
             | Self::BodyMapSelectorsOrdinalAssumed
             | Self::BodyLinkLengthAssumed
@@ -4489,6 +4497,7 @@ mod tests {
                 "parameter.trailer-flag-uninterpreted",
                 "parameter.header-flag-uninterpreted",
                 "parameter.driven-flag-assumed",
+                "parameter.role-assumed",
                 "parameter.companion-payload-assumed",
                 "dimension.frame-interval-assumed",
                 "dimension.frame-unread",
@@ -4910,6 +4919,7 @@ mod tests {
                 "geometry.pcurve-undecoded",
                 "geometry.blend-support-partial",
                 "geometry.helix-axis-assumed",
+                "geometry.intersection-way-assumed",
                 "geometry.body-map-selectors-ordinal-assumed",
                 "geometry.body-link-length-assumed",
                 "geometry.solved-record-untyped",

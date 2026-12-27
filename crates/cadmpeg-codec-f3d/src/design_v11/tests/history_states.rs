@@ -464,6 +464,7 @@ fn synthetic_design_preserves_or_omits_historical_pick_anchor_state() {
     use crate::design_v11::body::tests::{face_operand, group, state as input_state};
     use crate::test_support::history_stream::DesignScale;
     use crate::test_support::zip_fixture::f3d_with_smbh;
+    use cadmpeg_check::validate::validate_neutral_for_decode;
     use cadmpeg_core::decode::{DecodeDemand, DecodeDepth, DecodePolicy, Product};
     use cadmpeg_f3d_native::records::feature::extrude::{
         DesignExtrudeExtent, DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeStart,
@@ -480,7 +481,6 @@ fn synthetic_design_preserves_or_omits_historical_pick_anchor_state() {
     use cadmpeg_ir::design::refs::EntityRef;
     use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picks, Witness};
     use cadmpeg_ir::report::Severity;
-    use cadmpeg_ir::validate::validate_neutral_for_decode;
     use cadmpeg_ir::Codec;
 
     let scale = DesignScale {

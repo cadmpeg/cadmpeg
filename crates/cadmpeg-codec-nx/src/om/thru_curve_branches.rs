@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Counted `THRU_CURVE` frames with positions derived from token widths.
 
-use super::branch_items::{read_terminal, BranchItems};
+use super::branch_items::{read_branch_frame, BranchItems};
 use super::operation_record::OperationPayload;
-use super::reference_index::PayloadIndexToken;
+use super::reference_index::{token_offsets, PayloadIndexToken};
 use super::surface_envelope::thru_curve_payload_references;
 use super::thru_curve_endings::{ThruCurveBranchSuffix, ThruCurveGroupTerminator};
 use super::thru_curve_state::ThruCurveBranchItems;
@@ -20,12 +20,7 @@ pub(crate) struct ThruCurveBranch<B> {
 
 impl<B> ThruCurveBranch<B> {
     pub(crate) fn member_positions(&self) -> impl Iterator<Item = u64> + '_ {
-        let mut at = 3;
-        self.members.as_slice().iter().map(move |(token, _)| {
-            let offset = at;
-            at += cadmpeg_core::decode::u64_from_index(token.raw().len());
-            offset
-        })
+        token_offsets(self.members.as_slice(), 3, |(token, _)| token.raw().len())
     }
 
     pub(crate) fn terminal_position(&self) -> u64 {
@@ -125,35 +120,32 @@ fn thru_curve_payload_branch(
     record: OperationPayload<'_>,
     at: usize,
 ) -> Option<(ThruCurveBranch<()>, usize)> {
-    let mode = NonZeroU8::new(*record.payload().get(at)?)?;
-    let (members, mut cursor) = BranchItems::read(record.payload(), at + 1)?;
-    let declared_count = members.declared_count();
-    (record.payload().get(cursor..cursor + 2) == Some(&[0x01, declared_count])).then_some(())?;
-    cursor += 2;
-    let standard_len = usize::from(declared_count) + 3;
-    let lane = record.payload().get(cursor..cursor + standard_len)?;
-    let lane = if lane.iter().all(|&byte| byte == 0) {
-        lane
-    } else {
-        record.payload().get(cursor..cursor + 18)?
-    };
-    let lane_len = lane.len();
-    let members = members.map_indexed(|_, token| (token, ())).into_vec();
-    let members = ThruCurveBranchItems::from_parts(members, lane).ok()?;
-    cursor += lane_len;
-    let (terminal, mut cursor) = read_terminal(record.payload(), cursor)?;
-    let terminal = (terminal, ());
-    let suffix: [u8; 2] = record.payload().get(cursor..cursor + 2)?.try_into().ok()?;
+    let payload = record.payload();
+    let frame = read_branch_frame(payload, at, |bytes, mut cursor, declared_count| {
+        (bytes.get(cursor..cursor + 2) == Some(&[0x01, declared_count])).then_some(())?;
+        cursor += 2;
+        let standard_len = usize::from(declared_count) + 3;
+        let lane = bytes.get(cursor..cursor + standard_len)?;
+        let lane = if lane.iter().all(|&byte| byte == 0) {
+            lane
+        } else {
+            bytes.get(cursor..cursor + 18)?
+        };
+        Some((lane, cursor + lane.len()))
+    })?;
+    let mode = NonZeroU8::new(frame.mode)?;
+    let members = frame.members.map_indexed(|_, token| (token, ())).into_vec();
+    let members = ThruCurveBranchItems::from_parts(members, frame.lane).ok()?;
+    let suffix: [u8; 2] = payload.get(frame.end..frame.end + 2)?.try_into().ok()?;
     let suffix = ThruCurveBranchSuffix::try_from(suffix).ok()?;
-    cursor += 2;
     Some((
         ThruCurveBranch {
             mode,
             members,
-            terminal,
+            terminal: (frame.terminal, ()),
             suffix,
         },
-        cursor,
+        frame.end + 2,
     ))
 }
 

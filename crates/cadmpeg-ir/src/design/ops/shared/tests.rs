@@ -20,25 +20,24 @@ pub(in crate::design::ops) fn pair_element_samples() -> Vec<PairElement> {
 pub(in crate::design::ops) fn joint_samples() -> Vec<Joint> {
     vec![
         Joint {
-            connectors: [
-                joint_connector_samples().remove(0),
-                joint_connector_samples().remove(0),
-            ],
-            kind: joint_kind_samples().remove(0),
             alignment: Some(alignment_samples().remove(0)),
             native_options: native_options(),
             source_settings: native_options(),
+            ..Joint::new(
+                [
+                    joint_connector_samples().remove(0),
+                    joint_connector_samples().remove(0),
+                ],
+                joint_kind_samples().remove(0),
+            )
         },
-        Joint {
-            connectors: [
+        Joint::new(
+            [
                 joint_connector_samples().remove(0),
                 joint_connector_samples().remove(0),
             ],
-            kind: joint_kind_samples().remove(0),
-            alignment: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-        },
+            joint_kind_samples().remove(0),
+        ),
     ]
 }
 
@@ -180,13 +179,9 @@ pub(in crate::design::ops) fn joint_offset_samples() -> Vec<JointOffset> {
             y: Some(lit(length(-1.5))),
             z: Some(lit(length(-1.5))),
             angle: Some(bound(1)),
+            ..JointOffset::new()
         },
-        JointOffset {
-            x: None,
-            y: None,
-            z: None,
-            angle: None,
-        },
+        JointOffset::new(),
     ]
 }
 
@@ -252,23 +247,20 @@ pub(in crate::design::ops) fn coupling_samples() -> Vec<Coupling> {
 pub(in crate::design::ops) fn joint_drive_samples() -> Vec<JointDrive> {
     vec![
         JointDrive {
-            axis: drive_axis_samples().remove(0),
-            mode: drive_mode_samples().remove(0),
             target_position: Some(real(0.4)),
             target_velocity: Some(real(0.4)),
             stiffness: Some(nonnegative_real(0.5)),
             damping: Some(nonnegative_real(0.5)),
             max_force: Some(nonnegative_real(2.0)),
+            ..JointDrive::new(
+                drive_axis_samples().remove(0),
+                drive_mode_samples().remove(0),
+            )
         },
-        JointDrive {
-            axis: drive_axis_samples().remove(0),
-            mode: drive_mode_samples().remove(0),
-            target_position: None,
-            target_velocity: None,
-            stiffness: None,
-            damping: None,
-            max_force: None,
-        },
+        JointDrive::new(
+            drive_axis_samples().remove(0),
+            drive_mode_samples().remove(0),
+        ),
     ]
 }
 
@@ -368,11 +360,9 @@ pub(in crate::design::ops) fn bounds_length_samples() -> Vec<Bounds<Length>> {
         Bounds::<Length> {
             min: Some(lit(length(-1.5))),
             max: Some(lit(length(-1.5))),
+            ..Bounds::<Length>::new()
         },
-        Bounds::<Length> {
-            min: None,
-            max: None,
-        },
+        Bounds::<Length>::new(),
     ]
 }
 
@@ -381,11 +371,9 @@ pub(in crate::design::ops) fn bounds_angle_samples() -> Vec<Bounds<Angle>> {
         Bounds::<Angle> {
             min: Some(bound(1)),
             max: Some(bound(1)),
+            ..Bounds::<Angle>::new()
         },
-        Bounds::<Angle> {
-            min: None,
-            max: None,
-        },
+        Bounds::<Angle>::new(),
     ]
 }
 

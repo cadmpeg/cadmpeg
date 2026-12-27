@@ -5,6 +5,7 @@
 
 use super::super::frame::frame;
 use super::{feature, is_handle_block_version, objat, M12345, PATTERN_INSTANCE_LIMIT, UCS};
+use crate::brep::feature_source::FeatureSourceId;
 use crate::carchive::reader::{bad, Ptr, Reader, Res, TablePatternData, TablePatternSkipped, V};
 
 /// Leading zero bytes of a numerical `moCoordSys_c` body before its first `u32 1`.
@@ -156,7 +157,7 @@ fn coord_sys_feature_id(reference: &Ptr) -> Option<u32> {
     let fid = component.value()?.get("fid").as_int()?;
     u32::try_from(fid)
         .ok()
-        .filter(|&id| id != 0 && id != u32::MAX)
+        .filter(|&id| FeatureSourceId::try_from(id).is_ok())
 }
 
 fn skipped_table_rows(skipped_items: Option<&Ptr>, row_count: u16) -> TablePatternSkipped {

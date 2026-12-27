@@ -104,6 +104,7 @@ Each format has an integer level on the support ladder (L0 to L9). Run `cadmpeg 
 | [CATIA V5 `.CATPart`](docs/format-support.md#catia-v5-catpart)                                                        | L3    | Model          | No    |
 | [Creo View `.pvz`](docs/format-support.md#creo-view-pvz)                                                              | L3    | Model          | No    |
 | [IronCAD `.ics`](docs/format-support.md#ironcad-ics)                                                                  | L3    | Model          | No    |
+| [Open CASCADE BRep `.brep` and `.brp`](docs/format-support.md#open-cascade-brep-brep-and-brp)                         | L3    | Model          | No    |
 | [Rhino `.3dm`](docs/format-support.md#rhino-3dm)                                                                      | L3    | Model          | Yes   |
 | [Siemens NX `.prt`](docs/format-support.md#siemens-nx-prt)                                                            | L3    | Model          | No    |
 | [OpenUSD layers](docs/format-support.md#openusd-layers)                                                               | L2    | Geometry       | Yes   |
@@ -119,6 +120,7 @@ Each format has an integer level on the support ladder (L0 to L9). Run `cadmpeg 
 | [Autodesk Alias `.wire`](docs/format-support.md#autodesk-alias-wire)                                                  | L0    | Parsed         | No    |
 | [Autodesk Revit `.rvt` and `.rfa`](docs/format-support.md#autodesk-revit-rvt-and-rfa)                                 | L0    | Parsed         | No    |
 | [Bentley MicroStation `.dgn`](docs/format-support.md#bentley-microstation-dgn)                                        | L0    | Parsed         | No    |
+| [CATIA Graphical Representation (`.cgr`)](docs/format-support.md#catia-graphical-representation-cgr)                  | L0    | Parsed         | No    |
 | [CATIA V4 `.model` and `.exp`](docs/format-support.md#catia-v4-model-and-exp)                                         | L0    | Parsed         | No    |
 | [Graphisoft ArchiCAD `.pln` and `.pla`](docs/format-support.md#graphisoft-archicad-pln-and-pla)                       | L0    | Parsed         | No    |
 | [Industry Foundation Classes `.ifc` and `.ifczip`](docs/format-support.md#industry-foundation-classes-ifc-and-ifczip) | L0    | Parsed         | No    |

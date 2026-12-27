@@ -136,11 +136,7 @@ fn exact_class_363_operand_path(
                     .checked_add(ordinal * ASSEMBLY_MARKED_REFERENCE_LEN)?,
             )?,
         )?;
-        if !scope
-            .reference_members()
-            .values()
-            .any(|value| value == &owner_record_index)
-        {
+        if !scope.names_record(owner_record_index) {
             return None;
         }
     }
@@ -341,11 +337,7 @@ fn exact_class_363_node_frame(
         ["360", "264"],
         class_363_leading::LEN,
     )?;
-    if !scope
-        .reference_members()
-        .values()
-        .any(|value| value == &leading_record_index)
-    {
+    if !scope.names_record(leading_record_index) {
         return None;
     }
     Some(CarrierFrame {

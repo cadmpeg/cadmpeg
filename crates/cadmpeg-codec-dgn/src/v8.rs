@@ -13,7 +13,7 @@ use cadmpeg_container::property_set::{
     DOCUMENT_SUMMARY_INFORMATION, PID_CODE_PAGE, SUMMARY_INFORMATION,
 };
 use cadmpeg_core::container::ContainerRole;
-use cadmpeg_core::decode::{u64_from_index, DecodeContext, ExpandSpec, View};
+use cadmpeg_core::decode::{u64_from_index, utf16le_lossy, DecodeContext, ExpandSpec, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::{Asset, AssetContent, AssetData, AssetId};
@@ -343,12 +343,7 @@ fn parse_model_text_fields(buf: &[u8]) -> ModelTextFields {
             offset += 4;
             continue;
         }
-        let mut utf16 = View::over_retained(utf16_bytes);
-        let mut units = Vec::with_capacity(utf16_bytes.len() / 2);
-        while let Some(unit) = utf16.u16_le() {
-            units.push(unit);
-        }
-        let text = String::from_utf16_lossy(&units)
+        let text = utf16le_lossy(utf16_bytes)
             .trim_end_matches('\0')
             .trim()
             .to_owned();

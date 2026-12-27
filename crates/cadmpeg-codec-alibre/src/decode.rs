@@ -47,21 +47,6 @@ pub(crate) fn decode_part<'a>(
     token: NativeToken,
     root: View<'a>,
     container: &AlibreContainer<'a>,
-) -> Result<Decoded, CodecError> {
-    decode_part_with_facts(
-        ctx,
-        token,
-        root,
-        container,
-        &mut crate::nested::Facts::default(),
-    )
-}
-
-pub(crate) fn decode_part_with_facts<'a>(
-    ctx: &DecodeContext<'a>,
-    token: NativeToken,
-    root: View<'a>,
-    container: &AlibreContainer<'a>,
     facts: &mut crate::nested::Facts,
 ) -> Result<Decoded, CodecError> {
     let digest = Sha256Digest::digest(root.window());
@@ -160,31 +145,22 @@ pub(crate) fn decode_part_with_facts<'a>(
     let version_carried = own_version
         .as_ref()
         .is_some_and(|record| record.is_carried_version(expected_version_kind));
-    let prop_meta = match (
-        parsed_part.as_ref(),
-        container.stream(ctx, PROPERTIES_STREAM),
-    ) {
-        (Some(part), Ok(stream)) => {
+    let prop_meta = parsed_part
+        .as_ref()
+        .zip(readable(container.stream(ctx, PROPERTIES_STREAM))?)
+        .and_then(|(part, stream)| {
             crate::properties::read_and_verify(stream, part, DocumentKind::Part)
-        }
-        (_, Err(error @ CodecError::ResourceLimit(_))) => return Err(error),
-        _ => None,
-    };
-    let light_config_carried = match (
-        parsed_part.as_ref(),
-        container.stream(ctx, LIGHT_CONFIGURATION_STREAM),
-    ) {
-        (Some(part), Ok(stream)) => {
+        });
+    let light_config_carried = parsed_part
+        .as_ref()
+        .zip(readable(container.stream(ctx, LIGHT_CONFIGURATION_STREAM))?)
+        .is_some_and(|(part, stream)| {
             crate::light_config::is_carried(stream, part, DocumentKind::Part)
-        }
-        (_, Err(error @ CodecError::ResourceLimit(_))) => return Err(error),
-        _ => false,
-    };
-    let hole_carried = match (history.as_ref(), container.stream(ctx, HOLE_STREAM)) {
-        (Some(history), Ok(stream)) => crate::hole_stream::is_carried(stream, history),
-        (_, Err(error @ CodecError::ResourceLimit(_))) => return Err(error),
-        _ => false,
-    };
+        });
+    let hole_carried = history
+        .as_ref()
+        .zip(readable(container.stream(ctx, HOLE_STREAM))?)
+        .is_some_and(|(history, stream)| crate::hole_stream::is_carried(stream, history));
     let step_props = parsed_part
         .as_ref()
         .map(crate::properties::step_document_properties)
@@ -206,11 +182,8 @@ pub(crate) fn decode_part_with_facts<'a>(
             .map(crate::presentation::read)
             .unwrap_or_default(),
     };
-    let autograph = match container.stream(ctx, AUTOGRAPH_STREAM) {
-        Ok(stream) => Autograph::parse(stream),
-        Err(error @ CodecError::ResourceLimit(_)) if facts.wants_elements => return Err(error),
-        Err(_) => None,
-    };
+    let autograph = readable(container.stream(ctx, AUTOGRAPH_STREAM))?.and_then(Autograph::parse);
+    let autograph_read = autograph.is_some();
     let face_source = facts.wants_elements.then(|| autograph.clone()).flatten();
     let mut decoded = from_kernel(
         ctx,
@@ -229,26 +202,19 @@ pub(crate) fn decode_part_with_facts<'a>(
         facts.elements.datums.extend(faces.datums);
         facts.elements.refused = faces.refused;
     }
-    let parameters_carried = container
-        .stream(ctx, PARAMETER_STREAM)
-        .ok()
+    let parameters_carried = readable(container.stream(ctx, PARAMETER_STREAM))?
         .is_some_and(|stream| is_carried(stream, &decoded.ir.design.parameters));
-    let mut carried = Vec::new();
-    if parameters_carried {
-        carried.push(PARAMETER_STREAM);
-    }
-    if prop_meta.is_some() {
-        carried.push(PROPERTIES_STREAM);
-    }
-    if version_carried {
-        carried.push(VERSION_STREAM);
-    }
-    if light_config_carried {
-        carried.push(LIGHT_CONFIGURATION_STREAM);
-    }
-    if hole_carried {
-        carried.push(HOLE_STREAM);
-    }
+    let carried: Vec<&str> = [
+        (AUTOGRAPH_STREAM, autograph_read),
+        (PARAMETER_STREAM, parameters_carried),
+        (PROPERTIES_STREAM, prop_meta.is_some()),
+        (VERSION_STREAM, version_carried),
+        (LIGHT_CONFIGURATION_STREAM, light_config_carried),
+        (HOLE_STREAM, hole_carried),
+    ]
+    .into_iter()
+    .filter_map(|(stream, carried)| carried.then_some(stream))
+    .collect();
     if let Some(note) = container.undecoded_streams_loss(ctx, &carried) {
         decoded.body.losses.insert(undecoded_at, note);
     }
@@ -463,6 +429,7 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> LossNote {
         AsmLoss::PcurveUndecoded { .. } => AlibreLossCode::GeometryPcurveUndecoded,
         AsmLoss::UseCurveIntervalInvalid { .. } => AlibreLossCode::GeometryUseCurveIntervalInvalid,
         AsmLoss::HelixAxisAssumed { .. } => AlibreLossCode::GeometryHelixAxisAssumed,
+        AsmLoss::IntersectionWayAssumed { .. } => AlibreLossCode::GeometryIntersectionWayAssumed,
         AsmLoss::TolerantCoedgeExtensionUnsettled { .. }
         | AsmLoss::TolerantCoedgeExtensionTailUnread { .. } => {
             AlibreLossCode::SourceRecordExtensionsUnprojected
