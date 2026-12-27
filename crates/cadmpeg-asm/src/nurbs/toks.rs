@@ -354,11 +354,19 @@ pub(super) fn marker_at(toks: &[Token], pos: usize) -> Option<BsplineMarker> {
 
 pub(super) fn owned_marker_positions(toks: &[Token]) -> Option<Vec<usize>> {
     let mut out = Vec::new();
-    visit_owned_markers(toks, |pos| {
+    each_owned_marker(toks, |pos| {
         out.push(pos);
-        ControlFlow::<()>::Continue(())
     })?;
     Some(out)
+}
+
+/// [`visit_owned_markers`] over every marker.
+fn each_owned_marker(toks: &[Token], mut visit: impl FnMut(usize)) -> Option<()> {
+    visit_owned_markers(toks, |pos| {
+        visit(pos);
+        ControlFlow::<()>::Continue(())
+    })
+    .map(|_| ())
 }
 
 /// Give each marker that the scope owns directly to `visit`, in token order,
@@ -421,9 +429,8 @@ impl SmallSeen {
 /// The first owned marker of `toks`; `None` also where the scopes do not balance.
 pub(super) fn first_owned_marker_balanced(toks: &[Token]) -> Option<usize> {
     let mut first = None;
-    visit_owned_markers(toks, |pos| {
+    each_owned_marker(toks, |pos| {
         first.get_or_insert(pos);
-        ControlFlow::<()>::Continue(())
     })?;
     first
 }
@@ -867,9 +874,8 @@ impl<'a> SubtypeScope<'a> {
     /// by this balanced scope.
     pub(super) fn rfind_owned_marker<T>(&self, f: impl FnMut(usize) -> Option<T>) -> Option<T> {
         let mut markers = SmallMarkers::new();
-        visit_owned_markers(self.tokens, |pos| {
+        each_owned_marker(self.tokens, |pos| {
             markers.push(pos);
-            ControlFlow::<()>::Continue(())
         })?;
         markers.as_slice().iter().copied().rev().find_map(f)
     }
