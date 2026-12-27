@@ -39,7 +39,28 @@ fn disjoint_native_parameter_regions_service<'a>(
 
 #[test]
 fn native_parameter_regions_split_disjoint_cylindrical_loops_only() {
+    let turn = std::f64::consts::TAU;
     let cases = [
+        (
+            [
+                [turn - 0.8, 0.0],
+                [turn + 0.8, 0.0],
+                [turn + 0.8, 4.0],
+                [turn - 0.8, 4.0],
+            ],
+            [[0.2, 1.0], [0.2, 3.0], [0.4, 3.0], [0.4, 1.0]],
+            None,
+        ),
+        (
+            [
+                [turn - 0.8, 0.0],
+                [turn + 0.8, 0.0],
+                [turn + 0.8, 1.0],
+                [turn - 0.8, 1.0],
+            ],
+            [[1.0, 0.0], [1.5, 0.0], [1.5, 1.0], [1.0, 1.0]],
+            Some(2),
+        ),
         (
             [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
             [[0.0, 3.0], [1.0, 3.0], [1.0, 4.0], [0.0, 4.0]],

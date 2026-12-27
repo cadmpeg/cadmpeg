@@ -421,3 +421,42 @@ fn hole_circle_with_an_interval_from_its_samples_carries_no_interval_loss() {
         .iter()
         .any(|loss| loss.code == crate::loss::CreoLossCode::HoleCircleIntervalUnresolved.kind()));
 }
+
+/// The two half circles of a loop, run counterclockwise or clockwise.
+fn circle_loop(first_curve: u32, radius: f64, clockwise: bool) -> Vec<BoundaryEdge> {
+    const HALF: f64 = std::f64::consts::PI;
+    let halves = [[0.0, HALF], [HALF, 2.0 * HALF]];
+    let mut edges: Vec<_> = (first_curve..)
+        .zip(halves)
+        .map(|(curve, range)| arc_edge(curve, [0.0; 2], radius, range))
+        .collect();
+    if clockwise {
+        edges.reverse();
+        for edge in &mut edges {
+            edge.ends.reverse();
+        }
+    }
+    edges
+}
+
+#[test]
+fn a_disc_inside_a_hole_is_a_face_of_its_own() {
+    let mut face = PlanarFace::new(
+        &[
+            circle_loop(10, 3.0, false),
+            circle_loop(20, 2.0, true),
+            circle_loop(30, 1.0, false),
+        ],
+        false,
+    );
+    face.transfer();
+    let mut loops: Vec<_> = face
+        .ir
+        .geometry
+        .faces
+        .iter()
+        .map(|face| face.loops.stated().count())
+        .collect();
+    loops.sort_unstable();
+    assert_eq!(loops, [1, 2]);
+}

@@ -509,55 +509,58 @@ fn cylinder_boundaries(
 
 #[test]
 fn native_parameter_loops_order_non_planar_cylindrical_face() {
-    let outer = side_zero_loop(10..14);
-    let inner = side_zero_loop(20..24);
-    let outer_polygon = [[0.0, 0.0], [1.0, 0.0], [1.0, 4.0], [0.0, 4.0]];
-    let inner_polygon = [[0.25, 1.0], [0.75, 1.0], [0.75, 3.0], [0.25, 3.0]];
-    let CylinderBoundaries {
-        surface,
-        bindings,
-        solved_vertices,
-        native_pcurves,
-    } = cylinder_boundaries([&outer, &inner], [outer_polygon, inner_polygon]);
-    let incidence = bindings
-        .iter()
-        .map(|binding| (binding.half_edge, binding))
-        .collect::<BTreeMap<_, _>>();
+    for turns in [0.0, 1.0] {
+        let outer = side_zero_loop(10..14);
+        let inner = side_zero_loop(20..24);
+        let outer_polygon = [[0.0, 0.0], [1.0, 0.0], [1.0, 4.0], [0.0, 4.0]]
+            .map(|[u, v]| [u + turns * std::f64::consts::TAU, v]);
+        let inner_polygon = [[0.25, 1.0], [0.75, 1.0], [0.75, 3.0], [0.25, 3.0]];
+        let CylinderBoundaries {
+            surface,
+            bindings,
+            solved_vertices,
+            native_pcurves,
+        } = cylinder_boundaries([&outer, &inner], [outer_polygon, inner_polygon]);
+        let incidence = bindings
+            .iter()
+            .map(|binding| (binding.half_edge, binding))
+            .collect::<BTreeMap<_, _>>();
 
-    let curve_positions = crate::uniqueness::NumberedIdentityPositions::new(
-        std::iter::empty::<&str>(),
-        "creo:visibgeom:curve#",
-    );
-    let source_carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
-    let curve_evidence = NativeCurveEvidence {
-        model_curves: &[],
-        curve_positions: &curve_positions,
-        source_carriers: &source_carriers,
-    };
-    assert_eq!(
-        native_parameter_loop_polygon_service(
-            &outer,
+        let curve_positions = crate::uniqueness::NumberedIdentityPositions::new(
+            std::iter::empty::<&str>(),
+            "creo:visibgeom:curve#",
+        );
+        let source_carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+        let curve_evidence = NativeCurveEvidence {
+            model_curves: &[],
+            curve_positions: &curve_positions,
+            source_carriers: &source_carriers,
+        };
+        assert_eq!(
+            native_parameter_loop_polygon_service(
+                &outer,
+                5,
+                &surface,
+                &incidence,
+                &solved_vertices,
+                &native_pcurves,
+                curve_evidence,
+            ),
+            Some(outer_polygon.into_iter().collect())
+        );
+        let ordered = ordered_native_parameter_face_loops_service(
+            &[&inner, &outer],
             5,
             &surface,
             &incidence,
             &solved_vertices,
             &native_pcurves,
             curve_evidence,
-        ),
-        Some(outer_polygon.into_iter().collect())
-    );
-    let ordered = ordered_native_parameter_face_loops_service(
-        &[&inner, &outer],
-        5,
-        &surface,
-        &incidence,
-        &solved_vertices,
-        &native_pcurves,
-        curve_evidence,
-    )
-    .expect("one parameter-space outer loop");
-    assert_eq!(ordered[0].half_edges()[0].curve_id, 10);
-    assert_eq!(ordered[1].half_edges()[0].curve_id, 20);
+        )
+        .expect("one parameter-space outer loop");
+        assert_eq!(ordered[0].half_edges()[0].curve_id, 10);
+        assert_eq!(ordered[1].half_edges()[0].curve_id, 20);
+    }
 }
 
 #[test]

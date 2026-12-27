@@ -2256,7 +2256,7 @@ mod tests {
                 .expect("section_equation_function_sixteen_angle_difference_constraints admitted");
         assert_eq!(constraints.len(), 1);
         assert_eq!(constraints[0].1, 28);
-        assert_eq!(constraints[0].0.active, Some(true));
+        assert_eq!(constraints[0].0.active, None);
         assert_eq!(
             constraints[0].0.kind,
             SectionRelationKind::AngleDifference {
@@ -2293,7 +2293,7 @@ mod tests {
             section_equation_function_five_scalar_equality_constraints(&definition, &sketch)
                 .expect("section_equation_function_five_scalar_equality_constraints admitted");
         assert_eq!(constraints.len(), 1);
-        assert_eq!(constraints[0].0.active, Some(true));
+        assert_eq!(constraints[0].0.active, None);
         assert_eq!(
             constraints[0].0.kind,
             SectionRelationKind::ScalarEquality {

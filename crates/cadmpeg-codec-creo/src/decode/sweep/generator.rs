@@ -140,7 +140,7 @@ pub(in crate::decode) fn shared_generator(
 
 #[cfg(test)]
 mod tests {
-    use super::{shared_generator, CylinderPatch};
+    use super::{shared_generator, CylinderEquation, CylinderPatch};
     use crate::test_support::positional_cylinder_frame;
     use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
     use std::f64::consts::PI;
@@ -168,6 +168,30 @@ mod tests {
             panic!("shared generator");
         };
         assert_eq!(<[f64; 3]>::from(line.origin().get()), POINTS[0]);
+    }
+
+    #[test]
+    fn patches_with_tilted_axes_share_no_cylinder() {
+        let tilted = CylinderPatch {
+            frame: positional_cylinder_frame(
+                [0.0; 3],
+                [0.0, 1.0e-5, 1.0],
+                [1.0, 0.0, 0.0],
+                2.0,
+                None,
+            ),
+            ..patch([-1.0, 0.0])
+        };
+        let equation = |patch: &CylinderPatch| CylinderEquation {
+            origin: patch.frame.frame().origin(),
+            axis: patch.frame.frame().axis(),
+            ref_direction: patch.frame.frame().ref_direction(),
+            radius: patch.frame.radius().get(),
+        };
+        let upright = patch([0.0, 1.0]);
+        assert!(equation(&upright).is_same(&equation(&upright)));
+        assert!(!equation(&upright).is_same(&equation(&tilted)));
+        assert!(shared_generator(&[upright, tilted], [path(0.0); 2], POINTS).is_none());
     }
 
     #[test]

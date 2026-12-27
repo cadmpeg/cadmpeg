@@ -165,6 +165,23 @@ fn dimensions_bind_parameters_of_their_quantity() {
 }
 
 #[test]
+fn a_native_relation_keeps_an_operand_whose_entity_is_not_emitted() {
+    let SketchRelation::Native { operands, .. } = relation_of(&SectionRelationKind::Native {
+        native_kind: NonBlankString::new("creo:relation:99".to_owned()).expect("kind"),
+        entities: vec![id("line"), id("refused")],
+        parameter: None,
+        indexed: false,
+    }) else {
+        panic!("a native relation");
+    };
+    let [first, second] = operands.as_slice() else {
+        panic!("two operands: {operands:?}");
+    };
+    assert_eq!(*first, Operand::Entity(id("line")));
+    assert!(matches!(second, Operand::Model(_)));
+}
+
+#[test]
 fn a_horizontal_distance_runs_from_the_lesser_coordinate() {
     let SketchRelation::Distance { a, b, along, .. } =
         relation_of(&SectionRelationKind::HorizontalDistance {

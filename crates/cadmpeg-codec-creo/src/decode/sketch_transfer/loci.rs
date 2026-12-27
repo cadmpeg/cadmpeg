@@ -1325,7 +1325,14 @@ mod tests {
                 },
             ),
         );
-        assert_eq!(section_point_locus(&ambiguous, &sketch, 0), None);
+        assert_eq!(
+            section_point_locus(&ambiguous, &sketch, 0),
+            Some(SketchLocus::Entity(cadmpeg_test_support::ids::mint::<
+                SketchEntityId,
+            >(
+                "creo:featdefs:sketch_entity#917:33"
+            )))
+        );
     }
 
     #[test]
