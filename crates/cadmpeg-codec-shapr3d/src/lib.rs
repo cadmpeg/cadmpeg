@@ -82,4 +82,6 @@ mod integration_tests;
 #[cfg(test)]
 mod integration_tests_replay;
 #[cfg(test)]
+mod old_cmp;
+#[cfg(test)]
 mod test_support;

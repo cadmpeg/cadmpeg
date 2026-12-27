@@ -241,15 +241,17 @@ fn open_workspace<'a>(
         )));
         return Ok(None);
     }
-    let opened = ctx.run_part(|| snapshot.open(ctx, WORKSPACE_MEMBER))?;
-    Ok(opened
-        .map_err(|error| {
+    match snapshot.open(ctx, WORKSPACE_MEMBER) {
+        Ok(view) => Ok(Some(view)),
+        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
+        Err(error) => {
             losses.push(
                 Shapr3dLossCode::WorkspaceUnreadable
                     .note(format!("`workspace` could not be expanded: {error}")),
             );
-        })
-        .ok())
+            Ok(None)
+        }
+    }
 }
 
 /// What `read` gives of the workspace, or a loss that names `what`. A resource
