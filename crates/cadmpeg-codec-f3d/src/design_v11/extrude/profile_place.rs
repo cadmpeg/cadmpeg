@@ -288,6 +288,6 @@ fn reached(selection: &mut OrderedSelection, context: &PickContext) {
     }
 }
 
-fn agree(present: Transform, picked: Transform) -> bool {
+pub(in crate::design_v11) fn agree(present: Transform, picked: Transform) -> bool {
     present.agrees_with(picked, POSE_TRANSLATION_MM, POSE_ROTATION)
 }

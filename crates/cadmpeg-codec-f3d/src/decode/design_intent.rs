@@ -2138,6 +2138,11 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &mut design.design_parameter_scopes,
         opposed_normals,
     );
+    crate::design::decode::operands::limit_places::combine_tools::bind(
+        scan,
+        &mut design.design_parameter_scopes,
+        &design.design_body_recipe_operands,
+    )?;
     crate::design::decode::operands::limit_places::state_profiles(
         &mut design.design_parameter_scopes,
         &design.design_construction_operand_groups,

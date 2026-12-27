@@ -111,6 +111,33 @@ pub(super) fn operand_places_hold<'a>(
         && places_hold(&scope.operand_places, groups, selects_operand)
 }
 
+/// Whether each stored tool entity of `scope` belongs to one tool of a
+/// `Combine` that stores no cross-document body.
+pub(super) fn combine_tool_entities_hold(scope: &DesignParameterScope) -> bool {
+    let mut held = HashSet::new();
+    let references = scope.reference_members();
+    scope.combine_tool_entities.iter().all(|entity| {
+        let operation = references
+            .values()
+            .step_by(2)
+            .zip(references.values().skip(1).step_by(2))
+            .find(|(_, selection)| **selection == entity.record_index)
+            .map(|(operation, _)| *operation);
+        held.insert(entity.record_index)
+            && scope.combine_operation().is_some_and(|combine| {
+                combine.tools.iter().any(|tool| {
+                    tool.record_index == entity.record_index
+                        && tool.external_identity.is_none()
+                        && tool.legacy_external_identity.is_none()
+                })
+            })
+            && entity
+                .located
+                .as_ref()
+                .is_none_or(|located| Some(located.places.group_record_index) == operation)
+    })
+}
+
 fn places_hold<'a>(
     stored: &[DesignProfilePlaces],
     groups: &(impl Iterator<Item = &'a DesignConstructionOperandGroup> + Clone),
@@ -1894,6 +1921,7 @@ pub(super) fn validate_parameter_scopes(
             && extrude_profile_places_hold(scope, &scope_groups)
             && extrude_profile_faces_hold(scope, &scope_groups)
             && operand_places_hold(scope, &scope_groups)
+            && combine_tool_entities_hold(scope)
             && unique_index;
         if !valid {
             push_constant_finding(
