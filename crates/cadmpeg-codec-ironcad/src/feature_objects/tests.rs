@@ -3,23 +3,27 @@
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::transform::Transform;
 
-use super::{legacy, legacy_parts, modern, modern_part, work, FeatureObject, RecordKey, Shape};
+use super::{
+    legacy, legacy_part, modern, modern_part, work, FeatureObject, RecordKey, Shape, SpecialSweep,
+};
+use crate::legacy::AccessNode;
 use crate::shape_fixtures::{
     circle_item, curve_item, frame_item, rectangle_item, streams, table, words, Dialect, Object,
     Slot,
 };
-use crate::sweep::{Curve, Extent};
+use crate::sweep::{Curve, End, Extent};
 
 const DIALECTS: [Dialect; 2] = [Dialect::Modern, Dialect::Legacy];
 
 /// The end of the kernel record and its start.
 const RECORD: (u64, u32) = (400, 90);
 
-fn sweep_item(dialect: Dialect, slots: &[(u32, Slot<'_>)]) -> Vec<u8> {
+fn sweep_item(dialect: Dialect, slots: &[(u32, Slot<'_>)], ends: [u32; 2]) -> Vec<u8> {
     let mut out = words(&[1, 1, RECORD.1]);
     // A topology block with bytes of a marker that opens no table.
     out.extend([0xff; 9]);
     out.extend(table(dialect, 13, slots));
+    out.extend(words(&[0, 1, 9, 9, ends[0], ends[1]]));
     out
 }
 
@@ -53,7 +57,7 @@ fn shape<'a>(dialect: Dialect, slots: &[(u32, Slot<'_>)]) -> Object<'a> {
         id: 12,
         name: "H Block3",
         end: RECORD.0,
-        lead: vec![(10, words(&[0])), (14, sweep_item(dialect, slots))],
+        lead: vec![(10, words(&[0])), (14, sweep_item(dialect, slots, [0, 0]))],
         items: vec![
             (
                 5,
@@ -77,14 +81,32 @@ fn part<'a>(id: u32, end: u64) -> Object<'a> {
     }
 }
 
+fn node(id: u32, children: Vec<AccessNode>) -> AccessNode {
+    AccessNode {
+        id,
+        copy_path: Vec::new(),
+        children,
+    }
+}
+
+fn leaves(ids: &[u32]) -> Vec<AccessNode> {
+    ids.iter().map(|&id| node(id, Vec::new())).collect()
+}
+
+/// The shapes of the part `7`, which all objects before it are.
 fn read(dialect: Dialect, objects: &[Object<'_>]) -> Vec<FeatureObject> {
     let (contents, data) = streams(dialect, objects);
     match dialect {
         Dialect::Modern => modern_part(&modern(&contents), 100..1000, &data, &work(&data)),
-        Dialect::Legacy => legacy_parts(&legacy(&contents), &data, &work(&data))
-            .into_iter()
-            .find_map(|(id, shapes)| (id == 7).then_some(shapes))
-            .expect("the part"),
+        Dialect::Legacy => {
+            let shapes: Vec<u32> = objects
+                .iter()
+                .map(|object| object.id)
+                .filter(|id| ![0, 7].contains(id))
+                .collect();
+            let part = node(7, leaves(&shapes));
+            legacy_part(&legacy(&contents), &part, &data, &work(&data))
+        }
     }
 }
 
@@ -131,11 +153,15 @@ fn an_extruded_shape_gives_its_profile_its_depths_and_its_record() {
         assert_eq!(
             swept.extent,
             Extent::Length {
-                behind: 2.0,
-                ahead: 3.0
+                behind: End::At(2.0),
+                ahead: End::At(3.0)
             }
         );
-        let [Curve::Chain(outline), Curve::Circle { center, radius }] = &swept.profile.curves[..]
+        let [Curve::Chain(outline), Curve::Circle {
+            center,
+            radius,
+            construction: false,
+        }] = &swept.profile.curves[..]
         else {
             panic!("a loop and a circle: {:?}", swept.profile.curves);
         };
@@ -198,23 +224,18 @@ fn a_stored_matrix_must_be_the_placement_of_the_two_tables() {
 }
 
 #[test]
-fn a_shape_of_a_full_turn_is_revolved() {
+fn a_shape_with_a_turn_is_revolved() {
     for dialect in DIALECTS {
         let curves = || vec![rectangle_item(dialect, [0.0, 0.0], [0.05, 0.04])];
         let turn = |angle| one_sweep(dialect, curves(), &[(37, Slot::Angle(angle))]).shape;
-        let full = turn(std::f64::consts::TAU);
-        assert_eq!(
-            swept(&full).map(|swept| swept.extent),
-            Some(Extent::FullTurn)
-        );
-        let half = turn(std::f64::consts::PI);
-        assert_eq!(
-            half,
-            Shape::Sweep {
-                revolved: true,
-                swept: None
-            }
-        );
+        for angle in [std::f64::consts::TAU, 0.75] {
+            let shape = turn(angle);
+            assert!(matches!(shape, Shape::Sweep { revolved: true, .. }));
+            assert_eq!(
+                swept(&shape).map(|swept| swept.extent),
+                Some(Extent::Turn(angle))
+            );
+        }
     }
 }
 
@@ -236,7 +257,7 @@ fn a_value_without_an_established_meaning_leaves_the_sweep_untyped() {
     assert!(typed(&[(62, Slot::Integer(3)), (75, Slot::Integer(1))]));
     assert!(typed(&[(47, Slot::Unset)]));
     assert!(!typed(&[(62, Slot::Integer(2))]), "another constant");
-    assert!(!typed(&[(47, Slot::Angle(0.1))]), "a draft angle");
+    assert!(!typed(&[(38, Slot::Lengths(&[0.001]))]), "a shell slot");
     let operation = [(1, Slot::Integer(2)), DEPTHS[1], DEPTHS[2]];
     let feature = one_sweep(Dialect::Modern, curves(), &operation);
     assert_eq!(swept(&feature.shape), None, "another operation");
@@ -356,7 +377,7 @@ fn shapes_that_repeat_the_same_bytes_stop_at_the_work_of_the_stream() {
 }
 
 #[test]
-fn each_part_takes_the_shapes_before_it() {
+fn a_part_takes_the_shapes_of_its_node_in_the_scene_tree() {
     let dialect = Dialect::Legacy;
     let curve = || vec![circle_item(dialect, [0.0, 0.0], 0.006)];
     let linked = Object {
@@ -374,13 +395,117 @@ fn each_part_takes_the_shapes_before_it() {
         part(7, 0),
     ];
     let (contents, data) = streams(dialect, &objects);
-    let parts = legacy_parts(&legacy(&contents), &data, &work(&data));
-    let ids = |shapes: &[FeatureObject]| shapes.iter().map(|shape| shape.id).collect::<Vec<_>>();
-    assert_eq!(parts.len(), 2);
-    assert_eq!((parts[0].0, ids(&parts[0].1)), (6, vec![12]));
-    assert_eq!((parts[1].0, ids(&parts[1].1)), (7, vec![12, 13]));
-    let linked = &parts[1].1[1];
-    assert_eq!((&linked.shape, linked.record), (&Shape::Other, None));
+    let objects = legacy(&contents);
+    let shapes = |part: &AccessNode| legacy_part(&objects, part, &data, &work(&data));
+    let ids = |part: &AccessNode| {
+        shapes(part)
+            .iter()
+            .map(|shape| shape.id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids(&node(6, leaves(&[12]))), [12]);
+    let link = |copy_path: &[u32]| {
+        let mut children = leaves(&[13, 12]);
+        children[0].copy_path = copy_path.to_vec();
+        node(7, children)
+    };
+    assert_eq!(ids(&link(&[7, 12])), [12, 13], "the stored order");
+    let linked = |copy_path: &[u32]| shapes(&link(copy_path)).remove(1);
+    let shape = linked(&[7, 12]);
+    assert_eq!((&shape.shape, shape.record), (&Shape::Other, None));
+    assert_eq!(shape.source, Some(12));
+    assert_eq!(linked(&[6, 12]).source, None, "a shape of another part");
+    assert_eq!(linked(&[]).source, None);
+    assert_eq!(ids(&node(7, leaves(&[12]))), [0; 0], "an object too many");
+    assert_eq!(ids(&node(7, leaves(&[12, 13, 14]))), [0; 0]);
+    assert_eq!(ids(&node(7, leaves(&[12, 13, 13]))), [0; 0]);
+    assert_eq!(ids(&node(8, Vec::new())), [0; 0], "no object");
+}
+
+#[test]
+fn a_part_in_a_part_is_one_shape_and_keeps_its_own_shapes() {
+    let dialect = Dialect::Legacy;
+    let curve = || vec![circle_item(dialect, [0.0, 0.0], 0.006)];
+    let at = |id| Object {
+        id,
+        ..shape(dialect, &DEPTHS)
+    };
+    let inner = Object {
+        items: shape(dialect, &DEPTHS).items,
+        ..part(5, 0)
+    };
+    let objects = [
+        profile(dialect, 0.0, curve()),
+        at(12),
+        profile(dialect, 0.0, curve()),
+        at(13),
+        inner,
+        profile(dialect, 0.0, curve()),
+        at(14),
+        part(7, 0),
+    ];
+    let (contents, data) = streams(dialect, &objects);
+    let children = vec![node(14, Vec::new()), node(5, leaves(&[12, 13]))];
+    let tree = node(7, children);
+    let shapes = legacy_part(&legacy(&contents), &tree, &data, &work(&data));
+    let [inner, last] = &shapes[..] else {
+        panic!("two shapes: {shapes:?}");
+    };
+    assert_eq!((inner.id, last.id), (5, 14));
+    assert_eq!(inner.shape, Shape::Part);
+    assert_eq!(inner.record, Some(RecordKey::Start(300)));
+    assert_eq!(inner.placement, last.placement);
+    assert!(inner.placement.is_some());
+}
+
+#[test]
+fn a_sweep_end_through_the_part_has_no_length() {
+    for dialect in DIALECTS {
+        for (kinds, [ahead, behind]) in [
+            ([1, 0], [End::ThroughAll, End::At(2.0)]),
+            ([0, 1], [End::At(3.0), End::ThroughAll]),
+        ] {
+            let curve = vec![circle_item(dialect, [0.0, 0.0], 0.006)];
+            let mut shape = shape(dialect, &DEPTHS);
+            shape.lead[1].1 = sweep_item(dialect, &DEPTHS, kinds);
+            let objects = [profile(dialect, 0.0, curve), shape, part(7, 1000)];
+            let feature = read(dialect, &objects).remove(0);
+            assert_eq!(
+                swept(&feature.shape).map(|swept| swept.extent),
+                Some(Extent::Length { behind, ahead }),
+                "{kinds:?}"
+            );
+        }
+        let curve = vec![circle_item(dialect, [0.0, 0.0], 0.006)];
+        let mut shape = shape(dialect, &DEPTHS);
+        shape.lead[1].1 = sweep_item(dialect, &DEPTHS, [2, 0]);
+        let objects = [profile(dialect, 0.0, curve), shape, part(7, 1000)];
+        let feature = read(dialect, &objects).remove(0);
+        assert_eq!(
+            feature.shape,
+            Shape::Sweep {
+                revolved: false,
+                swept: None,
+                special: Some(SpecialSweep::UpToFace { removes: true }),
+            }
+        );
+    }
+}
+
+#[test]
+fn a_negative_draft_angle_leans_the_sides_to_the_material() {
+    for dialect in DIALECTS {
+        let draft = |slots: &[(u32, Slot<'_>)]| {
+            let curve = vec![circle_item(dialect, [0.0, 0.0], 0.006)];
+            let feature = one_sweep(dialect, curve, slots);
+            swept(&feature.shape).map(|swept| swept.draft)
+        };
+        let drafted = [&DEPTHS[..], &[(47, Slot::Angle(-0.1))]].concat();
+        assert_eq!(draft(&drafted), Some(0.1));
+        assert_eq!(draft(&DEPTHS), Some(0.0));
+        let turned = [(37, Slot::Angle(1.0)), (47, Slot::Angle(-0.1))];
+        assert_eq!(draft(&turned), None, "a revolution");
+    }
 }
 
 #[test]
@@ -414,6 +539,7 @@ fn a_modern_part_takes_the_shapes_that_end_in_its_child_node() {
 
 #[test]
 fn damaged_contents_do_not_stop_the_walk() {
+    let tree = node(7, leaves(&[12]));
     for dialect in DIALECTS {
         let curves = vec![circle_item(dialect, [0.0, 0.0], 0.006)];
         let objects = [
@@ -428,7 +554,7 @@ fn damaged_contents_do_not_stop_the_walk() {
                     modern_part(&modern(&contents[..end]), 0..2000, &data, &work(&data));
                 }
                 Dialect::Legacy => {
-                    legacy_parts(&legacy(&contents[..end]), &data, &work(&data));
+                    legacy_part(&legacy(&contents[..end]), &tree, &data, &work(&data));
                 }
             }
         }
@@ -442,7 +568,7 @@ fn damaged_contents_do_not_stop_the_walk() {
                     modern_part(&objects, 0..2000, &data[..end], &work(&data[..end]));
                 }
                 Dialect::Legacy => {
-                    legacy_parts(&objects, &data[..end], &work(&data[..end]));
+                    legacy_part(&objects, &tree, &data[..end], &work(&data[..end]));
                 }
             }
         }
@@ -485,7 +611,7 @@ fn the_radius_of_a_circle_is_the_length_of_its_radius_vector() {
                 ],
                 &[3],
             );
-            let Some(Curve::Circle { center, radius }) = one_curve(dialect, item) else {
+            let Some(Curve::Circle { center, radius, .. }) = one_curve(dialect, item) else {
                 panic!("a circle whose second point is {end:?}");
             };
             assert_eq!(center, [20.0, 10.0]);
@@ -574,10 +700,78 @@ fn numbers_after_the_stored_edges_are_no_points() {
 }
 
 #[test]
-fn a_construction_line_of_one_point_leaves_the_profile_unread() {
+fn a_construction_line_of_one_point_is_no_curve() {
     let zero = [[0.0, 0.0]; 2];
     let item = curve_item(Dialect::Legacy, &zero, 0.0, &[1.0, 0.0], 2.0, &[0]);
-    assert_eq!(one_curve(Dialect::Legacy, item), None);
+    let Some(Curve::Chain(chain)) = one_curve(Dialect::Legacy, item) else {
+        panic!("an empty chain");
+    };
+    assert!(chain.segments.is_empty());
+}
+
+#[test]
+fn a_legacy_circle_with_the_code_of_a_guide_is_construction() {
+    for (dialect, code, expected) in [
+        (Dialect::Legacy, 0.0, false),
+        (Dialect::Legacy, 1.0, true),
+        (Dialect::Modern, 1.0, false),
+    ] {
+        let points = [[0.0, 0.0]; 2];
+        let item = curve_item(dialect, &points, 0.004, &[1.0, -1.0], code, &[3]);
+        let Some(Curve::Circle { construction, .. }) = one_curve(dialect, item) else {
+            panic!("a circle");
+        };
+        assert_eq!(construction, expected, "{dialect:?} {code}");
+    }
+}
+
+/// A square of 10 mm whose stored chain has the rounded corner `at` its start
+/// or at its end.
+fn rounded_square(at_start: bool) -> Vec<u8> {
+    let square = [[0.01, 0.0], [0.01, 0.01], [0.0, 0.01], [0.0, 0.0]];
+    let mut points = vec![[0.0, 0.0]];
+    points.extend(square);
+    let (corner, edges) = if at_start {
+        (1, [7, 0, 0, 0, 0])
+    } else {
+        (5, [0, 0, 0, 0, 7])
+    };
+    points.insert(corner, [0.0, 0.0]);
+    let column = |axis: usize| points.iter().map(|point| point[axis]).collect::<Vec<_>>();
+    let mut radii = [0.0; 6];
+    radii[corner] = 0.002;
+    stored_curve(
+        Dialect::Legacy,
+        &[
+            (1, &column(0)),
+            (2, &column(1)),
+            (3, &radii),
+            (9, &[0.0; 6]),
+            (10, &[0.0; 6]),
+        ],
+        &edges,
+    )
+}
+
+#[test]
+fn a_corner_at_the_ends_of_a_closed_chain_rounds_its_last_and_first_line() {
+    for at_start in [true, false] {
+        let Some(Curve::Chain(chain)) = one_curve(Dialect::Legacy, rounded_square(at_start)) else {
+            panic!("a chain");
+        };
+        assert!(chain.is_closed(), "{at_start}: {chain:?}");
+        assert_eq!(chain.segments.len(), 5);
+        let arcs: Vec<_> = chain
+            .segments
+            .iter()
+            .filter_map(crate::sweep::Segment::arc)
+            .collect();
+        let [arc] = &arcs[..] else {
+            panic!("one arc: {arcs:?}");
+        };
+        let [x, y] = arc.center;
+        assert!((x - 2.0).hypot(y - 2.0) < 1.0e-9, "{arc:?}");
+    }
 }
 
 #[test]
@@ -605,4 +799,220 @@ fn zero_bytes_and_a_profile_before_a_part_keep_its_shapes() {
         .map(|shape| shape.id)
         .collect();
     assert_eq!(ids, [12]);
+}
+
+fn item_with_table(kind: u32, slots: &[(u32, Slot<'_>)], tail: &[u32]) -> Vec<u8> {
+    let mut out = words(&[1, 1, RECORD.1]);
+    out.extend([0xff; 9]);
+    out.extend(table(Dialect::Legacy, kind, slots));
+    out.extend(words(tail));
+    out
+}
+
+fn legacy_shape_with_item<'a>(id: u32, item_kind: u16, body: Vec<u8>) -> Object<'a> {
+    let identity = |kind| frame_item(Dialect::Legacy, kind, [0.0; 3], [0.0, 0.0, 1.0], 0.0);
+    Object {
+        id,
+        name: "Shape",
+        end: RECORD.0,
+        lead: vec![(10, words(&[0])), (item_kind, body)],
+        items: vec![(5, identity(5)), (4, identity(6))],
+    }
+}
+
+#[test]
+fn loft_item_parses_record_and_boolean_sense() {
+    let cases = [
+        (item_with_table(14, &[], &[0, 1, 1]), Some(false)),
+        (
+            item_with_table(14, &[(1, Slot::Integer(1))], &[0, 1, 1]),
+            Some(true),
+        ),
+        (
+            item_with_table(14, &[(1, Slot::Integer(2))], &[0, 1, 1]),
+            None,
+        ),
+        (
+            item_with_table(14, &[(1, Slot::Lengths(&[1.0]))], &[0, 1, 1]),
+            None,
+        ),
+        (words(&[1, 1, RECORD.1]), None),
+    ];
+    for (body, expected) in cases {
+        let objects = [legacy_shape_with_item(8, 30, body), part(7, 1000)];
+        let shapes = read(Dialect::Legacy, &objects);
+        assert_eq!(shapes.len(), 1);
+        assert_eq!(
+            shapes[0].record,
+            Some(RecordKey::Start(usize::try_from(RECORD.1).unwrap()))
+        );
+        assert_eq!(shapes[0].shape, Shape::Loft { removes: expected });
+    }
+}
+
+#[test]
+fn shell_item_parses_record_and_wall_thickness() {
+    let cases = [
+        (
+            item_with_table(
+                50,
+                &[(1, Slot::Integer(1)), (57, Slot::Lengths(&[0.001]))],
+                &[1, 11],
+            ),
+            Some(1.0),
+        ),
+        (
+            item_with_table(
+                50,
+                &[(1, Slot::Integer(1)), (57, Slot::Lengths(&[0.0]))],
+                &[1, 11],
+            ),
+            None,
+        ),
+        (
+            item_with_table(50, &[(1, Slot::Integer(1)), (57, Slot::Unset)], &[1, 11]),
+            None,
+        ),
+        (
+            item_with_table(50, &[(57, Slot::Lengths(&[0.001]))], &[1, 11]),
+            None,
+        ),
+        (words(&[1, 1, RECORD.1]), None),
+    ];
+    for (body, expected) in cases {
+        let objects = [legacy_shape_with_item(3, 32, body), part(7, 1000)];
+        let shapes = read(Dialect::Legacy, &objects);
+        assert_eq!(shapes.len(), 1);
+        assert_eq!(
+            shapes[0].record,
+            Some(RecordKey::Start(usize::try_from(RECORD.1).unwrap()))
+        );
+        assert_eq!(
+            shapes[0].shape,
+            Shape::Shell {
+                thickness: expected,
+            }
+        );
+    }
+}
+
+#[test]
+fn up_to_face_and_hollow_sweeps_parse_special_metadata() {
+    // Extrude with end kind 2 (up-to-face) ahead and distance behind.
+    let mut up_to_face = legacy_shape_with_item(
+        2,
+        14,
+        sweep_item(Dialect::Legacy, &[(55, Slot::Lengths(&[0.01]))], [2, 0]),
+    );
+    up_to_face.name = "Cut";
+    let objects = [up_to_face, part(7, 1000)];
+    let shapes = read(Dialect::Legacy, &objects);
+    assert_eq!(
+        shapes[0].shape,
+        Shape::Sweep {
+            revolved: false,
+            swept: None,
+            special: Some(SpecialSweep::UpToFace { removes: false }),
+        }
+    );
+
+    // Cut with end kind 2 on both ends.
+    let both = legacy_shape_with_item(
+        3,
+        14,
+        sweep_item(
+            Dialect::Legacy,
+            &[(1, Slot::Integer(1)), (55, Slot::Lengths(&[0.02]))],
+            [2, 2],
+        ),
+    );
+    let shapes = read(Dialect::Legacy, &[both, part(7, 1000)]);
+    assert_eq!(
+        shapes[0].shape,
+        Shape::Sweep {
+            revolved: false,
+            swept: None,
+            special: Some(SpecialSweep::UpToFace { removes: true }),
+        }
+    );
+
+    // Unknown end kind (> 2) leaves special unset.
+    let unknown_end = legacy_shape_with_item(
+        4,
+        14,
+        sweep_item(Dialect::Legacy, &[(55, Slot::Lengths(&[0.01]))], [3, 0]),
+    );
+    let shapes = read(Dialect::Legacy, &[unknown_end, part(7, 1000)]);
+    assert_eq!(
+        shapes[0].shape,
+        Shape::Sweep {
+            revolved: false,
+            swept: None,
+            special: None,
+        }
+    );
+
+    // Hollow revolved sweep with slot 13 in 1..=3 and positive slot 14 (metres -> mm).
+    let hollow = legacy_shape_with_item(
+        5,
+        14,
+        sweep_item(
+            Dialect::Legacy,
+            &[
+                (13, Slot::Integer(1)),
+                (14, Slot::Lengths(&[0.004])),
+                (37, Slot::Angle(std::f64::consts::TAU)),
+                (38, Slot::Integer(1)),
+            ],
+            [0, 0],
+        ),
+    );
+    let shapes = read(Dialect::Legacy, &[hollow, part(7, 1000)]);
+    assert_eq!(
+        shapes[0].shape,
+        Shape::Sweep {
+            revolved: true,
+            swept: None,
+            special: Some(SpecialSweep::Hollow {
+                removes: false,
+                thickness: 4.0,
+            }),
+        }
+    );
+
+    // Hollow sweep with invalid mode (4) or non-positive thickness (0.0) stays unrecognized.
+    for slots in [
+        &[
+            (13, Slot::Integer(4)),
+            (14, Slot::Lengths(&[0.004])),
+            (55, Slot::Lengths(&[0.01])),
+        ][..],
+        &[
+            (13, Slot::Integer(2)),
+            (14, Slot::Lengths(&[0.0])),
+            (55, Slot::Lengths(&[0.01])),
+        ][..],
+        &[
+            (13, Slot::Integer(2)),
+            (14, Slot::Unset),
+            (55, Slot::Lengths(&[0.01])),
+        ][..],
+        &[
+            (1, Slot::Integer(2)),
+            (13, Slot::Integer(1)),
+            (14, Slot::Lengths(&[0.004])),
+            (55, Slot::Lengths(&[0.01])),
+        ][..],
+    ] {
+        let bad = legacy_shape_with_item(6, 14, sweep_item(Dialect::Legacy, slots, [0, 0]));
+        let shapes = read(Dialect::Legacy, &[bad, part(7, 1000)]);
+        assert_eq!(
+            shapes[0].shape,
+            Shape::Sweep {
+                revolved: false,
+                swept: None,
+                special: None,
+            }
+        );
+    }
 }

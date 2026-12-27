@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::super::equations::{CarrierEquation, PlaneEquation};
+use super::super::equations::CarrierEquation;
 use super::{
-    map_two_chart_endpoint_sets, mapped_two_chart_endpoint_sets, mirrored_support_apex_cone,
+    map_two_chart_endpoint_sets, mapped_two_chart_endpoint_sets,
     pcurve_edge_endpoint_evidence_with_carriers, pcurve_edge_endpoint_evidence_with_diagnostics,
-    pcurve_plane_carrier_status, point_coordinate_error, support_cone_witness_matches,
-    topology_ignored_surface_ids, transfer_analytic_pcurve_carriers, ModelSurfaceIndex,
-    PcurveCarrierStatus, PcurveCarrierUnknownReason, PcurveEndpointDiagnostics,
-    PcurveEndpointEvidence, TwoChartEndpointSets, TwoChartMapping,
+    pcurve_plane_carrier_status, point_coordinate_error, topology_ignored_surface_ids,
+    transfer_analytic_pcurve_carriers, ModelSurfaceIndex, PcurveCarrierStatus,
+    PcurveCarrierUnknownReason, PcurveEndpointDiagnostics, PcurveEndpointEvidence,
+    TwoChartEndpointSets, TwoChartMapping,
 };
+use crate::plane::PlaneEquation;
 use crate::test_support::cylinder_geometry;
 use crate::test_support::model_surface;
 use crate::test_support::plane_geometry;
@@ -37,9 +38,13 @@ fn legacy_spline_topology_filter_is_layout_scoped() {
     let mut scan = crate::test_support::empty_container_scan();
     scan.framing.layout = crate::test_support::legacy_layout();
     scan.surfaces.rows = rows;
-    assert_eq!(topology_ignored_surface_ids(&scan), BTreeSet::from([7]),);
+    let carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    assert_eq!(
+        topology_ignored_surface_ids(&scan, &carriers),
+        BTreeSet::from([7]),
+    );
     scan.framing.layout = crate::container::Layout::Nd;
-    assert!(topology_ignored_surface_ids(&scan).is_empty());
+    assert!(topology_ignored_surface_ids(&scan, &carriers).is_empty());
 }
 
 fn curve_7_scan(
@@ -170,8 +175,11 @@ fn unresolved_plane_chart_keeps_envelope_geometry_out_of_endpoint_evidence() {
             row_offset: 0,
             offset: 0,
         });
-    assert_eq!(topology_ignored_surface_ids(&scan), BTreeSet::from([10]));
-    let losses = super::unresolved_pcurve_chart_losses(&scan);
+    assert_eq!(
+        topology_ignored_surface_ids(&scan, &carriers),
+        BTreeSet::from([10])
+    );
+    let losses = super::unresolved_pcurve_chart_losses(&scan, &carriers);
     assert_eq!(losses.len(), 1);
     assert_eq!(
         losses[0].code,
@@ -628,17 +636,9 @@ fn placed_plane_pcurve_mapping_uses_source_origin() {
         ))
     };
     let mut source_carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
-    source_carriers.record_surface(&Surface {
-        id: id.clone(),
-        geometry: plane(1.0),
-        source_object: None,
-    });
+    source_carriers.record_surface(&Surface::new(id.clone(), plane(1.0)));
     let mut ir = CadIr::empty();
-    ir.geometry.surfaces.push(Surface {
-        id,
-        geometry: plane(25.4),
-        source_object: None,
-    });
+    ir.geometry.surfaces.push(Surface::new(id, plane(25.4)));
 
     let mapped = crate::decode::with_service_context(|ctx| {
         super::map_pcurve_paths(
@@ -1165,127 +1165,6 @@ fn pcurve_carrier_join_keeps_one_valid_face_path() {
 }
 
 #[test]
-fn support_apex_cone_mirror_is_selected_by_plane_endpoint_witness() {
-    let current = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
-        cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-            Point3::new(1.0, 0.0, 0.0),
-            Vector3::new(-1.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, -1.0),
-            0.0,
-            1.0,
-            std::f64::consts::FRAC_PI_4,
-        )
-        .expect("valid ConeSurface fixture"),
-    ));
-    let mirrored = mirrored_support_apex_cone(&current).expect("support cone mirror");
-    let plane = PlaneEquation {
-        origin: [-0.5, 0.0, 0.0],
-        normal: [1.0, 0.0, 0.0],
-    };
-    let perpendicular_plane = PlaneEquation {
-        origin: [0.0, 0.0, 0.5],
-        normal: [0.0, 0.0, 1.0],
-    };
-    let endpoints = [[0.0, 0.5], [std::f64::consts::PI, 0.5]];
-
-    assert!(!({
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-            &[],
-            &arena,
-            &cadmpeg_core::decode::DecodePolicy::service(),
-        )
-        .expect("root");
-        support_cone_witness_matches(&ctx, &current, endpoints, plane)
-    })
-    .expect("check support cone witness matches"));
-    assert!(({
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-            &[],
-            &arena,
-            &cadmpeg_core::decode::DecodePolicy::service(),
-        )
-        .expect("root");
-        support_cone_witness_matches(&ctx, &mirrored, endpoints, plane)
-    })
-    .expect("check support cone witness matches"));
-    let perpendicular_endpoints = [[std::f64::consts::PI, 0.5]; 2];
-    assert!(({
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-            &[],
-            &arena,
-            &cadmpeg_core::decode::DecodePolicy::service(),
-        )
-        .expect("root");
-        support_cone_witness_matches(&ctx, &current, perpendicular_endpoints, perpendicular_plane)
-    })
-    .expect("check support cone witness matches"));
-    assert!(({
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-            &[],
-            &arena,
-            &cadmpeg_core::decode::DecodePolicy::service(),
-        )
-        .expect("root");
-        support_cone_witness_matches(
-            &ctx,
-            &mirrored,
-            perpendicular_endpoints,
-            perpendicular_plane,
-        )
-    })
-    .expect("check support cone witness matches"));
-}
-
-#[test]
-fn a_zero_half_angle_apex_cone_is_not_a_support_apex_cone() {
-    let degenerate = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
-        cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-            Point3::new(1.0, 0.0, 0.0),
-            Vector3::new(-1.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, -1.0),
-            0.0,
-            1.0,
-            0.0,
-        )
-        .expect("valid ConeSurface fixture"),
-    ));
-
-    assert!(mirrored_support_apex_cone(&degenerate).is_none());
-}
-
-#[test]
-fn an_apex_cone_mirrors_on_every_frame_the_ir_admits() {
-    let slack = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
-        cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-            Point3::new(1.0, 0.0, 0.0),
-            Vector3::new(-1.0 - 5.0e-10, 0.0, 0.0),
-            Vector3::new(5.0e-10, 0.0, -1.0 - 5.0e-10),
-            0.0,
-            1.0,
-            std::f64::consts::FRAC_PI_4,
-        )
-        .expect("valid ConeSurface fixture"),
-    ));
-    let expected = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
-        cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
-            Point3::new(-1.0, 0.0, 0.0),
-            Vector3::new(1.0 + 5.0e-10, 0.0, 0.0),
-            Vector3::new(5.0e-10, 0.0, -1.0 - 5.0e-10),
-            0.0,
-            1.0,
-            std::f64::consts::FRAC_PI_4,
-        )
-        .expect("valid ConeSurface fixture"),
-    ));
-
-    assert_eq!(mirrored_support_apex_cone(&slack), Some(expected));
-}
-
-#[test]
 fn linear_pcurve_carrier_accepts_near_constant_torus_and_sphere_endpoints() {
     let torus = SurfaceGeometry::Solved(torus_geometry(
         [0.0, 0.0, 0.0],
@@ -1339,14 +1218,13 @@ fn settle_admitted_sampled_pcurve_losses_withdraws_only_when_all_charts_agree() 
         11,
         plane_geometry([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
     ));
-    ir.geometry.curves.push(cadmpeg_ir::geometry::Curve {
-        parameter_range: None,
-        id: crate::identity::compose_checked::<cadmpeg_ir::ids::CurveId>(
+    ir.geometry.curves.push(cadmpeg_ir::geometry::Curve::new(
+        crate::identity::compose_checked::<cadmpeg_ir::ids::CurveId>(
             &crate::identity::VISIBGEOM_CURVE,
             42,
         )
         .expect("curve id"),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+        CurveGeometry::Solved(SolvedCurveGeometry::Circle(
             cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
@@ -1355,8 +1233,7 @@ fn settle_admitted_sampled_pcurve_losses_withdraws_only_when_all_charts_agree() 
             )
             .expect("circle"),
         )),
-        source_object: None,
-    });
+    ));
     let carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
     let mut losses = vec![super::sampled_path_loss(42, 10)];
     crate::decode::with_service_context(|ctx| {

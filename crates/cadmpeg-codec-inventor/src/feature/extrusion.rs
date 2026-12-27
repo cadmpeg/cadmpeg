@@ -12,12 +12,14 @@ use super::operation::{
 use super::{
     boolean, enum16, extent_target_plane, extent_target_point, extrusion_side, references,
     resolve_direction, resolve_property, slot_property, ExtrusionSideSlots, PmDcFeature,
-    PmDcFeatureEnumFamily, PmDcFeatureLabel, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily,
-    ProjectionIndex, EXTENT_DISTANCE, EXTENT_FROM_PLANE_DISTANCE, EXTENT_FROM_TO,
-    EXTENT_SYMMETRIC_DISTANCE, EXTENT_THROUGH_ALL, EXTENT_TO, EXTENT_TO_NEXT,
+    PmDcFeatureEnumFamily, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, ProjectionIndex,
+    EXTENT_DISTANCE, EXTENT_FROM_PLANE_DISTANCE, EXTENT_FROM_TO, EXTENT_SYMMETRIC_DISTANCE,
+    EXTENT_THROUGH_ALL, EXTENT_TO, EXTENT_TO_NEXT,
 };
+use crate::label::PmDcFeatureLabel;
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
 use cadmpeg_ir::design::regions::linear_form::{LinearForm, Side as LimitSide};
 use cadmpeg_ir::math::Vector3;
 
@@ -137,7 +139,6 @@ pub(super) struct Operands {
 
 const SURFACE_OPERATION: u16 = 5;
 
-const EPS_TRAVEL_NORMAL: f64 = 1e-9;
 const EPS_TRAVEL_CROSSING: f64 = 1e-6;
 const EPS_PLANE_PARALLEL: f64 = 1e-9;
 const EPS_FACE_GAP: f64 = 1e-6;
@@ -168,11 +169,7 @@ pub(super) fn work_point_plane(
     direction: &UnitVector3,
 ) -> Option<Termination> {
     let point = extent_target_point(source, index, ExtrusionSideSlots::FIRST)?;
-    let direction_record = resolve_direction(source, 2, index)?;
-    if direction_record.entity_flags != 0
-        || direction_record.parameter.get() != 0.0
-        || direction_record.extension.is_some_and(|value| value != 0)
-    {
+    if !resolve_direction(source, 2, index)?.is_plain() {
         return None;
     }
     let crate::sketch::read::SketchAxes {
@@ -180,18 +177,13 @@ pub(super) fn work_point_plane(
         normal,
         u_axis,
     } = profile_axes(source, label, index)?;
-    let normal = normal.get();
+    let normal = UnitVector3::normalized(normal.get())?;
     let travel = *direction.as_raw();
     let profile_origin = profile_origin.get();
     let ahead = point.origin.vector_from(profile_origin).dot(travel);
-    if !(travel.dot(normal).abs() >= 1.0 - EPS_TRAVEL_NORMAL && ahead > EPS_POINT_AHEAD) {
-        return None;
-    }
-    let oriented_normal = if travel.dot(normal) < 0.0 {
-        normal.scale(-1.0)
-    } else {
-        normal
-    };
+    let reversed = (ahead > EPS_POINT_AHEAD)
+        .then(|| ExtrudeDirection::reversal_against_normal(*direction, normal))??;
+    let oriented_normal = Vector3::from(if reversed { normal.negated() } else { normal });
     let plane = super::operation::PlaneFrame::new(point.origin, oriented_normal, u_axis.get())?;
     Some(Termination::ToPlane(PlaneTarget {
         plane,
@@ -216,11 +208,7 @@ fn plane_is_ahead(
             let normal = *plane.normal.as_raw();
             (normal.dot(travel).abs() >= 1.0 - EPS_PLANE_PARALLEL).then(|| [offset.dot(travel); 2])
         })?;
-    match LimitSide::of(range, EPS_POINT_AHEAD) {
-        LimitSide::Positive => Some(true),
-        LimitSide::Negative => Some(false),
-        LimitSide::On | LimitSide::Both => None,
-    }
+    LimitSide::of(range, EPS_POINT_AHEAD).positive()
 }
 
 fn distance_to(plane: &PlaneFrame, frame: &FrameValue, travel: Vector3) -> Option<LinearForm> {
@@ -285,14 +273,7 @@ pub(super) fn solid_result_wrappers<'a>(
         let new_body = property(0).is_some_and(|operation| {
             operation.identity.type_id.as_str()
                 == crate::pmdc::type_id_string(super::PART_OPERATION_TYPE)
-                && matches!(
-                    operation.kind,
-                    PmDcFeaturePropertyKind::Enumeration {
-                        family: PmDcFeatureEnumFamily::PartOperation,
-                        type_value: 5,
-                        value: 1,
-                    }
-                )
+                && operation.part_operation() == Some(1)
         });
         let Some(PmDcFeaturePropertyKind::References {
             family: PmDcFeatureReferenceFamily::ObjectCollection,
@@ -354,11 +335,7 @@ pub(super) fn indexed_operands(
         (Output::Surface, _) => return None,
     };
     let direction_record = resolve_direction(source, 2, index)?;
-    let mut direction = cadmpeg_ir::units::UnitVector3::normalized(Vector3::new(
-        direction_record.direction[0].get(),
-        direction_record.direction[1].get(),
-        direction_record.direction[2].get(),
-    ))?;
+    let mut direction = direction_record.unit()?;
     if boolean(source, 3, index)? {
         direction = direction.reversed();
     }
@@ -447,15 +424,12 @@ pub(super) fn indexed_operands(
         return None;
     }
     let profile_normal = (|| {
-        if !native_direction_controls(
-            direction_record.entity_flags,
-            direction_record.parameter.get(),
-            direction_record.extension,
-        ) {
+        if !direction_record.is_plain() {
             return None;
         }
         let axes = profile_axes(source, label, index)?;
-        normal_sense(direction, axes.normal.get())
+        let normal = UnitVector3::normalized(axes.normal.get())?;
+        ExtrudeDirection::reversal_against_normal(direction, normal)
     })();
     Some(Operands {
         profile_normal,
@@ -510,7 +484,7 @@ fn profile_curves<'a>(
     let curves = index
         .neutral_entities
         .values()
-        .filter(|entity| entity.sketch == *neutral && !entity.construction)
+        .filter(|entity| entity.sketch == *neutral && !entity.is_construction())
         .map(|entity| entity.curve.planar.as_ref())
         .collect::<Option<_>>()?;
     Some((frame, curves))
@@ -644,24 +618,11 @@ pub(super) fn native_profile(
     {
         return None;
     }
-    let direction = resolve_direction(source, 2, index)?;
-    if !native_direction_controls(
-        direction.entity_flags,
-        direction.parameter.get(),
-        direction.extension,
-    ) {
+    if !resolve_direction(source, 2, index)?.is_plain() {
         return None;
     }
     let text = super::slot_property(source, 1, index)?.id();
     Some(super::maps::ProfileRead::Native(text))
-}
-
-pub(super) fn native_direction_controls(
-    flags: u32,
-    parameter: f64,
-    extension: Option<u32>,
-) -> bool {
-    flags == 0 && parameter == 0.0 && extension.is_none_or(|value| value == 0)
 }
 
 pub(super) fn profile_loss() -> cadmpeg_ir::report::loss::LossNote {
@@ -697,9 +658,4 @@ pub(super) fn plane_surface_controls(
     zero_surface_controls(version, references, extension, state)
         && form == super::PLANE_SURFACE_FORM
         && value == 0
-}
-
-fn normal_sense(direction: UnitVector3, normal: Vector3) -> Option<bool> {
-    let travel = *direction.as_raw();
-    (travel.cross(normal).norm() <= EPS_TRAVEL_NORMAL).then_some(travel.dot(normal) < 0.0)
 }

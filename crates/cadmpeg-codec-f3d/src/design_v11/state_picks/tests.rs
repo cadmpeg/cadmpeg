@@ -122,11 +122,6 @@ fn base_ir(
     ir.design.features = features;
     if let Some((after_feature, records)) = eval_after {
         ir.design.evaluations.push(Evaluation {
-            id: EvaluationId::mint("f3d:eval:evaluation#after-1").unwrap(),
-            scope: scope_def.clone(),
-            of: Evaluated::State(Position::After(Member::Feature(after_feature.clone()))),
-            configuration: None,
-            status: EvaluationStatus::Current,
             content: Some(StateContent {
                 base: StateBase::Empty,
                 delta: StateDelta {
@@ -134,7 +129,12 @@ fn base_ir(
                     ..StateDelta::default()
                 },
             }),
-            native_ref: None,
+            ..Evaluation::new(
+                EvaluationId::mint("f3d:eval:evaluation#after-1").unwrap(),
+                scope_def.clone(),
+                Evaluated::State(Position::After(Member::Feature(after_feature.clone()))),
+                EvaluationStatus::Current,
+            )
         });
     }
     (ir, scope_def)
@@ -1273,16 +1273,18 @@ mod loft_sections;
 mod marked_fields;
 mod remove_body_tail;
 mod reverse_normal;
+mod state_chains;
 mod stored_body_identity;
 mod unfold;
 mod unstored;
 
 mod extrude_extents {
     use super::*;
+    use crate::design_v11::body::propagated;
     use crate::test_support::history::recipe_operand_reference;
     use cadmpeg_ir::design::ops::shared::{Limit, Span};
     use cadmpeg_ir::design::ops::swept::ExtrudeOrigin;
-    use cadmpeg_ir::design::selection::Picked;
+    use cadmpeg_ir::design::selection::{Picked, Propagation};
     use cadmpeg_ir::report::loss::LossNote;
     use cadmpeg_test_support::losses::charged_kind;
 
@@ -1304,13 +1306,18 @@ mod extrude_extents {
     }
 
     fn extrude(stored: bool, second: &[i64]) -> (Vec<Picked>, Vec<LossNote>) {
+        extrude_to(stored, second, false)
+    }
+
+    /// The end takes the faces that adjoin its picks where `adjoining`.
+    fn extrude_to(stored: bool, second: &[i64], adjoining: bool) -> (Vec<Picked>, Vec<LossNote>) {
         let base = feature(
             "f3d:model:feature#extrude-1",
             None,
             FeatureOperation::unresolved(OperationFamily::Extrude),
         );
         let scope = scope_at(DesignFeatureKind::Extrude, SCOPE);
-        let operation = json::from_value(cadmpeg_core::json!({
+        let mut operation: FeatureOperation = json::from_value(cadmpeg_core::json!({
             "kind": "extrude",
             "value": {
                 "profile": {"at": {"kind": "input"}, "picks": {"kind": "unread"}},
@@ -1327,6 +1334,23 @@ mod extrude_extents {
             }
         }))
         .unwrap();
+        if adjoining {
+            let FeatureOperation::Extrude(extrude) = &mut operation else {
+                panic!("expected an extrude")
+            };
+            let Some(Span::Between { end, .. }) = &mut extrude.span else {
+                panic!("expected a span")
+            };
+            let Limit::ToGeometry { target, .. } = &mut **end else {
+                panic!("expected a target")
+            };
+            let connected = Propagation::Connected {
+                continuity: None,
+                angle: None,
+                gap: None,
+            };
+            *target = propagated(target.clone(), connected);
+        }
         let extrude = feature("f3d:model:feature#extrude-2", Some(&scope.id), operation);
         let mut topology = Topology::default();
         for slot in [7, 8, 9] {
@@ -1394,8 +1418,10 @@ mod extrude_extents {
             .into_iter()
             .flatten()
         {
-            let Picks::Named(members) = &selection.picks else {
-                panic!("expected named picks")
+            let members = match &selection.picks {
+                Picks::Named(members) => members,
+                Picks::Rule { terms, .. } => &terms[0].seeds,
+                Picks::Unread => panic!("expected picks"),
             };
             picks.extend(members.as_slice().iter().cloned());
         }
@@ -1446,8 +1472,13 @@ mod extrude_extents {
 
     #[test]
     fn a_limit_face_outside_the_input_state_without_every_name_states_no_witness() {
-        for second in [Vec::new(), vec![98]] {
-            let (picks, losses) = extrude(true, &second);
+        for (second, adjoining) in [
+            (Vec::new(), false),
+            (vec![98], false),
+            (Vec::new(), true),
+            (vec![98], true),
+        ] {
+            let (picks, losses) = extrude_to(true, &second, adjoining);
             let witnessed: Vec<_> = picks.iter().map(|pick| pick.witness.is_some()).collect();
             assert_eq!(witnessed, [true, true, true, false]);
             assert_eq!(
@@ -1558,11 +1589,6 @@ mod extrude_extents {
             edge.id = EdgeId::mint("f3d:brep:entity#17").unwrap();
             eval_topo.edges.push(edge);
             ir.design.evaluations.push(Evaluation {
-                id: EvaluationId::mint(format!("f3d:eval:evaluation#{idx}")).unwrap(),
-                scope: scope_def.clone(),
-                of: Evaluated::State(Position::After(Member::Feature(base_id))),
-                configuration: None,
-                status: EvaluationStatus::Current,
                 content: Some(StateContent {
                     base: StateBase::Empty,
                     delta: StateDelta {
@@ -1570,7 +1596,12 @@ mod extrude_extents {
                         ..StateDelta::default()
                     },
                 }),
-                native_ref: None,
+                ..Evaluation::new(
+                    EvaluationId::mint(format!("f3d:eval:evaluation#{idx}")).unwrap(),
+                    scope_def.clone(),
+                    Evaluated::State(Position::After(Member::Feature(base_id))),
+                    EvaluationStatus::Current,
+                )
             });
             records.design_parameter_scopes.push(scope);
             let f_slot = face_id
@@ -1623,7 +1654,14 @@ mod extrude_extents {
                 head_consumed: &head_consumed,
             })
             .collect();
-        for picks in super::super::resolve_scopes(&mut shared_ir, &records, &requests).unwrap() {
+        for picks in super::super::resolve_scopes(
+            &mut shared_ir,
+            &records,
+            &requests,
+            &cadmpeg_core::decode::ResourceLimits::default(),
+        )
+        .unwrap()
+        {
             picks.settle(&mut shared_marks, &mut shared_losses);
         }
 
@@ -1689,11 +1727,6 @@ mod extrude_extents {
 
         let make_eval =
             |id: EvaluationId, of: Evaluated, base: StateBase, face: FaceId| Evaluation {
-                id,
-                scope: scope_def.clone(),
-                of,
-                configuration: None,
-                status: EvaluationStatus::Current,
                 content: Some(StateContent {
                     base,
                     delta: StateDelta {
@@ -1704,7 +1737,7 @@ mod extrude_extents {
                         ..StateDelta::default()
                     },
                 }),
-                native_ref: None,
+                ..Evaluation::new(id, scope_def.clone(), of, EvaluationStatus::Current)
             };
 
         let target_pos = Position::After(Member::Feature(f1.clone()));
@@ -1743,6 +1776,7 @@ mod extrude_extents {
             &ir.design.evaluations,
             &empty_scope_def,
             meta_empty,
+            &cadmpeg_core::decode::ResourceLimits::default(),
         )
         .is_none());
 
@@ -1753,6 +1787,7 @@ mod extrude_extents {
             &ir.design.evaluations,
             &scope_def,
             meta,
+            &cadmpeg_core::decode::ResourceLimits::default(),
         )
         .unwrap();
         assert_eq!(states.evaluations.len(), 1);
@@ -1864,6 +1899,7 @@ mod datum_faces;
 mod other_component_limit;
 mod paged_bits;
 mod pattern_edge_source;
+mod point_limits;
 mod sketch_derivation_candidates;
 mod surface_extend_tail;
 mod sweep_path;

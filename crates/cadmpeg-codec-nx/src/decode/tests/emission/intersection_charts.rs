@@ -502,9 +502,9 @@ fn cylinder_plane_transfer_fixture(
     let source = mint::<SurfaceId>("test:model:entity#synthetic:source-cylinder");
     let target = mint::<SurfaceId>("test:model:entity#synthetic:target-plane");
     ir.geometry.surfaces.extend([
-        Surface {
-            id: source.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+        Surface::new(
+            source.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
                 cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
                     Point3::new(0.0, 0.0, 0.0),
                     Vector3::new(0.0, 0.0, 1.0),
@@ -513,11 +513,10 @@ fn cylinder_plane_transfer_fixture(
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        },
-        Surface {
-            id: target.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        ),
+        Surface::new(
+            target.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                 cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
                     Point3::new(0.0, 0.0, 0.0),
                     Vector3::new(0.0, 0.0, 1.0),
@@ -525,20 +524,17 @@ fn cylinder_plane_transfer_fixture(
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        },
+        ),
     ]);
     let curve = mint::<CurveId>("test:model:entity#synthetic:intersection-curve");
     let construction = mint::<ProceduralCurveId>("test:model:entity#synthetic:intersection");
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: curve.clone(),
-        geometry: CurveGeometry::Procedural {
+    ir.geometry.curves.push(Curve::new(
+        curve.clone(),
+        CurveGeometry::Procedural {
             construction: construction.clone(),
             cache: None,
         },
-        source_object: None,
-    });
+    ));
     ir.geometry.procedural_curves.push(ProceduralCurve::new(
         construction,
         ProceduralCurveDefinition::Intersection {
@@ -556,10 +552,11 @@ fn cylinder_plane_transfer_fixture(
                             )
                             .into(),
                         ),
+                        ..IntcurveSupportSide::new()
                     },
                     IntcurveSupportSide {
                         surface: Some(target.clone()),
-                        pcurve: None,
+                        ..IntcurveSupportSide::new()
                     },
                 ],
                 [0.0, 1.0],
@@ -571,8 +568,6 @@ fn cylinder_plane_transfer_fixture(
         },
     ));
     ir.geometry.edges.push(Edge {
-        id: mint::<EdgeId>("test:model:entity#synthetic:edge"),
-        carrier: cadmpeg_ir::topology::EdgeCarrier::new(Some(curve), Some([0.0, 1.0])).unwrap(),
         ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
             mint::<VertexId>("test:model:entity#synthetic:start"),
             mint::<VertexId>("test:model:entity#synthetic:end"),
@@ -581,6 +576,10 @@ fn cylinder_plane_transfer_fixture(
             cadmpeg_ir::scalar::PositiveLength::new(edge_tolerance)
                 .expect("positive finite tolerance"),
         ),
+        ..Edge::new(
+            mint::<EdgeId>("test:model:entity#synthetic:edge"),
+            cadmpeg_ir::topology::EdgeCarrier::new(Some(curve), Some([0.0, 1.0])).unwrap(),
+        )
     });
     ir
 }
@@ -604,9 +603,9 @@ fn blend_contact_transfer_fixture(
     let offset = mint::<SurfaceId>("test:model:entity#synthetic:blend-contact-offset");
     let target = mint::<SurfaceId>("test:model:entity#synthetic:blend-contact-target");
     ir.geometry.surfaces.extend([
-        Surface {
-            id: support.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        Surface::new(
+            support.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                 cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
                     Point3::new(0.0, 0.0, 0.0),
                     Vector3::new(0.0, 0.0, 1.0),
@@ -614,11 +613,10 @@ fn blend_contact_transfer_fixture(
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        },
-        Surface {
-            id: other_support.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        ),
+        Surface::new(
+            other_support.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                 cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
                     Point3::new(0.0, 0.0, 0.0),
                     Vector3::new(0.0, 1.0, 0.0),
@@ -626,11 +624,10 @@ fn blend_contact_transfer_fixture(
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        },
-        Surface {
-            id: offset.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        ),
+        Surface::new(
+            offset.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                 cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
                     Point3::new(0.0, 0.0, 2.0),
                     Vector3::new(0.0, 0.0, 1.0),
@@ -638,33 +635,29 @@ fn blend_contact_transfer_fixture(
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        },
-        Surface {
-            id: target.clone(),
-            geometry: SurfaceGeometry::Procedural {
+        ),
+        Surface::new(
+            target.clone(),
+            SurfaceGeometry::Procedural {
                 construction: mint::<ProceduralSurfaceId>(
                     "test:model:entity#synthetic:blend-contact-construction",
                 ),
                 cache: None,
             },
-            source_object: None,
-        },
+        ),
     ]);
 
     let spine = mint::<CurveId>("test:model:entity#synthetic:blend-contact-spine");
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: spine.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+    ir.geometry.curves.push(Curve::new(
+        spine.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
             cadmpeg_ir::geometry::analytic::LineCurve::try_new(
                 Point3::new(0.0, 0.0, 2.0),
                 Vector3::new(1.0, 0.0, 0.0),
             )
             .unwrap(),
         )),
-        source_object: None,
-    });
+    ));
     let contact_pcurve = PcurveGeometry::Nurbs {
         nurbs: PcurveNurbs::from_lanes(
             1,
@@ -692,10 +685,11 @@ fn blend_contact_transfer_fixture(
                         IntcurveSupportSide {
                             surface: Some(contact_surface),
                             pcurve: Some(contact_pcurve.into()),
+                            ..IntcurveSupportSide::new()
                         },
                         IntcurveSupportSide {
                             surface: Some(other_support.clone()),
-                            pcurve: None,
+                            ..IntcurveSupportSide::new()
                         },
                     ],
                     [0.0, 1.0],
@@ -736,18 +730,16 @@ fn blend_contact_transfer_fixture(
             "test:model:entity#synthetic:blend-contact-curve-{index}"
         ))
         .expect("identity grammar");
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: curve.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+        ir.geometry.curves.push(Curve::new(
+            curve.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(
                 cadmpeg_ir::geometry::analytic::LineCurve::try_new(
                     Point3::new(0.0, 0.0, 0.0),
                     Vector3::new(1.0, 0.0, 0.0),
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        });
+        ));
         let procedural = ProceduralCurve::new(
             ProceduralCurveId::mint(format!(
                 "test:model:entity#synthetic:blend-contact-intersection-{index}"
@@ -759,10 +751,11 @@ fn blend_contact_transfer_fixture(
                         IntcurveSupportSide {
                             surface: Some(support.clone()),
                             pcurve: Some(source_pcurve.clone().into()),
+                            ..IntcurveSupportSide::new()
                         },
                         IntcurveSupportSide {
                             surface: Some(target.clone()),
-                            pcurve: None,
+                            ..IntcurveSupportSide::new()
                         },
                     ],
                     [0.0, 1.0],
@@ -802,14 +795,13 @@ fn blend_boundary_chart_uses_the_solved_curve_when_the_source_blend_is_unevaluab
         let target_construction =
             mint::<ProceduralSurfaceId>("test:model:entity#synthetic:target-blend-construction");
         ir.geometry.surfaces.extend([
-            Surface {
-                id: source.clone(),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
-                source_object: None,
-            },
-            Surface {
-                id: other_support.clone(),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            Surface::new(
+                source.clone(),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
+            ),
+            Surface::new(
+                other_support.clone(),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                     cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
                         Point3::new(0.0, 0.0, 0.0),
                         Vector3::new(0.0, 1.0, 0.0),
@@ -817,30 +809,26 @@ fn blend_boundary_chart_uses_the_solved_curve_when_the_source_blend_is_unevaluab
                     )
                     .unwrap(),
                 )),
-                source_object: None,
-            },
-            Surface {
-                id: target.clone(),
-                geometry: SurfaceGeometry::Procedural {
+            ),
+            Surface::new(
+                target.clone(),
+                SurfaceGeometry::Procedural {
                     construction: target_construction.clone(),
                     cache: None,
                 },
-                source_object: None,
-            },
+            ),
         ]);
         let spine = mint::<CurveId>("test:model:entity#synthetic:target-spine");
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: spine.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+        ir.geometry.curves.push(Curve::new(
+            spine.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(
                 cadmpeg_ir::geometry::analytic::LineCurve::try_new(
                     Point3::new(0.0, 0.0, 0.0),
                     Vector3::new(0.0, 0.0, 1.0),
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        });
+        ));
         ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
             target_construction,
             ProceduralSurfaceDefinition::Blend(
@@ -868,18 +856,16 @@ fn blend_boundary_chart_uses_the_solved_curve_when_the_source_blend_is_unevaluab
         let curve = mint::<CurveId>("test:model:entity#synthetic:solved-boundary");
         let construction =
             mint::<ProceduralCurveId>("test:model:entity#synthetic:boundary-intersection");
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: curve.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+        ir.geometry.curves.push(Curve::new(
+            curve.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(
                 cadmpeg_ir::geometry::analytic::LineCurve::try_new(
                     Point3::new(2.0, 0.0, 0.0),
                     Vector3::new(0.0, 0.0, 1.0),
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        });
+        ));
         let _attached = ir.geometry.add_procedural_curve(
             &curve,
             ProceduralCurve::new(
@@ -899,10 +885,11 @@ fn blend_boundary_chart_uses_the_solved_curve_when_the_source_blend_is_unevaluab
                                     )
                                     .into(),
                                 ),
+                                ..IntcurveSupportSide::new()
                             },
                             IntcurveSupportSide {
                                 surface: Some(target),
-                                pcurve: None,
+                                ..IntcurveSupportSide::new()
                             },
                         ],
                         [0.0, 1.0],
@@ -915,8 +902,6 @@ fn blend_boundary_chart_uses_the_solved_curve_when_the_source_blend_is_unevaluab
             ),
         );
         ir.geometry.edges.push(Edge {
-            id: mint::<EdgeId>("test:model:entity#synthetic:boundary-edge"),
-            carrier: cadmpeg_ir::topology::EdgeCarrier::new(Some(curve), Some([0.0, 1.0])).unwrap(),
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                 mint::<VertexId>("test:model:entity#synthetic:boundary-start"),
                 mint::<VertexId>("test:model:entity#synthetic:boundary-end"),
@@ -925,6 +910,10 @@ fn blend_boundary_chart_uses_the_solved_curve_when_the_source_blend_is_unevaluab
                 cadmpeg_ir::scalar::PositiveLength::new(EPS_TOPOLOGY_TOLERANCE)
                     .expect("positive finite tolerance"),
             ),
+            ..Edge::new(
+                mint::<EdgeId>("test:model:entity#synthetic:boundary-edge"),
+                cadmpeg_ir::topology::EdgeCarrier::new(Some(curve), Some([0.0, 1.0])).unwrap(),
+            )
         });
 
         cadmpeg_parasolid::xt::carrier::pcurves::complete_intersection_pcurves_from_opposite_charts(
@@ -964,9 +953,9 @@ fn tolerant_nurbs_boundary_establishes_both_intersection_charts() {
         let nurbs = mint::<SurfaceId>("test:model:entity#synthetic:nurbs-boundary");
         let plane = mint::<SurfaceId>("test:model:entity#synthetic:boundary-plane");
         ir.geometry.surfaces.extend([
-            Surface {
-                id: nurbs.clone(),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+            Surface::new(
+                nurbs.clone(),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
                     NurbsSurface::from_lanes(
                         cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
                             1,
@@ -989,11 +978,10 @@ fn tolerant_nurbs_boundary_establishes_both_intersection_charts() {
                     )
                     .expect("valid boundary surface"),
                 )),
-                source_object: None,
-            },
-            Surface {
-                id: plane.clone(),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            ),
+            Surface::new(
+                plane.clone(),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                     cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
                         Point3::new(0.0, 0.0, 0.0),
                         Vector3::new(0.0, 1.0, 0.0),
@@ -1001,16 +989,14 @@ fn tolerant_nurbs_boundary_establishes_both_intersection_charts() {
                     )
                     .unwrap(),
                 )),
-                source_object: None,
-            },
+            ),
         ]);
         let curve = mint::<CurveId>("test:model:entity#synthetic:boundary-curve");
         let construction =
             mint::<ProceduralCurveId>("test:model:entity#synthetic:boundary-intersection");
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: curve.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+        ir.geometry.curves.push(Curve::new(
+            curve.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
                 cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
                     1,
                     vec![0.0, 0.0, 1.0, 1.0],
@@ -1020,8 +1006,7 @@ fn tolerant_nurbs_boundary_establishes_both_intersection_charts() {
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        });
+        ));
         let _attached = ir.geometry.add_procedural_curve(
             &curve,
             ProceduralCurve::new(
@@ -1062,25 +1047,21 @@ fn tolerant_nurbs_boundary_establishes_both_intersection_charts() {
         ]);
         ir.geometry.vertices.extend([
             Vertex {
-                id: vertex_ids[0].clone(),
-                point: point_ids[0].clone(),
                 tolerance: Some(
                     cadmpeg_ir::scalar::PositiveLength::new(EPS_TOPOLOGY_TOLERANCE)
                         .expect("positive finite tolerance"),
                 ),
+                ..Vertex::new(vertex_ids[0].clone(), point_ids[0].clone())
             },
             Vertex {
-                id: vertex_ids[1].clone(),
-                point: point_ids[1].clone(),
                 tolerance: Some(
                     cadmpeg_ir::scalar::PositiveLength::new(EPS_TOPOLOGY_TOLERANCE)
                         .expect("positive finite tolerance"),
                 ),
+                ..Vertex::new(vertex_ids[1].clone(), point_ids[1].clone())
             },
         ]);
         ir.geometry.edges.push(Edge {
-            id: mint::<EdgeId>("test:model:entity#synthetic:boundary-edge"),
-            carrier: cadmpeg_ir::topology::EdgeCarrier::unbounded(Some(curve)),
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                 vertex_ids[0].clone(),
                 vertex_ids[1].clone(),
@@ -1089,6 +1070,10 @@ fn tolerant_nurbs_boundary_establishes_both_intersection_charts() {
                 cadmpeg_ir::scalar::PositiveLength::new(EPS_TOPOLOGY_TOLERANCE)
                     .expect("positive finite tolerance"),
             ),
+            ..Edge::new(
+                mint::<EdgeId>("test:model:entity#synthetic:boundary-edge"),
+                cadmpeg_ir::topology::EdgeCarrier::unbounded(Some(curve)),
+            )
         });
 
         let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
@@ -1191,9 +1176,9 @@ fn exact_boundary_completion_preserves_existing_cache_fit_tolerance() {
         let first_support = mint::<SurfaceId>("test:model:entity#nx:test:boundary-plane-a");
         let second_support = mint::<SurfaceId>("test:model:entity#nx:test:boundary-plane-b");
         ir.geometry.surfaces.extend([
-            Surface {
-                id: first_support.clone(),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            Surface::new(
+                first_support.clone(),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                     cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
                         Point3::new(0.0, 0.0, 0.0),
                         Vector3::new(0.0, 1.0, 0.0),
@@ -1201,11 +1186,10 @@ fn exact_boundary_completion_preserves_existing_cache_fit_tolerance() {
                     )
                     .unwrap(),
                 )),
-                source_object: None,
-            },
-            Surface {
-                id: second_support.clone(),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            ),
+            Surface::new(
+                second_support.clone(),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                     cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
                         Point3::new(0.0, 0.0, 0.0),
                         Vector3::new(0.0, 0.0, 1.0),
@@ -1213,14 +1197,12 @@ fn exact_boundary_completion_preserves_existing_cache_fit_tolerance() {
                     )
                     .unwrap(),
                 )),
-                source_object: None,
-            },
+            ),
         ]);
         let curve = mint::<CurveId>("test:model:entity#nx:test:boundary-line");
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: curve.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+        ir.geometry.curves.push(Curve::new(
+            curve.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
                 cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
                     1,
                     vec![0.0, 0.0, 1.0, 1.0],
@@ -1230,8 +1212,7 @@ fn exact_boundary_completion_preserves_existing_cache_fit_tolerance() {
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        });
+        ));
         let points = [
             (
                 mint::<PointId>("test:model:entity#nx:test:boundary-point-0"),
@@ -1257,20 +1238,10 @@ fn exact_boundary_completion_preserves_existing_cache_fit_tolerance() {
             mint::<VertexId>("test:model:entity#nx:test:boundary-vertex-1"),
         ];
         ir.geometry.vertices.extend([
-            Vertex {
-                id: vertices[0].clone(),
-                point: points[0].0.clone(),
-                tolerance: None,
-            },
-            Vertex {
-                id: vertices[1].clone(),
-                point: points[1].0.clone(),
-                tolerance: None,
-            },
+            Vertex::new(vertices[0].clone(), points[0].0.clone()),
+            Vertex::new(vertices[1].clone(), points[1].0.clone()),
         ]);
         ir.geometry.edges.push(Edge {
-            id: mint::<EdgeId>("test:model:entity#nx:test:boundary-edge"),
-            carrier: cadmpeg_ir::topology::EdgeCarrier::unbounded(Some(curve.clone())),
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                 vertices[0].clone(),
                 vertices[1].clone(),
@@ -1279,6 +1250,10 @@ fn exact_boundary_completion_preserves_existing_cache_fit_tolerance() {
                 cadmpeg_ir::scalar::PositiveLength::new(EPS_TOPOLOGY_TOLERANCE)
                     .expect("positive finite tolerance"),
             ),
+            ..Edge::new(
+                mint::<EdgeId>("test:model:entity#nx:test:boundary-edge"),
+                cadmpeg_ir::topology::EdgeCarrier::unbounded(Some(curve.clone())),
+            )
         });
         let procedural = ProceduralCurve::new(
             mint::<ProceduralCurveId>("test:model:entity#nx:test:serialized-boundary"),
@@ -1287,11 +1262,11 @@ fn exact_boundary_completion_preserves_existing_cache_fit_tolerance() {
                     [
                         IntcurveSupportSide {
                             surface: Some(first_support.clone()),
-                            pcurve: None,
+                            ..IntcurveSupportSide::new()
                         },
                         IntcurveSupportSide {
                             surface: Some(second_support.clone()),
-                            pcurve: None,
+                            ..IntcurveSupportSide::new()
                         },
                     ],
                     [0.0, 1.0],

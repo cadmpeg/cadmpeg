@@ -64,3 +64,35 @@ fn indexes() -> PmDcU32List {
     PmDcU32List::new(2, Some(crate::pmdc::PmDcListMetadata::U32([1, 0])), vec![9])
         .expect("index list")
 }
+
+#[test]
+fn an_empty_edge_item_leaves_the_listed_edges_of_a_chamfer() {
+    let (source, mut properties) = fixture(0);
+    properties[0].edit(|payload| {
+        payload.kind = PmDcFeaturePropertyKind::References {
+            family: PmDcFeatureReferenceFamily::EdgeCollection,
+            items: reference_list(&[3, 8]),
+        };
+    });
+    properties.push(test_property(
+        7,
+        PmDcFeaturePropertyKind::EdgeItem {
+            index_references: PmDcU32List::new(2, None, Vec::new()).expect("empty index list"),
+            index_reference_value: -1,
+            value: 0,
+        },
+    ));
+    let operands = operands(
+        &source,
+        |reference| {
+            properties.iter().find(|property| {
+                Some(property.identity.record_ordinal) == reference.record_ordinal()
+            })
+        },
+        |_| Length::new(2.0),
+        |_| None,
+    )
+    .map_err(NativeReason::note)
+    .expect("a chamfer of the listed edge");
+    assert_eq!(operands.edges.identity.record_ordinal, 1);
+}

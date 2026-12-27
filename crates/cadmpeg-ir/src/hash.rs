@@ -501,8 +501,8 @@ impl PrettyRecords<'_, '_> {
     ) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeSeq;
 
-        const PARALLEL_RECORDS: usize = 512;
-        const PARALLEL_BYTES: usize = 256 << 10;
+        const PARALLEL_RECORDS: usize = 128;
+        const PARALLEL_BYTES: usize = 64 << 10;
         const CHUNK_RECORDS: usize = 512;
         const CHUNK_BYTES: usize = 256 << 10;
         const WAITING_BYTES: usize = 64 << 20;
@@ -552,17 +552,11 @@ impl PrettyRecords<'_, '_> {
             serial(&mut seq, records)?;
             return seq.end();
         }
-        let mut chunks = Vec::new();
-        let (mut first, mut bytes) = (0, 0);
-        for (at, record) in records.iter().enumerate() {
-            let size = record.borrow().text_len();
-            if at > first && (at - first == CHUNK_RECORDS || bytes + size > CHUNK_BYTES) {
-                chunks.push(first..at);
-                (first, bytes) = (at, 0);
-            }
-            bytes += size;
-        }
-        chunks.push(first..records.len());
+        let chunks = cadmpeg_core::parallelism::weighted_runs(
+            records.iter().map(|record| record.borrow().text_len()),
+            CHUNK_RECORDS,
+            CHUNK_BYTES,
+        );
         let workers = workers.min(chunks.len());
         let pool = std::sync::Mutex::new(Vec::<String>::with_capacity(workers));
         let mut written = Ok(());
@@ -730,7 +724,7 @@ struct PrettyRecords<'a, 'input> {
 
 impl Serialize for PrettyRecords<'_, '_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let workers = cadmpeg_core::parallelism();
+        let workers = crate::document::records::effective_workers();
         if self.records.is_sorted_by(|a, b| a.id() <= b.id()) {
             self.serialize_on(self.records, serializer, workers)
         } else {

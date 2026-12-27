@@ -20,15 +20,16 @@ use std::sync::Arc;
 use crate::archive::{ClassIndexScan, ObjectStream};
 use cadmpeg_core::decode::{DecodeContext, View};
 
+pub(crate) type WalkedFields = BTreeMap<u32, usize>;
+
 #[cfg(test)]
 mod tests;
 
-pub(crate) mod declaration;
 mod layered_map;
 pub(crate) mod reader;
 pub(crate) mod references;
 pub(crate) mod rules;
-pub(crate) mod word;
+pub(crate) mod start_blocks;
 
 use layered_map::LayeredMap;
 
@@ -47,14 +48,30 @@ pub(crate) fn depth_refusal(ctx: &DecodeContext<'_>) -> cadmpeg_core::CodecError
     .into()
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) enum Status {
+    #[default]
     End,
     Stop(reader::Stop),
 }
 
-#[derive(Debug, Clone)]
+/// The number of an object that is no feature.
+const UNNUMBERED: u32 = u32::MAX;
+
+/// The object of a feature: its map index, the number of the feature and where its tag stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct NumberedObject {
+    pub(crate) index: u32,
+    pub(crate) number: u32,
+    pub(crate) at: usize,
+}
+
+#[derive(Debug, Clone, Default)]
 pub(crate) struct Walk {
+    /// Where the stream names an object of an earlier stream in place of one of its own, and the
+    /// map index of that object.
+    pub(crate) top_references: Vec<(usize, u32)>,
+    pub(crate) numbered: Vec<NumberedObject>,
     pub(crate) status: Status,
     #[cfg(test)]
     pub(crate) trace: Vec<reader::Trace>,
@@ -70,7 +87,7 @@ pub(crate) struct Walk {
     pub(crate) entities: Vec<(usize, Option<reader::WalkedEntity>)>,
     pub(crate) fillet_lists: Vec<reader::WalkedList>,
     pub(crate) edge_radii: Vec<reader::WalkedRadius>,
-    pub(crate) edge_refs: Vec<(usize, Vec<Vec<u32>>)>,
+    pub(crate) edge_refs: std::collections::HashMap<usize, Vec<Vec<u32>>>,
     pub(crate) end_specs: Vec<reader::WalkedEndSpec>,
     pub(crate) contexts: Vec<reader::WalkedContext>,
     pub(crate) threads: Vec<reader::WalkedThread>,
@@ -106,7 +123,11 @@ pub(crate) struct Walk {
     pub(crate) plane_references: Vec<reader::WalkedPlane>,
     /// The turn words of each helix read, in stream order.
     pub(crate) helices: Vec<reader::HelixWords>,
+    /// The references of points, in stream order.
+    pub(crate) point_references: Vec<reader::WalkedPoint>,
     pub(crate) mirrors: Vec<reader::WalkedMirror>,
+    /// The fill patterns, in stream order.
+    pub(crate) fills: Vec<reader::WalkedFill>,
     pub(crate) starts: Vec<reader::WalkedStart>,
     pub(crate) start_types: Vec<(usize, u32)>,
     pub(crate) plane_face_refs: std::collections::HashMap<usize, Vec<usize>>,
@@ -120,7 +141,8 @@ pub(crate) struct Walk {
     pub(crate) made_bodies: Vec<(String, Vec<u32>)>,
     pub(crate) hole_targets: Vec<(u32, usize, usize)>,
     pub(crate) cabinet_tails: Vec<reader::CabinetTail>,
-    pub(crate) block_flags: Vec<(u32, usize)>,
+    /// Where the suppression flag of each feature stands, by the number of the feature.
+    pub(crate) block_flags: WalkedFields,
     pub(crate) scale_tails: Vec<reader::ScaleTail>,
     pub(crate) macro_meshes: Vec<(u32, u32)>,
     pub(crate) layout_assumptions: Vec<String>,
@@ -350,14 +372,19 @@ fn read<'b>(
     if !opening.passed_indices {
         r.without_passed_indices();
     }
+    let mut top_references = Vec::new();
     #[cfg(test)]
     let mut tops = 0;
-    let mut status = loop {
+    let status = loop {
         if r.p + 1 >= resolved.len() {
             break Status::End;
         }
+        let at = r.p;
         match r.ptr(None) {
-            Ok(_) => {
+            Ok(object) => {
+                if let reader::Ptr::Ref { index, .. } = object {
+                    top_references.push((at, index));
+                }
                 #[cfg(test)]
                 {
                     tops += 1;
@@ -366,7 +393,22 @@ fn read<'b>(
             Err(stop) => break Status::Stop(stop),
         }
     };
-    if status == Status::End && r.p > resolved.len() {
+    let (mut walk, rest) = finish(r, status, names);
+    walk.top_references = top_references;
+    #[cfg(test)]
+    {
+        walk.tops = tops;
+    }
+    (walk, rest)
+}
+
+/// What the reader `r` read of its stream, where it ended with `status`.
+fn finish(
+    mut r: reader::Reader<'_>,
+    mut status: Status,
+    names: &[crate::records::FeatureInputName],
+) -> (Walk, Rest) {
+    if status == Status::End && r.p > r.len() {
         status = Status::Stop(reader::Stop::End(r.p));
     }
     let stop_site = r.stop_site.clone().or_else(|| {
@@ -402,7 +444,18 @@ fn read<'b>(
         .filter(|(&index, _)| index >= LONG_TAG_INDEX_FROM)
         .map(|(&index, class)| (index, class.to_string()))
         .collect();
+    let numbered = r.positions.iter().filter_map(|(&index, at)| {
+        let number = *r.feature_numbers.get(at)?;
+        (number != UNNUMBERED).then_some(NumberedObject {
+            index,
+            number,
+            at: *at,
+        })
+    });
+    let numbered = numbered.collect();
     let walk = Walk {
+        top_references: Vec::new(),
+        numbered,
         stop_site,
         stop_at: r.p,
         counter: r.counter,
@@ -419,7 +472,7 @@ fn read<'b>(
         guides: r.guides,
         face_refs: r.face_refs,
         end_specs: r.end_specs,
-        edge_refs: r.edge_refs,
+        edge_refs: r.edge_refs.into_iter().collect(),
         entities: r.entity_reads,
         contexts: r.contexts,
         fillet_lists: r.fillet_lists,
@@ -448,7 +501,9 @@ fn read<'b>(
         drafts: r.drafts,
         plane_references: r.plane_references,
         helices: r.helices,
+        point_references: r.point_references,
         mirrors: r.mirrors,
+        fills: r.fills,
         starts: r.starts,
         start_types: r.start_types,
         plane_face_refs: r.plane_face_refs.into_map(),
@@ -467,7 +522,8 @@ fn read<'b>(
         made_bodies,
         hole_targets: r.hole_targets,
         cabinet_tails: r.cabinet_tails,
-        block_flags: r.block_flags,
+        // The first field of a number counts.
+        block_flags: r.block_flags.into_iter().rev().collect(),
         scale_tails: r.scale_tails,
         macro_meshes: r.macro_meshes,
         layout_assumptions: r.layout_assumptions,
@@ -476,7 +532,7 @@ fn read<'b>(
         #[cfg(test)]
         trace: r.trace,
         #[cfg(test)]
-        tops,
+        tops: 0,
     };
     let rest = Rest {
         mates: r.mates,
@@ -531,6 +587,25 @@ pub(crate) fn walk_mates(
     }))
 }
 
+/// What the walk of the `Config-N` stream `config` of a part reads. `None` where the walk does not
+/// read the stream to its end.
+pub(crate) fn walk_part(
+    ctx: &DecodeContext<'_>,
+    config: &[u8],
+    ver: Option<u32>,
+) -> Result<Option<Walk>, cadmpeg_core::CodecError> {
+    let first = crate::archive::first_map_index(config);
+    let mut r = reader::Reader::new(ctx, config, 0, HashMap::new(), first, ver);
+    let read = r.ptr(Some(&["moPart_c"]));
+    if let Err(reader::Stop::Refused(limit)) = read {
+        return Err(limit.into());
+    }
+    if r.check_depth_stop().is_err() {
+        return Err(depth_refusal(ctx));
+    }
+    Ok(part_walk(r, read.is_ok()))
+}
+
 pub(crate) fn walk_configuration(
     ctx: &DecodeContext<'_>,
     map: &BTreeMap<u32, String>,
@@ -563,18 +638,25 @@ fn refusal_as_error(walk: Walk) -> Result<Walk, cadmpeg_core::CodecError> {
 
 pub(crate) type ConfirmedMap = (crate::archive::ClassIndexMap, bool);
 
+pub(crate) struct ConfigurationMap {
+    pub(crate) map: Result<ConfirmedMap, i64>,
+    /// What the walk of the `Config-N` stream reads, where it holds a part and the walk reads it
+    /// to its end.
+    pub(crate) part: Option<Walk>,
+}
+
 pub(crate) fn configuration_map(
     ctx: &DecodeContext<'_>,
     config: &[u8],
     resolved: &[u8],
     ver: Option<u32>,
-) -> Result<Option<Result<ConfirmedMap, i64>>, cadmpeg_core::CodecError> {
+) -> Result<Option<ConfigurationMap>, cadmpeg_core::CodecError> {
     let Some(count) = crate::archive::resolved_features_count(resolved) else {
         return Ok(None);
     };
     let stream = ObjectStream::new(config, resolved, ctx);
-    let exact = exact_class_index_map(ctx, config, &stream, count, ver)?;
-    Ok(Some(match exact {
+    let (exact, part) = exact_class_index_map(ctx, config, &stream, count, ver)?;
+    let map = match exact {
         ExactMap::Read(map) | ExactMap::Seeded(map) => {
             Ok((crate::archive::ClassIndexMap::stated(map), true))
         }
@@ -585,7 +667,8 @@ pub(crate) fn configuration_map(
             }
             ClassIndexScan::Ended { reached, .. } => Err(reached),
         },
-    }))
+    };
+    Ok(Some(ConfigurationMap { map, part }))
 }
 
 /// The map counter of a compound-file part's `ResolvedFeatures` stream
@@ -766,7 +849,7 @@ fn exact_class_index_map(
     stream: &ObjectStream<'_, '_, '_>,
     count: u32,
     ver: Option<u32>,
-) -> Result<ExactMap, cadmpeg_core::CodecError> {
+) -> Result<(ExactMap, Option<Walk>), cadmpeg_core::CodecError> {
     let first = crate::archive::first_map_index(config);
     let mut r = reader::Reader::new(ctx, config, 0, HashMap::new(), first, ver);
     let read = r.ptr(Some(&["moPart_c", "moAssembly_c"]));
@@ -777,11 +860,13 @@ fn exact_class_index_map(
         return Err(depth_refusal(ctx));
     }
     let checkpoints = std::mem::take(&mut r.checkpoints);
+    let read = read.is_ok();
+    let part = part_walk(r, read);
     let Some(last) = checkpoints.last() else {
-        return Ok(ExactMap::None);
+        return Ok((ExactMap::None, part));
     };
-    if read.is_ok() && last.at == config.len() && last.counter == count {
-        return Ok(ExactMap::Read(known_map(last)));
+    if read && last.at == config.len() && last.counter == count {
+        return Ok((ExactMap::Read(known_map(last)), part));
     }
     for checkpoint in checkpoints.iter().rev() {
         let seed = crate::archive::Seed {
@@ -790,10 +875,17 @@ fn exact_class_index_map(
             next: checkpoint.counter,
         };
         if let Some(map) = crate::archive::seeded_class_index_map(stream, count, seed)? {
-            return Ok(ExactMap::Seeded(map));
+            return Ok((ExactMap::Seeded(map), part));
         }
     }
-    Ok(ExactMap::None)
+    Ok((ExactMap::None, part))
+}
+
+/// What `r` read from a `Config-N` stream, where the stream holds a part and `r` read it to its end.
+fn part_walk(r: reader::Reader<'_>, read: bool) -> Option<Walk> {
+    let part = r.trace.first();
+    let part = part.is_some_and(|object| &*object.class == "moPart_c");
+    (read && part && r.p == r.len()).then(|| finish(r, Status::End, &[]).0)
 }
 
 fn known_map(checkpoint: &reader::Checkpoint) -> BTreeMap<u32, String> {
@@ -802,23 +894,6 @@ fn known_map(checkpoint: &reader::Checkpoint) -> BTreeMap<u32, String> {
         .iter()
         .map(|(&index, name)| (index, name.to_string()))
         .collect()
-}
-
-/// The version the walk reads a configuration with: the declared `swVersion`
-/// when it is a number, else the u32 at offset 22 of the `Config-N` stream
-/// when it lies in 9000..=40000, else `storage`, the version that the
-/// `_MO_VERSION_<n>` storage names give. `None` when the file states none of
-/// them: the walk does not substitute a grammar for an undeclared dialect.
-pub(crate) fn walk_version(
-    declared: Option<&str>,
-    config: &[u8],
-    storage: Option<&str>,
-) -> Option<u32> {
-    let decimal = |value: &str| value.trim().parse::<u32>().ok();
-    declared
-        .and_then(decimal)
-        .or_else(|| View::u32_le_at(config, 22).filter(|value| (9000..=40000).contains(value)))
-        .or_else(|| storage.and_then(decimal))
 }
 
 #[derive(Debug, Default)]

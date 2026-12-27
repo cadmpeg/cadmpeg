@@ -9,7 +9,9 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::StateBase;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::ops::sheet_metal::{CornerRelief, SheetMetal, SheetMetalKind};
+use cadmpeg_ir::design::ops::sheet_metal::{
+    CornerRelief, CornerReliefCentre, SheetMetal, SheetMetalKind,
+};
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::design::selection::{Anchor, Picks, SetSelection};
@@ -116,9 +118,15 @@ fn a_corner_relief_states_the_outline_that_its_stored_shape_has() {
         let decoded = decode(file);
         assert!(decoded.messages(NATIVE_RELIEF).is_empty(), "{file}");
         let (_, sheet) = decoded.sheet_metal(is_relief);
-        let SheetMetalKind::CornerRelief { corners, relief } = &sheet.kind else {
+        let SheetMetalKind::CornerRelief {
+            corners,
+            relief,
+            centre,
+        } = &sheet.kind
+        else {
             panic!("{file}")
         };
+        assert_eq!(*centre, CornerReliefCentre::BendCentreLines, "{file}");
         let stated = match relief {
             CornerRelief::Round {
                 diameter: Some(Dimension::Literal(diameter)),

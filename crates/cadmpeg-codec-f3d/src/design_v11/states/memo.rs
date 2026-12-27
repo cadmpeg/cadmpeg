@@ -12,7 +12,7 @@ use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_ir::design::evaluation::{
     Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
-use cadmpeg_ir::design::ids::{ConfigurationId, EvaluationId};
+use cadmpeg_ir::design::ids::{ConfigurationId, EvaluationId, FeatureId};
 use cadmpeg_ir::design::names::NameEntry;
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated};
 use cadmpeg_ir::document::Topology;
@@ -30,6 +30,7 @@ use super::{
     attach_bound, rewrite_unknown_references, sort, PreparedScope, PreparedScopeProjection,
     ScopeCurrentIndex, Walk,
 };
+use crate::design_v11::output_states;
 use crate::design_v11::stored::consumed as stored_consumed;
 use crate::geometry_admission::Note;
 use crate::history::stored_states;
@@ -774,6 +775,8 @@ pub(crate) struct DeferredScopeProjection {
     pub(crate) losses: Vec<LossNote>,
     pub(crate) head_consumed: BTreeMap<(String, u64), BodyId>,
     pub(crate) pairs: stored_consumed::PairBodies,
+    pub(in crate::design_v11) unbound: BTreeMap<FeatureId, output_states::Unbound>,
+    pub(crate) inferred: BTreeSet<FeatureId>,
 }
 
 impl DeferredScopeProjection {
@@ -887,44 +890,50 @@ impl DeferredScopeProjection {
                     }
                     sort(&mut delta.records);
                     evaluations.push(Evaluation {
-                        id: step.first.id,
-                        scope: step.first.scope,
                         configuration: step.first.configuration,
-                        of: step.first.of,
-                        status: EvaluationStatus::Current,
                         content: Some(StateContent {
                             base: step.first.base,
                             delta,
                         }),
                         native_ref: step.first.native_ref,
+                        ..Evaluation::new(
+                            step.first.id,
+                            step.first.scope,
+                            step.first.of,
+                            EvaluationStatus::Current,
+                        )
                     });
                     for header in step.rest {
                         evaluations.push(Evaluation {
-                            id: header.id,
-                            scope: header.scope,
                             configuration: header.configuration,
-                            of: header.of,
-                            status: EvaluationStatus::Current,
                             content: Some(StateContent {
                                 base: header.base,
                                 delta: StateDelta::default(),
                             }),
                             native_ref: header.native_ref,
+                            ..Evaluation::new(
+                                header.id,
+                                header.scope,
+                                header.of,
+                                EvaluationStatus::Current,
+                            )
                         });
                     }
                 }
                 DeferredItem::Empty(header) => {
                     evaluations.push(Evaluation {
-                        id: header.id,
-                        scope: header.scope,
                         configuration: header.configuration,
-                        of: header.of,
-                        status: EvaluationStatus::Current,
                         content: Some(StateContent {
                             base: header.base,
                             delta: StateDelta::default(),
                         }),
                         native_ref: header.native_ref,
+                        ..Evaluation::new(
+                            header.id,
+                            header.scope,
+                            header.of,
+                            EvaluationStatus::Current,
+                        )
                     });
                 }
             }
@@ -936,6 +945,8 @@ impl DeferredScopeProjection {
             losses: self.losses,
             head_consumed: self.head_consumed,
             pairs: self.pairs,
+            unbound: self.unbound,
+            inferred: self.inferred,
         })
     }
 }
@@ -944,7 +955,6 @@ impl DeferredScopeProjection {
 pub(crate) enum MemberScanMode {
     Standalone,
     MemberHistoryScan,
-    MemberScan,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -1005,7 +1015,7 @@ impl ReplayReceipt {
 /// State of a pending Pass-1 (or settled Pass-2) scope candidate.
 pub(crate) enum PendingOutcome {
     Resident {
-        projection: DeferredScopeProjection,
+        projection: Box<DeferredScopeProjection>,
         receipt: ReplayReceipt,
     },
     Spilled(ReplayReceipt),
@@ -1033,7 +1043,7 @@ impl PendingScope {
     ) -> Self {
         Self {
             outcome: PendingOutcome::Resident {
-                projection,
+                projection: Box::new(projection),
                 receipt,
             },
             arena,
@@ -1151,7 +1161,7 @@ impl PendingScope {
         let Some(existing) = self.eval_ids() else {
             return true;
         };
-        let stated: HashSet<&str> = candidate.iter().map(EvaluationId::as_str).collect();
+        let stated: FastSet<&str> = candidate.iter().map(EvaluationId::as_str).collect();
         existing
             .iter()
             .all(|evaluation| stated.contains(evaluation.as_str()))

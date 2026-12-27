@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-use crate::design::decode::scopes::shared_frames::marked_record_reference;
+use super::shared_frames::zeros_in;
+use crate::design::decode::scopes::shared_frames::{marked_reference_run, MARKED_REFERENCE_LEN};
 use crate::design::decode::text::fixed_relaxed_guid_text;
 use crate::layout::replace_face_fixed_prefix as layout;
 use crate::layout::replace_face_flagged_prefix as flagged;
@@ -7,16 +8,6 @@ use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_f3d_native::records::feature::surface_ops::DesignReplaceFaceOperation;
-
-fn reference_run<'a>(view: &mut View<'a>) -> Option<&'a [u8]> {
-    let count = view.u32_le()?;
-    let count = view.counted(u64::from(count), 11)?.get();
-    let bytes = view.take(count.checked_mul(11)?)?;
-    bytes
-        .chunks_exact(11)
-        .all(|v| marked_record_reference(v, 0).is_some())
-        .then_some(bytes)
-}
 
 pub(super) fn exact_replace_face_operation(
     ctx: &DecodeContext<'_>,
@@ -29,15 +20,21 @@ pub(super) fn exact_replace_face_operation(
     let Some(frame) = frame(bytes, scope) else {
         return Ok(None);
     };
-    let Some((identity, _)) = fixed_relaxed_guid_text(bytes, frame.identity_at)? else {
+    let Some((identity, _)) = fixed_relaxed_guid_text(bytes, frame.identity_at) else {
         return Ok(None);
     };
     let copy = |run: &[u8]| -> Result<Vec<u32>, CodecError> {
         let count = View::over_retained(run)
-            .counted(u64_from_index(run.len() / 11), 11)
+            .counted(
+                u64_from_index(run.len() / MARKED_REFERENCE_LEN),
+                MARKED_REFERENCE_LEN,
+            )
             .ok_or_else(|| CodecError::malformed("replacement group bounds"))?;
         let mut values = ctx.alloc_filled_bounded(count, 0u32, "F3D replacement groups")?;
-        for (value, reference) in values.iter_mut().zip(run.chunks_exact(11)) {
+        for (value, reference) in values
+            .iter_mut()
+            .zip(run.chunks_exact(MARKED_REFERENCE_LEN))
+        {
             *value = View::u32_le_at(reference, 1)
                 .ok_or_else(|| CodecError::malformed("replacement reference"))?;
         }
@@ -64,11 +61,7 @@ fn frame<'a>(bytes: &'a [u8], scope: &DesignParameterScope) -> Option<ReplaceFac
     let start = usize::try_from(scope.byte_offset()).ok()?;
     let end = usize::try_from(scope.reference_count_offset()).ok()?;
     let bytes = bytes.get(start..end)?;
-    if bytes
-        .get(layout::ZERO_RUN..layout::PREFIX_FLAG)?
-        .iter()
-        .any(|v| *v != 0)
-    {
+    if !zeros_in(bytes, layout::ZERO_RUN..layout::PREFIX_FLAG) {
         return None;
     }
     let (flagged_prefix_word, control_at, groups_at) = match *bytes.get(layout::PREFIX_FLAG)? {
@@ -86,8 +79,8 @@ fn frame<'a>(bytes: &'a [u8], scope: &DesignParameterScope) -> Option<ReplaceFac
         _ => return None,
     };
     let mut view = View::over_retained(bytes.get(groups_at..)?);
-    let replacements = reference_run(&mut view)?;
-    let targets = reference_run(&mut view)?;
+    let replacements = marked_reference_run(&mut view)?;
+    let targets = marked_reference_run(&mut view)?;
     let identity_at = bytes.len().checked_sub(view.remaining())?;
     let (_, after_identity) = crate::design::decode::text::fixed_guid_ascii(bytes, identity_at)?;
     (bytes.get(after_identity..)? == [0, 0, 0]).then_some(ReplaceFaceFrame {

@@ -13,7 +13,7 @@ use cadmpeg_ir::unknown::part::{Cause, GivenUpRecord};
 use super::{
     EntryRecord, PayloadJob, PayloadJobs, PropertyRecord, ShapePayloadMeta, ShapePayloadRecord,
 };
-use crate::topology_transfer::{self, TopologyOccurrence};
+use crate::brep::topology_transfer::{self, TopologyOccurrence};
 
 pub(crate) fn costs_one_shape(error: &CodecError) -> bool {
     matches!(

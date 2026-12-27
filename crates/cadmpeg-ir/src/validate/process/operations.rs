@@ -7,7 +7,6 @@ use std::collections::BTreeSet;
 
 use cadmpeg_core::text::NonBlankString;
 
-use super::records::ProcessRecords;
 use crate::design::dimension::{Dimension, ParamRef, ParameterRef, RefTarget};
 use crate::design::ids::ToolId;
 use crate::design::names::NameKind;
@@ -27,6 +26,7 @@ use crate::process::tool::{Preset, ToolClass};
 use crate::process::toolpath::{Motion, ToolpathContent};
 use crate::process::Choice;
 use crate::process::ProcessDimension;
+use crate::queries::process::ProcessRecords;
 use crate::report::check::Finding;
 use crate::scalar::Length;
 use crate::validate::design::ops::picks::{self, Class};

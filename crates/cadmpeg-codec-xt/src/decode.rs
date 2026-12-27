@@ -88,9 +88,10 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     let stream_start = opened.preamble.stream_start;
     let text_stream;
     let bare_stream;
-    let mut bare_stopped = false;
+    let mut stopped = false;
     let (stream, source_stream) = if opened.form == StreamForm::Text {
         text_stream = text::read(ctx, opened.stored)?;
+        stopped = text_stream.stop.is_some();
         losses.extend(text_losses(&text_stream));
         (text_stream.binary.window(), stored)
     } else if opened.bare {
@@ -100,7 +101,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             "retain the neutral-binary form of a bare-binary XT stream",
         )?;
         if let Some(stop) = bare_stream.stop {
-            bare_stopped = true;
+            stopped = true;
             losses.extend(stop_losses(
                 XtLossCode::SourceBareStreamUnframed,
                 "bare-binary",
@@ -160,19 +161,20 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             )?;
             losses.extend(issues.iter().map(assembly_loss));
             if ir.model.occurrences.is_empty()
-                && !bare_stopped
-                && !cadmpeg_parasolid::xt::stream::holds_no_node(stream)
+                && !stopped
+                && !cadmpeg_parasolid::stream::holds_no_node(stream)
             {
                 losses.push(framed_without_carriers());
             }
             state_root(ctx, &mut ir)?;
             let mut source_fidelity = SourceFidelity::new(decode_digest);
-            losses.extend(GivenUpPart::commit_all(
+            GivenUpPart::commit_all(
                 refused.given_up,
                 ctx,
                 &mut ir,
                 &mut source_fidelity,
-            )?);
+                &mut losses,
+            )?;
             return Ok(self::decoded(ctx, ir, source_fidelity, losses, false));
         }
     };
@@ -199,12 +201,13 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     source_fidelity
         .annotations
         .append(std::mem::take(&mut host.attribute_annotations).build())?;
-    losses.extend(GivenUpPart::commit_all(
+    GivenUpPart::commit_all(
         given_up,
         ctx,
         &mut decoded.ir,
         &mut source_fidelity,
-    )?);
+        &mut losses,
+    )?;
     losses.extend(decoded.losses.primary.iter().filter_map(xt_loss));
     losses.extend(decoded.projection_issues.iter().map(project_issue_loss));
     losses.extend(decoded.losses.native.iter().filter_map(xt_loss));
@@ -214,7 +217,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     let model = &decoded.ir.geometry;
     let transferred =
         !(model.surfaces.is_empty() && model.points.is_empty() && model.faces.is_empty());
-    if !transferred && !bare_stopped {
+    if !transferred && !stopped {
         losses.push(framed_without_carriers());
     }
     Ok(self::decoded(

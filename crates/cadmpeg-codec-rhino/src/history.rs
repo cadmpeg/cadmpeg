@@ -6,9 +6,9 @@ use std::collections::HashSet;
 use std::ops::Range;
 
 use crate::chunks::{checked_count_bytes, chunk_at, ArchiveVersion, BoundedReader, FramingError};
-use crate::container::{OpaqueRecord, Record};
-use crate::objects::{next_class_wrapper, parse_class_wrapper};
-use crate::polyedge::{EdgeDomains, HistoryPolyEdge, HistoryReference, PolyEdge, Segment};
+use crate::class_wrapper::{next_class_wrapper, parse_class_wrapper};
+use crate::polyedge::{EdgeDomains, PolyEdge, Segment};
+use crate::records::{OpaqueRecord, Record};
 use crate::settings::{point, utf16_retained, vector, xform, Point3, Vector3, Xform};
 use crate::wire::{uuid, Uuid};
 use cadmpeg_core::decode::DecodeContext;
@@ -100,6 +100,19 @@ pub(crate) struct SubdEdgeChain {
 struct SubdEdge {
     id: u32,
     reversed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct HistoryReference {
+    pub(crate) curve: crate::history::ObjectReference,
+    pub(crate) sub_domain: [f64; 2],
+    pub(crate) domains: Option<EdgeDomains>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct HistoryPolyEdge {
+    pub(crate) polyedge: PolyEdge<HistoryReference>,
+    pub(crate) evaluation_mode: i32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -706,25 +719,17 @@ pub(crate) fn parse_records(
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
     table_typecode: u32,
-) -> Result<HistoryScan, CodecError> {
+) -> Result<HistoryScan, FramingError> {
     let mut result = HistoryScan::default();
     for record in records {
-        match parse_record(ctx, bytes, record, archive, warnings) {
-            Ok(value) => {
-                result.records.push(value);
-            }
-            Err(FramingError::Resource(limit)) => return Err(CodecError::ResourceLimit(limit)),
-            Err(error) => {
-                warnings.push(format_args!(
-                    "history record at {} degraded: {error}",
-                    record.range.start
-                ));
-
-                result.opaque_records.push(OpaqueRecord {
-                    table_typecode,
-                    record: record.clone(),
-                });
-            }
+        let parsed = parse_record(ctx, bytes, record, archive, warnings);
+        let label = format!("history record at {} degraded", record.range.start);
+        match warnings.optional(parsed, None, label)? {
+            Some(value) => result.records.push(value),
+            None => result.opaque_records.push(OpaqueRecord {
+                table_typecode,
+                record: record.clone(),
+            }),
         }
     }
     Ok(result)

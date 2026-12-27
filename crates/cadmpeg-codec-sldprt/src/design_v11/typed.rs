@@ -29,7 +29,6 @@ use super::read::Read;
 use super::sketch::{DimensionCircle, Sketches};
 use super::tree::Timeline;
 use super::{break_corner, ops, sheet_metal, sketch, swept};
-use crate::design_read::nodes::Node;
 use crate::design_read::DesignRead;
 use crate::history::extrude_direction::Evidence;
 use crate::loss::SldprtLossCode;
@@ -110,6 +109,15 @@ pub(super) struct Scope<'a> {
     pub(super) sheet: sheet_metal::Inputs<'a>,
 }
 
+/// Those of `features` that are suppressed, or that stand after the first `built` ones.
+fn idle(features: &[Feature], built: Option<usize>) -> HashSet<FeatureId> {
+    let features = features.iter().enumerate();
+    let idle = features.filter(|(index, feature)| {
+        feature.is_suppressed() || built.is_some_and(|built| *index >= built)
+    });
+    idle.map(|(_, feature)| feature.id.clone()).collect()
+}
+
 pub(super) fn project<'a>(
     tessellations: &[Tessellation],
     stated: &DesignRead,
@@ -119,7 +127,7 @@ pub(super) fn project<'a>(
     scope: &Scope<'_>,
     persistent: Persistent<'a>,
 ) -> Result<Typed<'a>, cadmpeg_core::decode::ResourceLimit> {
-    let supports = supports(&stated.nodes, read, timeline);
+    let supports = supports(stated, timeline);
     let mut sketches = sketch::project(
         &mut timeline.features,
         &sketch::Context {
@@ -205,6 +213,7 @@ pub(super) fn project<'a>(
                     .find(|feature| swept::changes_body(feature, read))
             })
             .map(|feature| feature.id.clone()),
+        idle: idle(&timeline.features, scope.built),
         solid: Evidence::new(scope.geometry, tessellations),
         outside_profile: scope.outside_profile,
         profiles: RefCell::default(),
@@ -509,6 +518,11 @@ fn sketch_notes(sketches: &Sketches) -> SketchNotes {
         .iter()
         .map(|constraint| constraint.as_str().to_owned())
         .collect::<Vec<_>>();
+    let not_applied = sketches
+        .not_applied
+        .iter()
+        .map(|constraint| constraint.as_str().to_owned())
+        .collect::<Vec<_>>();
     let unplaced = sketches
         .unplaced
         .iter()
@@ -579,6 +593,7 @@ fn sketch_notes(sketches: &Sketches) -> SketchNotes {
         unplaced,
         native_relations,
         single_point,
+        not_applied,
         ambiguous: sketches.ambiguous.clone(),
         rest: notes,
     }
@@ -591,6 +606,7 @@ pub(super) struct SketchNotes {
     unplaced: Vec<String>,
     native_relations: Vec<String>,
     single_point: Vec<String>,
+    not_applied: Vec<String>,
     ambiguous: Vec<String>,
     rest: Vec<LossNote>,
 }
@@ -612,6 +628,7 @@ impl SketchNotes {
         let unplaced = present(self.unplaced);
         let native_relations = present(self.native_relations);
         let single_point = present(self.single_point);
+        let not_applied = present(self.not_applied);
         let ambiguous = present(self.ambiguous);
         let mut notes = Vec::new();
         if !native_entities.is_empty() {
@@ -656,6 +673,15 @@ impl SketchNotes {
                     NamedCount::of(single_point),
                 )),
             );
+        }
+        if !not_applied.is_empty() {
+            notes.push(SldprtLossCode::DesignSketchRelationNotApplied.note(format!(
+                "{} rows of sketch relation tables have row flag 1, which the decoder takes for \
+                 a relation that the sketch does not apply; the design holds no relation for \
+                 them: {}",
+                not_applied.len(),
+                NamedCount::of(not_applied),
+            )));
         }
         if !ambiguous.is_empty() {
             notes.push(SldprtLossCode::DesignSketchLocusAmbiguous.note(format!(
@@ -834,8 +860,7 @@ pub(super) fn named(feature: &FeatureId, name: Option<&str>) -> String {
 }
 
 fn supports(
-    nodes: &[Node],
-    read: &Read<'_>,
+    stated: &DesignRead,
     timeline: &Timeline,
 ) -> HashMap<FeatureId, (FeatureId, PrincipalEntity)> {
     let principal = timeline
@@ -843,8 +868,9 @@ fn supports(
         .iter()
         .filter_map(|feature| Some((&feature.id, principal_plane(feature)?)))
         .collect::<HashMap<_, _>>();
-    crate::resolved_features::sketch_supports::sketch_supports(nodes, read.histories, read.lanes)
-        .into_iter()
+    stated
+        .sketch_supports
+        .iter()
         .filter_map(|(sketch, plane)| {
             let sketch = timeline.features_by_record.get(sketch)?;
             let plane = timeline.features_by_record.get(plane)?;
@@ -923,6 +949,33 @@ mod tests {
     use crate::loss::SldprtLossCode;
 
     #[test]
+    fn a_suppressed_or_rolled_back_feature_is_idle() {
+        use cadmpeg_ir::design::dimension::Dimension;
+        use cadmpeg_ir::design::feature::FeatureOperation;
+        use cadmpeg_ir::design::ids::{FeatureId, SketchId};
+        use cadmpeg_test_support::design::bare_feature;
+        use cadmpeg_test_support::ids::mint;
+
+        let feature = |key: &str, suppressed: bool| {
+            let id = mint::<FeatureId>(&format!("synthetic:test:feature#{key}"));
+            let sketch = mint::<SketchId>("synthetic:test:sketch#one");
+            let mut feature = bare_feature(id, FeatureOperation::Sketch(sketch));
+            feature.suppressed = Some(Dimension::Literal(suppressed));
+            feature
+        };
+        let features = [feature("a", false), feature("b", true), feature("c", false)];
+        let idle = |built| {
+            let idle = super::idle(&features, built);
+            features
+                .iter()
+                .map(|feature| idle.contains(&feature.id))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(idle(None), [false, true, false]);
+        assert_eq!(idle(Some(2)), [false, true, true]);
+    }
+
+    #[test]
     fn the_profile_note_leaves_out_an_extrude_whose_caps_pick_its_regions() {
         let mut ir = cube();
         let mut curves = polygon(&[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]]);
@@ -943,11 +996,7 @@ mod tests {
 
         let square = ir.design.sketch_entities[..4]
             .iter()
-            .map(|entity| BoundaryUse {
-                entity: entity.id.clone(),
-                fragment: None,
-                reversed: None,
-            })
+            .map(|entity| BoundaryUse::new(entity.id.clone()))
             .collect();
         let boss = ir
             .design
@@ -962,7 +1011,7 @@ mod tests {
             sketch: sketch_id("Profile"),
             region: SketchRegion {
                 outer: square,
-                holes: Vec::new(),
+                ..SketchRegion::new()
             },
         })])
         .expect("one pick");

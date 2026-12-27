@@ -13,6 +13,7 @@ use crate::layout::{
     loft_section_tail as tail, sweep_component_suffix as suffix,
 };
 use crate::records::{Feature, FeatureHistory, FeatureInputLane, ObjectId};
+use crate::sole::unanimous;
 use cadmpeg_core::decode::View;
 use std::collections::HashSet;
 
@@ -285,24 +286,19 @@ fn consensus(
         return Err(Unread::Absent);
     };
     let first = first.clone().map_err(Unread::Reason)?;
-    if !votes.iter().all(|reading| {
-        reading
-            .as_ref()
-            .is_ok_and(|reading| reading.sections == first.sections)
-    }) {
+    let sections = votes
+        .iter()
+        .map(|reading| reading.as_ref().ok().map(|reading| &reading.sections));
+    if unanimous(sections).is_none() {
         return Err(Unread::Reason(
             "its configurations do not agree on its section records",
         ));
     }
-    let guides = if votes
-        .iter()
-        .flatten()
-        .all(|reading| reading.guides == first.guides)
-    {
-        first.guides
-    } else {
-        Err("its configurations do not agree on its guide-curve records")
-    };
+    let guides = unanimous(votes.iter().flatten().map(|reading| &reading.guides))
+        .cloned()
+        .unwrap_or(Err(
+            "its configurations do not agree on its guide-curve records",
+        ));
     Ok(Operands {
         sections: first.sections,
         guides,

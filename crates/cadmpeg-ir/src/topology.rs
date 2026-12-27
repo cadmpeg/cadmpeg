@@ -9,11 +9,11 @@
 //! from those parent pointers and is not stored.
 
 use crate::geometry::SurfaceGeometry;
+use crate::identity_hash::FastBuildHasher;
 use crate::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, RegionId, ShellId,
     SubdId, SurfaceId, VertexId,
 };
-use crate::index::identities::FastBuildHasher;
 use crate::math::Point3;
 use crate::scalar::{Fraction, UnitBinary32};
 use crate::transform::Transform;
@@ -27,6 +27,9 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Color {
     /// Red component.
     pub r: Fraction,
@@ -126,6 +129,7 @@ impl Color {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum Sense {
     /// Same direction as the referenced geometry.
     Forward,
@@ -149,6 +153,7 @@ pub enum Sense {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum BodyKind {
     /// A closed, volume-bounding solid body.
     #[default]
@@ -163,9 +168,18 @@ pub enum BodyKind {
 }
 
 /// A top-level solid, sheet, wire, or general body.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    cadmpeg_derive::StructuralOrd,
+    cadmpeg_derive::New,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct Body {
     /// Arena id.
     pub id: BodyId,
@@ -210,14 +224,17 @@ pub struct Body {
     pub unstated: Option<Unstated>,
 }
 
+entity_schema!(Body, Body);
+
 /// A connected region of a body.
 ///
 /// Its shell list is read through [`Region::stated_shells`] or
-/// [`crate::document::Topology::complete_shells`], so every reader states
+/// [`ChildLists::complete_shells`], so every reader states
 /// whether it accepts a region whose shells are not all stated.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct Region {
     /// Arena id.
     pub id: RegionId,
@@ -326,6 +343,7 @@ impl Region {
     }
 }
 
+impl crate::schema::sealed::Entity for Region {}
 impl crate::schema::EntitySchema for Region {
     const KIND: crate::schema::EntityKind = crate::schema::EntityKind::Region;
 
@@ -347,6 +365,7 @@ impl crate::schema::EntitySchema for Region {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum Unstated {
     /// A record or value the source states and this record does not.
     Members,
@@ -366,6 +385,7 @@ pub enum Unstated {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum RegionUnstated {
     /// `shells` holds the exterior first; a void is not stated.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
@@ -396,6 +416,7 @@ pub enum RegionUnstated {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum ShellMember {
     /// An edge belonging directly to a wire shell.
     WireEdge {
@@ -434,6 +455,7 @@ impl ShellMember {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct Shell {
     /// Arena id.
     pub id: ShellId,
@@ -451,6 +473,8 @@ pub struct Shell {
     )]
     pub unstated: Option<Unstated>,
 }
+
+entity_schema!(Shell, Shell);
 
 impl Shell {
     /// Constructs a shell with no wire edge or free vertex.
@@ -543,20 +567,6 @@ impl crate::document::Topology {
         self.faces.iter().filter(move |face| &face.shell == shell)
     }
 
-    /// The faces of `shell` where it states every face; `None` where the shell
-    /// is marked (§5.6, Unstated children). A face of the list may still be
-    /// partial: its [`FaceLoops::boundary`] says so.
-    pub fn complete_shell_faces<'a, 'b>(
-        &'a self,
-        shell: &'b ShellId,
-    ) -> Option<impl Iterator<Item = &'a Face> + use<'a, 'b>> {
-        let marked = self
-            .shells
-            .iter()
-            .any(|record| &record.id == shell && record.unstated.is_some());
-        (!marked).then(|| self.stated_shell_faces(shell))
-    }
-
     /// Every region of `body` the document states, the regions whose
     /// [`Region::body`] names it, in arena order. For reference walks.
     pub fn stated_body_regions<'a, 'b>(
@@ -568,77 +578,11 @@ impl crate::document::Topology {
             .filter(move |region| &region.body == body)
     }
 
-    /// The regions of `body` where it states every region; `None` where the
-    /// body is marked (§5.6, Unstated children).
-    pub fn complete_body_regions<'a, 'b>(
-        &'a self,
-        body: &'b BodyId,
-    ) -> Option<impl Iterator<Item = &'a Region> + use<'a, 'b>> {
-        let marked = self
-            .bodies
-            .iter()
-            .any(|record| &record.id == body && record.unstated.is_some());
-        (!marked).then(|| self.stated_body_regions(body))
-    }
-
-    /// The shells of `region`, the exterior first and every later one a void
-    /// of a solid region, where everything the region holds is stated: `None`
-    /// where the region, its body, one of its shells is marked, or a face of
-    /// one is partial (§5.6, Unstated children). For tessellation,
-    /// measurement, orientation checks and writers.
-    #[must_use]
-    pub fn complete_shells<'a>(&self, region: &'a Region) -> Option<&'a [ShellId]> {
-        let members = std::cell::OnceCell::new();
-        let contains = |id: &ShellId| {
-            members
-                .get_or_init(|| {
-                    region
-                        .shells
-                        .iter()
-                        .collect::<std::collections::HashSet<_>>()
-                })
-                .contains(id)
-        };
-        let complete = region.unstated.is_none()
-            && !self
-                .bodies
-                .iter()
-                .any(|body| body.id == region.body && body.unstated.is_some())
-            && !self
-                .shells
-                .iter()
-                .any(|shell| shell.unstated.is_some() && contains(&shell.id))
-            && !self
-                .faces
-                .iter()
-                .any(|face| face.loops.is_partial() && contains(&face.shell));
-        complete.then_some(region.shells.as_slice())
-    }
-
     /// Every shell's faces and every body's regions, derived from the parent
     /// pointers in one pass over each arena.
     #[must_use]
     pub fn child_lists(&self) -> ChildLists<'_> {
-        let mut lists = ChildLists::default();
-        for face in &self.faces {
-            lists.faces.entry(&face.shell).or_default().push(face);
-        }
-        for region in &self.regions {
-            lists.regions.entry(&region.body).or_default().push(region);
-        }
-        lists.marked_shells.extend(
-            self.shells
-                .iter()
-                .filter(|shell| shell.unstated.is_some())
-                .map(|shell| &shell.id),
-        );
-        lists.marked_bodies.extend(
-            self.bodies
-                .iter()
-                .filter(|body| body.unstated.is_some())
-                .map(|body| &body.id),
-        );
-        lists
+        ChildLists::of(&self.bodies, &self.regions, &self.shells, &self.faces)
     }
 }
 
@@ -653,6 +597,53 @@ pub struct ChildLists<'a> {
 }
 
 impl<'a> ChildLists<'a> {
+    /// The lists of these records. Where two regions or two faces have one
+    /// identity, the last counts, as in
+    /// [`TopologyRecords`](crate::index::records::TopologyRecords).
+    #[must_use]
+    pub fn last_wins(
+        bodies: &'a [Body],
+        regions: &'a [Region],
+        shells: &'a [Shell],
+        faces: &'a [Face],
+    ) -> Self {
+        fn last<'a, T>(
+            items: &'a [T],
+            id: impl Fn(&'a T) -> &'a str,
+        ) -> impl Iterator<Item = &'a T> {
+            let places = items.iter().enumerate().map(|(at, item)| (id(item), at));
+            let last: std::collections::HashMap<_, _, FastBuildHasher> = places.collect();
+            let kept = move |(at, item): &(usize, &'a T)| last[id(item)] == *at;
+            items.iter().enumerate().filter(kept).map(|(_, item)| item)
+        }
+        Self::of(
+            bodies,
+            last(regions, |region| region.id.as_str()),
+            shells,
+            last(faces, |face| face.id.as_str()),
+        )
+    }
+
+    fn of(
+        bodies: &'a [Body],
+        regions: impl IntoIterator<Item = &'a Region>,
+        shells: &'a [Shell],
+        faces: impl IntoIterator<Item = &'a Face>,
+    ) -> Self {
+        let mut lists = Self::default();
+        for face in faces {
+            lists.faces.entry(&face.shell).or_default().push(face);
+        }
+        for region in regions {
+            lists.regions.entry(&region.body).or_default().push(region);
+        }
+        let shells = shells.iter().filter(|shell| shell.unstated.is_some());
+        lists.marked_shells.extend(shells.map(|shell| &shell.id));
+        let bodies = bodies.iter().filter(|body| body.unstated.is_some());
+        lists.marked_bodies.extend(bodies.map(|body| &body.id));
+        lists
+    }
+
     /// Every face whose [`Face::shell`] names `shell`. For reference walks.
     #[must_use]
     pub fn stated_shell_faces(&self, shell: &ShellId) -> &[&'a Face] {
@@ -660,7 +651,8 @@ impl<'a> ChildLists<'a> {
     }
 
     /// The faces of `shell` where it states every face; `None` where the shell
-    /// is marked. A face of the list may still be partial.
+    /// is marked (§5.6, Unstated children). A face of the list may still be
+    /// partial: its [`FaceLoops::boundary`] says so.
     #[must_use]
     pub fn complete_shell_faces(&self, shell: &ShellId) -> Option<&[&'a Face]> {
         (!self.marked_shells.contains(shell)).then(|| self.stated_shell_faces(shell))
@@ -672,14 +664,27 @@ impl<'a> ChildLists<'a> {
         self.regions.get(body).map_or(&[], Vec::as_slice)
     }
 
+    /// Every face of the shells that the regions of `body` state, for
+    /// reference walks.
+    pub fn stated_body_faces<'b>(&'b self, body: &BodyId) -> impl Iterator<Item = &'a Face> + 'b {
+        (self.stated_body_regions(body).iter())
+            .flat_map(|region| region.stated_shells())
+            .flat_map(|shell| self.stated_shell_faces(shell))
+            .copied()
+    }
+
     /// The regions of `body` where it states every region; `None` where the
-    /// body is marked.
+    /// body is marked (§5.6, Unstated children).
     #[must_use]
     pub fn complete_body_regions(&self, body: &BodyId) -> Option<&[&'a Region]> {
         (!self.marked_bodies.contains(body)).then(|| self.stated_body_regions(body))
     }
 
-    /// [`crate::document::Topology::complete_shells`] read from these lists.
+    /// The shells of `region`, the exterior first and every later one a void
+    /// of a solid region, where everything the region holds is stated: `None`
+    /// where the region, its body, one of its shells is marked, or a face of
+    /// one is partial (§5.6, Unstated children). For tessellation,
+    /// measurement, orientation checks and writers.
     #[must_use]
     pub fn complete_shells(&self, region: &'a Region) -> Option<&'a [ShellId]> {
         let complete = region.unstated.is_none()
@@ -693,12 +698,30 @@ impl<'a> ChildLists<'a> {
             });
         complete.then_some(region.shells.as_slice())
     }
+
+    /// The [`Self::complete_shells`] of each region of `body`, where the body
+    /// states every region, shell, face and loop.
+    #[must_use]
+    pub fn complete_body_shells(&self, body: &BodyId) -> Option<Vec<&'a [ShellId]>> {
+        (self.complete_body_regions(body)?.iter())
+            .map(|region| self.complete_shells(region))
+            .collect()
+    }
 }
 
 /// A face: a bounded region of a surface.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    cadmpeg_derive::StructuralOrd,
+    cadmpeg_derive::New,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct Face {
     /// Arena id.
     pub id: FaceId,
@@ -730,6 +753,8 @@ pub struct Face {
     #[serde(deserialize_with = "deserialize_tolerance")]
     pub tolerance: Option<crate::scalar::PositiveLength>,
 }
+
+entity_schema!(Face, Face);
 
 impl Face {
     /// Role of `id` when it is a member of this face.
@@ -767,6 +792,7 @@ impl Face {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum FaceLoops {
     /// The source did not classify outer versus inner; loops keep source order.
     Unspecified {
@@ -1015,6 +1041,7 @@ pub enum LoopBoundaryRole {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct Loop {
     /// Arena id.
     pub id: LoopId,
@@ -1024,10 +1051,21 @@ pub struct Loop {
     pub boundary: LoopBoundary,
 }
 
+entity_schema!(Loop, Loop);
+
 /// One ordered parameter-space representation of a coedge.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    cadmpeg_derive::StructuralOrd,
+    cadmpeg_derive::New,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct PcurveUse {
     /// Parameter-space curve carrier.
     pub pcurve: PcurveId,
@@ -1082,6 +1120,7 @@ impl PcurveUse {
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum LoopBoundary {
     /// One unanchored vertex at a surface singularity.
     Vertex {
@@ -1110,6 +1149,7 @@ impl std::error::Error for LoopRingError {}
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "LoopRingWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct LoopRing {
     coedges: Vec<CoedgeId>,
     vertex_uses: Vec<AnchoredVertexUse>,
@@ -1339,9 +1379,18 @@ impl Loop {
 }
 
 /// One pole-vertex occurrence anchored after a coedge in a ring traversal.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    cadmpeg_derive::StructuralOrd,
+    cadmpeg_derive::New,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct AnchoredVertexUse {
     /// Referenced pole vertex.
     pub vertex: VertexId,
@@ -1355,9 +1404,18 @@ pub struct AnchoredVertexUse {
 ///
 /// Coedges form a loop ring through the owning [`Loop`] coedge order, and a
 /// radial ring around their shared edge through `radial_next`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    cadmpeg_derive::StructuralOrd,
+    cadmpeg_derive::New,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct Coedge {
     /// Arena id.
     pub id: CoedgeId,
@@ -1380,6 +1438,8 @@ pub struct Coedge {
     pub use_curve: Option<CoedgeUseCurve>,
 }
 
+entity_schema!(Coedge, Coedge);
+
 /// Next and previous coedge ids from the owning loop ring.
 #[must_use]
 pub fn coedge_ring_neighbors(loops: &[Loop], coedge: &Coedge) -> Option<(CoedgeId, CoedgeId)> {
@@ -1392,6 +1452,7 @@ pub fn coedge_ring_neighbors(loops: &[Loop], coedge: &Coedge) -> Option<(CoedgeI
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct CoedgeUseCurve {
     /// Local 3D curve carrier.
     pub curve: CurveId,
@@ -1403,6 +1464,9 @@ pub struct CoedgeUseCurve {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "[f64; 2]", into = "[f64; 2]")]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct ParameterInterval([f64; 2]);
 
 impl ParameterInterval {
@@ -1512,6 +1576,9 @@ impl From<IncreasingParameterInterval> for ParameterInterval {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "[f64; 2]", into = "[f64; 2]")]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct IncreasingParameterInterval([f64; 2]);
 
 impl IncreasingParameterInterval {
@@ -1573,10 +1640,11 @@ impl From<IncreasingParameterInterval> for [f64; 2] {
 }
 
 /// An edge carrier and its admitted parameter endpoints.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(with = "EdgeCarrierWire"))]
 #[serde(try_from = "EdgeCarrierWire", into = "EdgeCarrierWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub enum EdgeCarrier {
     /// Neither a carrier curve nor parameter endpoints.
     Free,
@@ -1681,6 +1749,15 @@ impl EdgeCarrier {
     }
 }
 
+impl From<EdgeCarrier> for EdgeCarrierWire {
+    fn from(carrier: EdgeCarrier) -> Self {
+        Self {
+            curve: carrier.curve().cloned(),
+            param_range: carrier.param_range().map(crate::units::FiniteVector::get),
+        }
+    }
+}
+
 impl TryFrom<EdgeCarrierWire> for EdgeCarrier {
     type Error = &'static str;
     fn try_from(wire: EdgeCarrierWire) -> Result<Self, Self::Error> {
@@ -1698,9 +1775,18 @@ impl crate::structural_order::StructuralOrd for EdgeCarrier {
 }
 
 /// An edge with an optional curve carrier and the vertices that bound it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    cadmpeg_derive::StructuralOrd,
+    cadmpeg_derive::New,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct Edge {
     /// Arena id.
     pub id: EdgeId,
@@ -1720,10 +1806,13 @@ pub struct Edge {
     pub tolerance: Option<crate::scalar::PositiveLength>,
 }
 
+entity_schema!(Edge, Edge);
+
 /// The start and end vertices of an edge.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct EdgeEnds {
     /// Start vertex.
     pub start: VertexId,
@@ -1814,9 +1903,18 @@ impl Edge {
 }
 
 /// A vertex: a topological point referencing a position carrier.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    cadmpeg_derive::StructuralOrd,
+    cadmpeg_derive::New,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct Vertex {
     /// Arena id.
     pub id: VertexId,
@@ -1828,10 +1926,13 @@ pub struct Vertex {
     pub tolerance: Option<crate::scalar::PositiveLength>,
 }
 
+entity_schema!(Vertex, Vertex);
+
 /// A position carrier for a vertex.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "PointWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct Point {
     /// Arena id.
     pub id: PointId,
@@ -1845,6 +1946,8 @@ pub struct Point {
     )]
     pub source_object: Option<crate::provenance::SourceObjectAssociation>,
 }
+
+entity_schema!(Point, Point);
 
 #[derive(Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -2555,23 +2658,26 @@ mod tests {
         let region = geometry.regions[0].clone();
         let shell = geometry.shells[0].id.clone();
         let body = geometry.bodies[0].id.clone();
-        assert!(geometry.complete_shells(&region).is_some());
         assert!(geometry.child_lists().complete_shells(&region).is_some());
         let face = &mut geometry.faces[0];
         let stated = face.loops.stated().cloned().collect::<Vec<_>>();
         face.loops = FaceLoops::PartialUnspecified { loops: stated };
-        assert!(geometry.complete_shells(&region).is_none());
         assert!(geometry.child_lists().complete_shells(&region).is_none());
-        assert!(geometry.complete_shell_faces(&shell).is_some());
+        assert!(geometry
+            .child_lists()
+            .complete_shell_faces(&shell)
+            .is_some());
         geometry.shells[0].unstated = Some(Unstated::Members);
-        assert!(geometry.complete_shell_faces(&shell).is_none());
         assert!(geometry
             .child_lists()
             .complete_shell_faces(&shell)
             .is_none());
         assert_eq!(geometry.stated_shell_faces(&shell).count(), 6);
         geometry.bodies[0].unstated = Some(Unstated::Members);
-        assert!(geometry.complete_body_regions(&body).is_none());
+        assert!(geometry
+            .child_lists()
+            .complete_body_regions(&body)
+            .is_none());
         assert_eq!(geometry.stated_body_regions(&body).count(), 1);
     }
 
@@ -2675,7 +2781,6 @@ pub mod band_seam;
 pub mod body_placement;
 pub mod body_reach;
 pub mod edge_balance;
-mod identity_rewrite;
 pub mod loop_order;
 pub mod owners;
 pub mod radial_rings;
@@ -2683,5 +2788,3 @@ pub mod reversal;
 pub mod shell_components;
 pub mod shell_volume;
 pub mod wire_body;
-
-mod serialization;

@@ -147,7 +147,7 @@ from a conformant file.
 
 **Question.** Which side of a Type 144 boundary encloses the trimmed face when the boundary has no closed parameter-space image, no verified closed curved-surface preimage, and no planar model-space image, or encloses zero area at the sampling resolution?
 
-**Known.** `iges.md` describes how the decoder orients closed parameter-space images (including images unwrapped across integer-period jumps along closed support axes), open parameter-space images closing along a verified degenerate pole, planar model-space images, verified curved-surface model-space preimages, and turning boundaries on single-periodic analytic, NURBS, and procedural supports. For any remaining open, seam-turning, off-surface, or zero-area boundary, and for a zero-area boundary of a Type 108 face, the decoder keeps the source traversal order and charges `iges/topology.boundary-winding-unresolved`.
+**Known.** `iges.md` describes how the decoder orients closed parameter-space images (including images unwrapped across integer-period jumps along closed support axes), open parameter-space images closing along a verified degenerate pole, planar model-space images, verified curved-surface model-space preimages (including loops visiting a single collapsed pole isocurve on a surface closed on exactly one axis), and turning boundaries on single-periodic analytic, NURBS, and procedural supports. For any remaining open, seam-turning, off-surface, or zero-area boundary, and for a zero-area boundary of a Type 108 face, the decoder keeps the source traversal order and charges `iges/topology.boundary-winding-unresolved`.
 
 **Need.** Controlled Type 144 faces with open, single-turning, or nearly degenerate boundary loops opened in receiving CAD systems to establish how each system selects the active region.
 
@@ -157,7 +157,7 @@ from a conformant file.
 
 **Question.** What output and nesting limits bound product occurrence expansion?
 
-**Known.** The decoder stops expansion at a configured output limit and charges `iges/occurrence.expansion-output-truncated` (`reader.rs:804`). It stops at a configured nesting-depth limit and charges `iges/occurrence.expansion-depth-truncated` (`reader.rs:813`).
+**Known.** The decoder stops expansion at a configured output limit and charges `iges/occurrence.expansion-output-truncated`. It stops at a configured nesting-depth limit and charges `iges/occurrence.expansion-depth-truncated`.
 
 **Need.** The largest honest product structure in producer files must establish limits that admit it, or a source rule must bound nesting.
 
@@ -165,7 +165,7 @@ from a conformant file.
 
 **Question.** What disposition applies when a Type 422 attribute table instance states a count that no row grid supports?
 
-**Known.** The decoder charges `iges/parameter.attribute-table-count-unstatable` and skips the attribute rows (`reader.rs:874`). `iges.md` states the Type 322 and Type 422 layout.
+**Known.** The decoder charges `iges/parameter.attribute-table-count-unstatable` once on the instance and skips the attribute rows. `iges.md` states the Type 322 and Type 422 layout.
 
 **Need.** Files with degenerate attribute counts must establish the correct disposition.
 
@@ -247,7 +247,7 @@ from a conformant file.
 
 **Question.** What pins writer output for targets other than IGES 5.3?
 
-**Known.** The encode golden decodes each fixture and re-encodes through the semantic writer with an explicit IGES 5.3 target only (`golden_tests.rs:87-92`). Targets 4.0, 5.0, 5.1, and 5.2 have no encode golden. `iges.md` states all five target profiles.
+**Known.** The encode golden decodes each fixture and re-encodes through the semantic writer with an explicit IGES 5.3 target only. Readback tests in `integration_tests/write_targets.rs` cover the declared version and permitted entity forms at all five targets, and check topology and geometry for supported constructions. Targets 4.0, 5.0, 5.1, and 5.2 have no encode golden.
 
 **Need.** Encode goldens for the remaining targets, or a settled statement that the 5.3 golden pins the shared writer path, must establish coverage.
 

@@ -2,11 +2,11 @@
 
 ### DR-5236. Slots of the sweep definition without a known meaning
 
-**Question.** What do the slots `3`, `4`, `13`, `14`, `16`, `38`, `42`, `47`, `62`, `75`, and `78` of table 13 store, and in which direction does a revolution of less than a full turn go?
+**Question.** What do the slots `3`, `4`, `11`, `13`, `14`, `16`, `38`, `42`, `54`, `62`, `75`, and `78` of table 13 store?
 
-**Known.** Table 13 of a sweep holds the depths of an extrusion in slots `55` and `56`, the angle of a revolution in slot `37`, and `1` in slot `1` where the shape removes material (`ironcad.md` §6.2). Slot `47` holds an angle in shapes whose kernel record has side faces that are not parallel to the profile normal. Slots `13`, `14`, `16`, `38`, and `42` have a value in shapes whose kernel record holds two ACIS SAT streams in place of one, and have no value in other shapes. Slots `62`, `75`, and `78` of a modern table hold the integers `3`, `1`, and `2`. A shape with a value in one of the other slots stays an extrusion or a revolution without operands, and a revolution whose slot `37` is not a full turn stays a revolution without operands. Their kernel records are retained with `ironcad/body.feature-shape-retained`.
+**Known.** Table 13 of a sweep holds the lengths and the draft angle of an extrusion, the angle of a revolution, and `1` in slot `1` where the shape removes material (`ironcad.md` §6.2). Slots `3`, `11`, `13`, `14`, `16`, `38`, `42`, and `54` have a value in shapes whose kernel record holds two ACIS SAT streams in place of one, and have no value in other shapes. In those two-stream records, the first stream is an outer solid and the second stream is an inner solid offset inward by slot `14` (in metres); slot `13` takes small integer values (`1`, `2`, `3`), slot `16` shifts the inner solid along its axis, and slot `54` offsets a conical surface of the inner solid. Slots `62`, `75`, and `78` of a modern table hold the integers `3`, `1`, and `2`. When table `13` holds `slot 13` in `1..=3` and a positive wall thickness in `slot 14` and both streams of the two-stream record meet the part result with opposite senses, the decoder verifies and retains both solids on an unresolved extrusion or revolution with `ironcad:removes` and `ironcad:thickness` rather than projecting a parametric operand. A shape with a value in one of the other slots without a matching two-stream record stays an extrusion or a revolution without operands, and its kernel record stays retained with `ironcad/body.feature-shape-retained`.
 
-**Need.** Save one extruded block, then save it again after a draft of the side faces, after a blend of the start face, after a chamfer of the end face, and after a shell. Save one revolved shape with a turn of 90° and of 270°. Compare table 13 and the kernel record of the shape after each change.
+**Need.** Save one extruded block, then save it again after a blend of the start face, after a chamfer of the end face, and after a shell. Compare table 13 and the kernel record of the shape after each change.
 
 ### DR-5236A. Edges and form of an edge treatment
 
@@ -16,21 +16,13 @@
 
 **Need.** Save a block with a blend on one edge, then on two edges, then with two radii, then with a chamfer in its place. Compare table 17 and the items of the edge treatment with the edges of the part result.
 
-### DR-5236B. Source of a linked shape
+### DR-5236C. Shapes whose stored definition does not give their kernel record
 
-**Question.** Which record names the shape that a linked shape repeats?
+**Question.** Which item gives the face where a sweep end of the kind `2` ends, what do the items of kind `30` and `32` store, and does a nested part that is not the first shape add or remove material?
 
-**Known.** A linked shape of a legacy `Shape Contents` stream has no first item list. Its identifier, its name, and its second item list with the kinds `5` and `4` follow directly after the second item list of the object before it (`ironcad.md` §6.1). It stores its own anchor and placement, and no offset of a kernel record. The decoder states it as a native operation.
+**Known.** After table 13, a sweep stores the kind of each end (`ironcad.md` §6.2). With the kind `2`, the kernel record ends at a face of the part (a tilted plane or a curved cylinder) and not at the stored length. After the two end kinds, each end stores a `u32` count followed by that many `u32` identifiers (`0` when the end kind is `0`, `1` with an identifier when the end kind is `2`); one such identifier matches a `bodyfaceidentifier-eye-attrib` identifier in the part result, while others do not appear in the final result when later features modify or replace the face. In legacy scenes, item `32` of a shell starts with `(1, 1, offset)` and contains parameter table `50` with `slot 1 = 1` and wall thickness in metres in slot `57`, and its kernel record holds the inner cavity solid (`ironcad.md` §6.2). Item `30` of a loft starts with `(1, 1, offset)` and contains parameter table `14` with `slot 1 = 1` when removing material (unset when adding). A nested part stores its placement and no word for the boolean. The decoder types none of these shapes into parametric operands. The decoder verifies and retains the tool solids of legacy lofts, shells, two-stream hollow sweeps, and up-to-face extrusions (`end_kind == 2` with recognized table `13` slots) as unresolved operations when their parameter table is recognized and their kernel record(s) meet the part result; other sweeps, lofts, and shells stay retained with `ironcad/body.feature-shape-retained`.
 
-**Need.** Save a part with one hole, then add one linked copy and one copy that is not linked. Compare the objects of `Shape Contents` and the nodes of `Public Access`.
-
-### DR-5236C. Kernel records that are not the full sweep, and the order of the shapes
-
-**Question.** Which rule shortens the kernel record of a shape below its stored depth, and in which order do the shapes of a part apply when the first stored shape removes material?
-
-**Known.** The kernel record of most shapes is the solid that the profile and the stored depths bound (`ironcad.md` §6.3). The kernel record of a shape can end before the stored depth. The first stored shape of a part can have `1` in slot `1` of table 13, although no shape before it adds material. The decoder types neither shape and retains its kernel record with `ironcad/body.feature-shape-retained`.
-
-**Need.** Save a block with a hole whose depth is larger than the block, then increase the depth of the hole only. Save a part to which the hole is added before the block that it cuts. Compare table 13, the kernel record of the hole, and the order of the objects of `Shape Contents`.
+**Need.** Save a block with a hole up to an inclined face, then move that face. Save a block, then the block after a shell. Save a loft between two squares. Save a part in a part that cuts it, then the same part after the sense is changed. Compare the items of each shape with its kernel record.
 
 ### DR-5236D. Shapes of a version `0x11` scene
 
@@ -110,8 +102,8 @@
 
 **Known.** `ironcad.md` §1.1 identifies scenes both with `Brep Data` and without `Brep Data` (where `Shape Contents` version `0x88` points to ACIS SAT bodies embedded in `Shape Data`). Legacy scenes can also carry empty `Facet Data` and `Contents` streams, and a VBA project (`ironcad.md` §1.8). The decoder reads a project without macro source. It leaves two host parts unread:
 
-- Record `0x01CC` of `VBA Project Data` holds a `u32` that differs between scenes. Several scenes with different project identifiers, names, and paths hold the same value.
-- `Host Project Items` holds the record `0x01F4` = `1` and then seven records, each after a 10-byte prefix: a `u16`, the `u32` `1`, and a `u32`. The records are `0x0208` (the UTF-16LE name `ThisDocument`), `0x021C` (`u32` `1`), `0x021E` (the class `{3DE05005-922D-11CF-AC2E-00A024581E5C}`), `0x0220` (the class `{3DE03008-922D-11CF-AC2E-00A024581E5C}`), `0x0222` (`u16` `3`), `0x0224` (`u16` `0`), and `0x0226` (`u32` `0`). The first word of a prefix has one value for each record. The last word differs between scenes and between records, and is a multiple of 16.
+- Record `0x01CC` of `VBA Project Data` holds a `u32` that differs between scenes. Several scenes with different project identifiers, names, and paths hold the same value; stored values group by legacy `Shape Contents` version (`0x85f1ee4b` with version `0x9d`, and `0x83f4b303` or `0xb1fc96ca` with version `0x9c`).
+- `Host Project Items` holds the record `0x01F4` = `1` and then seven records, each after a 10-byte prefix: a `u16`, the `u32` `1`, and a `u32`. The records are `0x0208` (the UTF-16LE name `ThisDocument`), `0x021C` (`u32` `1`), `0x021E` (the class `{3DE05005-922D-11CF-AC2E-00A024581E5C}`), `0x0220` (the class `{3DE03008-922D-11CF-AC2E-00A024581E5C}`), `0x0222` (`u16` `3`), `0x0224` (`u16` `0`), and `0x0226` (`u32` `0`). The first word of a prefix has one value for each record. The last word differs between scenes and between records, and is a multiple of 16. The decoder validates the fixed tags, counts, and seven records and admits the stream without loss when no extra host item is present, ignoring the 16-byte-aligned prefix words.
 
 Each stream that is not empty and not read is reported as `ironcad/scene.decode-pending`.
 

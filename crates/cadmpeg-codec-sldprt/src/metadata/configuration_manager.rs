@@ -5,8 +5,8 @@ use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::attributes::{AttributeValue, SourceAttribute};
 use cadmpeg_ir::report::loss::LossNote;
 
-use crate::carchive::declaration::declaration_at;
 use crate::container::Section;
+use crate::declaration::declaration_at;
 use crate::layout::configuration_manager_scalar_prefix as prefix;
 
 const TOKEN: &[u8] = b"moConfigurationMgr_c";

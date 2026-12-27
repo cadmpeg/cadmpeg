@@ -2,7 +2,6 @@
 //! Feature dependency graphs, affected ids, and link reconciliation.
 
 use super::super::surfaces::prototypes::unique_surface_prototype_associations;
-use super::super::uniqueness::exactly_one;
 use super::knit::surface_transition_dependencies;
 use crate::container::ContainerScan;
 use crate::decode::build::ir_features::refresh_feature_outputs;
@@ -11,6 +10,7 @@ use crate::decode::sketch_transfer::recipe::{
 };
 use crate::decode::source_carriers::SourceUnitCarriers;
 use crate::feature::rows::agreed_feature_affected_ids;
+use crate::uniqueness::{all_equal, exactly_one};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId as IrFeatureId;
 use cadmpeg_ir::document::CadIr;
@@ -159,7 +159,7 @@ fn agreed_surface_merge_replay_quilt_ids(
     records: &[crate::feature::rows::FeatureSurfaceMergeAffectedIds],
     feature_id: u32,
 ) -> Option<&[u32]> {
-    agreed_ids(
+    all_equal(
         records
             .iter()
             .filter(|record| record.feature_id == feature_id)
@@ -358,7 +358,7 @@ pub(in super::super) fn agreed_feature_replay_geometry_ids(
     records: &[crate::feature::rows::FeatureReplayAffectedIds],
     feature_id: u32,
 ) -> Option<&[u32]> {
-    agreed_ids(
+    all_equal(
         records
             .iter()
             .filter(|record| record.feature_id == feature_id)
@@ -370,7 +370,7 @@ pub(in super::super) fn agreed_feature_replay_edge_ids(
     records: &[crate::feature::rows::FeatureReplayAffectedIds],
     feature_id: u32,
 ) -> Option<&[u32]> {
-    agreed_ids(
+    all_equal(
         records
             .iter()
             .filter(|record| record.feature_id == feature_id)
@@ -460,11 +460,6 @@ pub(in super::super) fn reconciled_dependencies(
         }
     }
     Ok(dependencies)
-}
-
-fn agreed_ids<'a>(mut values: impl Iterator<Item = &'a [u32]>) -> Option<&'a [u32]> {
-    let first = values.next()?;
-    values.all(|value| value == first).then_some(first)
 }
 
 #[cfg(test)]

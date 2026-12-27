@@ -15,10 +15,11 @@ use super::super::memo::{
     WorkAccounting,
 };
 use super::super::{
-    add_owned_states_pending, later_fork_evictions, max_heavy_concurrent_seen,
-    prepare_pending_projection, reset_wave_counters, speculative_reservation_denials,
-    wave_launches, DigestCache, HistorySource, Inputs, PendingOptions, PreparedOutcome, Records,
-    SharedDocumentIds, MAX_DIGEST_CACHE_BYTES,
+    add_owned_states_pending, heavy_concurrency_plan, heavy_inner_workers_for,
+    later_fork_evictions, max_heavy_concurrent_seen, prepare_pending_projection,
+    reset_wave_counters, speculative_reservation_denials, wave_launches, DigestCache,
+    HistorySource, Inputs, PendingOptions, PreparedOutcome, Records, SharedDocumentIds,
+    MAX_DIGEST_CACHE_BYTES,
 };
 use super::memo_and_pending::{
     decode_archive_geometry, lock_perf_counters, make_multi_blob_archive, BULK,
@@ -940,6 +941,7 @@ fn t25_single_heavy_plus_normal_misses_keeps_normal_waves_parallel() {
         digests: DigestCache::default(),
         losses: &mut losses,
         head_consumed: &mut head_consumed,
+        inferred: &mut BTreeSet::new(),
     };
     let walks_par = reader
         .reads(
@@ -987,6 +989,7 @@ fn t25_single_heavy_plus_normal_misses_keeps_normal_waves_parallel() {
         digests: DigestCache::default(),
         losses: &mut losses_1t,
         head_consumed: &mut head_consumed_1t,
+        inferred: &mut BTreeSet::new(),
     };
     let walks_1t = reader_1t
         .reads(
@@ -1174,6 +1177,7 @@ fn multi_heavy_histories_over_64mib_run_concurrent_waves_hit_memo_and_match_1t()
             digests: DigestCache::default(),
             losses: &mut losses,
             head_consumed: &mut head_consumed,
+            inferred: &mut BTreeSet::new(),
         };
         let empty_protected = cadmpeg_f3d_native::history_records::fast_map::FastSet::default();
         let mut spilled = false;
@@ -1295,4 +1299,37 @@ fn multi_heavy_histories_over_64mib_run_concurrent_waves_hit_memo_and_match_1t()
     assert!(!spilled_1t);
     assert_eq!(hits_16t, hits_1t);
     assert_eq!(steps_16t, steps_1t);
+}
+
+#[test]
+fn working_set_bounded_heavy_concurrency_and_inner_workers_coordination() {
+    // 1T or single heavy history stays serial.
+    assert_eq!(heavy_concurrency_plan(1, 8, 64 << 20), (1, 1));
+    assert_eq!(heavy_concurrency_plan(16, 1, 64 << 20), (1, 1));
+
+    // Moderate heavy blobs (4.1 MiB, matching wave_and_pressure): keeps >= 2 concurrent and wave cap 4.
+    let (hc_mod, wc_mod) = heavy_concurrency_plan(16, 17, 4_300_000);
+    assert!((2..=8).contains(&hc_mod));
+    assert_eq!(wc_mod, 4);
+
+    // Large heavy blobs (32 MiB): 512 MiB working-set budget caps concurrency to 2, wave cap 2,
+    // and inner workers coordinate to 8 so 2 x 8 = 16 cores stay saturated.
+    let (hc_large, wc_large) = heavy_concurrency_plan(16, 8, 32 << 20);
+    assert_eq!(hc_large, 2);
+    assert_eq!(wc_large, 2);
+    assert_eq!(heavy_inner_workers_for(16, hc_large), 8);
+
+    // Massive heavy blobs (64 MiB): 512 MiB working-set budget caps concurrency to 1, wave cap 1,
+    // and inner workers coordinate to 8.
+    let (hc_big, wc_big) = heavy_concurrency_plan(16, 8, 64 << 20);
+    assert_eq!(hc_big, 1);
+    assert_eq!(wc_big, 1);
+    assert_eq!(heavy_inner_workers_for(16, hc_big), 8);
+
+    // Extreme blob (>= 128 MiB): caps concurrency and wave cap to 1, giving all inner workers (clamped 8).
+    let (hc_ext, wc_ext) = heavy_concurrency_plan(16, 4, 128 << 20);
+    assert_eq!(hc_ext, 1);
+    assert_eq!(wc_ext, 1);
+    assert_eq!(heavy_inner_workers_for(16, hc_ext), 8);
+    assert_eq!(heavy_inner_workers_for(1, 1), 1);
 }

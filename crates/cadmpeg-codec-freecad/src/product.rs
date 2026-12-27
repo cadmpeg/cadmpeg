@@ -2,10 +2,12 @@
 //! Product containers and link occurrences recovered from the application graph.
 
 use crate::loss::FreecadLossCode;
+use crate::native::document_definition_id;
 use crate::native::frame::FiniteFrame;
 use crate::native::joint::JointRecord;
 use crate::placement::{own_placement_matrix, placement_components};
 use crate::real_list;
+use cadmpeg_core::error::readable;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::ids::Identity;
@@ -467,10 +469,10 @@ fn dropped_element_names(
     if !property.links().is_empty() {
         return Ok(linked_object_names(property.links()));
     }
-    let xml = match ctx.parse_xml(property.xml.text(), "FreeCAD dropped link's element list") {
-        Ok(tree) => tree,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => return Ok(Vec::new()),
+    let Some(xml) =
+        readable(ctx.parse_xml(property.xml.text(), "FreeCAD dropped link's element list"))?
+    else {
+        return Ok(Vec::new());
     };
     Ok(xml
         .root_element()
@@ -787,7 +789,7 @@ impl<'a> Components<'a> {
             .collect::<HashSet<_>>();
         let datum_objects = objects
             .iter()
-            .filter(|object| crate::design::is_datum_object(&object.type_name))
+            .filter(|object| crate::type_names::is_datum_object(&object.type_name))
             .map(|object| object.id().as_str())
             .collect::<HashSet<_>>();
         let link_objects = objects
@@ -1602,15 +1604,6 @@ fn project(
     })
 }
 
-pub(crate) fn document_definition_id() -> Result<ProductDefinitionId, CodecError> {
-    ProductDefinitionId::mint(crate::native::model_id(
-        "product_definition",
-        "document",
-        "root",
-    ))
-    .map_err(CodecError::malformed)
-}
-
 fn external_definition(
     externals: &mut BTreeMap<String, ProductDefinition>,
     document: ExternalDocument,
@@ -1799,10 +1792,7 @@ fn compose_prototype(
             && !placements.content_cycles.contains(prototype)
             && !placements.followed_cycles.contains(prototype);
         if boundary {
-            links.losses.push(FreecadLossCode::FeatureLinkContentAssumed.note(format!("link {} uses the shown elements of array {prototype} as local content; array placement and scale follow LinkTransform, and element placements stay in the content frame", record.object)));
-            if follows {
-                scale = target.scale().unwrap_or([1.0; 3]);
-            }
+            scale = target.scale().unwrap_or([1.0; 3]);
         }
         // A cyclic chain is followed for its placement only, which ends at a link that does not
         // follow its linked object.
@@ -1835,7 +1825,7 @@ fn compose_prototype(
                 record.object
             )));
     }
-    if !follows {
+    if !follows && cyclic {
         return Ok(resolved);
     }
     let nested = match nested {
@@ -1845,21 +1835,39 @@ fn compose_prototype(
             return Ok(resolved);
         }
     };
-    if let Some(owner) = placements.dropped_elements.get(prototype) {
-        resolved.transform = Prototype::Unknown(owner.clone());
-        return Ok(resolved);
-    }
-    if placements.unplaced.contains(prototype) {
-        resolved.transform = Prototype::Unknown(prototype.to_owned());
-        return Ok(resolved);
-    }
-    // The bodies of an own shape are in the frame of its root location, which `placed` holds.
-    let placement = target
-        .filter(|_| !own_shape)
-        .and_then(ProductNodeRecord::local_transform)
-        .map(FiniteFrame::transform)
-        .or_else(|| placements.placed.get(prototype).copied())
-        .unwrap_or_default();
+    // A link that does not follow its linked object leaves out that object's own placement
+    // only. The scale and the content placement of a linked link still apply.
+    let placement = if follows {
+        if let Some(owner) = placements.dropped_elements.get(prototype) {
+            resolved.transform = Prototype::Unknown(owner.clone());
+            return Ok(resolved);
+        }
+        if placements.unplaced.contains(prototype) {
+            resolved.transform = Prototype::Unknown(prototype.to_owned());
+            return Ok(resolved);
+        }
+        // The bodies of an own shape are in the frame of its root location, which `placed` holds.
+        target
+            .filter(|_| !own_shape)
+            .and_then(ProductNodeRecord::local_transform)
+            .map(FiniteFrame::transform)
+            .or_else(|| placements.placed.get(prototype).copied())
+            .unwrap_or_default()
+    } else {
+        let unread_scale = !own_shape
+            && placements.unplaced.contains(prototype)
+            && target.is_some_and(|target| target.scale().is_none())
+            && placements.properties.get(prototype).is_some_and(|owned| {
+                owned
+                    .iter()
+                    .any(|property| matches!(property.name.as_str(), "Scale" | "ScaleVector"))
+            });
+        if unread_scale {
+            resolved.transform = Prototype::Unknown(prototype.to_owned());
+            return Ok(resolved);
+        }
+        Transform::identity()
+    };
     resolved.transform = match placement
         .compose(link_scale_transform(scale)?)
         .and_then(|transform| transform.compose(nested))
@@ -2004,7 +2012,7 @@ impl<'a> ParentMap<'a> {
                         continue;
                     }
                     _ if object.type_name == "PartDesign::Body" => {
-                        match crate::design::body_membership_property(owned) {
+                        match crate::native::body_membership_property(owned) {
                             Some(group) => (
                                 Some(group),
                                 group
@@ -2225,16 +2233,6 @@ pub(crate) fn external_document_reference(
     } else {
         ExternalDocument::document_id(value)
     }
-}
-
-pub(crate) fn multiply(left: [[f64; 4]; 4], right: [[f64; 4]; 4]) -> [[f64; 4]; 4] {
-    std::array::from_fn(|row| {
-        std::array::from_fn(|column| {
-            (0..4)
-                .map(|index| left[row][index] * right[index][column])
-                .sum()
-        })
-    })
 }
 
 fn parse_placement_list(

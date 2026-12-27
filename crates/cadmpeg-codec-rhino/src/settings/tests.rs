@@ -2,8 +2,8 @@
 #![allow(clippy::disallowed_methods)]
 
 use crate::chunks::{ArchiveVersion, BoundedReader};
+use crate::class_wrapper::ClassUserdata;
 use crate::loss::Diagnostics;
-use crate::objects::ClassUserdata;
 use crate::settings;
 use crate::test_support::object_rendering_with_minors;
 use crate::test_support::test_dump::{
@@ -14,7 +14,7 @@ use crate::wire::Uuid;
 fn parse_test_metadata(
     data: &[u8],
     archive: ArchiveVersion,
-    tables: &[crate::container::Table],
+    tables: &[crate::records::Table],
     warnings: &mut Diagnostics,
 ) -> settings::DocumentMetadata {
     let arena = cadmpeg_core::decode::DecodeArena::new();
@@ -33,7 +33,8 @@ fn parse_test_extensions(
     archive: ArchiveVersion,
     parent_id: Option<Uuid>,
 ) -> Result<Vec<settings::LayerPerViewportSettings>, crate::chunks::FramingError> {
-    settings::parse_layer_extensions(payload, descriptor, archive, parent_id)
+    let mut warnings = Diagnostics::new();
+    settings::parse_layer_extensions(payload, descriptor, archive, parent_id, &mut warnings)
 }
 
 const TABLE_FRAMING: usize = 8;
@@ -41,10 +42,10 @@ const TABLE_FRAMING: usize = 8;
 fn metadata_table(
     typecode: u32,
     len: usize,
-    records: Vec<crate::container::Record>,
-) -> crate::container::Table {
+    records: Vec<crate::records::Record>,
+) -> crate::records::Table {
     let record_count = records.len();
-    crate::container::Table::new(
+    crate::records::Table::new(
         typecode,
         0..len + TABLE_FRAMING,
         0..len,
@@ -292,7 +293,7 @@ fn layer_fixture(
     record_count: usize,
     id: [u8; 16],
     userdata: &[u8],
-) -> (Vec<u8>, Vec<crate::container::Table>) {
+) -> (Vec<u8>, Vec<crate::records::Table>) {
     let archive = ArchiveVersion::V8;
     let mut payload = vec![0x1f];
     payload.extend(0_i32.to_le_bytes());
@@ -348,7 +349,7 @@ fn layer_fixture(
         tables.push(metadata_table(
             0x1000_0014,
             0,
-            vec![crate::container::Record::short(0xa000_0026, 0..0, value)],
+            vec![crate::records::Record::short(0xa000_0026, 0..0, value)],
         ));
     }
     tables.push(table);
@@ -523,6 +524,151 @@ fn rendering_attributes_reject_negative_version_minors_at_each_nested_gate() {
             "negative {label} minor was admitted or wrong error: {result:?}"
         );
     }
+}
+
+#[test]
+fn scaled_coordinate_refuses_nonfinite_inputs_and_overflowing_products() {
+    use super::Unscaled;
+    let scale = crate::test_support::millimeter_scale(25.4);
+    for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert_eq!(
+            super::scaled_coordinate(value, scale),
+            Err(Unscaled::NonFinite),
+            "{value}"
+        );
+    }
+    assert_eq!(
+        super::scaled_coordinate(2.0, scale),
+        Ok(crate::test_support::finite(50.8))
+    );
+
+    let huge = crate::test_support::millimeter_scale(f64::MAX);
+    assert_eq!(
+        super::scaled_coordinate(f64::MAX, huge),
+        Err(Unscaled::Overflow)
+    );
+    assert_eq!(
+        super::scaled_point([1.0, f64::MAX, 0.0], huge),
+        Err(Unscaled::Overflow)
+    );
+    assert_eq!(
+        super::scaled_point([1.0, f64::MAX, f64::NAN], huge),
+        Err(Unscaled::NonFinite)
+    );
+}
+
+#[test]
+fn layer_extensions_checks_nested_anonymous_checksums() {
+    let archive = ArchiveVersion::V5;
+    let mut entry_body = 1_i32.to_le_bytes().to_vec();
+    entry_body.extend(2_i32.to_le_bytes());
+    entry_body.extend(0_u32.to_le_bytes());
+    let mut entry = crc_chunk(archive, 0x4000_8000, &entry_body);
+    let mut outer_body = 1_i32.to_le_bytes().to_vec();
+    outer_body.extend(0_i32.to_le_bytes());
+    outer_body.extend(1_i32.to_le_bytes());
+    let entry_start = outer_body.len();
+    outer_body.extend(&entry);
+    let entry_end = outer_body.len();
+    let valid = crate::test_support::test_dump::crc_chunk_excluding(
+        archive,
+        0x4000_8000,
+        &outer_body,
+        std::slice::from_ref(&(entry_start..entry_end)),
+    );
+    let make_descriptor = |len: usize| ClassUserdata {
+        range: 0..len,
+        version: (2, 2),
+        class_uuid: settings::LAYER_EXTENSIONS,
+        item_uuid: settings::LAYER_EXTENSIONS,
+        copy_count: 1,
+        transform_range: 0..0,
+        application_uuid: None,
+        save_context: None,
+        payload_range: 0..len,
+    };
+    let mut warnings = Diagnostics::new();
+    settings::parse_layer_extensions(
+        &valid,
+        &make_descriptor(valid.len()),
+        archive,
+        None,
+        &mut warnings,
+    )
+    .expect("valid layer extensions");
+    assert!(warnings.is_empty(), "{warnings:?}");
+
+    let entry_crc = entry.len() - 1;
+    entry[entry_crc] ^= 1;
+    let mut bad_entry_body = 1_i32.to_le_bytes().to_vec();
+    bad_entry_body.extend(0_i32.to_le_bytes());
+    bad_entry_body.extend(1_i32.to_le_bytes());
+    bad_entry_body.extend(&entry);
+    let bad_entry = crate::test_support::test_dump::crc_chunk_excluding(
+        archive,
+        0x4000_8000,
+        &bad_entry_body,
+        std::slice::from_ref(&(entry_start..entry_end)),
+    );
+    let mut warnings = Diagnostics::new();
+    settings::parse_layer_extensions(
+        &bad_entry,
+        &make_descriptor(bad_entry.len()),
+        archive,
+        None,
+        &mut warnings,
+    )
+    .expect("bad entry CRC still parses");
+    assert_eq!(
+        warnings
+            .iter()
+            .filter(|w| w.code == Some(crate::loss::RhinoLossCode::IntegrityFailure))
+            .count(),
+        1
+    );
+
+    let mut bad_outer = valid;
+    let last = bad_outer.len() - 1;
+    bad_outer[last] ^= 1;
+    let mut warnings = Diagnostics::new();
+    settings::parse_layer_extensions(
+        &bad_outer,
+        &make_descriptor(bad_outer.len()),
+        archive,
+        None,
+        &mut warnings,
+    )
+    .expect("bad outer CRC still parses");
+    assert_eq!(
+        warnings
+            .iter()
+            .filter(|w| w.code == Some(crate::loss::RhinoLossCode::IntegrityFailure))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn anonymous_settings_payload_checksum_mismatch_warns() {
+    let archive = ArchiveVersion::V5;
+    let mut body = 1_i32.to_le_bytes().to_vec();
+    body.extend(0_i32.to_le_bytes());
+    body.extend(0_i32.to_le_bytes());
+    body.extend(0_i32.to_le_bytes());
+    let mut bytes = crc_chunk(archive, 0x4000_8000, &body);
+    let last = bytes.len() - 1;
+    bytes[last] ^= 1;
+    let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("reader");
+    let mut warnings = Diagnostics::new();
+    settings::parse_subd_display_parameters(&bytes, &mut reader, archive, &mut warnings)
+        .expect("bad CRC still parses");
+    assert_eq!(
+        warnings
+            .iter()
+            .filter(|w| w.code == Some(crate::loss::RhinoLossCode::IntegrityFailure))
+            .count(),
+        1
+    );
 }
 
 mod embedded_records;

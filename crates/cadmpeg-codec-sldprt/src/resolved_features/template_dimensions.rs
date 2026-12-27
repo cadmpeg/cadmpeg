@@ -12,8 +12,10 @@ use std::collections::HashMap;
 
 use cadmpeg_core::decode::View;
 
-use super::sheet_classes::{BODY_CLASS, GAUGE_TABLE_CLASS, TEMPLATE_CLASS};
-use crate::records::{Feature, FeatureHistory, FeatureInputLane, ObjectId};
+use super::lane_objects::{from_object, scalar};
+use super::stream_votes::StreamVotes;
+use crate::records::{Feature, FeatureHistory, FeatureInputLane};
+use crate::sheet_classes::{BODY_CLASS, GAUGE_TABLE_CLASS, TEMPLATE_CLASS};
 
 const RADIUS_NAME: &str = "D1";
 const BODY_THICKNESS_NAME: &str = "D7";
@@ -34,15 +36,10 @@ pub(crate) struct TemplateDimensions {
     pub(crate) radius: Option<f64>,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-struct Reading {
-    thickness: Option<u64>,
-    radius: Option<u64>,
-}
-
 pub(crate) fn read(
     histories: &[FeatureHistory],
     lanes: &[FeatureInputLane],
+    votes: &StreamVotes,
 ) -> Vec<TemplateDimensions> {
     let mut templates = Vec::new();
     for history in histories {
@@ -57,67 +54,32 @@ pub(crate) fn read(
             };
             let readings = lanes
                 .iter()
-                .filter_map(|lane| lane_reading(lane, feature, source, &by_source))
+                .filter_map(|lane| Some((lane, template_window(lane, source, &by_source)?)))
                 .collect::<Vec<_>>();
-            let stated = agreed(&readings);
+            let windows = readings.iter();
+            let radii = readings.iter();
             templates.push(TemplateDimensions {
                 feature: feature.id.clone(),
-                thickness: stated.thickness.map(f64::from_bits),
-                radius: stated.radius.map(f64::from_bits),
+                thickness: votes.stored(windows.map(|(lane, window)| (*lane, thickness(window)))),
+                radius: votes
+                    .stored(radii.map(|(lane, _)| (*lane, scalar(lane, feature, RADIUS_NAME)))),
             });
         }
     }
     templates
 }
 
-fn agreed(readings: &[Reading]) -> Reading {
-    let Some((first, rest)) = readings.split_first() else {
-        return Reading::default();
-    };
-    Reading {
-        thickness: first
-            .thickness
-            .filter(|_| rest.iter().all(|other| other.thickness == first.thickness)),
-        radius: first
-            .radius
-            .filter(|_| rest.iter().all(|other| other.radius == first.radius)),
-    }
-}
-
-fn lane_reading(
-    lane: &FeatureInputLane,
-    feature: &Feature,
+fn template_window<'a>(
+    lane: &'a FeatureInputLane,
     source: u32,
     by_source: &HashMap<u32, Option<&Feature>>,
-) -> Option<Reading> {
-    let mut first = HashMap::<u32, u64>::new();
-    for name in &lane.names {
-        if let Some(id) = name.object_id.and_then(ObjectId::value) {
-            first
-                .entry(id)
-                .and_modify(|offset| *offset = (*offset).min(name.offset))
-                .or_insert(name.offset);
-        }
-    }
-    let start = *first.get(&source)?;
-    let mut order = first
-        .into_iter()
-        .map(|(id, offset)| (offset, id))
-        .collect::<Vec<_>>();
-    order.sort_unstable();
-    let at = order.iter().position(|&(_, id)| id == source)?;
-    let end = match order[at + 1..]
+) -> Option<&'a [u8]> {
+    let (start, after) = from_object(lane, source)?;
+    let end = after
         .iter()
         .find(|&&(_, id)| !is_gauge_table(by_source, id))
-    {
-        Some(&(offset, _)) => usize::try_from(offset).ok()?,
-        None => lane.native_payload.len(),
-    };
-    let window = lane.native_payload.get(usize::try_from(start).ok()?..end)?;
-    Some(Reading {
-        thickness: thickness(window).map(f64::to_bits),
-        radius: scalar(lane, feature, RADIUS_NAME).map(f64::to_bits),
-    })
+        .map_or(lane.native_payload.len(), |&(offset, _)| offset);
+    lane.native_payload.get(start..end)
 }
 
 fn is_gauge_table(by_source: &HashMap<u32, Option<&Feature>>, id: u32) -> bool {
@@ -163,6 +125,7 @@ pub(crate) fn same_length(a: f64, b: f64) -> bool {
 pub(crate) fn body_thicknesses(
     histories: &[FeatureHistory],
     lanes: &[FeatureInputLane],
+    votes: &StreamVotes,
 ) -> HashMap<String, f64> {
     let mut thicknesses = HashMap::new();
     for feature in histories
@@ -170,40 +133,12 @@ pub(crate) fn body_thicknesses(
         .flat_map(|history| &history.features)
         .filter(|feature| feature.input_class.as_deref() == Some(BODY_CLASS))
     {
-        let mut values = lanes
-            .iter()
-            .filter_map(|lane| scalar(lane, feature, BODY_THICKNESS_NAME).map(f64::to_bits));
-        let Some(first) = values.next() else {
-            continue;
-        };
-        if values.all(|other| other == first) {
-            thicknesses.insert(feature.id.clone(), f64::from_bits(first));
-        }
+        let values = lanes.iter();
+        let thickness =
+            votes.stored(values.map(|lane| (lane, scalar(lane, feature, BODY_THICKNESS_NAME))));
+        thicknesses.extend(thickness.map(|thickness| (feature.id.clone(), thickness)));
     }
     thicknesses
-}
-
-fn scalar(lane: &FeatureInputLane, feature: &Feature, name: &str) -> Option<f64> {
-    let names = lane
-        .names
-        .iter()
-        .map(|entry| (entry.id.as_str(), entry.value.as_str()))
-        .collect::<HashMap<_, _>>();
-    let mut found: Option<u64> = None;
-    for record in &lane.scalars {
-        if record.feature_ref.as_deref() != Some(feature.id.as_str())
-            || names.get(record.name.as_str()) != Some(&name)
-        {
-            continue;
-        }
-        let bits = record.value?.get().to_bits();
-        match found {
-            None => found = Some(bits),
-            Some(prior) if prior == bits => {}
-            Some(_) => return None,
-        }
-    }
-    found.map(f64::from_bits)
 }
 
 #[cfg(test)]
@@ -212,7 +147,7 @@ mod tests {
     use crate::test_support::history::classed_feature;
 
     use super::*;
-    use crate::records::{FeatureInputName, FeatureInputScalar, FeatureInputScalarRole};
+    use crate::records::{FeatureInputName, FeatureInputScalar, FeatureInputScalarRole, ObjectId};
     use cadmpeg_ir::scalar::FiniteReal;
 
     fn history() -> FeatureHistory {
@@ -287,11 +222,26 @@ mod tests {
     }
 
     #[test]
-    fn lanes_that_disagree_state_nothing() {
+    fn the_active_configuration_decides_where_the_lanes_disagree() {
+        let mut second = lane(stream([0.003; 4]), vec![("D1", 0.0015)]);
+        second.id = "second".into();
+        second.configuration = Some("1".into());
+        let lanes = [lane(stream([0.0025; 4]), vec![("D1", 0.0015)]), second];
+        for (active, thickness) in [(None, None), (Some(1), Some(0.003))] {
+            let found = read(&[history()], &lanes, &StreamVotes::new(active));
+            assert_eq!(found[0].thickness, thickness);
+            assert_eq!(found[0].radius, Some(0.0015));
+        }
+    }
+
+    #[test]
+    fn a_lane_without_a_value_leaves_it_to_the_lanes_that_store_it() {
         let first = lane(stream([0.0025; 4]), vec![("D1", 0.0015)]);
-        let second = lane(stream([0.003; 4]), vec![("D1", 0.0015)]);
-        let found = read(&[history()], &[first, second]);
-        assert_eq!(found[0].thickness, None);
-        assert_eq!(found[0].radius, Some(0.0015));
+        let silent = lane(vec![7; 60], Vec::new());
+        for lanes in [[first.clone(), silent.clone()], [silent, first]] {
+            let found = read(&[history()], &lanes, &StreamVotes::default());
+            assert_eq!(found[0].thickness, Some(0.0025));
+            assert_eq!(found[0].radius, Some(0.0015));
+        }
     }
 }

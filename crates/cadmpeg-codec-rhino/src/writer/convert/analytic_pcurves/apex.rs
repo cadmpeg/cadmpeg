@@ -5,19 +5,19 @@
 use std::f64::consts::TAU;
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
-use cadmpeg_ir::codec::write::parameter_line::ParameterLine;
+use cadmpeg_ir::design::regions::linear_form::Side;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
-use cadmpeg_ir::geometry::SurfaceGeometry;
+use cadmpeg_ir::geometry::revolved::RevolvedProfile;
 use cadmpeg_ir::ids::{CoedgeId, EdgeId, LoopId, VertexId};
-use cadmpeg_ir::index::{ModelIndex, StandardIndex};
+use cadmpeg_ir::index::StandardIndex;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::{
     Coedge, Edge, EdgeCarrier, EdgeEnds, Face, LoopBoundary, LoopRing, Sense,
 };
+use cadmpeg_lower::parameter_line::ParameterLine;
 
-use super::{chained, coedge_trace, is_bare_ring, joint_tolerance, position, Line, Trace};
+use super::{is_bare_ring, position, stated_write_tolerance, FaceChart, Path, Trace};
 use crate::writer::EPS_WRITE_DEGENERATE;
 
 pub(in crate::writer) struct ApexTrim {
@@ -58,12 +58,11 @@ impl Apex {
 
 pub(super) fn trim(
     ctx: &DecodeContext<'_>,
-    index: &ModelIndex<'_>,
+    chart: &FaceChart<'_, '_>,
     face: &Face,
-    surface: &SurfaceGeometry,
-    form: &RevolvedForm,
     face_loops: &[Vec<&Coedge>],
 ) -> Result<Option<(Vec<Trace>, Apex)>, ResourceLimit> {
+    let FaceChart { index, form, .. } = chart;
     let RevolvedProfile::Ruled { radius, slope, .. } = form.profile else {
         return Ok(None);
     };
@@ -79,12 +78,12 @@ pub(super) fn trim(
     }
     let mut traced = Vec::with_capacity(coedges.len() + 1);
     for coedge in coedges {
-        let Ok(trace @ Trace::Line(_)) = coedge_trace(ctx, index, surface, form, coedge)? else {
-            return Ok(None);
-        };
-        traced.push(trace);
+        match chart.trace(ctx, coedge)? {
+            Ok(trace) if trace.is_line() => traced.push(trace),
+            _ => return Ok(None),
+        }
     }
-    let tolerance = joint_tolerance(index.ir());
+    let tolerance = stated_write_tolerance(None, index.ir());
     let height = -radius / slope;
     let apex = Point3::new(
         form.origin.x + form.z.x * height,
@@ -141,23 +140,8 @@ pub(super) fn trim(
     let offsets = traced
         .iter()
         .flat_map(Trace::ends)
-        .map(|point| point.v - height)
-        .collect::<Vec<_>>();
-    let side = offsets
-        .iter()
-        .copied()
-        .fold(0.0_f64, |far, offset| {
-            if offset.abs() > far.abs() {
-                offset
-            } else {
-                far
-            }
-        })
-        .signum();
-    if offsets
-        .iter()
-        .any(|offset| offset * side < -EPS_WRITE_DEGENERATE)
-    {
+        .map(|point| point.v - height);
+    if Side::of_values(offsets, EPS_WRITE_DEGENERATE) == Side::Both {
         return Ok(None);
     }
     let ids = || -> Option<(EdgeId, CoedgeId)> {
@@ -183,18 +167,19 @@ pub(super) fn trim(
     let [_, arrival] = traced[*junction].ends();
     traced.insert(
         junction + 1,
-        Trace::Line(Line {
+        Trace {
             coedge: coedge_id.clone(),
             sense: Sense::Forward,
-            image: ParameterLine::new(
+            tolerance,
+            path: Path::Line(ParameterLine::new(
                 [0.0, travel.abs()],
                 0.0,
                 Point2::new(arrival.u, height),
                 Point2::new(-travel.signum(), 0.0),
-            ),
-        }),
+            )),
+        },
     );
-    let Some(chain) = chained(index.ir(), form, traced) else {
+    let Ok(chain) = chart.chained(traced) else {
         return Ok(None);
     };
     let mut ring = coedges
@@ -212,20 +197,17 @@ pub(super) fn trim(
             loop_: (*loop_id).clone(),
             ring,
             edge: Edge {
-                id: edge_id.clone(),
-                carrier: EdgeCarrier::unbounded(None),
                 ends: Some(EdgeEnds::new(vertex.clone(), vertex.clone())),
                 tolerance: PositiveLength::new(*distance),
+                ..Edge::new(edge_id.clone(), EdgeCarrier::unbounded(None))
             },
-            coedge: Coedge {
-                id: coedge_id.clone(),
-                owner_loop: (*loop_id).clone(),
-                edge: edge_id,
-                radial_next: coedge_id,
-                sense: Sense::Forward,
-                pcurves: Vec::new(),
-                use_curve: None,
-            },
+            coedge: Coedge::new(
+                coedge_id.clone(),
+                (*loop_id).clone(),
+                edge_id,
+                coedge_id,
+                Sense::Forward,
+            ),
             vertex: vertex.clone(),
         },
     )))

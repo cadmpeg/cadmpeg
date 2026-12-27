@@ -11,10 +11,10 @@ use crate::feature::tests::{
     work_point,
 };
 use crate::feature::{
-    ClassId, FeatureInventory, PmDcFeatureLabel, PmDcFeaturePropertyKind, PmDcFeatureTerminator,
-    PmDcFeatureTerminatorPayload, FEATURE_LABEL_TYPE, FEATURE_TYPE, ORIGIN_FOLDER_TYPE,
-    USER_COORDINATE_SYSTEM_TYPE,
+    FeatureInventory, PmDcFeaturePropertyKind, PmDcFeatureTerminator, PmDcFeatureTerminatorPayload,
+    FEATURE_TYPE, ORIGIN_FOLDER_TYPE, USER_COORDINATE_SYSTEM_TYPE,
 };
+use crate::label::{ClassId, PmDcFeatureLabel, FEATURE_LABEL_TYPE};
 use crate::record_identity::{Located, RecordIdentity, RecordTypeId};
 
 const EXTRUSION: ClassId = crate::feature::EXTRUSION_CLASS_ID;
@@ -51,10 +51,6 @@ fn model_root(ordinal: u32, segment_name: &str) -> PmDcModelRoot {
 
 fn design() -> DesignInventory {
     DesignInventory {
-        parameters: Vec::new(),
-        expressions: Vec::new(),
-        units: Vec::new(),
-        parameter_tables: Vec::new(),
         model_roots: vec![
             model_root(20, "MbBRepSegment"),
             model_root(0, "PmBRepSegment"),
@@ -69,10 +65,7 @@ fn design() -> DesignInventory {
                 role: BrepSegmentRole::FlatPattern,
             },
         ],
-        issues: Vec::new(),
-        opaque_base_units: std::collections::HashMap::default(),
-        assembly: crate::design::AssemblyDesignRecords::default(),
-        display_units: crate::design::DocumentDisplayUnits::default(),
+        ..DesignInventory::default()
     }
 }
 
@@ -118,29 +111,11 @@ fn feature(ordinal: u32, flags: u32) -> crate::feature::PmDcFeature {
 }
 
 fn sketch(ordinal: u32) -> crate::sketch::PmDcSketch {
-    Located::new(
-        crate::sketch::PmDcSketchPayload {
-            save_version_major: 19,
-            header: test_header(),
-            state: 0,
-            count_value: 0,
-            entities: crate::pmdc::PmDcReferenceList::new(8, None, Vec::new())
-                .expect("empty entity list"),
-            transform: reference(0),
-            direction: reference(0),
-            values: [0; 2],
-            auxiliary: None,
-        },
-        RecordTypeId::try_from("114d8790d011f8d10008cabc0663dc09".to_owned()).expect("sketch type"),
-        token(),
-        ordinal,
-    )
+    crate::test_support::sketch_curves::empty_sketch(19, ordinal, [0, 0])
 }
 
 fn inventory() -> (FeatureInventory, Vec<crate::sketch::PmDcSketch>) {
     let inventory = FeatureInventory {
-        edge_inputs: crate::feature::edge_selection::EdgeInventory::default(),
-        record_types: std::collections::HashMap::new(),
         features: vec![
             feature(2, 0x6200),
             feature(4, 0x6604),
@@ -148,11 +123,7 @@ fn inventory() -> (FeatureInventory, Vec<crate::sketch::PmDcSketch>) {
             feature(11, 0x6200),
             feature(21, 0x6200),
         ],
-        pattern_features: Vec::new(),
-        pattern_operands: crate::feature::pattern::Operands::default(),
         terminators: vec![terminator(5), terminator(22)],
-        dimensions: Vec::new(),
-        properties: Vec::new(),
         labels: vec![
             label(
                 100,
@@ -181,10 +152,6 @@ fn inventory() -> (FeatureInventory, Vec<crate::sketch::PmDcSketch>) {
             ),
             label(107, 21, "Definition1", EXTRUSION, &[]),
         ],
-        entity_style_links: Vec::new(),
-        kernel_entity_links: Vec::new(),
-        work_planes: Vec::new(),
-        issues: Vec::new(),
         ..Default::default()
     };
     (inventory, vec![sketch(7), sketch(10)])
@@ -267,19 +234,8 @@ fn project_work_planes(
     sketches: Vec<crate::sketch::PmDcSketch>,
 ) -> crate::feature::FeatureProjection {
     let sketch_inventory = crate::sketch::SketchInventory {
-        projection_links: Vec::new(),
-        edge_items: Vec::new(),
-        selector_sources: Vec::new(),
         sketches,
-        entities: Vec::new(),
-        transforms: Vec::new(),
-        directions: Vec::new(),
-        constraints: Vec::new(),
-        text_members: Vec::new(),
-        patterns: Vec::new(),
-        block_definitions: Vec::new(),
-        block_folders: Vec::new(),
-        issues: Vec::new(),
+        ..crate::sketch::SketchInventory::default()
     };
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())

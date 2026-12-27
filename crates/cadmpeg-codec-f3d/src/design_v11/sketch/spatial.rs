@@ -89,16 +89,10 @@ pub(super) fn restate(
                 false
             });
         out.spatial_entities.push(SketchEntity {
-            id: entity.id().clone(),
-            sketch: record.id.clone(),
-            definition,
-            roles: Vec::new(),
             construction: Some(construction),
-            centerline: None,
-            native: None,
             native_options: scope.incidence.point_options(entity.native_ref.as_deref()),
-            source_settings: NativeOptions::new(),
             native_ref: entity.native_ref.clone().and_then(native_record_id),
+            ..SketchEntity::new(entity.id().clone(), record.id.clone(), definition)
         });
     }
     derived.charge(&record.id.to_string(), losses);
@@ -123,22 +117,24 @@ pub(super) fn restate(
         let measured = id.as_ref().and_then(|_| {
             let parameter = kind.parameter()?;
             let quantity = match kind {
-                Kind::Native { .. } => scope.records.stored_quantity(parameter)?,
+                Kind::Native { .. } => scope.native_quantity(parameter)?,
                 _ => stated.quantity().unwrap_or(Quantity::LENGTH),
             };
             Some((parameter, quantity))
         });
         let reference = constraint.driving == Some(false);
-        let value = measured.and_then(|(parameter, quantity)| {
-            let (bound, value) = dimension(parameter, quantity, reference, owner, scope, out);
-            if !bound {
-                losses.push(F3dLossCode::DesignSketchDimensionUnbound.note(format!(
-                    "spatial sketch dimension {} binds no design parameter of its scope; it states the value its parameter record stores, or no value",
-                    constraint.id
-                )));
+        let (bound, value) = match measured {
+            Some((parameter, quantity)) => {
+                dimension(parameter, quantity, reference, owner, scope, out)
             }
-            value
-        });
+            None => (kind.parameter().is_none(), None),
+        };
+        if id.is_some() && !bound {
+            losses.push(F3dLossCode::DesignSketchDimensionUnbound.note(format!(
+                "spatial sketch dimension {} binds no design parameter of its scope; it states the value its parameter record stores, or no value",
+                constraint.id
+            )));
+        }
         let typed = id
             .as_ref()
             .and_then(|_| stated.typed(&mut places, value.as_ref(), reference));
@@ -177,21 +173,23 @@ pub(super) fn restate(
         );
     }
     out.spatial.push(SpatialSketch {
-        id: record.id.clone(),
-        owner: owner.clone(),
         name: record.name.clone(),
-        solve: SketchSolve {
-            state: None,
-            status: EvaluationStatus::Current,
-        },
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
         native_ref: record.native_ref.clone().and_then(native_record_id),
+        ..SpatialSketch::new(
+            record.id.clone(),
+            owner.clone(),
+            SketchSolve::new(EvaluationStatus::Current),
+        )
     });
 }
 
 fn curve(geometry: &Geometry) -> Result<SpatialCurve, &'static str> {
-    let bounded = |carrier, range| SpatialCurve::Bounded(BoundedCurve { carrier, range });
+    let bounded = |carrier, range| {
+        SpatialCurve::Bounded(BoundedCurve {
+            range,
+            ..BoundedCurve::new(carrier)
+        })
+    };
     let circle = |center: FinitePoint3,
                   normal: &UnitVector3,
                   reference: &UnitVector3,

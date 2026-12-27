@@ -16,9 +16,9 @@ use crate::decode;
 use crate::loss::F3dLossCode;
 use crate::writer::primitives::f3d_native;
 use crate::writer::read_written_document;
-use cadmpeg_asm::nurbs::reader::LEN_TO_MM;
-use cadmpeg_ir::codec::write::edits::DesignEdit;
+use cadmpeg_asm::units::LEN_TO_MM;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_lower::edits::DesignEdit;
 pub(crate) mod design;
 pub(crate) mod edits;
 mod geometry;
@@ -335,12 +335,9 @@ pub(crate) fn write_semantic<'c: 'a, 'a>(
         .geometry
         .pcurves
         .clone_from(&target.geometry.pcurves);
-    let mut bodies = BTreeMap::new();
-    for body in &target.geometry.bodies {
-        bodies.entry(body.id.as_str()).or_insert(body);
-    }
+    let records = cadmpeg_ir::index::records::TopologyRecords::new(&target.geometry);
     for body in &mut supported_target.geometry.bodies {
-        if let Some(candidate) = bodies.get(body.id.as_str()) {
+        if let Some(candidate) = records.bodies(body.id.as_str()) {
             body.transform = candidate.transform;
             body.color = candidate.color;
             body.visible = candidate.visible;

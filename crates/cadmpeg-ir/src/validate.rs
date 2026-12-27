@@ -17,7 +17,6 @@ use crate::report::{
 use crate::source_fidelity::SourceFidelity;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::CodecError;
-use std::collections::BTreeMap;
 
 /// Narrow admissibility predicates as documented `Check` subsets.
 #[doc(hidden)]
@@ -25,11 +24,11 @@ pub mod admit;
 pub use pmi::PmiContexts;
 mod annotations_native;
 mod appearance_attributes;
-pub(crate) mod carriers_parameterization;
+mod carriers_parameterization;
 pub(crate) mod design;
 mod drawings;
 pub(crate) mod evaluation_cycles;
-pub mod geometry_consistency;
+mod geometry_consistency;
 mod geometry_payloads;
 mod identity_order;
 mod native_links;
@@ -58,14 +57,6 @@ use topology::graphs::{
 };
 use topology::procedural_owners::check_procedural_owners;
 use topology::{check_subdivision_schemes, check_tolerances, check_topology_tolerances};
-
-fn by_id<'a, T>(records: &'a [T], id: impl Fn(&'a T) -> &'a str) -> BTreeMap<&'a str, &'a T> {
-    let mut index = BTreeMap::new();
-    for record in records {
-        index.entry(id(record)).or_insert(record);
-    }
-    index
-}
 
 /// Whether `message` names the record `id`: holds it as a word of its own,
 /// which punctuation can enclose.
@@ -130,6 +121,7 @@ fn record_related_finding(
 #[derive(Clone, Copy)]
 enum Scope<'r> {
     All,
+    ErrorsOnly,
     Route(&'r admit::Admission),
     Verdict(&'r admit::Admission),
 }
@@ -137,16 +129,20 @@ enum Scope<'r> {
 impl Scope<'_> {
     fn runs(self, families: &[&str]) -> bool {
         match self {
-            Self::All => true,
+            Self::All | Self::ErrorsOnly => true,
             Self::Route(route) | Self::Verdict(route) => {
                 families.iter().any(|family| route.lists_family(family))
             }
         }
     }
 
+    fn errors_only(self) -> bool {
+        matches!(self, Self::ErrorsOnly)
+    }
+
     fn decided(self, findings: &[Finding]) -> bool {
         match self {
-            Self::All | Self::Route(_) => false,
+            Self::All | Self::ErrorsOnly | Self::Route(_) => false,
             Self::Verdict(route) => findings
                 .iter()
                 .any(|finding| finding.severity >= Severity::Error && route.admits(finding)),
@@ -508,18 +504,18 @@ fn warm_shared(
     }
 }
 
-fn validate_model_with_index<'ir>(
+fn validate_model_findings_with_index<'ir>(
     ctx: &DecodeContext<'_>,
     ir: &'ir CadIr,
     ids: &crate::index::ModelIndex<'ir>,
     scope: Scope<'_>,
-) -> Result<ValidationReport, CodecError> {
+) -> Result<Vec<Finding>, CodecError> {
     let _depth = ctx.enter_nested("IR neutral validation")?;
     let _running = Running::enter(None);
     ids.warm_geometry();
 
     let mut findings = Vec::new();
-    let design_records = std::sync::Arc::new(design::records::DesignRecords::new(ir));
+    let design_records = std::sync::Arc::new(crate::queries::design::DesignRecords::new(ir));
     let state_records: std::sync::OnceLock<std::sync::Arc<design::states::States<'_>>> =
         std::sync::OnceLock::new();
     let states = || -> &std::sync::Arc<design::states::States<'_>> {
@@ -583,7 +579,7 @@ fn validate_model_with_index<'ir>(
                 ctx,
                 ids,
                 ids.native_view(),
-                true,
+                !scope.errors_only(),
                 scope,
                 Some(nested_schedule),
                 findings,
@@ -668,6 +664,16 @@ fn validate_model_with_index<'ir>(
         .first(),
     ];
     run_passes(ctx, scope, passes, record_count(ir), &mut findings)?;
+    Ok(findings)
+}
+
+fn validate_model_with_index<'ir>(
+    ctx: &DecodeContext<'_>,
+    ir: &'ir CadIr,
+    ids: &crate::index::ModelIndex<'ir>,
+    scope: Scope<'_>,
+) -> Result<ValidationReport, CodecError> {
+    let findings = validate_model_findings_with_index(ctx, ir, ids, scope)?;
 
     Ok(ValidationReport {
         coverage: ValidationCoverage::for_document(ir),
@@ -702,7 +708,7 @@ fn check_topology_rules(
             check_closed_edges(ir, findings);
         }),
         Pass::plain(&["topology"], move |findings| {
-            check_shell_connectivity(index, findings, item_workers);
+            check_shell_connectivity(index, findings);
         })
         .first(),
         Pass::plain(&["topology"], move |findings| {
@@ -713,7 +719,9 @@ fn check_topology_rules(
         })
         .first(),
         Pass::plain(&["topology"], move |findings| {
-            check_partial_topology(ir, findings);
+            if !scope.errors_only() {
+                check_partial_topology(ir, findings);
+            }
         }),
         Pass::plain(&["topology"], move |findings| {
             check_wire_topology(ir, findings, item_workers);
@@ -749,7 +757,9 @@ fn check_topology_rules(
             if caches && !superseded() {
                 check_procedural_support_consistency(ctx, index, &evaluations, findings)?;
             }
-            evaluations.report(findings);
+            if !scope.errors_only() {
+                evaluations.report(findings);
+            }
             Ok(())
         })
         .first(),
@@ -926,6 +936,19 @@ pub fn validate_neutral_for_decode(
 ) -> Result<ValidationReport, CodecError> {
     let index = crate::index::ModelIndex::build(ir);
     validate_neutral_with_index_for_decode(ctx, ir, &index)
+}
+
+/// Validate a neutral model for error-severity findings only using the caller's
+/// resource policy, skipping warning/info-only passes, coverage synthesis, and
+/// native-arena census counts.
+pub fn validate_neutral_errors_for_decode(
+    ctx: &DecodeContext<'_>,
+    ir: &CadIr,
+) -> Result<Vec<Finding>, CodecError> {
+    let index = crate::index::ModelIndex::build(ir);
+    let mut findings = validate_model_findings_with_index(ctx, ir, &index, Scope::ErrorsOnly)?;
+    findings.retain(|finding| finding.severity >= Severity::Error);
+    Ok(findings)
 }
 
 /// Validate a neutral model using the caller's resource policy and a prebuilt

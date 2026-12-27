@@ -16,15 +16,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::design::container::{Container, OrderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
-use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::names::{CodecName, InstanceIndex};
 use cadmpeg_ir::design::ops::assembly::{ComponentInstance, ComponentPattern};
 use cadmpeg_ir::design::ops::shared::{PatternLayout, Spacing};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
-use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::{
     Anchor, Members, OccurrencePath, OrderedSelection, PathStep, PickContext, PickTarget, Picked,
     Picks, Selection, StepRef,
@@ -34,7 +31,7 @@ use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Unstated;
 
-use crate::features::{charge_legacy_operands, feature_id, holds_assumed_class};
+use crate::feature_list::{charge_legacy_operands, feature_id, holds_assumed_class};
 use crate::layout::{asm_pattern, asm_pattern_occurrence};
 use crate::loss::SolidEdgeLossCode;
 use crate::patterns::sketch_layout;
@@ -105,24 +102,17 @@ fn copy_list(bytes: &[u8]) -> Option<Vec<u32>> {
 
 fn seed_selection(seed: &OccurrenceId) -> Result<OrderedSelection, String> {
     let pick = Picked {
-        target: PickTarget::Component,
-        context: Some(PickContext::Occurrence(OccurrencePath(vec![PathStep {
-            occurrence: StepRef::Occurrence(seed.clone()),
-            configuration: None,
-        }]))),
-        native: None,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
+        context: Some(PickContext::Occurrence(OccurrencePath(vec![
+            PathStep::new(StepRef::Occurrence(seed.clone())),
+        ]))),
+        ..Picked::new(PickTarget::Component)
     };
-    Ok(Selection {
-        at: Anchor::Input,
-        picks: Picks::Named(
+    Ok(Selection::new(
+        Anchor::Input,
+        Picks::Named(
             Members::new(vec![pick]).map_err(|_| "the seed selection is invalid".to_owned())?,
         ),
-        native: None,
-    })
+    ))
 }
 
 fn layout_profile(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Option<u32> {
@@ -163,8 +153,7 @@ fn pattern_layout(
 ) -> Result<PatternLayout, String> {
     let parameters = word(object, asm_pattern::LAYOUT, "layout")?;
     let parameters = cluster
-        .object(parameters)
-        .filter(|found| types.class_name(found.form, found.flags) == Some(PATTERN_2D_CLASS))
+        .object_of_class(types, parameters, PATTERN_2D_CLASS)
         .ok_or_else(|| format!("the layout object {parameters:#x} is not a {PATTERN_2D_CLASS}"))?;
     let profile = layout_profile(cluster, types, parameters.id)
         .ok_or_else(|| "no layout profile holds the pattern parameters".to_owned())?;
@@ -209,8 +198,7 @@ fn read_copy(
     circular: bool,
 ) -> Result<(u32, [u32; 2]), String> {
     let copy = cluster
-        .object(id)
-        .filter(|found| types.class_name(found.form, found.flags) == Some(COPY_CLASS))
+        .object_of_class(types, id, COPY_CLASS)
         .ok_or_else(|| format!("the copy {id:#x} is not a {COPY_CLASS}"))?;
     let reference = word(&copy, asm_pattern_occurrence::REFERENCE, "reference")?;
     let first = word(&copy, asm_pattern_occurrence::FIRST_INDEX, "first index")?;
@@ -301,31 +289,22 @@ fn read_pattern(
             continue;
         };
         instances.push(ComponentInstance {
-            index: InstanceIndex(coordinates),
             occurrences: vec![occurrence.clone()],
+            ..ComponentInstance::new(InstanceIndex(coordinates))
         });
     }
     Ok(Feature {
-        id: feature_id(object.id),
-        name: None,
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation: FeatureOperation::ComponentPattern(Box::new(ComponentPattern {
-                seeds: seed_selection(seed)?,
-                layout,
-                instances,
-                native_options,
-                source_settings: NativeOptions::new(),
-            })),
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
         unstated,
-        native_ref: None,
+        ..Feature::new(
+            feature_id(object.id),
+            FeatureDefinition::new(FeatureOperation::ComponentPattern(Box::new(
+                ComponentPattern {
+                    instances,
+                    native_options,
+                    ..ComponentPattern::new(seed_selection(seed)?, layout)
+                },
+            ))),
+        )
     })
 }
 
@@ -359,24 +338,12 @@ pub(super) fn project(
     if features.is_empty() {
         return;
     }
-    let id = ContainerId::from(cadmpeg_ir::ids::Identity::compose(
-        &cadmpeg_ir::identity_namespace!("solidedge", "model", "container"),
+    super::push_timeline_container(
+        ir,
+        root,
         cadmpeg_ir::identity_key!("assembly-patterns"),
-    ));
-    ir.design.containers.push(Container::Ordered {
-        id: id.clone(),
-        name: None,
-        kind: OrderedKind::Timeline,
-        members: features
-            .iter()
-            .map(|feature| Member::Feature(feature.id.clone()))
-            .collect(),
-        folders: Vec::new(),
-        rollback: None,
-        placement: None,
-    });
-    ir.scope_entry(root).roots.push(id);
-    ir.design.features.extend(features);
+        features,
+    );
 }
 
 #[cfg(test)]

@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::knot_lane::A8KnotLane;
-use crate::families::knot_lane::{KnotLane, SplineAxis};
+use crate::families::knot_lane::{surface_limits_resolve, KnotLane, SplineAxis};
 use crate::families::object_frames::{is_child_run, object_stream_frames, ObjectFrame};
 use crate::math::distance;
 use crate::wire::bytes::{compact_int, f64_le, f64_point, read_f64_array};
 #[cfg(test)]
 use crate::wire::records::consolidated_records;
 use crate::wire::records::{
-    family_frames_from_records, physical_offset, ConsolidatedFamily, ConsolidatedFrame,
-    ConsolidatedRecord, SourceExtent,
+    family_frames_from_records, ConsolidatedFamily, ConsolidatedFrame, ConsolidatedRecord,
+    LogicalExtents, SourceExtent,
 };
 use crate::wire::tokens::object_ref;
 use cadmpeg_core::decode::{u64_from_index, View};
@@ -86,6 +86,7 @@ type ExtrapolationDescriptor = (u32, Option<u32>);
 struct SurfaceTail {
     parameters: [f64; 8],
     from_first_patch: bool,
+    patches: [u32; 4],
     descriptors: Option<[ExtrapolationDescriptor; 2]>,
     continuation: Vec<f64>,
     flags: [u8; 3],
@@ -176,6 +177,7 @@ fn surface_tail(data: &[u8], at: usize, end: usize, owner: TailOwner) -> Option<
     (fixed_suffix || tail_len >= layout::LEN && descriptors.is_some()).then_some(SurfaceTail {
         parameters,
         from_first_patch,
+        patches: controls,
         descriptors,
         continuation,
         flags,
@@ -1134,6 +1136,28 @@ pub(in crate::families) fn a5_rolling_curve_on_construction_radius(
         .find(|jet| jet.extended_v_end.is_none())
 }
 
+pub(in crate::families) fn a5_rolling_curve_from_record_in_sources(
+    data: &[u8],
+    sources: &[Vec<SourceExtent>],
+    record: &ConsolidatedRecord,
+    owned: bool,
+    construction_radius: Option<f64>,
+) -> Option<A5FreeformCurve> {
+    if record.family() != ConsolidatedFamily::A || record.class() != 0x32 {
+        return None;
+    }
+    let payload = record.payload_bytes(data, sources)?;
+    let check_header = data.get(record.byte_offset()) == Some(&0xa5);
+    parse_a5_curve_payload(
+        &payload,
+        record.byte_offset(),
+        record.header_token(),
+        check_header,
+        owned,
+        construction_radius,
+    )
+}
+
 fn a5_rolling_curves<'a>(
     data: &'a [u8],
     records: &'a [ConsolidatedRecord],
@@ -1150,13 +1174,28 @@ fn parse_a5_curve(
     owned: bool,
     construction_radius: Option<f64>,
 ) -> Option<A5FreeformCurve> {
-    let ConsolidatedFrame {
-        pos,
-        payload,
-        end,
-        header_token,
-    } = frame;
-    data.get(frame.payload..frame.end)?;
+    let check_header = data.get(frame.pos) == Some(&0xa5);
+    parse_a5_curve_payload(
+        data.get(frame.payload..frame.end)?,
+        frame.pos,
+        frame.header_token,
+        check_header,
+        owned,
+        construction_radius,
+    )
+}
+
+fn parse_a5_curve_payload(
+    data: &[u8],
+    source_pos: usize,
+    header_token: u32,
+    check_header: bool,
+    owned: bool,
+    construction_radius: Option<f64>,
+) -> Option<A5FreeformCurve> {
+    let pos = source_pos;
+    let payload = 0;
+    let end = data.len();
 
     let A5CurveLayout {
         count,
@@ -1166,7 +1205,7 @@ fn parse_a5_curve(
         chart_v_end: (chart_v_end, extended_v_end),
         tail_flag_inferred,
     } = (|| {
-        if data.get(pos) == Some(&0xa5) {
+        if check_header {
             let header_byte = u8::try_from(header_token).ok()?;
             a5_int(header_byte)?;
         }
@@ -1762,8 +1801,13 @@ fn parse_object_stream_pcurve(data: &[u8], frame: &ObjectFrame) -> Option<A8Pcur
         let ddu = scan_finite(&mut at)?;
         let ddv = scan_finite(&mut at)?;
         let range = [f64_le(data, at)?, f64_le(data, at + 8)?];
+        let knots = [f64_le(data, knot_start)?.get(), previous_knot?.get()];
         at += 16;
-        if data.get(at) != Some(&0x07) || mode % 4 != 1 || range[0] >= range[1] || end != at + 1 {
+        if data.get(at) != Some(&0x07)
+            || mode % 4 != 1
+            || !crate::math::range_in_knots(range.map(FiniteReal::get), knots)
+            || end != at + 1
+        {
             return None;
         }
         Some((
@@ -1836,39 +1880,12 @@ pub(in crate::families) fn a8_surfaces_in_sources(
 ) -> Result<Vec<FreeformSurface>, CodecError> {
     let mut surfaces = Vec::new();
     for source in sources {
-        let mut length = 0usize;
-        let mut contiguous = true;
-        let mut physical_end = None;
-        for extent in source {
-            let range = extent.range();
-            if data.get(range.clone()).is_none() {
-                return Err(CodecError::malformed(
-                    "A8 source extent is outside the image",
-                ));
-            }
-            contiguous &= physical_end.is_none_or(|end| end == range.start);
-            physical_end = Some(range.end);
-            length = length
-                .checked_add(range.len())
-                .ok_or_else(|| CodecError::malformed("A8 logical source length overflow"))?;
-        }
-        let Some(first) = source.first() else {
-            continue;
-        };
-        let physical = |offset: usize| physical_offset(source, offset).unwrap_or(offset);
-        let decoded = if contiguous {
-            a8_surfaces_located(
-                &data[first.range().start..physical_end.unwrap_or(first.range().start)],
-                &physical,
-                refusal,
-            )?
-        } else {
-            let mut bytes = Vec::new();
-            for extent in source {
-                bytes.extend_from_slice(&data[extent.range()]);
-            }
-            a8_surfaces_located(&bytes, &physical, refusal)?
-        };
+        let extents = LogicalExtents::of_source(source)?;
+        let bytes = extents
+            .read_all(data)
+            .ok_or_else(|| CodecError::malformed("A8 source extent is outside the image"))?;
+        let physical = |offset: usize| extents.physical(offset).unwrap_or(offset);
+        let decoded = a8_surfaces_located(&bytes, &physical, refusal)?;
         for mut surface in decoded {
             surface.pos = physical(surface.pos);
             surfaces.push(surface);
@@ -1944,9 +1961,6 @@ pub(in crate::families) fn a5_owned_surfaces_from_records(
     a5_surfaces_in_scope(data, records, refusal, true)
 }
 
-const TERMINAL_SPAN_DOMAIN_TOLERANCE: f64 = 1.0e-6;
-const IDENTITY_AFFINE_SCALE_TOLERANCE: f64 = 1.0e-12;
-
 pub(in crate::families) fn a5_surface_from_record_in_sources(
     data: &[u8],
     sources: &[Vec<crate::wire::records::SourceExtent>],
@@ -2021,10 +2035,9 @@ fn a5_surface_with_offset(
     let Some(u_distinct_count) = a5_distinct_count(data, &mut at) else {
         return Ok(None);
     };
-    let Some(next) = a5_array_marker(data, at, owned, u_degree, u_distinct_count) else {
+    let Some(u_leading) = a5_array_marker(data, &mut at, owned, u_degree, u_distinct_count) else {
         return Ok(None);
     };
-    at = next;
     let Some(u_distinct) = a5_distinct_values(data, &mut at, u_distinct_count, end) else {
         return Ok(None);
     };
@@ -2035,10 +2048,9 @@ fn a5_surface_with_offset(
     let Some(v_distinct_count) = a5_distinct_count(data, &mut at) else {
         return Ok(None);
     };
-    let Some(next) = a5_array_marker(data, at, owned, v_degree, v_distinct_count) else {
+    let Some(v_leading) = a5_array_marker(data, &mut at, owned, v_degree, v_distinct_count) else {
         return Ok(None);
     };
-    at = next;
     let Some(v_distinct) = a5_distinct_values(data, &mut at, v_distinct_count, end) else {
         return Ok(None);
     };
@@ -2051,20 +2063,21 @@ fn a5_surface_with_offset(
     {
         return Ok(None);
     }
-    let axis = |degree, knots| {
+    let axis = |degree, knots, first_active| {
         SplineAxis::with_implied_multiplicities(
             degree,
             KnotLane {
                 knots,
-                first_active: 0,
+                first_active,
             },
         )
     };
-    let (Some(u_axis), Some(v_axis)) = (axis(u_degree, u_distinct), axis(v_degree, v_distinct))
-    else {
+    let (Some(u_axis), Some(v_axis)) = (
+        axis(u_degree, u_distinct, u_leading),
+        axis(v_degree, v_distinct, v_leading),
+    ) else {
         return Ok(None);
     };
-    let (u_distinct, v_distinct) = (&u_axis.lane.knots, &v_axis.lane.knots);
     let (u_count, v_count) = (u_axis.pole_count, v_axis.pole_count);
     let Some(poles) = crate::nurbs_surface_control_count(u_count, v_count) else {
         return Ok(None);
@@ -2119,30 +2132,8 @@ fn a5_surface_with_offset(
         _ => return Ok(None),
     };
     let parameters = tail.parameters;
-    let full_limits = [
-        u_distinct[0],
-        u_distinct[u_distinct.len() - 1],
-        v_distinct[0],
-        v_distinct[v_distinct.len() - 1],
-    ];
-    let u_last_span = u_distinct[u_distinct.len() - 1] - u_distinct[u_distinct.len() - 2];
-    let v_last_span = v_distinct[v_distinct.len() - 1] - v_distinct[v_distinct.len() - 2];
-    let u_scale = 1.0_f64
-        .max(u_distinct[u_distinct.len() - 1].abs())
-        .max(u_distinct[u_distinct.len() - 2].abs());
-    let v_scale = 1.0_f64
-        .max(v_distinct[v_distinct.len() - 1].abs())
-        .max(v_distinct[v_distinct.len() - 2].abs());
-    let matches_terminal_span = parameters[0] == 0.0
-        && (parameters[1] - u_last_span).abs() <= TERMINAL_SPAN_DOMAIN_TOLERANCE * u_scale
-        && parameters[2] == 0.0
-        && (parameters[3] - v_last_span).abs() <= TERMINAL_SPAN_DOMAIN_TOLERANCE * v_scale;
-    let identity_affine = (parameters[4] - 1.0).abs() <= IDENTITY_AFFINE_SCALE_TOLERANCE
-        && parameters[5] == 0.0
-        && (parameters[6] - 1.0).abs() <= IDENTITY_AFFINE_SCALE_TOLERANCE
-        && parameters[7] == 0.0;
-    let identity_chart =
-        (parameters[..4] == full_limits || matches_terminal_span) && identity_affine;
+    let limits_resolve =
+        surface_limits_resolve([&u_axis.lane, &v_axis.lane], tail.patches, &parameters);
     let control_points = grid_rows(control_points, v_count)?;
     let weights = weights
         .map(|values| grid_rows(values, v_count))
@@ -2171,7 +2162,7 @@ fn a5_surface_with_offset(
             [u_axis.inferred_degree, v_axis.inferred_degree],
         );
     }
-    if geometry.is_some() && !identity_chart {
+    if geometry.is_some() && !limits_resolve {
         refusal.push_surface_parameters_not_transferred(source_offset, parameters);
     }
     let extrapolation = tail.descriptors.filter(|descriptors| {
@@ -2511,20 +2502,22 @@ fn a5_distinct_count(bytes: &[u8], at: &mut usize) -> Option<usize> {
     usize::try_from(compact_int(bytes, at)?).ok()
 }
 
+/// Read an array marker, and return the count of knots before the first patch.
 fn a5_array_marker(
     bytes: &[u8],
-    at: usize,
+    at: &mut usize,
     owned: bool,
     degree: u32,
     distinct_count: usize,
 ) -> Option<usize> {
-    match bytes.get(at..at + 2) {
-        Some([0x0c, ..]) => Some(at + 1),
-        Some([0x0e, ..]) if owned && degree == 1 && distinct_count == 2 => Some(at + 1),
-        Some([0x08, 0x05 | 0x09 | 0x0d | 0x11 | 0x15]) => Some(at + 2),
-        Some([0x08, code]) if owned && code % 4 == 1 => Some(at + 2),
-        _ => None,
-    }
+    let (width, leading) = match bytes.get(*at..*at + 2)? {
+        [0x0c, ..] => (1, 0),
+        [0x0e, ..] if owned && degree == 1 && distinct_count == 2 => (1, 0),
+        &[0x08, code] if code % 4 == 1 && (owned || (0x05..=0x15).contains(&code)) => (2, code / 4),
+        _ => return None,
+    };
+    *at += width;
+    Some(usize::from(leading))
 }
 
 fn a5_distinct_values(bytes: &[u8], at: &mut usize, count: usize, end: usize) -> Option<Vec<f64>> {

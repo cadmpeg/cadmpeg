@@ -484,16 +484,13 @@ fn a_base_at_the_current_position_cannot_share_different_spline_bytes() {
         .regions
         .push(Region::new(region.clone(), body(7).id, vec![shell.clone()]));
     geometry.shells.push(Shell::new(shell.clone(), region));
-    geometry.faces.push(Face {
-        id: mint::<FaceId>("inventor:brep:entity#10"),
+    geometry.faces.push(Face::new(
+        mint::<FaceId>("inventor:brep:entity#10"),
         shell,
-        surface: geometry.surfaces[0].id.clone(),
-        sense: Sense::Forward,
-        loops: FaceLoops::Unspecified { loops: Vec::new() },
-        name: None,
-        color: None,
-        tolerance: None,
-    });
+        geometry.surfaces[0].id.clone(),
+        Sense::Forward,
+        FaceLoops::Unspecified { loops: Vec::new() },
+    ));
     ir.geometry = geometry.clone();
     state.unknowns = vec![spline(&[4, 5, 6])];
     let (losses, retained) = project_over(

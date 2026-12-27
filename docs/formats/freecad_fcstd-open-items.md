@@ -57,13 +57,13 @@ and colors, and with a line format on two edges whose positions differ, at a vie
 
 **Need.** A source rule or a specimen with deep location chains near either cap must settle the reduction order and the truncation point. Until then the neutral occurrence set is an implementation-capped selection.
 
-**Note.** QA sweep locations: `crates/cadmpeg-codec-freecad/src/brep/location_identity.rs:11-13,54-95` and `crates/cadmpeg-codec-freecad/src/topology_transfer.rs:131-141`. This is the FreeCAD analogue of the unrecorded selection threshold in ASM GC-34.
+**Note.** QA sweep locations: `crates/cadmpeg-codec-freecad/src/brep/location_identity.rs:11-13,54-95` and `crates/cadmpeg-codec-freecad/src/brep/topology_transfer.rs:131-141`. This is the FreeCAD analogue of the unrecorded selection threshold in ASM GC-34.
 
 ## TD-4065. Equal-matrix edge pcurves without a matching native location chain
 
 **Question.** Which pcurve applies when an edge stores multiple parameter-space curves whose evaluated transforms yield equal matrices, but none matches the native location chain of the owning face?
 
-**Known.** `crates/cadmpeg-codec-freecad/src/topology_transfer.rs:1885-1904` omits the pcurve and emits `fcstd/pcurve.location-ambiguous` when equal-matrix candidates share no matching native location chain.
+**Known.** When no candidate matches the owning face's native location chain, `crates/cadmpeg-codec-freecad/src/brep/topology_transfer.rs` selects a single equal-matrix candidate whose reduced chain matches after removing exact-identity elementary datums. Otherwise, `select_pcurve_representation` omits the pcurve and emits `fcstd/pcurve.location-ambiguous`.
 
 **Need.** A saved shape whose edge stores equal-matrix pcurves under distinct location chains, together with the surface binding that FreeCAD selects on reopen.
 
@@ -71,7 +71,7 @@ and colors, and with a line format on two edges whose positions differ, at a vie
 
 **Question.** How does FreeCAD assign per-face materials when a provider's `ShapeAppearance` material list length differs from the number of mapped `Face` subelements?
 
-**Known.** A stored list of more than one record has one record per placed face. A list of six stands on a shape of five face records, one of which the shell uses at two locations. When the counts differ, the decoder retains the native list, withholds the neutral face override, and emits `fcstd/appearance.topology-color-count-mismatch` with both counts. A list of several records on a shape with no mapped face has the count 0. `DiffuseColor`, `LineColorArray`, and `PointColorArray` follow the same rule.
+**Known.** A stored list of more than one record has one record per placed face. A list of six stands on a shape of five face records, one of which the shell uses at two locations. When the mapped count is nonzero, a uniform list of identical entries applies to the whole shape even when its length differs from the mapped count (for `ShapeAppearance`, to each body of the shape; for `DiffuseColor`, `LineColorArray`, and `PointColorArray`, to each mapped subelement). When the entries differ and the counts disagree, or when a list of several records stands on a shape with no mapped face (count 0), the decoder retains the native list, withholds the neutral face override, and emits `fcstd/appearance.topology-color-count-mismatch` with both counts. `DiffuseColor`, `LineColorArray`, and `PointColorArray` follow the same rule.
 
 **Need.** Saved objects (such as arrayed or patterned shapes) whose `ShapeAppearance` length is smaller or larger than the mapped face count, compared against the rendered per-face colors after reopen.
 
@@ -257,7 +257,7 @@ that identify the side of the travel.
 - `NormalToEdge` at a fraction below 0 or above 1.
 - `NormalToEdge` with a vertex as a second reference, and with a whole object or a datum line as the reference.
 - `TangentPlane` on a cone, a sphere, a torus, and a B-spline face, with a vertex that is not on the face, and with the vertex as the first reference.
-- `InertialCS` and the other modes that have no role in the decoder.
+- `InertialCS` on shapes with faces or curved edges, and the other modes that have no role in the decoder.
 
 ## EX-4065C. Feature output bodies absent from design state records
 
@@ -433,31 +433,19 @@ the linked file, which the decoder does not open (`freecad_fcstd-coverage.md`).
 
 **Note.** Each of these objects is a native feature and emits `fcstd/feature.native-kind-retained`. A filled object that a step takes as its profile is a sketch of its stored curves, which do not follow these values, and emits `fcstd/design.draft-outline-as-curves`.
 
-## AP-5233A. Nested link array and subelement content
+## AP-5233A. Numbered link subelements
 
-**Question.** Which local content frame and numbered topology order apply when
-an `App::Link` targets an array link or a link with subelement selectors?
+**Question.** Which topology order numbers the `FaceN` and `SolidN` selectors of a link?
 
-**Known.** A link array can store `ElementList` objects or `PlacementList` and
-`ScaleList` values. `ShowElement` selects the carrier. `VisibilityList` stores
-per-element visibility. A local `LinkedObject` can hold numbered subelement
-selectors. No committed document establishes the composition of these carriers
-through a link to an array, or through a link to a subelement link.
+**Known.** A local `LinkedObject` can hold numbered subelement selectors.
+`corpus/freecad_fcstd/fixtures/link_arrays.FCStd` holds a link to `Face1` and a link to `Solid2` of a
+compound of two solids. The file does not state which stored face or solid a number selects.
 
-**Need.** Save nested link arrays with
-`corpus/freecad_fcstd/fixtures/author_link_array_fixture.py`. Compare three
-separately placed elements with the middle element hidden, both values of
-`ShowElement`, both values of the outer `LinkTransform`, nonunit array and
-element scales, and a third link. Compare a link to `Face1` and a link to
-`Solid2` of a compound of two solids. Repeat after an element placement edit,
-a count change, a hidden-element change, and a cache-free reopen.
+**Need.** Saved links to later faces of a shape whose faces are shared or reversed, each with a
+second document that stores the selected face alone.
 
-**Note.** The decoder assumes that array and element scales compose in link
-order, that an outer `LinkTransform` controls the array root frame and scale
-while element frames remain content, and that numbered faces and solids use
-depth-first source topology order with symbolic location identity. It emits
-`feature.link-content-assumed`. It restricts supported selectors before topology
-transfer. An absent or unsupported selector emits
+**Conflict.** None.
+
+**Note.** The decoder numbers faces and solids in depth-first order of the stored shape and emits
+`feature.link-content-assumed`. An absent or unsupported selector emits
 `feature.link-subelement-unresolved` and selects no whole-object substitute.
-An empty stored shape does not terminate a content chain. Cycles are detected
-before content resolution and select no guessed content in either object order.

@@ -193,6 +193,8 @@ fn projection(outcome: Outcome) -> PreparedScopeProjection {
         losses: outcome.losses,
         head_consumed: BTreeMap::new(),
         pairs: BTreeMap::new(),
+        unbound: BTreeMap::new(),
+        inferred: BTreeSet::new(),
     }
 }
 
@@ -825,11 +827,6 @@ fn a_body_that_the_item_of_its_component_ends_and_no_state_holds_charges_a_loss(
         (9, body("hidden", None).id),
     ]);
     let evaluation = |bodies: Vec<Body>| Evaluation {
-        id: evaluation_id(STREAM, 10).expect("an evaluation id"),
-        scope: design.scope.definition.clone(),
-        configuration: None,
-        of: after("a"),
-        status: EvaluationStatus::Current,
         content: Some(cadmpeg_ir::design::evaluation::StateContent {
             base: StateBase::Current(design.scope.at.clone()),
             delta: StateDelta {
@@ -840,7 +837,12 @@ fn a_body_that_the_item_of_its_component_ends_and_no_state_holds_charges_a_loss(
                 ..StateDelta::default()
             },
         }),
-        native_ref: None,
+        ..Evaluation::new(
+            evaluation_id(STREAM, 10).expect("an evaluation id"),
+            design.scope.definition.clone(),
+            after("a"),
+            EvaluationStatus::Current,
+        )
     };
     let charged = |creating: &[usize], bodies: Vec<Body>| {
         let evals = [evaluation(bodies)];
@@ -903,6 +905,7 @@ fn a_suppressed_item_takes_no_state_of_the_components_it_creates() {
                 digests: crate::design_v11::states::DigestCache::default(),
                 losses: &mut Vec::new(),
                 head_consumed: &mut BTreeMap::new(),
+                inferred: &mut BTreeSet::new(),
             };
             let member = &design.scope.members[1];
             let entry = reader

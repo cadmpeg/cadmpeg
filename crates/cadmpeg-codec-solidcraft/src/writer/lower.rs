@@ -5,23 +5,27 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{u64_from_index, ResourceLimits};
+use cadmpeg_core::graph::dependency_order;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::taken_names::TakenNames;
-use cadmpeg_ir::codec::write::parameter_table::{parameter_table, NoExpression};
 use cadmpeg_ir::codec::write::{dependency_cycle_broken, parameter_flattened, parameter_renamed};
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::edit::state_view::ResolvedState;
-use cadmpeg_ir::design::edit::{cache_value, ConfiguredFeature, ConfiguredParameter};
+use cadmpeg_ir::design::expr_eval::cache_value;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId, SketchId};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
 use cadmpeg_ir::design::refs::{Evaluated, Position};
 use cadmpeg_ir::design::scope::DesignScope;
-use cadmpeg_ir::design::timeline::Timelines;
+use cadmpeg_ir::design::timeline::{ScopeTimeline, Timelines};
 use cadmpeg_ir::design::units::{UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::edit::{
+    ConfiguredFeature, ConfiguredParameter, DependencyEdgeKind, DependencyNode,
+};
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
+use cadmpeg_ir::queries::state_view::ResolvedState;
+use cadmpeg_lower::parameter_table::{parameter_table, NoExpression};
 
 use super::expr::{self, Names, Rendered};
 
@@ -42,15 +46,21 @@ pub(super) struct SplitFaceMeta {
 
 #[derive(Default)]
 pub(super) struct Lineage {
-    pub body_counter: u64,
+    pub body_counter: crate::body_counter::BodyCounter<FeatureId>,
     pub active_bodies: Vec<String>,
     pub feature_bodies: BTreeMap<FeatureId, String>,
     pub body_ids: BTreeMap<BodyId, String>,
     pub datum_planes: BTreeMap<FeatureId, u64>,
     pub datum_plane_frames: BTreeMap<FeatureId, PlaneFrame>,
+    /// The distances, as expressions of parameters, of the datum planes that
+    /// are offsets of an origin plane.
+    pub datum_offsets: BTreeMap<FeatureId, String>,
     pub splits: BTreeMap<FeatureId, SplitFaceMeta>,
     pub losses: RefCell<Vec<cadmpeg_ir::report::loss::LossNote>>,
     pub sketch_frames: BTreeMap<SketchId, ([f64; 3], [f64; 3])>,
+    /// The normals of the sketches whose record states a plane that no edit
+    /// turns.
+    pub fixed_normals: BTreeMap<SketchId, [f64; 3]>,
     pub producers: BTreeMap<FeatureId, ProducerMeta>,
     /// Only emitted parameters have names. A missing binding must fail at
     /// the consuming feature so the builder can try a stored-state cut.
@@ -62,12 +72,6 @@ pub(super) struct Lineage {
     pub unavailable_bodies: BTreeSet<String>,
     /// Features whose bodies, faces, or edges a later feature cannot reference.
     pub unavailable_features: BTreeSet<FeatureId>,
-    /// A pattern allocated a number of bodies this writer cannot count, so a
-    /// later `new_body` cannot choose the next `BodyN`.
-    pub body_counter_unavailable: bool,
-    /// A pattern allocated bodies this writer does not list in `active_bodies`.
-    /// A later pick must not fall back to the one body that is still listed.
-    pub has_untracked_bodies: bool,
     /// A feature that the writer left out made or changed a body, so the one
     /// body in `active_bodies` can be another than an unread pick means.
     pub omits_bodies: bool,
@@ -112,6 +116,12 @@ impl ProducerMeta {
 }
 
 impl Lineage {
+    /// Notes that the document has no record of `feature`.
+    pub(super) fn leave_out(&mut self, feature: &FeatureId) {
+        self.features.remove(feature);
+        self.unavailable_features.insert(feature.clone());
+    }
+
     pub(super) fn require_body(&self, body: &str) -> Result<(), CodecError> {
         if self.unavailable_bodies.contains(body) {
             Err(refuse(format!(
@@ -180,9 +190,9 @@ impl Lineage {
     }
 
     pub(super) fn sole_active_body(&self) -> Result<Option<&String>, CodecError> {
-        if self.has_untracked_bodies {
+        if self.body_counter.is_uncounted() {
             return Err(refuse(
-                "SolidCraft body set is untracked after a pattern that allocates bodies",
+                "SolidCraft body set is untracked after a feature that allocates bodies",
             ));
         }
         self.refuse_omitted_candidate()?;
@@ -203,7 +213,7 @@ impl Lineage {
     }
 
     pub(super) fn refuse_untargeted(&self) -> Result<(), CodecError> {
-        if self.unavailable_bodies.is_empty() && !self.has_untracked_bodies {
+        if self.unavailable_bodies.is_empty() && !self.body_counter.is_uncounted() {
             return Ok(());
         }
         Err(refuse(
@@ -236,6 +246,19 @@ pub(super) struct LoweredDesign {
     pub lineage: Lineage,
     pub parameters: Vec<LoweredParameter>,
     pub features: Vec<LoweredFeature>,
+    pub order: Order,
+}
+
+/// Where the order of the features comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Order {
+    /// The containers state it, or it changes no body.
+    Stated,
+    /// An unordered container holds features that make or change bodies. Each
+    /// feature stands after those that it reads.
+    Derived,
+    /// The features cannot stand in one timeline, for this reason.
+    Unusable(&'static str),
 }
 
 fn refuse(message: impl Into<String>) -> CodecError {
@@ -426,8 +449,7 @@ fn placed_features<'a>(
     timelines: &Timelines<'a>,
     states: &BTreeMap<FeatureId, ConfiguredFeature>,
     scope: &'a DesignScope,
-) -> Result<Vec<Placed<'a>>, CodecError> {
-    let unordered = || refuse("an unordered container has no SolidCraft timeline order");
+) -> Result<(Vec<Placed<'a>>, Order), CodecError> {
     let features = ir
         .design
         .features
@@ -438,19 +460,8 @@ fn placed_features<'a>(
     if let Some(problem) = timeline.problems.first() {
         return Err(refuse(problem.to_string()));
     }
-    let is_group = |at: usize| {
-        matches!(
-            timeline.containers[at].container,
-            Container::Unordered { .. }
-        )
-    };
-    if timeline.containers.iter().any(|held| {
-        matches!(held.container, Container::Unstated { .. })
-            || held.parent.is_some_and(|(at, _)| is_group(at))
-    }) {
-        return Err(unordered());
-    }
-    timeline
+    let mut order = Order::Stated;
+    let mut placed = timeline
         .features
         .iter()
         .map(|placed| {
@@ -461,7 +472,10 @@ fn placed_features<'a>(
                 .get(&feature.id)
                 .and_then(|state| state.definition.as_ref())
                 .unwrap_or(&feature.definition);
-            if is_group(placed.container)
+            let in_group = timeline
+                .around(placed)
+                .any(|(container, _)| matches!(container, Container::Unordered { .. }));
+            if in_group
                 && !matches!(
                     definition.operation,
                     FeatureOperation::Sketch(_)
@@ -470,7 +484,7 @@ fn placed_features<'a>(
                         | FeatureOperation::Joint(_)
                 )
             {
-                return Err(unordered());
+                order = Order::Derived;
             }
             Ok(Placed {
                 feature,
@@ -486,7 +500,67 @@ fn placed_features<'a>(
                 }),
             })
         })
-        .collect()
+        .collect::<Result<Vec<_>, CodecError>>()?;
+    let mut containers = timeline.containers.iter().map(|held| held.container);
+    if !placed.is_empty() && containers.any(|held| matches!(held, Container::Unstated { .. })) {
+        order = Order::Unusable("the source does not state whether its features have an order");
+    }
+    if order == Order::Derived {
+        let sorted = reading_order(ir, &timeline)?;
+        let rolled_back = sorted.iter().map(|at| placed[*at].rolled_back);
+        if sorted.len() < placed.len() {
+            order = Order::Unusable("features of a group read each other in a cycle");
+        } else if !rolled_back.is_sorted() {
+            order = Order::Unusable("a feature reads another one that is rolled back");
+        } else {
+            let mut unsorted: Vec<_> = placed.into_iter().map(Some).collect();
+            placed = sorted
+                .into_iter()
+                .filter_map(|at| unsorted[at].take())
+                .collect();
+        }
+    }
+    Ok((placed, order))
+}
+
+/// The places of the features of `timeline`, each feature after those that it
+/// names and after the one before it in an ordered container. Features of a
+/// cycle, and their readers, have no place.
+fn reading_order(ir: &CadIr, timeline: &ScopeTimeline<'_>) -> Result<Vec<usize>, CodecError> {
+    let reads = ir
+        .design_dependencies()
+        .map_err(|error| refuse(error.to_string()))?;
+    let features = &timeline.features;
+    let places: BTreeMap<_, _> = features
+        .iter()
+        .enumerate()
+        .map(|(at, held)| (held.feature, at))
+        .collect();
+    let earlier = |at: usize| {
+        let node = DependencyNode::Feature(features[at].feature.clone());
+        let mut earlier: BTreeSet<_> = reads
+            .direct_edges(&node)
+            .iter()
+            .filter(|edge| edge.kind != DependencyEdgeKind::StateRead)
+            .filter_map(|edge| match &edge.to {
+                DependencyNode::Feature(id) => places.get(id).copied(),
+                DependencyNode::Parameter(_) => None,
+            })
+            .filter(|read| *read != at)
+            .collect();
+        let (mut start, mut around) = (at, Some(features[at].container));
+        while let Some(held) = around.map(|at| &timeline.containers[at]) {
+            if matches!(held.container, Container::Ordered { .. }) && start > held.features.start {
+                earlier.insert(start - 1);
+            }
+            start = held.features.start;
+            around = held.parent.map(|(parent, _)| parent);
+        }
+        earlier
+    };
+    Ok(dependency_order(features.len(), earlier, |at| {
+        (features[at].rolled_back, at)
+    }))
 }
 
 pub(super) fn lower(ir: &CadIr) -> Result<LoweredDesign, CodecError> {
@@ -527,21 +601,19 @@ pub(super) fn lower(ir: &CadIr) -> Result<LoweredDesign, CodecError> {
     let base =
         scope.is_none_or(|s| s.active_configuration.is_none() && s.active_arrangements.is_empty());
     let lowered_parameters = lower_parameters(parameters, &configured, base, &mut lineage);
-    let order = match scope {
+    let (placed, order) = match scope {
         Some(scope) => placed_features(ir, &timelines, &states, scope)?,
-        None => ir
-            .design
-            .features
-            .iter()
-            .map(|feature| Placed {
+        None => {
+            let features = ir.design.features.iter().map(|feature| Placed {
                 feature,
                 rolled_back: false,
                 in_placed_container: false,
-            })
-            .collect(),
+            });
+            (features.collect(), Order::Stated)
+        }
     };
     let mut features = Vec::new();
-    for placed in order {
+    for placed in placed {
         let mut feature = placed.feature.clone();
         let id = feature.id.clone();
         let suppressed = if scope.is_some() {
@@ -600,6 +672,7 @@ pub(super) fn lower(ir: &CadIr) -> Result<LoweredDesign, CodecError> {
         lineage,
         parameters: lowered_parameters,
         features,
+        order,
     })
 }
 
@@ -608,14 +681,14 @@ pub(super) fn identity_state(
     scope: &ProductDefinitionId,
     configuration: Option<&ConfigurationId>,
     position: &Position,
+    limits: &ResourceLimits,
 ) -> Option<ResolvedState> {
     let evaluation = ir.design.evaluations.iter().find(|e| {
         &e.scope == scope
             && e.configuration.as_ref() == configuration
             && e.of == Evaluated::State(position.clone())
     })?;
-    ir.resolved_evaluation_state(&evaluation.id, &ResourceLimits::default())
-        .ok()
+    ir.resolved_evaluation_state(&evaluation.id, limits).ok()
 }
 
 #[cfg(test)]
@@ -631,8 +704,11 @@ mod tests {
         parse, Expression, ExpressionDialect, ExpressionToken, Measure, MeasureKind, MeasureTarget,
         Neutral, Node,
     };
+    use cadmpeg_ir::design::feature::Driver;
     use cadmpeg_ir::design::ids::{ArrangementId, ContainerId};
-    use cadmpeg_ir::design::refs::Member;
+    use cadmpeg_ir::design::options::NativeOption;
+    use cadmpeg_ir::design::refs::{Member, Position};
+    use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
     use cadmpeg_ir::design::units::{Quantity, Unit};
     use cadmpeg_ir::report::Severity;
     use cadmpeg_ir::scalar::FiniteReal;
@@ -651,10 +727,7 @@ mod tests {
     }
 
     fn reference(id: &ParameterId) -> ParameterRef {
-        ParameterRef {
-            target: RefTarget::Parameter(id.clone()),
-            through: None,
-        }
+        ParameterRef::new(RefTarget::Parameter(id.clone()))
     }
 
     fn number(value: f64) -> ParameterValue {
@@ -873,9 +946,8 @@ mod tests {
         measured.id = "test:lower:parameter#measured".try_into().unwrap();
         measured.name = NonBlankString::new("measured");
         let measure = Measure {
-            kind: MeasureKind::Length,
-            of: MeasureTarget::Model,
             cached: FiniteReal::new(3.0),
+            ..Measure::new(MeasureKind::Length, MeasureTarget::Model)
         };
         measured.definition = ParameterDefinition::Expression(Expression::Neutral(Neutral(
             parse(
@@ -907,6 +979,7 @@ mod tests {
             ParameterOverride {
                 expression: Some(opaque()),
                 value: Some(number(7.0)),
+                ..ParameterOverride::new()
             },
         );
         let mut definition = ir.design.features[0].definition.clone();
@@ -916,21 +989,14 @@ mod tests {
             FeatureStateOverride {
                 suppressed: Some(true),
                 definition: Some(definition.clone()),
+                ..FeatureStateOverride::new()
             },
         );
-        ir.design.arrangements.push(Arrangement {
-            id: id.clone(),
-            scope: ir.design.scopes[0].definition.clone(),
-            name: None,
-            kind: None,
-            configuration: None,
+        ir.design.arrangements.push(Arrangement::new(
+            id.clone(),
+            ir.design.scopes[0].definition.clone(),
             overrides,
-            appearances: Vec::new(),
-            moves: Vec::new(),
-            nested: Vec::new(),
-            unstated: None,
-            native_ref: None,
-        });
+        ));
         ir.design.scopes[0].active_arrangements.insert(id);
         let lowered = lower(&ir).unwrap();
         assert_eq!(lowered.parameters[0].expression, "7 mm");
@@ -999,29 +1065,19 @@ mod tests {
             ir.design.parameters[0].id.clone(),
             ParameterOverride {
                 expression: Some(solidcraft_text("30 mm")),
-                value: None,
+                ..ParameterOverride::new()
             },
         );
         overrides.features.insert(
             ir.design.features[0].id.clone(),
             FeatureStateOverride {
                 suppressed: Some(true),
-                definition: None,
+                ..FeatureStateOverride::new()
             },
         );
-        ir.design.configurations.push(DesignConfiguration {
-            id: id.clone(),
-            scope,
-            name: None,
-            position: None,
-            parent: None,
-            comment: None,
-            overrides,
-            active_arrangements: BTreeSet::new(),
-            materials: Vec::new(),
-            unstated: None,
-            native_ref: None,
-        });
+        ir.design
+            .configurations
+            .push(DesignConfiguration::new(id.clone(), scope, overrides));
         ir.design.scopes[0].active_configuration = Some(id);
         let lowered = lower(&ir).unwrap();
         assert_eq!(lowered.parameters[0].expression, "30 mm");
@@ -1029,7 +1085,7 @@ mod tests {
     }
 
     #[test]
-    fn unordered_group_accepts_sketches_but_refuses_solid_features() {
+    fn a_group_gives_its_features_the_order_in_which_they_read_each_other() {
         let mut ir = ir();
         let root = ir.design.scopes[0].roots[0].clone();
         let feature = ir.design.features[0].id.clone();
@@ -1039,7 +1095,39 @@ mod tests {
             kind: UnorderedKind::Group,
             members: [Member::Feature(feature.clone())].into_iter().collect(),
         };
-        assert!(lower(&ir).is_err());
+        assert_eq!(lower(&ir).unwrap().order, Order::Derived);
+        let mut reader = ir.design.features[0].clone();
+        reader.id = "test:lower:feature#0".try_into().unwrap();
+        reader.driven_by = Some(Driver::Feature(feature.clone()));
+        let mut grouped = ir.clone();
+        grouped.design.features.insert(0, reader.clone());
+        let Container::Unordered { members, .. } = &mut grouped.design.containers[0] else {
+            panic!()
+        };
+        *members = [reader.id.clone(), feature.clone()]
+            .map(Member::Feature)
+            .into_iter()
+            .collect();
+        grouped.design.scopes[0].current[0].at =
+            Position::After(Member::Feature(reader.id.clone()));
+        grouped.design.features[1].definition.operation = FeatureOperation::Native {
+            kind: cadmpeg_ir::codec_name!("test:operation"),
+            marker: None,
+            native_options: [(
+                cadmpeg_ir::codec_name!("test:inputs"),
+                NativeOption::OrderedSelection(Selection::new(Anchor::Current, Picks::Unread)),
+            )]
+            .into(),
+            source_settings: BTreeMap::new(),
+        };
+        let lowered = lower(&grouped).unwrap();
+        assert_eq!(lowered.order, Order::Derived);
+        let ids: Vec<_> = lowered
+            .features
+            .iter()
+            .map(|item| &item.feature.id)
+            .collect();
+        assert_eq!(ids, [&feature, &reader.id]);
         ir.design.features[0].definition.operation =
             FeatureOperation::Sketch("test:lower:sketch#1".try_into().unwrap());
         let lowered = lower(&ir).unwrap();

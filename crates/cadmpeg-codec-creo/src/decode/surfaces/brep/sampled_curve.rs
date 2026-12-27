@@ -177,17 +177,46 @@ pub(super) fn chart_pcurve(
         .map(|nurbs| PcurveGeometry::Nurbs { nurbs }))
 }
 
+/// The distance from the ends of the stored path of `record` on `surface` to
+/// the `corners` of its edge, for the direction that fits better.
+///
+/// The value is absent when an end of the path has no point on the surface.
+pub(super) fn chart_path_end_gap(
+    ctx: &DecodeContext<'_>,
+    record: &TwoChartPcurveSamples,
+    face_index: usize,
+    surface: &SurfaceGeometry,
+    corners: [[f64; 3]; 2],
+) -> Result<Option<f64>, CodecError> {
+    let (Some(first), Some(last)) = (record.samples.first(), record.samples.last()) else {
+        return Ok(None);
+    };
+    let (Some(first), Some(last)) = (
+        chart_point(ctx, surface, first[face_index])?,
+        chart_point(ctx, surface, last[face_index])?,
+    ) else {
+        return Ok(None);
+    };
+    let [start, end] = corners;
+    let forward = distance(first, start).max(distance(last, end));
+    let reverse = distance(first, end).max(distance(last, start));
+    Ok(Some(forward.min(reverse)))
+}
+
 /// The curve through the stored samples of `record`, on each surface that has
 /// geometry.
 ///
 /// The two paths and the endpoints agree within the precision of the stored
 /// samples or, where it is given, within the `accuracy` that the model states.
+/// Between two distinct endpoints that are nearer than that accuracy, the
+/// samples run in the order that `stored_reversed` gives.
 pub(super) fn carrier(
     ctx: &DecodeContext<'_>,
     record: &TwoChartPcurveSamples,
     surfaces: [Option<&SurfaceGeometry>; 2],
     endpoints: [[f64; 3]; 2],
     accuracy: Option<PositiveReal>,
+    stored_reversed: Option<bool>,
 ) -> Result<Option<SampledIntersection>, CodecError> {
     if record.samples.len() < 2 {
         return Ok(None);
@@ -231,6 +260,12 @@ pub(super) fn carrier(
     let reversed = match (forward, reverse) {
         (true, false) => false,
         (false, true) => true,
+        (true, true) if accuracy.is_some() && endpoints[0] != endpoints[1] => {
+            let Some(reversed) = stored_reversed else {
+                return Ok(None);
+            };
+            reversed
+        }
         _ => return Ok(None),
     };
     let samples: Vec<_> = if reversed {
@@ -344,12 +379,12 @@ pub(super) fn carrier(
 
 #[cfg(test)]
 mod tests {
-    use super::carrier;
+    use super::{carrier, chart_path_end_gap};
     use crate::curve::TwoChartPcurveSamples;
     use cadmpeg_ir::geometry::{
         analytic::{CylinderSurface, PlaneSurface},
         pcurve::PcurveGeometry,
-        SolvedSurfaceGeometry, SurfaceGeometry,
+        CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
     };
     use cadmpeg_ir::math::{Point3, Vector3};
 
@@ -402,6 +437,7 @@ mod tests {
                 [Some(&cylinder), Some(&plane)],
                 endpoints,
                 None,
+                None,
             )
         })
         .expect("carrier evaluation")
@@ -419,6 +455,7 @@ mod tests {
                 &mismatched,
                 [Some(&cylinder), Some(&plane)],
                 endpoints,
+                None,
                 None,
             )
         })
@@ -444,6 +481,7 @@ mod tests {
                     [Some(&cylinder), Some(&plane)],
                     endpoints,
                     cadmpeg_ir::scalar::PositiveReal::new(accuracy),
+                    None,
                 )
             })
             .expect("carrier evaluation")
@@ -458,12 +496,76 @@ mod tests {
     }
 
     #[test]
+    fn a_curve_shorter_than_the_stated_accuracy_takes_its_stored_direction() {
+        let (cylinder, plane) = cylinder_and_plane();
+        let record = quarter_circle_samples();
+        let (start, end) = ([1.0, 0.0, 0.5], [0.0, 1.0, 0.5]);
+        let runs_forward = |endpoints, accuracy: f64, stored_reversed| {
+            let curve = crate::decode::with_service_context(|ctx| {
+                carrier(
+                    ctx,
+                    &record,
+                    [Some(&cylinder), Some(&plane)],
+                    endpoints,
+                    cadmpeg_ir::scalar::PositiveReal::new(accuracy),
+                    stored_reversed,
+                )
+            })
+            .expect("carrier evaluation")?;
+            let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) = curve.geometry else {
+                panic!("sampled curve is a NURBS curve");
+            };
+            nurbs
+                .control_points()
+                .into_iter()
+                .next()
+                .map(|pole| pole.get().x > 0.5)
+        };
+        assert_eq!(runs_forward([start, end], 2.0, Some(false)), Some(true));
+        assert_eq!(runs_forward([start, end], 2.0, Some(true)), Some(false));
+        assert_eq!(runs_forward([start, end], 0.1, Some(true)), Some(true));
+        assert_eq!(runs_forward([start, end], 2.0, None), None);
+        assert_eq!(runs_forward([start, start], 2.0, Some(false)), None);
+    }
+
+    #[test]
+    fn a_path_end_gap_is_measured_in_the_better_direction() {
+        const SHORT: f64 = 0.02;
+        const EPS_GAP: f64 = 1.0e-9;
+        let (cylinder, plane) = cylinder_and_plane();
+        let mut record = quarter_circle_samples();
+        let gap = |record: &TwoChartPcurveSamples, side, surface, corners| {
+            crate::decode::with_service_context(|ctx| {
+                chart_path_end_gap(ctx, record, side, surface, corners)
+            })
+            .expect("path end evaluation")
+            .expect("path end gap")
+        };
+        let (start, end) = ([1.0, 0.0, 0.5], [0.0, 1.0, 0.5]);
+        for corners in [[start, end], [end, start]] {
+            assert!(gap(&record, 0, &cylinder, corners) <= EPS_GAP);
+            assert!(gap(&record, 1, &plane, corners) <= EPS_GAP);
+        }
+        record.samples.last_mut().expect("last sample")[0][1] += SHORT;
+        for corners in [[start, end], [end, start]] {
+            assert!((gap(&record, 0, &cylinder, corners) - SHORT).abs() <= EPS_GAP);
+            assert!(gap(&record, 1, &plane, corners) <= EPS_GAP);
+        }
+        record.samples.clear();
+        assert!(crate::decode::with_service_context(|ctx| {
+            chart_path_end_gap(ctx, &record, 0, &cylinder, [start, end])
+        })
+        .expect("path end evaluation")
+        .is_none());
+    }
+
+    #[test]
     fn one_placed_surface_carries_the_sampled_curve() {
         let (cylinder, _) = cylinder_and_plane();
         let record = quarter_circle_samples();
         let from = |endpoints| {
             crate::decode::with_service_context(|ctx| {
-                carrier(ctx, &record, [Some(&cylinder), None], endpoints, None)
+                carrier(ctx, &record, [Some(&cylinder), None], endpoints, None, None)
             })
             .expect("carrier evaluation")
         };
@@ -476,6 +578,7 @@ mod tests {
                 &record,
                 [None, None],
                 [[1.0, 0.0, 0.5], [0.0, 1.0, 0.5]],
+                None,
                 None,
             )
         })

@@ -15,7 +15,8 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use cadmpeg_parasolid::records::primary::Node;
 
-use crate::geometry::{self, Nodes};
+use crate::carrier::{self, Nodes};
+use crate::units::MM_PER_M;
 
 const EPS_PLANAR_SUPPORT_MM: f64 = 1.0e-9;
 
@@ -28,8 +29,6 @@ const CYLINDER_SECTION: CylinderSectionLimits = CylinderSectionLimits {
     perpendicular: EPS_PARALLEL,
     contact: EPS_CONTACT,
 };
-
-const MM_PER_METRE: f64 = cadmpeg_ir::scalar::Magnification::MILLIMETERS_PER_METER.get();
 
 pub(crate) fn reaches_vertices(
     ctx: &DecodeContext<'_>,
@@ -75,7 +74,7 @@ pub(crate) fn planar_nurbs_support(nodes: &Nodes<'_>, node: Node<'_>) -> bool {
         .flatten()
         .filter_map(|index| nodes.get(&index).copied())
         .filter(|support| support.kind() == cadmpeg_parasolid::records::node_type::B_SURFACE)
-        .filter_map(|support| geometry::surface(nodes, support))
+        .filter_map(|support| carrier::surface(nodes, support))
         .any(|surface| surface.solved().and_then(plane_support).is_some())
 }
 
@@ -91,7 +90,7 @@ pub(crate) fn nurbs_isoline(
         nodes
             .get(&index)
             .copied()
-            .and_then(|node| geometry::surface(nodes, node))
+            .and_then(|node| carrier::surface(nodes, node))
     });
     let [Some(SurfaceGeometry::Solved(first)), Some(SurfaceGeometry::Solved(second))] = surfaces
     else {
@@ -121,8 +120,8 @@ pub(crate) fn curve(nodes: &Nodes<'_>, node: Node<'_>) -> Result<CurveGeometry, 
     let support_reversed =
         (first.char("sense") == Some(b'-')) != (second.char("sense") == Some(b'-'));
     let [Some(SurfaceGeometry::Solved(first)), Some(SurfaceGeometry::Solved(second))] = [
-        geometry::surface(nodes, first),
-        geometry::surface(nodes, second),
+        carrier::surface(nodes, first),
+        carrier::surface(nodes, second),
     ] else {
         return Err("support carriers are unsupported");
     };
@@ -153,9 +152,9 @@ fn chart_direction(nodes: &Nodes<'_>, node: Node<'_>) -> Result<[Point3; 2], &'s
         .iter()
         .map(|p| {
             cadmpeg_ir::units::FinitePoint3::new(Point3::new(
-                p[0] * MM_PER_METRE,
-                p[1] * MM_PER_METRE,
-                p[2] * MM_PER_METRE,
+                p[0] * MM_PER_M,
+                p[1] * MM_PER_M,
+                p[2] * MM_PER_M,
             ))
             .map(cadmpeg_ir::units::FinitePoint3::get)
         })

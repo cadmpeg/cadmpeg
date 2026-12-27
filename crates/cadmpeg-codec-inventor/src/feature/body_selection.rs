@@ -8,13 +8,16 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::index::records::TopologyRecords;
 use serde::{Deserialize, Serialize};
 
 use super::node::{Node, Nodes};
 use super::operation::Operations;
 use super::result::FeatureResult;
 use super::{base, FeatureInventory, PmDcFeatureProperty, PmDcKernelEntityLink};
-use crate::design::scope::{named_role, BrepSegmentRole};
+use crate::design::scope::{
+    body_roles, document_body_segment, names_document_body, BodySegment, BrepSegmentRole,
+};
 use crate::design::DesignInventory;
 use crate::kernel::ActiveCarrierState;
 use crate::native::ActiveCarrierRecord;
@@ -37,18 +40,18 @@ pub(super) fn target_segment<'a, 'b>(
     document: &'b RseInventory<'a>,
     carrier: &cadmpeg_ir::ids::IdentityKey,
 ) -> Option<(&'b SegmentDescriptor<'a>, &'b SegmentMeta<'a>)> {
-    let mut targets = document.segments.iter().filter(|segment| {
-        segment.kind == SegmentKind::PmBRep && segment.pair.token.key() == carrier
+    let segments = document.segments.iter().filter_map(|segment| {
+        let SegmentMetaState::Parsed(meta) = &segment.meta else {
+            return None;
+        };
+        let stated = BodySegment {
+            token: segment.pair.token.key().as_str(),
+            role: (segment.kind == SegmentKind::PmBRep).then_some(BrepSegmentRole::Document),
+            segment_id: meta.segment_id,
+        };
+        Some(((segment, meta.as_ref()), stated))
     });
-    let target = targets.next().filter(|_| targets.next().is_none())?;
-    let SegmentMetaState::Parsed(meta) = &target.meta else {
-        return None;
-    };
-    let holders = document.segments.iter().filter(|segment| {
-        matches!(&segment.meta, SegmentMetaState::Parsed(other)
-            if other.segment_id == meta.segment_id)
-    });
-    (holders.count() == 1).then_some((target, meta.as_ref()))
+    document_body_segment(segments, carrier.as_str())
 }
 
 pub(super) fn names_target(
@@ -56,15 +59,12 @@ pub(super) fn names_target(
     token: &str,
     target: &SegmentMeta<'_>,
 ) -> bool {
-    let mut roots = design.model_roots.iter().filter(|root| {
-        root.identity.segment_token.as_str() == token
-            && crate::design::scope::root_role(root, &design.brep_segments)
-                == Some(crate::design::scope::BrepSegmentRole::Document)
-    });
-    roots
-        .next()
-        .is_some_and(|root| root.brep_segment == target.display_name)
-        && roots.next().is_none()
+    names_document_body(
+        &design.model_roots,
+        &body_roles(&design.brep_segments),
+        token,
+        &target.display_name,
+    )
 }
 
 pub(crate) fn scoped<'a, 'b>(
@@ -146,50 +146,31 @@ pub(crate) struct Scope<'a> {
 
 impl Scope<'_> {
     pub(crate) fn admits(&self, wrapper: &PmDcFeatureProperty, carrier_token: &str) -> bool {
-        let mut targets = self
+        let role = |meta: &crate::native::SegmentMetaRecord| match meta.kind.as_str() {
+            "pm_brep" => Some(BrepSegmentRole::Document),
+            "mb_brep" => Some(BrepSegmentRole::FlatPattern),
+            _ => None,
+        };
+        let segments = self.metadata.iter().map(|meta| {
+            let stated = BodySegment {
+                token: meta.token.as_str(),
+                role: role(meta),
+                segment_id: meta.segment_id.as_str(),
+            };
+            (meta, stated)
+        });
+        let bodies = self
             .metadata
             .iter()
-            .filter(|meta| meta.token == carrier_token && meta.kind == "pm_brep");
-        let Some(target) = targets.next() else {
-            return false;
-        };
-        if targets.next().is_some()
-            || self
-                .metadata
-                .iter()
-                .filter(|meta| meta.segment_id == target.segment_id)
-                .count()
-                != 1
-            || self
-                .metadata
-                .iter()
-                .filter(|meta| {
-                    matches!(meta.kind.as_str(), "pm_brep" | "mb_brep")
-                        && meta.display_name == target.display_name
-                })
-                .count()
-                != 1
-        {
-            return false;
-        }
-        let brep = || {
-            self.metadata.iter().filter_map(|meta| {
-                let role = match meta.kind.as_str() {
-                    "pm_brep" => BrepSegmentRole::Document,
-                    "mb_brep" => BrepSegmentRole::FlatPattern,
-                    _ => return None,
-                };
-                Some((meta.display_name.as_str(), role))
-            })
-        };
-        let mut roots = self.roots.iter().filter(|root| {
-            root.identity.segment_token == wrapper.identity.segment_token
-                && named_role(&root.brep_segment, brep()) == Some(BrepSegmentRole::Document)
-        });
-        roots
-            .next()
-            .is_some_and(|root| root.brep_segment == target.display_name)
-            && roots.next().is_none()
+            .filter_map(|meta| Some((meta.display_name.as_str(), role(meta)?)));
+        document_body_segment(segments, carrier_token).is_some_and(|target| {
+            names_document_body(
+                self.roots,
+                &bodies,
+                wrapper.identity.segment_token.as_str(),
+                &target.display_name,
+            )
+        })
     }
 }
 
@@ -212,14 +193,11 @@ pub(crate) fn body_map(
     else {
         return bodies;
     };
-    let properties = cadmpeg_core::decode::unique_index(
-        properties.iter().map(|wrapper| (wrapper.id(), wrapper)),
-    );
-    let link_ids = cadmpeg_core::decode::unique_index(links.iter().map(|link| (link.id(), link)));
+    let properties = crate::record_identity::records_by_id(properties);
+    let link_ids = crate::record_identity::records_by_id(links);
     let join_ids =
         cadmpeg_core::decode::unique_index(joins.iter().map(|join| (join.wrapper.as_str(), join)));
-    let model_bodies =
-        cadmpeg_core::decode::unique_index(geometry.bodies.iter().map(|body| (&body.id, body)));
+    let records = TopologyRecords::new(geometry);
     for join in joins {
         let Some(wrapper) = properties.get(&join.wrapper).and_then(Option::as_ref) else {
             continue;
@@ -245,7 +223,7 @@ pub(crate) fn body_map(
         else {
             continue;
         };
-        if model_bodies.get(&key.body).is_some_and(Option::is_some) {
+        if records.bodies(key.body.as_str()).is_some() {
             bodies.insert(join.wrapper.clone(), key.body.clone());
         }
     }
@@ -254,38 +232,20 @@ pub(crate) fn body_map(
 
 pub(crate) struct ProducerRecords<'a> {
     sources: HashMap<String, Option<&'a super::PmDcFeature>>,
-    labels: HashMap<(&'a str, Option<u32>), Option<&'a super::PmDcFeatureLabel>>,
+    labels: HashMap<(&'a str, u32), Option<&'a crate::label::PmDcFeatureLabel>>,
     properties: HashMap<(&'a str, u32), Option<&'a PmDcFeatureProperty>>,
 }
 
 impl<'a> ProducerRecords<'a> {
     pub(crate) fn new(
         features: &'a [super::PmDcFeature],
-        labels: &'a [super::PmDcFeatureLabel],
+        labels: &'a [crate::label::PmDcFeatureLabel],
         properties: &'a [PmDcFeatureProperty],
     ) -> Self {
         Self {
-            sources: cadmpeg_core::decode::unique_index(
-                features.iter().map(|source| (source.id(), source)),
-            ),
-            labels: cadmpeg_core::decode::unique_index(labels.iter().map(|label| {
-                (
-                    (
-                        label.identity.segment_token.as_str(),
-                        label.header.owner.record_ordinal(),
-                    ),
-                    label,
-                )
-            })),
-            properties: cadmpeg_core::decode::unique_index(properties.iter().map(|property| {
-                (
-                    (
-                        property.identity.segment_token.as_str(),
-                        property.identity.record_ordinal,
-                    ),
-                    property,
-                )
-            })),
+            sources: crate::record_identity::records_by_id(features),
+            labels: crate::label::labels_by_owner(labels),
+            properties: crate::record_identity::record_index(properties),
         }
     }
 }
@@ -327,7 +287,7 @@ fn producer_events(
         let token = source.identity.segment_token.as_str();
         let Some(label) = records
             .labels
-            .get(&(token, Some(source.identity.record_ordinal)))
+            .get(&(token, source.identity.record_ordinal))
             .and_then(Option::as_ref)
         else {
             continue;
@@ -483,42 +443,29 @@ pub(crate) fn name_bodies(
     bodies: &HashMap<String, BodyId>,
     inventory: &FeatureInventory,
 ) {
-    let properties = cadmpeg_core::decode::unique_index(
-        inventory
-            .properties
-            .iter()
-            .map(|property| (property.id(), property)),
-    );
+    let properties = crate::record_identity::records_by_id(&inventory.properties);
     let surface_body = crate::pmdc::type_id_string(super::SURFACE_BODY_TYPE);
-    let mut wrappers_of: HashMap<&BodyId, Vec<&super::PmDcFeatureProperty>> = HashMap::new();
+    let mut wrappers_of = HashMap::new();
     for (key, body) in bodies {
         if let Some(Some(property)) = properties.get(key.as_str()) {
             if property.identity.type_id.as_str() == surface_body {
-                wrappers_of.entry(body).or_default().push(property);
+                cadmpeg_core::decode::insert_unique(&mut wrappers_of, body, *property);
             }
         }
     }
-    let mut labels: HashMap<(&str, u32), Vec<&super::PmDcFeatureLabel>> = HashMap::new();
-    for label in &inventory.labels {
-        if let Some(owner) = label.header.owner.record_ordinal() {
-            labels
-                .entry((label.identity.segment_token.as_str(), owner))
-                .or_default()
-                .push(label);
-        }
-    }
+    let labels = crate::label::labels_by_owner(&inventory.labels);
     for body in &mut geometry.bodies {
         if body.name.is_some() {
             continue;
         }
-        let Some([property]) = wrappers_of.get(&body.id).map(Vec::as_slice) else {
+        let Some(Some(property)) = wrappers_of.get(&body.id) else {
             continue;
         };
         let key = (
             property.identity.segment_token.as_str(),
             property.identity.record_ordinal,
         );
-        let Some([label]) = labels.get(&key).map(Vec::as_slice) else {
+        let Some(Some(label)) = labels.get(&key) else {
             continue;
         };
         if label.name_replaced() {

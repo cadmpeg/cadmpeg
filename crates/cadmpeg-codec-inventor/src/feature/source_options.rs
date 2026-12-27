@@ -39,6 +39,7 @@ pub(crate) fn controls<'a>(
         | Operation::SplitBody { .. }
         | Operation::SplitFace { .. } => &[6],
         Operation::Stitch { .. } => &super::stitch::CONTROL_SLOTS,
+        Operation::DeleteFaces { .. } => &super::delete_face::CONTROL_SLOTS,
         Operation::Sweep { .. } | Operation::Loft { .. } => &[2, 9],
         Operation::MoveBody { .. } | Operation::MoveFaces { .. } => &[11],
         _ => &[],
@@ -56,8 +57,18 @@ pub(crate) fn controls<'a>(
             }
         }
     }
-    if let Operation::WallWithUnreadAttachment { attachment, .. } = operation {
-        if let Some(id) = NonBlankString::new(attachment.clone()) {
+    let attachment = match operation {
+        Operation::WallWithUnreadAttachment { attachment, .. } => Some(attachment.clone()),
+        Operation::Wall { .. } => source
+            .properties
+            .references()
+            .get(super::sheet_metal::operands::ATTACHMENT_SLOT)
+            .and_then(|reference| property(reference.record_ordinal()?))
+            .map(super::PmDcFeatureProperty::id),
+        _ => None,
+    };
+    if let Some(attachment) = attachment {
+        if let Some(id) = NonBlankString::new(attachment) {
             options.insert(
                 cadmpeg_ir::codec_name!("inventor:attachment"),
                 NativeOption::Text(Dimension::Literal(id)),
@@ -75,7 +86,8 @@ pub(crate) fn controls<'a>(
         )),
         Operation::BendWithUnreadLine {
             plate: Some(pair), ..
-        } => Some((&pair.plate, &pair.attachment)),
+        }
+        | Operation::UnchangedBend { plate: pair, .. } => Some((&pair.plate, &pair.attachment)),
         _ => None,
     };
     if let Some((plate, attachment)) = paired {

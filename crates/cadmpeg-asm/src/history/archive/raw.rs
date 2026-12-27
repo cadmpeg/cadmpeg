@@ -22,19 +22,19 @@ use super::summary::{
     RecordKindTag, SparseChunk,
 };
 use crate::history::{
-    after_state_separator, delta_state_offsets, inserted_count_of_changes, read_delta_state,
-    snapshot_revision_ids, BulletinBoardItem, DeltaStateHeader, DeltaStateView, EntityChange,
-    StateRecordView, ACTIVE_DATA_END, HISTORY_SECTION_END,
+    after_state_separator, delta_state_offsets, dense_revision_slots, inserted_count_of_changes,
+    read_delta_state, snapshot_revision_ids, BulletinBoardItem, DeltaStateHeader, DeltaStateView,
+    EntityChange, StateRecordView, ACTIVE_DATA_END, HISTORY_SECTION_END,
 };
 use crate::kernel_header::RefWidth;
-use crate::nurbs::reader::LEN_TO_MM;
 use crate::sab::{RecordScan, RecordScanner, RecordSink, ScanToken, Token};
 use crate::stream_error::StreamFailure;
+use crate::units::LEN_TO_MM;
 use cadmpeg_core::decode::{
     index_from_u32, u64_from_index, DecodeArena, DecodeContext, DecodeTrace, DepthGuard,
 };
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 
 /// Byte length above which a revision keeps no chunk descriptors; structural
 /// queries on it stream through an [`ArchiveLease`] instead.
@@ -80,9 +80,11 @@ pub struct RevisionMeta {
     estimated_string_bytes: u32,
     chunk_count: u32,
     flags: u16,
+    header_len: u16,
     attr_layout: u8,
     attr_next: Option<SlotId>,
     attr_owner: Option<SlotId>,
+    chunk0: Option<ChunkRef>,
     chunks: Span,
     refs: Span,
     geometry: Span,
@@ -160,6 +162,13 @@ impl RevisionMeta {
         self.flags
     }
 
+    /// Byte length of the record header up to the first payload byte when
+    /// precomputed during framing, else `0`.
+    #[must_use]
+    pub const fn header_len(&self) -> u16 {
+        self.header_len
+    }
+
     /// Whether every bit of `flag` is set.
     #[must_use]
     pub const fn has(&self, flag: u16) -> bool {
@@ -170,6 +179,14 @@ impl RevisionMeta {
     #[must_use]
     pub const fn attr_layout(&self) -> Option<AttributeBase> {
         AttributeBase::from_bits(self.attr_layout)
+    }
+
+    /// Chunk `0` when it is a `Token::Ref`, resolved to an entity slot if
+    /// non-negative. Populated for every record regardless of `SUMMARY_HEADS`
+    /// or `OVERSIZED_STREAMING`.
+    #[must_use]
+    pub const fn chunk0(&self) -> Option<ChunkRef> {
+        self.chunk0
     }
 
     /// Range of the record's [`SparseChunk`]s in the archive's chunk table.
@@ -370,6 +387,26 @@ impl RawSabArchive {
             archive: self.key,
             revision: RevisionId::from_index(index),
         })
+    }
+
+    /// The checked handle of `revision` where its record carries `slot`.
+    #[must_use]
+    pub fn key_at_slot(&self, revision: i64, slot: i64) -> Option<ArchiveRecordKey> {
+        self.record_key(revision)
+            .filter(|&key| self.slot_of(key).map(SlotId::get) == Some(slot))
+    }
+
+    /// The checked handle of `revision` where its record carries `slot` and
+    /// names no record outside the `live` slots.
+    #[must_use]
+    pub fn closed_key_at_slot(
+        &self,
+        revision: i64,
+        slot: i64,
+        live: impl Fn(i64) -> bool,
+    ) -> Option<ArchiveRecordKey> {
+        self.key_at_slot(revision, slot)
+            .filter(|&key| self.nonneg_refs(key).iter().all(|to| live(to.get())))
     }
 
     /// Validate stream revision identifiers into a batch owned by this
@@ -684,7 +721,7 @@ enum BinderRefState {
 /// Flat tables the index pass fills.
 #[derive(Default)]
 struct Tables {
-    kinds: crate::brep::FastMap<Box<str>, u32>,
+    kinds: crate::fast_hash::FastMap<Box<str>, u32>,
     kind_names: Vec<Box<str>>,
     chunks: Vec<SparseChunk>,
     refs: Vec<i64>,
@@ -858,7 +895,13 @@ impl<'t, 'g, 'c, 'a> RecordIndexer<'t, 'g, 'c, 'a> {
 
     /// Close the record's streaming state and return its metadata, with the
     /// slot and references still raw revision identifiers.
-    fn finish(mut self, name: &str, byte_start: usize, byte_end: usize) -> Option<RevisionMeta> {
+    fn finish(
+        mut self,
+        name: &str,
+        byte_start: usize,
+        byte_end: usize,
+        header_len: u16,
+    ) -> Option<RevisionMeta> {
         if matches!(self.binder, BinderRefState::Ref) {
             if let Some(tables) = self.tables.as_deref_mut() {
                 tables.binder_refs.push(None);
@@ -929,6 +972,10 @@ impl<'t, 'g, 'c, 'a> RecordIndexer<'t, 'g, 'c, 'a> {
         let attr_owner = layout
             .and_then(AttributeBase::owner_chunk)
             .and_then(raw_ref);
+        let chunk0 = self.head_refs[0].map(|value| match SlotId::new(value) {
+            Some(raw) => ChunkRef::Resolved(raw),
+            None => ChunkRef::Negative(value),
+        });
         let string_bytes = self.string_bytes.checked_add(u64_from_index(name.len()))?;
         if self.state_bits & IDX_OVERFLOW != 0 {
             return None;
@@ -942,9 +989,11 @@ impl<'t, 'g, 'c, 'a> RecordIndexer<'t, 'g, 'c, 'a> {
             estimated_string_bytes: u32::try_from(string_bytes).ok()?,
             chunk_count: u32::try_from(self.chunk_index).ok()?,
             flags,
+            header_len,
             attr_layout: AttributeBase::to_bits(layout),
             attr_next,
             attr_owner,
+            chunk0,
             chunks: Span::between(self.starts[0], tables.chunks.len())?,
             refs: Span::between(self.starts[1], tables.refs.len())?,
             geometry: Span::between(self.starts[2], tables.geometry.len())?,
@@ -1174,7 +1223,7 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
             let RecordScan::Record { end } = scanner.scan(pos, &mut sink)? else {
                 break;
             };
-            let meta = sink.finish(scanner.name(), pos, end);
+            let meta = sink.finish(scanner.name(), pos, end, scanner.header_len());
             self.charge(index + 1, &mut admitted)?;
             if !each(&mut self.tables, scanner.name(), pos, end, meta) {
                 self.tables.rollback(mark);
@@ -1375,7 +1424,7 @@ impl<'c, 'a, 'b> Builder<'c, 'a, 'b> {
                 break;
             };
             if index_it {
-                match sink.finish(scanner.name(), pos, end) {
+                match sink.finish(scanner.name(), pos, end, scanner.header_len()) {
                     Some(meta) => metas.push(meta),
                     None => return Ok(None),
                 }
@@ -1419,38 +1468,16 @@ type Resolved = (
     HashSet<SlotId, FastBuildHasher>,
 );
 
-/// Stage A: map every revision to its slot from `0..active` and the old
-/// references of all changes, refusing a revision two changes place. Stage
-/// B: resolve every non-negative reference, refusing one that names no
-/// placed revision. Both stages refuse exactly what `resolve_revisions`
-/// refuses.
+/// Stage A: map every revision to its slot with [`dense_revision_slots`].
+/// Stage B: resolve every non-negative reference, refusing one that names no
+/// placed revision.
 fn resolve(
     mut tables: Tables,
     active: usize,
     mut meta: Vec<RevisionMeta>,
     changes: &[EntityChange],
 ) -> Option<Resolved> {
-    let total = meta.len();
-    let mut rev_to_slot: Vec<Option<SlotId>> = Vec::with_capacity(total);
-    for index in 0..total {
-        rev_to_slot.push(if index < active {
-            SlotId::new(i64::try_from(index).ok()?)
-        } else {
-            None
-        });
-    }
-    for change in changes {
-        let Some(old) = change.old_ref() else {
-            continue;
-        };
-        let cell = rev_to_slot.get_mut(usize::try_from(old).ok()?)?;
-        if cell
-            .replace(SlotId::new(change.new_ref().unwrap_or(old))?)
-            .is_some()
-        {
-            return None;
-        }
-    }
+    let rev_to_slot = dense_revision_slots(active, &meta, changes)?;
     let map = |raw: i64| -> Option<SlotId> { *rev_to_slot.get(usize::try_from(raw).ok()?)? };
     let refs = tables
         .refs
@@ -1473,6 +1500,9 @@ fn resolve(
             Some(raw) => Some(map(raw.get())?),
             None => None,
         };
+        if let Some(ChunkRef::Resolved(raw)) = &mut entry.chunk0 {
+            *raw = map(raw.get())?;
+        }
     }
     let mut keyed = HashSet::with_hasher(FastBuildHasher::default());
     for change in changes {

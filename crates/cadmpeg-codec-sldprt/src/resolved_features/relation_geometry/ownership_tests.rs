@@ -2,12 +2,13 @@ use super::{
     is_reference_relation_parameter, LaneIds, RelationParameters, RELATION_PARAMETER_ID_PROPERTY,
     RELATION_PARAMETER_ROLE_PROPERTY, RELATION_PARAMETER_ROLE_REFERENCE,
 };
+use crate::classification::FeatureInputRelationFamily;
 use crate::design_read::nodes::{Node, Role};
 use crate::design_read::parameters::Parameter;
 use crate::records::relation_scalars::RelationScalars;
 use crate::records::{
-    FeatureInputLane, FeatureInputName, FeatureInputRelationFamily, FeatureInputRelationInstance,
-    FeatureInputScalar, FeatureInputScalarRole,
+    FeatureInputLane, FeatureInputName, FeatureInputRelationInstance, FeatureInputScalar,
+    FeatureInputScalarRole,
 };
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use std::collections::BTreeMap;

@@ -25,8 +25,8 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::{Coedge, Edge, Sense};
 
 use crate::count::{ceil_count, exceeds_limit};
-use crate::face::Refusal;
 use crate::plane::{distance, dot, mid3, sub, Uv};
+use crate::refusal::Refusal;
 use crate::surface::Carrier;
 
 const SEEDS: usize = 8;

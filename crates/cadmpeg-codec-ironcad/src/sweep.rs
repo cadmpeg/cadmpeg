@@ -2,21 +2,27 @@
 //! The boundary that a stored sweep definition implies, and its comparison
 //! with a kernel body (`ironcad.md` §6.3).
 
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::HashMap;
 use std::f64::consts::TAU;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::regions::linear_form::Side as AxisSide;
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::eval::decode::{curve_point, outer_refusal};
-use cadmpeg_ir::eval::finite_or_refusal;
+use cadmpeg_ir::eval::{
+    finite_or_refusal, nurbs_surface_parameter_and_partials_near_point_cached,
+    nurbs_surface_partials, NurbsSurfaceNearPointCache,
+};
+use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, VertexId};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::topology::{BodyKind, EdgeCarrier, Sense};
+use cadmpeg_ir::topology::{BodyKind, Edge, EdgeCarrier, Sense};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 /// The distance up to which a stored definition and the kernel body agree.
 const AGREEMENT_MM: f64 = 1.0e-4;
@@ -26,6 +32,8 @@ const PARALLEL_SLACK: f64 = 1.0e-6;
 /// The bulge of a semicircle.
 const SEMICIRCLE: f64 = 0.5;
 const SIMILARITY_TOLERANCE: f64 = 1.0e-9;
+/// The angle up to which the arcs of a circle make one turn.
+const TURN_SLACK: f64 = 1.0e-6;
 /// The chords that stand for an arc where loops are nested.
 const ARC_CHORDS: u32 = 16;
 /// Profile segments, and circles, that are compared with each other and with
@@ -33,11 +41,18 @@ const ARC_CHORDS: u32 = 16;
 // resource-cap: MAX_PROFILE_SEGMENTS = 4
 const MAX_PROFILE_SEGMENTS: usize = 4096;
 
+/// The turn from which a revolution is a full one.
+const FULL_TURN: f64 = TAU - FULL_TURN_SLACK;
+const FULL_TURN_SLACK: f64 = 1.0e-12;
+
 /// A profile swept along the axis of its frame or turned about its y axis.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Swept {
     pub(crate) profile: Profile,
     pub(crate) extent: Extent,
+    /// The angle by which the sides of an extrusion lean to its material, away
+    /// from the profile plane.
+    pub(crate) draft: f64,
     /// The shape removes material from its part.
     pub(crate) removes: bool,
 }
@@ -54,6 +69,8 @@ pub(crate) enum Curve {
     Circle {
         center: [f64; 2],
         radius: f64,
+        /// The circle bounds no region.
+        construction: bool,
     },
     /// An unbounded line through two points that bounds no region.
     Construction {
@@ -74,6 +91,19 @@ impl Loop {
             (Some(first), Some(last)) => apart(first.start, last.end) <= AGREEMENT_MM,
             _ => false,
         }
+    }
+
+    /// The circle that the arcs of a closed chain make in one turn.
+    fn circle(&self) -> Option<([f64; 2], f64)> {
+        let arcs: Vec<Arc> = self
+            .segments
+            .iter()
+            .map(Segment::arc)
+            .collect::<Option<_>>()?;
+        let first = arcs.first()?;
+        let turn: f64 = arcs.iter().map(|arc| arc.turn).sum();
+        (arcs.iter().all(|arc| first.continues(arc)) && (turn.abs() - TAU).abs() <= TURN_SLACK)
+            .then_some((first.center, first.radius))
     }
 
     /// The segments of a closed chain, with one segment for each run of them
@@ -119,6 +149,13 @@ pub(crate) struct Arc {
 }
 
 impl Arc {
+    /// Whether `next` lies on the same circle and turns the same way.
+    fn continues(&self, next: &Self) -> bool {
+        apart(self.center, next.center) <= AGREEMENT_MM
+            && (self.radius - next.radius).abs() <= AGREEMENT_MM
+            && self.turn.signum() == next.turn.signum()
+    }
+
     /// The angles of the ends in counterclockwise order.
     pub(crate) fn counterclockwise(&self) -> [f64; 2] {
         if self.turn < 0.0 {
@@ -198,11 +235,7 @@ impl Segment {
             }
             (Some(a), Some(b)) => {
                 let turn = a.turn + b.turn;
-                (apart(a.center, b.center) <= AGREEMENT_MM
-                    && (a.radius - b.radius).abs() <= AGREEMENT_MM
-                    && a.turn.signum() == b.turn.signum()
-                    && turn.abs() < TAU)
-                    .then(|| -(turn / 4.0).portable_tan() / 2.0)
+                (a.continues(&b) && turn.abs() < TAU).then(|| -(turn / 4.0).portable_tan() / 2.0)
             }
             _ => None,
         }?;
@@ -240,9 +273,18 @@ impl Segment {
 pub(crate) enum Extent {
     /// Along the profile normal, from `behind` the profile plane to `ahead`
     /// of it.
-    Length { behind: f64, ahead: f64 },
-    /// A full turn about the y axis of the profile.
-    FullTurn,
+    Length { behind: End, ahead: End },
+    /// A right-handed turn about the y axis of the profile, from its plane.
+    Turn(f64),
+}
+
+/// An end of an extrusion.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum End {
+    /// At a distance from the profile plane.
+    At(f64),
+    /// Past the material of the part. Only the kernel body states the distance.
+    ThroughAll,
 }
 
 pub(crate) fn apart(a: [f64; 2], b: [f64; 2]) -> f64 {
@@ -264,6 +306,8 @@ pub(crate) struct Boundary {
     /// The middle of each arc edge.
     arc_middles: Vec<Point3>,
     rings: Vec<Ring>,
+    /// A point of each end that goes through the part, and its normal.
+    through: Vec<Sample>,
 }
 
 /// A circle that a profile circle or a turned profile point makes.
@@ -286,40 +330,47 @@ impl Ring {
 }
 
 /// One closed curve of the profile, with the side of its material.
+#[derive(Clone)]
 struct Outline {
     /// Points of the curve, for the nesting of the loops.
     polygon: Vec<[f64; 2]>,
-    /// Points and outward normals of each segment.
-    segments: Vec<[([f64; 2], [f64; 2]); 3]>,
+    sides: Vec<Side>,
+    /// The one circle that the sides make.
     circle: Option<([f64; 2], f64)>,
-    corners: Vec<[f64; 2]>,
-    arc_middles: Vec<[f64; 2]>,
-    largest_bulge: f64,
+}
+
+/// A segment of an outline.
+#[derive(Clone, Copy)]
+struct Side {
+    /// The start, the middle, and the end, with the outward normals there.
+    samples: [([f64; 2], [f64; 2]); 3],
+    /// The size of the bulge.
+    bulge: f64,
 }
 
 impl Outline {
     fn of(curve: &Curve) -> Option<Self> {
-        match curve {
-            Curve::Circle { center, radius } => {
-                let half = |start: f64, end: f64| Segment {
-                    start: [center[0] + start, center[1]],
-                    end: [center[0] + end, center[1]],
-                    bulge: -SEMICIRCLE,
-                };
-                let halves = [half(*radius, -radius), half(-radius, *radius)];
-                Some(Self {
-                    circle: Some((*center, *radius)),
-                    corners: Vec::new(),
-                    arc_middles: Vec::new(),
-                    largest_bulge: 0.0,
-                    ..Self::closed(&halves)
-                })
-            }
-            Curve::Chain(chain) if chain.is_closed() => {
-                Some(Self::closed(&chain.joined_segments()))
-            }
-            Curve::Chain(_) | Curve::Construction { .. } => None,
-        }
+        let (center, radius) = match curve {
+            Curve::Circle {
+                center,
+                radius,
+                construction: false,
+            } => (*center, *radius),
+            Curve::Chain(chain) if chain.is_closed() => match chain.circle() {
+                Some(circle) => circle,
+                None => return Some(Self::closed(&chain.joined_segments())),
+            },
+            Curve::Circle { .. } | Curve::Chain(_) | Curve::Construction { .. } => return None,
+        };
+        let half = |start: f64, end: f64| Segment {
+            start: [center[0] + start, center[1]],
+            end: [center[0] + end, center[1]],
+            bulge: -SEMICIRCLE,
+        };
+        Some(Self {
+            circle: Some((center, radius)),
+            ..Self::closed(&[half(radius, -radius), half(-radius, radius)])
+        })
     }
 
     fn closed(segments: &[Segment]) -> Self {
@@ -337,27 +388,64 @@ impl Outline {
             .sum();
         let side = area.signum();
         Self {
-            segments: segments
+            sides: segments
                 .iter()
-                .map(|segment| {
-                    [0.0, 0.5, 1.0].map(|t| {
+                .map(|segment| Side {
+                    samples: [0.0, 0.5, 1.0].map(|t| {
                         let (point, [x, y]) = segment.at(t);
                         (point, [side * x, side * y])
-                    })
+                    }),
+                    bulge: segment.bulge.abs(),
                 })
                 .collect(),
             circle: None,
-            corners: segments.iter().map(|segment| segment.start).collect(),
-            arc_middles: segments
-                .iter()
-                .filter(|segment| segment.bulge != 0.0)
-                .map(|segment| segment.at(0.5).0)
-                .collect(),
-            largest_bulge: segments
-                .iter()
-                .fold(0.0, |largest, segment| segment.bulge.abs().max(largest)),
             polygon,
         }
+    }
+
+    /// The points where two segments meet. A circle has none.
+    fn corners(&self) -> impl Iterator<Item = [f64; 2]> + '_ {
+        let sides = self.sides.iter().filter(|_| self.circle.is_none());
+        sides.map(|side| side.samples[0].0)
+    }
+
+    /// The middle of each arc. A circle has none.
+    fn arc_middles(&self) -> impl Iterator<Item = [f64; 2]> + '_ {
+        let sides = self.sides.iter().filter(|_| self.circle.is_none());
+        sides
+            .filter(|side| side.bulge != 0.0)
+            .map(|side| side.samples[1].0)
+    }
+
+    /// The outline at `distance` from this one on the side of its material.
+    /// `None` where two segments are not tangent, since the outlines then do
+    /// not have the same points on their normals.
+    fn inset(&self, distance: f64) -> Option<Self> {
+        if distance == 0.0 {
+            return Some(self.clone());
+        }
+        let after = self.sides.iter().cycle().skip(1);
+        let tangent = self.sides.iter().zip(after).all(|(side, next)| {
+            let ([.., (_, a)], [(_, b), ..]) = (side.samples, next.samples);
+            a[0].mul_add(b[0], a[1] * b[1]) >= PARALLEL
+        });
+        tangent.then(|| Self {
+            polygon: self.polygon.clone(),
+            sides: self
+                .sides
+                .iter()
+                .map(|side| Side {
+                    samples: side.samples.map(|(point, normal)| {
+                        let moved = [0, 1].map(|axis| point[axis] - distance * normal[axis]);
+                        (moved, normal)
+                    }),
+                    ..*side
+                })
+                .collect(),
+            circle: self
+                .circle
+                .map(|(center, radius)| (center, radius - distance)),
+        })
     }
 
     fn encloses(&self, [x, y]: [f64; 2]) -> bool {
@@ -373,14 +461,16 @@ impl Outline {
 
 impl Swept {
     /// The boundary of the solid that the sweep makes, in the feature frame.
+    /// An end that goes through the part lies where the body of `solid` ends.
     ///
     /// A closed curve inside an odd number of the others bounds a hole. `None`
     /// where no closed curve bounds a region, where a segment has no length,
     /// where the profile has more than [`MAX_PROFILE_SEGMENTS`],
-    /// and where a turned profile crosses its axis or holds an arc of a half
+    /// where a turned profile crosses its axis or holds an arc of a half
     /// circle or more, which its two circles do not tell from the rest of the
-    /// circle.
-    pub(crate) fn boundary(&self) -> Option<Boundary> {
+    /// circle, and where a drafted profile has more than one curve or a corner,
+    /// or has material behind its plane.
+    pub(crate) fn boundary(&self, solid: &Topology) -> Option<Boundary> {
         let segments = self.profile.curves.iter().map(|curve| match curve {
             Curve::Chain(chain) => chain.segments.len(),
             Curve::Circle { .. } | Curve::Construction { .. } => 1,
@@ -411,19 +501,113 @@ impl Swept {
             })
             .collect();
         for (outline, _) in outlines.iter_mut().zip(holes).filter(|(_, hole)| *hole) {
-            for (_, normal) in outline.segments.iter_mut().flatten() {
+            for (_, normal) in outline.sides.iter_mut().flat_map(|side| &mut side.samples) {
                 *normal = normal.map(|component| -component);
             }
         }
         let place = Place(self.profile.frame);
         match self.extent {
             Extent::Length { behind, ahead } => {
-                (behind + ahead > AGREEMENT_MM).then_some(())?;
-                extruded(&outlines, [-behind, ahead], place)
+                let through = [behind, ahead].map(|end| end == End::ThroughAll);
+                let [low, high] = if through.contains(&true) {
+                    self.heights(solid)?
+                } else {
+                    [0.0; 2]
+                };
+                let level = |end, side: f64, reached| match end {
+                    End::At(distance) => side * distance,
+                    End::ThroughAll => reached,
+                };
+                let levels = [level(behind, -1.0, low), level(ahead, 1.0, high)];
+                let drafted = self.draft != 0.0;
+                if levels[1] - levels[0] <= AGREEMENT_MM
+                    || (drafted && (levels[0] != 0.0 || outlines.len() != 1))
+                {
+                    return None;
+                }
+                let mut boundary = extruded(&outlines, levels, self.draft, place)?;
+                for ((level, side), _) in levels
+                    .into_iter()
+                    .zip([-1.0, 1.0])
+                    .zip(through)
+                    .filter(|(_, through)| *through)
+                {
+                    let end = place.sample([0.0, 0.0, level], [0.0, 0.0, side])?;
+                    boundary.through.push(end);
+                }
+                Some(boundary)
             }
-            Extent::FullTurn => turned(&outlines, place),
+            Extent::Turn(turn) => turned(&outlines, turn, place),
         }
     }
+
+    /// The lowest and the highest vertex of `solid` over the profile plane.
+    fn heights(&self, solid: &Topology) -> Option<[f64; 2]> {
+        let [body] = &solid.bodies[..] else {
+            return None;
+        };
+        let to_profile = self.profile.frame.try_inverse_affine().ok()?;
+        let (placement, ..) = body_map(body.transform)?;
+        let mut heights = placed_vertices(solid, placement)?
+            .into_iter()
+            .map(|point| Some(to_profile.apply_point(point)?.get().z));
+        let first = heights.next()??;
+        heights.try_fold([first; 2], |[low, high], height| {
+            let height = height?;
+            Some([low.min(height), high.max(height)])
+        })
+    }
+}
+
+/// The position of each vertex of `topology`, in the frame of its body.
+fn vertex_points(topology: &Topology) -> HashMap<&VertexId, Point3> {
+    let records = TopologyRecords::new(topology);
+    topology
+        .vertices
+        .iter()
+        .filter_map(|vertex| {
+            Some((
+                &vertex.id,
+                records
+                    .points(vertex.point.as_str())
+                    .map(|point| point.position().get())?,
+            ))
+        })
+        .collect()
+}
+
+/// The vertices of `topology`, all under `placement`.
+fn placed_vertices(topology: &Topology, placement: Transform) -> Option<Vec<Point3>> {
+    let points = vertex_points(topology);
+    let vertices = topology.vertices.iter().map(|vertex| {
+        let point = points.get(&vertex.id)?;
+        Some(placement.apply_point(*point)?.get())
+    });
+    vertices.collect()
+}
+
+/// The middle of each edge of `topology` that has a curve, under `placement`.
+fn edge_middles<'a>(
+    ctx: &DecodeContext<'_>,
+    topology: &'a Topology,
+    placement: Transform,
+) -> Result<HashMap<&'a EdgeId, Point3>, CodecError> {
+    let records = TopologyRecords::new(topology);
+    let mut middles = HashMap::new();
+    for edge in &topology.edges {
+        let EdgeCarrier::Bounded(curve, interval) = &edge.carrier else {
+            continue;
+        };
+        let Some(geometry) = records.curves(curve.as_str()).map(|curve| &curve.geometry) else {
+            continue;
+        };
+        let [start, end] = interval.endpoints();
+        let point = curve_point(ctx, geometry, f64::midpoint(start, end));
+        let point = finite_or_refusal(outer_refusal(point)?)?
+            .and_then(|point| placement.apply_point(point.get()));
+        middles.extend(point.map(|point| (&edge.id, point.get())));
+    }
+    Ok(middles)
 }
 
 #[derive(Clone, Copy)]
@@ -446,26 +630,40 @@ impl Place {
     }
 }
 
-fn extruded(outlines: &[Outline], levels: [f64; 2], place: Place) -> Option<Boundary> {
+/// The extrusion of `outlines` between two levels over the profile plane, whose
+/// sides lean by `draft` to the material.
+fn extruded(outlines: &[Outline], levels: [f64; 2], draft: f64, place: Place) -> Option<Boundary> {
     let mut boundary = Boundary::default();
+    let (sin, cos) = draft.portable_sin_cos();
+    let section = |level: f64| {
+        let inset = level * draft.portable_tan();
+        let outlines = outlines.iter().map(|outline| outline.inset(inset));
+        Some((level, outlines.collect::<Option<Vec<_>>>()?))
+    };
     let middle = f64::midpoint(levels[0], levels[1]);
-    for segment in outlines.iter().flat_map(|outline| &outline.segments) {
-        let samples = segment.iter().flat_map(|&([x, y], [nx, ny])| {
-            [levels[0], middle, levels[1]].map(|z| place.sample([x, y, z], [nx, ny, 0.0]))
-        });
-        boundary.faces.push(samples.collect::<Option<_>>()?);
+    let sections = [section(levels[0])?, section(middle)?, section(levels[1])?];
+    for (at, outline) in outlines.iter().enumerate() {
+        for side in 0..outline.sides.len() {
+            let samples = sections.iter().flat_map(|(level, outlines)| {
+                outlines[at].sides[side].samples.map(|([x, y], [nx, ny])| {
+                    place.sample([x, y, *level], [nx * cos, ny * cos, sin])
+                })
+            });
+            boundary.faces.push(samples.collect::<Option<_>>()?);
+        }
     }
-    for (z, normal) in [(levels[0], -1.0), (levels[1], 1.0)] {
+    let [(low, first), _, (high, last)] = &sections;
+    for (&z, outlines, normal) in [(low, first, -1.0), (high, last, 1.0)] {
         let cap = outlines
             .iter()
-            .flat_map(|outline| outline.segments.iter().flatten())
-            .map(|&([x, y], _)| place.sample([x, y, z], [0.0, 0.0, normal]));
+            .flat_map(|outline| outline.sides.iter().flat_map(|side| side.samples))
+            .map(|([x, y], _)| place.sample([x, y, z], [0.0, 0.0, normal]));
         boundary.faces.push(cap.collect::<Option<_>>()?);
         for outline in outlines {
-            for &[x, y] in &outline.corners {
+            for [x, y] in outline.corners() {
                 boundary.corners.push(place.point([x, y, z])?);
             }
-            for &[x, y] in &outline.arc_middles {
+            for [x, y] in outline.arc_middles() {
                 boundary.arc_middles.push(place.point([x, y, z])?);
             }
             if let Some(([x, y], radius)) = outline.circle {
@@ -481,47 +679,158 @@ fn extruded(outlines: &[Outline], levels: [f64; 2], place: Place) -> Option<Boun
     Some(boundary)
 }
 
-fn turned(outlines: &[Outline], place: Place) -> Option<Boundary> {
-    let points = || {
+/// The revolution of `outlines` by `turn` about the y axis of the profile.
+fn turned(outlines: &[Outline], turn: f64, place: Place) -> Option<Boundary> {
+    let samples = || {
         outlines
             .iter()
-            .flat_map(|outline| outline.segments.iter().flatten())
-            .map(|&([x, _], _)| x)
+            .flat_map(|outline| outline.sides.iter().flat_map(|side| side.samples))
     };
-    let crosses = points().any(|x| x > AGREEMENT_MM) && points().any(|x| x < -AGREEMENT_MM);
+    let axis_side = AxisSide::of_values(samples().map(|([x, _], _)| x), AGREEMENT_MM);
+    let sides = || outlines.iter().flat_map(|outline| &outline.sides);
     let ambiguous = outlines
         .iter()
-        .any(|outline| outline.largest_bulge >= SEMICIRCLE);
-    if crosses || ambiguous {
+        .filter(|outline| outline.circle.is_none())
+        .any(|outline| outline.sides.iter().any(|side| side.bulge >= SEMICIRCLE));
+    if axis_side == AxisSide::Both || turn <= 0.0 || ambiguous {
         return None;
     }
     let mut boundary = Boundary::default();
     let on_axis = |x: f64| x.abs() <= AGREEMENT_MM;
-    for segment in outlines.iter().flat_map(|outline| &outline.segments) {
-        if segment.iter().all(|&([x, _], _)| on_axis(x)) {
-            continue;
+    let about = |[x, y]: [f64; 2], angle: f64| {
+        let (sin, cos) = angle.portable_sin_cos();
+        [x * cos, y, -x * sin]
+    };
+    let full = turn >= FULL_TURN;
+    let angles = if full {
+        [0.0, TAU / 3.0, 2.0 * TAU / 3.0]
+    } else {
+        [0.0, turn / 2.0, turn]
+    };
+    for side in sides() {
+        let samples: Vec<Sample> = side
+            .samples
+            .iter()
+            .filter(|(point, _)| !on_axis(point[0]))
+            .flat_map(|&(point, normal)| {
+                angles.map(|angle| place.sample(about(point, angle), about(normal, angle)))
+            })
+            .collect::<Option<_>>()?;
+        if !samples.is_empty() {
+            boundary.faces.push(samples);
         }
-        let samples =
-            segment
-                .iter()
-                .filter(|&&([x, _], _)| !on_axis(x))
-                .flat_map(|&([x, y], [nx, ny])| {
-                    [0.0, TAU / 3.0, 2.0 * TAU / 3.0].map(|turn: f64| {
-                        let (sin, cos) = turn.portable_sin_cos();
-                        place.sample([x * cos, y, x * sin], [nx * cos, ny, nx * sin])
-                    })
-                });
-        boundary.faces.push(samples.collect::<Option<_>>()?);
     }
-    for &[x, y] in outlines.iter().flat_map(|outline| &outline.corners) {
-        boundary.rings.push(Ring {
-            center: place.point([0.0, y, 0.0])?,
-            axis: place.vector([0.0, 1.0, 0.0])?,
-            radius: x.abs(),
-            has_vertex: !on_axis(x),
-        });
+    let corners = || outlines.iter().flat_map(Outline::corners);
+    if full {
+        for [x, y] in corners() {
+            boundary.rings.push(Ring {
+                center: place.point([0.0, y, 0.0])?,
+                axis: place.vector([0.0, 1.0, 0.0])?,
+                radius: x.abs(),
+                has_vertex: !on_axis(x),
+            });
+        }
+        return Some(boundary);
+    }
+    for corner in corners().filter(|[x, _]| !on_axis(*x)) {
+        let middle = place.point(about(corner, turn / 2.0))?;
+        boundary.arc_middles.push(middle);
+    }
+    // The profile moves to -z where it lies at a positive x.
+    let ahead = if axis_side == AxisSide::Positive {
+        1.0
+    } else {
+        -1.0
+    };
+    for (angle, side) in [(0.0, -ahead), (turn, ahead)] {
+        let (sin, cos) = angle.portable_sin_cos();
+        let normal = [-side * sin, 0.0, -side * cos];
+        let cap = samples().map(|(point, _)| place.sample(about(point, angle), normal));
+        boundary.faces.push(cap.collect::<Option<_>>()?);
+        for corner in corners() {
+            boundary.corners.push(place.point(about(corner, angle))?);
+        }
+        for middle in outlines.iter().flat_map(Outline::arc_middles) {
+            let middle = place.point(about(middle, angle))?;
+            boundary.arc_middles.push(middle);
+        }
+        for (center, radius) in outlines.iter().filter_map(|outline| outline.circle) {
+            boundary.rings.push(Ring {
+                center: place.point(about(center, angle))?,
+                axis: place.vector(normal)?,
+                radius,
+                has_vertex: false,
+            });
+        }
     }
     Some(boundary)
+}
+
+/// Unwraps proper-rigid [`SolvedSurfaceGeometry::Transformed`] wrappers to a
+/// [`NurbsSurface`] carrier and its composed placement and inverse.
+fn nurbs_target(
+    mut surface: &SolvedSurfaceGeometry,
+) -> Option<(&NurbsSurface, Transform, Transform)> {
+    let mut placement = Transform::identity();
+    while let SolvedSurfaceGeometry::Transformed(placed) = surface {
+        if !placed.transform().is_proper_rigid() {
+            return None;
+        }
+        placement = placement.compose(*placed.transform()).ok()?;
+        surface = placed.basis();
+    }
+    match surface {
+        SolvedSurfaceGeometry::Nurbs(nurbs) => {
+            let inverse = placement.try_inverse_affine().ok()?;
+            Some((nurbs, placement, inverse))
+        }
+        _ => None,
+    }
+}
+
+/// Evaluates the distance from `point` to a [`NurbsSurface`] carrier and its
+/// oriented unit normal there via a reusable near-point cache.
+fn nurbs_at(
+    ctx: &DecodeContext<'_>,
+    cache: &mut NurbsSurfaceNearPointCache<'_>,
+    surface: &NurbsSurface,
+    point: Point3,
+) -> Result<Option<(f64, UnitVector3)>, CodecError> {
+    let found = nurbs_surface_parameter_and_partials_near_point_cached(ctx, cache, point, None)?;
+    let Some((uv, foot, partials)) = found else {
+        return Ok(None);
+    };
+    let distance = point.distance(foot.get());
+    if !distance.is_finite() {
+        return Ok(None);
+    }
+    let [du, dv] = match partials {
+        Some(partials) => partials,
+        None => match finite_or_refusal(outer_refusal(nurbs_surface_partials(
+            ctx, surface, uv.u, uv.v,
+        ))?)? {
+            Some(partials) => [partials.du, partials.dv],
+            None => return Ok(None),
+        },
+    };
+    let Some(normal) = UnitVector3::normalized(du.get().cross(dv.get())) else {
+        return Ok(None);
+    };
+    let normal = if surface.normal_reversed() {
+        normal.negated()
+    } else {
+        normal
+    };
+    Ok(Some((distance, normal)))
+}
+
+/// Reusable near-point state for a [`NurbsSurface`] carrier and its composed
+/// proper-rigid wrapper transforms.
+struct NurbsCarrier<'a> {
+    cache: NurbsSurfaceNearPointCache<'a>,
+    surface: &'a NurbsSurface,
+    placement: Transform,
+    inverse: Transform,
 }
 
 /// A kernel face with the map from its carrier to millimetres.
@@ -534,90 +843,183 @@ struct KernelFace<'a> {
     scale: f64,
 }
 
-impl KernelFace<'_> {
-    /// Whether the carrier holds each sample with its normal, or with the
-    /// opposite normal where `opposed`.
-    fn holds(&self, samples: &[Sample], opposed: bool) -> bool {
-        let side = if self.reversed == opposed { 1.0 } else { -1.0 };
-        samples.iter().all(|sample| {
-            let Some(local) = self.inverse.apply_point(sample.point) else {
-                return false;
-            };
-            let distance = self.surface.signed_distance(local.get());
-            let normal = self
-                .surface
-                .normal_at(local.get())
-                .and_then(|normal| self.placement.apply_unit_normal(normal));
-            match (distance, normal) {
-                (Some(distance), Some(normal)) => {
-                    (distance * self.scale).abs() <= AGREEMENT_MM
-                        && side * normal.as_raw().dot(sample.normal) >= PARALLEL
-                }
-                _ => false,
-            }
+impl<'a> KernelFace<'a> {
+    fn nurbs_cache(&self) -> Option<NurbsCarrier<'a>> {
+        let (surface, placement, inverse) = nurbs_target(self.surface)?;
+        Some(NurbsCarrier {
+            cache: NurbsSurfaceNearPointCache::new(surface),
+            surface,
+            placement,
+            inverse,
         })
     }
 
-    fn is_flat(&self) -> bool {
-        matches!(self.surface, SolvedSurfaceGeometry::Plane(_))
+    /// The distance of `point` from the carrier, and the outward normal there.
+    fn at(
+        &self,
+        ctx: &DecodeContext<'_>,
+        point: Point3,
+        nurbs: Option<&mut NurbsCarrier<'a>>,
+    ) -> Result<Option<(f64, Vector3)>, CodecError> {
+        let Some(local) = self.inverse.apply_point(point).map(FinitePoint3::get) else {
+            return Ok(None);
+        };
+        let (distance, normal) = match self
+            .surface
+            .signed_distance(local)
+            .zip(self.surface.normal_at(local))
+        {
+            Some(pair) => pair,
+            None => match nurbs {
+                Some(carrier) => {
+                    let Some(inner) = carrier.inverse.apply_point(local).map(FinitePoint3::get)
+                    else {
+                        return Ok(None);
+                    };
+                    let Some((distance, normal)) =
+                        nurbs_at(ctx, &mut carrier.cache, carrier.surface, inner)?
+                    else {
+                        return Ok(None);
+                    };
+                    let Some(normal) = carrier.placement.apply_unit_normal(normal) else {
+                        return Ok(None);
+                    };
+                    (distance, normal)
+                }
+                None => return Ok(None),
+            },
+        };
+        let Some(normal) = self.placement.apply_unit_normal(normal) else {
+            return Ok(None);
+        };
+        let side = if self.reversed { -1.0 } else { 1.0 };
+        Ok(Some((distance * self.scale, normal.as_raw().scale(side))))
+    }
+
+    /// Whether the carrier holds each sample with its normal, or with the
+    /// opposite normal where `opposed`.
+    fn holds(
+        &self,
+        ctx: &DecodeContext<'_>,
+        samples: &[Sample],
+        opposed: bool,
+    ) -> Result<bool, CodecError> {
+        if samples.is_empty() {
+            return Ok(false);
+        }
+        let side = if opposed { -1.0 } else { 1.0 };
+        let mut cache = self.nurbs_cache();
+        for sample in samples {
+            let Some((distance, normal)) = self.at(ctx, sample.point, cache.as_mut())? else {
+                return Ok(false);
+            };
+            if distance.abs() > AGREEMENT_MM || side * normal.dot(sample.normal) < PARALLEL {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Whether the matched face fixes position in more than one direction.
+    /// For a NURBS carrier (which may be a flat loft side), require two
+    /// matched samples whose normals are not parallel.
+    fn is_curved(&self, samples: &[Sample]) -> bool {
+        match self.surface {
+            SolvedSurfaceGeometry::Plane(_) => false,
+            SolvedSurfaceGeometry::Nurbs(_) | SolvedSurfaceGeometry::Transformed(_) => {
+                if let Some((first, rest)) = samples.split_first() {
+                    rest.iter()
+                        .any(|sample| first.normal.dot(sample.normal).abs() < PARALLEL)
+                } else {
+                    false
+                }
+            }
+            _ => true,
+        }
     }
 }
 
-/// The faces of each body of a topology.
-pub(crate) struct BodyFaces<'a>(HashMap<&'a BodyId, Vec<Option<KernelFace<'a>>>>);
+/// The faces of `topology`, each with its body and its carrier.
+fn kernel_faces(topology: &Topology) -> Vec<(&FaceId, &BodyId, Option<KernelFace<'_>>)> {
+    let owners = topology.body_owners();
+    let records = TopologyRecords::new(topology);
+    let maps: HashMap<_, _> = topology
+        .bodies
+        .iter()
+        .map(|body| (&body.id, body_map(body.transform)))
+        .collect();
+    let faces = topology.faces.iter().filter_map(|face| {
+        let body = owners.of_face(face)?;
+        let carrier = records
+            .surfaces(face.surface.as_str())
+            .map(|surface| &surface.geometry)
+            .and_then(|geometry| match geometry {
+                SurfaceGeometry::Solved(surface) => Some(surface),
+                SurfaceGeometry::Procedural { cache, .. } => cache.as_ref(),
+            });
+        let map = maps.get(body).copied().flatten();
+        let kernel = carrier
+            .zip(map)
+            .map(|(surface, (placement, inverse, scale))| KernelFace {
+                surface,
+                reversed: face.sense == Sense::Reversed,
+                placement,
+                inverse,
+                scale,
+            });
+        Some((&face.id, body, kernel))
+    });
+    faces.collect()
+}
+
+/// The edges of each face of `topology`.
+fn face_edges(topology: &Topology) -> HashMap<&FaceId, Vec<&Edge>> {
+    let records = TopologyRecords::new(topology);
+    let mut of: HashMap<_, Vec<_>> = HashMap::new();
+    for coedge in &topology.coedges {
+        if let Some((face, edge)) = records
+            .loops(coedge.owner_loop.as_str())
+            .map(|ring| &ring.face)
+            .zip(records.edges(coedge.edge.as_str()))
+        {
+            of.entry(face).or_default().push(edge);
+        }
+    }
+    of
+}
+
+/// The faces and the vertices of each body of a topology.
+pub(crate) struct BodyFaces<'a> {
+    faces: HashMap<&'a BodyId, Vec<Option<KernelFace<'a>>>>,
+    vertices: HashMap<&'a BodyId, Vec<Point3>>,
+}
 
 impl<'a> BodyFaces<'a> {
     pub(crate) fn new(topology: &'a Topology) -> Self {
-        let regions: HashMap<_, _> = topology
-            .regions
-            .iter()
-            .map(|region| (&region.id, &region.body))
-            .collect();
-        let shells: HashMap<_, _> = topology
-            .shells
-            .iter()
-            .filter_map(|shell| Some((&shell.id, *regions.get(&shell.region)?)))
-            .collect();
-        let surfaces: HashMap<_, _> = topology
-            .surfaces
-            .iter()
-            .map(|surface| (&surface.id, &surface.geometry))
-            .collect();
-        let maps: HashMap<_, _> = topology
-            .bodies
-            .iter()
-            .map(|body| (&body.id, body_map(body.transform)))
-            .collect();
+        let edges = face_edges(topology);
+        let points = vertex_points(topology);
         let mut faces: HashMap<_, Vec<_>> = HashMap::new();
-        for face in &topology.faces {
-            let Some(&body) = shells.get(&face.shell) else {
+        let mut vertices: HashMap<_, Vec<_>> = HashMap::new();
+        for (id, body, kernel) in kernel_faces(topology) {
+            faces.entry(body).or_default().push(kernel);
+            let Some(kernel) = kernel else {
                 continue;
             };
-            let carrier = surfaces
-                .get(&face.surface)
-                .and_then(|geometry| match geometry {
-                    SurfaceGeometry::Solved(surface) => Some(surface),
-                    SurfaceGeometry::Procedural { cache, .. } => cache.as_ref(),
-                });
-            let map = maps.get(body).copied().flatten();
-            let kernel = carrier
-                .zip(map)
-                .map(|(surface, (placement, inverse, scale))| KernelFace {
-                    surface,
-                    reversed: face.sense == Sense::Reversed,
-                    placement,
-                    inverse,
-                    scale,
-                });
-            faces.entry(body).or_default().push(kernel);
+            let ends = edges.get(id).into_iter().flatten();
+            vertices.entry(body).or_default().extend(
+                ends.filter_map(|edge| edge.ends.as_ref())
+                    .flat_map(|ends| [&ends.start, &ends.end])
+                    .filter_map(|vertex| kernel.placement.apply_point(*points.get(vertex)?))
+                    .map(FinitePoint3::get),
+            );
         }
-        Self(faces)
+        Self { faces, vertices }
     }
 
     fn of(&self, bodies: &[BodyId]) -> Vec<Option<KernelFace<'a>>> {
         bodies
             .iter()
-            .filter_map(|body| self.0.get(body))
+            .filter_map(|body| self.faces.get(body))
             .flatten()
             .copied()
             .collect()
@@ -646,24 +1048,15 @@ impl Boundary {
             return Ok(false);
         };
         if body.kind != BodyKind::Solid
-            || !self.covers(&BodyFaces::new(topology), std::slice::from_ref(&body.id))
+            || !self.covers(
+                ctx,
+                &BodyFaces::new(topology),
+                std::slice::from_ref(&body.id),
+            )?
         {
             return Ok(false);
         }
-        let points: HashMap<_, _> = topology
-            .points
-            .iter()
-            .map(|point| (&point.id, point.position()))
-            .collect();
-        let vertices: Option<Vec<Point3>> = topology
-            .vertices
-            .iter()
-            .map(|vertex| {
-                let point = points.get(&vertex.point)?;
-                Some(placement.apply_point(point.get())?.get())
-            })
-            .collect();
-        let Some(vertices) = vertices else {
+        let Some(vertices) = placed_vertices(topology, placement) else {
             return Ok(false);
         };
         let near = |a: Point3, b: Point3| a.distance(b) <= AGREEMENT_MM;
@@ -685,45 +1078,117 @@ impl Boundary {
         if self.arc_middles.is_empty() {
             return Ok(true);
         }
-        let curves: HashMap<_, _> = topology
-            .curves
-            .iter()
-            .map(|curve| (&curve.id, &curve.geometry))
-            .collect();
-        let mut middles = Vec::new();
-        for edge in &topology.edges {
-            let EdgeCarrier::Bounded(curve, interval) = &edge.carrier else {
-                continue;
-            };
-            let Some(geometry) = curves.get(curve) else {
-                continue;
-            };
-            let [start, end] = interval.endpoints();
-            let point = curve_point(ctx, geometry, f64::midpoint(start, end));
-            let point = finite_or_refusal(outer_refusal(point)?)?
-                .and_then(|point| placement.apply_point(point.get()));
-            middles.extend(point.map(FinitePoint3::get));
-        }
+        let middles = edge_middles(ctx, topology, placement)?;
         Ok(self
             .arc_middles
             .iter()
-            .all(|middle| middles.iter().any(|point| near(*point, *middle))))
+            .all(|middle| middles.values().any(|point| near(*point, *middle))))
+    }
+
+    /// The faces of the one body of `solid`, by points of their edges.
+    pub(crate) fn of_solid(
+        ctx: &DecodeContext<'_>,
+        solid: &Topology,
+    ) -> Result<Option<Self>, CodecError> {
+        let [body] = &solid.bodies[..] else {
+            return Ok(None);
+        };
+        let Some((placement, ..)) = body_map(body.transform) else {
+            return Ok(None);
+        };
+        if body.kind != BodyKind::Solid {
+            return Ok(None);
+        }
+        let middles = edge_middles(ctx, solid, placement)?;
+        let points = vertex_points(solid);
+        let edges = face_edges(solid);
+        let mut faces = Vec::new();
+        for (id, _, kernel) in kernel_faces(solid) {
+            let Some(kernel) = kernel else {
+                continue;
+            };
+            let ends = |edge: &Edge| {
+                let ends = edge.ends.as_ref()?;
+                Some(placement.apply_point(*points.get(&ends.start)?)?.get())
+            };
+            let mut cache = kernel.nurbs_cache();
+            let mut samples = Vec::new();
+            for point in edges
+                .get(id)
+                .into_iter()
+                .flatten()
+                .flat_map(|edge| [ends(edge), middles.get(&edge.id).copied()])
+                .flatten()
+            {
+                if let Some((_, normal)) = kernel.at(ctx, point, cache.as_mut())? {
+                    samples.push(Sample { point, normal });
+                }
+            }
+            if !samples.is_empty() {
+                faces.push(samples);
+            }
+        }
+        Ok(Some(Self {
+            faces,
+            ..Self::default()
+        }))
+    }
+
+    /// Whether each end that goes through the part lies past all vertices of
+    /// `bodies`.
+    pub(crate) fn goes_through(&self, faces: &BodyFaces<'_>, bodies: &[BodyId]) -> bool {
+        let vertices = || {
+            let vertices = bodies.iter().filter_map(|body| faces.vertices.get(body));
+            vertices.flatten()
+        };
+        self.through.is_empty()
+            || (vertices().next().is_some()
+                && self.through.iter().all(|end| {
+                    vertices()
+                        .all(|vertex| vertex.vector_from(end.point).dot(end.normal) <= AGREEMENT_MM)
+                }))
     }
 
     /// Whether each face of `bodies` lies on a face of this boundary, and the
     /// reverse.
-    pub(crate) fn covers(&self, faces: &BodyFaces<'_>, bodies: &[BodyId]) -> bool {
+    pub(crate) fn covers(
+        &self,
+        ctx: &DecodeContext<'_>,
+        faces: &BodyFaces<'_>,
+        bodies: &[BodyId],
+    ) -> Result<bool, CodecError> {
         let kernel = faces.of(bodies);
-        !kernel.is_empty()
-            && kernel.iter().all(|face| {
-                face.is_some_and(|face| self.faces.iter().any(|samples| face.holds(samples, false)))
-            })
-            && self.faces.iter().all(|samples| {
-                kernel
-                    .iter()
-                    .flatten()
-                    .any(|face| face.holds(samples, false))
-            })
+        if kernel.is_empty() {
+            return Ok(false);
+        }
+        for face in &kernel {
+            let Some(face) = face else {
+                return Ok(false);
+            };
+            let mut matched = false;
+            for samples in &self.faces {
+                if face.holds(ctx, samples, false)? {
+                    matched = true;
+                    break;
+                }
+            }
+            if !matched {
+                return Ok(false);
+            }
+        }
+        for samples in &self.faces {
+            let mut matched = false;
+            for face in kernel.iter().flatten() {
+                if face.holds(ctx, samples, false)? {
+                    matched = true;
+                    break;
+                }
+            }
+            if !matched {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// This boundary under a rigid `placement`.
@@ -731,23 +1196,19 @@ impl Boundary {
         let place = Place(placement);
         let point = |point: &Point3| place.point([point.x, point.y, point.z]);
         let vector = |vector: Vector3| place.vector([vector.x, vector.y, vector.z]);
-        placement.is_proper_rigid().then_some(())?;
-        Some(Self {
-            faces: self
-                .faces
-                .iter()
-                .map(|samples| {
-                    samples
-                        .iter()
-                        .map(|sample| {
-                            Some(Sample {
-                                point: point(&sample.point)?,
-                                normal: vector(sample.normal)?,
-                            })
-                        })
-                        .collect()
+        let placed = |samples: &Vec<Sample>| {
+            let samples = samples.iter().map(|sample| {
+                Some(Sample {
+                    point: point(&sample.point)?,
+                    normal: vector(sample.normal)?,
                 })
-                .collect::<Option<_>>()?,
+            });
+            samples.collect::<Option<Vec<_>>>()
+        };
+        (placement.rigid_deviation() <= SIMILARITY_TOLERANCE).then_some(())?;
+        Some(Self {
+            faces: self.faces.iter().map(placed).collect::<Option<_>>()?,
+            through: placed(&self.through)?,
             corners: self.corners.iter().map(point).collect::<Option<_>>()?,
             arc_middles: self.arc_middles.iter().map(point).collect::<Option<_>>()?,
             rings: self
@@ -767,24 +1228,31 @@ impl Boundary {
     /// Whether faces of `bodies` that hold the position of this solid in two
     /// directions or more lie on its faces: with its outward normals, or with
     /// the opposite ones where it `removes` material.
-    pub(crate) fn meets(&self, faces: &BodyFaces<'_>, bodies: &[BodyId], removes: bool) -> bool {
+    pub(crate) fn meets(
+        &self,
+        ctx: &DecodeContext<'_>,
+        faces: &BodyFaces<'_>,
+        bodies: &[BodyId],
+        removes: bool,
+    ) -> Result<bool, CodecError> {
         let mut flat: Option<Vector3> = None;
         for face in faces.of(bodies).iter().flatten() {
-            for samples in self
-                .faces
-                .iter()
-                .filter(|samples| face.holds(samples, removes))
-            {
+            for samples in &self.faces {
+                if !face.holds(ctx, samples, removes)? {
+                    continue;
+                }
                 let Some(normal) = samples.first().map(|sample| sample.normal) else {
                     continue;
                 };
-                if !face.is_flat() || flat.is_some_and(|flat| flat.dot(normal).abs() < PARALLEL) {
-                    return true;
+                if face.is_curved(samples)
+                    || flat.is_some_and(|flat| flat.dot(normal).abs() < PARALLEL)
+                {
+                    return Ok(true);
                 }
                 flat = Some(normal);
             }
         }
-        false
+        Ok(false)
     }
 }
 

@@ -175,7 +175,7 @@ fn orderings(graph: &crate::persistence::Graph) -> (Ordering, Ordering) {
     {
         let Some(property) = properties_by_owner
             .get(body.id().as_str())
-            .and_then(|properties| super::super::body_membership_property(properties))
+            .and_then(|properties| crate::native::body_membership_property(properties))
         else {
             continue;
         };

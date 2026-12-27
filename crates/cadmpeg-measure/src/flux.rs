@@ -18,7 +18,6 @@ use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
 
 use crate::ahead::{integrate_piece, Node};
-use crate::area::LoopCut;
 use crate::boundary::piece::{Piece, Sample};
 use crate::boundary::ResolvedLoop;
 use crate::canonical::column::{Column, SpanBasis};
@@ -1231,6 +1230,12 @@ impl FluxFrame<'_, '_> {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct LoopCut<'a> {
+    pub(crate) period: f64,
+    pub(crate) breaks: &'a [Vec<f64>],
+}
+
 #[cfg(test)]
 mod tests {
     use super::{AREA_MOMENTS, CLOSURE, VOLUME};
@@ -1403,8 +1408,8 @@ mod tests {
     fn polynomial_flux_matches_adaptive_integration_across_trimmed_spans() {
         use super::{density, orientation_density, polynomial_inner, FLUX};
         use crate::budget::{PassAllowance, WorkProfile};
+        use crate::cached_values::Placement;
         use crate::canonical::column::Column;
-        use crate::canonical::placement::Placement;
         use crate::canonical::surface::{Chart, NurbsChart};
         use crate::context::Eval;
         use crate::quadrature::{integrate, Target};
@@ -1516,8 +1521,8 @@ mod tests {
             eval_gk15_orientation_panel, gk7_first_inner_orientation, orientation_inner_scales,
         };
         use crate::budget::{PassAllowance, WorkProfile};
+        use crate::cached_values::Placement;
         use crate::canonical::column::Column;
-        use crate::canonical::placement::Placement;
         use crate::canonical::surface::{Chart, NurbsChart};
         use crate::context::Eval;
         use crate::quadrature::{integrate_panels, Target};

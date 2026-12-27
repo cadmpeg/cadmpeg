@@ -25,6 +25,7 @@ pub(crate) enum FreecadLossCode {
     TemplateNotTransferred,
     WriterRecordOmitted,
     WriterHistoryOmitted,
+    WriterHistoryFrozen,
     WriterIntervalAssumed,
     WriterPlaneAssumed,
     WriterLineLengthAssumed,
@@ -141,6 +142,7 @@ impl FreecadLossCode {
             Self::DrawingViewAxisNotTransferred => "drawing.view-axis-not-transferred",
             Self::WriterRecordOmitted => "writer.record-omitted",
             Self::WriterHistoryOmitted => "writer.history-omitted",
+            Self::WriterHistoryFrozen => "writer.history-frozen",
             Self::WriterIntervalAssumed => "writer.interval-assumed",
             Self::WriterPlaneAssumed => "writer.plane-assumed",
             Self::WriterLineLengthAssumed => "writer.line-length-assumed",
@@ -293,6 +295,7 @@ impl FreecadLossCode {
             | Self::TopologyLocationIdentityBounded => Severity::Blocking,
             Self::WriterRecordOmitted
             | Self::WriterHistoryOmitted
+            | Self::WriterHistoryFrozen
             | Self::WriterIntervalAssumed
             | Self::WriterPlaneAssumed
             | Self::WriterLineLengthAssumed
@@ -391,7 +394,9 @@ impl FreecadLossCode {
                 LossTaxonomy::GeometryNotTransferred
             }
             Self::WriterPlaneAssumed => LossTaxonomy::CarrierAxisInferred,
-            Self::WriterHistoryOmitted => LossTaxonomy::ParametricRecordOmitted,
+            Self::WriterHistoryOmitted | Self::WriterHistoryFrozen => {
+                LossTaxonomy::ParametricRecordOmitted
+            }
             Self::WriterRecordOmitted
             | Self::WriterIntervalAssumed
             | Self::WriterLineLengthAssumed => LossTaxonomy::RecordNotTyped,
@@ -543,6 +548,7 @@ mod tests {
                 "drawing.template-not-transferred",
                 "writer.record-omitted",
                 "writer.history-omitted",
+                "writer.history-frozen",
                 "writer.interval-assumed",
                 "writer.plane-assumed",
                 "writer.line-length-assumed",

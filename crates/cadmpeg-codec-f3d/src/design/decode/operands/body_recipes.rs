@@ -45,18 +45,10 @@ pub(crate) fn decode_body_recipe_operands(
     headers: &[DesignRecordHeader],
     recipes: &[ConstructionRecipe],
 ) -> Result<Vec<DesignBodyRecipeOperand>, CodecError> {
-    let mut headers_by_identity = HashMap::<_, Option<&DesignRecordHeader>>::new();
-    for header in headers {
-        let Some(stream) = native_stream(&header.id) else {
-            continue;
-        };
-        let key = (stream, header.record_index);
-        if let Some(existing) = headers_by_identity.get_mut(&key) {
-            *existing = None;
-        } else {
-            headers_by_identity.insert(key, Some(header));
-        }
-    }
+    let headers_by_identity =
+        cadmpeg_core::decode::unique_index(headers.iter().filter_map(|header| {
+            Some(((native_stream(&header.id)?, header.record_index), header))
+        }));
     let mut body_recipes_by_stream = HashMap::<_, Vec<&ConstructionRecipe>>::new();
     for recipe in recipes
         .iter()
@@ -223,17 +215,9 @@ pub(crate) fn decode_body_recipe_operands(
         }
     }
     out.sort_by(|a, b| a.id.cmp(&b.id));
-    let mut owner_counts = HashMap::<String, u32>::new();
-    for operand in &out {
-        if let Some(count) = owner_counts.get_mut(&operand.id) {
-            if let Some(next) = count.checked_add(1) {
-                *count = next;
-            }
-        } else {
-            owner_counts.insert(operand.id.clone(), 1_u32);
-        }
-    }
-    out.retain(|operand| owner_counts.get(&operand.id) == Some(&1));
+    let unique_ids =
+        cadmpeg_core::decode::unique_keys(out.iter().map(|operand| operand.id.clone()));
+    out.retain(|operand| unique_ids.contains(&operand.id));
     Ok(out)
 }
 

@@ -31,8 +31,8 @@ use crate::scalar::{Angle, Length};
 
 use super::super::constructions::input_selections;
 use super::super::names::layout_coordinates;
-use super::super::records::{DesignRecords, MemberKey};
 use crate::design::dimension::Bound;
+use crate::queries::design::{DesignRecords, MemberKey};
 use crate::validate::products::definitions::last_prototype;
 
 /// The definition whose `occurrences` lists an occurrence (§8.1).
@@ -124,7 +124,7 @@ pub(super) fn check_place(
         let picks_into = constraint
             .connectors
             .iter()
-            .any(|connector| super::wire_strings(connector).contains(occurrence));
+            .any(|connector| crate::string_values::strings_in(connector).contains(occurrence));
         if !picks_into {
             error(
                 findings,

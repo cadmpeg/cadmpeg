@@ -7,7 +7,9 @@
 //! reader materializes that state, decodes it, and keeps the state together
 //! with the id that the one body with the checked key has in it.
 
-use cadmpeg_ir::topology::body_reach::{is_self_contained, BodyIndex, ReachedIds, UsedRecord};
+use cadmpeg_ir::topology::body_reach::{
+    has_solved_geometry, is_self_contained, BodyIndex, ReachedIds, UsedRecord,
+};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_asm::brep::annotations::AnnotationRecord;
@@ -20,7 +22,6 @@ use cadmpeg_core::decode::{work_units, DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::document::Topology;
-use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::ids::{BodyId, Identity};
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::schema::EntitySchema;
@@ -79,7 +80,7 @@ pub(crate) struct Outcome {
     pub(crate) requested: usize,
     pub(crate) built: usize,
     pub(crate) undecoded: usize,
-    pub(crate) open: [usize; 3],
+    pub(crate) open: [usize; 4],
     pub(crate) bounded: usize,
     pub(crate) unlinked: usize,
 }
@@ -138,6 +139,7 @@ pub(crate) enum Open {
     Reference,
     Kind,
     Edge,
+    Rule,
 }
 
 impl Open {
@@ -146,6 +148,7 @@ impl Open {
             Self::Reference => 0,
             Self::Kind => 1,
             Self::Edge => 2,
+            Self::Rule => 3,
         }
     }
 }
@@ -623,20 +626,6 @@ fn in_body<'a, T: EntitySchema>(
         .filter(move |record| reached.contains(record.identity()))
 }
 
-fn solved(geometry: &Topology, reached: &ReachedIds<'_>) -> bool {
-    in_body(&geometry.surfaces, reached).all(|surface| {
-        surface
-            .geometry
-            .solved()
-            .is_some_and(|solved| !matches!(solved, SolvedSurfaceGeometry::Unknown { .. }))
-    }) && in_body(&geometry.curves, reached).all(|curve| {
-        curve
-            .geometry
-            .solved()
-            .is_some_and(|solved| !matches!(solved, SolvedCurveGeometry::Unknown { .. }))
-    })
-}
-
 #[cfg(test)]
 fn measure(
     ctx: &DecodeContext<'_>,
@@ -661,7 +650,7 @@ fn measure_indexed<'a>(
         return Ok(Ok(None));
     };
     let reached = index.reach(UsedRecord::Body(&root.id));
-    if !solved(geometry, &reached) {
+    if !has_solved_geometry(geometry, &reached) {
         return Ok(Err(Unbuilt::Unsolved));
     }
     if !is_self_contained(ctx, geometry, &reached)? {
@@ -669,6 +658,10 @@ fn measure_indexed<'a>(
     }
     if let Err(open) = closed(root, geometry, &reached) {
         return Ok(Err(Unbuilt::NotClosed(open)));
+    }
+    let own = geometry.solved_subset(|id| reached.contains(id));
+    if !cadmpeg_ir::admit_closed_topology(ctx, own)? {
+        return Ok(Err(Unbuilt::NotClosed(Open::Rule)));
     }
     Ok(Ok(Some(Extent {
         records: reached.len(),

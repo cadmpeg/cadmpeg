@@ -3,13 +3,12 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::parameter_table::{parameter_table, NoExpression};
 use cadmpeg_ir::codec::write::{dependency_cycle_broken, parameter_flattened};
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef};
-use cadmpeg_ir::design::edit::{evaluate, Value};
 use cadmpeg_ir::design::expr::{
     AddOp, BinaryOp, Constant, Expression, Function, MulOp, Node, UnaryOp, WriterExpression,
 };
+use cadmpeg_ir::design::expr_eval::{evaluate, Value};
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
 use cadmpeg_ir::design::spreadsheet::Spreadsheet;
@@ -17,6 +16,7 @@ use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, Length};
+use cadmpeg_lower::parameter_table::{parameter_table, NoExpression};
 
 use super::{omitted_fields, unsupported};
 use crate::builder::FcstdDocumentBuilder;
@@ -524,10 +524,7 @@ mod tests {
 
     fn reference(target: ParameterId) -> ParameterDefinition {
         ParameterDefinition::Expression(Expression::Neutral(Neutral(Node::Reference(
-            ParameterRef {
-                target: RefTarget::Parameter(target),
-                through: None,
-            },
+            ParameterRef::new(RefTarget::Parameter(target)),
         ))))
     }
 

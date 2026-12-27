@@ -143,11 +143,7 @@ fn pins(ir: &mut CadIr, records: &Records, losses: &mut Vec<LossNote>) -> Pins {
     let mut pins = Pins::default();
     let mut stored = Vec::new();
     for registered in &records.design_types {
-        if registered
-            .type_guid
-            .as_str()
-            .eq_ignore_ascii_case(PIN_TYPE_GUID)
-        {
+        if registered.is_type(PIN_TYPE_GUID) {
             let (stream, _) = registered.table_position();
             stored.extend(registered.entities.values().map(|entity| (stream, *entity)));
         }
@@ -302,10 +298,8 @@ impl<'k> Target<'k> {
             occurrence = next;
             below = below.get(1..)?;
             if let Some(path) = &mut path {
-                path.0.push(PathStep {
-                    occurrence: StepRef::Occurrence(next.id.clone()),
-                    configuration: None,
-                });
+                path.0
+                    .push(PathStep::new(StepRef::Occurrence(next.id.clone())));
             }
         }
         if !below.is_empty() {
@@ -322,21 +316,14 @@ impl<'k> Target<'k> {
 
 fn selection(mut path: OccurrencePath, below: &[String]) -> Option<NativeOption> {
     for key in below {
-        path.0.push(PathStep {
-            occurrence: StepRef::Native(native_name([key.as_str()])?),
-            configuration: None,
-        });
+        path.0
+            .push(PathStep::new(StepRef::Native(native_name([key.as_str()])?)));
     }
     SetSelection::named(
         Anchor::Input,
         vec![Picked {
-            target: PickTarget::Component,
             context: Some(PickContext::Occurrence(path)),
-            native: None,
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
+            ..Picked::new(PickTarget::Component)
         }],
     )
     .ok()

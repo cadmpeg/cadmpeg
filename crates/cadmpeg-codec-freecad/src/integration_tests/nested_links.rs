@@ -7,8 +7,8 @@ use cadmpeg_test_support::losses::charged_kind;
 
 use super::shape_placement::{decode_result, located_vertex, shape, Frame};
 use crate::loss::FreecadLossCode;
-use crate::test_support::link_list_property;
 use crate::test_support::test_archive::assert_valid_document;
+use crate::test_support::{decode_without_native, link_list_property};
 
 const EPS_TRANSFORM: f64 = 1.0e-12;
 
@@ -112,7 +112,13 @@ fn two_links_select_the_shape_and_keep_the_middle_transform_policy() {
             let x = distance + if follows { 5.0 } else { 0.0 };
             assert_use(&result, "Inner", "Shape", translation([x, 0.0, 0.0]));
             assert_use(&result, "Outer", "Shape", translation([x, 20.0, 0.0]));
-            assert_use(&result, "Override", "Shape", translation([0.0, 0.0, 7.0]));
+            let content = if follows { 5.0 } else { 0.0 };
+            assert_use(
+                &result,
+                "Override",
+                "Shape",
+                translation([content, 0.0, 7.0]),
+            );
             assert_eq!(definition(&result, "Shape").bodies.len(), 1);
             assert!(has_loss(
                 &result,
@@ -246,6 +252,69 @@ fn a_middle_scale_composes_between_its_rotation_and_the_next_placement() {
     assert_valid_document(result.ir());
 }
 
+#[test]
+fn a_link_that_does_not_follow_leaves_out_one_placement_and_keeps_scale_and_content() {
+    let scale = |value: f64| {
+        format!(
+            r#"<Property name="Scale" type="App::PropertyFloat"><Float value="{value}"/></Property>"#
+        )
+    };
+    for (inner_follows, outer_follows, expected) in [
+        (
+            true,
+            true,
+            [
+                [0.0, -6.0, 0.0, 0.0],
+                [6.0, 0.0, 0.0, 50.0],
+                [0.0, 0.0, 6.0, 21.0],
+            ],
+        ),
+        (
+            true,
+            false,
+            [
+                [6.0, 0.0, 0.0, 30.0],
+                [0.0, 6.0, 0.0, 20.0],
+                [0.0, 0.0, 6.0, 0.0],
+            ],
+        ),
+        (
+            false,
+            true,
+            [
+                [0.0, -6.0, 0.0, 0.0],
+                [6.0, 0.0, 0.0, 20.0],
+                [0.0, 0.0, 6.0, 21.0],
+            ],
+        ),
+        (
+            false,
+            false,
+            [
+                [6.0, 0.0, 0.0, 0.0],
+                [0.0, 6.0, 0.0, 20.0],
+                [0.0, 0.0, 6.0, 0.0],
+            ],
+        ),
+    ] {
+        let mut inner = linked("Shape", [0.0; 3], inner_follows);
+        inner[1] = Frame::new([0.0, 0.0, 7.0], true).property("LinkPlacement");
+        inner.push(scale(2.0));
+        let mut outer = linked("Inner", [0.0, 20.0, 0.0], outer_follows);
+        outer.push(scale(3.0));
+        let result = decode_result(
+            &[
+                ("Shape", "Part::Feature", source()),
+                ("Inner", "App::Link", inner),
+                ("Outer", "App::Link", outer),
+            ],
+            &payloads(),
+        );
+        assert_use(&result, "Outer", "Shape", expected);
+        assert_valid_document(result.ir());
+    }
+}
+
 struct ArrayCase {
     array: Vec<String>,
     objects: Vec<(&'static str, &'static str, Vec<String>)>,
@@ -357,7 +426,7 @@ fn nested_link_arrays_keep_shown_elements_placements_scales_and_transform_policy
                                 .compose(child.transform.expect("element placement"))
                                 .expect("finite transform")
                                 .affine_rows();
-                            let scale = if follows { 2.0 } else { 1.0 };
+                            let scale = 2.0;
                             let x = if follows { 10.0 } else { 0.0 }
                                 + scale * (offset + 5.0 * (index + 1) as f64);
                             assert!((world[0][3] - x).abs() < EPS_TRANSFORM);
@@ -378,7 +447,7 @@ fn nested_link_arrays_keep_shown_elements_placements_scales_and_transform_policy
                         &result,
                         FreecadLossCode::FeatureLinkContentUnresolved
                     ));
-                    assert!(has_loss(
+                    assert!(!has_loss(
                         &result,
                         FreecadLossCode::FeatureLinkContentAssumed
                     ));
@@ -912,7 +981,14 @@ fn links_to_selected_faces_and_solids_keep_only_the_selection_through_three_link
                             [10.0, 20.0, 30.0]
                         },
                     ),
-                    ("Override", [0.0, 0.0, 7.0]),
+                    (
+                        "Override",
+                        if follows {
+                            [10.0, 20.0, 37.0]
+                        } else {
+                            [0.0, 0.0, 7.0]
+                        },
+                    ),
                 ] {
                     assert_use(&result, name, "Inner", translation(position));
                 }
@@ -1080,5 +1156,55 @@ fn empty_shapes_do_not_hide_array_or_selected_link_content() {
             FreecadLossCode::FeatureLinkSubelementUnresolved
         ));
         assert_valid_document(result.ir());
+    }
+}
+
+#[test]
+fn saved_link_arrays_stand_where_freecad_places_them() {
+    let result = decode_without_native(include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../corpus/freecad_fcstd/fixtures/link_arrays.FCStd"
+    )));
+    // The element frames FreeCAD 1.1.4 states for each use, with the scale on the diagonal.
+    for (name, positions) in [
+        (
+            "Follows",
+            [[22.0, 24.0, 0.0], [36.0, 28.0, 0.0], [54.0, 32.0, 0.0]],
+        ),
+        (
+            "Overrides",
+            [[12.0, 24.0, 0.0], [26.0, 28.0, 0.0], [44.0, 32.0, 0.0]],
+        ),
+        (
+            "Third",
+            [[22.0, 24.0, 30.0], [36.0, 28.0, 30.0], [54.0, 32.0, 30.0]],
+        ),
+    ] {
+        for suffix in ["Lists", "Objects"] {
+            let array = definition(&result, &format!("Array{suffix}"));
+            let outer = occurrence(&result, &format!("{name}{suffix}"));
+            assert_eq!(outer.prototype, array.id);
+            assert_eq!(array.occurrences.len(), 3);
+            for (index, id) in array.occurrences.iter().enumerate() {
+                let element = result
+                    .ir()
+                    .model
+                    .occurrences
+                    .iter()
+                    .find(|row| &row.id == id)
+                    .expect("element occurrence");
+                assert_eq!(element.visible, (index == 1).then_some(false));
+                let world = outer
+                    .transform
+                    .expect("outer placement")
+                    .compose(element.transform.expect("element placement"))
+                    .expect("finite transform")
+                    .affine_rows();
+                for (axis, row) in world.iter().enumerate() {
+                    assert!((row[3] - positions[index][axis]).abs() < EPS_TRANSFORM);
+                    assert!((row[axis] - 2.0 * (index + 1) as f64).abs() < EPS_TRANSFORM);
+                }
+            }
+        }
     }
 }

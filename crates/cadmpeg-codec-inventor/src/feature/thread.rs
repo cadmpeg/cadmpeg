@@ -7,7 +7,8 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::PositiveLength;
 use serde::{Deserialize, Serialize};
 
-use super::{PmDcFeature, PmDcFeatureLabel};
+use super::PmDcFeature;
+use crate::label::PmDcFeatureLabel;
 use crate::reader::Cursor;
 use crate::record_identity::{Located, RecordPayload};
 
@@ -30,7 +31,7 @@ pub(crate) type Definition = Located<DefinitionPayload>;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct DefinitionPayload {
     save_version_major: u8,
-    pub(crate) header: super::PmDcLinkedHeader,
+    pub(crate) header: crate::label::PmDcLinkedHeader,
     nominal_size: String,
     designation: String,
     standard: String,
@@ -51,7 +52,7 @@ pub(crate) fn parse(
     version: u8,
 ) -> Result<DefinitionPayload, CodecError> {
     let mut cursor = Cursor::new(source);
-    let header = super::linked_header(&mut cursor, version)?;
+    let header = crate::label::linked_header(&mut cursor, version)?;
     let nominal_size = cursor.utf16(ctx, "thread nominal size")?;
     let designation = cursor.utf16(ctx, "thread designation")?;
     let standard = cursor.utf16(ctx, "thread standard")?;
@@ -203,7 +204,7 @@ fn definition<'a>(
     source: &PmDcFeature,
     label: &PmDcFeatureLabel,
     definitions: &'a [Definition],
-    owner_class: super::ClassId,
+    owner_class: crate::label::ClassId,
 ) -> Option<&'a Definition> {
     let owner = source.identity.record_ordinal.checked_add(1)?;
     let token = source.identity.segment_token.as_str();
@@ -277,21 +278,21 @@ impl DefinitionPayload {
 }
 
 pub(crate) fn partial_loss(count: usize) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    (count != 0).then(|| crate::loss::InventorLossCode::FeatureThreadDefinitionPartial.note(format!(
+    crate::loss::InventorLossCode::FeatureThreadDefinitionPartial.counted(count, |count| format!(
         "Transferred {count} Inventor thread annotation(s) with face selections that are native or historical; class, unresolved sizing, handedness, and termination operands remain native."
-    )))
+    ))
 }
 
 pub(crate) fn hole_partial_loss(count: usize) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    (count != 0).then(|| crate::loss::InventorLossCode::FeatureHoleThreadPartial.note(format!(
+    crate::loss::InventorLossCode::FeatureHoleThreadPartial.counted(count, |count| format!(
         "Transferred {count} Inventor tapped-hole thread note(s) with standard, designation, and class; a minor-diameter or pitch reading that fails its check remains native."
-    )))
+    ))
 }
 
 pub(crate) fn layout_native_loss(count: usize) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    (count != 0).then(|| crate::loss::InventorLossCode::FeatureThreadDefinitionLayoutNative.note(format!(
+    crate::loss::InventorLossCode::FeatureThreadDefinitionLayoutNative.counted(count, |count| format!(
         "Retained {count} Inventor thread-definition record(s) whose payload does not consume exactly under the stated grammar; they stay native."
-    )))
+    ))
 }
 
 #[cfg(test)]

@@ -63,8 +63,7 @@ fn push_native_unknown(
 }
 
 use crate::container::EntryContent;
-use crate::decode::ids::{extended_id, native_entity_key, IdScope};
-use crate::decode::Scan;
+use crate::ids::{extended_id, native_entity_key, IdScope};
 use crate::native::history::BodyWriterHistory;
 use crate::native::om::display_color::RmDisplayColorAssignment;
 use crate::native::om::ARRANGEMENTS_ENTRY;
@@ -76,6 +75,7 @@ use crate::native::operation::{
     WaveSource,
 };
 use crate::native::segments::BooleanOffsetStoreResolution;
+use crate::scan::Scan;
 
 use super::catalogue::NATIVE_CATALOGUE;
 use super::display_jt::{display_jt_tessellations, DisplayJtTessellationInputs};
@@ -231,7 +231,7 @@ pub(super) fn attach(
             )
             .in_stream(cadmpeg_ir::stream_name!("nx:container"));
             let part = ctx.give_up_part(
-                crate::decode::within_retained_ceiling(ctx, part, bytes.len()),
+                crate::container::within_retained_ceiling(ctx, part, bytes.len()),
                 Cause::Undecoded,
                 CodecError::NotImplemented(format!(
                     "Native object-model attachment failed: {error}. Decoded geometry and \
@@ -274,7 +274,7 @@ fn give_up_arrangements(
             .named(entry.name.clone())
             .in_stream(cadmpeg_ir::stream_name!("nx:container"));
         parts.push(ctx.give_up_part(
-            crate::decode::within_retained_ceiling(ctx, part, bytes.len()),
+            crate::container::within_retained_ceiling(ctx, part, bytes.len()),
             Cause::Unreadable,
             CodecError::Malformed(why),
         )?);
@@ -442,6 +442,7 @@ fn attach_records(
             cadmpeg_jt::packets::MAX_ARITHMETIC_WORK
         )));
     }
+    losses.extend(model.display_jt.unread_documents.losses());
     let has_object_sections = !scan.container.indexed_om_sections().is_empty();
     let annotation_stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
     if model.is_empty() && !has_object_sections {
@@ -574,10 +575,12 @@ fn attach_part_attributes<'a>(
             .map_err(cadmpeg_core::CodecError::from)?;
 
         ir.model.attributes.push(SourceAttribute {
-            id,
-            target: AttributeTarget::Document.into(),
-            name: attribute_title.to_string(),
             values: vec![Some(AttributeValue::String(attribute_value.to_string()))],
+            ..SourceAttribute::new(
+                id,
+                AttributeTarget::Document.into(),
+                attribute_title.to_string(),
+            )
         });
     }
     Ok(())
@@ -1109,6 +1112,7 @@ fn attach_feature_operations(
     let length_scale = if has_inch && !has_mm { 25.4 } else { 1.0 };
     let model_projection =
         model_projection::ModelProjection::build(&scan.container, &ir.tolerances, length_scale);
+    let operation_states = crate::native::features::feature_operation_states(&scan.container)?;
     let features = &model.features;
     let mut sketch_ids_by_offset = BTreeMap::<u64, SketchId>::new();
     for label in &features.feature_operation_labels {
@@ -1295,17 +1299,13 @@ fn attach_feature_operations(
     );
     let mut body_id_labels = BTreeMap::new();
     for label in labels {
-        body_id_labels
-            .entry(label.id.as_str())
-            .and_modify(|value| *value = None)
-            .or_insert(Some(label));
+        cadmpeg_core::decode::insert_unique(&mut body_id_labels, label.id.as_str(), label);
     }
     let mut body_id_candidates = BTreeMap::new();
 
-    let mut record_counts = HashMap::new();
-    for record in operation_records {
-        *record_counts.entry(record.id.as_str()).or_insert(0usize) += 1;
-    }
+    let unique_records = cadmpeg_core::decode::unique_keys(
+        operation_records.iter().map(|record| record.id.as_str()),
+    );
     let mut writes = HashMap::new();
     for write in operation_body_writes {
         writes
@@ -1332,7 +1332,7 @@ fn attach_feature_operations(
             }
             super::parasolid::body_id::BodyIdEncoding::BrepInteger
         };
-        if record_counts.get(record.id.as_str()) != Some(&1) {
+        if !unique_records.contains(record.id.as_str()) {
             continue;
         }
         for write in writes.get(record.id.as_str()).into_iter().flatten() {
@@ -1508,12 +1508,11 @@ fn attach_feature_operations(
             .push(&relation.sketch_operation_label);
     }
     let mut body_identity_writers = BTreeMap::<u8, FeatureId>::new();
-    let mut terminal_counts = HashMap::new();
-    for frame in operation_terminal_frames {
-        *terminal_counts
-            .entry(frame.operation_record.as_str())
-            .or_insert(0usize) += 1;
-    }
+    let unique_terminals = cadmpeg_core::decode::unique_keys(
+        operation_terminal_frames
+            .iter()
+            .map(|frame| frame.operation_record.as_str()),
+    );
     for label in chronological_labels {
         if !projects_neutral_feature(&label.value)
             || hole_packages.internal_operations.contains(&label.id)
@@ -2024,7 +2023,7 @@ fn attach_feature_operations(
                     .get(label.id.as_str())
                     .map_or(0, Vec::len),
                 operation_payload_string_records.len(),
-                record.is_some_and(|record| terminal_counts.get(record.id.as_str()) == Some(&1))
+                record.is_some_and(|record| unique_terminals.contains(record.id.as_str()))
                     && !related_operations.contains(label.id.as_str()),
             );
             let resolved_blend = EdgeBlend {
@@ -2198,6 +2197,7 @@ fn attach_feature_operations(
             label: label.value.clone(),
             native_ref: label.id.clone(),
             definition,
+            state: operation_states.get(label.id.as_str()).copied(),
             outputs,
             parents,
             uses: operation_parameter_uses
@@ -2849,6 +2849,13 @@ fn block_size(dimensions: &crate::native::features::FeatureBlockDimensions) -> O
     })
 }
 
+fn is_inert_common_frame<O, T>(frame: &crate::om::common_frame::CommonFrame<O, T>) -> bool {
+    frame.legacy_inactive_modules() == Some(false)
+        && frame.modifies_parasolid_data() == Some(false)
+        && frame.split_tracking_data() == [0, 0]
+        && frame.group_count() == 0
+}
+
 fn related_operations(features: &crate::native::model::FeatureRecords) -> BTreeSet<&str> {
     let mut related = BTreeSet::new();
     features.visit_operation_records(|label, _, _| {
@@ -2904,6 +2911,7 @@ fn related_operations(features: &crate::native::model::FeatureRecords) -> BTreeS
     let framed = features
         .feature_operation_common_frames
         .iter()
+        .filter(|frame| !is_inert_common_frame(&frame.frame))
         .map(|frame| frame.operation_record.as_str())
         .collect::<BTreeSet<_>>();
     related.extend(

@@ -4,7 +4,6 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::selection::{NativeOwner, Picks};
-use cadmpeg_ir::ids::HistoricalEdgeId;
 use cadmpeg_ir::scalar::{NonNegativeLength, PositiveLength};
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_test_support::ids::mint;
@@ -56,10 +55,9 @@ fn point(values: [f64; 3]) -> cadmpeg_ir::units::FinitePoint3 {
     .expect("point")
 }
 
-fn input_edge(name: &str, selector: u32) -> InputEdge {
+fn input_edge(source: u32) -> InputEdge {
     InputEdge {
-        id: HistoricalEdgeId::mint(format!("inventor:input-edge#{name}")).expect("edge identity"),
-        selector,
+        selector: crate::feature::edge_selection::historical::EdgeKey { item: 1, source },
         sample: EdgeGeometry {
             start: point([0.0, 0.0, 0.0]),
             end: point([2.0, 0.0, 0.0]),
@@ -71,7 +69,7 @@ fn input_edge(name: &str, selector: u32) -> InputEdge {
 
 fn historical() -> EdgeRead {
     EdgeRead::Historical {
-        edges: vec![input_edge("second", 2), input_edge("first", 1)],
+        edges: vec![input_edge(2), input_edge(1)],
         native: ATTACHMENT.to_owned(),
     }
 }
@@ -175,6 +173,64 @@ fn attached_history_preserves_order_states_and_distinct_lengths() {
         kind(&corner, SketchData::default(), nodes),
         Ok(sheet::SheetMetalKind::UnchangedCorner { .. })
     ));
+}
+
+#[test]
+fn an_unchanged_bend_names_its_wall_and_keeps_its_lengths() {
+    use crate::feature::operation::operands::{BendControls, UnattachedPlate};
+    use cadmpeg_ir::design::options::NativeOption;
+    let bend = Operation::UnchangedBend {
+        plate: UnattachedPlate {
+            plate: feature_id("plate"),
+            attachment: ATTACHMENT.to_owned(),
+        },
+        inside_radius: nonnegative(1.0),
+        controls: Some(BendControls {
+            relief: BendRelief {
+                width: positive(2.0),
+                depth: positive(3.0),
+                minimum_remnant: nonnegative(4.0),
+                seam_gap: nonnegative(0.5),
+            },
+            transition: nonnegative(6.0),
+        }),
+    };
+    let wall = Operation::Wall {
+        profile: plate_profile().0,
+        thickness: positive(2.0),
+        side: PlateSide::Reverse,
+    };
+    let lowered = |plate: Operation| {
+        let (nodes, operations) = history(vec![("plate", plate), ("bend", bend.clone())]);
+        kind(
+            &bend,
+            SketchData::default(),
+            Nodes {
+                nodes: &nodes,
+                operations: &operations,
+            },
+        )
+    };
+    assert_eq!(
+        lowered(wall),
+        Ok(sheet::SheetMetalKind::UnchangedBend {
+            plate: feature_id("plate")
+        })
+    );
+    assert!(lowered(plate(historical(), PlateSide::Forward)).is_err());
+    let options = native_options(&bend).expect("options");
+    for (key, value) in [
+        (cadmpeg_ir::codec_name!("inventor:inside_radius"), 1.0),
+        (cadmpeg_ir::codec_name!("inventor:relief_width"), 2.0),
+        (cadmpeg_ir::codec_name!("inventor:transition_radius"), 6.0),
+    ] {
+        assert_eq!(
+            options.get(&key),
+            Some(&NativeOption::Length(Dimension::Literal(
+                Length::new(value).expect("length")
+            )))
+        );
+    }
 }
 
 #[test]

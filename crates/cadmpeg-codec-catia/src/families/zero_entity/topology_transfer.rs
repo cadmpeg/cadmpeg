@@ -22,8 +22,8 @@ use cadmpeg_ir::topology::{
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
+use crate::admission::FamilyEntityAdmission;
 use crate::assemble::annotate;
-use crate::families::FamilyEntityAdmission;
 use crate::nurbs::canonical_model_curve_range;
 
 use super::allocation::AllocationTopology;
@@ -534,9 +534,11 @@ pub(super) fn transfer_closed_face_topology(
                 return Some(Err(error));
             }
             let vertex = Vertex {
-                id: copied_id!(vertex_ids[index], VertexId),
-                point: copied_id!(point_ids[index], PointId),
                 tolerance: Some(MODEL_POINT_TOLERANCE),
+                ..Vertex::new(
+                    copied_id!(vertex_ids[index], VertexId),
+                    copied_id!(point_ids[index], PointId),
+                )
             };
             ir.geometry.vertices.push(vertex);
         }
@@ -638,17 +640,19 @@ pub(super) fn transfer_closed_face_topology(
                 return Some(Err(error));
             }
             let edge = Edge {
-                id: copied_id!(edge_id, EdgeId),
-                carrier: cadmpeg_ir::topology::EdgeCarrier::new(
-                    Some(copied_id!(oriented_curve, CurveId)),
-                    param_range,
-                )
-                .ok()?,
                 ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                     copied_id!(oriented_vertices[0], VertexId),
                     copied_id!(oriented_vertices[1], VertexId),
                 )),
                 tolerance: Some(MODEL_POINT_TOLERANCE),
+                ..Edge::new(
+                    copied_id!(edge_id, EdgeId),
+                    cadmpeg_ir::topology::EdgeCarrier::new(
+                        Some(copied_id!(oriented_curve, CurveId)),
+                        param_range,
+                    )
+                    .ok()?,
+                )
             };
             ir.geometry.edges.push(edge);
             edge_ids.push(edge_id);
@@ -704,12 +708,12 @@ pub(super) fn transfer_closed_face_topology(
             if let Err(error) = admission.charge() {
                 return Some(Err(error));
             }
-            let face_record = Face {
-                id: copied_id!(face_id, FaceId),
-                shell: copied_id!(shell_id, ShellId),
-                surface: copied_id!(surface_ids_by_position[&run.carrier_pos], SurfaceId),
-                sense: outer_sense,
-                loops: match loop_ids.split_first() {
+            let face_record = Face::new(
+                copied_id!(face_id, FaceId),
+                copied_id!(shell_id, ShellId),
+                copied_id!(surface_ids_by_position[&run.carrier_pos], SurfaceId),
+                outer_sense,
+                match loop_ids.split_first() {
                     Some((outer, inner)) => {
                         let inner = inner.to_vec();
                         cadmpeg_ir::topology::FaceLoops::classified(
@@ -719,10 +723,7 @@ pub(super) fn transfer_closed_face_topology(
                     }
                     None => cadmpeg_ir::topology::FaceLoops::unspecified(Vec::new()),
                 },
-                name: None,
-                color: None,
-                tolerance: None,
-            };
+            );
             ir.geometry.faces.push(face_record);
 
             for (loop_index, loop_record) in face.loops.iter().flatten().enumerate() {
@@ -860,13 +861,15 @@ pub(super) fn transfer_closed_face_topology(
                         return Some(Err(error));
                     }
                     let coedge = Coedge {
-                        owner_loop: copied_id!(loop_id, LoopId),
-                        edge: copied_id!(edge_ids[edge_index], EdgeId),
-                        radial_next: copied_id!(coedge_id, CoedgeId),
-                        id: coedge_id,
-                        sense,
                         pcurves,
                         use_curve,
+                        ..Coedge::new(
+                            copied_id!(coedge_id, CoedgeId),
+                            copied_id!(loop_id, LoopId),
+                            copied_id!(edge_ids[edge_index], EdgeId),
+                            coedge_id,
+                            sense,
+                        )
                     };
                     ir.geometry.coedges.push(coedge);
                 }
@@ -890,15 +893,7 @@ pub(super) fn transfer_closed_face_topology(
         if let Err(error) = admission.charge() {
             return Some(Err(error));
         }
-        let body = Body {
-            id: copied_id!(body_id, BodyId),
-            kind: BodyKind::Solid,
-            transform: None,
-            name: None,
-            color: None,
-            visible: None,
-            unstated: None,
-        };
+        let body = Body::new(copied_id!(body_id, BodyId), BodyKind::Solid);
         ir.geometry.bodies.push(body);
         admitted!(annotate(
             annotations,
@@ -1271,28 +1266,25 @@ mod tests {
             })
             .collect::<HashMap<_, _>>();
         let mut ir = CadIr::empty();
-        ir.geometry.surfaces.push(Surface {
-            id: SurfaceId::mint("catia:test:surface#0").expect("identity grammar"),
-            geometry: xy_plane(points[0]),
-            source_object: None,
-        });
+        ir.geometry.surfaces.push(Surface::new(
+            SurfaceId::mint("catia:test:surface#0").expect("identity grammar"),
+            xy_plane(points[0]),
+        ));
         for run in &runs {
             for support in &run.supports {
                 let [start, end] = support
                     .model_endpoints
                     .expect("test endpoints")
                     .map(FinitePoint3::get);
-                ir.geometry.curves.push(Curve {
-                    parameter_range: None,
-                    id: curve_ids[&support.record_ordinal].clone(),
-                    geometry: line_curve(
+                ir.geometry.curves.push(Curve::new(
+                    curve_ids[&support.record_ordinal].clone(),
+                    line_curve(
                         start,
                         end.vector_from(start)
                             .unit()
                             .expect("non-degenerate test edge"),
                     ),
-                    source_object: None,
-                });
+                ));
             }
         }
         let mut contradictory = allocation(&runs);
@@ -1300,7 +1292,7 @@ mod tests {
         let mut refused_ir = ir.clone();
         let refused = crate::test_support::with_service_context(|ctx| {
             transfer_closed_face_topology(
-                &mut crate::families::FamilyEntityAdmission::new(ctx),
+                &mut crate::admission::FamilyEntityAdmission::new(ctx),
                 &mut refused_ir,
                 &mut AnnotationBuilder::new(),
                 ZeroEntityClosedTopology {
@@ -1326,7 +1318,7 @@ mod tests {
         let mut no_root_ir = ir.clone();
         let mut no_root_annotations = AnnotationBuilder::new();
         let no_root_counts = crate::test_support::with_service_context(|ctx| {
-            let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
+            let mut admission = crate::admission::FamilyEntityAdmission::new(ctx);
             transfer_closed_face_topology(
                 &mut admission,
                 &mut no_root_ir,
@@ -1396,7 +1388,7 @@ mod tests {
             body_pos: 3,
         };
         let counts = crate::test_support::with_service_context(|ctx| {
-            let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
+            let mut admission = crate::admission::FamilyEntityAdmission::new(ctx);
             transfer_closed_face_topology(
                 &mut admission,
                 &mut ir,
@@ -1481,18 +1473,14 @@ mod tests {
         runs[1].supports[1].model_parameters =
             Some(crate::test_support::test_b5::finite_pair(parameters));
         let mut ir = CadIr::empty();
-        ir.geometry.surfaces.push(Surface {
-            id: test_surface_id(),
-            geometry: xy_plane(TRIANGLE[0]),
-            source_object: None,
-        });
+        ir.geometry
+            .surfaces
+            .push(Surface::new(test_surface_id(), xy_plane(TRIANGLE[0])));
         for support in runs.iter().flat_map(|run| &run.supports) {
-            ir.geometry.curves.push(Curve {
-                parameter_range: None,
-                id: test_curve_id(support.record_ordinal),
-                geometry: support.model_curve.clone().expect("fixture carrier"),
-                source_object: None,
-            });
+            ir.geometry.curves.push(Curve::new(
+                test_curve_id(support.record_ordinal),
+                support.model_curve.clone().expect("fixture carrier"),
+            ));
         }
         (ir, runs)
     }
@@ -1514,13 +1502,13 @@ mod tests {
             .collect();
         crate::test_support::with_service_context(|ctx| {
             crate::assemble::try_topology(
-                ctx,
+                &mut crate::admission::FamilyEntityAdmission::new(ctx),
                 ir,
                 &mut AnnotationBuilder::new(),
                 &[],
-                |trial, annotations| {
+                |admission, trial, annotations| {
                     transfer_closed_face_topology(
-                        &mut crate::families::FamilyEntityAdmission::new(ctx),
+                        admission,
                         trial,
                         annotations,
                         ZeroEntityClosedTopology {
@@ -1607,11 +1595,9 @@ mod tests {
                             IntcurveSupportSide {
                                 surface: Some(test_surface_id()),
                                 pcurve: Some(pcurve.into()),
+                                ..IntcurveSupportSide::new()
                             },
-                            IntcurveSupportSide {
-                                surface: None,
-                                pcurve: None,
-                            },
+                            IntcurveSupportSide::new(),
                         ],
                         [3.0, 5.0],
                     )

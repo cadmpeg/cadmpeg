@@ -1168,17 +1168,15 @@ impl SlotRevisionTree {
         versions_after: &SlotVersions,
         ledger: Option<&MemoryLedger>,
     ) {
-        let mut touched = 0_usize;
+        let touched = state.changes.len();
         for change in &state.changes {
-            if let Some(slot) = change.new_ref().or_else(|| change.old_ref()) {
-                touched += 1;
-                match versions_after.get(slot) {
-                    Some(rev) => {
-                        self.slots.insert(slot, rev);
-                    }
-                    None => {
-                        self.slots.remove(slot);
-                    }
+            let slot = change.slot();
+            match versions_after.get(slot) {
+                Some(rev) => {
+                    self.slots.insert(slot, rev);
+                }
+                None => {
+                    self.slots.remove(slot);
                 }
             }
         }
@@ -1396,8 +1394,6 @@ impl RowSnapshot {
             notes: self.target_meta.notes.to_vec(),
             helix_axes_assumed: self.target_meta.helix_axes_assumed,
             sequence,
-            dirty: None,
-            prior: None,
         }
     }
 

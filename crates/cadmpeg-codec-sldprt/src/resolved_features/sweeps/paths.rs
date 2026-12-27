@@ -1,18 +1,19 @@
 use super::super::sketch_lists::{
-    curve_form, external_record, identifier_trailer_line, off_chord_arc, record_role,
-    record_selector, spatial_coordinates_at, CurveForm, ListedRecord, SketchRecordLists,
+    curve_form, external_record, identifier_trailer_line, listed_entity, record_role,
+    record_selector, spatial_coordinates_at, ChordTest, CurveForm, ListedRecord, SketchRecordLists,
 };
 use crate::design_read::sketches::{SketchGeometry, SketchGeometryDefinition};
 use crate::design_read::spatial_sketches::SpatialSketchGeometry;
 use crate::records::FeatureInputLane;
-use cadmpeg_core::decode::View;
-use cadmpeg_ir::design::regions::chains::path;
+use crate::stored::{self, NATIVE_TO_IR};
+use cadmpeg_ir::design::regions::chains::{bounds_area, path};
 use cadmpeg_ir::geometry::nurbs::sameness::ParameterRelation;
+use cadmpeg_ir::math::planar::same_circle;
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::topology::Sense;
 
-const PATH_JOIN_TOLERANCE_MM: f64 = 1.0e-7;
+const PATH_JOIN_TOLERANCE_MM: f64 = 1.0e-6;
 const SAME_CURVE_TOLERANCE_MM: f64 = 1.0e-7;
 const SAME_KNOT_TOLERANCE: f64 = 1.0e-12;
 // resource-cap: MAX_SWEEP_PATH_CURVES = 4
@@ -35,9 +36,25 @@ pub(super) struct Curve<G> {
     pub(super) offset: usize,
     pub(super) native: String,
     pub(super) geometry: G,
-    pub(super) start: Point3,
-    pub(super) end: Point3,
+    pub(super) ends: Option<[Point3; 2]>,
     pub(super) assumed: Option<Assumption>,
+}
+
+pub(super) fn same_line(left: &SpatialSketchGeometry, right: &SpatialSketchGeometry) -> bool {
+    use crate::design_read::spatial_sketches::SpatialSketchGeometryDefinition as Definition;
+
+    let near = |left: Point3, right: Point3| {
+        let apart = left.vector_from(right);
+        [apart.x, apart.y, apart.z]
+            .iter()
+            .all(|apart| apart.abs() <= SAME_CURVE_TOLERANCE_MM)
+    };
+    let (Definition::Line { start, end }, Definition::Line { start: a, end: b }) =
+        (left.definition(), right.definition())
+    else {
+        return false;
+    };
+    near(start.get(), a.get()) && near(end.get(), b.get())
 }
 
 pub(super) fn same_curve(left: &SketchGeometry, right: &SketchGeometry) -> bool {
@@ -71,9 +88,11 @@ pub(super) fn same_curve(left: &SketchGeometry, right: &SketchGeometry) -> bool 
                 let turn = (left - right).rem_euclid(std::f64::consts::TAU);
                 turn.min(std::f64::consts::TAU - turn) * radius.get()
             };
-            near(center.get(), other_center.get())
-                && (radius.get() - other_radius.get()).abs() <= SAME_CURVE_TOLERANCE_MM
-                && apart(start_angle.get(), other_start.get()) <= SAME_CURVE_TOLERANCE_MM
+            same_circle(
+                (center.get(), radius.get()),
+                (other_center.get(), other_radius.get()),
+                SAME_CURVE_TOLERANCE_MM,
+            ) && apart(start_angle.get(), other_start.get()) <= SAME_CURVE_TOLERANCE_MM
                 && apart(end_angle.get(), other_end.get()) <= SAME_CURVE_TOLERANCE_MM
         }
         (
@@ -82,10 +101,11 @@ pub(super) fn same_curve(left: &SketchGeometry, right: &SketchGeometry) -> bool 
                 center: other_center,
                 radius: other_radius,
             },
-        ) => {
-            near(center.get(), other_center.get())
-                && (radius.get() - other_radius.get()).abs() <= SAME_CURVE_TOLERANCE_MM
-        }
+        ) => same_circle(
+            (center.get(), radius.get()),
+            (other_center.get(), other_radius.get()),
+            SAME_CURVE_TOLERANCE_MM,
+        ),
         (
             SketchGeometryDefinition::Nurbs { curve },
             SketchGeometryDefinition::Nurbs { curve: other },
@@ -159,22 +179,26 @@ pub(super) fn planar(
             Some(ListedRecord::Curve { later: false, .. }) => {}
             _ => return None,
         }
-        let entity = off_chord_arc(
+        let entity = listed_entity(
             &lane.native_payload,
             &lists,
             offset,
-            &|[u, v]| Some(Point2::new(u * 1000.0, v * 1000.0)),
+            &|_| true,
+            &|[u, v]| Some(Point2::new(u * NATIVE_TO_IR, v * NATIVE_TO_IR)),
+            ChordTest::Waived,
             classes,
-        )?;
-        let assumed = None;
+        )?
+        .ok()?;
         let geometry = entity.geometry;
-        if matches!(geometry.definition(), SketchGeometryDefinition::Line { start, end } if start == end)
-        {
+        if matches!(
+            geometry.definition(),
+            SketchGeometryDefinition::Native { .. }
+        ) {
             return None;
         }
-        let [start, end] = geometry
-            .edge_ends()?
-            .map(|end| Point3::new(end.u, end.v, 0.0));
+        let ends = geometry
+            .edge_ends()
+            .map(|ends| ends.map(|end| Point3::new(end.u, end.v, 0.0)));
         if curves.len() == MAX_SWEEP_PATH_CURVES {
             return None;
         }
@@ -182,34 +206,12 @@ pub(super) fn planar(
             offset,
             native: marker.id().to_owned(),
             geometry,
-            start,
-            end,
-            assumed,
+            ends,
+            assumed: None,
         });
     }
-    read_planar(curves)
-}
-
-fn read_planar(curves: Vec<Curve<SketchGeometry>>) -> Option<ReadPath<SketchGeometry>> {
-    let circle = |curve: &Curve<SketchGeometry>| {
-        matches!(
-            curve.geometry.definition(),
-            SketchGeometryDefinition::Circle { .. }
-        )
-    };
-    if curves.len() == 1 && curves.first().is_some_and(circle) {
-        return Some(ReadPath {
-            curves,
-            orientation_assumed: true,
-        });
-    }
-    if curves.iter().any(circle) {
-        return None;
-    }
-    let (curves, orientation_assumed) = ordered(curves)?;
-    Some(ReadPath {
-        curves,
-        orientation_assumed,
+    ordered(curves, |geometry| {
+        matches!(geometry.definition(), SketchGeometryDefinition::Line { .. })
     })
 }
 
@@ -267,7 +269,7 @@ pub(super) fn spatial(
                     .get(index.checked_sub(1)?)
                     .and_then(|(_, point)| *point);
             };
-            point3_at(
+            stored::point(
                 payload,
                 spatial_coordinates_at(payload, sketch.point(index)?)?,
             )
@@ -295,16 +297,11 @@ pub(super) fn spatial(
             offset,
             native: marker.id().to_owned(),
             geometry,
-            start,
-            end,
+            ends: Some([start, end]),
             assumed,
         });
     }
-    let (curves, orientation_assumed) = ordered(curves)?;
-    Some(ReadPath {
-        curves,
-        orientation_assumed,
-    })
+    ordered(curves, |_| true)
 }
 
 fn spatial_primary_points(
@@ -329,39 +326,51 @@ fn spatial_primary_points(
             return None;
         }
         let coordinates = spatial_coordinates_at(payload, offset)?;
-        points.push((offset, point3_at(payload, coordinates)));
+        points.push((offset, stored::point(payload, coordinates)));
     }
     points.sort_unstable_by_key(|(offset, _)| *offset);
     Some(points)
 }
 
-fn point3_at(payload: &[u8], offset: usize) -> Option<Point3> {
-    let point = Point3::new(
-        View::f64_le_at(payload, offset)? * 1000.0,
-        View::f64_le_at(payload, offset + 8)? * 1000.0,
-        View::f64_le_at(payload, offset + 16)? * 1000.0,
-    );
-    cadmpeg_ir::units::FinitePoint3::new(point).map(cadmpeg_ir::units::FinitePoint3::get)
+fn ordered<G>(curves: Vec<Curve<G>>, is_line: impl Fn(&G) -> bool) -> Option<ReadPath<G>> {
+    let ends = curves.iter().map(|curve| curve.ends).collect::<Vec<_>>();
+    let (order, stated) = order(
+        &ends,
+        |curve| is_line(&curves[curve].geometry),
+        |curve| curves[curve].offset,
+    )?;
+    let mut taken: Vec<_> = curves.into_iter().map(Some).collect();
+    Some(ReadPath {
+        curves: order
+            .into_iter()
+            .map(|curve| taken[curve].take())
+            .collect::<Option<_>>()?,
+        orientation_assumed: !stated,
+    })
 }
 
-fn ordered<G>(curves: Vec<Curve<G>>) -> Option<(Vec<Curve<G>>, bool)> {
-    let mut joints = PointGrid::<Point3, 3>::new(PATH_JOIN_TOLERANCE_MM);
-    let ends: Vec<_> = curves
+/// The order of the curves in the one path that they make, and whether they
+/// state where it starts and which way it runs. A curve without `ends` is a
+/// path by itself only.
+pub(crate) fn order<P: Copy + Into<[f64; N]>, const N: usize>(
+    ends: &[Option<[P; 2]>],
+    is_line: impl Fn(usize) -> bool,
+    key: impl Fn(usize) -> usize,
+) -> Option<(Vec<usize>, bool)> {
+    if let [None] = ends {
+        return Some((vec![0], false));
+    }
+    let mut joints = PointGrid::<P, N>::new(PATH_JOIN_TOLERANCE_MM);
+    let ends = ends
         .iter()
-        .map(|curve| [curve.start, curve.end].map(|point| joints.weld(point)))
-        .collect();
-    let path = path(&ends, |curve| curves[curve].offset)?;
-    if path.closed && path.links.len() == 1 {
+        .map(|ends| Some((*ends)?.map(|end| joints.weld(end))))
+        .collect::<Option<Vec<_>>>()?;
+    let path = path(&ends, key)?;
+    if path.closed && !bounds_area(&path.links, is_line) {
         return None;
     }
-    let orientation_assumed = !path.stated();
-    let mut taken: Vec<_> = curves.into_iter().map(Some).collect();
-    let curves = path
-        .links
-        .iter()
-        .map(|link| taken[link.curve].take())
-        .collect::<Option<Vec<_>>>()?;
-    Some((curves, orientation_assumed))
+    let stated = path.stated();
+    Some((path.links.iter().map(|link| link.curve).collect(), stated))
 }
 
 #[cfg(test)]

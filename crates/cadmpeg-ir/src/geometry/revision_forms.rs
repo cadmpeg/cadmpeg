@@ -24,6 +24,7 @@ use std::num::NonZeroI64;
 #[serde(bound(
     deserialize = "F: ::serde::de::DeserializeOwned + Default, R: ::serde::de::DeserializeOwned"
 ))]
+#[derive(cadmpeg_derive::Identities)]
 pub struct RevisionSurfaceForm<F: Default = Vec<bool>, R = f64> {
     /// Positive serializer-revision integer following the subtype name.
     pub revision: PositiveI64,
@@ -113,6 +114,7 @@ impl<F: JsonSchema + Default, R: JsonSchema + Serialize> JsonSchema for Revision
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "RevisionCacheForm_{P}"))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum RevisionCacheForm<P = RevisionSurfaceParameterization> {
     /// A solved cache followed by its carrier-specific cache contract.
     SolvedCache {
@@ -128,7 +130,8 @@ impl<P> RevisionCacheForm<P> {
         match self {
             Self::SolvedCache { fit_tolerance } => {
                 match write {
-                    ToleranceWrite::State(value) => *fit_tolerance = value,
+                    ToleranceWrite::State(None) => return RevisionCacheWrite::MissingSolved,
+                    ToleranceWrite::State(Some(value)) => *fit_tolerance = value,
                     ToleranceWrite::Raise(value) => {
                         if value.get() > fit_tolerance.get() {
                             *fit_tolerance = value;
@@ -180,6 +183,7 @@ impl<P> RevisionCacheForm<P> {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 #[cfg_attr(feature = "schema", schemars(bound = "R: JsonSchema + Serialize"))]
+#[derive(cadmpeg_derive::Identities)]
 pub enum VariableBlendCache<R = f64> {
     /// A nonzero approximation-current flag with an active fit contract.
     Current {
@@ -256,6 +260,7 @@ impl<R> VariableBlendCache<R> {
 #[serde(deny_unknown_fields)]
 #[serde(bound(deserialize = "R: ::serde::de::DeserializeOwned"))]
 #[cfg_attr(feature = "schema", schemars(bound = "R: JsonSchema + Serialize"))]
+#[derive(cadmpeg_derive::Identities)]
 pub struct RevisionSurfaceParameterization<R = f64> {
     /// U parameter interval, an ordered `[lo, hi]` pair of optional bounds.
     /// `None` is a false bound-presence flag.
@@ -292,6 +297,7 @@ impl<R> Default for RevisionSurfaceParameterization<R> {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "RevisionG2BlendConstructionWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct RevisionG2BlendConstruction {
     pub(super) revision: PositiveI64,
     pub(super) leading_parameters: [FiniteReal; 2],
@@ -538,6 +544,7 @@ impl TryFrom<RevisionG2BlendConstructionWire> for RevisionG2BlendConstruction {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "RevisionCompoundLoftConstructionWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct RevisionCompoundLoftConstruction {
     pub(super) revision: PositiveI64,
     #[cfg_attr(feature = "schema", schemars(with = "RevisionCacheForm"))]
@@ -744,6 +751,7 @@ impl TryFrom<RevisionCompoundLoftConstructionWire> for RevisionCompoundLoftConst
         deserialize = "T: ::serde::de::DeserializeOwned, S: ::serde::de::DeserializeOwned"
     )
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub enum RevisionCompoundLoftTail<T, S = f64> {
     /// Neither parameter bound is present.
     Unbounded {},

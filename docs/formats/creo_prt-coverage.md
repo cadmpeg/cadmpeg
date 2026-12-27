@@ -5,6 +5,17 @@ It records implementation coverage and verification gates. Byte semantics
 belong in [creo_prt.md](creo_prt.md); unresolved byte meanings belong in
 [creo_prt-open-items.md](creo_prt-open-items.md).
 
+## Complete positional plane rows
+
+The reader admits complete ten-slot envelopes and twelve-slot rotations through
+one row grammar. It retains canonical envelope references and frame linkage,
+uses the frame origin for point boxes, and keeps the row's stated signs.
+Synthetic tests cover scalar widths, signed DICT values, constants, bounded
+repeats, field boundaries, the positional first-instance wrapper, point-box
+boundary types, and refused rows. Hidden and datum plane charts, fully named
+plane rows, and incomplete envelope forms remain outside this addition.
+SE-09 retains the unresolved envelope and named outline forms.
+
 ## Envelope
 
 The implemented format band is `#UGC:2` PSB part documents using the legacy
@@ -145,6 +156,14 @@ that gate.
 | Bend compounds and angular wall frames | Positive-lower-bound bend compounds validate stored signed matrices and radii against all XYZ extrema for circular interval selection. Angular-stream wall frames validate row-major columns and complete signed origins; rotation-reproduced plane envelopes take precedence, and conflicting reproductions are refused. | `creo/geometry.plane-angular-frame-unresolved` (source row and payload offset) for incomplete/extended fields or envelope conflict; synthetic tests cover both section namespaces, arbitration outcomes, and trailing-byte refusal. |
 | Angular endpoint bodies | Shared reader for native scalar tokens and endpoint tuples (`tiny` and `low-byte` literals, exact field consumption, truncated/trailing-byte refusal). | `creo/geometry.angular-endpoint-literal-unresolved` (curve and payload offset) for unresolved full-width subunit literals; source body remains native. |
 
+- Complete binary type-40 interpolation rows transfer bicubic NURBS carriers
+  from their six arrays. Named extents and positional extent overrides are
+  read in row order. Omitted extents use the preceding complete spline row
+  under `creo/geometry.spline-row-extents-assumed`. Mixed
+  corners follow the u-major point order. The note is charged once per
+  transferred surface. Truncated, inconsistent,
+  unordered, and out-of-box grids remain native. The complete grammar owns
+  refusals and does not retry them through the prototype replay reader.
 - Saved planar sections transfer placed sketch points, lines, arcs, splines,
   dimensions, and typed or identity-preserving native constraints.
 - Paired `9e` and `a3` scalars require one distinct section-cache `46` image
@@ -177,6 +196,16 @@ that gate.
   surface-row owner `list_id` values at least `0x4000` keep quilt components
   separate from material bodies. An unused legacy quilt that shares no surface
   row or loop curve with another body transfers as its own sheet body.
+- ND single-root files without `n_bodies` or row owner fields use the stored
+  `frst_geom_ptr` and counted quilt roster to assume surface owners. Quilt
+  lists stay outside the solid. Boundary-`00` rows outside those lists name
+  the solid; boundary-`06`, `08`, and `f6` rows remain unowned. A boundary-`01`
+  row can join the unique same-feature quilt whose list reaches an unread
+  target. Each affected transferred or excluded face receives
+  `topology.row-owners-inferred` with its row identifier and offset. Incomplete
+  frames, repeated identities, overlapping lists, and incompatible roots
+  refuse this path. Body-owned rows can own wires in a component with no
+  admitted face; admitted faces retain the strict owner gate.
 - Legacy ASCII `Sld_VisGeom.active_geom.crv_array` joins complete curve objects
   to their two face references, two successor references, signed endpoint
   directions, and complete `crv_pnt_arr` sample paths. A path with samples
@@ -1079,8 +1108,9 @@ one-sided endpoint evidence retains its established admission.
 Complete angular two-chart arrays select one scalar production for every
 sample. Canonical, replayed, and named arrays share the exact slot-count gate;
 complete legacy frames retain their scalar production. Signed angles,
-tiny explicit coordinates, and constant low-byte replacements feed the same
-paired-chart and neutral boundary checks. A terminal counted zero run that begins inside a compact direction matrix
+tiny explicit coordinates, seven-byte zero-padded (`ec`) and repeated-fill
+(`ee` with fill byte `99` or `ff`) scalars, and constant low-byte replacements
+feed the same paired-chart and neutral boundary checks. A terminal counted zero run that begins inside a compact direction matrix
 completes the matrix and its three zero origin slots.
 
 A class-917 envelope-only cylinder or ring-torus replay binds to one preceding
@@ -1333,3 +1363,50 @@ references, invalid frames, domains, radii and angles, nonfinite values, and
 inconsistent extents. Exact extents incur no assumption note. An admitted
 shortened extent charges `geometry.revolved-row-extent-assumed`; GS-4066 tracks
 the unresolved shortening rule. Tests check both paths at decode.
+
+## Complete curve-body boundaries
+
+The curve reader selects a competing suffix from complete endpoint or
+four-column sample bodies when face identifiers do not select it. This path
+retains full compact face references without requiring admitted surfaces.
+Endpoint, named endpoint, counted, and replay paths read token-boundary `0d`
+as positive one quarter, including its bounded repeats. Synthetic tests cover
+complete bodies, partial rows, truncated literals, and excess repeats.
+
+The remaining scalar-lane unification, topology-based suffix selection,
+raw-type-05 endpoint admission, and divided cap-circle body classification
+remain outside this coverage. Face admission and arc interval selection use
+the existing chart and boundary checks. No support level changes.
+
+## Native corner and chart admission
+
+The binary `BasBasData` reader now reads relative part accuracy from complete
+`rel_part_eps`, `max_part_size`, and zero `fixed_model_eps` fields. The corner
+solver applies that stored bound and records measured vertex spreads. A short
+edge requires disjoint endpoint spreads; part accuracy alone does not collapse
+its distinct vertices. Sampled curve admission applies the same stored bound
+when both incident surface charts are placed.
+
+A default chart supplies export coordinates only. It interprets no native UV
+value when the plane comes from an outline, from positional corners without a
+complete local system, or from its solved boundary. A complete local system and
+a complete named prototype `local_sys` state the native chart. Each refused
+chart that a curve references emits `creo/geometry.pcurve-chart-unresolved`
+when the decode transfers geometry. A straight planar endpoint pcurve can
+instead bind a line to independently solved vertices on the plane.
+
+The counted two-row reader with a `19` scalar reads `41` with its negative sign
+and `58..5a` through the DICT table, as the other two-chart readers do.
+
+The stored direction of a curve row orients a sampled edge that is shorter than
+the part accuracy. A plane or cylinder face whose loops are apart by more than
+two times the part accuracy transfers one face for each loop.
+
+Synthetic tests cover complete and refused binary accuracy fields, short edges
+with distinct or overlapping endpoint spreads, and absent native plane charts.
+They cover outline, positional-corner, boundary, and named-prototype planes,
+complete and incomplete prototype frames, and chords with on-plane and
+off-plane endpoints. They also cover short edges with and without a stored
+direction, the signed forms in a two-row body, and separate loop regions. The
+refused region cases are a path outside the accuracy, an absent accuracy, loops
+that are too near, and a loop that goes round the cylinder.

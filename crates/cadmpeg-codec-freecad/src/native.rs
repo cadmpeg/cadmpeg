@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Versioned FCStd-native records.
 
-pub(crate) mod deflate;
 pub(crate) mod element_map;
 pub(crate) mod entry_read;
 pub(crate) mod frame;
 pub(crate) mod joint;
 pub(crate) mod object_identity;
 
-use crate::attachment::MapModeIndex;
+use cadmpeg_container::compression::inflate_exact_into;
 use cadmpeg_container::MemberPath;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FiniteVector;
 use frame::FiniteFrame;
 
@@ -20,33 +21,11 @@ use cadmpeg_ir::hash::sha256_hex;
 use cadmpeg_ir::ids::IdentityKey;
 use cadmpeg_ir::native::bytes::NativeBytes;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::num::NonZeroU64;
 
 pub(crate) fn keeps_native(ctx: &cadmpeg_core::decode::DecodeContext<'_>) -> bool {
     ctx.depth() != cadmpeg_core::decode::DecodeDepth::Geometry && ctx.wants_native("fcstd")
-}
-
-pub(crate) fn collect_named<'a>(
-    value: &impl Serialize,
-    ids: &HashSet<&'a str>,
-    named: &mut impl Extend<&'a str>,
-) -> Result<(), CodecError> {
-    let mut pending = vec![json::to_value(value).map_err(CodecError::malformed)?];
-    while let Some(value) = pending.pop() {
-        match value {
-            serde_json::Value::String(text) => {
-                named.extend(ids.get(text.as_str()).copied());
-            }
-            serde_json::Value::Array(values) => pending.extend(values),
-            serde_json::Value::Object(fields) => {
-                pending.extend(fields.into_iter().map(|(_, value)| value));
-            }
-            serde_json::Value::Null | serde_json::Value::Bool(_) | serde_json::Value::Number(_) => {
-            }
-        }
-    }
-    Ok(())
 }
 
 pub(crate) fn native_id(kind: &str, key: impl AsRef<str>) -> String {
@@ -86,6 +65,144 @@ pub(crate) fn payload_of(id: &str, is_payload: impl Fn(&str) -> bool) -> Option<
         }
         key = key.rsplit_once(':')?.0;
     }
+}
+
+/// An index in the attachment map-mode table.
+///
+/// The wire spelling is the decimal index as a JSON string, which is what
+/// `App::PropertyEnumeration` carries in the source document.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(try_from = "String")]
+pub(crate) struct MapModeIndex(pub(crate) u8);
+
+impl MapModeIndex {
+    pub(crate) fn try_new(index: usize) -> Result<Self, String> {
+        if index >= MAP_MODE_NAMES.len() {
+            return Err(format!("map_mode index {index} is out of range"));
+        }
+        u8::try_from(index)
+            .map(Self)
+            .map_err(|_| format!("map_mode index {index} exceeds its storage range"))
+    }
+}
+
+impl TryFrom<&str> for MapModeIndex {
+    type Error = String;
+
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
+        let index = value
+            .parse::<usize>()
+            .map_err(|_| format!("map_mode {value:?} is not an index"))?;
+        Self::try_new(index)
+    }
+}
+
+impl TryFrom<String> for MapModeIndex {
+    type Error = String;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        Self::try_from(value.as_str())
+    }
+}
+
+impl std::fmt::Display for MapModeIndex {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(formatter)
+    }
+}
+
+impl serde::Serialize for MapModeIndex {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+pub(crate) fn property<'a>(
+    properties: &[&'a PropertyRecord],
+    name: &str,
+) -> Option<&'a PropertyRecord> {
+    properties
+        .iter()
+        .copied()
+        .find(|property| property.name == name)
+}
+
+pub(crate) fn body_membership_property<'a>(
+    properties: &[&'a PropertyRecord],
+) -> Option<&'a PropertyRecord> {
+    match (property(properties, "Group"), property(properties, "Model")) {
+        (Some(group), None) | (None, Some(group)) if group.type_name == "App::PropertyLinkList" => {
+            Some(group)
+        }
+        _ => None,
+    }
+}
+
+pub(crate) const MAP_MODE_NAMES: &[&str] = &[
+    "Deactivated",
+    "Translate",
+    "ObjectXY",
+    "ObjectXZ",
+    "ObjectYZ",
+    "FlatFace",
+    "TangentPlane",
+    "NormalToEdge",
+    "FrenetNB",
+    "FrenetTN",
+    "FrenetTB",
+    "Concentric",
+    "SectionOfRevolution",
+    "ThreePointsPlane",
+    "ThreePointsNormal",
+    "Folding",
+    "ObjectX",
+    "ObjectY",
+    "ObjectZ",
+    "AxisOfCurvature",
+    "Directrix1",
+    "Directrix2",
+    "Asymptote1",
+    "Asymptote2",
+    "Tangent",
+    "Normal",
+    "Binormal",
+    "TangentU",
+    "TangentV",
+    "TwoPointLine",
+    "IntersectionLine",
+    "ProximityLine",
+    "ObjectOrigin",
+    "Focus1",
+    "Focus2",
+    "OnEdge",
+    "CenterOfCurvature",
+    "CenterOfMass",
+    "IntersectionPoint",
+    "Vertex",
+    "ProximityPoint1",
+    "ProximityPoint2",
+    "AxisOfInertia1",
+    "AxisOfInertia2",
+    "AxisOfInertia3",
+    "InertialCS",
+    "FaceNormal",
+    "OZX",
+    "OZY",
+    "OXY",
+    "OXZ",
+    "OYZ",
+    "OYX",
+    "ParallelPlane",
+    "MidPoint",
+];
+
+pub(crate) fn document_definition_id() -> Result<ProductDefinitionId, CodecError> {
+    ProductDefinitionId::mint(crate::native::model_id(
+        "product_definition",
+        "document",
+        "root",
+    ))
+    .map_err(CodecError::malformed)
 }
 
 #[cfg(test)]
@@ -149,6 +266,8 @@ pub(crate) struct AttachmentRecord {
     placement: Option<FiniteFrame>,
     /// Persisted attachment-local offset.
     offset: Option<FiniteFrame>,
+    /// `offset` placed in `placement`.
+    effective_frame: Transform,
 }
 
 impl AttachmentRecord {
@@ -160,21 +279,24 @@ impl AttachmentRecord {
         placement: Option<FiniteFrame>,
         offset: Option<FiniteFrame>,
     ) -> Result<Self, String> {
-        let record = Self {
+        let effective_frame = match (placement, offset) {
+            (Some(placement), Some(offset)) => placement
+                .transform()
+                .compose(offset.transform())
+                .map_err(|error| format!("effective_frame: {error}"))?,
+            (placement, offset) => placement
+                .or(offset)
+                .map_or_else(Transform::identity, FiniteFrame::transform),
+        };
+        Ok(Self {
             id,
             object,
             supports,
             map_mode,
             placement,
             offset,
-        };
-        if let (Some(placement), Some(offset)) = (record.placement, record.offset) {
-            placement
-                .transform()
-                .compose(offset.transform())
-                .map_err(|error| format!("effective_frame: {error}"))?;
-        }
-        Ok(record)
+            effective_frame,
+        })
     }
     pub(crate) fn placement(&self) -> Option<FiniteFrame> {
         self.placement
@@ -184,10 +306,7 @@ impl AttachmentRecord {
     }
 
     pub(crate) fn effective_frame(&self) -> [[f64; 4]; 4] {
-        crate::attachment::effective_frame(
-            self.placement().map(FiniteFrame::rows),
-            self.offset().map(FiniteFrame::rows),
-        )
+        self.effective_frame.rows()
     }
 }
 
@@ -220,8 +339,8 @@ impl Serialize for AttachmentRecord {
             object: &self.object,
             supports: &self.supports,
             map_mode: self.map_mode,
-            placement: self.placement.map(FiniteFrame::rows),
-            offset: self.offset.map(FiniteFrame::rows),
+            placement: self.placement().map(FiniteFrame::rows),
+            offset: self.offset().map(FiniteFrame::rows),
             effective_frame: self.effective_frame(),
         }
         .serialize(serializer)
@@ -2490,7 +2609,10 @@ impl StoredEntry {
         match self.encoding {
             EntryEncoding::Raw => digest.update(&self.data),
             EntryEncoding::Deflate => {
-                deflate::expand(&self.data, self.byte_len, |chunk| digest.update(chunk)).ok()?;
+                inflate_exact_into(&self.data, false, self.byte_len, |chunk| {
+                    digest.update(chunk);
+                })
+                .ok()?;
             }
         }
         digest.matches(self.byte_len, &self.sha256)
@@ -2506,10 +2628,11 @@ impl StoredEntry {
             EntryEncoding::Deflate => {
                 let mut expanded = Vec::new();
                 let mut digest = ExpandedDigest::default();
-                deflate::expand(&self.data, self.byte_len, |chunk| {
+                inflate_exact_into(&self.data, false, self.byte_len, |chunk| {
                     digest.update(chunk);
                     expanded.extend_from_slice(chunk);
-                })?;
+                })
+                .map_err(|error| CodecError::from(error).to_string())?;
                 digest
                     .matches(self.byte_len, &self.sha256)
                     .ok_or_else(disagrees)?;

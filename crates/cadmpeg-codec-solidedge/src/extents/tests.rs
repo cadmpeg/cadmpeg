@@ -1019,4 +1019,53 @@ fn extrude_draft_treatment_reports_unread_draft_angle() {
     .is_empty());
 }
 
+#[test]
+fn revolve_without_stated_sketch_emits_extent_loss_and_marks_unstated() {
+    use crate::test_support::{feature_with_groups, part_body, EXTENT_CLASSES};
+    let mut body = part_body("JMRevolvedProtrusionFunction");
+    body.resize(body.len() + 256, 0);
+    let result = decode(feature_with_groups(body, Vec::new(), &EXTENT_CLASSES));
+    assert!(codes(&result).contains(&"feature.extent-unread".to_owned()));
+    assert_eq!(
+        result.ir().design.features[0].unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
+    );
+}
+
 mod profile_side;
+
+#[test]
+fn a_protrusion_after_an_unreadable_feature_still_joins() {
+    use crate::feature_list::{Kind, Listed};
+    let entry = |object, kind| Listed {
+        object,
+        kind,
+        suppressed: Some(false),
+    };
+    let result = extrusion(EXTRUDE, 13.0, 1.0, Slot::Double(0.01));
+    let boolean_after = |before: Option<Listed>| {
+        let mut ir = result.ir().clone();
+        let feature = &mut ir.design.features[0];
+        let object = 10;
+        assert_eq!(feature.id, crate::feature_list::feature_id(object));
+        feature
+            .definition
+            .operation
+            .solid_output_mut()
+            .unwrap()
+            .boolean = Some(Boolean::Apply {
+            op: BooleanOp::Join,
+            targets: None,
+        });
+        let protrusion = entry(object, Kind::Function(Some(EXTRUDE.to_owned())));
+        let listed: Vec<Listed> = before.into_iter().chain([protrusion]).collect();
+        super::create_first_body(&listed, &mut ir);
+        let operation = &mut ir.design.features[0].definition.operation;
+        operation.solid_output_mut().unwrap().boolean.take()
+    };
+    assert_eq!(boolean_after(None), Some(Boolean::NewBody));
+    assert!(matches!(
+        boolean_after(Some(entry(9, Kind::Unreadable))),
+        Some(Boolean::Apply { .. })
+    ));
+}

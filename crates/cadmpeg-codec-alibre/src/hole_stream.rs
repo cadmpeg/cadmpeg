@@ -8,7 +8,9 @@
 
 use cadmpeg_core::decode::View;
 
-use crate::history::{End, History, Operation, Vec3, CM_TO_MM};
+use crate::frame::Vec3;
+use crate::history::{End, History, Operation};
+use crate::units::CM_TO_MM;
 
 const HEAD: [u8; 41] = [
     0, 0x56, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0,

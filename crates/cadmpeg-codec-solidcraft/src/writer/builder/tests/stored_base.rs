@@ -37,15 +37,6 @@ fn stored(bodies: Vec<cadmpeg_ir::ids::BodyId>) -> FeatureOperation {
 
 fn remember_records(ir: &mut CadIr, feature: &str, records: cadmpeg_ir::document::Topology) {
     ir.design.evaluations.push(Evaluation {
-        id: format!("synthetic:test:evaluation#{feature}")
-            .try_into()
-            .unwrap(),
-        scope: ir.design.scopes[0].definition.clone(),
-        configuration: None,
-        of: Evaluated::State(Position::After(Member::Feature(design::feature_id(
-            feature,
-        )))),
-        status: EvaluationStatus::Current,
         content: Some(StateContent {
             base: StateBase::Empty,
             delta: StateDelta {
@@ -53,7 +44,16 @@ fn remember_records(ir: &mut CadIr, feature: &str, records: cadmpeg_ir::document
                 ..Default::default()
             },
         }),
-        native_ref: None,
+        ..Evaluation::new(
+            format!("synthetic:test:evaluation#{feature}")
+                .try_into()
+                .unwrap(),
+            ir.design.scopes[0].definition.clone(),
+            Evaluated::State(Position::After(Member::Feature(design::feature_id(
+                feature,
+            )))),
+            EvaluationStatus::Current,
+        )
     });
 }
 
@@ -114,22 +114,16 @@ fn append_body(
 fn cut_target(body: cadmpeg_ir::ids::BodyId) -> Boolean {
     Boolean::Apply {
         op: BooleanOp::Cut,
-        targets: Some(Targets::Selected(Selection {
-            at: Anchor::Input,
-            picks: Picks::Named(
+        targets: Some(Targets::Selected(Selection::new(
+            Anchor::Input,
+            Picks::Named(
                 Members::new(vec![Picked {
-                    target: PickTarget::Native { within: None },
-                    context: None,
-                    native: None,
-                    domain: None,
-                    witness: None,
                     resolved: Some(vec![EntityRef::Body(body)]),
-                    resolution: None,
+                    ..Picked::new(PickTarget::Native { within: None })
                 }])
                 .unwrap(),
             ),
-            native: None,
-        })),
+        ))),
     }
 }
 
@@ -153,7 +147,7 @@ fn volumes(report: &Value) -> Vec<f64> {
 
 fn strip_cache(bytes: &[u8]) -> Vec<u8> {
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes.to_vec())).unwrap();
-    let mut out = ZipWriter::new(Cursor::new(Vec::new()));
+    let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
     for index in 0..archive.len() {
         let mut file = archive.by_index(index).unwrap();
         let name = file.name().unwrap().into_owned();
@@ -300,6 +294,36 @@ fn a_sheet_stored_body_is_an_import() {
     assert_eq!(output["features"][0]["type"], "import");
     assert_eq!(output["features"][0]["name"], "Base");
     assert_eq!(output["features"][0]["body_names"], json!(["Body1"]));
+}
+
+#[test]
+fn suppressed_stored_import_does_not_advance_body_counter() {
+    let mut ir = design::cube();
+    let body = ir.geometry.bodies[0].id.clone();
+    design::push_feature(&mut ir, "Base", stored(vec![body]));
+    remember_after(&mut ir, "Base");
+    design::feature(&mut ir, "Base").suppressed = Some(Dimension::Literal(true));
+    design::push_sketch(
+        &mut ir,
+        "Sketch",
+        design::frame(UnitVector3::Z_AXIS),
+        design::polygon(&[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]]),
+    );
+    design::push_extrusion(&mut ir, "Pad", "Sketch", Boolean::NewBody, 10.0);
+    let target = Boolean::Apply {
+        op: BooleanOp::Cut,
+        targets: Some(Targets::Selected(design::picked(
+            PickTarget::FeatureResult(design::feature_id("Pad")),
+        ))),
+    };
+    design::push_extrusion(&mut ir, "Cut", "Sketch", target, 4.0);
+    let (output, _, imported, _, losses) = document(&ir, Encoding::Json, Some(exporter())).unwrap();
+    assert!(!imported);
+    assert!(losses.iter().all(|loss| {
+        loss.code != crate::loss::SolidcraftLossCode::WriterHistoryStepFallback.kind()
+    }));
+    assert_eq!(feature(&output, "Base")["suppressed"], json!(true));
+    assert_eq!(feature(&output, "Cut")["targets"], json!(["Body1"]));
 }
 
 #[test]
@@ -821,11 +845,11 @@ fn stored_feature_refuses_stale_current_rolled_back_tail_and_multi_region_body()
     stale.design.scopes[0]
         .current
         .push(cadmpeg_ir::design::evaluation::CurrentState {
-            at: Position::After(Member::Feature(design::feature_id("Base"))),
-            status: EvaluationStatus::Stale,
             bodies: vec![body],
-            poses: BTreeMap::new(),
-            native_ref: None,
+            ..cadmpeg_ir::design::evaluation::CurrentState::new(
+                Position::After(Member::Feature(design::feature_id("Base"))),
+                EvaluationStatus::Stale,
+            )
         });
     assert!(matches!(
         document(&stale, Encoding::Json, Some(exporter())),

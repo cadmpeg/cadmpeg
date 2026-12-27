@@ -36,6 +36,9 @@ pub(crate) enum InventorLossCode {
     GeometryProceduralCurveApproximated,
     GeometryPcurveUndecoded,
     GeometryUseCurveIntervalInvalid,
+    GeometryVertexToleranceUnresolved,
+    GeometryEdgeToleranceUnresolved,
+    GeometrySupportChartUnresolved,
     SurfaceTorusSheetUnresolved,
     SurfaceTorusSheetAssumed,
     GeometryHelixAxisAssumed,
@@ -43,6 +46,7 @@ pub(crate) enum InventorLossCode {
     GeometryTolerantCoedgeExtensionTailUnread,
     TopologyFaceBoundaryUnstated,
     TopologyFacesNotEmitted,
+    TopologyShellUnprojected,
     TopologyBodyOutsideFinalSolid,
     RseSegmentPairUntyped,
     RseAuxiliarySectionUntyped,
@@ -92,6 +96,7 @@ pub(crate) enum InventorLossCode {
     FeatureEdgeSelectionNative,
     FeatureFilletEmptyEdgeSetsOmitted,
     FeatureFilletEmptyEdgeItemsOmitted,
+    FeatureChamferEmptyEdgeItemsOmitted,
     FeatureEdgeInputStatePieces,
     FeatureEdgeOwnerIdenticalGeometry,
     FeatureEdgeSampleFitted,
@@ -180,9 +185,14 @@ pub(crate) enum InventorLossCode {
     FeatureNativeClassUnrecognized,
     FeatureFaceDraftOperandsNative,
     FeatureBendPartOperandsNative,
+    FeatureHoleOperandsNative,
+    FeatureShellOperandsNative,
+    FeatureCombineOperandsNative,
+    FeatureStitchOperandsNative,
     FeatureSheetMetalStyleVersionUnread,
     FeatureRevolveOperandsNative,
     FeatureDeleteFaceOperandsNative,
+    FeatureDeleteFaceHealUnread,
     FeatureFilletOperandsNative,
     FeatureVariableFilletControlsAssumed,
     FeatureVariableFilletStationAssumed,
@@ -273,6 +283,7 @@ pub(crate) enum InventorLossCode {
     /// refused.
     ProteinGuidAmbiguous,
     MaterialDistanceUnitUntyped,
+    MaterialTextureUnresolved,
     MaterialTransparencyInvalid,
     AppearanceFaceOverrideUnresolved,
     AppearanceAdditionalStyleNative,
@@ -280,6 +291,9 @@ pub(crate) enum InventorLossCode {
     AssemblyComponentExternal,
     AssemblyPlacementNotTransferred,
     AssemblyVisibilityNestedNative,
+    AssemblyVisibilityUnread,
+    AssemblyDesignViewUnmatched,
+    AssemblyInstanceStateUnlinked,
     AssemblyOccurrenceRecordUnread,
     AssemblyOccurrenceNameBlockUnattributed,
     AssemblyLodTableUnattributed,
@@ -321,6 +335,7 @@ pub(crate) enum InventorLossCode {
     KernelDialectUnverified,
     KernelCarrierUnparseable,
     KernelRecordsUnread,
+    KernelRecordNameUnresolved,
     KernelHeaderMetadataUnresolved,
     KernelHeaderToleranceUnresolved,
     ContainerNoncanonical,
@@ -331,6 +346,7 @@ pub(crate) enum InventorLossCode {
     FeatureHistoryBodyUndecoded,
     FeatureHistoryBodyNotClosed,
     FeatureHistoryBodyBounded,
+    FeatureInputStateBounded,
     FeatureHistoryBodyUnlinked,
     FeatureHistoryBodyUnnamed,
     FeatureResultBodyAssumed,
@@ -373,6 +389,9 @@ impl InventorLossCode {
             Self::GeometryProceduralCurveApproximated => "geometry.procedural-curve-approximated",
             Self::GeometryPcurveUndecoded => "geometry.pcurve-undecoded",
             Self::GeometryUseCurveIntervalInvalid => "geometry.use-curve-interval-invalid",
+            Self::GeometryVertexToleranceUnresolved => "geometry.vertex-tolerance-unresolved",
+            Self::GeometryEdgeToleranceUnresolved => "geometry.edge-tolerance-unresolved",
+            Self::GeometrySupportChartUnresolved => "geometry.support-chart-unresolved",
             Self::SurfaceTorusSheetUnresolved => "surface.torus-sheet-unresolved",
             Self::SurfaceTorusSheetAssumed => "surface.torus-sheet-assumed",
             Self::GeometryHelixAxisAssumed => "geometry.helix-axis-assumed",
@@ -384,6 +403,7 @@ impl InventorLossCode {
             }
             Self::TopologyFaceBoundaryUnstated => "topology.face-boundary-unstated",
             Self::TopologyFacesNotEmitted => "topology.faces-not-emitted",
+            Self::TopologyShellUnprojected => "topology.shell-unprojected",
             Self::TopologyBodyOutsideFinalSolid => "topology.body-outside-final-solid",
             Self::RseSegmentPairUntyped => "rse.segment-pair-untyped",
             Self::RseAuxiliarySectionUntyped => "rse.auxiliary-section-untyped",
@@ -464,6 +484,7 @@ impl InventorLossCode {
             Self::FeatureEdgeSelectionNative => "feature.edge-selection-native",
             Self::FeatureFilletEmptyEdgeSetsOmitted => "feature.fillet-empty-edge-sets-omitted",
             Self::FeatureFilletEmptyEdgeItemsOmitted => "feature.fillet-empty-edge-items-omitted",
+            Self::FeatureChamferEmptyEdgeItemsOmitted => "feature.chamfer-empty-edge-items-omitted",
             Self::FeatureEdgeInputStatePieces => "feature.edge-input-state-pieces",
             Self::FeatureEdgeOwnerIdenticalGeometry => "feature.edge-owner-identical-geometry",
             Self::FeatureEdgeSampleFitted => "feature.edge-sample-fitted",
@@ -564,6 +585,10 @@ impl InventorLossCode {
             Self::FeatureSheetMetalNativeUnexplained => "feature.sheet-metal-native-unexplained",
             Self::FeatureEdgeInventoryUnavailable => "feature.edge-inventory-unavailable",
             Self::FeatureBendPartOperandsNative => "feature.bend-part-operands-native",
+            Self::FeatureHoleOperandsNative => "feature.hole-operands-native",
+            Self::FeatureShellOperandsNative => "feature.shell-operands-native",
+            Self::FeatureCombineOperandsNative => "feature.combine-operands-native",
+            Self::FeatureStitchOperandsNative => "feature.stitch-operands-native",
             Self::FeatureNativeClassUnrecognized => "feature.native-class-unrecognized",
             Self::FeatureFaceDraftOperandsNative => "feature.face-draft-operands-native",
             Self::FeatureSheetMetalStyleVersionUnread => "feature.sheet-metal-style-version-unread",
@@ -596,6 +621,7 @@ impl InventorLossCode {
             Self::FeatureChamferOperandsNative => "feature.chamfer-operands-native",
             Self::FeatureRevolveOperandsNative => "feature.revolve-operands-native",
             Self::FeatureDeleteFaceOperandsNative => "feature.delete-face-operands-native",
+            Self::FeatureDeleteFaceHealUnread => "feature.delete-face-heal-unread",
             Self::FeatureRevolveExtentNative => "feature.revolve-extent-native",
             Self::FeatureRevolveDirectionNative => "feature.revolve-direction-native",
             Self::FeatureRevolveDirectionAssumed => "feature.revolve-direction-assumed",
@@ -663,6 +689,7 @@ impl InventorLossCode {
             Self::AppearanceDefaultUnresolved => "appearance.default-unresolved",
             Self::ProteinGuidAmbiguous => "protein.guid-ambiguous",
             Self::MaterialDistanceUnitUntyped => "material.distance-unit-untyped",
+            Self::MaterialTextureUnresolved => "material.texture-unresolved",
             Self::MaterialTransparencyInvalid => "material.transparency-invalid",
             Self::AppearanceFaceOverrideUnresolved => "appearance.face-override-unresolved",
             Self::AppearanceAdditionalStyleNative => "appearance.additional-style-native",
@@ -670,6 +697,9 @@ impl InventorLossCode {
             Self::AssemblyComponentExternal => "assembly.component-external",
             Self::AssemblyPlacementNotTransferred => "assembly.placement-not-transferred",
             Self::AssemblyVisibilityNestedNative => "assembly.visibility-nested-native",
+            Self::AssemblyVisibilityUnread => "assembly.visibility-unread",
+            Self::AssemblyDesignViewUnmatched => "assembly.design-view-unmatched",
+            Self::AssemblyInstanceStateUnlinked => "assembly.instance-state-unlinked",
             Self::AssemblyLodTableUnattributed => "assembly.lod-table-unattributed",
             Self::AssemblyOccurrenceRecordUnread => "assembly.occurrence-record-unread",
             Self::AssemblyOccurrenceNameBlockUnattributed => {
@@ -693,6 +723,7 @@ impl InventorLossCode {
             Self::KernelDialectUnverified => "source.kernel-dialect-unverified",
             Self::KernelCarrierUnparseable => "source.kernel-carrier-unparseable",
             Self::KernelRecordsUnread => "source.kernel-records-unread",
+            Self::KernelRecordNameUnresolved => "source.kernel-record-name-unresolved",
             Self::KernelHeaderMetadataUnresolved => "source.kernel-header-metadata-unresolved",
             Self::KernelHeaderToleranceUnresolved => "source.kernel-header-tolerance-unresolved",
             Self::ContainerNoncanonical => "container.noncanonical",
@@ -703,6 +734,7 @@ impl InventorLossCode {
             Self::FeatureHistoryBodyUndecoded => "feature.history-body-undecoded",
             Self::FeatureHistoryBodyNotClosed => "feature.history-body-not-closed",
             Self::FeatureHistoryBodyBounded => "feature.history-body-bounded",
+            Self::FeatureInputStateBounded => "feature.input-state-bounded",
             Self::FeatureHistoryBodyUnlinked => "feature.history-body-unlinked",
             Self::FeatureResultBodyAssumed => "feature.result-body-assumed",
             Self::FeatureHistoryBodyUnnamed => "feature.history-body-unnamed",
@@ -747,6 +779,9 @@ impl InventorLossCode {
             | Self::GeometryProceduralSurfaceNotTransferred
             | Self::GeometryPcurveUndecoded
             | Self::GeometryUseCurveIntervalInvalid
+            | Self::GeometryVertexToleranceUnresolved
+            | Self::GeometryEdgeToleranceUnresolved
+            | Self::GeometrySupportChartUnresolved
             | Self::SurfaceTorusSheetUnresolved
             | Self::AssemblyChangedSolidNative
             | Self::AssemblyCosmeticWeldNative => LossTaxonomy::GeometryNotTransferred,
@@ -757,6 +792,7 @@ impl InventorLossCode {
             | Self::GeometryProceduralCurveApproximated => LossTaxonomy::ProceduralReduced,
             Self::TopologyFaceBoundaryUnstated
             | Self::TopologyFacesNotEmitted
+            | Self::TopologyShellUnprojected
             | Self::TopologyBodyOutsideFinalSolid => LossTaxonomy::TopologyNotTransferred,
             Self::DrawingNativeOnly
             | Self::RseSegmentPairUntyped
@@ -778,6 +814,7 @@ impl InventorLossCode {
                 LossTaxonomy::RecordNotTyped
             }
             Self::KernelHeaderMetadataUnresolved
+            | Self::KernelRecordNameUnresolved
             | Self::ContainerNoncanonical
             | Self::PropertySetCodePageAssumed
             | Self::RseRecordSelectorAssumed => LossTaxonomy::NoncanonicalSourceSyntax,
@@ -787,6 +824,7 @@ impl InventorLossCode {
             | Self::FeatureEdgeSelectionNative
             | Self::FeatureFilletEmptyEdgeSetsOmitted
             | Self::FeatureFilletEmptyEdgeItemsOmitted
+            | Self::FeatureChamferEmptyEdgeItemsOmitted
             | Self::FeatureEdgeInputStatePieces
             | Self::FeatureEdgeOwnerIdenticalGeometry
             | Self::FeatureEdgeSampleFitted
@@ -872,6 +910,10 @@ impl InventorLossCode {
             | Self::FeatureSheetMetalNativeUnexplained
             | Self::FeatureEdgeInventoryUnavailable
             | Self::FeatureBendPartOperandsNative
+            | Self::FeatureHoleOperandsNative
+            | Self::FeatureShellOperandsNative
+            | Self::FeatureCombineOperandsNative
+            | Self::FeatureStitchOperandsNative
             | Self::FeatureNativeClassUnrecognized
             | Self::FeatureFaceDraftOperandsNative
             | Self::FeatureSheetMetalStyleVersionUnread
@@ -902,6 +944,7 @@ impl InventorLossCode {
             | Self::FeatureChamferOperandsNative
             | Self::FeatureRevolveOperandsNative
             | Self::FeatureDeleteFaceOperandsNative
+            | Self::FeatureDeleteFaceHealUnread
             | Self::FeatureRevolveExtentNative
             | Self::FeatureRevolveDirectionNative
             | Self::FeatureRevolveDirectionAssumed
@@ -975,6 +1018,7 @@ impl InventorLossCode {
             | Self::FeatureHistoryBodyUndecoded
             | Self::FeatureHistoryBodyNotClosed
             | Self::FeatureHistoryBodyBounded
+            | Self::FeatureInputStateBounded
             | Self::FeatureBaseSourceBounded
             | Self::FeatureHistoryBodyUnlinked
             | Self::FeatureResultBodyAssumed
@@ -998,11 +1042,15 @@ impl InventorLossCode {
             | Self::AppearanceDefaultUnresolved
             | Self::ProteinGuidAmbiguous
             | Self::MaterialDistanceUnitUntyped
+            | Self::MaterialTextureUnresolved
             | Self::MaterialTransparencyInvalid
             | Self::AppearanceAdditionalStyleNative
             | Self::AppearanceFaceOverrideUnresolved => LossTaxonomy::MaterialNotTransferred,
             Self::AssemblyComponentExternal
             | Self::AssemblyVisibilityNestedNative
+            | Self::AssemblyVisibilityUnread
+            | Self::AssemblyDesignViewUnmatched
+            | Self::AssemblyInstanceStateUnlinked
             | Self::AssemblyOccurrenceWithoutBlock => LossTaxonomy::AssemblyComponentsExternal,
             Self::AssemblyConstraintPathNative => LossTaxonomy::AssemblyComponentsExternal,
             Self::AssemblyConstraintKindNative
@@ -1045,6 +1093,15 @@ impl InventorLossCode {
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         LossNote::new(self.kind(), message).with_severity(self.severity())
     }
+
+    /// The note of `count` like cases, or `None` when there are none.
+    pub(crate) fn counted(
+        self,
+        count: usize,
+        message: impl FnOnce(usize) -> String,
+    ) -> Option<LossNote> {
+        (count != 0).then(|| self.note(message(count)))
+    }
 }
 
 #[cfg(test)]
@@ -1066,6 +1123,9 @@ mod tests {
                 "geometry.procedural-curve-approximated",
                 "geometry.pcurve-undecoded",
                 "geometry.use-curve-interval-invalid",
+                "geometry.vertex-tolerance-unresolved",
+                "geometry.edge-tolerance-unresolved",
+                "geometry.support-chart-unresolved",
                 "surface.torus-sheet-unresolved",
                 "surface.torus-sheet-assumed",
                 "geometry.helix-axis-assumed",
@@ -1073,6 +1133,7 @@ mod tests {
                 "geometry.tolerant-coedge-extension-tail-unread",
                 "topology.face-boundary-unstated",
                 "topology.faces-not-emitted",
+                "topology.shell-unprojected",
                 "topology.body-outside-final-solid",
                 "rse.segment-pair-untyped",
                 "rse.auxiliary-section-untyped",
@@ -1115,6 +1176,7 @@ mod tests {
                 "feature.edge-selection-native",
                 "feature.fillet-empty-edge-sets-omitted",
                 "feature.fillet-empty-edge-items-omitted",
+                "feature.chamfer-empty-edge-items-omitted",
                 "feature.edge-input-state-pieces",
                 "feature.edge-owner-identical-geometry",
                 "feature.edge-sample-fitted",
@@ -1199,9 +1261,14 @@ mod tests {
                 "feature.native-class-unrecognized",
                 "feature.face-draft-operands-native",
                 "feature.bend-part-operands-native",
+                "feature.hole-operands-native",
+                "feature.shell-operands-native",
+                "feature.combine-operands-native",
+                "feature.stitch-operands-native",
                 "feature.sheet-metal-style-version-unread",
                 "feature.revolve-operands-native",
                 "feature.delete-face-operands-native",
+                "feature.delete-face-heal-unread",
                 "feature.fillet-operands-native",
                 "feature.variable-fillet-controls-assumed",
                 "feature.variable-fillet-station-assumed",
@@ -1284,6 +1351,7 @@ mod tests {
                 "appearance.default-unresolved",
                 "protein.guid-ambiguous",
                 "material.distance-unit-untyped",
+                "material.texture-unresolved",
                 "material.transparency-invalid",
                 "appearance.face-override-unresolved",
                 "appearance.additional-style-native",
@@ -1291,6 +1359,9 @@ mod tests {
                 "assembly.component-external",
                 "assembly.placement-not-transferred",
                 "assembly.visibility-nested-native",
+                "assembly.visibility-unread",
+                "assembly.design-view-unmatched",
+                "assembly.instance-state-unlinked",
                 "assembly.occurrence-record-unread",
                 "assembly.occurrence-name-block-unattributed",
                 "assembly.lod-table-unattributed",
@@ -1312,6 +1383,7 @@ mod tests {
                 "source.kernel-dialect-unverified",
                 "source.kernel-carrier-unparseable",
                 "source.kernel-records-unread",
+                "source.kernel-record-name-unresolved",
                 "source.kernel-header-metadata-unresolved",
                 "source.kernel-header-tolerance-unresolved",
                 "container.noncanonical",
@@ -1322,6 +1394,7 @@ mod tests {
                 "feature.history-body-undecoded",
                 "feature.history-body-not-closed",
                 "feature.history-body-bounded",
+                "feature.input-state-bounded",
                 "feature.history-body-unlinked",
                 "feature.history-body-unnamed",
                 "feature.result-body-assumed",

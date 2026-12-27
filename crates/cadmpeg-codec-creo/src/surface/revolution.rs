@@ -5,7 +5,7 @@ pub(crate) mod complete_rows;
 
 use super::{
     InlineSurfaceBody, InlineSurfaceCarrier, PositionalCylinderFrame, SurfaceParameterRecord,
-    SurfacePrototypeFamily, SurfacePrototypeRecord, SurfaceRow, EPS_INLINE_WITNESS,
+    SurfacePrototypeRecord, SurfaceRow, EPS_INLINE_WITNESS,
 };
 use crate::scalar::revolution_frames;
 use crate::{psb, scalar};
@@ -221,7 +221,7 @@ fn cylinder_radius(
                 let mut view = cadmpeg_core::decode::View::over_retained(body);
                 view.seek(offset)?;
                 let head = view.u8()?;
-                let value = crate::assembly::frame_scalar(head, &mut view)?;
+                let value = crate::scalar::frame_scalar(head, &mut view)?;
                 (value, view.read_len())
             }
         }
@@ -323,32 +323,15 @@ pub(super) fn named_frame(
     parameter: &SurfaceParameterRecord,
     rows: &[SurfaceRow],
     prototypes: &[SurfacePrototypeRecord],
-    bounds: &[(usize, usize)],
+    frames: &[std::ops::Range<usize>],
     cache: &scalar::ScalarCache,
-) -> Option<(Admission, bool)> {
+) -> Option<Admission> {
     let envelope = envelope(&parameter.body, cache)?;
     (envelope.end == parameter.body.len()).then_some(())?;
-    let (frame_start, frame_end) = crate::decode::uniqueness::exactly_one(
-        bounds
-            .iter()
-            .copied()
-            .filter(|(start, end)| row.offset >= *start && row.offset < *end),
-    )?;
-    let next_row = rows
-        .iter()
-        .filter(|next| next.offset > row.offset && next.offset < frame_end)
-        .map(|next| next.offset)
-        .min()
-        .unwrap_or(frame_end);
-    let prototype = crate::decode::uniqueness::exactly_one(prototypes.iter().filter(|p| {
-        p.family == SurfacePrototypeFamily::Cylinder
-            && p.offset > row.offset
-            && p.offset < next_row
-            && p.offset >= frame_start
-    }))?;
+    let (_, own) = super::row_spans(row, rows, frames)?;
+    let prototype = crate::uniqueness::exactly_one(super::cylinder_prototypes_in(prototypes, own))?;
     let field = prototype.field("local_sys")?;
-    let body = field.body.strip_prefix(&[psb::token::SCALAR_BODY, 4, 3])?;
-    let floating = revolution_frames::cylinder_rotation_prefix(body, cache).is_some();
+    let body = field.body.strip_prefix(&psb::token::LOCAL_SYSTEM_PREFIX)?;
     let decoded = revolution_frames::cylinder_prefix(body, cache)?;
     let admitted = (|| {
         let (slots, end) = decoded.ok()?;
@@ -362,10 +345,7 @@ pub(super) fn named_frame(
         .then_some(())?;
         bounded_frame(envelope, slots, radius)
     })();
-    Some((
-        admitted.map_or(Admission::Refused, Admission::Admitted),
-        floating,
-    ))
+    Some(admitted.map_or(Admission::Refused, Admission::Admitted))
 }
 
 #[cfg(test)]

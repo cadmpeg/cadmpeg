@@ -78,11 +78,6 @@ fn scope_states_build_matches_serial_with_parallel_overlay_merge() {
             Evaluated::State(Position::Start(container_id.clone()))
         };
         ir.design.evaluations.push(Evaluation {
-            id: eid.clone(),
-            scope: scope_def.clone(),
-            of,
-            configuration: None,
-            status: EvaluationStatus::Current,
             content: Some(StateContent {
                 base,
                 delta: StateDelta {
@@ -90,7 +85,12 @@ fn scope_states_build_matches_serial_with_parallel_overlay_merge() {
                     ..StateDelta::default()
                 },
             }),
-            native_ref: None,
+            ..Evaluation::new(
+                eid.clone(),
+                scope_def.clone(),
+                of,
+                EvaluationStatus::Current,
+            )
         });
         prev_id = Some(eid);
     }
@@ -103,6 +103,7 @@ fn scope_states_build_matches_serial_with_parallel_overlay_merge() {
         &ir.design.evaluations,
         &scope_def,
         meta_serial,
+        &cadmpeg_core::decode::ResourceLimits::default(),
         1,
     )
     .unwrap();
@@ -114,6 +115,7 @@ fn scope_states_build_matches_serial_with_parallel_overlay_merge() {
         &ir.design.evaluations,
         &scope_def,
         meta_par,
+        &cadmpeg_core::decode::ResourceLimits::default(),
         8,
     )
     .unwrap();

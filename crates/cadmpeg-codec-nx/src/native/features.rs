@@ -4,7 +4,7 @@
 use crate::om::parse_positive_decimal_suffix;
 use cadmpeg_ir::native::bytes::NativeBytes;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde::{Deserialize, Serialize};
 
@@ -70,6 +70,7 @@ use crate::om::compact::CompactIndexAtom;
 use crate::om::compact::CountedIndexMembers;
 use crate::om::compact::LocatedCompactIndex;
 use crate::om::fixed::Q155;
+use crate::om::operation_state::{operation_state, OperationState};
 use crate::om::reference_index::PayloadIndexToken;
 use cadmpeg_core::nonempty::NonEmpty;
 
@@ -3739,14 +3740,9 @@ fn operation_header_block_identities(
     let mut identities = BTreeMap::<u32, Option<String>>::new();
     for block in data_blocks(container)? {
         if block.role == DataBlockRole::Column {
-            match identities.entry(block.block_ordinal) {
-                std::collections::btree_map::Entry::Vacant(entry) => {
-                    entry.insert(block.stable_identity);
-                }
-                std::collections::btree_map::Entry::Occupied(mut entry) => {
-                    entry.insert(None);
-                }
-            }
+            cadmpeg_core::decode::insert_unique_with(&mut identities, block.block_ordinal, || {
+                block.stable_identity
+            });
         }
     }
     Ok(identities)
@@ -3782,14 +3778,11 @@ fn assign_operation_header_identities(
         .iter()
         .map(|label| operation_header_identity_key(label.objects.values(), block_identities))
         .collect::<Vec<_>>();
-    let mut counts = BTreeMap::<&str, usize>::new();
-    for key in keys.iter().flatten() {
-        *counts.entry(key.as_str()).or_default() += 1;
-    }
+    let unique = cadmpeg_core::decode::unique_keys(keys.iter().flatten().map(String::as_str));
     for (label, key) in labels.iter_mut().zip(&keys) {
         label.stable_identity = key
             .as_ref()
-            .filter(|key| counts.get(key.as_str()) == Some(&1))
+            .filter(|key| unique.contains(key.as_str()))
             .cloned();
     }
 }
@@ -3896,6 +3889,26 @@ pub(super) fn feature_operation_labels(
     Ok(labels)
 }
 
+/// The state of each feature operation, by the id of its label.
+pub(super) fn feature_operation_states(
+    container: &Container,
+) -> Result<BTreeMap<String, OperationState>, cadmpeg_core::CodecError> {
+    let sections = container.om_sections()?;
+    let mut states = BTreeMap::new();
+    for history in feature_history_sections(container, &sections, None)? {
+        let (_, section) = &sections[history.position];
+        let section_key = format!("{:010}", history.ordinal);
+        for (ordinal, record) in section.operation_records_with_label_ordinals() {
+            if let Some(state) = operation_state(record.payload_view()) {
+                let label =
+                    format_feature_history_id("operation-label", &section_key, ordinal, None);
+                states.insert(label, state);
+            }
+        }
+    }
+    Ok(states)
+}
+
 pub(super) fn feature_boolean_operations(
     container: &Container,
 ) -> Result<Vec<FeatureBooleanOperation>, cadmpeg_core::CodecError> {
@@ -3954,7 +3967,6 @@ pub(super) fn feature_operation_records(
     container: &Container,
 ) -> Result<Vec<FeatureOperationRecord>, cadmpeg_core::CodecError> {
     let block_identities = operation_header_block_identities(container)?;
-    let mut identity_counts = BTreeMap::<String, usize>::new();
     let mut records = Vec::new();
     try_visit_feature_history_operation_records(
         container,
@@ -3980,9 +3992,6 @@ pub(super) fn feature_operation_records(
             else {
                 return Ok(());
             };
-            if let Some(key) = &stable_identity {
-                *identity_counts.entry(key.clone()).or_default() += 1;
-            }
             let ordinal = u32::try_from(operation_ordinal)
                 .map_err(|_| CodecError::malformed("NX operation record ordinal exceeds u32"))?;
             records.push(FeatureOperationRecord {
@@ -4017,11 +4026,16 @@ pub(super) fn feature_operation_records(
             Ok(())
         },
     )?;
+    let unique_identities = cadmpeg_core::decode::unique_keys(
+        records
+            .iter()
+            .filter_map(|record| record.stable_identity.clone()),
+    );
     for record in &mut records {
         if record
             .stable_identity
             .as_ref()
-            .is_some_and(|key| identity_counts.get(key.as_str()) != Some(&1))
+            .is_some_and(|key| !unique_identities.contains(key))
         {
             record.stable_identity = None;
         }
@@ -4181,8 +4195,8 @@ pub(super) fn feature_operation_body_writes(
 
 fn sole_plain_bindings_by_alias(
     bindings: &[SegmentBodyBinding],
-) -> BTreeMap<u32, Option<&SegmentBodyBinding>> {
-    sole_by_key(
+) -> HashMap<u32, Option<&SegmentBodyBinding>> {
+    super::display_jt::unique_by_key(
         bindings
             .iter()
             .filter(|binding| binding.stream_kind == crate::parasolid::StreamKind::Plain),
@@ -4257,7 +4271,7 @@ fn body_history_partition_streams(
     bindings: &[SegmentBodyBinding],
     streams: &[crate::parasolid::Stream],
 ) -> BTreeMap<usize, u32> {
-    let plain_bindings = sole_by_key(
+    let plain_bindings = super::display_jt::unique_by_key(
         bindings
             .iter()
             .filter(|binding| binding.stream_kind == crate::parasolid::StreamKind::Plain),
@@ -4315,8 +4329,8 @@ pub(super) fn feature_operation_body_partition_uses(
     groups: &[crate::native::parasolid::ParasolidGroupRecord],
     group_members: &[crate::native::parasolid::ParasolidGroupMember],
 ) -> Vec<FeatureOperationBodyPartitionUse> {
-    let sole_writes = sole_by_key(writes, |write| write.id.as_str());
-    let sole_bindings = sole_by_key(bindings, |binding| binding.id.as_str());
+    let sole_writes = super::display_jt::unique_by_key(writes, |write| write.id.as_str());
+    let sole_bindings = super::display_jt::unique_by_key(bindings, |binding| binding.id.as_str());
     let partitions = body_history_partition_streams(bindings, streams);
     let groups_by_partition_node = group_pairs(groups.iter().filter_map(|group| {
         Some((
@@ -4882,12 +4896,11 @@ pub(super) fn feature_body_segment_uses(
     object_frames: &[DataBlockObjectFrame],
 ) -> Vec<FeatureBodySegmentUse> {
     let unique_references = unique_feature_body_references(references);
-    let mut offset_store_reference_counts = BTreeMap::<&str, usize>::new();
-    for use_ in data_block_uses {
-        *offset_store_reference_counts
-            .entry(use_.feature_body_reference.as_str())
-            .or_default() += 1;
-    }
+    let offset_store_uses = cadmpeg_core::decode::unique_index(
+        data_block_uses
+            .iter()
+            .map(|use_| (use_.feature_body_reference.as_str(), use_)),
+    );
     let offset_store_operations = feature_input_store_operations(inputs, blocks);
     let store_sections = feature_input_store_sections(inputs, blocks);
 
@@ -4899,28 +4912,18 @@ pub(super) fn feature_body_segment_uses(
         {
             continue;
         }
-        let count = offset_store_reference_counts
-            .get(reference.id.as_str())
-            .copied();
-        let has_offset_store_reference = count.is_some();
+        let offset_store_use = offset_store_uses.get(reference.id.as_str());
         if offset_store_operations.contains(reference.operation_label.as_str())
-            && !has_offset_store_reference
+            && offset_store_use.is_none()
         {
             continue;
         }
-        if has_offset_store_reference
-            && (count != Some(1)
-                || store_sections
+        let binding = if let Some(data_block_use) = offset_store_use {
+            let Some(data_block_use) = data_block_use.filter(|_| {
+                store_sections
                     .get(reference.operation_label.as_str())
-                    .is_none_or(|sections| sections.len() != 1))
-        {
-            continue;
-        }
-        let binding = if has_offset_store_reference {
-            let Some(data_block_use) = data_block_uses
-                .iter()
-                .find(|use_| use_.feature_body_reference == reference.id)
-            else {
+                    .is_some_and(|sections| sections.len() == 1)
+            }) else {
                 continue;
             };
             if unique_offset_store_body_frame(reference, data_block_use, object_frames).is_none() {
@@ -4999,10 +5002,11 @@ pub(super) fn feature_body_data_block_uses(
     let mut by_ordinal = BTreeMap::new();
     for block in blocks {
         section_by_id.insert(&block.id, block.section_ordinal);
-        by_ordinal
-            .entry((block.section_ordinal, block.block_ordinal))
-            .and_modify(|slot| *slot = None)
-            .or_insert(Some(block));
+        cadmpeg_core::decode::insert_unique(
+            &mut by_ordinal,
+            (block.section_ordinal, block.block_ordinal),
+            block,
+        );
     }
     let mut sections = BTreeMap::new();
     for input in inputs {
@@ -5151,10 +5155,7 @@ fn column_slots_by_block<'a>(
             .chain(table.rows.target_rows().iter().map(String::as_str))
             .chain(table.rows.linked_rows().iter().map(String::as_str))
         {
-            row_tables
-                .entry(row)
-                .and_modify(|table| *table = None)
-                .or_insert(Some(table.id.as_str()));
+            cadmpeg_core::decode::insert_unique(&mut row_tables, row, table.id.as_str());
         }
     }
     let mut slots = BTreeMap::<&str, Vec<_>>::new();
@@ -5307,26 +5308,13 @@ pub(super) fn feature_datum_csys_column_row_uses(
     output
 }
 
-fn sole_by_key<'a, T, K: Ord>(
-    records: impl IntoIterator<Item = &'a T>,
-    key: impl Fn(&'a T) -> K,
-) -> BTreeMap<K, Option<&'a T>> {
-    let mut sole = BTreeMap::new();
-    for record in records {
-        sole.entry(key(record))
-            .and_modify(|existing| *existing = None)
-            .or_insert(Some(record));
-    }
-    sole
-}
-
 pub(super) fn feature_input_column_targets(
     inputs: &[FeatureInputBlock],
     uses: &[FeatureInputColumnRowUse],
     linked_rows: &[DataBlockLinkedIndexRow],
     target_rows: &[DataBlockTargetIndexRow],
 ) -> Vec<FeatureInputColumnTarget> {
-    let targets_by_input = sole_by_key(
+    let targets_by_input = super::display_jt::unique_by_key(
         uses.iter().filter(|use_| {
             use_.row_slot == ColumnRowSlot::Zero
                 && use_.row_kind != ColumnIndexRowKind::Index
@@ -5334,8 +5322,8 @@ pub(super) fn feature_input_column_targets(
         }),
         |use_| use_.input_block.as_str(),
     );
-    let linked_rows_by_id = sole_by_key(linked_rows, |row| row.id.as_str());
-    let target_rows_by_id = sole_by_key(target_rows, |row| row.id.as_str());
+    let linked_rows_by_id = super::display_jt::unique_by_key(linked_rows, |row| row.id.as_str());
+    let target_rows_by_id = super::display_jt::unique_by_key(target_rows, |row| row.id.as_str());
     let mut output = Vec::new();
     for input in inputs {
         let Some(Some(target)) = targets_by_input.get(input.id.as_str()).copied() else {

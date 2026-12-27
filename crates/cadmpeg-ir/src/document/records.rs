@@ -24,12 +24,12 @@ use serde::Serialize;
 #[cfg(test)]
 mod tests;
 
-const PARALLEL_RECORDS: usize = 256;
+const PARALLEL_RECORDS: usize = 128;
 
 const CHUNK_RECORDS: usize = 512;
 const MIN_CHUNK_RECORDS: usize = 4;
 
-const HEAVY_PARALLEL_RECORDS: usize = 4;
+const HEAVY_PARALLEL_RECORDS: usize = 2;
 const HEAVY_CHUNK_RECORDS: usize = 16;
 const HEAVY_MIN_CHUNK_RECORDS: usize = 1;
 
@@ -37,12 +37,39 @@ const STD_CHUNK_WEIGHT_LIMIT: usize = 2048;
 const HEAVY_CHUNK_WEIGHT_LIMIT: usize = 2048;
 
 pub(crate) const INTRA_PARALLEL_WEIGHT: usize = 4096;
+const FORCE_INTRA_PARALLEL_WEIGHT: usize = 32_768;
 
 const CHUNKS_PER_WORKER: usize = 8;
 
 const WAITING_BYTES: usize = 32 << 20;
 
 const POOLED_CHUNK_BYTES_LIMIT: usize = 4 << 20;
+
+#[cfg(test)]
+std::thread_local! {
+    static TEST_WORKERS: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn with_test_workers<R>(workers: usize, f: impl FnOnce() -> R) -> R {
+    struct Reset(Option<usize>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            TEST_WORKERS.with(|cell| cell.set(self.0));
+        }
+    }
+    let prev = TEST_WORKERS.with(|cell| cell.replace(Some(workers)));
+    let _reset = Reset(prev);
+    f()
+}
+
+pub(crate) fn effective_workers() -> usize {
+    #[cfg(test)]
+    if let Some(workers) = TEST_WORKERS.with(std::cell::Cell::get) {
+        return workers;
+    }
+    cadmpeg_core::parallelism()
+}
 
 pub(crate) trait RecordWeight {
     const HEAVY: bool;
@@ -97,7 +124,7 @@ where
         records_with_config(
             records.as_ref(),
             serializer,
-            cadmpeg_core::parallelism(),
+            effective_workers(),
             &STANDARD_ARENA,
             T::weight,
         )
@@ -113,10 +140,45 @@ where
     records_with_config(
         records.as_ref(),
         serializer,
-        cadmpeg_core::parallelism(),
+        effective_workers(),
         &HEAVY_ARENA,
         T::weight,
     )
+}
+
+pub(crate) fn serialize_pairs<K, V, S>(
+    map: &std::collections::BTreeMap<K, V>,
+    serializer: S,
+) -> Result<S::Ok, S::Error>
+where
+    K: Serialize + Sync,
+    V: Serialize + Sync,
+    S: Serializer,
+{
+    struct Pair<'a, K, V>(&'a K, &'a V);
+
+    impl<K: Serialize, V: Serialize> Serialize for Pair<'_, K, V> {
+        fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+            use serde::ser::SerializeTuple;
+            let mut tuple = s.serialize_tuple(2)?;
+            tuple.serialize_element(self.0)?;
+            tuple.serialize_element(self.1)?;
+            tuple.end()
+        }
+    }
+
+    impl<K, V> RecordWeight for Pair<'_, K, V> {
+        const HEAVY: bool = false;
+    }
+
+    if map.len() >= PARALLEL_RECORDS
+        && effective_workers() > 1
+        && cadmpeg_core::finite_json::current_walk().is_some()
+    {
+        let pairs: Vec<Pair<'_, K, V>> = map.iter().map(|(k, v)| Pair(k, v)).collect();
+        return records(&pairs, serializer);
+    }
+    cadmpeg_core::distinct_keys::pairs::serialize(map, serializer)
 }
 
 #[cfg(test)]
@@ -191,23 +253,11 @@ fn build_chunks<T>(
     let target = (total_weight / (CHUNKS_PER_WORKER * workers))
         .max(cfg.min_chunk)
         .min(cfg.max_chunk_weight);
-    let mut chunks = Vec::new();
-    let (mut first, mut acc) = (0usize, 0usize);
-    for (at, record) in records.iter().enumerate() {
-        let w = weight_of(record).max(1);
-        let overflowed = acc.checked_add(w).is_none_or(|sum| sum > target);
-        if at > first && (at - first >= cfg.chunk || overflowed) {
-            chunks.push(first..at);
-            first = at;
-            acc = w;
-        } else {
-            acc = acc.checked_add(w).unwrap_or(target);
-        }
-    }
-    if first < records.len() {
-        chunks.push(first..records.len());
-    }
-    chunks
+    cadmpeg_core::parallelism::weighted_runs(
+        records.iter().map(|record| weight_of(record).max(1)),
+        cfg.chunk,
+        target,
+    )
 }
 
 fn emit_stream<T, Q>(
@@ -281,7 +331,15 @@ where
     T: Serialize + Sync,
     S: Serializer,
 {
-    let walk = (records.len() >= cfg.parallel && workers > 1)
+    let worth_parallel = workers > 1
+        && records.len() >= 2
+        && (records.len() >= cfg.parallel
+            || records
+                .iter()
+                .map(&weight_of)
+                .try_fold(0usize, usize::checked_add)
+                .is_none_or(|sum| sum >= cfg.parallel));
+    let walk = worth_parallel
         .then(cadmpeg_core::finite_json::current_walk)
         .flatten();
     let Some(walk) = walk else {
@@ -312,9 +370,22 @@ where
         return seq.end();
     }
     if cfg.heavy {
+        let straggler_limit = records
+            .iter()
+            .map(&weight_of)
+            .try_fold(0usize, usize::checked_add)
+            .and_then(|total| total.checked_mul(2));
         let mut run_start = 0usize;
         for (at, record) in records.iter().enumerate() {
-            if weight_of(record) >= INTRA_PARALLEL_WEIGHT {
+            let weight = weight_of(record);
+            let is_straggler = straggler_limit.is_some_and(|limit| {
+                weight
+                    .checked_mul(workers)
+                    .is_none_or(|scaled| scaled > limit)
+            });
+            let intra_parallel = weight >= INTRA_PARALLEL_WEIGHT
+                && (weight >= FORCE_INTRA_PARALLEL_WEIGHT || records.len() < 2 || is_straggler);
+            if intra_parallel {
                 if at > run_start {
                     emit_stream(
                         &mut seq,

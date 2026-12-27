@@ -37,11 +37,7 @@ fn cylinder_with_cap_pcurves(geometry: &PcurveGeometry, end: f64) -> CadIr {
             .iter_mut()
             .find(|coedge| coedge.id.as_str().ends_with(&format!("#{cap}")))
             .expect("the cap coedge");
-        coedge.pcurves.push(PcurveUse {
-            pcurve: id,
-            isoparametric: None,
-            parameter_range: None,
-        });
+        coedge.pcurves.push(PcurveUse::new(id));
     }
     ir.geometry
         .pcurves

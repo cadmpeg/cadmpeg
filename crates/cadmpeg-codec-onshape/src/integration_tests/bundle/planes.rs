@@ -606,7 +606,7 @@ fn malformed_stored_matrices_keep_the_support_frame_with_named_assumption() {
 
 #[test]
 fn sketch_response_row_count_is_bounded() {
-    let response = json!({"sketches":vec![json!({}); crate::reader::ROWS + 1]});
+    let response = json!({"sketches":vec![json!({}); crate::archive::ROWS + 1]});
     let (model, report) = read(&sketch_response_bundle(&json::to_vec(&response).unwrap())).unwrap();
     assert_support_frame_kept(&model, "row-limit");
     assert!(has_loss(
@@ -852,4 +852,43 @@ fn an_offset_from_a_datum_bound_keeps_the_offset_and_the_native_plane() {
     let target = end["value"]["target"].to_string();
     assert!(target.contains("raised-datum"), "{target}");
     assert!(target.contains(r#""kind":"native""#), "{target}");
+}
+
+#[test]
+fn an_offset_datum_binds_its_distance_and_names_an_unreadable_display_size() {
+    for flipped in [false, true] {
+        let bytes = changed(&offset_bundle(flipped, "OFFSET"), |path, value| {
+            if path.ends_with("features.json") {
+                let datum = &mut value["features"][0];
+                review::parameter(datum, "offset")["expression"] = json!("7 mm * 2");
+                datum["parameters"].as_array_mut().unwrap().extend([
+                    json!({"parameterId":"width","expression":"150 mm"}),
+                    json!({"parameterId":"height","value":{"nested":1}}),
+                ]);
+            }
+        });
+        let result = review::decode(&bytes);
+        let datum = review::design_operation(result.ir(), "raised-datum");
+        assert_eq!(
+            datum["value"]["element"]["value"]["inputs"][0]["value"]["value"],
+            json!({"kind": if flipped { "negated" } else { "parameter" },
+                "value": crate::reader::id("parameter", "raised-datum/offset")})
+        );
+        let named = |key: &str| {
+            result
+                .report()
+                .losses
+                .iter()
+                .filter(|loss| {
+                    crate::loss::OnshapeLossCode::DesignParameterUnprojected.matches(loss)
+                        && loss.message.starts_with(&format!("parameter {key} "))
+                })
+                .count()
+        };
+        assert_eq!(
+            (named("width"), named("height"), named("offset")),
+            (0, 1, 0)
+        );
+        review::validate(result);
+    }
 }

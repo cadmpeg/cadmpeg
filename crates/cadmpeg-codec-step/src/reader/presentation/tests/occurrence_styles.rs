@@ -228,12 +228,11 @@ fn surface_style_chain(base_id: u64, name: &str, rgb: (f64, f64, f64)) -> String
 fn occ_path(ids: &[u64]) -> OccurrencePath {
     OccurrencePath(
         ids.iter()
-            .map(|id| PathStep {
-                occurrence: StepRef::Occurrence(
+            .map(|id| {
+                PathStep::new(StepRef::Occurrence(
                     OccurrenceId::mint(format!("step:product:occurrence#{id}"))
                         .expect("valid occurrence id"),
-                ),
-                configuration: None,
+                ))
             })
             .collect(),
     )

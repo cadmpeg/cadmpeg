@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native string classification through registered record readers.
-use cadmpeg_core::CodecError;
+use cadmpeg_core::text::hex_value;
+use cadmpeg_core::{bytes, CodecError};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::{
@@ -9,11 +10,12 @@ use std::{
 };
 
 /// The string pointers of one native record that its reader constrains.
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq, Eq, cadmpeg_derive::New)]
 pub struct RecordFields {
     /// Pointers of strings that the reader admits as tokens.
     pub tokens: BTreeSet<String>,
-    /// Pointers of [`super::bytes::NativeBytes`] payloads.
+    /// Pointers of [`super::bytes::NativeBytes`] payloads and of arrays whose
+    /// numbers are bytes or UTF-16 code units.
     pub payloads: BTreeSet<String>,
 }
 
@@ -21,6 +23,8 @@ pub struct RecordFields {
 pub type NativeFields = BTreeMap<String, RecordFields>;
 
 const PROBE: &str = "__cadmpeg_repro_probe__";
+/// A number that neither a byte nor a UTF-16 code unit holds.
+const WIDE_NUMBER: u64 = 1 << 16;
 
 struct Capture {
     fields: NativeFields,
@@ -98,45 +102,156 @@ pub(super) fn observe<T: DeserializeOwned>(id: &str, json: &str) {
     let Ok(value) = serde_json::from_str::<Value>(json) else {
         return;
     };
+    let mut fields = RecordFields::default();
+    let mut lanes: Vec<Vec<u8>> = Vec::new();
+    let mut element_widths: BTreeMap<String, bool> = BTreeMap::new();
     let mut pending = vec![(&value, String::new())];
     while let Some((item, path)) = pending.pop() {
         match item {
-            Value::Object(fields) => {
-                for (field, value) in fields {
+            Value::Object(members) => {
+                for (field, value) in members {
                     let field = field.replace('~', "~0").replace('/', "~1");
                     pending.push((value, format!("{path}/{field}")));
                 }
             }
             Value::Array(values) => {
+                if let Some(units) = code_units(values) {
+                    let shape = path
+                        .split('/')
+                        .map(|part| {
+                            if part.bytes().all(|byte| byte.is_ascii_digit()) {
+                                "*"
+                            } else {
+                                part
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .join("/");
+                    let narrow = match element_widths.get(&shape) {
+                        Some(&narrow) => narrow,
+                        None => {
+                            let first = format!("{path}/0");
+                            let Some(refusal) =
+                                refusal::<T>(&value, &first, WIDE_NUMBER.into(), json.len())
+                            else {
+                                return;
+                            };
+                            element_widths.insert(shape, refusal != Refusal::None);
+                            refusal != Refusal::None
+                        }
+                    };
+                    if narrow {
+                        let narrow: Option<Vec<u8>> =
+                            units.iter().map(|&unit| u8::try_from(unit).ok()).collect();
+                        lanes.extend(narrow);
+                        lanes.push(units.iter().flat_map(|unit| unit.to_le_bytes()).collect());
+                        fields.payloads.insert(path);
+                    }
+                    continue;
+                }
                 for (index, value) in values.iter().enumerate() {
                     pending.push((value, format!("{path}/{index}")));
                 }
             }
-            Value::String(_) if path != "/id" => {
-                if !take_probe(json.len()) {
-                    return;
-                }
-                let mut probe = value.clone();
-                let Some(target) = probe.pointer_mut(&path) else {
-                    continue;
-                };
-                *target = Value::String(PROBE.into());
-                if cadmpeg_core::serde_erase::from_json_value::<T>(&probe).is_err() {
-                    CAPTURE.with(|capture| {
-                        if let Some(capture) = capture.borrow_mut().as_mut() {
-                            let fields = capture.fields.entry(id.into()).or_default();
-                            if capture.payload {
-                                fields.payloads.insert(path);
-                            } else {
-                                fields.tokens.insert(path);
-                            }
-                        }
-                    });
+            Value::String(text) if path != "/id" => {
+                match refusal::<T>(&value, &path, PROBE.into(), json.len()) {
+                    None => return,
+                    Some(Refusal::None) => {}
+                    Some(Refusal::Value) => {
+                        fields.tokens.insert(path);
+                    }
+                    Some(Refusal::Payload) => {
+                        lanes.push(payload_bytes(text));
+                        fields.payloads.insert(path);
+                    }
                 }
             }
             _ => {}
         }
     }
+    fields.tokens.retain(|path| {
+        let text = value
+            .pointer(path)
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        !repeated_in(text, &lanes)
+    });
+    if fields != RecordFields::default() {
+        CAPTURE.with(|capture| {
+            if let Some(capture) = capture.borrow_mut().as_mut() {
+                let known = capture.fields.entry(id.into()).or_default();
+                known.tokens.append(&mut fields.tokens);
+                known.payloads.append(&mut fields.payloads);
+            }
+        });
+    }
+}
+
+/// Whether a byte lane of the record spells `text`: a reader that compares the
+/// two refuses another text, although the text is no token.
+fn repeated_in(text: &str, lanes: &[Vec<u8>]) -> bool {
+    let wide: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    text.chars().nth(2).is_some()
+        && lanes
+            .iter()
+            .any(|lane| bytes::contains(lane, text.as_bytes()) || bytes::contains(lane, &wide))
+}
+
+/// The numbers of an array that can hold bytes or UTF-16 code units.
+pub(crate) fn code_units(values: &[Value]) -> Option<Vec<u16>> {
+    (!values.is_empty())
+        .then(|| {
+            values
+                .iter()
+                .map(|value| u16::try_from(value.as_u64()?).ok())
+                .collect()
+        })
+        .flatten()
+}
+
+/// The bytes of the hexadecimal payload `hex`.
+pub(crate) fn payload_bytes(hex: &str) -> Vec<u8> {
+    let digits: Vec<u8> = hex.bytes().filter_map(hex_value).collect();
+    digits
+        .chunks_exact(2)
+        .map(|pair| (pair[0] << 4) | pair[1])
+        .collect()
+}
+
+/// How a record reader answers a probe in place of one stored value.
+#[derive(PartialEq, Eq)]
+enum Refusal {
+    None,
+    Payload,
+    Value,
+}
+
+/// Reads `record` with `probe` at `path`; `None` when the probe limit is spent.
+fn refusal<T: DeserializeOwned>(
+    record: &Value,
+    path: &str,
+    probe: Value,
+    bytes: usize,
+) -> Option<Refusal> {
+    if !take_probe(bytes) {
+        return None;
+    }
+    let mut probed = record.clone();
+    *probed.pointer_mut(path)? = probe;
+    if cadmpeg_core::serde_erase::from_json_value::<T>(&probed).is_ok() {
+        return Some(Refusal::None);
+    }
+    let payload = CAPTURE.with(|capture| {
+        capture
+            .borrow()
+            .as_ref()
+            .is_some_and(|capture| capture.payload)
+    });
+    Some(if payload {
+        Refusal::Payload
+    } else {
+        Refusal::Value
+    })
 }
 
 fn take_probe(bytes: usize) -> bool {

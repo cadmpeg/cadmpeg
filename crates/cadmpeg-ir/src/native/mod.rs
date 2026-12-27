@@ -537,6 +537,122 @@ impl NativeRecord {
         self.id.as_str()
     }
 
+    /// Borrow the admitted identity without cloning.
+    #[must_use]
+    #[inline]
+    pub fn identity(&self) -> &crate::ids::Identity {
+        &self.id
+    }
+
+    /// Borrow or reconstruct the canonical compact JSON text of this record
+    /// without a `serde_json` parse/serialize round-trip.
+    #[must_use]
+    pub fn canonical_json_view(&self) -> Cow<'_, str> {
+        self.full_text()
+    }
+
+    /// Borrow the stored fields-only compact JSON object (`"{...}"` without
+    /// the leading `"id"` member) when the record is stored in compact
+    /// fields-only form.
+    #[must_use]
+    #[inline]
+    pub fn stored_fields_json(&self) -> Option<&str> {
+        (!self.text.starts_with(ID_MEMBER)).then_some(&self.text)
+    }
+
+    /// Return a copy of this record with its identity replaced by `id`,
+    /// preserving all other fields, depth, and nesting verbatim while
+    /// enforcing the same depth and retained-byte admission as
+    /// [`Self::from_canonical_identity`].
+    pub fn with_rescoped_id(
+        &self,
+        ctx: &DecodeContext<'_>,
+        id: crate::ids::Identity,
+    ) -> Result<Self, NativeConvertError> {
+        let depth = self.depth & Self::DEPTH_MASK;
+        if depth == 0 || depth > MAX_NATIVE_NESTING_DEPTH + 1 {
+            return Err(NativeConvertError::NonObject);
+        }
+        if !self.text.starts_with(ID_MEMBER) && !needs_escape(id.as_str()) {
+            check_depth(ctx, depth)?;
+            let full_len = full_len_for_plain_id(id.as_str(), &self.text);
+            ctx.retain_bytes(u64_from_index(full_len), "serialize native record")?;
+            return Ok(Self::stored(id, self.text.clone(), depth, self.nesting()));
+        }
+        let mut json = String::with_capacity(self.text_len() + id.as_str().len() + 16);
+        let fields_tail = self.fields_tail();
+        json.push_str(ID_MEMBER);
+        push_json_str(&mut json, id.as_str());
+        if fields_tail != "}" {
+            json.push(',');
+        }
+        json.push_str(fields_tail);
+        Self::from_canonical_identity(ctx, id, json, depth)
+    }
+
+    /// Return a record with `id` and rescoped fields-only compact JSON
+    /// (`"{...}"` without the leading `"id"` member) produced by renaming
+    /// string values inside `self.stored_fields_json()`.
+    ///
+    /// String-value replacement preserves JSON container depth and nesting, so
+    /// this reuses `self.nesting` and `self.depth` directly while enforcing
+    /// identical depth and retained-byte admission.
+    pub fn with_rescoped_fields(
+        &self,
+        ctx: &DecodeContext<'_>,
+        id: crate::ids::Identity,
+        fields_json: String,
+    ) -> Result<Self, NativeConvertError> {
+        let depth = self.depth & Self::DEPTH_MASK;
+        if depth == 0 || depth > MAX_NATIVE_NESTING_DEPTH + 1 {
+            return Err(NativeConvertError::NonObject);
+        }
+        if !needs_escape(id.as_str()) {
+            check_depth(ctx, depth)?;
+            let full_len = full_len_for_plain_id(id.as_str(), &fields_json);
+            ctx.retain_bytes(u64_from_index(full_len), "serialize native record")?;
+            return Ok(Self::stored(
+                id,
+                fields_json.into_boxed_str(),
+                depth,
+                self.nesting(),
+            ));
+        }
+        let fields_tail = fields_json.strip_prefix('{').unwrap_or("}");
+        let mut json =
+            String::with_capacity(ID_MEMBER.len() + id.as_str().len() + fields_json.len() + 16);
+        json.push_str(ID_MEMBER);
+        push_json_str(&mut json, id.as_str());
+        if fields_tail != "}" {
+            json.push(',');
+        }
+        json.push_str(fields_tail);
+        Self::from_canonical_identity(ctx, id, json, depth)
+    }
+
+    fn fields_tail(&self) -> &str {
+        if let Some(fields) = self.text.strip_prefix('{') {
+            if !self.text.starts_with(ID_MEMBER) {
+                return fields;
+            }
+            if let Some(rest) = self.text.strip_prefix(ID_MEMBER) {
+                let bytes = rest.as_bytes();
+                if bytes.first() == Some(&b'"') {
+                    let mut i = 1;
+                    while let Some(offset) = memchr::memchr2(b'"', b'\\', &bytes[i..]) {
+                        let hit = i + offset;
+                        if bytes[hit] == b'"' {
+                            let after = &rest[hit + 1..];
+                            return after.strip_prefix(',').unwrap_or(after);
+                        }
+                        i = (hit + 2).min(bytes.len());
+                    }
+                }
+            }
+        }
+        "}"
+    }
+
     pub(crate) fn text_len(&self) -> usize {
         match self.text.strip_prefix('{') {
             Some(fields) if !self.text.starts_with(ID_MEMBER) => {
@@ -672,7 +788,7 @@ impl NativeRecord {
         Ok(Self::stored(id, json.into_boxed_str(), depth, nesting))
     }
 
-    fn to_typed<T: DeserializeOwned>(
+    pub(crate) fn to_typed<T: DeserializeOwned>(
         &self,
         ctx: &DecodeContext<'_>,
     ) -> Result<T, NativeConvertError> {
@@ -834,6 +950,15 @@ const ID_MEMBER: &str = "{\"id\":";
 
 fn needs_escape(text: &str) -> bool {
     text.bytes().any(|b| b < 0x20 || b == b'"' || b == b'\\')
+}
+
+#[inline]
+fn full_len_for_plain_id(id: &str, fields_json: &str) -> usize {
+    if fields_json == "{}" {
+        ID_MEMBER.len() + id.len() + 2 + 1
+    } else {
+        ID_MEMBER.len() + id.len() + 2 + fields_json.len()
+    }
 }
 
 fn plain_id_end(id: &crate::ids::Identity, json: &str) -> Option<usize> {
@@ -1222,19 +1347,11 @@ impl NativeNamespace {
             return self.arena_as_for_decode(ctx, name);
         }
 
-        let mut chunks = Vec::new();
-        let mut start = 0;
-        let mut bytes = 0;
-        for (at, record) in records.iter().enumerate() {
-            let size = record.text_len();
-            if at > start && (at - start == ROWS || bytes + size > BYTES) {
-                chunks.push((&records[start..at], bytes));
-                start = at;
-                bytes = 0;
-            }
-            bytes += size;
-        }
-        chunks.push((&records[start..], bytes));
+        let chunks = cadmpeg_core::parallelism::weighted_runs(
+            records.iter().map(NativeRecord::text_len),
+            ROWS,
+            BYTES,
+        );
         let checkpoint = ctx.checkpoint();
         let workers = workers.min(chunks.len());
         let mut typed = Vec::new();
@@ -1246,7 +1363,8 @@ impl NativeNamespace {
                 weight: 32 << 20,
             },
             |at| {
-                let (rows, bytes) = chunks[at];
+                let rows = &records[chunks[at].clone()];
+                let bytes = rows.iter().map(NativeRecord::text_len).sum::<usize>();
                 let arena = cadmpeg_core::decode::DecodeArena::new();
                 let local = checkpoint.resume(&arena);
                 let values = rows

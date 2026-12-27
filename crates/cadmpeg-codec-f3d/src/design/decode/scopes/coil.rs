@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact coil placements, discriminators and coil extents.
 
+use super::shared_frames::zeros_in;
 use cadmpeg_core::decode::u64_from_index;
 
 use super::shared_frames::exact_indexed_header_at;
@@ -38,6 +39,7 @@ use cadmpeg_f3d_native::records::feature::coil::DesignCoilSelection;
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_f3d_native::records::feature::scope;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::parameters::DesignParameter;
 use cadmpeg_f3d_native::records::recipes::ConstructionRecipe;
 
@@ -97,11 +99,7 @@ pub(super) fn exact_coil_placement(
         }
         let selection_record_index = *scope.reference_members().values().next()?;
         let transform_record_index = *scope.reference_members().values().nth(1)?;
-        let mut selection_frames = records.frames(selection_record_index);
-        let (selection_start, _) = selection_frames.next()?;
-        if selection_frames.next().is_some() {
-            return None;
-        }
+        let (selection_start, _) = sole(records.frames(selection_record_index))?;
         let (selection_class_tag, selection_after_tag) =
             lp_ascii_filtered_view(bytes, selection_start, 3..=3, u8::is_ascii_digit)?;
         if selection_after_tag != selection_start.checked_add(7)?
@@ -109,11 +107,7 @@ pub(super) fn exact_coil_placement(
         {
             return None;
         }
-        let mut transform_frames = records.frames(transform_record_index);
-        let (transform_start, transform_paired) = transform_frames.next()?;
-        if transform_frames.next().is_some() {
-            return None;
-        }
+        let (transform_start, transform_paired) = sole(records.frames(transform_record_index))?;
         let (transform_class_tag, transform_after_tag) =
             lp_ascii_filtered_view(bytes, transform_start, 3..=3, u8::is_ascii_digit)?;
         if transform_after_tag != transform_start.checked_add(7)?
@@ -675,7 +669,7 @@ fn exact_ten_reference_compact_coil(
             *kind == scope::DesignFeatureKind::CoilPrimitive
                 && reference_members.len() == 10
                 && matches!(frame_length, TEN_REFERENCE_COMPACT_FRAME | coil_short::LEN)
-                && bytes.get(zero_run)?.iter().all(|byte| *byte == 0)
+                && zeros_in(bytes, zero_run)
                 && View::u32_le_at(bytes, at(coil_ten::FORM_CONSTANT)?)?
                     == coil_ten::FORM_CONSTANT_VALUE
                 && member(coil_ten::FIRST_MEMBER_REFERENCE).is_some()
@@ -889,50 +883,36 @@ pub(super) fn bind_coil_extent_from_parameters(
     let Some(stream) = native_stream(&scope.id) else {
         return;
     };
-    let owned_kinds = parameter_owners
-        .iter()
-        .filter(|owner| {
-            native_stream(owner.id()) == Some(stream)
-                && owner.scope_record_index() == scope.record_index
-        })
-        .filter_map(|owner| {
-            parameters
-                .iter()
-                .find(|parameter| {
-                    native_stream(&parameter.id) == Some(stream)
-                        && parameter.record_index == owner.parameter_record_index()
-                })
-                .map(|parameter| (owner.local_ordinal(), parameter.source_kind().as_str()))
-        });
-    let mut sorted = [(0, ""); 5];
+    let owned_kinds = scope.owners_among(parameter_owners).filter_map(|owner| {
+        parameters
+            .iter()
+            .find(|parameter| {
+                native_stream(&parameter.id) == Some(stream)
+                    && parameter.record_index == owner.parameter_record_index()
+            })
+            .map(|parameter| parameter.source_kind().as_str())
+    });
+    let mut kinds = [""; 5];
     let mut count = 0usize;
     for kind in owned_kinds {
-        if count == sorted.len() {
+        let Some(slot) = kinds.get_mut(count) else {
             return;
-        }
-        sorted[count] = kind;
+        };
+        *slot = kind;
         count += 1;
     }
-    sorted[..count].sort_unstable_by_key(|left| left.0);
-    let mut kinds = [""; 5];
-    for (index, (_, source_kind)) in sorted[..count].iter().enumerate() {
-        kinds[index] = source_kind;
-    }
+    kinds[..count].sort_unstable();
     let extent = match &kinds[..count] {
-        ["Diameter", "SectionSize", "TaperAngle", "Revolutions", "Height"]
-        | ["Diameter", "SectionSize", "TaperAngle", "Height", "Revolutions"] => {
+        ["Diameter", "Height", "Revolutions", "SectionSize", "TaperAngle"] => {
             Some(DesignCoilExtent::RevolutionsHeight)
         }
-        ["Diameter", "SectionSize", "TaperAngle", "Revolutions", "Pitch"]
-        | ["Diameter", "SectionSize", "TaperAngle", "Pitch", "Revolutions"] => {
+        ["Diameter", "Pitch", "Revolutions", "SectionSize", "TaperAngle"] => {
             Some(DesignCoilExtent::RevolutionsPitch)
         }
-        ["Diameter", "SectionSize", "TaperAngle", "Height", "Pitch"]
-        | ["Diameter", "SectionSize", "TaperAngle", "Pitch", "Height"] => {
+        ["Diameter", "Height", "Pitch", "SectionSize", "TaperAngle"] => {
             Some(DesignCoilExtent::HeightPitch)
         }
-        ["Diameter", "SectionSize", "Revolutions", "Pitch"]
-        | ["Diameter", "SectionSize", "Pitch", "Revolutions"] => Some(DesignCoilExtent::Spiral),
+        ["Diameter", "Pitch", "Revolutions", "SectionSize"] => Some(DesignCoilExtent::Spiral),
         _ => None,
     };
     if let Some(extent) = extent {

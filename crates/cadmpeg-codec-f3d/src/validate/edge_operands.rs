@@ -114,7 +114,9 @@ pub(super) fn validate_edge_operands<'a>(
                     == Some(&operand.record_index())
         }) && header.is_some_and(|header| {
             header.byte_offset == operand.byte_offset() && header.class_tag == operand.class_tag
-        }) && (operand
+        }) && (design::decode::operands::recipe_operands::prefix_lies_in_one_record(
+            &operand.recipe_prefix_bytes,
+        ) || operand
             .next_record_index
             .checked_sub(operand.recipe_record_index())
             .and_then(|delta| delta.checked_add(3))
@@ -180,18 +182,15 @@ pub(super) fn validate_face_boundaries<'a>(
     let native = ctx.native;
     if ctx.ir.fragment && native.asm_histories.is_empty() && !native.design_edge_operands.is_empty()
     {
-        findings.push(Finding {
-            rule: cadmpeg_ir::rule_name!(
+        findings.push(Finding::new(
+            Check::FragmentSkipped,
+            cadmpeg_ir::rule_name!(
                 "f3d/edge_operands.skipped-f3d-historical-face-boundaries-cited"
             ),
-            check: Check::FragmentSkipped,
-            severity: Severity::Info,
-            entity: None,
-            related: Vec::new(),
-            message:
-                "skipped f3d.historical_face_boundaries: cited ASM states are outside this fragment"
-                    .into(),
-        });
+            Severity::Info,
+            "skipped f3d.historical_face_boundaries: cited ASM states are outside this fragment"
+                .into(),
+        ));
         return;
     }
     let mut states = HashMap::new();

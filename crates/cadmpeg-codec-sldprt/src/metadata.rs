@@ -12,7 +12,9 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::container::{ContainerScan, Section};
+use crate::stored::NATIVE_TO_IR;
 use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext, View};
+use cadmpeg_core::error::readable;
 use cadmpeg_core::text::is_decimal_digits;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
@@ -226,7 +228,7 @@ fn scan_transformed_reference_plane(
             millimetres(&values[..3]),
             millimetres(&values[3..6]),
             millimetres(&values[6..9]),
-            AttributeValue::float(values[9] * 1000.0),
+            AttributeValue::float(values[9] * NATIVE_TO_IR),
         ) else {
             continue;
         };
@@ -254,16 +256,12 @@ pub(crate) fn transformed_enclosure(payload: &[u8], token: usize) -> Option<[f64
     }
     let start = body.checked_add(trans_plane::LEN)?;
     payload.get(start..start.checked_add(enclosure_extent::LEN)?)?;
-    let values: [Option<f64>; 10] =
-        std::array::from_fn(|index| View::f64_le_at(payload, start + index * 8));
-    let values: Vec<_> = values.into_iter().collect::<Option<Vec<_>>>()?;
-    let values: [f64; 10] = values.try_into().ok()?;
+    let values = View::finite_f64s_le_at::<10>(payload, start)?;
     valid_transformed_enclosure(&values).then_some(values)
 }
 
 pub(crate) fn valid_transformed_enclosure(values: &[f64; 10]) -> bool {
-    values.iter().all(|value| value.is_finite())
-        && values[9] >= 0.0
+    values[9] >= 0.0
         && (0..3).all(|axis| values[axis + 6] <= values[axis] && values[axis] <= values[axis + 3])
 }
 
@@ -276,12 +274,8 @@ fn scan_units_xml(
     let Some(text) = crate::container::xml_text(section.payload()) else {
         return Ok(());
     };
-    let document = match ctx.parse_xml(text.as_str(), "decode XML tree") {
-        Ok(tree) => tree,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => {
-            return Ok(());
-        }
+    let Some(document) = readable(ctx.parse_xml(text.as_str(), "decode XML tree"))? else {
+        return Ok(());
     };
     for node in document.descendants().filter(roxmltree::Node::is_element) {
         let value = if node.tag_name().name() == "SW_UnitsLinear" {
@@ -395,7 +389,7 @@ fn scan_part(
 }
 
 fn millimetres(values: &[f64]) -> Option<AttributeValue> {
-    AttributeValue::vector(values.iter().map(|value| value * 1000.0))
+    AttributeValue::vector(values.iter().map(|value| value * NATIVE_TO_IR))
 }
 
 fn attribute(
@@ -423,10 +417,8 @@ fn attribute(
         Exactness::ByteExact,
     )?;
     Ok(SourceAttribute {
-        id,
-        target: AttributeTarget::Document.into(),
-        name: name.as_str().into(),
         values: values.into_iter().map(Some).collect(),
+        ..SourceAttribute::new(id, AttributeTarget::Document.into(), name.as_str().into())
     })
 }
 
