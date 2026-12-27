@@ -806,7 +806,7 @@ fn beside_held_pieces(
     let profile = PlanarProfileRef::sketch_regions(held.sketch.id.clone(), areas).ok();
     Ok(profile.map(|selected| StaleProfile {
         selected,
-        reading: format!("without the curves {absent:?}, which its Sketch does not hold; the listed pieces of the other curves close each ring, and each of these curves is assumed to have run along them"),
+        reading: format!("without the curves {absent:?}, which its Sketch does not hold; the listed pieces of the other curves close each ring, and each of these curves is assumed to have run along them (DR-4294)"),
     }))
 }
 

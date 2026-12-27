@@ -2255,7 +2255,7 @@ fn bind_one_extrude_profile_selection_indexed(
                 *profile = ProfileRef::Planar(selected);
                 *inferred = true;
                 losses.push(crate::loss::F3dLossCode::FeatureProfileRegionIdentitiesStale.note(
-                    format!("Feature {feature_id} takes its profile from its stored rings {reading} (DR-4294).{contradiction}")
+                    format!("Feature {feature_id} takes its profile from its stored rings {reading}.{contradiction}")
                 ));
             }
         }

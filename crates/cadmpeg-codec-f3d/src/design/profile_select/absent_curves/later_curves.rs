@@ -4,9 +4,9 @@
 //!
 //! An edit can delete a curve of a picked outline and draw another one there.
 //! The persistent identity of a curve is a value of a counter, so a curve with
-//! a higher identity than every named one was drawn after the pick. The rings
-//! state the area again when each lost curve has one such curve in its place
-//! and every entry still names its piece of the same number of pieces.
+//! a higher identity than every named one was drawn after them. The rings state
+//! the area again when each lost curve has one such curve in its place and
+//! every entry still names its piece of the same number of pieces.
 
 use super::super::cap_regions::distance;
 use super::super::own_rings::{self, Coincident};
@@ -25,7 +25,7 @@ use std::collections::{BTreeMap, BTreeSet};
 type Identity = (u64, u64);
 
 /// The later curves that can stand for each lost curve.
-type Places = BTreeMap<Identity, BTreeSet<Identity>>;
+type Places = BTreeMap<Identity, BTreeSet<Choice>>;
 
 struct LaterCurve {
     identity: Identity,
@@ -96,7 +96,7 @@ impl LostCurve {
 
 /// A later curve in the place of a lost one. It can run in the other direction
 /// than the lost curve did.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Choice {
     curve: Identity,
     turned: bool,
@@ -108,6 +108,13 @@ pub(super) fn profile(
     curves: &[SketchCurveIdentity],
     resolution: ScopedExtrudeProfileResolution<'_>,
 ) -> Result<Option<StaleProfile>, CodecError> {
+    if stored
+        .regions
+        .iter()
+        .all(|region| held.lost_in(region).is_empty())
+    {
+        return Ok(None);
+    }
     let later = LaterCurve::all_of(stored, held, curves, resolution);
     if later.is_empty() {
         return Ok(None);
@@ -122,16 +129,13 @@ pub(super) fn profile(
             let Some((area, read)) = area_with(region, &later, held, resolution)? else {
                 return Ok(None);
             };
-            for (lost, curves) in read {
+            for (lost, choices) in read {
                 match places.entry(lost) {
                     Place::Vacant(place) => {
-                        place.insert(curves);
+                        place.insert(choices);
                     }
                     Place::Occupied(mut place) => {
-                        place.get_mut().retain(|curve| curves.contains(curve));
-                        if place.get().is_empty() {
-                            return Ok(None);
-                        }
+                        place.get_mut().retain(|choice| choices.contains(choice));
                     }
                 }
             }
@@ -142,19 +146,48 @@ pub(super) fn profile(
             areas.push(area);
         }
     }
-    if places.is_empty() {
+    if places.is_empty() || !have_own_curves(&places) {
         return Ok(None);
     }
     let taken = places
         .values()
         .flatten()
-        .map(|(primary, _)| *primary)
+        .map(|choice| choice.curve.0)
         .collect::<BTreeSet<_>>();
     let profile = PlanarProfileRef::sketch_regions(held.sketch.id.clone(), areas).ok();
     Ok(profile.map(|selected| StaleProfile {
         selected,
-        reading: format!("with the later curves {taken:?}; its Sketch does not hold the curves {absent:?}, and the listed pieces close each ring when a later curve takes the place of each lost one that did not run along another curve"),
+        reading: format!("with the later curves {taken:?}; its Sketch does not hold the curves {absent:?}, and the listed pieces close each ring when a later curve takes the place of each lost one that did not run along another curve (DR-4328)"),
     }))
+}
+
+/// Whether each lost curve can have a later curve that stands for no other one.
+fn have_own_curves(places: &Places) -> bool {
+    let mut taken = BTreeMap::new();
+    places
+        .keys()
+        .all(|lost| takes_a_curve(*lost, places, &mut BTreeSet::new(), &mut taken))
+}
+
+/// Gives `lost` a curve that is not in `seen`. The lost curve that has it in
+/// `taken` moves to another one.
+fn takes_a_curve(
+    lost: Identity,
+    places: &Places,
+    seen: &mut BTreeSet<Identity>,
+    taken: &mut BTreeMap<Identity, Identity>,
+) -> bool {
+    for Choice { curve, .. } in places.get(&lost).into_iter().flatten() {
+        if !seen.insert(*curve) {
+            continue;
+        }
+        let holder = taken.get(curve).copied();
+        if holder.is_none_or(|holder| takes_a_curve(holder, places, seen, taken)) {
+            taken.insert(*curve, lost);
+            return true;
+        }
+    }
+    false
 }
 
 /// The one area that the rings of `region` enclose with later curves in the
@@ -181,7 +214,10 @@ fn area_with(
         .iter()
         .map(|stored| stored.entries.len())
         .sum::<usize>();
-    let walks = count.and_then(|count| count.checked_mul(entries));
+    // Each combination looks for its curves among all entities.
+    let walks = entries
+        .checked_add(resolution.entities.len())
+        .and_then(|walks| walks.checked_mul(count?));
     let (Some(count), true) = (count, work.charge_walks(walks)) else {
         return Ok(None);
     };
@@ -215,7 +251,7 @@ fn area_with(
             return Ok(None);
         }
         for (lost, choice) in chosen {
-            places.entry(lost).or_default().insert(choice.curve);
+            places.entry(lost).or_default().insert(choice);
         }
     }
     Ok(found)

@@ -120,6 +120,24 @@ fn one_later_curve_stands_for_a_lost_curve_in_all_rings() {
     bound(&[under_left, under_right]).assert_native();
 }
 
+/// The two parts lie on the two sides of one later line.
+#[test]
+fn a_later_curve_stands_for_one_lost_curve_in_one_direction() {
+    let segments = without(&[], &[(CUT, (10.0, 0.0), (10.0, 10.0))]);
+    let bound = |divider: Stored| {
+        bind(Case {
+            segments: &segments,
+            second: &right_part(divider),
+            tracked: Vec::new(),
+            profile: &[],
+            ..Case::default()
+        })
+    };
+    bound((DIVIDER, true, [1, 1])).assert_assumed("later curves {121}", "{115}");
+    bound((DIVIDER, false, [1, 1])).assert_native();
+    bound((SECOND, true, [1, 1])).assert_native();
+}
+
 #[test]
 fn a_later_curve_decides_between_two_tracked_curves() {
     let mut tracked = grown();
