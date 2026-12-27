@@ -3,9 +3,7 @@
 
 pub(super) mod separate_joint;
 
-use super::assembly_alignment::{
-    contiguous_scope_owners, read_owner_run, scope_owners, trailing_reference_members_match,
-};
+use super::assembly_alignment::{read_owner_run, trailing_reference_members_match};
 use super::assembly_operand_paths::exact_assembly_operand_paths;
 use super::shared_frames::{exact_indexed_header_at, rigid_transform_at};
 use crate::design::assembly::{
@@ -14,6 +12,7 @@ use crate::design::assembly::{
 use crate::design::decode::joint_motion::JOINT_TYPE_GUID;
 use crate::design::decode::meta::StreamTypes;
 use crate::design::decode::scopes::shared_frames::zeros;
+use crate::design::scope_owners::{contiguous_scope_owners, scope_owners};
 use crate::layout::assembly_version_five_scope as five;
 use crate::layout::assembly_version_four_connector_prefix as four_connector;
 use crate::layout::assembly_version_four_guid_scope as four_guid;
@@ -707,17 +706,6 @@ pub(super) fn alignment(
     types: &StreamTypes<'_>,
     grammar: &ScopeGrammar,
 ) -> Result<Option<DesignAssemblyAlignment>, CodecError> {
-    let Some(expected_owners) = usize::try_from(grammar.additional_owner_count.value)
-        .ok()
-        .and_then(|count| count.checked_add(4))
-    else {
-        return Ok(None);
-    };
-    if (grammar.additional_owner_count.value != 0 || version_five(scope, types))
-        && scope_owners(scope, owners).count() != expected_owners
-    {
-        return Ok(None);
-    }
     let mut lanes = Vec::new();
     for index in [
         grammar.owners[0],

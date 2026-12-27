@@ -12,6 +12,7 @@ use crate::design::decode::placement_construction::work_planes::{
     TANGENT_REF_TYPE, THREE_POINT_REF_TYPE,
 };
 use crate::design::decode::record::{recover, DesignRecord};
+use crate::design::scope_owners::scope_owners;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::ids::native_stream;
@@ -854,11 +855,8 @@ pub(crate) fn bind_work_plane_constructions(
         if (!typed && scope.work_plane_frame().is_none()) || reference != Some(*extra_offset) {
             continue;
         }
-        let Some(owner) = owners.iter().find(|owner| {
-            native_stream(owner.id()) == Some(stream.as_str())
-                && owner.record_index() == *extra_offset
-                && owner.scope_record_index() == scope.record_index
-                && owner.evaluated_value().get() == 0.0
+        let Some(owner) = scope_owners(scope, owners).find(|owner| {
+            owner.record_index() == *extra_offset && owner.evaluated_value().get() == 0.0
         }) else {
             continue;
         };

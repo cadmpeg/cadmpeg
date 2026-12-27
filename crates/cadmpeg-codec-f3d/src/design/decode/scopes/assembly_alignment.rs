@@ -14,6 +14,7 @@ use crate::design::assembly::{compact_placement_as_built_prefix_shift, AS_BUILT_
 use crate::design::decode::assembly::exact_legacy_as_built_421_alignment;
 use crate::design::decode::assembly::exact_legacy_as_built_421_solved_frame;
 use crate::design::design_feature_family;
+use crate::design::scope_owners::{contiguous_scope_owners, scope_owners};
 use crate::design::DesignFeatureFamily;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
@@ -50,30 +51,6 @@ impl TryFrom<AsBuiltAlignmentDraft> for assembly::DesignAssemblyAlignmentForm {
 }
 
 use crate::layout::assembly_as_built_scope_owner_run as as_built;
-
-pub(super) fn scope_owners<'a>(
-    scope: &'a DesignParameterScope,
-    owners: &'a [DesignParameterOwner],
-) -> impl Iterator<Item = &'a DesignParameterOwner> {
-    let stream = native_stream(&scope.id);
-    owners.iter().filter(move |owner| {
-        native_stream(owner.id()) == stream && owner.scope_record_index() == scope.record_index
-    })
-}
-
-/// The parameter owners of `scope` in local order, when their ordinals count
-/// from 0 without a gap.
-pub(super) fn contiguous_scope_owners<'a>(
-    scope: &'a DesignParameterScope,
-    owners: &'a [DesignParameterOwner],
-) -> Option<Vec<&'a DesignParameterOwner>> {
-    let mut lanes = scope_owners(scope, owners).collect::<Vec<_>>();
-    lanes.sort_by_key(|owner| owner.local_ordinal());
-    (0_u32..)
-        .zip(&lanes)
-        .all(|(ordinal, owner)| owner.local_ordinal() == ordinal)
-        .then_some(lanes)
-}
 
 pub(super) fn trailing_reference_members_match(
     scope: &DesignParameterScope,

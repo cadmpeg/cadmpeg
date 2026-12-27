@@ -3,6 +3,7 @@
 
 use super::super::shared_frames::{marked_record_reference, zeros};
 use super::{Unclaimed, SHEET_METAL_HEADER_SHIFTS};
+use crate::design::scope_owners::referenced_scope_owners;
 use crate::layout::edge_flange_reference_groups_wide as groups;
 use crate::layout::edge_flange_reference_side_v7 as v7_side;
 use crate::layout::hem_common_controls as controls;
@@ -54,17 +55,8 @@ pub(in crate::design::decode::scopes) fn bind_hem_operation_from_parameters(
         return;
     };
     let has_kind = |record_index: u32, expected: &str| {
-        let mut matches = parameter_owners
-            .iter()
-            .filter(|owner| {
-                native_stream(owner.id()) == Some(stream)
-                    && owner.scope_record_index() == scope.record_index
-                    && owner.record_index() == record_index
-                    && scope
-                        .reference_members()
-                        .values()
-                        .any(|value| value == &owner.record_index())
-            })
+        let mut matches = referenced_scope_owners(scope, parameter_owners)
+            .filter(|owner| owner.record_index() == record_index)
             .flat_map(|owner| {
                 parameters
                     .iter()

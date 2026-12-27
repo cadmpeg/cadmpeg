@@ -15,6 +15,7 @@ use cadmpeg_f3d_native::records::feature::base_feature::{
     local_reference_field, DesignBaseFeatureBodyReferenceForm,
 };
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::identity::Located;
 use std::collections::HashMap;
 
@@ -800,16 +801,14 @@ fn owner_timeline_name(
     (at, frame_end): (usize, usize),
 ) -> Option<cadmpeg_f3d_native::records::feature::base_feature::DesignTimelineName> {
     let bytes = bytes.get(..frame_end)?;
-    let mut names = (at..frame_end).filter_map(|key_at| {
+    sole((at..frame_end).filter_map(|key_at| {
         let (_, after_key) = cadmpeg_f3d_native::bytes::lp_utf16_bounded_view(
             bytes,
             key_at,
             GUID_CODE_UNITS..=GUID_CODE_UNITS,
         )?;
         name_after_key(bytes, after_key)
-    });
-    let name = names.next()?;
-    names.next().is_none().then_some(name)
+    }))
 }
 
 /// The kind and family-local ordinal that a timeline object stores after its
@@ -1005,17 +1004,13 @@ fn paste_sources(
     let single = parameter_bodies.len() == 1;
     for pair in pairs {
         let copy = pair.copy.to_ascii_lowercase();
-        let mut copies = parameter_bodies.iter().enumerate().filter(|(_, body)| {
+        let (ordinal, _) = sole(parameter_bodies.iter().enumerate().filter(|(_, body)| {
             single
                 || nodes
                     .copies
                     .get(&body.value)
                     .is_some_and(|guid| *guid == copy)
-        });
-        let (ordinal, _) = copies.next()?;
-        if copies.next().is_some() {
-            return None;
-        }
+        }))?;
         let source = DesignPasteSource {
             entity_suffix: (*nodes.sources.get(&pair.source.to_ascii_lowercase())?)?,
             node_guid_offset: pair.source_offset,

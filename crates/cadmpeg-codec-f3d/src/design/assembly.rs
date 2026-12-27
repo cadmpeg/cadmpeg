@@ -19,6 +19,7 @@ use crate::design::components::ComponentInserts;
 use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::feature::{
     assembly::{
         DesignAssemblyAlignment, DesignAssemblyAxialOperandTarget, DesignAssemblyLimitKind,
@@ -1850,13 +1851,11 @@ fn unique_scope<'a>(
     record_index: u32,
     kind: &cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind,
 ) -> Option<&'a DesignParameterScope> {
-    let mut matches = scopes.iter().filter(|scope| {
+    sole(scopes.iter().filter(|scope| {
         native_stream(&scope.id) == Some(stream)
             && scope.record_index == record_index
             && scope.kind() == *kind
-    });
-    let scope = matches.next()?;
-    matches.next().is_none().then_some(scope)
+    }))
 }
 
 #[cfg(test)]

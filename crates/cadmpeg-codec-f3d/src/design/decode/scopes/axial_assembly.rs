@@ -21,6 +21,7 @@ use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyOperandFrame;
 use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyOperandQualifier;
 use cadmpeg_f3d_native::records::feature::scope;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::{HashMap, HashSet};
@@ -120,16 +121,12 @@ pub(super) fn bind_joint_origin_frames_from_assemblies(
         if divergent && !has_direct_frame {
             continue;
         }
-        let mut assemblies = scopes.iter_mut().filter(|scope| {
+        let Some(assembly) = sole(scopes.iter_mut().filter(|scope| {
             scope.kind() == scope::DesignFeatureKind::Assemble
                 && scope.record_index == assembly_record_index
-        });
-        let Some(assembly) = assemblies.next() else {
+        })) else {
             continue;
         };
-        if assemblies.next().is_some() {
-            continue;
-        }
         if let Some(alignment) = assembly.assembly_alignment_mut() {
             alignment.form = Some(assembly::DesignAssemblyAlignmentForm::DatumEnvelope {
                 joint_origin_scope_record_index: joint_origin_record_index,
@@ -271,7 +268,7 @@ fn exact_assembly_axial_operand_target(
     let component = exact_assembly_axial_component_operand(bytes, records, assembly, frame)
         .and_then(|component| {
             let role = &component.selectors[0].occurrence_role;
-            let mut matches = scopes.iter().filter(|scope| {
+            let component_insert = sole(scopes.iter().filter(|scope| {
                 scope.kind() == scope::DesignFeatureKind::ComponentInsert
                     && scope
                         .component_insert_construction()
@@ -280,11 +277,7 @@ fn exact_assembly_axial_operand_target(
                                 .neutron_role
                                 .eq_ignore_ascii_case(role.as_str())
                         })
-            });
-            let component_insert = matches.next()?;
-            if matches.next().is_some() {
-                return None;
-            }
+            }))?;
             Some(
                 DesignAssemblyAxialOperandTarget::ComponentInsertOccurrence {
                     component_insert_scope_record_index: component_insert.record_index,

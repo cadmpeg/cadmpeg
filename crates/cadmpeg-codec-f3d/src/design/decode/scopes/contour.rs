@@ -1,6 +1,7 @@
 use super::parameter_scope::ParameterScopeSources;
 use super::sheet_metal_rule::{linked_settings_rule, local, rule_values, typed};
 use crate::design::decode::meta::StreamTypes;
+use crate::design::scope_owners::scope_owners;
 use crate::layout::{
     sheet_metal_contour_compact_carrier as carrier_layout,
     sheet_metal_contour_short_prefix as prefix, sheet_metal_contour_vector_owner as vector_layout,
@@ -83,10 +84,8 @@ fn distance_owner(
             .all(|parameter| parameter.source_kind() == kind)
             .then_some(false);
     }
-    if sources.parameter_owners.iter().any(|owner| {
+    if scope_owners(scope, sources.parameter_owners).any(|owner| {
         owner.record_index() == index
-            && owner.scope_record_index() == scope.record_index
-            && native_stream(owner.id()) == stream
             && !sources.parameters.iter().any(|parameter| {
                 native_stream(&parameter.id) == stream
                     && parameter.record_index == owner.parameter_record_index()

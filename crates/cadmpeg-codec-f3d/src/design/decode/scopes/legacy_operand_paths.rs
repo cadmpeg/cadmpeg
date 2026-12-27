@@ -31,6 +31,7 @@ use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyOperandFrame;
 use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyOperandPath;
 use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyOperandPathLink;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 
 pub(super) fn exact_legacy_class_388_scope(
     bytes: &[u8],
@@ -543,19 +544,17 @@ fn exact_legacy_class_388_operand_path_envelope(
         return None;
     }
     let locator_end = locator_at.checked_add(path_locator::LEN)?;
-    let mut wrapper_candidates = records
-        .offsets(wrapper_record_index)
-        .iter()
-        .copied()
-        .filter(|wrapper_at| *wrapper_at >= locator_end)
-        .filter(|wrapper_at| {
-            exact_indexed_header_at(bytes, *wrapper_at, wrapper_record_index).as_deref()
-                == Some("369")
-        });
-    let wrapper_at = wrapper_candidates.next()?;
-    if wrapper_candidates.next().is_some() {
-        return None;
-    }
+    let wrapper_at = sole(
+        records
+            .offsets(wrapper_record_index)
+            .iter()
+            .copied()
+            .filter(|wrapper_at| *wrapper_at >= locator_end)
+            .filter(|wrapper_at| {
+                exact_indexed_header_at(bytes, *wrapper_at, wrapper_record_index).as_deref()
+                    == Some("369")
+            }),
+    )?;
     let wrapper_class_tag = exact_indexed_header_at(bytes, wrapper_at, wrapper_record_index)?;
     if bytes.get(
         wrapper_at.checked_add(11)?

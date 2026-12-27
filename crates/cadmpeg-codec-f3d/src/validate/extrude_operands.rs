@@ -5,6 +5,7 @@ use super::{design_stream, push_constant_finding, Ctx};
 use crate::design;
 use crate::design::decode::scopes::extrude::frame_layouts::CLASS_296_TO_FACES;
 use crate::design::decode::scopes::extrude::through_all;
+use crate::design::scope_owners::scope_owners;
 use cadmpeg_core::decode::id_from_index;
 use cadmpeg_f3d_native::records;
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
@@ -157,13 +158,7 @@ pub(super) fn validate_extrude_parameter_operands(ctx: &Ctx, findings: &mut Vec<
                 continue;
             };
             let parameter_kind_count = |source_kind: &str| {
-                native
-                    .design_parameter_owners
-                    .iter()
-                    .filter(|owner| {
-                        design_stream(owner.id()) == native_stream
-                            && owner.scope_record_index() == scope.record_index
-                    })
+                scope_owners(scope, &native.design_parameter_owners)
                     .filter_map(|owner| {
                         parameters_by_index.get(&(native_stream, owner.parameter_record_index()))
                     })
@@ -171,13 +166,7 @@ pub(super) fn validate_extrude_parameter_operands(ctx: &Ctx, findings: &mut Vec<
                     .count()
             };
             let parameter_kind_values = |source_kind: &'static str| {
-                native
-                    .design_parameter_owners
-                    .iter()
-                    .filter(|owner| {
-                        design_stream(owner.id()) == native_stream
-                            && owner.scope_record_index() == scope.record_index
-                    })
+                scope_owners(scope, &native.design_parameter_owners)
                     .filter_map(|owner| {
                         parameters_by_index.get(&(native_stream, owner.parameter_record_index()))
                     })
@@ -192,10 +181,8 @@ pub(super) fn validate_extrude_parameter_operands(ctx: &Ctx, findings: &mut Vec<
                 &records::feature::fixed_parameters::DesignFixedExtrudeScalar,
             >| {
                 let lane_is_owner = lane.is_some_and(|lane| {
-                    native.design_parameter_owners.iter().any(|owner| {
-                        design_stream(owner.id()) == native_stream
-                            && owner.scope_record_index() == scope.record_index
-                            && owner.record_index() == lane.record_index
+                    scope_owners(scope, &native.design_parameter_owners).any(|owner| {
+                        owner.record_index() == lane.record_index
                             && parameters_by_index
                                 .get(&(native_stream, owner.parameter_record_index()))
                                 .is_some_and(|parameter| parameter.source_kind() == source_kind)
@@ -346,13 +333,7 @@ pub(super) fn validate_extrude_parameter_operands(ctx: &Ctx, findings: &mut Vec<
                         && !prologue.direction_reversed()
                         && through_all::taper_parameters_match(
                             scope,
-                            native
-                                .design_parameter_owners
-                                .iter()
-                                .filter(|owner| {
-                                    design_stream(owner.id()) == native_stream
-                                        && owner.scope_record_index() == scope.record_index
-                                })
+                            scope_owners(scope, &native.design_parameter_owners)
                                 .filter_map(|owner| {
                                     parameters_by_index
                                         .get(&(native_stream, owner.parameter_record_index()))

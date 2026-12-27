@@ -3,6 +3,7 @@
 
 use super::{design_stream, Ctx};
 use crate::design;
+use crate::design::scope_owners::scope_owners;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::records;
 
@@ -368,11 +369,8 @@ fn valid_three_point_plane(
         return false;
     };
     let transform_offset = frame.work_plane_transform_offset;
-    let Some(owner) = ctx.native.design_parameter_owners.iter().find(|owner| {
-        design_stream(owner.id()) == native_stream
-            && owner.record_index() == *extra_offset
-            && owner.scope_record_index() == scope.record_index
-            && owner.evaluated_value().get() == 0.0
+    let Some(owner) = scope_owners(scope, &ctx.native.design_parameter_owners).find(|owner| {
+        owner.record_index() == *extra_offset && owner.evaluated_value().get() == 0.0
     }) else {
         return false;
     };

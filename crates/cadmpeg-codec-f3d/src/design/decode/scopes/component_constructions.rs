@@ -3,6 +3,7 @@
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
 use cadmpeg_f3d_native::bytes::typed_local_reference;
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 
 use super::derived_instance::settled_steps;
 use super::shared_frames::{marked_record_reference, rigid_transform_at};
@@ -1397,19 +1398,15 @@ pub(super) fn exact_copy_paste_component_operation(
             return None;
         }
         let copied_occurrence_record_index = View::u32_le_at(bytes, relation_at + 22)?;
-        let mut copied_candidates = occurrences.iter().filter(|occurrence| {
+        let copied = sole(occurrences.iter().filter(|occurrence| {
             native_stream(&occurrence.id) == Some(stream)
                 && occurrence.record_index == copied_occurrence_record_index
                 && occurrence.byte_offset() < u64_from_index(relation_at)
                 && occurrence
                     .transform()
                     .is_some_and(|frame| frame.value.agrees_with(copied_transform))
-        });
-        let copied = copied_candidates.next()?;
-        if copied_candidates.next().is_some() {
-            return None;
-        }
-        let mut source_candidates = occurrences.iter().filter(|occurrence| {
+        }))?;
+        let source = sole(occurrences.iter().filter(|occurrence| {
             native_stream(&occurrence.id) == Some(stream)
                 && occurrence.byte_offset() < copied.byte_offset()
                 && occurrence
@@ -1420,11 +1417,7 @@ pub(super) fn exact_copy_paste_component_operation(
                     .transform()
                     .map_or(SketchPlacementMatrix::IDENTITY, |frame| frame.value)
                     .agrees_with(source_transform)
-        });
-        let source = source_candidates.next()?;
-        if source_candidates.next().is_some() {
-            return None;
-        }
+        }))?;
         Some(Ok(DesignCopyPasteComponentOperation {
             relation_record_index,
             source_occurrence_record_index: source.record_index,
@@ -1481,7 +1474,7 @@ pub(super) fn bind_component_pattern_occurrences(
     let Some(component_guid) = component_guid else {
         return Ok(());
     };
-    let mut seed_candidates = occurrences.iter().filter(|occurrence| {
+    let Some(seed) = sole(occurrences.iter().filter(|occurrence| {
         native_stream(&occurrence.id) == Some(stream)
             && occurrence.byte_offset() < byte_offset
             && occurrence
@@ -1492,13 +1485,9 @@ pub(super) fn bind_component_pattern_occurrences(
                 occurrence.placement(),
                 assembly_features::DesignComponentOccurrencePlacement::Base
             )
-    });
-    let Some(seed) = seed_candidates.next() else {
+    })) else {
         return Ok(());
     };
-    if seed_candidates.next().is_some() {
-        return Ok(());
-    }
     let Some(seed_frame) = instances.frames().next().copied() else {
         return Ok(());
     };
@@ -1539,17 +1528,11 @@ fn unique_pattern_occurrence<'a>(
     ordinal: u32,
     occurrences: &'a [DesignComponentOccurrence],
 ) -> Option<&'a DesignComponentOccurrence> {
-    let mut candidates = occurrences.iter().filter(|occurrence| {
+    sole(occurrences.iter().filter(|occurrence| {
         native_stream(&occurrence.id) == Some(stream)
             && occurrence.transform().map(|frame| frame.offset) == Some(frame.transform.offset)
             && occurrence.occurrence_ordinal() == ordinal
-    });
-    let candidate = candidates.next();
-    if candidates.next().is_some() {
-        None
-    } else {
-        candidate
-    }
+    }))
 }
 
 fn unique_indexed_record_before(

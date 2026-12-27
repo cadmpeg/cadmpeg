@@ -7,6 +7,7 @@ use super::shared_frames::zeros_in;
 use super::shared_frames::MARKED_REFERENCE_LEN;
 use crate::design::decode::text::relaxed_guid_end;
 use crate::design::design_feature_family;
+use crate::design::scope_owners::scope_owners;
 use crate::design::DesignFeatureFamily;
 use crate::layout::draft_operation_prefix as prefix;
 use crate::layout::draft_parting_group_suffix as suffix;
@@ -20,12 +21,12 @@ use cadmpeg_core::decode::View;
 use cadmpeg_f3d_native::bytes::{
     local_reference_target, typed_local_reference_target, TYPED_LOCAL_REFERENCE_LEN,
 };
-use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::direct_face::DesignDraftFlags;
 use cadmpeg_f3d_native::records::feature::direct_face::DesignDraftOperation;
 use cadmpeg_f3d_native::records::feature::direct_face::DesignDraftParting;
 use cadmpeg_f3d_native::records::feature::direct_face::DesignDraftTwoSided;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_f3d_native::records::parameters::DesignParameterOwner;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -69,7 +70,6 @@ pub(super) fn exact_draft_operation_with_owners(
     {
         return None;
     }
-    let scope_stream = native_stream(&scope.id);
     let mut lanes = scope
         .reference_members()
         .values()
@@ -82,15 +82,10 @@ pub(super) fn exact_draft_operation_with_owners(
                     scalar.value_offset,
                 ));
             }
-            let mut owners = parameter_owners.iter().filter(|owner| {
-                owner.record_index() == *record_index
-                    && owner.scope_record_index() == scope.record_index
-                    && scope_stream.is_none_or(|stream| native_stream(owner.id()) == Some(stream))
-            });
-            let owner = owners.next()?;
-            if owners.next().is_some() {
-                return None;
-            }
+            let owner = sole(
+                scope_owners(scope, parameter_owners)
+                    .filter(|owner| owner.record_index() == *record_index),
+            )?;
             Some((
                 *record_index,
                 owner.local_ordinal(),

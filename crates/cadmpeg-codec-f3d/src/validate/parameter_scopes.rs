@@ -634,14 +634,7 @@ pub(super) fn validate_parameter_scopes(
                         && component_link
                 });
                 instances_link
-                    && scope_owners
-                        .clone()
-                        .filter(|owner| {
-                            design_stream(owner.id()) == native_stream
-                                && owner.scope_record_index() == scope.record_index
-                        })
-                        .count()
-                        == 4
+                    && scope_owners.clone().count() == 4
                     && construction
                         .owner_record_indices
                         .iter()
@@ -665,9 +658,7 @@ pub(super) fn validate_parameter_scopes(
                         .enumerate()
                         .all(|(ordinal, ((record_index, value_offset), value))| {
                             scope_owners.clone().any(|owner| {
-                                design_stream(owner.id()) == native_stream
-                                    && owner.record_index() == *record_index
-                                    && owner.scope_record_index() == scope.record_index
+                                owner.record_index() == *record_index
                                     && u32::try_from(ordinal) == Ok(owner.local_ordinal())
                                     && owner.evaluated_value().get() == value
                                     && owner.evaluated_value_offset() == value_offset
@@ -755,13 +746,7 @@ pub(super) fn validate_parameter_scopes(
                     design::assembly::LegacyAsBuilt421Generation::for_scope(scope);
                 let as_built_421 = as_built_421_generation.is_some();
                 let operand_paths = alignment.operand_path_refs();
-                let assembly_owner_count = scope_owners
-                    .clone()
-                    .filter(|owner| {
-                        design_stream(owner.id()) == native_stream
-                            && owner.scope_record_index() == scope.record_index
-                    })
-                    .count();
+                let assembly_owner_count = scope_owners.clone().count();
                 let alignment_lane_bounds = generation.alignment_lane_bounds(assembly_owner_count);
                 let operand_frames_link = if let Some(
                     records::feature::assembly::DesignAssemblyAlignmentForm::LegacyAsBuilt421 {
@@ -1036,10 +1021,8 @@ pub(super) fn validate_parameter_scopes(
                             limits.kind == generation.limit_kind()
                                 && alignment_lanes.into_iter().chain(limit_lanes).all(
                                     |(record_index, value_offset, value, local_ordinal)| {
-                                        native.design_parameter_owners.iter().any(|owner| {
-                                            design_stream(owner.id()) == native_stream
-                                                && owner.record_index() == record_index
-                                                && owner.scope_record_index() == scope.record_index
+                                        scope_owners.clone().any(|owner| {
+                                            owner.record_index() == record_index
                                                 && owner.local_ordinal() == local_ordinal
                                                 && owner.evaluated_value().get() == value
                                                 && owner.evaluated_value_offset() == value_offset
@@ -1057,9 +1040,7 @@ pub(super) fn validate_parameter_scopes(
                             ) && alignment.owners.iter().zip(&values).enumerate().all(
                                 |(ordinal, (lane, value))| {
                                     scope_owners.clone().any(|owner| {
-                                        design_stream(owner.id()) == native_stream
-                                            && owner.record_index() == lane.value
-                                            && owner.scope_record_index() == scope.record_index
+                                        owner.record_index() == lane.value
                                             && u32::try_from(alignment_start + ordinal)
                                                 == Ok(owner.local_ordinal())
                                             && owner.evaluated_value().get() == *value
@@ -1147,11 +1128,8 @@ pub(super) fn validate_parameter_scopes(
                                                 .count()
                                                 == 1
                                             && scope_owners.clone().any(|owner| {
-                                                design_stream(owner.id()) == native_stream
-                                                    && owner.scope_record_index()
-                                                        == scope.record_index
-                                                    && usize::try_from(owner.local_ordinal()).ok()
-                                                        == Some(ordinal)
+                                                usize::try_from(owner.local_ordinal()).ok()
+                                                    == Some(ordinal)
                                                     && owner.record_index() == reference.value
                                             })
                                     })
@@ -1159,10 +1137,6 @@ pub(super) fn validate_parameter_scopes(
                 } else if design::assembly::placement_ordered_as_built_scope(scope) {
                     let mut owners = scope_owners
                         .clone()
-                        .filter(|owner| {
-                            design_stream(owner.id()) == native_stream
-                                && owner.scope_record_index() == scope.record_index
-                        })
                         .map(|owner| (owner.local_ordinal(), owner.record_index()))
                         .collect::<Vec<_>>();
                     owners.sort_unstable();

@@ -10,6 +10,7 @@ use super::shared_frames::rigid_transform_at;
 use crate::design::decode::operands::entity_selections::parse_entity_selection_frame;
 use crate::design::decode::operands::entity_selections::parse_entity_selection_prefix;
 use crate::design::decode::operands::face_operand_frames::parse_face_operand;
+use crate::design::scope_owners::scope_owners;
 use crate::layout::coil_compact_placement_identity_frame as coil_identity;
 use crate::layout::coil_compact_placement_matrix_frame as coil_matrix;
 use crate::layout::coil_compact_placement_owner_identity_frame as coil_owner_identity;
@@ -39,6 +40,7 @@ use cadmpeg_f3d_native::records::feature::coil::DesignCoilSelection;
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_f3d_native::records::feature::scope;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::parameters::DesignParameter;
 use cadmpeg_f3d_native::records::recipes::ConstructionRecipe;
 
@@ -98,11 +100,7 @@ pub(super) fn exact_coil_placement(
         }
         let selection_record_index = *scope.reference_members().values().next()?;
         let transform_record_index = *scope.reference_members().values().nth(1)?;
-        let mut selection_frames = records.frames(selection_record_index);
-        let (selection_start, _) = selection_frames.next()?;
-        if selection_frames.next().is_some() {
-            return None;
-        }
+        let (selection_start, _) = sole(records.frames(selection_record_index))?;
         let (selection_class_tag, selection_after_tag) =
             lp_ascii_filtered_view(bytes, selection_start, 3..=3, u8::is_ascii_digit)?;
         if selection_after_tag != selection_start.checked_add(7)?
@@ -110,11 +108,7 @@ pub(super) fn exact_coil_placement(
         {
             return None;
         }
-        let mut transform_frames = records.frames(transform_record_index);
-        let (transform_start, transform_paired) = transform_frames.next()?;
-        if transform_frames.next().is_some() {
-            return None;
-        }
+        let (transform_start, transform_paired) = sole(records.frames(transform_record_index))?;
         let (transform_class_tag, transform_after_tag) =
             lp_ascii_filtered_view(bytes, transform_start, 3..=3, u8::is_ascii_digit)?;
         if transform_after_tag != transform_start.checked_add(7)?
@@ -890,21 +884,15 @@ pub(super) fn bind_coil_extent_from_parameters(
     let Some(stream) = native_stream(&scope.id) else {
         return;
     };
-    let owned_kinds = parameter_owners
-        .iter()
-        .filter(|owner| {
-            native_stream(owner.id()) == Some(stream)
-                && owner.scope_record_index() == scope.record_index
-        })
-        .filter_map(|owner| {
-            parameters
-                .iter()
-                .find(|parameter| {
-                    native_stream(&parameter.id) == Some(stream)
-                        && parameter.record_index == owner.parameter_record_index()
-                })
-                .map(|parameter| parameter.source_kind().as_str())
-        });
+    let owned_kinds = scope_owners(scope, parameter_owners).filter_map(|owner| {
+        parameters
+            .iter()
+            .find(|parameter| {
+                native_stream(&parameter.id) == Some(stream)
+                    && parameter.record_index == owner.parameter_record_index()
+            })
+            .map(|parameter| parameter.source_kind().as_str())
+    });
     let mut kinds = [""; 5];
     let mut count = 0usize;
     for kind in owned_kinds {
