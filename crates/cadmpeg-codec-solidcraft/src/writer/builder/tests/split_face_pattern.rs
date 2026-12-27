@@ -71,13 +71,8 @@ fn push_face_split(ir: &mut CadIr, name: &str, plane: &str, face: TopoName, at: 
                 Anchor::Input,
                 Picks::Named(
                     Members::new(vec![Picked {
-                        target: PickTarget::Entity(face),
-                        context: None,
-                        native: None,
-                        domain: None,
                         witness: Some(witness_at(at)),
-                        resolved: None,
-                        resolution: None,
+                        ..Picked::new(PickTarget::Entity(face))
                     }])
                     .unwrap(),
                 ),
