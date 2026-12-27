@@ -351,7 +351,7 @@ pub(crate) fn read(
         {
             continue;
         }
-        let mut types = BTreeMap::new();
+        let mut types = std::collections::HashMap::new();
         for (ordinal, ty) in meta
             .types
             .iter()

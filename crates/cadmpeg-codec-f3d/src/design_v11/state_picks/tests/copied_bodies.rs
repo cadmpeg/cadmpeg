@@ -103,7 +103,7 @@ fn settled(
     };
     records.design_body_bindings[1].asm_body_key = 10;
     let mut marks = Vec::new();
-    let mut losses = vec![super::native_operand_loss(
+    let mut losses = vec![crate::design_v11::state_picks::native_operand_loss(
         &paste_id,
         &BTreeSet::from(["source".to_owned()]),
     )];

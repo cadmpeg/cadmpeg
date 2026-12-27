@@ -254,7 +254,7 @@ pub(crate) fn mark_superseded(
 
 #[derive(Default)]
 pub(crate) struct LocalOccurrencePaths {
-    paths: BTreeMap<(String, Vec<String>), Option<OccurrenceId>>,
+    paths: std::collections::HashMap<(String, Vec<String>), Option<OccurrenceId>>,
     unplaced_external: Vec<String>,
     projected_occurrence_is_external: BTreeMap<OccurrenceId, bool>,
 }
@@ -512,7 +512,7 @@ mod tests {
         let paths = LocalOccurrencePaths {
             unplaced_external: vec!["f3d:xref:reference#1".to_owned()],
             projected_occurrence_is_external: BTreeMap::from([(external.clone(), true)]),
-            paths: BTreeMap::new(),
+            paths: std::collections::HashMap::new(),
         };
         for require_complete_local_path in [false, true] {
             assert!(paths.refuses_residual_keys(stream, &local, require_complete_local_path));

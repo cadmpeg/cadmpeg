@@ -616,16 +616,16 @@ fn deferred_carry_does_not_reuse_single_history_cache_across_two_histories() {
             )],
             ..Topology::default()
         },
-        removed: Vec::new(),
+        ..StateDelta::default()
     });
     // Cached scan from history A alone, which does not hold `unknown_b`.
     delta.referenced = Some(Box::new([]));
 
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let trace = ctx.record_trace(|| ()).1;
-    let ledger = super::super::memo::MemoryLedger::new(u64::MAX);
+    let ledger = cadmpeg_asm::history::MemoryLedger::unlimited();
     let outcome = Ok(StoredWalkSteps {
-        read: stored_states::Read {
+        read: crate::history::stored_states::Read {
             head: 1,
             head_consumed: BTreeMap::new(),
             head_unnamed: BTreeSet::new(),
