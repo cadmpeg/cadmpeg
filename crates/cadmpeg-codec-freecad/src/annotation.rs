@@ -200,7 +200,7 @@ fn number_format(spec: &str) -> Option<NumberFormat> {
         decimals,
         trim_zeros: Some(trim_zeros),
         round_to,
-        unit_shown: None,
+        ..NumberFormat::new()
     })
 }
 

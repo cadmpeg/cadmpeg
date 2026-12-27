@@ -62,7 +62,7 @@ pub fn lowering_report<'a>(
     if cuts.is_empty() {
         return Ok(LoweringReport {
             features,
-            freeze_boundaries: Vec::new(),
+            ..LoweringReport::new()
         });
     }
     let dependencies = ir
@@ -74,7 +74,6 @@ pub fn lowering_report<'a>(
             let severed = dependencies.named_outside(cut.frozen(), &editable);
             FreezeBoundary {
                 boundary_targets: cut.targets,
-                trigger_feature: cut.boundary.trigger,
                 frozen_features: cut.boundary.frozen,
                 severed_parameters: severed.parameters.into_iter().collect(),
                 severed_features: severed.features.into_iter().collect(),
@@ -84,12 +83,14 @@ pub fn lowering_report<'a>(
                     .into_iter()
                     .filter(|feature| editable.contains(feature))
                     .collect(),
+                ..FreezeBoundary::new(cut.boundary.trigger)
             }
         })
         .collect();
     Ok(LoweringReport {
         features,
         freeze_boundaries,
+        ..LoweringReport::new()
     })
 }
 

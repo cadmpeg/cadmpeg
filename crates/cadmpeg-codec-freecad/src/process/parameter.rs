@@ -418,12 +418,14 @@ impl<'a> Parameters<'a> {
             Owner::Job { setup, .. } => (ProcessOwner::Setup(setup.clone()), ""),
         };
         let parameter = ProcessParameter {
-            id: id.clone(),
-            owner,
-            name: NonBlankString::new(format!("{prefix}{path}"))?,
             kind: Some(stored.kind),
-            definition,
             value: Some(stored.value),
+            ..ProcessParameter::new(
+                id.clone(),
+                owner,
+                NonBlankString::new(format!("{prefix}{path}"))?,
+                definition,
+            )
         };
         self.minted.insert(id.clone(), parameter);
         Some(id)
@@ -443,12 +445,14 @@ impl<'a> Parameters<'a> {
         };
         let id = parameter_id(object, name).ok()?;
         let parameter = ProcessParameter {
-            id: id.clone(),
-            owner,
-            name: NonBlankString::new(format!("{prefix}{name}"))?,
             kind: Some(ValueKind::Quantity(quantity)),
-            definition: ProcessDefinition::Expression(Expression::Neutral(Neutral(tree))),
             value: FiniteReal::new(value).map(ParameterValue::Number),
+            ..ProcessParameter::new(
+                id.clone(),
+                owner,
+                NonBlankString::new(format!("{prefix}{name}"))?,
+                ProcessDefinition::Expression(Expression::Neutral(Neutral(tree))),
+            )
         };
         self.minted.insert(id.clone(), parameter);
         Some(id)
@@ -507,10 +511,7 @@ impl<'a> Parameters<'a> {
                 operand
             }
             Target::Design(id, kind) => Operand::new(
-                ParamRef::Design(ParameterRef {
-                    target: RefTarget::Parameter(id),
-                    through: None,
-                }),
+                ParamRef::Design(ParameterRef::new(RefTarget::Parameter(id))),
                 kind,
             ),
         };
@@ -764,6 +765,7 @@ impl<'p, 'a> Fields<'p, 'a> {
             return Some(Choice {
                 value,
                 parameters: BTreeSet::from([id]),
+                ..Choice::new()
             });
         }
         let value = value?;

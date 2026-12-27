@@ -58,10 +58,12 @@ fn decoded(records: &[crate::SourceRecord<'_>], notes: &Annotations) -> CadIr {
 
 fn property(id: &str, name: &str, value: AttributeValue) -> SourceAttribute {
     SourceAttribute {
-        id: AttributeId::mint(id).unwrap(),
-        target: AttributeTarget::Document.into(),
-        name: name.into(),
         values: vec![Some(value)],
+        ..SourceAttribute::new(
+            AttributeId::mint(id).unwrap(),
+            AttributeTarget::Document.into(),
+            name.into(),
+        )
     }
 }
 

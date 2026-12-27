@@ -124,10 +124,11 @@ fn the_display_mesh_of_a_brep_body_is_withheld_and_named() {
 fn a_carrier_from_another_format_is_written_without_its_source_identity() {
     let mut ir = super::planar_tetrahedron();
     ir.geometry.surfaces[0].source_object = Some(cadmpeg_ir::SourceObjectAssociation {
-        format: cadmpeg_ir::codec_id!("iges"),
-        object_id: cadmpeg_core::nonblank_literal!("D7"),
         geometry_role: Some(cadmpeg_ir::SourceGeometryRole::Independent),
-        instance_path: Vec::new(),
+        ..cadmpeg_ir::SourceObjectAssociation::new(
+            cadmpeg_ir::codec_id!("iges"),
+            cadmpeg_core::nonblank_literal!("D7"),
+        )
     });
 
     let plan = RhinoCodec

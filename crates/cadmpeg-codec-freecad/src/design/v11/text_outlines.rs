@@ -17,7 +17,6 @@ use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{
     EntityDefinition, Planar, PlanarCurve, SketchEntity, SketchLoop,
 };
-use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::regions::nesting::Nesting;
 use cadmpeg_ir::design::selection::{BoundaryUse, PickTarget};
 use cadmpeg_ir::document::CadIr;
@@ -695,21 +694,12 @@ fn outline(text: &ReadFeature, shape: Shape, source: &Source<'_>) -> Result<Outl
                 ))
                 .map_err(CodecError::malformed)?;
                 boundary.push(BoundaryUse {
-                    entity: entity.clone(),
-                    fragment: None,
                     reversed: Some(reversed),
+                    ..BoundaryUse::new(entity.clone())
                 });
                 entities.push(SketchEntity {
-                    id: entity,
-                    sketch: sketch.clone(),
-                    definition: EntityDefinition::Free(curve),
-                    roles: Vec::new(),
                     construction: Some(false),
-                    centerline: None,
-                    native: None,
-                    native_options: NativeOptions::new(),
-                    source_settings: NativeOptions::new(),
-                    native_ref: None,
+                    ..SketchEntity::new(entity, sketch.clone(), EntityDefinition::Free(curve))
                 });
             }
             loops.push(SketchLoop::Boundary(boundary));

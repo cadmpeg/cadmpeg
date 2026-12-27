@@ -459,7 +459,7 @@ impl Reader<'_, '_> {
                 .filter(|_| in_view)
                 .map(|measurement| measurement.anchors.clone())
                 .unwrap_or_default(),
-            line_at: None,
+            ..DimensionDisplay::new()
         };
         let id = annotation_id(&self.record.object, "dimension")?;
         let mut presentation = Presentation::new(text, placement, vec![id.clone()]);
@@ -815,6 +815,7 @@ impl Reader<'_, '_> {
         let style = TextStyle {
             height,
             font_family,
+            ..TextStyle::new()
         };
         (!style.is_empty()).then_some(style)
     }
