@@ -832,12 +832,12 @@ fn decode_exchange_mode(
             opaque,
             session.ctx,
         )?;
-        // discarded-value: each part's loss is reported when it is given up.
-        let _ = GivenUpPart::commit_all(
+        GivenUpPart::commit_all(
             given_up.into_iter().chain(instances),
             session.ctx,
             &mut session.ir,
             &mut source_fidelity,
+            &mut Vec::new(),
         )?;
     }
     let coverage = &mut session.body.coverage;

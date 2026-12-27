@@ -64,6 +64,7 @@ fn pcurve_weights_are_positive(nurbs: &PcurveNurbs) -> bool {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct LaneRefusals {
     notes: Vec<cadmpeg_ir::report::loss::LossNote>,
+    unbound_offset_supports: Vec<usize>,
     given_up: Vec<RefusedFrame>,
     refused: usize,
     charged: std::collections::BTreeSet<(&'static str, usize)>,
@@ -95,7 +96,18 @@ impl LaneRefusals {
 
     pub(crate) fn take_notes(&mut self) -> Vec<cadmpeg_ir::report::loss::LossNote> {
         self.refused = 0;
-        std::mem::take(&mut self.notes)
+        let mut notes = std::mem::take(&mut self.notes);
+        let unbound = std::mem::take(&mut self.unbound_offset_supports);
+        if let Some(&first) = unbound.first() {
+            notes.push(
+                crate::loss::CatiaLossCode::GeometryOffsetSupportUnbound.note(format!(
+                    "{} offset surface record(s), the first at byte {first}, are not transferred: \
+                     the support is not a carrier that the offset applies to.",
+                    unbound.len()
+                )),
+            );
+        }
+        notes
     }
 
     pub(crate) fn extend(
@@ -107,6 +119,8 @@ impl LaneRefusals {
 
     pub(crate) fn repeat(&mut self, read: &Self) {
         self.notes.extend_from_slice(&read.notes);
+        self.unbound_offset_supports
+            .extend_from_slice(&read.unbound_offset_supports);
         self.refused += read.refused;
         for frame in &read.given_up {
             if self.charged.insert((frame.kind, frame.offset)) {
@@ -116,7 +130,7 @@ impl LaneRefusals {
     }
 
     pub(crate) fn note_count(&self) -> usize {
-        self.notes.len() + self.refused
+        self.notes.len() + self.refused + usize::from(!self.unbound_offset_supports.is_empty())
     }
 
     pub(crate) fn take_given_up(
@@ -973,14 +987,18 @@ impl LaneRefusals {
     }
 
     pub(crate) fn push_offset_supports_unbound(&mut self, source_offsets: &[usize]) {
-        let [first, ..] = source_offsets else { return };
-        self.notes.push(
-            crate::loss::CatiaLossCode::GeometryOffsetSupportUnbound.note(format!(
-                "{} offset surface record(s), the first at byte {first}, are not transferred: \
-                 the support is not a carrier that the offset applies to.",
-                source_offsets.len()
-            )),
-        );
+        self.unbound_offset_supports
+            .extend_from_slice(source_offsets);
+    }
+
+    /// Withdraws previously recorded unbound offset records that were later
+    /// bound through another route (for example, the allocation journal).
+    pub(crate) fn remove_offset_supports_unbound(
+        &mut self,
+        bound_offsets: &std::collections::HashSet<usize>,
+    ) {
+        self.unbound_offset_supports
+            .retain(|offset| !bound_offsets.contains(offset));
     }
 
     pub(crate) fn push_offset_result_class_disagrees(&mut self, source_offset: usize) {
@@ -2166,6 +2184,25 @@ mod tests {
             "the note states the refused range: {}",
             notes[0].message
         );
+
+        let mut refusal = LaneRefusals::new();
+        refusal.push_offset_supports_unbound(&[100, 200, 300]);
+        assert_eq!(refusal.note_count(), 1);
+        let bound = std::collections::HashSet::from([100, 300]);
+        refusal.remove_offset_supports_unbound(&bound);
+        assert_eq!(refusal.unbound_offset_supports, vec![200]);
+        let notes = refusal.take_notes();
+        assert_eq!(notes.len(), 1);
+        assert_eq!(
+            notes[0].code,
+            crate::loss::CatiaLossCode::GeometryOffsetSupportUnbound.kind()
+        );
+
+        let mut refusal = LaneRefusals::new();
+        refusal.push_offset_supports_unbound(&[100, 200]);
+        refusal.remove_offset_supports_unbound(&std::collections::HashSet::from([100, 200]));
+        assert_eq!(refusal.note_count(), 0);
+        assert!(refusal.take_notes().is_empty());
 
         let mut refusal = LaneRefusals::new();
         assert_eq!(

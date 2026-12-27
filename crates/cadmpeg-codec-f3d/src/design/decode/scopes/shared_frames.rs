@@ -12,7 +12,6 @@ use crate::layout::typed_fixed_extrude_scalar_frame as typed_extrude_scalar;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::decode::View;
-use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 use cadmpeg_f3d_native::bytes::matrix_rows_at;
 use cadmpeg_f3d_native::bytes::take_reference;
@@ -219,11 +218,7 @@ impl Members<'_> {
     }
 
     pub(super) fn flag(&mut self) -> Option<bool> {
-        match self.0.u8()? {
-            0 => Some(false),
-            1 => Some(true),
-            _ => None,
-        }
+        super::as_built_joint_code::flag(&mut self.0)
     }
 
     pub(super) fn reference(&mut self) -> Option<Nullable> {
@@ -381,40 +376,25 @@ pub(super) fn identity_guid_pair(
     start: usize,
     occurrence: usize,
     identity: usize,
-) -> Result<
-    Option<(
-        cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText,
-        cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText,
-        u64,
-        u64,
-    )>,
-    CodecError,
-> {
-    (|| {
-        let occurrence_at = start.checked_add(occurrence)?;
-        let identity_at = start.checked_add(identity)?;
-        let (occurrence_guid, occurrence_end) = match fixed_relaxed_guid_text(bytes, occurrence_at)
-        {
-            Ok(Some(value)) => value,
-            Ok(None) => return None,
-            Err(error) => return Some(Err(error)),
-        };
-        let (identity_guid, identity_end) = match fixed_relaxed_guid_text(bytes, identity_at) {
-            Ok(Some(value)) => value,
-            Ok(None) => return None,
-            Err(error) => return Some(Err(error)),
-        };
-        if occurrence_end != identity_at || identity_end != identity_at.checked_add(76)? {
-            return None;
-        }
-        Some(Ok((
-            occurrence_guid,
-            identity_guid,
-            u64::try_from(occurrence_at.checked_add(4)?).ok()?,
-            u64::try_from(identity_at.checked_add(4)?).ok()?,
-        )))
-    })()
-    .transpose()
+) -> Option<(
+    cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText,
+    cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText,
+    u64,
+    u64,
+)> {
+    let occurrence_at = start.checked_add(occurrence)?;
+    let identity_at = start.checked_add(identity)?;
+    let (occurrence_guid, occurrence_end) = fixed_relaxed_guid_text(bytes, occurrence_at)?;
+    let (identity_guid, identity_end) = fixed_relaxed_guid_text(bytes, identity_at)?;
+    if occurrence_end != identity_at || identity_end != identity_at.checked_add(76)? {
+        return None;
+    }
+    Some((
+        occurrence_guid,
+        identity_guid,
+        u64::try_from(occurrence_at.checked_add(4)?).ok()?,
+        u64::try_from(identity_at.checked_add(4)?).ok()?,
+    ))
 }
 
 #[cfg(test)]

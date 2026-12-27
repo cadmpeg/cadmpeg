@@ -134,12 +134,13 @@ pub(crate) fn decode(
     for expansion in &scan.framing.expansion_losses {
         given_up.push(give_up_unexpanded_section(ctx, &scan, expansion)?);
     }
-    body.losses.extend(GivenUpPart::commit_all(
+    GivenUpPart::commit_all(
         given_up,
         ctx,
         &mut ir,
         &mut source_fidelity,
-    )?);
+        &mut body.losses,
+    )?;
     Ok(Decoded {
         ir,
         body,

@@ -328,7 +328,9 @@ fn bind_with_work(
     }
     let selection_groups = [DesignExtrudeSelectionGroup::try_from(selection_group).unwrap()];
     let initial = match groups.first() {
-        Some(group) if after.cuts() => PlanarProfileRef::Native(group.id.clone()),
+        Some(group) if after.cuts() || (after == After::Nothing && !with_group) => {
+            PlanarProfileRef::Native(group.id.clone())
+        }
         _ => PlanarProfileRef::Sketch(sketch_id),
     };
     let mut extrusion =
@@ -1062,6 +1064,168 @@ fn an_unnamed_curve_between_curves_of_two_rings_keeps_the_native_pick() {
             &[(0, false, &left), (1, false, &right)],
             (None, After::CutAway),
         );
+        assert!(is_native(&bound));
+    }
+}
+
+/// `RECTANGLE` with a line that divides it and that no ring names.
+fn beside_a_lost_curve(form: Form, further: &[Segment], stored: Stored<'_>) -> Bound {
+    let mut segments = RECTANGLE.to_vec();
+    segments.push(DIVIDED);
+    segments.extend(further);
+    segments.extend(SQUARE.map(|(id, (u0, v0), (u1, v1))| (id, (u0 + 4.0, v0), (u1 + 4.0, v1))));
+    bind_with_work(
+        &ProfileGeometryWork::new(),
+        form,
+        &segments,
+        &[],
+        stored,
+        (None, After::Nothing),
+    )
+}
+
+/// The curves around the one region of `bound`, and the number of its holes.
+fn sole_outline(bound: &Bound) -> (HashSet<SketchEntityId>, usize) {
+    let [SketchProfileRegion::Trimmed {
+        outer_boundary,
+        hole_boundaries,
+    }] = bound.regions()
+    else {
+        panic!("one trimmed region: {:?}", bound.profile);
+    };
+    let curves = outer_boundary.iter().map(|use_| use_.entity.clone());
+    (curves.collect(), hole_boundaries.len())
+}
+
+#[test]
+fn a_ring_closes_without_a_lost_curve_beside_its_other_curves() {
+    let sketch = neutral_sketch_id(&placement());
+    let expected = [BOTTOM, RIGHT, TOP, LEFT]
+        .map(|id| neutral_sketch_curve_id(&sketch, id, secondary(id)))
+        .into_iter()
+        .collect::<HashSet<_>>();
+    let sides = [(BOTTOM, [1, 1]), (RIGHT, [1, 1]), (LEFT, [1, 1])];
+    let tops: [&[Member]; 2] = [
+        &[(TOP, [1, 1]), (LOST, [1, 1])],
+        &[(TOP, [1, 3]), (TOP, [2, 3]), (LOST, [1, 1]), (TOP, [3, 3])],
+    ];
+    for form in [Form::Counted, Form::Group] {
+        for top in tops {
+            let ring = [&sides[..], top].concat();
+            let bound = beside_a_lost_curve(form, &[], &[(0, false, &ring)]);
+            assert_eq!(sole_outline(&bound), (expected.clone(), 0));
+            assert!(bound.inferred);
+            assert!(bound.holds(F3dLossCode::FeatureProfileRegionIdentitiesStale));
+            assert!(!bound.holds(F3dLossCode::FeatureProfileRegionUnresolved));
+        }
+    }
+}
+
+#[test]
+fn a_ring_that_needs_its_lost_curve_keeps_its_native_pick() {
+    let rings: [&[Member]; 3] = [
+        &[
+            (BOTTOM, [1, 1]),
+            (RIGHT, [1, 1]),
+            (LEFT, [1, 1]),
+            (LOST, [1, 1]),
+        ],
+        &[
+            (BOTTOM, [1, 1]),
+            (RIGHT, [1, 1]),
+            (LEFT, [1, 1]),
+            (TOP, [2, 3]),
+            (LOST, [1, 1]),
+        ],
+        &[(LOST, [1, 1])],
+    ];
+    for form in [Form::Counted, Form::Group] {
+        for ring in rings {
+            assert!(is_native(&beside_a_lost_curve(
+                form,
+                &[],
+                &[(0, false, ring)]
+            )));
+        }
+    }
+}
+
+/// `AGAINST` runs from the end of `TOP` to its start.
+#[test]
+fn one_entry_of_each_edge_runs_with_a_ring_beside_a_lost_curve() {
+    const AGAINST: u64 = 127;
+    let further = [(AGAINST, (0.0, 10.0), (20.0, 10.0))];
+    let mut ring = vec![
+        (BOTTOM, [1, 1]),
+        (RIGHT, [1, 1]),
+        (AGAINST, [1, 1]),
+        (LOST, [1, 1]),
+        (LEFT, [1, 1]),
+    ];
+    for form in [Form::Counted, Form::Group] {
+        assert!(is_native(&beside_a_lost_curve(
+            form,
+            &further,
+            &[(0, false, &ring)]
+        )));
+    }
+    ring.push((TOP, [1, 1]));
+    for form in [Form::Counted, Form::Group] {
+        let bound = beside_a_lost_curve(form, &further, &[(0, false, &ring)]);
+        assert_eq!(bound.regions().len(), 1);
+        assert!(bound.holds(F3dLossCode::FeatureProfileRegionIdentitiesStale));
+    }
+}
+
+/// The transition shows the half of the area beside a divider that no ring
+/// names.
+#[test]
+fn a_transition_that_shows_a_part_of_the_rings_leaves_their_area() {
+    let members = [
+        (BOTTOM, [1, 1]),
+        (RIGHT, [1, 1]),
+        (TOP, [1, 1]),
+        (LEFT, [1, 1]),
+        (LOST, [1, 1]),
+    ];
+    let bound = bind_with_work(
+        &ProfileGeometryWork::new(),
+        Form::Counted,
+        &CAPPED_PART,
+        &[&CAPPED_PART[..4]],
+        &[(0, false, &members)],
+        (Some(&[]), After::InsertedCap),
+    );
+    let (curves, holes) = sole_outline(&bound);
+    let sketch = neutral_sketch_id(&placement());
+    let expected = [BOTTOM, RIGHT, TOP, LEFT]
+        .map(|id| neutral_sketch_curve_id(&sketch, id, secondary(id)))
+        .into_iter()
+        .collect::<HashSet<_>>();
+    assert_eq!((curves, holes), (expected, 0));
+    let loss = bound
+        .losses
+        .iter()
+        .find(|loss| loss.code == F3dLossCode::FeatureProfileRegionIdentitiesStale.kind())
+        .unwrap();
+    assert!(loss.message.contains("stored transition"), "{loss:?}");
+}
+
+#[test]
+fn a_hole_ring_closes_beside_a_lost_curve_or_keeps_the_native_pick() {
+    let outer = [
+        (BOTTOM, [1, 1]),
+        (RIGHT, [1, 1]),
+        (TOP, [1, 1]),
+        (LEFT, [1, 1]),
+    ];
+    let mut hole = SQUARE.map(|(id, ..)| (id, [1, 1])).to_vec();
+    hole.push((LOST, [1, 1]));
+    for form in [Form::Counted, Form::Group] {
+        let bound = beside_a_lost_curve(form, &[], &[(0, false, &outer), (0, true, &hole)]);
+        assert_eq!(sole_outline(&bound).1, 1);
+        let lost = [(LOST, [1, 1])];
+        let bound = beside_a_lost_curve(form, &[], &[(0, false, &outer), (0, true, &lost)]);
         assert!(is_native(&bound));
     }
 }

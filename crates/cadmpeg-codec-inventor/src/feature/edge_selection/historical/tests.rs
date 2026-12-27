@@ -23,12 +23,15 @@ fn operations(features: &[Feature]) -> Operations {
         .collect()
 }
 
+/// The key of the selector that `selector_bytes` states.
+const SELECTED: EdgeKey = EdgeKey { item: 7, source: 9 };
+
 fn selected(
     ctx: &DecodeContext<'_>,
     records: &[Record],
     selectors: &[StoredSelector],
     schema: u32,
-) -> Result<HashMap<u32, SelectedEdge>, CodecError> {
+) -> Result<HashMap<EdgeKey, SelectedEdge>, CodecError> {
     let subtypes = SubtypeTable::from_records(records);
     super::selected(ctx, records, &subtypes, selectors, schema)
 }
@@ -58,12 +61,16 @@ fn project(
 
 fn native_losses(features: &[Feature]) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     super::native_losses(&operations(features))
+        .into_iter()
+        .collect()
 }
 fn ambiguous_owner_losses(
     inventory: &crate::feature::FeatureInventory,
     features: &[Feature],
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     super::ambiguous_owner_losses(inventory, &operations(features))
+        .into_iter()
+        .collect()
 }
 fn selections(feature: &Feature) -> Vec<&EdgeRead> {
     feature.operation.edges()
@@ -199,9 +206,9 @@ fn each_generator_form_joins_one_stored_edge_with_signed_geometry() {
             let mut records = records(schema, generators);
             let edges = selected(&crate::native::test_ctx(), &records, &[selector], schema)
                 .expect("no resource refusal");
-            assert_eq!(edges[&9].owner, 1);
+            assert_eq!(edges[&SELECTED].owner, 1);
             assert_eq!(
-                edges[&9].geometry.interior.as_raw(),
+                edges[&SELECTED].geometry.interior.as_raw(),
                 &cadmpeg_ir::math::Point3::new(70.0, 0.0, 0.0)
             );
             records[0].tokens.with_mut(|edge_tokens| {
@@ -215,7 +222,7 @@ fn each_generator_form_joins_one_stored_edge_with_signed_geometry() {
             let edges = selected(&crate::native::test_ctx(), &records, &[selector], schema)
                 .expect("no resource refusal");
             assert_eq!(
-                edges[&9].geometry.tangent.as_raw(),
+                edges[&SELECTED].geometry.tangent.as_raw(),
                 &cadmpeg_ir::math::Vector3::new(-1.0, 0.0, 0.0)
             );
             let (mut inventory, mut feature) = fixture(&ctx, false);
@@ -325,12 +332,11 @@ pub(crate) fn fixture(
                 .segment_token
                 .as_str()
                 .to_owned(),
-            9,
+            EdgeKey { item, source: 9 },
         ),
         SelectedEdge {
             owners: 1,
             owner: 1,
-            item,
             geometry: sample,
             faces: None,
             qualifier_assumed: false,
@@ -351,15 +357,7 @@ fn historical_projection_is_atomic_and_pins_each_unresolved_selection_loss() {
             let (mut inventory, mut feature) = fixture(&ctx, chamfer);
             match change {
                 1 => inventory.edge_inputs.historical.clear(),
-                2 => {
-                    inventory
-                        .edge_inputs
-                        .historical
-                        .values_mut()
-                        .next()
-                        .expect("sample")
-                        .item = 100;
-                }
+                2 => select_another_item(&mut inventory),
                 3 => {
                     let item = &mut inventory.properties[if chamfer { 1 } else { 6 }];
                     item.edit(|payload| {
@@ -405,6 +403,14 @@ fn historical_projection_is_atomic_and_pins_each_unresolved_selection_loss() {
             }
         }
     }
+}
+
+fn select_another_item(inventory: &mut crate::feature::FeatureInventory) {
+    let edges = std::mem::take(&mut inventory.edge_inputs.historical);
+    inventory.edge_inputs.historical = edges
+        .into_iter()
+        .map(|((token, key), edge)| ((token, EdgeKey { item: 100, ..key }), edge))
+        .collect();
 }
 
 fn second_owner(records: &mut Vec<Record>, schema: u32, shift: f64, carrier: &str) {
@@ -455,15 +461,15 @@ fn identical_geometry_owners_resolve_to_the_lowest_record_index() {
         let mut identical = records(schema, &[31, 37]);
         second_owner(&mut identical, schema, 0.0, "straight");
         let edges = selected(&ctx, &identical, &[selector()], schema).expect("no refusal");
-        assert_eq!((edges[&9].owner, edges[&9].owners), (1, 2));
+        assert_eq!((edges[&SELECTED].owner, edges[&SELECTED].owners), (1, 2));
         let mut near = records(schema, &[31, 37]);
         second_owner(&mut near, schema, 4.0e-7, "straight");
         let forward = selected(&ctx, &near, &[selector()], schema).expect("no refusal");
         near.reverse();
         let reversed = selected(&ctx, &near, &[selector()], schema).expect("no refusal");
-        assert_eq!(forward[&9].owner, 1);
-        assert_eq!(forward[&9].geometry, reversed[&9].geometry);
-        assert_eq!(forward[&9].geometry, edges[&9].geometry);
+        assert_eq!(forward[&SELECTED].owner, 1);
+        assert_eq!(forward[&SELECTED].geometry, reversed[&SELECTED].geometry);
+        assert_eq!(forward[&SELECTED].geometry, edges[&SELECTED].geometry);
         for (shift, carrier) in [(1.0, "straight"), (0.0, "unknown-curve")] {
             let mut other = records(schema, &[31, 37]);
             second_owner(&mut other, schema, shift, carrier);
@@ -483,15 +489,11 @@ fn ambiguous_owner_loss_counts_features_that_use_such_an_edge() {
     for chamfer in [false, true] {
         for owners in [1, 2] {
             let (mut inventory, mut feature) = fixture(&ctx, chamfer);
-            let token = inventory.features[0]
-                .identity
-                .segment_token
-                .as_str()
-                .to_owned();
             inventory
                 .edge_inputs
                 .historical
-                .get_mut(&(token, 9))
+                .values_mut()
+                .next()
                 .expect("revision")
                 .owners = owners;
             let states =
@@ -537,8 +539,7 @@ fn attachment_features(_ctx: &DecodeContext<'_>) -> [Feature; 3] {
     };
     let attachment = || EdgeRead::Historical {
         edges: vec![InputEdge {
-            id: edge_id("fixture", 9).expect("edge"),
-            selector: 9,
+            selector: SELECTED,
             sample: crate::test_support::records::sample(),
         }],
         native: "inventor:pmdc:feature-property#fixture-10".to_owned(),
@@ -592,7 +593,10 @@ fn attachment_losses_count_plate_and_bend_once_with_an_inherited_corner() {
                 second_owner(&mut records, 44, 0.0, "straight");
             }
             let edges = selected(&ctx, &records, &[selector], 44).expect("matched edges");
-            assert_eq!((edges[&9].owner, edges[&9].owners), (1, owners));
+            assert_eq!(
+                (edges[&SELECTED].owner, edges[&SELECTED].owners),
+                (1, owners)
+            );
             let mut inventory = crate::feature::FeatureInventory::default();
             inventory.edge_inputs.historical = edges
                 .into_iter()
@@ -632,22 +636,26 @@ fn every_member_of_a_historical_group_must_join_a_distinct_revision() {
                 .segment_token
                 .as_str()
                 .to_owned();
-            let first = inventory
+            let ((_, key), first) = inventory
                 .edge_inputs
                 .historical
-                .get(&(token.clone(), 9))
+                .iter()
+                .next()
                 .expect("first revision");
+            let key = EdgeKey { source: 10, ..*key };
             let second = SelectedEdge {
                 owners: if change == 2 { 2 } else { 1 },
                 owner: if change == 2 { 1 } else { 2 },
-                item: first.item,
                 geometry: first.geometry.clone(),
                 faces: None,
                 qualifier_assumed: false,
                 fitted: false,
             };
             if change != 1 {
-                inventory.edge_inputs.historical.insert((token, 10), second);
+                inventory
+                    .edge_inputs
+                    .historical
+                    .insert((token, key), second);
             }
             let item = &mut inventory.properties[if chamfer { 1 } else { 6 }];
             item.edit(|payload| {
@@ -684,31 +692,27 @@ fn fitted_samples_charge_an_assumption_only_for_selected_operands() {
     for chamfer in [false, true] {
         for (fitted, joined) in [(false, true), (true, true), (true, false)] {
             let (mut inventory, mut feature) = fixture(&ctx, chamfer);
-            let token = inventory.features[0]
-                .identity
-                .segment_token
-                .as_str()
-                .to_owned();
             let edge = inventory
                 .edge_inputs
                 .historical
-                .get_mut(&(token, 9))
+                .values_mut()
+                .next()
                 .expect("revision");
             edge.fitted = fitted;
             if !joined {
-                edge.item = 100;
+                select_another_item(&mut inventory);
             }
             assert!(
                 super::fitted_losses(&inventory, &operations(std::slice::from_ref(&feature)))
-                    .is_empty()
+                    .is_none()
             );
             let groups =
                 project(&ctx, std::slice::from_mut(&mut feature), &inventory).expect("projection");
             assert_eq!(groups.len(), usize::from(joined));
             let losses =
                 super::fitted_losses(&inventory, &operations(std::slice::from_ref(&feature)));
-            assert_eq!(losses.len(), usize::from(fitted && joined));
-            if let Some(loss) = losses.first() {
+            assert_eq!(losses.is_some(), fitted && joined);
+            if let Some(loss) = losses {
                 assert_eq!(loss.code.local_code(), "feature.edge-sample-fitted");
             }
             assert_eq!(
@@ -717,4 +721,27 @@ fn fitted_samples_charge_an_assumption_only_for_selected_operands() {
             );
         }
     }
+}
+
+#[test]
+fn two_selectors_of_one_source_index_keep_the_edge_of_their_own_item() {
+    let bytes = selector_bytes(&[31, 37], &[], 29);
+    let selectors = [4, 5].map(|item| {
+        let mut selector = parse(View::over_retained(&bytes), 29)
+            .expect("framed")
+            .expect("selector");
+        selector.item = PmDcReference::from_packed(0x8000_0000 | item);
+        selector
+    });
+    let edges = selected(
+        &crate::native::test_ctx(),
+        &records(44, &[31, 37]),
+        &selectors,
+        44,
+    )
+    .expect("no resource refusal");
+    for item in [3, 4] {
+        assert_eq!(edges[&EdgeKey { item, source: 9 }].owner, 1);
+    }
+    assert_eq!(edges.len(), 2);
 }

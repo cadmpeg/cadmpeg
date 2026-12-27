@@ -14,7 +14,6 @@ use cadmpeg_ir::design::ops::shared::{MirrorLayout, PatternLayout};
 use cadmpeg_ir::design::options::Thickness;
 use cadmpeg_ir::design::selection::Picked;
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::units::reference::ReferenceRule;
 use cadmpeg_ir::units::UnitVector3;
 
 pub(super) fn loss(kind: Option<&str>) -> Option<OnshapeLossCode> {
@@ -239,9 +238,9 @@ fn mirror_plane(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<super
                 .load(source.ordinal, source.record)?
                 .face_frame(id)?;
             let normal = crate::reader::topology::vector(&frame["normal"], 1.0)?;
-            let axis = ReferenceRule::ONSHAPE_MIRROR.direction(
-                UnitVector3::normalized(normal.into()).ok_or("geometry has no finite direction")?,
-            );
+            let axis = UnitVector3::normalized(normal.into())
+                .ok_or("geometry has no finite direction")?
+                .derived_reference();
             Ok(crate::reader::sketch::SketchFrame {
                 origin: crate::reader::topology::vector(&frame["origin"], 1.0)?,
                 normal,

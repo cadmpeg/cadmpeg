@@ -145,22 +145,10 @@ pub(super) fn classify(
     if ring && shift != [0, 0] {
         return Err(invalid("the loops do not bound a region on the torus"));
     }
-    let oriented: Vec<Oriented> = active
-        .iter()
-        .map(|ring| {
-            let mut points = ring.shape.points.clone();
-            if sign < 0.0 {
-                points.reverse();
-            }
-            Oriented {
-                points,
-                closed: ring.resolved.net_shift == [0, 0],
-            }
-        })
-        .collect();
-    let indicator = reference(chart, &oriented, (!ring).then_some(poles))?;
+    let indicator_loops = indicator_loops(input, chart, &active, sign)?;
+    let indicator = reference(chart, &indicator_loops, (!ring).then_some(poles))?;
     let (base, top, wrap) = if ring {
-        let level = cut_level(&oriented);
+        let level = cut_level(&active);
         let cut = Cut {
             level,
             sign,
@@ -195,6 +183,62 @@ pub(super) fn classify(
 fn size(points: &[[f64; 2]]) -> f64 {
     let [low, high] = cadmpeg_ir::math::planar::bounds(points);
     (high[0] - low[0]).hypot(high[1] - low[1])
+}
+
+fn indicator_loops(
+    input: &RegionInput<'_, '_>,
+    chart: &Chart<'_>,
+    active: &[Active<'_, '_>],
+    sign: f64,
+) -> Measure<Vec<Oriented>> {
+    let mut loops = Vec::new();
+    for ring in active {
+        let seams = input.seams.get(ring.index).map_or(&[][..], Vec::as_slice);
+        if !seams.contains(&true) {
+            let mut points = ring.shape.points.clone();
+            if sign < 0.0 {
+                points.reverse();
+            }
+            loops.push(Oriented {
+                points,
+                closed: ring.resolved.net_shift == [0, 0],
+            });
+            continue;
+        }
+        let pieces = &ring.resolved.pieces;
+        let count = pieces.len();
+        let start = seams.iter().position(|&seam| seam).unwrap_or(0);
+        let deviation = NESTING_SAMPLE_RELATIVE_DEVIATION * size(&ring.shape.points);
+        let mut chain: Vec<[f64; 2]> = Vec::new();
+        let flush = |chain: &mut Vec<[f64; 2]>, out: &mut Vec<Oriented>| {
+            if chain.len() >= 2 {
+                let mut points = std::mem::take(chain);
+                if sign < 0.0 {
+                    points.reverse();
+                }
+                out.push(Oriented {
+                    points,
+                    closed: false,
+                });
+            } else {
+                chain.clear();
+            }
+        };
+        for offset in 0..count {
+            let position = (start + offset) % count;
+            if seams.get(position).copied().unwrap_or(false) {
+                flush(&mut chain, &mut loops);
+                continue;
+            }
+            for point in pieces[position].polyline(&input.eval, chart, deviation)? {
+                if chain.last() != Some(&point) {
+                    chain.push(point);
+                }
+            }
+        }
+        flush(&mut chain, &mut loops);
+    }
+    Ok(loops)
 }
 
 fn reference(
@@ -244,10 +288,15 @@ fn reference(
     ))
 }
 
-fn cut_level(oriented: &[Oriented]) -> f64 {
-    let mut values: Vec<f64> = oriented
+fn cut_level(active: &[Active<'_, '_>]) -> f64 {
+    let mut values: Vec<f64> = active
         .iter()
-        .flat_map(|polyline| polyline.points.iter().map(|point| point[1].rem_euclid(TAU)))
+        .flat_map(|ring| {
+            ring.shape
+                .points
+                .iter()
+                .map(|point| point[1].rem_euclid(TAU))
+        })
         .collect();
     values.sort_by(f64::total_cmp);
     values.dedup();

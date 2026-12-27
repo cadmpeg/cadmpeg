@@ -263,14 +263,11 @@ pub(super) fn valid_assembly_operand_path_link(
         return false;
     };
     let compact_as_built = design::assembly::compact_placement_as_built_scope(scope);
-    let variable_reference = !compact_as_built
-        && !design::assembly::rigid_as_built_scope(scope)
-        && design::assembly::variable_reference_assembly_generation(
-            scope.class_tag.as_str(),
-            scope.paired_class_tag.as_str(),
-        );
-    let wide = design::assembly::AssemblyScopeGeneration::for_scope(scope)
-        .operand_frame_variant()
+    let operand_frame_variant =
+        design::assembly::AssemblyScopeGeneration::for_scope(scope).operand_frame_variant();
+    let variable_reference = operand_frame_variant
+        == Some(design::assembly::AssemblyOperandFrameVariant::VariableReference);
+    let wide = operand_frame_variant
         .is_some_and(design::assembly::AssemblyOperandFrameVariant::is_wide_family)
         || design::assembly::wide_as_built_scope(scope);
     let (locator_length, scope_backlink, wrapper_reference) = if compact_as_built
@@ -459,7 +456,9 @@ pub(super) fn valid_class_307_joint_origin_qualifier(
                     && target_scope.paired_class_tag == *paired_class_tag
                     && target_scope.paired_byte_offset() == *paired_byte_offset
                     && target_scope.frame_length() == u64_from_index(class_307_joint_origin::LEN)
-                    && target_scope.joint_origin_transform() == Some(frame.transform)
+                    && target_scope
+                        .joint_origin_transform()
+                        .is_some_and(|stored| stored.agrees_with(frame.transform))
             })
             .count()
             == 1
@@ -714,7 +713,9 @@ pub(super) fn valid_axial_assembly_targets(
                                 && target_scope.kind()
                                     == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::JointOrigin
                                 && target_scope.record_index == *scope_record_index
-                                && target_scope.joint_origin_transform() == Some(frame.transform)
+                                && target_scope
+                        .joint_origin_transform()
+                        .is_some_and(|stored| stored.agrees_with(frame.transform))
                         })
                         .count()
                         == 1
