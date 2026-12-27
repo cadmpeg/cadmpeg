@@ -370,7 +370,7 @@ fn assert_result(result: &cadmpeg_ir::codec::DecodeResult, stated: bool) {
         .any(|loss| { loss.code == SolidEdgeLossCode::FeaturePartCopyUnread.note("").code }));
     let mut ir = ir.clone();
     ir.source = None;
-    let report = cadmpeg_ir::validate::validate_neutral(&ir).unwrap();
+    let report = cadmpeg_check::validate::validate_neutral(&ir).unwrap();
     assert!(
         report
             .findings
