@@ -19,7 +19,7 @@ use cadmpeg_ir::scalar::FiniteReal;
 use crate::assembly::{SiteDocuments, SITE_CLASSES};
 use crate::container::DocStreams;
 use crate::feature_list::{
-    feature_id, feature_indices, function_span, sole_changing_feature, Kind, Listed,
+    apply, feature_id, feature_indices, function_span, sole_changing_feature, Kind, Listed,
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, TypeTable};
@@ -35,7 +35,6 @@ pub(super) fn project<'a>(
 ) -> Result<(), CodecError> {
     let feature_indices = feature_indices(&ir.design.features);
     let mut documents = SiteDocuments::of(ir);
-    let mut native_fallbacks = 0_usize;
     for entry in listed {
         if entry.kind != Kind::Function(Some("JMPartCopyFunction".to_owned())) {
             continue;
@@ -58,8 +57,17 @@ pub(super) fn project<'a>(
                 feature.definition.operation,
                 FeatureOperation::Native { .. }
             ) {
-                feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
-                native_fallbacks += 1;
+                apply(
+                    feature,
+                    Err((
+                        SolidEdgeLossCode::FeatureKindUnknown,
+                        format!(
+                            "part-copy feature object {:#x}: first source slot does not name a readable CLSID_JMPartReference; the operation stays native",
+                            entry.object
+                        ),
+                    )),
+                    losses,
+                );
             }
             continue;
         };
@@ -114,8 +122,7 @@ pub(super) fn project<'a>(
         } else {
             None
         };
-        let feature = &mut ir.design.features[index];
-        feature.definition.operation = FeatureOperation::Stored {
+        let operation = FeatureOperation::Stored {
             bodies: None,
             tessellations: Vec::new(),
             origin: StoredOrigin::Linked(Box::new(Link {
@@ -126,15 +133,16 @@ pub(super) fn project<'a>(
             native_options,
             source_settings: BTreeMap::new(),
         };
-        feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+        apply(
+            &mut ir.design.features[index],
+            Ok((operation, true)),
+            losses,
+        );
         losses.push(SolidEdgeLossCode::FeaturePartCopyAssumed.note("part copy is read as a linked stored body; the first three double slots are assumed to be x, y and z scale factors; equal positive factors state uniform scale"));
         losses.push(
             SolidEdgeLossCode::FeaturePartCopyUnread
                 .note(format!("part-copy operands unread: {}", unread.join(", "))),
         );
-    }
-    for _ in 0..native_fallbacks {
-        losses.push(SolidEdgeLossCode::FeatureKindUnknown.note("part-copy first source slot does not name a readable CLSID_JMPartReference; the operation stays native"));
     }
     Ok(())
 }

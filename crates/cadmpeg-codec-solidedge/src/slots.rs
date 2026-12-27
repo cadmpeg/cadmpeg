@@ -17,6 +17,8 @@ pub(crate) const TAG_LIST: u32 = 0x8000_0010;
 pub(crate) const MARK_REF: u32 = 0x8000_0000;
 pub(crate) const MARK_ALT: u32 = 0x4000_0000;
 pub(crate) const DOUBLE_CLASS: &str = "Double Value Object";
+pub(crate) const JDOUBLE_CLASS: &str = "CLSID_JDoubleValue";
+pub(crate) const DOUBLE_CLASSES: [&str; 2] = [DOUBLE_CLASS, JDOUBLE_CLASS];
 pub(crate) const DIMENSION_CLASS: &str = "CLSID_JDim";
 /// The side values (§6.2).
 pub(crate) const SIDE_AGAINST: f64 = 1.0;
@@ -25,6 +27,24 @@ pub(crate) const SIDE_BOTH: f64 = 3.0;
 
 pub(crate) fn is(value: f64, code: f64) -> bool {
     (value - code).abs() <= EPS_CODE
+}
+
+/// Whether an extent with the side value `side` runs against the profile normal,
+/// and whether it runs to both sides (§6.2).
+pub(crate) fn profile_side(side: f64) -> Result<(bool, bool), String> {
+    let (against, both) = (is(side, SIDE_AGAINST), is(side, SIDE_BOTH));
+    if !against && !both && !is(side, SIDE_ALONG) {
+        return Err(format!("the side value {side} is not 1, 2 or 3"));
+    }
+    Ok((against, both))
+}
+
+/// Whether a one-sided value (`1` or `2`) runs against the reference normal (§6.2).
+pub(crate) fn single_side(side: f64) -> Result<bool, String> {
+    match profile_side(side) {
+        Ok((against, false)) => Ok(against),
+        _ => Err(format!("the side value {side} is not 1 or 2")),
+    }
 }
 
 pub(crate) fn has_slot_header(bytes: &[u8], at: usize) -> bool {
@@ -108,7 +128,9 @@ pub(crate) fn scalar_value(
 ) -> Result<f64, String> {
     let (found, class) = named(cluster, types, id, what)?;
     match (class, kind) {
-        (DOUBLE_CLASS, Double | Measure) => real_at(&found, double_value::VALUE, what),
+        (DOUBLE_CLASS | JDOUBLE_CLASS | "JDoubleValue", Double | Measure) => {
+            real_at(&found, double_value::VALUE, what)
+        }
         (DIMENSION_CLASS, JDim | Measure) => dimension_value(&found, what),
         _ => Err(format!("the {what} object is of class {class}")),
     }

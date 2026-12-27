@@ -38,12 +38,12 @@ use crate::layout::{
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, TypeTable};
 use crate::sketches::{constraint_id, sketch_profile_ids};
+use crate::slots::DOUBLE_CLASSES;
 use crate::units::MM_PER_M;
 use crate::{counted_rows, counted_span, counted_words};
 
 const NAME_MANAGER_CLASSES: [&str; 2] = ["Name Manager object", "CLSID_JNameMgr"];
 const ASSOC_RELATION_CLASS: &str = "Assoc subsystem Standard Relation implementation";
-const DOUBLE_CLASSES: [&str; 2] = ["Double Value Object", "CLSID_JDoubleValue"];
 const DIMENSION_CLASSES: [&str; 2] = ["CLSID_JDim", "JDim Object"];
 
 const NM_TAG_NONE: u32 = 0;

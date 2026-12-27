@@ -863,6 +863,11 @@ pub(crate) struct Slots {
     pub(crate) angle: Slot,
 }
 
+/// A bare feature carrying the Solid Edge identifier for `object`.
+pub(crate) fn feature_of(object: u32, operation: FeatureOperation) -> DesignFeature {
+    bare_feature(crate::feature_list::feature_id(object), operation)
+}
+
 /// A document with these features in the active state and nothing else.
 pub(crate) fn design_of(features: impl IntoIterator<Item = (u32, FeatureOperation)>) -> CadIr {
     let mut ir = CadIr::empty();
@@ -871,7 +876,7 @@ pub(crate) fn design_of(features: impl IntoIterator<Item = (u32, FeatureOperatio
             .into_iter()
             .map(|(object, operation)| DesignFeature {
                 suppressed: Some(Dimension::Literal(false)),
-                ..bare_feature(crate::feature_list::feature_id(object), operation)
+                ..feature_of(object, operation)
             }),
     );
     ir
