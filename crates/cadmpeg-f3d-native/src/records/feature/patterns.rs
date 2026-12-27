@@ -819,9 +819,9 @@ impl DesignRectangularPatternConstruction {
     }
 
     pub fn single_run(&self) -> Option<(u32, f64)> {
-        match (self.u_count.get(), self.v_count.get()) {
-            (count @ 2.., 1) => Some((count, self.u_extent)),
-            (1, count @ 2..) => Some((count, self.v_extent)),
+        match self.active_directions() {
+            [true, false] => Some((self.u_count.get(), self.u_extent)),
+            [false, true] => Some((self.v_count.get(), self.v_extent)),
             _ => None,
         }
     }

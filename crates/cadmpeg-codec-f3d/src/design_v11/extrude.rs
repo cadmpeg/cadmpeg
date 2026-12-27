@@ -744,21 +744,9 @@ fn ends_at_geometry(span: &Span<Length>) -> bool {
 }
 
 fn extent_word(prologue: DesignExtrudePrologue) -> Option<u32> {
-    match prologue {
-        DesignExtrudePrologue::ReferenceAware {
-            direction_face_extend_values,
-            ..
-        }
-        | DesignExtrudePrologue::ShiftedReferenceAware {
-            direction_face_extend_values,
-            ..
-        }
-        | DesignExtrudePrologue::LegacyShifted {
-            direction_face_extend_values,
-            ..
-        } => Some(direction_face_extend_values[1]),
-        DesignExtrudePrologue::LegacyDistance { .. } => None,
-    }
+    prologue
+        .direction_face_extend_values()
+        .map(|values| values[1])
 }
 
 fn unstated_measure_message(feature: &cadmpeg_ir::design::ids::FeatureId) -> String {

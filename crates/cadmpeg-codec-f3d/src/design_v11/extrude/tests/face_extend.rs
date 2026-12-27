@@ -17,14 +17,10 @@ fn with_word(mut document: Document, word: u32) -> Document {
     let extrude = document.records.design_parameter_scopes[0]
         .extrude_mut()
         .unwrap();
-    let Some(DesignExtrudePrologue::ReferenceAware {
-        direction_face_extend_values,
-        ..
-    }) = &mut extrude.extrude_prologue
-    else {
+    let Some(common) = extrude.extrude_prologue.as_mut().and_then(|p| p.shifted_mut()) else {
         panic!("the prologue is reference aware")
     };
-    direction_face_extend_values[1] = word;
+    common.direction_face_extend_values[1] = word;
     document
 }
 

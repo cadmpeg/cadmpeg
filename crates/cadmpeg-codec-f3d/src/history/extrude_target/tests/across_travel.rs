@@ -127,12 +127,8 @@ fn the_faces_that_adjoin_a_face_along_the_travel_can_end_it() {
             DesignExtrudeExtent::OneSidedToFace,
             DesignExtrudeStart::ProfilePlane,
         );
-        if let DesignExtrudePrologue::ReferenceAware {
-            direction_face_extend_values,
-            ..
-        } = &mut stored
-        {
-            *direction_face_extend_values = [1, option];
+        if let Some(common) = stored.shifted_mut() {
+            common.direction_face_extend_values = [1, option];
         }
         if let DesignScopePayloadMut::Extrude(slot) = scope.payload_mut() {
             slot.get_or_insert_with(Default::default).extrude_prologue = Some(stored);

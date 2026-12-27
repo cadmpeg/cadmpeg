@@ -48,20 +48,22 @@ pub(crate) fn shifted_prologue(
 ) -> DesignExtrudePrologue {
     DesignExtrudePrologue::LegacyShifted {
         operation_prefix_marker_offset: None,
-        operation,
-        operation_offset,
-        direction_face_extend_values: [1, 2],
-        side_extent_discriminators: [1, 0],
-        side_extent_discriminator_offsets: [0, 0],
+        common: cadmpeg_f3d_native::records::feature::extrude::ExtrudeShiftedCommon {
+            operation,
+            operation_offset,
+            direction_face_extend_values: [1, 2],
+            side_extent_discriminators: [1, 0],
+            side_extent_discriminator_offsets: [0, 0],
+            direction_face_extend_offsets: [0, 0],
+            direction_reversed,
+            direction_reversed_offset: 0,
+            solid_operation,
+            solid_operation_offset: 0,
+            start: DesignExtrudeStart::ProfilePlane,
+            start_offset: 0,
+        },
         extent: None,
         distance_tail: None,
-        direction_face_extend_offsets: [0, 0],
-        direction_reversed,
-        direction_reversed_offset: 0,
-        solid_operation,
-        solid_operation_offset: 0,
-        start: DesignExtrudeStart::ProfilePlane,
-        start_offset: 0,
     }
 }
 
@@ -97,22 +99,24 @@ pub(crate) fn prologue(
 ) -> DesignExtrudePrologue {
     DesignExtrudePrologue::ReferenceAware {
         reference: None,
-        operation: DesignExtrudeOperation::NewBody,
-        operation_offset: 0,
-        direction_face_extend_values: [1, 2],
-        side_extent_discriminators: [0, 0],
-        side_extent_discriminator_offsets: [0, 0],
+        common: cadmpeg_f3d_native::records::feature::extrude::ExtrudeShiftedCommon {
+            operation: DesignExtrudeOperation::NewBody,
+            operation_offset: 0,
+            direction_face_extend_values: [1, 2],
+            side_extent_discriminators: [0, 0],
+            side_extent_discriminator_offsets: [0, 0],
+            direction_face_extend_offsets: [0, 0],
+            direction_reversed: false,
+            direction_reversed_offset: 0,
+            solid_operation: true,
+            solid_operation_offset: 0,
+            start,
+            start_offset: 0,
+        },
         first_side_target_ordinal: None,
         distance_tail: None,
         opaque_distance_word: None,
         extent,
-        direction_face_extend_offsets: [0, 0],
-        direction_reversed: false,
-        direction_reversed_offset: 0,
-        solid_operation: true,
-        solid_operation_offset: 0,
-        start,
-        start_offset: 0,
     }
 }
 
