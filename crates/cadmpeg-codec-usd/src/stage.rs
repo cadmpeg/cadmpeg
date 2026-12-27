@@ -21,7 +21,7 @@ use crate::text::syntax::{
     RelationshipSpec, Specifier, Value,
 };
 
-const SELECTION_PASSES: usize = 4;
+const SELECTION_PASSES: usize = 64;
 
 /// How a site joins its prim (§8.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -139,14 +139,32 @@ pub(crate) enum Resolved<'l> {
     Blocked,
 }
 
+impl<'l> Site<'l> {
+    fn metadata(&self, key: &str) -> Option<&'l MetaItem> {
+        let mut items = self.metadata.iter().rev();
+        items.find(|item| item.key == key && item.list_op.is_none())
+    }
+
+    pub(crate) fn metadata_text(&self, key: &str) -> Option<&'l str> {
+        text(self.metadata(key)?)
+    }
+}
+
+fn text(item: &MetaItem) -> Option<&str> {
+    match &item.value {
+        MetaValue::Value(Value::String(text)) => Some(text),
+        _ => None,
+    }
+}
+
 impl<'l> Prim<'l> {
+    /// The name that an application shows for the prim.
+    pub(crate) fn display_name(&self) -> &str {
+        self.metadata_text("displayName").unwrap_or(&self.name)
+    }
+
     pub(crate) fn metadata(&self, key: &str) -> Option<&'l MetaItem> {
-        self.sites.iter().find_map(|site| {
-            site.metadata
-                .iter()
-                .rev()
-                .find(|item| item.key == key && item.list_op.is_none())
-        })
+        self.sites.iter().find_map(|site| site.metadata(key))
     }
 
     pub(crate) fn metadata_bool(&self, key: &str) -> Option<bool> {
@@ -162,10 +180,7 @@ impl<'l> Prim<'l> {
     }
 
     pub(crate) fn metadata_text(&self, key: &str) -> Option<&'l str> {
-        match &self.metadata(key)?.value {
-            MetaValue::Value(Value::String(text)) => Some(text),
-            _ => None,
-        }
+        text(self.metadata(key)?)
     }
 
     pub(crate) fn custom_data_text(&self, key: &str) -> Option<&'l str> {
@@ -193,8 +208,10 @@ impl<'l> Prim<'l> {
     }
 
     pub(crate) fn api_schemas(&self) -> BTreeSet<&'l str> {
-        let statements = |site: &Site<'l>| {
-            metadata_statements(site, "apiSchemas", |value| match value {
+        composed_metadata(
+            &self.sites,
+            "apiSchemas",
+            |_, value| match value {
                 MetaValue::Value(Value::List(values)) => values
                     .iter()
                     .filter_map(|value| match value {
@@ -203,11 +220,11 @@ impl<'l> Prim<'l> {
                     })
                     .collect(),
                 _ => Vec::new(),
-            })
-        };
-        composed_list(&self.sites, statements, |name| *name)
-            .into_iter()
-            .collect()
+            },
+            |name| *name,
+        )
+        .into_iter()
+        .collect()
     }
 
     pub(crate) fn type_name(&self) -> Option<&'l str> {
@@ -282,10 +299,7 @@ impl<'l> Prim<'l> {
     }
 
     pub(crate) fn attribute_metadata_text(&self, name: &str, key: &str) -> Option<&'l str> {
-        match &self.attribute_metadata(name, key)?.value {
-            MetaValue::Value(Value::String(text)) => Some(text),
-            _ => None,
-        }
+        text(self.attribute_metadata(name, key)?)
     }
 
     pub(crate) fn connections(&self, name: &str) -> Vec<String> {
@@ -315,15 +329,8 @@ impl<'l> Prim<'l> {
                 if relationship.name != name {
                     return None;
                 }
-                relationship.metadata.iter().rev().find_map(|item| {
-                    if item.key != key {
-                        return None;
-                    }
-                    match &item.value {
-                        MetaValue::Value(Value::String(text)) => Some(text.as_str()),
-                        _ => None,
-                    }
-                })
+                let items = relationship.metadata.iter().rev();
+                items.filter(|item| item.key == key).find_map(text)
             })
         })
     }
@@ -501,52 +508,61 @@ fn apply_statements<T, K: Ord + ?Sized>(
     }
 }
 
-fn metadata_statements<'l, T>(
-    site: &Site<'l>,
+/// The list that the metadata `key` of `sites` composes to. `items` gives the
+/// items of one statement.
+fn composed_metadata<'l, T, K: Ord + ?Sized>(
+    sites: &[Site<'l>],
     key: &str,
-    items: impl Fn(&'l MetaValue) -> Vec<T>,
-) -> Vec<Statement<T>> {
-    let metadata: &'l [MetaItem] = site.metadata;
-    metadata
-        .iter()
-        .filter(|item| item.key == key)
-        .map(|item| (item.list_op, items(&item.value)))
-        .collect()
+    items: impl Fn(&Site<'l>, &'l MetaValue) -> Vec<T>,
+    identity: impl Fn(&T) -> &K,
+) -> Vec<T> {
+    let statements = |site: &Site<'l>| {
+        let metadata: &'l [MetaItem] = site.metadata;
+        metadata
+            .iter()
+            .filter(|item| item.key == key)
+            .map(|item| (item.list_op, items(site, &item.value)))
+            .collect()
+    };
+    composed_list(sites, statements, identity)
 }
 
 fn class_paths(node: &[Site<'_>], key: &str) -> Vec<String> {
-    let statements = |site: &Site<'_>| {
-        metadata_statements(site, key, |value| match value {
+    composed_metadata(
+        node,
+        key,
+        |site, value| match value {
             MetaValue::Paths(paths) => paths
                 .iter()
                 .map(|path| resolve_relative(&site.spec_path, path))
                 .collect(),
             _ => Vec::new(),
-        })
-    };
-    composed_list(node, statements, String::as_str)
+        },
+        String::as_str,
+    )
 }
 
-fn selections(metadata: &[MetaItem]) -> Vec<(String, String)> {
-    metadata
-        .iter()
-        .rev()
-        .filter(|item| item.key == "variants")
-        .flat_map(|item| match &item.value {
-            MetaValue::Dictionary(dictionary) => dictionary
-                .entries
-                .iter()
-                .filter_map(|entry| match &entry.value {
-                    DictionaryValue::Typed {
-                        value: Value::String(choice),
-                        ..
-                    } => Some((entry.key.clone(), choice.clone())),
-                    _ => None,
-                })
-                .collect::<Vec<_>>(),
-            _ => Vec::new(),
-        })
-        .collect()
+/// The strongest choice of each variant set over `sites`, strong to weak.
+fn selections(sites: &[Site<'_>]) -> BTreeMap<String, String> {
+    let mut chosen = BTreeMap::new();
+    let items = sites.iter().flat_map(|site| site.metadata.iter().rev());
+    for item in items.filter(|item| item.key == "variants") {
+        let MetaValue::Dictionary(dictionary) = &item.value else {
+            continue;
+        };
+        for entry in &dictionary.entries {
+            if let DictionaryValue::Typed {
+                value: Value::String(choice),
+                ..
+            } = &entry.value
+            {
+                chosen
+                    .entry(entry.key.clone())
+                    .or_insert_with(|| choice.clone());
+            }
+        }
+    }
+    chosen
 }
 
 struct Composer<'c, 'a, 'l, 'p> {
@@ -811,16 +827,18 @@ impl<'l> Composer<'_, '_, 'l, '_> {
     }
 
     fn references(&self, node: &[Site<'l>], key: &str) -> Vec<(ReferenceKey, Option<&'l str>)> {
-        let statements = |site: &Site<'l>| {
-            metadata_statements(site, key, |value| match value {
+        composed_metadata(
+            node,
+            key,
+            |site, value| match value {
                 MetaValue::References(items) | MetaValue::Payloads(items) => items
                     .iter()
                     .map(|item| self.reference(site, item))
                     .collect(),
                 _ => Vec::new(),
-            })
-        };
-        composed_list(node, statements, |(key, _)| key)
+            },
+            |(key, _)| key,
+        )
     }
 
     fn reference(
@@ -1003,18 +1021,14 @@ impl<'l> Composer<'_, '_, 'l, '_> {
                 let mut stack = vec![(0, path.to_owned())];
                 self.expand(node.to_vec(), path, &chosen, &mut stack, &mut expansion)?;
             }
-            let mut next = BTreeMap::new();
-            for site in &expansion.sites {
-                for (set, choice) in selections(site.metadata) {
-                    next.entry(set).or_insert(choice);
-                }
-            }
+            let next = selections(&expansion.sites);
             if next == chosen {
                 self.tally.unselected_variants += expansion.unselected;
                 return Ok(expansion);
             }
             chosen = next;
         }
+        self.tally.unselected_variants += expansion.unselected.max(1);
         Ok(expansion)
     }
 
@@ -1221,14 +1235,7 @@ fn instance_key(prim: &Prim<'_>, layers: &Layers<'_>) -> String {
             arc.prim_path.as_deref().unwrap_or("")
         ));
     }
-    let mut chosen: Vec<(String, String)> = prim
-        .sites
-        .iter()
-        .flat_map(|site| selections(site.metadata))
-        .collect();
-    chosen.sort();
-    chosen.dedup_by(|left, right| left.0 == right.0);
-    for (set, choice) in chosen {
+    for (set, choice) in selections(&prim.sites) {
         parts.push(format!("variant {set}={choice}"));
     }
     parts.join(";")

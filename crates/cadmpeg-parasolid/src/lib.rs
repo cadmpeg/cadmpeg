@@ -41,6 +41,7 @@ pub mod geometry;
 pub mod native;
 pub mod precision;
 pub mod records;
+pub mod stream;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 pub(crate) mod topology;

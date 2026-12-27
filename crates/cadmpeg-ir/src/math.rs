@@ -15,6 +15,7 @@ pub mod array;
 /// The least value of a function of one parameter.
 #[doc(hidden)]
 pub mod minimum;
+pub(crate) mod natural_cubic;
 /// Whole periods of angles and closed parameters.
 #[doc(hidden)]
 pub mod period;
@@ -55,6 +56,8 @@ pub(crate) fn serialize_one_zero_f32<T: Copy + Into<f32>, S: serde::Serializer>(
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
 pub struct Point3 {
     /// X coordinate.
     #[serde(serialize_with = "serialize_one_zero")]
@@ -133,6 +136,8 @@ impl Point3 {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
 pub struct Vector3 {
     /// X component.
     #[serde(serialize_with = "serialize_one_zero")]
@@ -317,6 +322,8 @@ impl std::ops::Sub for Vector3 {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
 pub struct Point2 {
     /// U parameter.
     #[serde(serialize_with = "serialize_one_zero")]
@@ -679,5 +686,3 @@ mod h15c_tests {
         }
     }
 }
-
-mod identity_rewrite;

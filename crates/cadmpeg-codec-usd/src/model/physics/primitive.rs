@@ -12,7 +12,7 @@ use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, UnitVector3};
 
-use crate::schema::physics::PrimitiveShape;
+use crate::schema::intrinsic::{Axis, Primitive};
 use crate::schema::physx::Holder;
 use crate::stage::Prim;
 
@@ -37,7 +37,7 @@ fn uniform(scales: [f64; 3]) -> Option<f64> {
     (largest - first.min(second).min(third) <= TOLERANCE * largest).then_some(first)
 }
 
-fn placed(shape: PrimitiveShape, matrix: Transform, scale: f64) -> Option<ColliderShape> {
+fn placed(shape: Primitive, matrix: Transform, scale: f64) -> Option<ColliderShape> {
     let (axes, scales) = frame(matrix)?;
     let origin = matrix.translation().get();
     let point = |offset: Vector3| {
@@ -45,24 +45,31 @@ fn placed(shape: PrimitiveShape, matrix: Transform, scale: f64) -> Option<Collid
         FinitePoint3::new(Point3::new(reached.x, reached.y, reached.z))
     };
     Some(match shape {
-        PrimitiveShape::Capsule {
-            axis,
+        Primitive::Capsule {
+            bottom: radius,
+            top,
             height,
-            radius,
-        } => {
+            axis,
+        } if radius == top => {
             let factor = uniform(scales)?;
-            let half = axes[axis].scale(height * factor / 2.0);
+            let [x, y, z] = axes;
+            let along = match axis {
+                Axis::X => x,
+                Axis::Y => y,
+                Axis::Z => z,
+            };
+            let half = along.scale(height * factor / 2.0);
             ColliderShape::Capsule {
                 start: point(half.scale(-1.0))?,
                 end: point(half)?,
                 radius: PositiveReal::new(radius * factor * scale)?,
             }
         }
-        PrimitiveShape::Sphere { radius } => ColliderShape::Sphere {
+        Primitive::Sphere { radius } => ColliderShape::Sphere {
             center: point(Vector3::new(0.0, 0.0, 0.0))?,
             radius: PositiveReal::new(radius * uniform(scales)? * scale)?,
         },
-        PrimitiveShape::Cube { size } => {
+        Primitive::Cube { size } => {
             let [x, y, z] = axes;
             ColliderShape::Cuboid {
                 placement: Transform::affine([
@@ -77,6 +84,7 @@ fn placed(shape: PrimitiveShape, matrix: Transform, scale: f64) -> Option<Collid
                 ],
             }
         }
+        _ => return None,
     })
 }
 
@@ -90,7 +98,7 @@ impl crate::model::Builder<'_, '_, '_, '_> {
         if !crate::schema::physics::is_primitive_collider(prim, &mut self.issues) {
             return Ok(false);
         }
-        let Some(shape) = crate::schema::physics::primitive_shape(prim, &mut self.issues)
+        let Some(shape) = crate::schema::intrinsic::read(prim, &mut self.issues)
             .ok()
             .and_then(|shape| placed(shape, placement, self.scale))
         else {
@@ -101,14 +109,16 @@ impl crate::model::Builder<'_, '_, '_, '_> {
         let id = crate::ids::collider(&prim.path);
         self.colliders.insert(id.clone());
         self.ir.model.colliders.push(Collider {
-            id: id.clone(),
-            target: PhysicsTarget::Definition {
-                definition: crate::ids::definition(owner),
-            }
-            .into(),
-            shape,
-            enabled: data.enabled,
             material,
+            ..Collider::new(
+                id.clone(),
+                PhysicsTarget::Definition {
+                    definition: crate::ids::definition(owner),
+                }
+                .into(),
+                shape,
+                data.enabled,
+            )
         });
         self.admit("usd_collider")?;
         self.physx(

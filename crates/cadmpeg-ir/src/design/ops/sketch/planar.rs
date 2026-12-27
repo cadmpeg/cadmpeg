@@ -10,8 +10,10 @@ use crate::eval::{
 };
 use crate::geometry::pcurve::evaluator::PcurveEvaluatorLanes;
 use crate::geometry::pcurve::PcurveNurbs;
-use crate::math::planar::ellipse;
-use crate::math::planar::segment::{angle_in_sweep, counterclockwise_sweep, point_chord_distance};
+use crate::math::planar::segment::{
+    angle_in_sweep, counterclockwise_sweep, point_chord_distance, PlanarSegment,
+};
+use crate::math::planar::{ellipse, points_bounds};
 use crate::math::{portable::Portable, Point2};
 use crate::scalar::{Angle, PositiveLength};
 use crate::units::FinitePoint2;
@@ -30,6 +32,74 @@ impl PlanarCurve {
             | Self::InfiniteLine { .. }
             | Self::Parabola { .. }
             | Self::Nurbs(_)
+            | Self::Spatial(_) => None,
+        }
+    }
+
+    /// The low and the high corner of a box that holds a bounded curve: a tight
+    /// one for a line, a circle and an arc, that of the whole ellipse for a part
+    /// of it, and that of the poles for a spline of positive weights.
+    #[must_use]
+    pub fn bounds(&self) -> Option<[Point2; 2]> {
+        let around = |center: FinitePoint2, [half_u, half_v]: [f64; 2]| {
+            Some([
+                Point2::new(center.u - half_u, center.v - half_v),
+                Point2::new(center.u + half_u, center.v + half_v),
+            ])
+        };
+        match self {
+            Self::Point(point) => around(*point, [0.0; 2]),
+            Self::Line { start, end } => Some(
+                PlanarSegment::Line {
+                    start: start.get(),
+                    end: end.get(),
+                }
+                .bounds(),
+            ),
+            Self::Circle { center, radius } => around(*center, [radius.get(); 2]),
+            Self::Arc {
+                center,
+                radius,
+                start,
+                end,
+            } => {
+                let start = start.get();
+                Some(
+                    PlanarSegment::Arc {
+                        center: center.get(),
+                        radius: *radius,
+                        start_angle: start,
+                        end_angle: start + counterclockwise_sweep(start, end.get()),
+                    }
+                    .bounds(),
+                )
+            }
+            Self::Ellipse {
+                center,
+                major,
+                radii,
+                ..
+            } => {
+                let [along, across] = radii.map(PositiveLength::get);
+                let [u, v] = major.get();
+                around(
+                    *center,
+                    [
+                        (along * u).portable_hypot(across * v),
+                        (along * v).portable_hypot(across * u),
+                    ],
+                )
+            }
+            Self::Nurbs(curve) => {
+                let poles = curve.pole_rows();
+                (0..poles.count())
+                    .all(|index| poles.weight_at(index).is_none_or(|weight| weight > 0.0))
+                    .then(|| points_bounds(poles.raw_points().iter().copied()))
+                    .flatten()
+            }
+            Self::InfiniteLine { .. }
+            | Self::Parabola { .. }
+            | Self::Hyperbola { .. }
             | Self::Spatial(_) => None,
         }
     }

@@ -11,16 +11,25 @@ pub(super) enum RevisionCacheWrite {
     Written,
     Parameterized,
     NoForm,
+    /// A solved cache was asked to state no tolerance.
+    MissingSolved,
     /// Scaling the held tolerance overflowed.
     InvalidValue(f64),
 }
 
 impl RevisionCacheWrite {
-    pub(super) const fn into_set_result(self) -> Result<(), CacheContractError> {
+    /// The result of the write, which `legacy` finishes where the construction
+    /// has no revision form. `needs_solved` refuses a parameterized form.
+    pub(super) fn or_legacy(
+        self,
+        needs_solved: bool,
+        legacy: impl FnOnce() -> Result<(), CacheContractError>,
+    ) -> Result<(), CacheContractError> {
         match self {
-            Self::Written => Ok(()),
-            Self::Parameterized => Err(CacheContractError::Parameterized),
-            Self::NoForm => Err(CacheContractError::Layout(NO_LEGACY_SLOT)),
+            Self::Parameterized if needs_solved => Err(CacheContractError::Parameterized),
+            Self::Written | Self::Parameterized => Ok(()),
+            Self::NoForm => legacy(),
+            Self::MissingSolved => Err(CacheContractError::MissingSolved),
             Self::InvalidValue(value) => Err(CacheContractError::InvalidValue { value }),
         }
     }
@@ -28,7 +37,7 @@ impl RevisionCacheWrite {
 
 #[derive(Clone, Copy)]
 pub(super) enum ToleranceWrite {
-    State(FitTolerance),
+    State(Option<FitTolerance>),
     Raise(FitTolerance),
     Scale(crate::scalar::PositiveReal),
 }
@@ -50,21 +59,14 @@ pub(super) fn write_contract_tolerance<F, P>(
     write_revision_form_tolerance(contract.and_then(CacheContract::form_mut).map(cache), write)
 }
 
-pub(super) const fn clear_revision_form_tolerance<P>(
-    form: Option<&RevisionCacheForm<P>>,
-) -> Result<(), CacheContractError> {
-    match form {
-        Some(RevisionCacheForm::SolvedCache { .. }) => Err(CacheContractError::MissingSolved),
-        Some(RevisionCacheForm::Parameterization(_)) | None => Ok(()),
-    }
-}
-
 /// A finite, non-negative fit tolerance.
 #[derive(
     Debug, Clone, Copy, PartialEq, PartialOrd, Serialize, Deserialize, cadmpeg_derive::StructuralOrd,
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "f64", into = "f64")]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
 pub struct FitTolerance(f64);
 
 one_zero_wrapper!(FitTolerance);
@@ -128,6 +130,8 @@ impl From<NonNegativeReal> for FitTolerance {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "LegacyCacheWire", into = "LegacyCacheWire")]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
 pub struct LegacyCache {
     fit_tolerance: FitTolerance,
     stated_fit_tolerance: Option<FitTolerance>,
@@ -285,6 +289,7 @@ impl LegacyCache {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "CacheContract_{F}"))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum CacheContract<F> {
     /// The construction states its own solved-cache tolerance.
     Legacy {

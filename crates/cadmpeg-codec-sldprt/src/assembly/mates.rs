@@ -14,7 +14,7 @@ use cadmpeg_ir::ids::{IdentityKey, OccurrenceId};
 use cadmpeg_ir::scalar::FiniteReal;
 use serde::Serialize;
 
-use crate::carchive::declaration::declarations;
+use crate::declaration::declarations;
 use crate::framed_string::{string_at, MARKER as STRING_MARKER};
 use crate::layout::mate_angle_tail as angle_tail;
 use crate::layout::mate_concentric_tail as concentric_tail;
@@ -24,8 +24,8 @@ use crate::layout::mate_list_header as list_header;
 use crate::layout::mate_name_tail as name_tail;
 use crate::layout::mate_operand_head as operand_head;
 use crate::layout::mate_parameter_value as parameter_value;
-
-use super::METRES_TO_MILLIMETRES;
+use crate::sole::sole;
+use crate::stored::NATIVE_TO_IR;
 
 pub(super) mod sides;
 
@@ -269,7 +269,7 @@ pub(super) fn read_list(
         match class.as_deref() {
             Some(DISTANCE_CLASS) => {
                 distance = parameter(bytes, head.name_end, end)
-                    .and_then(|metres| FiniteReal::new(metres * METRES_TO_MILLIMETRES));
+                    .and_then(|metres| FiniteReal::new(metres * NATIVE_TO_IR));
                 if distance.is_none() {
                     mates.unread.push(format!("{label}: distance"));
                 }
@@ -469,7 +469,7 @@ fn is_instance_text(text: &str) -> bool {
 
 fn parameter(bytes: &[u8], start: usize, end: usize) -> Option<f64> {
     let record = bytes.get(..end)?;
-    let mut values = markers(record, start, end).filter_map(|offset| {
+    let values = markers(record, start, end).filter_map(|offset| {
         if record.get(offset..offset + VALUE_PARAMETER_NAME.len())? != VALUE_PARAMETER_NAME {
             return None;
         }
@@ -481,8 +481,7 @@ fn parameter(bytes: &[u8], start: usize, end: usize) -> Option<f64> {
         }
         View::f64_le_at(record, name_end + parameter_value::VALUE)
     });
-    let value = values.next()?;
-    values.next().is_none().then_some(value)
+    sole(values)
 }
 
 fn tail(record: &[u8], length: usize) -> Option<&[u8]> {

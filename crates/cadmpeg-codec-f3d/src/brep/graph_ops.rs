@@ -24,7 +24,7 @@ use ordered::{link_mask, retain_masked, row_mask};
 
 #[derive(Default)]
 struct BrepAdjacency<'a> {
-    nodes: HashMap<Cow<'a, str>, usize, cadmpeg_ir::index::FastBuildHasher>,
+    nodes: HashMap<Cow<'a, str>, usize, cadmpeg_ir::identity_hash::FastBuildHasher>,
     edges: Vec<Vec<usize>>,
 }
 
@@ -103,7 +103,8 @@ impl Brep {
         ordinals: bool,
     ) -> Result<(), CodecError> {
         let selected: Vec<_> = self
-            .body_selectors_for(selected_keys, ordinals)?
+            .body_selectors_for(selected_keys, ordinals)
+            .0
             .into_keys()
             .collect();
         self.retain_bodies(ctx, &selected)
@@ -704,13 +705,11 @@ mod tests {
         Brep {
             asm: AsmBrep {
                 bodies: vec![Body {
-                    id: BodyId::mint("f3d:brep:entity#1").unwrap(),
-                    kind: BodyKind::default(),
-                    transform: None,
                     name: Some("f3d:brep:entity#1".into()),
-                    color: None,
-                    visible: None,
-                    unstated: None,
+                    ..Body::new(
+                        BodyId::mint("f3d:brep:entity#1").unwrap(),
+                        BodyKind::default(),
+                    )
                 }],
                 points: vec![Point::new(
                     PointId::mint("f3d:brep:point#2").unwrap(),
@@ -795,11 +794,10 @@ mod tests {
         let mut geometry = cadmpeg_ir::examples::unit_cube().unwrap().geometry;
         let carrier = geometry.faces[0].surface.clone();
         let support = cadmpeg_ir::ids::SurfaceId::mint("f3d:brep:surface#support").unwrap();
-        geometry.surfaces.push(Surface {
-            id: support.clone(),
-            geometry: geometry.surfaces[0].geometry.clone(),
-            source_object: None,
-        });
+        geometry.surfaces.push(Surface::new(
+            support.clone(),
+            geometry.surfaces[0].geometry.clone(),
+        ));
         let definition = ProceduralSurface::new(
             "f3d:brep:procedure#replica".try_into().unwrap(),
             ProceduralSurfaceDefinition::Replica {

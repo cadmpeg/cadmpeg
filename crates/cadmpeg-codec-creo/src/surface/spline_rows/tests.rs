@@ -111,7 +111,8 @@ fn extent_chain_stops_at_a_refused_row_and_restarts_with_stored_counts() {
         payload.extend([id, 0x28, 4, 1, 0, 0]);
         payload.extend(bytes);
     }
-    let complete = complete_rows(&payload, &[(0, payload.len())], &rows).expect("row walk");
+    let complete =
+        complete_rows(&payload, std::iter::once(0..payload.len()), &rows).expect("row walk");
     assert_eq!(
         rows.iter()
             .filter(|row| complete.get(&row.offset).is_some_and(Option::is_some))
@@ -120,8 +121,12 @@ fn extent_chain_stops_at_a_refused_row_and_restarts_with_stored_counts() {
         [1, 2, 5]
     );
     let split = rows.get(1).expect("second row").offset;
-    let complete =
-        complete_rows(&payload, &[(0, split), (split, payload.len())], &rows).expect("frame walk");
+    let complete = complete_rows(
+        &payload,
+        [0..split, split..payload.len()].into_iter(),
+        &rows,
+    )
+    .expect("frame walk");
     assert_eq!(
         rows.iter()
             .filter(|row| complete.get(&row.offset).is_some_and(Option::is_some))

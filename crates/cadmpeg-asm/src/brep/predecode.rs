@@ -285,15 +285,12 @@ fn predecode_surface(
     let untyped = surf_kind == RecordKind::Spline && !has_procedural;
     let cache = if !exact_cacheless && !has_surface_geo {
         let (res, trace) = local.record_trace(|| {
-            if untyped {
-                nurbs::core::untyped_surface_cache_resolving_refs(
-                    local,
-                    &surf_rec.tokens,
-                    token_table,
-                )
+            let fit = if untyped {
+                nurbs::core::SurfaceCacheFit::OnCache
             } else {
-                nurbs::core::surface_cache_resolving_refs(local, &surf_rec.tokens, token_table)
-            }
+                nurbs::core::SurfaceCacheFit::OnConstruction
+            };
+            nurbs::core::surface_cache_resolving_refs(local, &surf_rec.tokens, token_table, fit)
         });
         if local.resource_refusal().is_some() {
             return None;

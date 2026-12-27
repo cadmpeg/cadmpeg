@@ -1736,8 +1736,8 @@ mod tests {
             let replaced = self.configuration().overrides.parameters.insert(
                 id,
                 ParameterOverride {
-                    expression: None,
                     value: Some(ParameterValue::Number(real(cache))),
+                    ..ParameterOverride::new()
                 },
             );
             assert!(replaced.is_none());
@@ -1750,7 +1750,7 @@ mod tests {
                 id,
                 FeatureStateOverride {
                     suppressed: Some(suppressed),
-                    definition: None,
+                    ..FeatureStateOverride::new()
                 },
             );
             assert!(replaced.is_none());
@@ -1815,8 +1815,8 @@ mod tests {
             let replaced = self.arrangement().overrides.parameters.insert(
                 id,
                 ParameterOverride {
-                    expression: None,
                     value: Some(ParameterValue::Boolean(value)),
+                    ..ParameterOverride::new()
                 },
             );
             assert!(replaced.is_none());
@@ -1843,17 +1843,12 @@ mod tests {
             let definition = definition_id(&side, "part");
             self.configuration
                 .get_or_insert_with(|| DesignConfiguration {
-                    id: id(&side, "configuration", "active"),
-                    scope: definition,
                     name: Some(NonBlankString::new("Active").unwrap()),
-                    position: None,
-                    parent: None,
-                    comment: None,
-                    overrides: Overrides::default(),
-                    active_arrangements: BTreeSet::new(),
-                    materials: Vec::new(),
-                    unstated: None,
-                    native_ref: None,
+                    ..DesignConfiguration::new(
+                        id(&side, "configuration", "active"),
+                        definition,
+                        Overrides::default(),
+                    )
                 })
         }
 
@@ -1861,17 +1856,12 @@ mod tests {
             let side = self.side.clone();
             let definition = definition_id(&side, "part");
             self.arrangement.get_or_insert_with(|| Arrangement {
-                id: id(&side, "arrangement", "shown"),
-                scope: definition,
                 name: Some(NonBlankString::new("Shown").unwrap()),
-                kind: None,
-                configuration: None,
-                overrides: Overrides::default(),
-                appearances: Vec::new(),
-                moves: Vec::new(),
-                nested: Vec::new(),
-                unstated: None,
-                native_ref: None,
+                ..Arrangement::new(
+                    id(&side, "arrangement", "shown"),
+                    definition,
+                    Overrides::default(),
+                )
             })
         }
 
@@ -1885,20 +1875,9 @@ mod tests {
             let feature_id = feature_id(&self.side, key);
             self.members.push(Member::Feature(feature_id.clone()));
             self.features.push(Feature {
-                id: feature_id,
                 name: name.map(str::to_owned),
                 suppressed: Some(Dimension::Literal(suppressed)),
-                definition: FeatureDefinition {
-                    operation,
-                    assembly: None,
-                    refine: None,
-                    fuzzy_tolerance: None,
-                },
-                placement: None,
-                component: None,
-                driven_by: None,
-                unstated: None,
-                native_ref: None,
+                ..Feature::new(feature_id, FeatureDefinition::new(operation))
             });
         }
 
@@ -2054,10 +2033,7 @@ mod tests {
     }
 
     fn with_reference(side: &str, text: &str, key: &str) -> Expression {
-        let reference = ParameterRef {
-            target: RefTarget::Parameter(parameter_id(side, key)),
-            through: None,
-        };
+        let reference = ParameterRef::new(RefTarget::Parameter(parameter_id(side, key)));
         Expression::Neutral(Neutral(parse(text, &[reference], &[]).unwrap()))
     }
 

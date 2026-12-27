@@ -78,18 +78,14 @@ fn a_work_axis_names_the_sketch_point_that_its_selection_identifies() {
         });
         let mut document = Document::new([scope]);
         document.sketches.entities.push(SketchEntity {
-            id: entity.clone(),
-            sketch: cadmpeg_ir::design::ids::SketchId::mint("synthetic:test:sketch#one").unwrap(),
-            definition: EntityDefinition::Free(PlanarCurve::Point(
-                cadmpeg_ir::units::FinitePoint2::new(Point2::new(10.0, 20.0)).unwrap(),
-            )),
-            roles: Vec::new(),
-            construction: None,
-            centerline: None,
-            native: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
             native_ref: cadmpeg_ir::native::native_record_id(point_native_id),
+            ..SketchEntity::new(
+                entity.clone(),
+                cadmpeg_ir::design::ids::SketchId::mint("synthetic:test:sketch#one").unwrap(),
+                EntityDefinition::Free(PlanarCurve::Point(
+                    cadmpeg_ir::units::FinitePoint2::new(Point2::new(10.0, 20.0)).unwrap(),
+                )),
+            )
         });
         let FeatureOperation::Datum(datum) = document.stated().operation else {
             panic!("expected a datum")
@@ -198,37 +194,28 @@ fn a_work_point_names_the_planar_or_spatial_sketch_point() {
         let mut document = Document::new([scope.clone()]);
         if use_spatial {
             document.sketches.spatial_entities.push(SketchEntity {
-                id: spatial.clone(),
-                sketch: cadmpeg_ir::design::ids::SpatialSketchId::mint(
-                    "synthetic:test:spatial-sketch#one",
-                )
-                .unwrap(),
-                definition: EntityDefinition::Free(SpatialCurve::Point(
-                    cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).unwrap(),
-                )),
-                roles: Vec::new(),
-                construction: None,
-                centerline: None,
-                native: None,
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
                 native_ref: cadmpeg_ir::native::native_record_id(point_native_id),
+                ..SketchEntity::new(
+                    spatial.clone(),
+                    cadmpeg_ir::design::ids::SpatialSketchId::mint(
+                        "synthetic:test:spatial-sketch#one",
+                    )
+                    .unwrap(),
+                    EntityDefinition::Free(SpatialCurve::Point(
+                        cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).unwrap(),
+                    )),
+                )
             });
         } else {
             document.sketches.entities.push(SketchEntity {
-                id: planar.clone(),
-                sketch: cadmpeg_ir::design::ids::SketchId::mint("synthetic:test:sketch#one")
-                    .unwrap(),
-                definition: EntityDefinition::Free(PlanarCurve::Point(
-                    FinitePoint2::new(Point2::new(1.0, 2.0)).unwrap(),
-                )),
-                roles: Vec::new(),
-                construction: None,
-                centerline: None,
-                native: None,
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
                 native_ref: cadmpeg_ir::native::native_record_id(point_native_id),
+                ..SketchEntity::new(
+                    planar.clone(),
+                    cadmpeg_ir::design::ids::SketchId::mint("synthetic:test:sketch#one").unwrap(),
+                    EntityDefinition::Free(PlanarCurve::Point(
+                        FinitePoint2::new(Point2::new(1.0, 2.0)).unwrap(),
+                    )),
+                )
             });
         }
         let FeatureOperation::Datum(datum) = document.stated().operation else {

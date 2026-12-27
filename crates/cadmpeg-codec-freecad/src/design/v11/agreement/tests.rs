@@ -3,8 +3,8 @@ use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
-use cadmpeg_ir::design::edit::Value;
 use cadmpeg_ir::design::expr::{self, Expression, ExpressionToken, Neutral};
+use cadmpeg_ir::design::expr_eval::Value;
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -167,10 +167,7 @@ fn two_cells_that_read_each_other_have_no_value() {
         .iter_mut()
         .find(|parameter| parameter.id.as_str() == cell("A3"))
         .unwrap();
-    let reference = ParameterRef {
-        target: RefTarget::Parameter(reader),
-        through: None,
-    };
+    let reference = ParameterRef::new(RefTarget::Parameter(reader));
     let tree = expr::parse("$0 / 2", &[reference], &[]).unwrap();
     read.definition = ParameterDefinition::Expression(Expression::Neutral(Neutral(tree)));
     read.value = None;

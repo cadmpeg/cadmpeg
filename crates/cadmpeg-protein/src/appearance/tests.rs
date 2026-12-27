@@ -98,17 +98,12 @@ fn stated_mapping_values_are_marked_inferred() {
         category: None,
         base_color: None,
         properties: std::collections::BTreeMap::new(),
-        textures: vec![cadmpeg_ir::appearance::TextureRef {
-            asset_guid: cadmpeg_ir::appearance::TextureAssetId::Guid(
-                cadmpeg_core::nonblank_literal!("guid"),
-            ),
-            slot: "generic_diffuse".into(),
-            schema: "UnifiedBitmapSchema".into(),
-            paths: Vec::new(),
-            urn: None,
+        textures: vec![cadmpeg_ir::appearance::TextureRef::new(
+            cadmpeg_ir::appearance::TextureAssetId::Guid(cadmpeg_core::nonblank_literal!("guid")),
+            "generic_diffuse".into(),
+            "UnifiedBitmapSchema".into(),
             mapping,
-            bump: None,
-        }],
+        )],
     };
     let mut builder = cadmpeg_ir::AnnotationBuilder::new();
     super::mark_mappings_inferred(&mut builder, &appearance).unwrap();

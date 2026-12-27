@@ -17,6 +17,7 @@ use cadmpeg_asm::history::{
 };
 use cadmpeg_asm::kernel_header::RefWidth;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 #[cfg(test)]
 use cadmpeg_f3d_native::history_records::archive::HistoricalRecordArchive;
@@ -567,10 +568,8 @@ fn decode_state_children(
 }
 
 pub(crate) fn history_stream(history_id: &str) -> Option<String> {
-    let (stream, _) = history_id
-        .strip_prefix(cadmpeg_f3d_native::ids::SCHEME_PREFIX)?
-        .rsplit_once(":asm-history#")?;
-    cadmpeg_core::text::percent_decoded(stream)
+    let (stream, _) = history_id.rsplit_once(":asm-history#")?;
+    cadmpeg_f3d_native::ids::stream_entry_name(stream)
 }
 
 pub(crate) fn restore_state_children(
@@ -585,14 +584,9 @@ pub(crate) fn restore_state_children(
         let Some(stream) = history_stream(&history.id) else {
             continue;
         };
-        let Some(children) =
-            scan.try_with_entry_bytes(&stream, |bytes| {
-                match decode_state_children(ctx, bytes, &stream) {
-                    Ok(children) => Ok(children),
-                    Err(error @ cadmpeg_core::CodecError::ResourceLimit(_)) => Err(error),
-                    Err(_) => Ok(None),
-                }
-            })?
+        let Some(children) = scan.try_with_entry_bytes(&stream, |bytes| {
+            Ok(readable(decode_state_children(ctx, bytes, &stream))?.flatten())
+        })?
         else {
             continue;
         };

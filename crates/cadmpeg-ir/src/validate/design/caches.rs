@@ -9,34 +9,37 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
+
 pub(super) mod constructions;
 mod placements;
 mod sketches;
 
 use super::dimensions::from_cache;
 use super::parameters::cache_in;
-use super::records::DesignRecords;
 use super::Held;
 use crate::design::configuration::DesignConfiguration;
 use crate::design::dimension::{Bound, Dimension, ParameterRef, RefTarget};
-use crate::design::edit::{cache_value, evaluate, Value};
 use crate::design::expr::{Expression, Node};
+use crate::design::expr_eval::{cache_value, evaluate, Value};
 use crate::design::feature::FeatureOperation;
 use crate::design::ops::shared::{Coupling, JointKind};
 use crate::design::parameter::{DesignParameter, ParameterDefinition};
 use crate::design::program::{ProgramBody, Statement};
 use crate::design::units::ValueKind;
+use crate::queries::design::DesignRecords;
 use crate::report::check::Finding;
 
 const RELATIVE: f64 = 1e-9;
 
 pub(super) fn check_caches(
+    ctx: &DecodeContext<'_>,
     index: &DesignRecords<'_>,
     held: &[Held<'_>],
     findings: &mut Vec<Finding>,
-) {
+) -> Result<(), ResourceLimit> {
     placements::check_placements(index, findings);
-    sketches::check_sketches(index, findings);
+    sketches::check_sketches(ctx, index, findings)?;
     let rotations = rotations(held);
     for parameter in &index.ir.design.parameters {
         let rotation = rotations.contains(parameter.id.as_str());
@@ -49,6 +52,7 @@ pub(super) fn check_caches(
             }
         }
     }
+    Ok(())
 }
 
 fn dimension_value<'a, T: Bound + Clone>(

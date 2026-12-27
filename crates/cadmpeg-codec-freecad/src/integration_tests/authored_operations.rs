@@ -10,7 +10,7 @@ const ANGLE_TOLERANCE: f64 = 1.0e-12;
 
 fn shape_occurrences(
     decoded: &cadmpeg_ir::DecodeResult,
-) -> Vec<crate::topology_transfer::TopologyOccurrence> {
+) -> Vec<crate::brep::topology_transfer::TopologyOccurrence> {
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
     let namespace = decoded.ir().native.namespace_any("fcstd").unwrap();
@@ -36,8 +36,14 @@ fn shape_occurrences(
             .unwrap()
             .owner;
         occurrences.extend(
-            crate::topology_transfer::transfer(&ctx, &mut ir, payload, owner, &mut Vec::new())
-                .unwrap(),
+            crate::brep::topology_transfer::transfer(
+                &ctx,
+                &mut ir,
+                payload,
+                owner,
+                &mut Vec::new(),
+            )
+            .unwrap(),
         );
     }
     occurrences

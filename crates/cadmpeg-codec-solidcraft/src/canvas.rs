@@ -14,10 +14,10 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{Identity, IdentityKey};
 use serde_json::Value;
 
-use crate::decode::SectionOutcome;
 use crate::loss::SolidcraftLossCode;
 use crate::package::Package;
 use crate::points::base64;
+use crate::section::{record_key, SectionOutcome};
 
 fn media_type(format: &str) -> Option<&'static str> {
     match format {
@@ -56,10 +56,7 @@ pub(crate) fn canvases<'a>(
     );
     for (index, record) in records.iter().enumerate() {
         outcome.expect_fields(record, &["id", "name", "format", "image_blob", "data"]);
-        let key = record
-            .get("id")
-            .and_then(Value::as_u64)
-            .map_or_else(|| index.to_string(), |id| id.to_string());
+        let key = record_key(index, record);
         let name = record.get("name").and_then(Value::as_str);
         let media = record
             .get("format")

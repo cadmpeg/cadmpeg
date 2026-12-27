@@ -7,6 +7,7 @@ use super::super::{
 };
 use super::{changed_outline, deleted_sides, inserted_sides_agree};
 use crate::design::extrude_travel::{ExtrudeTravel, TravelSides, TravelStart};
+use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::geometry::{atomic_sketch_regions, ProfileGeometryWork};
 use crate::design::profile_select::{ResolvedProfileSelection, ScopedExtrudeProfileResolution};
 use crate::design::profiles::PlanarProfileRef;
@@ -213,7 +214,7 @@ pub(super) fn added_candidate(
     else {
         return Ok(None);
     };
-    if work.assumed_flags().into_iter().any(|assumed| assumed) {
+    if work.assumed() != ProfileNotes::NONE {
         return Ok(None);
     }
     let Some(sampled) = sample_regions(&regions, tolerance, resolution.profile_work) else {

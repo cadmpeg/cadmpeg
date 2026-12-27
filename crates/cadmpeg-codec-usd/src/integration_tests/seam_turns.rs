@@ -58,13 +58,8 @@ impl IrBuilder {
             vec![id(ShellId::mint, "shell")],
         ));
         ir.geometry.bodies.push(Body {
-            id: id(BodyId::mint, "body"),
-            kind,
-            transform: None,
             name: Some(name.to_owned()),
-            color: None,
-            visible: None,
-            unstated: None,
+            ..Body::new(id(BodyId::mint, "body"), kind)
         });
         Self { ir }
     }
@@ -75,19 +70,17 @@ impl IrBuilder {
             FinitePoint3::new(p).unwrap(),
             None,
         ));
-        self.ir.geometry.vertices.push(Vertex {
-            id: id(VertexId::mint, key),
-            point: id(PointId::mint, key),
-            tolerance: None,
-        });
+        self.ir
+            .geometry
+            .vertices
+            .push(Vertex::new(id(VertexId::mint, key), id(PointId::mint, key)));
     }
 
     fn surface(&mut self, key: &str, geometry: SolvedSurfaceGeometry) {
-        self.ir.geometry.surfaces.push(Surface {
-            id: id(SurfaceId::mint, key),
-            source_object: None,
-            geometry: SurfaceGeometry::Solved(geometry),
-        });
+        self.ir.geometry.surfaces.push(Surface::new(
+            id(SurfaceId::mint, key),
+            SurfaceGeometry::Solved(geometry),
+        ));
     }
 
     fn edge(
@@ -98,20 +91,19 @@ impl IrBuilder {
         start: &str,
         end: &str,
     ) {
-        self.ir.geometry.curves.push(Curve {
-            id: id(CurveId::mint, key),
-            source_object: None,
-            parameter_range: None,
-            geometry: CurveGeometry::Solved(curve),
-        });
+        self.ir.geometry.curves.push(Curve::new(
+            id(CurveId::mint, key),
+            CurveGeometry::Solved(curve),
+        ));
         self.ir.geometry.edges.push(Edge {
-            id: id(EdgeId::mint, key),
-            carrier: EdgeCarrier::new(Some(id(CurveId::mint, key)), Some(range)).unwrap(),
             ends: Some(EdgeEnds::new(
                 id(VertexId::mint, start),
                 id(VertexId::mint, end),
             )),
-            tolerance: None,
+            ..Edge::new(
+                id(EdgeId::mint, key),
+                EdgeCarrier::new(Some(id(CurveId::mint, key)), Some(range)).unwrap(),
+            )
         });
     }
 
@@ -150,17 +142,17 @@ impl IrBuilder {
         let mut ring = Vec::new();
         for &(ckey, edge, csense, pkey, prange, next) in coedges {
             self.ir.geometry.coedges.push(Coedge {
-                id: id(CoedgeId::mint, ckey),
-                owner_loop: id(LoopId::mint, &loop_key),
-                edge: id(EdgeId::mint, edge),
-                radial_next: id(CoedgeId::mint, next),
-                sense: csense,
                 pcurves: vec![PcurveUse {
-                    pcurve: id(PcurveId::mint, pkey),
-                    isoparametric: None,
                     parameter_range: Some(DirectedParameterRange::new(prange).unwrap()),
+                    ..PcurveUse::new(id(PcurveId::mint, pkey))
                 }],
-                use_curve: None,
+                ..Coedge::new(
+                    id(CoedgeId::mint, ckey),
+                    id(LoopId::mint, &loop_key),
+                    id(EdgeId::mint, edge),
+                    id(CoedgeId::mint, next),
+                    csense,
+                )
             });
             ring.push(id(CoedgeId::mint, ckey));
         }
@@ -169,16 +161,13 @@ impl IrBuilder {
             face: id(FaceId::mint, key),
             boundary: LoopBoundary::Ring(LoopRing::new(ring, Vec::new()).unwrap()),
         });
-        self.ir.geometry.faces.push(Face {
-            id: id(FaceId::mint, key),
-            shell: id(ShellId::mint, "shell"),
-            surface: id(SurfaceId::mint, surface),
+        self.ir.geometry.faces.push(Face::new(
+            id(FaceId::mint, key),
+            id(ShellId::mint, "shell"),
+            id(SurfaceId::mint, surface),
             sense,
-            loops: FaceLoops::classified(id(LoopId::mint, &loop_key), Vec::new()),
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+            FaceLoops::classified(id(LoopId::mint, &loop_key), Vec::new()),
+        ));
     }
 
     fn finish(mut self) -> CadIr {
@@ -487,6 +476,44 @@ fn full_turn_cylinder_solid_with_seam_round_trips_and_measures() {
     let (area, volume) = measure_full_turn(&seamed_solid("Cylinder", side, [r, r], h));
     assert_close(area, TAU * r * (r + h), "cylinder area");
     assert_close(volume, PI * r * r * h, "cylinder volume");
+}
+
+/// A range of 20,000 turns needs more arc spans than one arc can have. The
+/// body keeps its exact B-rep then, without trim curves, and the report names it.
+#[test]
+fn a_body_whose_pcurve_turns_too_often_keeps_its_faces() {
+    let radius = 5.0;
+    let side = CylinderSurface::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        radius,
+    );
+    let side = SolvedSurfaceGeometry::Cylinder(side.unwrap());
+    let mut ir = seamed_solid("Cylinder", side, [radius; 2], 12.0);
+    let is_circle = |pcurve: &&Pcurve| matches!(pcurve.geometry, PcurveGeometry::Circle(_));
+    let circle = ir.geometry.pcurves.iter().find(is_circle).unwrap();
+    let circle = circle.id.clone();
+    let uses = ir.geometry.coedges.iter_mut();
+    let turning = uses.flat_map(|coedge| &mut coedge.pcurves);
+    for turning in turning.filter(|turning| turning.pcurve == circle) {
+        turning.parameter_range = Some(DirectedParameterRange::new([0.0, 20_000.0 * TAU]).unwrap());
+    }
+    let (text, report) = crate::test_support::encode(&ir);
+    let named = |code: &str| {
+        let losses = report.losses.iter();
+        losses
+            .filter(|loss| loss.code.to_string().ends_with(code))
+            .count()
+    };
+    for (code, count) in [
+        ("export.brep-untrimmed", 1),
+        ("export.brep-not-written", 0),
+        ("export.face-not-written", 0),
+    ] {
+        assert_eq!(named(code), count, "{code}: {:?}", report.losses);
+    }
+    assert!(text.contains("def BrepArray"), "{text}");
 }
 
 #[test]

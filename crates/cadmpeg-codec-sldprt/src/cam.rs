@@ -176,15 +176,8 @@ fn transfer_member(
         ir.process
             .machines
             .push(cadmpeg_ir::process::tool::Machine {
-                id: id.clone(),
                 name,
-                job: None,
-                vendor: None,
-                model: None,
-                control: None,
-                linear_axes: None,
-                rotary_axes: None,
-                pockets: Vec::new(),
+                ..cadmpeg_ir::process::tool::Machine::new(id.clone())
             });
         machine = Some(id);
     }
@@ -200,20 +193,19 @@ fn transfer_member(
                 return Ok(());
             }
             Some(Choice {
-                value: Some(StockRule::Relative(BoxOffsets {
-                    low: [
+                value: Some(StockRule::Relative(BoxOffsets::new(
+                    [
                         dimensions[1].clone(),
                         dimensions[3].clone(),
                         dimensions[5].clone(),
                     ],
-                    high: [
+                    [
                         dimensions[0].clone(),
                         dimensions[2].clone(),
                         dimensions[4].clone(),
                     ],
-                    corner: None,
-                })),
-                parameters: std::collections::BTreeSet::new(),
+                ))),
+                ..Choice::new()
             })
         }
         None => {
@@ -226,26 +218,16 @@ fn transfer_member(
     let has_stock = stock.is_some();
     ctx.charge_entities(1, "admit SLDPRT CAM setup")?;
     ir.process.setups.push(Setup {
-        id: SetupId::mint(format!("sldprt:process:setup#{ordinal}")).map_err(|error| {
-            cadmpeg_core::CodecError::malformed(format_args!("CAM setup identity: {error}"))
-        })?,
-        scope: crate::decode::root_definition_id(),
-        name: None,
-        job: None,
-        axes: None,
-        steps: Vec::new(),
-        workpieces: Vec::new(),
-        fixtures: None,
         stock,
-        wcs: Wcs {
-            orientation: None,
-            origin: None,
-            placement: None,
-        },
-        work_offsets: Vec::new(),
         machine,
         unstated: Some(cadmpeg_ir::topology::Unstated::Members),
-        native_ref: None,
+        ..Setup::new(
+            SetupId::mint(format!("sldprt:process:setup#{ordinal}")).map_err(|error| {
+                cadmpeg_core::CodecError::malformed(format_args!("CAM setup identity: {error}"))
+            })?,
+            crate::assembly::root_definition_id(),
+            Wcs::new(),
+        )
     });
     if has_stock {
         notes.push(SldprtLossCode::CamStockSideOrderAssumed.note(

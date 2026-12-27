@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! History note and configuration identity tests.
 
-use crate::design_read::configurations::{self, Configuration as ReadConfiguration};
+use crate::design_read::configurations::Configuration as ReadConfiguration;
 use crate::history::project::project_notes;
 use crate::history::tests::feature;
 use crate::records::{Configuration, FeatureHistory};
@@ -71,7 +71,7 @@ fn configuration_projection_preserves_writer_projection() {
         features: Vec::new(),
     };
     let histories = [history];
-    let projected = configurations::read(&histories).expect("configuration projection");
+    let projected = crate::configuration::read(&histories).expect("configuration projection");
     assert_eq!(
         projected,
         vec![ReadConfiguration {
@@ -123,7 +123,7 @@ fn a_configuration_without_source_index_takes_its_keywords_id_as_index() {
         ],
         features: Vec::new(),
     };
-    let projected = configurations::read(&[history]).expect("configuration projection");
+    let projected = crate::configuration::read(&[history]).expect("configuration projection");
     assert_eq!(
         projected
             .iter()

@@ -5,14 +5,16 @@
 //! against the end or center of each curve it bounds. Each disagreement is a
 //! Warning.
 //!
-//! An entity is read where it is `Free`, or a `Frame` point: a derived or
-//! instanced curve is not checked. A dimension bound to a parameter reads the
+//! A constraint reads an entity that is `Free`, or a `Frame` point: a
+//! constraint on a derived or instanced curve is not checked. A point is checked
+//! against each solved curve. A dimension bound to a parameter reads the
 //! parameter's cache in the scope's active configuration. Spatial sketches are
 //! checked in [`spatial`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use super::super::records::{DesignRecords, MemberKey};
+use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
+
 use super::super::warning;
 use super::dimension_value;
 use crate::design::configuration::DesignConfiguration;
@@ -22,7 +24,9 @@ use crate::design::ops::sketch::{
     SketchConstraint, SketchEntity, SketchRelation, SketchSpace,
 };
 use crate::design::sketch_measure::Shape;
+use crate::design::stated_relation::CurvePoint;
 use crate::math::portable::Portable;
+use crate::queries::design::{DesignRecords, MemberKey};
 use crate::report::check::Finding;
 
 fn active_chain<'a>(
@@ -73,7 +77,11 @@ fn missed<'c, 'a, S: SketchSpace>(
     })
 }
 
-pub(super) fn check_sketches(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
+pub(super) fn check_sketches(
+    ctx: &DecodeContext<'_>,
+    index: &DesignRecords<'_>,
+    findings: &mut Vec<Finding>,
+) -> Result<(), ResourceLimit> {
     spatial::check(index, findings);
     let design = &index.ir.design;
     let tolerances = index.ir.tolerances;
@@ -113,9 +121,18 @@ pub(super) fn check_sketches(index: &DesignRecords<'_>, findings: &mut Vec<Findi
             .collect();
         let curves: BTreeMap<&str, &PlanarCurve> = held
             .iter()
-            .filter_map(|entity| Some((entity.id.as_str(), solved(entity)?)))
+            .filter_map(|entity| Some((entity.id.as_str(), entity.definition.solved_curve()?)))
+            .collect();
+        let derived: BTreeSet<&str> = held
+            .iter()
+            .filter(|entity| match &entity.definition {
+                EntityDefinition::Defined { form, .. } => !matches!(**form, EntityForm::Frame),
+                EntityDefinition::Free(_) => false,
+            })
+            .map(|entity| entity.id.as_str())
             .collect();
         let shape = |operand: &Operand<Planar>| match operand {
+            Operand::Entity(entity) if derived.contains(entity.as_str()) => None,
             Operand::Entity(entity) => Shape::of_planar(curves.get(entity.as_str())?),
             Operand::Frame(entity) => Shape::of_frame(*entity),
             Operand::Model(_) => None,
@@ -137,16 +154,20 @@ pub(super) fn check_sketches(index: &DesignRecords<'_>, findings: &mut Vec<Findi
             };
             let point = coordinates(*point);
             for role in &entity.roles {
-                let expected = match (&role.role, curves.get(role.of.as_str())) {
-                    (_, Some(curve)) => curve.role_point(&role.role).map(|at| [at.u, at.v]),
-                    (DefiningRole::Insertion, None) => block_instances
-                        .get(role.of.as_str())
+                let of = role.of.as_str();
+                let expected = if role.role == DefiningRole::Insertion {
+                    block_instances
+                        .get(of)
                         .and_then(|block| block.placement)
                         .map(|placement| {
                             let rows = placement.affine_rows();
                             [rows[0][2], rows[1][2]]
-                        }),
-                    (_, None) => None,
+                        })
+                } else {
+                    match (curves.get(of), CurvePoint::of_role(&role.role)) {
+                        (Some(curve), Some(at)) => curve.evaluated_point(ctx, at)?.map(coordinates),
+                        _ => None,
+                    }
                 };
                 let Some(expected) = expected else {
                     continue;
@@ -202,16 +223,7 @@ pub(super) fn check_sketches(index: &DesignRecords<'_>, findings: &mut Vec<Findi
             }
         }
     }
-}
-
-fn solved(entity: &SketchEntity<Planar>) -> Option<&PlanarCurve> {
-    match &entity.definition {
-        EntityDefinition::Free(curve) => Some(curve),
-        EntityDefinition::Defined { form, solved } => match **form {
-            EntityForm::Frame => solved.as_ref(),
-            _ => None,
-        },
-    }
+    Ok(())
 }
 
 fn coordinates(point: crate::units::FinitePoint2) -> [f64; 2] {

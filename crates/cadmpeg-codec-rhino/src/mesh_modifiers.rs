@@ -2,7 +2,9 @@
 //! XML-backed mesh modifier userdata attached to object attributes.
 
 use crate::chunks::{ArchiveVersion, BoundedReader, FramingError};
-use crate::class_wrapper::{AttributeUserdata, AttributeUserdataDescriptor};
+use crate::class_wrapper::{
+    userdata_records, AttributeUserdata, AttributeUserdataDescriptor, UserdataSource,
+};
 use crate::loss::Diagnostics;
 use crate::settings;
 use crate::wire::Uuid;
@@ -203,100 +205,76 @@ pub(crate) fn parse_attribute_userdata(
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
 ) -> Result<Option<MeshModifiers>, FramingError> {
-    let displacement_descriptor =
-        first_matching_descriptor(descriptors, DISPLACEMENT_CLASS, DISPLACEMENT_ITEM);
-    let edge_softening_descriptor =
-        first_matching_descriptor(descriptors, EDGE_SOFTENING_CLASS, EDGE_SOFTENING_ITEM);
-    let thickening_descriptor =
-        first_matching_descriptor(descriptors, THICKENING_CLASS, THICKENING_ITEM);
-    let curve_piping_descriptor =
-        first_matching_descriptor(descriptors, CURVE_PIPING_CLASS, CURVE_PIPING_ITEM);
-    let shut_lining_descriptor =
-        first_matching_descriptor(descriptors, SHUT_LINING_CLASS, SHUT_LINING_ITEM);
-    if displacement_descriptor.is_none()
-        && edge_softening_descriptor.is_none()
-        && thickening_descriptor.is_none()
-        && curve_piping_descriptor.is_none()
-        && shut_lining_descriptor.is_none()
-    {
-        return Ok(None);
-    }
-
-    let displacement = if let Some(descriptor) = displacement_descriptor {
-        optional_modifier(
-            warnings,
-            parse_modifier(
-                ctx,
-                bytes,
-                descriptor.payload_range.clone(),
-                |ctx, xml, version| parse_xml(ctx, xml, version, archive),
-            ),
-            "displacement",
-            descriptor.range.start,
-        )?
-    } else {
-        None
-    };
-    let edge_softening = if let Some(descriptor) = edge_softening_descriptor {
-        optional_modifier(
-            warnings,
-            parse_modifier(
-                ctx,
-                bytes,
-                descriptor.payload_range.clone(),
-                parse_edge_softening_xml,
-            ),
-            "edge-softening",
-            descriptor.range.start,
-        )?
-    } else {
-        None
-    };
-    let thickening = if let Some(descriptor) = thickening_descriptor {
-        optional_modifier(
-            warnings,
-            parse_modifier(
-                ctx,
-                bytes,
-                descriptor.payload_range.clone(),
-                parse_thickening_xml,
-            ),
-            "thickening",
-            descriptor.range.start,
-        )?
-    } else {
-        None
-    };
-    let curve_piping = if let Some(descriptor) = curve_piping_descriptor {
-        optional_modifier(
-            warnings,
-            parse_modifier(
-                ctx,
-                bytes,
-                descriptor.payload_range.clone(),
-                parse_curve_piping_xml,
-            ),
-            "curve-piping",
-            descriptor.range.start,
-        )?
-    } else {
-        None
-    };
-    let shut_lining = if let Some(descriptor) = shut_lining_descriptor {
-        optional_modifier(
-            warnings,
-            parse_modifier(
-                ctx,
-                bytes,
-                descriptor.payload_range.clone(),
-                parse_shut_lining_xml,
-            ),
-            "shut-lining",
-            descriptor.range.start,
-        )?
-    } else {
-        None
-    };
+    let displacement = parse_modifier(
+        ctx,
+        bytes,
+        userdata_records(
+            descriptors,
+            DISPLACEMENT_CLASS,
+            DISPLACEMENT_ITEM,
+            UserdataSource::Stated(MESH_MODIFIER_PLUGIN),
+        )
+        .next(),
+        "displacement",
+        warnings,
+        |ctx, xml, version| parse_xml(ctx, xml, version, archive),
+    )?;
+    let edge_softening = parse_modifier(
+        ctx,
+        bytes,
+        userdata_records(
+            descriptors,
+            EDGE_SOFTENING_CLASS,
+            EDGE_SOFTENING_ITEM,
+            UserdataSource::Stated(MESH_MODIFIER_PLUGIN),
+        )
+        .next(),
+        "edge-softening",
+        warnings,
+        parse_edge_softening_xml,
+    )?;
+    let thickening = parse_modifier(
+        ctx,
+        bytes,
+        userdata_records(
+            descriptors,
+            THICKENING_CLASS,
+            THICKENING_ITEM,
+            UserdataSource::Stated(MESH_MODIFIER_PLUGIN),
+        )
+        .next(),
+        "thickening",
+        warnings,
+        parse_thickening_xml,
+    )?;
+    let curve_piping = parse_modifier(
+        ctx,
+        bytes,
+        userdata_records(
+            descriptors,
+            CURVE_PIPING_CLASS,
+            CURVE_PIPING_ITEM,
+            UserdataSource::Stated(MESH_MODIFIER_PLUGIN),
+        )
+        .next(),
+        "curve-piping",
+        warnings,
+        parse_curve_piping_xml,
+    )?;
+    let shut_lining = parse_modifier(
+        ctx,
+        bytes,
+        userdata_records(
+            descriptors,
+            SHUT_LINING_CLASS,
+            SHUT_LINING_ITEM,
+            UserdataSource::Stated(MESH_MODIFIER_PLUGIN),
+        )
+        .next(),
+        "shut-lining",
+        warnings,
+        parse_shut_lining_xml,
+    )?;
     Ok((displacement.is_some()
         || edge_softening.is_some()
         || thickening.is_some()
@@ -311,47 +289,23 @@ pub(crate) fn parse_attribute_userdata(
     }))
 }
 
-fn optional_modifier<T>(
-    warnings: &mut Diagnostics,
-    parsed: Result<T, FramingError>,
-    label: &str,
-    offset: usize,
-) -> Result<Option<T>, FramingError> {
-    match parsed {
-        Ok(value) => Ok(Some(value)),
-        Err(error @ FramingError::Resource(_)) => Err(error),
-        Err(error) => {
-            warnings.push(format_args!(
-                "{label} userdata at {offset} dropped: {error}"
-            ));
-            Ok(None)
-        }
-    }
-}
-
-fn first_matching_descriptor(
-    descriptors: &[AttributeUserdataDescriptor],
-    class_uuid: Uuid,
-    item_uuid: Uuid,
-) -> Option<&AttributeUserdata> {
-    descriptors
-        .iter()
-        .filter_map(AttributeUserdataDescriptor::known)
-        .find(|descriptor| {
-            descriptor.class_uuid == class_uuid
-                && descriptor.item_uuid == item_uuid
-                && descriptor.application_uuid == Some(MESH_MODIFIER_PLUGIN)
-        })
-}
-
 fn parse_modifier<T>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
-    payload_range: std::ops::Range<usize>,
+    descriptor: Option<&AttributeUserdata>,
+    label: &str,
+    warnings: &mut Diagnostics,
     parse: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>, &str, i32) -> Result<T, FramingError>,
-) -> Result<T, FramingError> {
-    let (xml_version, xml) = parse_xml_userdata(ctx, bytes, payload_range)?;
-    parse(ctx, &xml, xml_version)
+) -> Result<Option<T>, FramingError> {
+    let Some(descriptor) = descriptor else {
+        return Ok(None);
+    };
+    warnings.optional(
+        parse_xml_userdata(ctx, bytes, descriptor.payload_range.clone())
+            .and_then(|(xml_version, xml)| parse(ctx, &xml, xml_version)),
+        None,
+        format_args!("{label} userdata at {} dropped", descriptor.range.start),
+    )
 }
 
 fn parse_xml_userdata(

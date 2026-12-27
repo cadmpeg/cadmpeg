@@ -32,6 +32,8 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::{CadIr, SourceFidelity, UnknownRecord};
 
+use crate::animation::ANIMATION;
+use crate::appearance::PUBLIC_ACCESS_DATA;
 use crate::binding::{self, Place, ResultSpan};
 use crate::container::{BREP_DATA, DOCUMENT_DATA, PUBLIC_ACCESS, SHAPE_CONTENTS, SHAPE_DATA};
 use crate::document_properties::{DOCUMENT_SUMMARY_INFORMATION, SUMMARY_INFORMATION};
@@ -45,11 +47,12 @@ use crate::placement::{PropertyValue, SceneRecord};
 use crate::pmi_draft::PMI_DRAFT_DB;
 use crate::preview::PREVIEW;
 use crate::shape_contents::{self, SceneObject};
+use crate::shared_objects::SHARED_OBJECTS;
 use crate::tree::{Kernel, KernelRecord};
 use crate::{
-    acis, appearance, container, dialect, document_properties, feature_objects, frame, history,
-    image_data, kernel, legacy, parasolid, placement, pmi_draft, preview, shared_objects, tree,
-    units, vba,
+    acis, animation, appearance, container, dialect, document_properties, feature_objects, frame,
+    history, image_data, kernel, legacy, parasolid, placement, pmi_draft, preview, shared_objects,
+    tree, units, vba,
 };
 use cadmpeg_ir::design::units::UnitSystem;
 use cadmpeg_ir::ids::MassPropertiesId;
@@ -252,12 +255,13 @@ pub(crate) fn decode(
         && bodies.features.is_empty()
     {
         let mut source_fidelity = SourceFidelity::new(digest);
-        losses.extend(GivenUpPart::commit_all(
+        GivenUpPart::commit_all(
             bodies.given_up,
             ctx,
             &mut ir,
             &mut source_fidelity,
-        )?);
+            &mut losses,
+        )?;
         let mut decoded = Decoded {
             ir,
             body: {
@@ -289,8 +293,12 @@ fn optional_last(
     if ctx.container_only() {
         return Ok(());
     }
-    appearance::project(ctx, snapshot, result_bodies, &mut decoded.ir)?;
-    shared_objects::project(ctx, snapshot, &mut decoded.ir)?;
+    let pad_decoded = appearance::project(ctx, snapshot, result_bodies, &mut decoded.ir)?;
+    let shared_decoded = shared_objects::project(ctx, snapshot, &mut decoded.ir)?;
+    if pad_decoded || shared_decoded {
+        mark_partial_streams(&mut decoded.body.losses, pad_decoded, shared_decoded);
+    }
+    animation::project(ctx, snapshot, &mut decoded.body.losses)?;
     pmi_draft::project(ctx, snapshot, &mut decoded.body.losses)?;
     preview::project(ctx, snapshot, &mut decoded.ir, &mut decoded.body.losses)?;
     image_data::project(ctx, snapshot, &mut decoded.ir, &mut decoded.body.losses)?;
@@ -369,7 +377,9 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> LossNote {
         AsmLoss::RecordRetained(_) | AsmLoss::RecordsUnread(_) => {
             IronCadLossCode::BodyRecordsRetained
         }
-        AsmLoss::UnmappedSupportChart { .. } => IronCadLossCode::GeometrySupportChartUnresolved,
+        AsmLoss::UnmappedSupportChart { .. } | AsmLoss::SupportPcurveDropped { .. } => {
+            IronCadLossCode::GeometrySupportChartUnresolved
+        }
     };
     code.note(loss.to_string())
 }
@@ -462,12 +472,7 @@ fn transfer(
         && ir.geometry.points.is_empty()
         && ir.geometry.faces.is_empty());
     let mut source_fidelity = SourceFidelity::with_annotations(annotations.build(), digest);
-    losses.extend(GivenUpPart::commit_all(
-        given_up,
-        ctx,
-        &mut ir,
-        &mut source_fidelity,
-    )?);
+    GivenUpPart::commit_all(given_up, ctx, &mut ir, &mut source_fidelity, &mut losses)?;
     let spans: Option<Vec<ResultSpan>> = results
         .iter()
         .map(|(ordinal, _)| scene.record_spans.get(*ordinal).copied().flatten())
@@ -1507,13 +1512,15 @@ fn part_properties(
             PropertyValue::Text(text) => Some(AttributeValue::String(text.clone())),
         };
         ir.model.attributes.push(SourceAttribute {
-            id: AttributeId::compose(
-                &cadmpeg_ir::identity_namespace!("ironcad", "model", "attribute"),
-                IdentityKey::from(rank).dash(index),
-            ),
-            target: AttributeTarget::ProductDefinition(definition.id.clone()).into(),
-            name: name.clone(),
             values: vec![value],
+            ..SourceAttribute::new(
+                AttributeId::compose(
+                    &cadmpeg_ir::identity_namespace!("ironcad", "model", "attribute"),
+                    IdentityKey::from(rank).dash(index),
+                ),
+                AttributeTarget::ProductDefinition(definition.id.clone()).into(),
+                name.clone(),
+            )
         });
     }
     Ok(())
@@ -1589,6 +1596,7 @@ fn scene_streams(snapshot: &CompoundSnapshot<'_>, losses: &mut Vec<LossNote>) {
             PUBLIC_ACCESS,
             DOCUMENT_DATA,
             SHAPE_CONTENTS,
+            ANIMATION,
             PREVIEW,
             IMAGE_DATA,
             PMI_DRAFT_DB,
@@ -1611,6 +1619,28 @@ fn scene_streams(snapshot: &CompoundSnapshot<'_>, losses: &mut Vec<LossNote>) {
             stream.path(),
             stream.logical_size()
         )));
+    }
+}
+
+fn mark_partial_streams(losses: &mut [LossNote], pad_decoded: bool, shared_decoded: bool) {
+    let pending_code = IronCadLossCode::SceneStreamsPending.note("").code;
+    for loss in losses.iter_mut() {
+        if loss.code != pending_code {
+            continue;
+        }
+        let is_pad = pad_decoded
+            && loss
+                .message
+                .starts_with(&format!("stream `{PUBLIC_ACCESS_DATA}` of "));
+        let is_shared = shared_decoded
+            && loss
+                .message
+                .starts_with(&format!("stream `{SHARED_OBJECTS}` of "));
+        if is_pad || is_shared {
+            if let Some(prefix) = loss.message.strip_suffix(" is not decoded") {
+                loss.message = format!("{prefix} is decoded in part");
+            }
+        }
     }
 }
 

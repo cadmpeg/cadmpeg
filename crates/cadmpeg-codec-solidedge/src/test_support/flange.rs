@@ -66,6 +66,8 @@ pub(crate) struct FlangeSpec {
     pub(crate) edge_length: f64,
     pub(crate) extra_edge_records: usize,
     pub(crate) unread_edge_records: usize,
+    /// Records that the proxy counts and does not hold.
+    pub(crate) lost_edge_records: usize,
 }
 
 impl Default for FlangeSpec {
@@ -100,6 +102,7 @@ impl Default for FlangeSpec {
             edge_length: 0.04,
             extra_edge_records: 0,
             unread_edge_records: 0,
+            lost_edge_records: 0,
         }
     }
 }
@@ -110,8 +113,10 @@ fn proxy_body(spec: &FlangeSpec) -> Vec<u8> {
     // The geometry class identifier ends at `base - 2` and the geometry kind
     // byte of a straight edge precedes the start point (§7.6).
     let tail = [0xce, 0x11, 0x9a, 0x5e, 0x08, 0x00, 0x36, 0x9b, 0x41, 0x02];
-    let total_records =
-        u32::try_from(1 + spec.extra_edge_records + spec.unread_edge_records).unwrap();
+    let total_records = u32::try_from(
+        1 + spec.extra_edge_records + spec.unread_edge_records + spec.lost_edge_records,
+    )
+    .unwrap();
     body[base - 17 - 8 - 9..base - 17 - 8 - 5].copy_from_slice(&total_records.to_le_bytes());
     body[base - 11 - 8..base - 1 - 8].copy_from_slice(&tail);
     body[base - 1 - 8] = 3;

@@ -6,17 +6,26 @@
     clippy::uninlined_format_args
 )]
 
+mod carrier_records;
+mod chamfer_lists;
+mod coil_extents;
 mod combine_list_prologue;
+mod copy_paste_component;
 mod derived_instance;
 mod draft_flags;
+mod extrude_refusals;
+mod fixed_lanes;
 mod flange;
 mod full_rounds;
 mod history_admission;
+mod joint_origin_frames;
 mod labeled_tail;
 mod marked_symmetric_revolve;
 mod move_scope_matrix;
+mod path_pattern_settings;
 mod surfaces;
 mod typed_boolean_revolve;
+mod zero_body_frames;
 
 fn parse_revolve_scope(
     bytes: &[u8],
@@ -39,4 +48,24 @@ fn parse_revolve_scope(
     .expect("Revolve scope");
     scope.id = format!("{stream}:design-parameter-scope#0");
     scope
+}
+
+/// Appends the fixed scalar `record` of `scope` and the header that pairs with
+/// it, and gives the offset of its value.
+pub(super) fn push_fixed_scalar(
+    bytes: &mut Vec<u8>,
+    record: u32,
+    scope: u32,
+    ordinal: u8,
+    value: f64,
+) -> u64 {
+    let start = bytes.len();
+    crate::test_support::indexed_header(bytes, *b"311", record);
+    bytes.resize(start + 100, 0);
+    bytes[start + 19..start + 25].copy_from_slice(&[1, 1, 0, 0, 0, 1]);
+    bytes[start + 25..start + 29].copy_from_slice(&scope.to_le_bytes());
+    bytes[start + 35] = ordinal;
+    bytes[start + 40..start + 48].copy_from_slice(&value.to_le_bytes());
+    crate::test_support::indexed_header(bytes, *b"263", record);
+    cadmpeg_core::decode::u64_from_index(start + 40)
 }

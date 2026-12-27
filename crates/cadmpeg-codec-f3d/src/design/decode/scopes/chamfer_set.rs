@@ -1,22 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Chamfer set lists named by the prefix of a parameter-owned `Chamfer` scope.
 
-use super::shared_frames::{distinct_marked_references, Members};
+use super::chamfer_specification::chamfer_specification;
+use super::fixed_parameters::exact_fixed_chamfer_parameters;
+use super::shared_frames::{
+    distinct_marked_references, treatment_scope_prologue, zero_run_end, Members,
+};
 use crate::design::decode::scope_tables::{
     member_byte_of_version, single_version, SCOPE_MEMBER_TYPE,
 };
-use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
-use crate::layout::chamfer_scope_prologue as prologue;
 use crate::layout::chamfer_set_head as head;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::View;
 use cadmpeg_f3d_native::records::entity_header::SegmentType;
 use cadmpeg_f3d_native::records::feature::chamfer_set::{
-    ChamferSetLayout, DesignChamferCornerType, DesignChamferSet, DesignChamferSetList,
-    DesignChamferSetSpec,
+    ChamferSetLayout, DesignChamferCornerType, DesignChamferScope, DesignChamferSet,
+    DesignChamferSetList, DesignChamferSetSpec,
 };
-use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::parameters::DesignParameterOwner;
 use cadmpeg_ir::report::loss::LossNote;
@@ -92,25 +94,57 @@ struct ListLayout {
     set: ChamferSetLayout,
 }
 
-pub(super) fn chamfer_set_list(
+/// The statement of a Chamfer scope: its set list, or else the specification
+/// that the forms without a set list store, and its fixed lanes.
+pub(super) fn chamfer_statement(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    scope: &DesignParameterScope,
+    versions: ChamferVersions,
+    parameter_owners: &[DesignParameterOwner],
+    losses: &mut Vec<LossNote>,
+) -> DesignChamferScope {
+    let sets = chamfer_set_list(bytes, records, scope, versions, losses);
+    let specification = match sets {
+        Some(_) => None,
+        None => chamfer_specification(bytes, scope, parameter_owners),
+    };
+    let specs = sets
+        .iter()
+        .flat_map(|list| list.sets.iter().map(|set| set.spec))
+        .chain(specification.iter().map(|stated| stated.spec));
+    let fixed = exact_fixed_chamfer_parameters(bytes, records, scope, parameter_owners, specs);
+    if scope.kind() == DesignFeatureKind::Chamfer
+        && sets.is_none()
+        && specification.is_none()
+        && fixed.is_none()
+    {
+        losses.push(crate::loss::F3dLossCode::FeatureChamferSetListUnread.note(format!(
+            "Chamfer {} stores a set list that no known layout reads, or that more than one layout reads; its sets, corner type, and tangent chain are not decoded.",
+            scope.id
+        )));
+    }
+    DesignChamferScope {
+        fixed,
+        sets,
+        specification,
+    }
+}
+
+fn chamfer_set_list(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
     versions: ChamferVersions,
     losses: &mut Vec<LossNote>,
 ) -> Option<DesignChamferSetList> {
-    if design_feature_family(&scope.kind()) != Some(DesignFeatureFamily::Chamfer) {
-        return None;
-    }
-    let start = usize::try_from(scope.byte_offset()).ok()?;
-    let end = start.checked_add(usize::try_from(scope.frame_length()).ok()?)?;
-    let frame = bytes.get(start..end)?;
+    let prologue = treatment_scope_prologue(bytes, scope, DesignFeatureFamily::Chamfer)?;
     let known = versions.layout().and_then(|layout| {
         set_list(
             bytes,
             records,
             scope,
-            frame,
+            prologue,
             layout.zero_bytes,
             &[layout.set],
         )
@@ -123,7 +157,7 @@ pub(super) fn chamfer_set_list(
                 bytes,
                 records,
                 scope,
-                frame,
+                prologue,
                 zero_bytes,
                 &ChamferSetLayout::ALL,
             )
@@ -173,18 +207,10 @@ fn set_list(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
-    frame: &[u8],
+    (frame, mut cursor): (&[u8], usize),
     zero_bytes: usize,
     layouts: &[ChamferSetLayout],
 ) -> Option<DesignChamferSetList> {
-    if frame.get(prologue::ZERO_RUN_9..prologue::PROLOGUE_BYTE)? != [0; 9] {
-        return None;
-    }
-    let mut cursor = match *frame.get(prologue::PROLOGUE_BYTE)? {
-        0 => prologue::LEN,
-        1 if View::u32_le_at(frame, prologue::LEN)? == 0 => prologue::LEN + 4,
-        _ => return None,
-    };
     let corner_type = match View::u32_le_at(frame, cursor)? {
         1 => DesignChamferCornerType::Chamfer,
         2 => DesignChamferCornerType::Miter,
@@ -192,14 +218,7 @@ fn set_list(
         _ => return None,
     };
     cursor += 4;
-    if frame
-        .get(cursor..cursor + zero_bytes)?
-        .iter()
-        .any(|byte| *byte != 0)
-    {
-        return None;
-    }
-    cursor += zero_bytes;
+    cursor = zero_run_end(frame, cursor, zero_bytes)?;
     let flag = match *frame.get(cursor)? {
         0 => false,
         1 => true,

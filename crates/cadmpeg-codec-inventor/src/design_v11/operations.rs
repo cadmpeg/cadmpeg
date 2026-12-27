@@ -48,30 +48,11 @@ pub(super) fn project(
     }
     let arrangements = cadmpeg_ir::design::regions::Arrangements::default();
     let curves = reads.sketches.curve_entities();
-    let records = cadmpeg_core::decode::unique_index(records.iter().map(|r| (r.id(), r)));
-    let patterns = cadmpeg_core::decode::unique_index(patterns.iter().map(|r| (r.id(), r)));
+    let records = crate::record_identity::records_by_id(records);
+    let patterns = crate::record_identity::records_by_id(patterns);
     let property_records = properties;
-    let properties = cadmpeg_core::decode::unique_index(properties.iter().map(|property| {
-        (
-            (
-                property.identity.segment_token.as_str(),
-                property.identity.record_ordinal,
-            ),
-            property,
-        )
-    }));
-    let parameters = cadmpeg_core::decode::unique_index(parameters.iter().map(|p| {
-        (
-            (p.identity.segment_token.as_str(), p.identity.record_ordinal),
-            p,
-        )
-    }));
-    let values = cadmpeg_core::decode::unique_index(
-        reads
-            .parameters
-            .iter()
-            .map(|parameter| (parameter.native_ref.as_str(), &parameter.id)),
-    );
+    let properties = crate::record_identity::record_index(properties);
+    let parameters = crate::design::ParameterIndex::new(parameters, reads.parameters);
     let tolerances = ir.tolerances;
     for (node, recorded) in reads.nodes.stated() {
         let index = ir
@@ -105,23 +86,12 @@ pub(super) fn project(
                 node.id
             )));
         }
-        let mut definition = FeatureDefinition {
-            operation,
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        };
+        let mut definition = FeatureDefinition::new(operation);
         if let Some(record) = records.get(&node.record).and_then(Option::as_ref) {
             let named = |reference: crate::pmdc::PmDcReference| {
-                let ordinal = reference.record_ordinal()?;
-                let parameter = parameters
-                    .get(&(record.identity.segment_token.as_str(), ordinal))?
-                    .as_ref()?;
-                values
-                    .get(parameter.id().as_str())?
-                    .as_ref()
-                    .copied()
-                    .cloned()
+                let token = record.identity.segment_token.as_str();
+                let read = parameters.at(token, reference.record_ordinal()?)?;
+                Some(read.id.clone())
             };
             let binding = |slot: usize| {
                 if slot == 6
@@ -272,8 +242,8 @@ pub(super) fn project(
                 (recorded, &mut definition.operation)
             {
                 for (face, (_, _, native)) in shell.faces.iter_mut().zip(overrides) {
-                    if let Some(Some(id)) = values.get(native.as_str()) {
-                        face.thickness = Some(Dimension::Parameter((*id).clone()));
+                    if let Some(read) = parameters.read(native) {
+                        face.thickness = Some(Dimension::Parameter(read.id.clone()));
                     }
                 }
             }
@@ -313,14 +283,8 @@ pub(super) fn project(
         if let Some(pattern) = patterns.get(&node.record).and_then(Option::as_ref) {
             let binding = |slot: usize| {
                 let ordinal = pattern.property_slots.get(slot)?.record_ordinal()?;
-                let parameter = parameters
-                    .get(&(pattern.identity.segment_token.as_str(), ordinal))?
-                    .as_ref()?;
-                values
-                    .get(parameter.id().as_str())?
-                    .as_ref()
-                    .copied()
-                    .cloned()
+                let read = parameters.at(pattern.identity.segment_token.as_str(), ordinal)?;
+                Some(read.id.clone())
             };
             if bind_pattern_pitches(
                 &mut definition.operation,
@@ -346,7 +310,7 @@ pub(super) fn project(
         if let (Operation::Fillet { sets }, FeatureOperation::Fillet(fillet)) =
             (recorded, &mut definition.operation)
         {
-            bind_stations(fillet, sets, |native| values.get(native).copied().flatten());
+            bind_stations(fillet, sets, |native| Some(&parameters.read(native)?.id));
             losses.extend(station_losses(&node.id, sets));
         }
         target.definition = definition;

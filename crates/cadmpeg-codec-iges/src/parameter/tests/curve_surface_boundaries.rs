@@ -24,7 +24,7 @@ fn multiple_valid_trailing_pointer_group_boundaries_are_ambiguous() {
         2
     );
     assert_eq!(analysis.valid_candidate_count(), 2);
-    assert!(analysis.groups().is_none());
+    assert!(analysis.pointer_groups().is_none());
 }
 
 #[test]

@@ -9,9 +9,10 @@ use cadmpeg_ir::units::UnitVector3;
 
 use super::operand::{allow_multi, Links, ReadMultiFace, ReadProfile};
 use super::{
-    bool_selector, enumeration_label, enumeration_selector, frame_axis_reference, property,
-    scalar_named, unsigned_selector, DesignReferenceGraph, PropertyRecord,
+    bool_selector, enumeration_label, enumeration_selector, frame_axis_reference, scalar_named,
+    unsigned_selector, DesignReferenceGraph, PropertyRecord,
 };
+use crate::native::property;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct ReadCenters {

@@ -4,14 +4,15 @@
 //! that the reader takes from that form, and the name and the density of its
 //! material, written as CAx-IF material properties.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
 use cadmpeg_ir::physics::{MassProperties, PhysicalMaterial, PhysicsTarget};
 
+use super::charges::{Charged, Charges};
 use super::Builder;
-use crate::loss::StepLossCode;
-use crate::writer::{refs, string, Emitter, Ref};
+use crate::loss::{told, StepLossCode};
+use crate::writer::{string, Emitter, Ref};
 use crate::StepSchema;
 
 /// The property names that the reader does not take as those of an attribute.
@@ -26,13 +27,25 @@ const RESERVED_NAMES: [&str; 4] = [
 /// attributes of parts.
 const USER_ATTRIBUTE: &str = "step:data:user_attribute#";
 
-/// The records that are not written, or written in part, by what is lost.
-#[derive(Default)]
-struct Charges<'a>(BTreeMap<&'static str, BTreeSet<&'a str>>);
+impl Charged for MassProperties {
+    const NOUN: &'static str = "mass property record(s)";
+    const OMITTED: StepLossCode = StepLossCode::MaterialPropertyNotWritten;
+    const REDUCED: StepLossCode = StepLossCode::MaterialPropertyNotWritten;
+    const ASSUMED: StepLossCode = StepLossCode::MaterialPropertyNotWritten;
 
-impl<'a> Charges<'a> {
-    fn add(&mut self, what: &'static str, id: &'a str) {
-        self.0.entry(what).or_default().insert(id);
+    fn id(&self) -> &str {
+        self.id.as_str()
+    }
+}
+
+impl Charged for PhysicalMaterial {
+    const NOUN: &'static str = "material record(s)";
+    const OMITTED: StepLossCode = StepLossCode::MaterialPropertyNotWritten;
+    const REDUCED: StepLossCode = StepLossCode::MaterialPropertyNotWritten;
+    const ASSUMED: StepLossCode = StepLossCode::MaterialPropertyNotWritten;
+
+    fn id(&self) -> &str {
+        self.id.as_str()
     }
 }
 
@@ -90,14 +103,12 @@ impl Builder<'_> {
             }
         }
         for (why, properties) in omitted {
-            self.loss(
+            self.losses.extend(told(
                 StepLossCode::ProductBomPropertyOmitted,
-                format!(
-                    "{} product BOM property value(s) were not represented in STEP; {why}: {}",
-                    properties.len(),
-                    properties.join(", ")
-                ),
-            );
+                "product BOM property value(s)",
+                &format!("were not represented in STEP; {why}"),
+                properties,
+            ));
         }
     }
 
@@ -107,16 +118,12 @@ impl Builder<'_> {
     fn emit_user_attributes(&mut self, context: Ref) {
         let ir = self.ir;
         for attribute in &ir.model.attributes {
-            let target = &attribute.target;
-            let AttributeTarget::ProductDefinition(definition) = &target.entity else {
+            let Some(AttributeTarget::ProductDefinition(definition)) = attribute.target.current()
+            else {
                 continue;
             };
             let name = attribute.name.as_str();
-            if !attribute.id.as_str().starts_with(USER_ATTRIBUTE)
-                || target.path.is_some()
-                || target.state.is_some()
-                || name.trim().is_empty()
-            {
+            if !attribute.id.as_str().starts_with(USER_ATTRIBUTE) || name.trim().is_empty() {
                 continue;
             }
             let (entity, value) = match &attribute.values[..] {
@@ -209,7 +216,6 @@ impl Builder<'_> {
         let mut named = HashSet::new();
         let mut unit = None;
         for mass in &ir.model.mass_properties {
-            let id = mass.id.as_str();
             let material = mass.material.as_ref();
             let material = material.and_then(|material| materials.get(material.as_str()).copied());
             let has_material_value = material.is_some_and(|material| {
@@ -222,14 +228,14 @@ impl Builder<'_> {
             let of_material = mass.density.is_some() || has_material_value;
             let definition = match self.material_definitions(mass) {
                 Ok((definition, _)) if of_material && !stated.insert(definition) => {
-                    Err("were not written to STEP; another record states the material of their product definition")
+                    Err("another record states the material of their product definition")
                 }
                 other => other,
             };
             let written = match definition {
                 Ok((_, written)) => written,
                 Err(why) => {
-                    charges.add(why, id);
+                    charges.not_written(mass, why);
                     continue;
                 }
             };
@@ -237,71 +243,47 @@ impl Builder<'_> {
             if has_material_value {
                 named.extend(material.map(|material| material.id.as_str()));
             } else if mass.material.is_some() {
-                charges.add("refer to a material without a writable name or density", id);
+                charges.reduced(
+                    mass,
+                    "their material, which has no name or density to write",
+                );
             }
             let general = material.and_then(|material| material.density);
             if mass.density.is_some() && general.is_some() && mass.density != general {
-                charges.add(
-                    "were written to STEP without the density of their material, \
-                     from which that of the part differs",
-                    id,
+                charges.reduced(
+                    mass,
+                    "the density of their material, from which that of the part differs",
                 );
             }
             for (states, what) in [
-                (
-                    mass.mass.is_some(),
-                    "state a mass, which was not written to STEP",
-                ),
-                (
-                    mass.center_of_mass.is_some(),
-                    "state a centre of mass, which was not written to STEP",
-                ),
-                (
-                    mass.inertia.is_some(),
-                    "state moments of inertia, which were not written to STEP",
-                ),
+                (mass.mass.is_some(), "their mass"),
+                (mass.center_of_mass.is_some(), "their centre of mass"),
+                (mass.inertia.is_some(), "their moments of inertia"),
             ] {
                 if states {
-                    charges.add(what, id);
+                    charges.reduced(mass, what);
                 }
             }
         }
+        self.charge(&charges);
+        let mut charges = Charges::default();
         for material in &ir.model.physical_materials {
-            let id = material.id.as_str();
-            if named.contains(id) {
-                if material
-                    .name
-                    .as_deref()
-                    .is_some_and(|name| name.trim().is_empty())
-                {
-                    charges.add("were written to STEP without their empty material name", id);
-                }
-                if material.static_friction.is_some()
-                    || material.dynamic_friction.is_some()
-                    || material.restitution.is_some()
-                {
-                    charges.add(
-                        "were written to STEP without their coefficients of friction and restitution",
-                        id,
-                    );
-                }
-            } else {
-                charges.add(
-                    "were not written to STEP; no written product definition is made of them",
-                    id,
-                );
+            if !named.contains(material.id.as_str()) {
+                charges.not_written(material, "no written product definition is made of them");
+                continue;
+            }
+            let name = material.name.as_deref();
+            if name.is_some_and(|name| name.trim().is_empty()) {
+                charges.reduced(material, "their empty material name");
+            }
+            if material.static_friction.is_some()
+                || material.dynamic_friction.is_some()
+                || material.restitution.is_some()
+            {
+                charges.reduced(material, "their coefficients of friction and restitution");
             }
         }
-        for (what, ids) in charges.0 {
-            self.loss(
-                StepLossCode::MaterialPropertyNotWritten,
-                format!(
-                    "{} material or mass property record(s) {what}: {}",
-                    ids.len(),
-                    super::pmi::listed(ids)
-                ),
-            );
-        }
+        self.charge(&charges);
     }
 
     /// The definition of the document that `mass` describes, and its
@@ -311,20 +293,18 @@ impl Builder<'_> {
         mass: &'m MassProperties,
     ) -> Result<(&'m str, Vec<Ref>), &'static str> {
         if self.schema == StepSchema::Ap203Edition1 {
-            return Err("were not written to STEP; AP203 edition 1 has no material property");
+            return Err("AP203 edition 1 has no material property");
         }
         let target = &mass.target;
         let PhysicsTarget::Definition { definition } = &target.entity else {
-            return Err("were not written to STEP; their target is no product definition");
+            return Err("their target is no product definition");
         };
-        if target.path.is_some() || target.state.is_some() {
-            return Err(
-                "were not written to STEP; their target is one instance or one state of a product definition",
-            );
+        if target.current().is_none() {
+            return Err("their target is one instance or one state of a product definition");
         }
         let written = self.written_definitions(definition.as_str());
         if written.is_empty() {
-            return Err("were not written to STEP; their product definition is not written");
+            return Err("their product definition is not written");
         }
         Ok((definition.as_str(), written))
     }
@@ -375,11 +355,7 @@ impl Builder<'_> {
             "( MASS_UNIT() NAMED_UNIT(*) SI_UNIT(.KILO.,.GRAM.) )",
         );
         let length = self.emit_length_unit();
-        let elements = [(mass, "1."), (length, "-3.")].map(|(unit, exponent)| {
-            self.emitter
-                .emit("DERIVED_UNIT_ELEMENT", &format!("{unit},{exponent}"))
-        });
-        let unit = self.emitter.emit("DERIVED_UNIT", &refs(&elements));
+        let unit = self.emit_derived_unit(&[(mass, 1), (length, -3)]);
         *slot = Some(unit);
         unit
     }

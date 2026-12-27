@@ -289,10 +289,8 @@ pub(super) fn threads<'a>(
 
 fn standard(profile: Option<&str>, designation: &str) -> Option<StandardSize> {
     Some(StandardSize {
-        standard: NonBlankString::new(profile?)?,
-        kind: None,
         size: Some(Dimension::Literal(NonBlankString::new(designation)?)),
-        class: None,
+        ..StandardSize::new(NonBlankString::new(profile?)?)
     })
 }
 

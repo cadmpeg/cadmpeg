@@ -127,7 +127,7 @@ impl<'a> Package<'a> {
     /// Repeated ZIP central entry names are retained; identical duplicates
     /// produce no loss, while differing duplicates are recorded.
     pub(crate) fn open(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Self, CodecError> {
-        if stream::has_comment(root.window()) {
+        if stream::declared_version(root).is_some() {
             return Ok(Self::RawModel { model: root });
         }
         let prefix_bytes = if has_archive_prefix(root.window()) {

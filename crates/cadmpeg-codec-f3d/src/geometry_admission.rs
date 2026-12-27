@@ -9,6 +9,7 @@ use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_ir::geometry::curve_payloads::SpringCurvePayload;
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::surface_curves::SpringLayout;
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
@@ -164,7 +165,7 @@ pub(crate) fn check_spring_candidate(
     let ProceduralCurveDefinition::Spring(spring) = curve.definition() else {
         return Ok(None);
     };
-    let sides = cadmpeg_ir::validate::geometry_consistency::cache_support_endpoint_failures(
+    let sides = cadmpeg_ir::eval::carrier_ends::cache_support_endpoint_failures(
         ctx,
         index,
         owner,
@@ -236,32 +237,15 @@ pub(crate) fn project_line_endpoints(
 }
 
 fn project_edges(ir: &mut CadIr) -> Result<Vec<Projection>, CodecError> {
-    let curves = ir
-        .geometry
-        .curves
-        .iter()
-        .filter_map(|curve| line(curve).map(|line| (curve.id.as_str(), line)))
-        .collect::<FastMap<_, _>>();
-    let vertices = ir
-        .geometry
-        .vertices
-        .iter()
-        .map(|vertex| (vertex.id.as_str(), vertex))
-        .collect::<FastMap<_, _>>();
-    let points = ir
-        .geometry
-        .points
-        .iter()
-        .map(|point| (point.id.as_str(), point))
-        .collect::<FastMap<_, _>>();
+    let records = TopologyRecords::new(&ir.geometry);
     let linear = ir.tolerances.linear.get();
     let project_one = |edge: &cadmpeg_ir::topology::Edge| {
-        let line = edge.curve().and_then(|id| curves.get(id.as_str()).copied());
+        let line = (edge.curve()).and_then(|id| line(records.curves(id.as_str())?));
         let ends = edge.ends.as_ref().map(|ends| {
             [&ends.start, &ends.end].map(|id| {
-                vertices
-                    .get(id.as_str())
-                    .map(|vertex| (*vertex, points.get(vertex.point.as_str()).copied()))
+                records
+                    .vertices(id.as_str())
+                    .map(|vertex| (vertex, records.points(vertex.point.as_str())))
             })
         });
         compute_edge_projection(edge, linear, line, ends.unwrap_or_default())

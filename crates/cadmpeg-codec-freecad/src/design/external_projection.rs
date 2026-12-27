@@ -13,20 +13,20 @@ use std::collections::HashMap;
 use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::{Curve, SolvedCurveGeometry};
+use cadmpeg_ir::geometry::SolvedCurveGeometry;
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
-use cadmpeg_ir::topology::{Edge, Point, Vertex};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FinitePoint2;
 
 use super::sketch_curve::SketchCurve;
 
+use crate::brep::topology_transfer::TopologyOccurrence;
 use crate::brep::ShapePayloadMeta;
 use crate::native::PropertyRecord;
 use crate::product::ParentMap;
-use crate::topology_transfer::TopologyOccurrence;
 
 /// Minimum projected segment length in millimetres treated as a line rather
 /// than a degenerate point.
@@ -79,10 +79,7 @@ pub(super) struct ExternalShapes<'a> {
     edges: HashMap<(&'a str, usize), Option<&'a str>>,
     vertices: HashMap<(&'a str, usize), Option<&'a str>>,
     placements: HashMap<&'a str, Option<Transform>>,
-    edge_records: HashMap<&'a str, &'a Edge>,
-    vertex_records: HashMap<&'a str, &'a Vertex>,
-    point_records: HashMap<&'a str, &'a Point>,
-    curve_records: HashMap<&'a str, &'a Curve>,
+    records: TopologyRecords<'a>,
 }
 
 impl<'a> ExternalShapes<'a> {
@@ -101,10 +98,7 @@ impl<'a> ExternalShapes<'a> {
             edges: HashMap::new(),
             vertices: HashMap::new(),
             placements: HashMap::new(),
-            edge_records: HashMap::new(),
-            vertex_records: HashMap::new(),
-            point_records: HashMap::new(),
-            curve_records: HashMap::new(),
+            records: TopologyRecords::new(&ir.geometry),
         };
         let has_uncached_external = properties
             .iter()
@@ -112,18 +106,14 @@ impl<'a> ExternalShapes<'a> {
         if !has_uncached_external {
             return index;
         }
-        let mut shape_counts = HashMap::<&str, usize>::new();
-        for property in properties {
-            if property.name == "Shape" && property.type_name == "Part::PropertyPartShape" {
-                *shape_counts.entry(property.owner.as_str()).or_insert(0) += 1;
-                index
-                    .shape_property
-                    .insert(property.owner.as_str(), property.id.as_str());
-            }
-        }
-        index
-            .shape_property
-            .retain(|owner, _| shape_counts.get(owner) == Some(&1));
+        index.shape_property = cadmpeg_core::decode::unique_entries(
+            properties
+                .iter()
+                .filter(|property| {
+                    property.name == "Shape" && property.type_name == "Part::PropertyPartShape"
+                })
+                .map(|property| (property.owner.as_str(), property.id.as_str())),
+        );
 
         for occurrence in occurrences {
             let id = occurrence.topology_id.as_str();
@@ -160,27 +150,6 @@ impl<'a> ExternalShapes<'a> {
             let placement = body.transform.unwrap_or_else(Transform::identity);
             insert_consistent(&mut index.placements, *property, placement);
         }
-        let geometry = &ir.geometry;
-        index.edge_records = geometry
-            .edges
-            .iter()
-            .map(|edge| (edge.id.as_str(), edge))
-            .collect();
-        index.vertex_records = geometry
-            .vertices
-            .iter()
-            .map(|vertex| (vertex.id.as_str(), vertex))
-            .collect();
-        index.point_records = geometry
-            .points
-            .iter()
-            .map(|point| (point.id.as_str(), point))
-            .collect();
-        index.curve_records = geometry
-            .curves
-            .iter()
-            .map(|curve| (curve.id.as_str(), curve))
-            .collect();
         index
     }
 
@@ -214,8 +183,8 @@ impl<'a> ExternalShapes<'a> {
     }
 
     fn vertex_position(&self, vertex_id: &str, placement: Transform) -> Option<Point3> {
-        let vertex = self.vertex_records.get(vertex_id)?;
-        let point = self.point_records.get(vertex.point.as_str())?;
+        let vertex = self.records.vertices(vertex_id)?;
+        let point = self.records.points(vertex.point.as_str())?;
         Some(placement.apply_point(point.position().get())?.get())
     }
 
@@ -241,8 +210,8 @@ impl<'a> ExternalShapes<'a> {
         frame: &FrameValue,
     ) -> Option<SketchCurve> {
         let edge_id = (*self.edges.get(&(property, number))?)?;
-        let edge = self.edge_records.get(edge_id)?;
-        let curve = self.curve_records.get(edge.curve()?.as_str())?;
+        let edge = self.records.edges(edge_id)?;
+        let curve = self.records.curves(edge.curve()?.as_str())?;
         let solved = curve.geometry.solved()?.flattened()?;
         match solved.as_ref() {
             SolvedCurveGeometry::Line(_) => {

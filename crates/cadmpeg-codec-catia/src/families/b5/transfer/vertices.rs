@@ -121,7 +121,7 @@ pub(super) fn emit_vertices(
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
     graph: &B5Graph,
     plan: &TransferPlan,
-    admission: &mut crate::families::FamilyEntityAdmission<'_, '_>,
+    admission: &mut crate::admission::FamilyEntityAdmission<'_, '_>,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let used_vertices = &plan.used_vertices;
     for (index, coordinates) in graph.vertices.raw_points().iter().enumerate() {
@@ -146,11 +146,7 @@ pub(super) fn emit_vertices(
         annotations.exactness(&vertex_id, Exactness::ByteExact);
         annotations.derived(&vertex_id, "point")?;
         admission.charge()?;
-        ir.geometry.vertices.push(Vertex {
-            id: vertex_id,
-            point: point_id,
-            tolerance: None,
-        });
+        ir.geometry.vertices.push(Vertex::new(vertex_id, point_id));
     }
     for (rank, vertex) in graph.vertices.logical_vertices().iter().enumerate() {
         let index = graph.vertices.raw_points().len() + rank;
@@ -178,9 +174,8 @@ pub(super) fn emit_vertices(
         annotations.derived(&vertex_id, "point")?;
         admission.charge()?;
         ir.geometry.vertices.push(Vertex {
-            id: vertex_id,
-            point: point_id,
             tolerance: graph.vertex_gaps.get(&vertex.object_id).copied(),
+            ..Vertex::new(vertex_id, point_id)
         });
     }
     Ok(())

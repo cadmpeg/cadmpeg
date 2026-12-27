@@ -46,10 +46,9 @@ fn circle() -> PcurveGeometry {
 
 fn use_over(range: Option<[f64; 2]>) -> PcurveUse {
     PcurveUse {
-        pcurve: PcurveId::mint("test:model:pcurve#use").expect("identity grammar"),
-        isoparametric: None,
         parameter_range: range
             .map(|range| DirectedParameterRange::new(range).expect("a directed range")),
+        ..PcurveUse::new(PcurveId::mint("test:model:pcurve#use").expect("identity grammar"))
     }
 }
 

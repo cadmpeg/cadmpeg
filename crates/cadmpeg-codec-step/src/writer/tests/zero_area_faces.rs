@@ -63,10 +63,8 @@ fn seam_ring(source: &mut CadIr, loop_id: &LoopId, reversed_u: f64) -> Vec<Coedg
     let seam = EdgeId::mint("test:model:edge#seam").unwrap();
     let ends = line.ends.as_ref().unwrap();
     source.geometry.edges.push(Edge {
-        id: seam.clone(),
-        carrier: EdgeCarrier::unbounded(line.curve().cloned()),
         ends: Some(EdgeEnds::new(ends.start.clone(), ends.end.clone())),
-        tolerance: None,
+        ..Edge::new(seam.clone(), EdgeCarrier::unbounded(line.curve().cloned()))
     });
     let forward = line_pcurve("test:model:pcurve#forward", 0.0);
     let reversed = line_pcurve("test:model:pcurve#reversed", reversed_u);
@@ -77,15 +75,16 @@ fn seam_ring(source: &mut CadIr, loop_id: &LoopId, reversed_u: f64) -> Vec<Coedg
         (&down, &up, Sense::Reversed, &reversed.id),
     ] {
         source.geometry.coedges.push(Coedge {
-            id: id.clone(),
-            owner_loop: loop_id.clone(),
-            edge: seam.clone(),
-            radial_next: next.clone(),
-            sense,
-            use_curve: None,
             pcurves: vec![
                 PcurveUse::over(pcurve.clone(), [0.0, 1.0], sense == Sense::Reversed).unwrap(),
             ],
+            ..Coedge::new(
+                id.clone(),
+                loop_id.clone(),
+                seam.clone(),
+                next.clone(),
+                sense,
+            )
         });
     }
     source.geometry.pcurves.extend([forward, reversed]);
@@ -129,16 +128,13 @@ fn cube_with_a_zero_area_shell() -> CadIr {
         face: face_id.clone(),
         boundary: LoopBoundary::Ring(LoopRing::new(ring, Vec::new()).unwrap()),
     });
-    source.geometry.faces.push(Face {
-        id: face_id,
-        shell: shell_id,
+    source.geometry.faces.push(Face::new(
+        face_id,
+        shell_id,
         surface,
-        sense: Sense::Forward,
-        loops: FaceLoops::unspecified(vec![loop_id]),
-        name: None,
-        color: None,
-        tolerance: None,
-    });
+        Sense::Forward,
+        FaceLoops::unspecified(vec![loop_id]),
+    ));
     source
 }
 

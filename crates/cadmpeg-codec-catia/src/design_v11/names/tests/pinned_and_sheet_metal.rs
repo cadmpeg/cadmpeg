@@ -6,7 +6,7 @@ use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::body::Combine;
 use cadmpeg_ir::design::ops::shared::ToolDisposition;
-use cadmpeg_ir::design::options::{BooleanOp, NativeOptions};
+use cadmpeg_ir::design::options::BooleanOp;
 use cadmpeg_ir::design::selection::{Anchor, Picked};
 
 use super::*;
@@ -35,30 +35,15 @@ fn settled_names_follow_pinned_tool_bodies_without_leaking_unrelated_bodies() {
         vec![Picked::new(PickTarget::ContainerResult(tool_id.clone()))],
     )
     .expect("tools selection");
-    let combine = Feature {
-        id: combine_id.clone(),
-        name: None,
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation: FeatureOperation::Combine(Box::new(Combine {
-                target: Some(target),
-                tools,
-                op: Some(BooleanOp::Join),
-                tools_after: Some(ToolDisposition::Absorbed),
-                new_component: None,
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
-            })),
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        unstated: None,
-        native_ref: None,
-    };
+    let combine = Feature::new(
+        combine_id.clone(),
+        FeatureDefinition::new(FeatureOperation::Combine(Box::new(Combine {
+            target: Some(target),
+            op: Some(BooleanOp::Join),
+            tools_after: Some(ToolDisposition::Absorbed),
+            ..Combine::new(tools)
+        }))),
+    );
     part.design.features.push(combine);
     part.design.containers = vec![
         Container::Ordered {
@@ -93,18 +78,18 @@ fn settled_names_follow_pinned_tool_bodies_without_leaking_unrelated_bodies() {
         },
     ];
     part.design.scopes[0].current = vec![CurrentState {
-        at: Position::After(Member::Feature(combine_id)),
         bodies: vec![body_id],
-        poses: BTreeMap::new(),
-        status: EvaluationStatus::Current,
-        native_ref: None,
+        ..CurrentState::new(
+            Position::After(Member::Feature(combine_id)),
+            EvaluationStatus::Current,
+        )
     }];
     let table = |of: FeatureId| {
         NameTable::from(BTreeMap::from([(
             EntityRef::Face(face_id.clone()),
             NameEntry {
                 name: Some(generated(NameKind::Face, &of, None, None)),
-                native: None,
+                ..NameEntry::new()
             },
         )]))
     };

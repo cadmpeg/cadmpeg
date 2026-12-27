@@ -45,7 +45,7 @@ use crate::scalar::{
 };
 use crate::topology::{IncreasingParameterInterval, ParameterInterval};
 use crate::transform::{Transform, Turn};
-use crate::units::{FinitePoint2, FiniteVector, UnitVector3};
+use crate::units::{FinitePoint2, UnitVector3};
 use crate::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit, WorkBudget};
 use cadmpeg_core::CodecError;
@@ -93,6 +93,7 @@ mod analytic_partials;
 mod basis;
 mod bezier;
 pub mod canal;
+pub mod carrier_ends;
 pub mod composition_bounds;
 mod contact_track;
 mod depth;
@@ -118,7 +119,7 @@ pub use spine_rolling_ball::with_section_memo;
 pub use spine_rolling_ball::{
     exact_blend_cap_point, exact_blend_rail_point, exact_intersection_point,
     spine_rolling_ball_domain, support_geometry, surface_intersection_point_near, SectionSupport,
-    SmoothChart,
+    SmoothChart, SurfaceIntersection,
 };
 mod sweep_law;
 pub mod swept;
@@ -4489,7 +4490,7 @@ fn model_native_extrusion_point(
         u,
         construction
             .parameter_interval()
-            .map(FiniteVector::finite_components),
+            .map(IncreasingParameterInterval::finite_endpoints),
         carrier_interval,
         extrusion_directrix_reversed(construction.revision_form()),
     )
@@ -4519,7 +4520,7 @@ fn model_native_extrusion_jet(
         u,
         construction
             .parameter_interval()
-            .map(FiniteVector::finite_components),
+            .map(IncreasingParameterInterval::finite_endpoints),
         carrier_interval,
         extrusion_directrix_reversed(construction.revision_form()),
     )
@@ -4657,7 +4658,7 @@ pub(crate) fn procedural_surface_breaks(
                     u,
                     construction
                         .parameter_interval()
-                        .map(FiniteVector::finite_components),
+                        .map(IncreasingParameterInterval::finite_endpoints),
                     carrier_interval,
                     extrusion_directrix_reversed(construction.revision_form()),
                 ))

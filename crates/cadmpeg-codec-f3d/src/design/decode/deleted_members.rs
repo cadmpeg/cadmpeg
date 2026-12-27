@@ -2,6 +2,7 @@
 //! Scope references that name deleted members.
 
 use crate::container::ContainerScan;
+use crate::design::decode::scopes::shared_frames::zeros_in;
 use crate::design::decode::text::design_record_id;
 use crate::layout::record_timestamp_entry as entry;
 use crate::layout::record_timestamp_table_prefix as table;
@@ -284,7 +285,7 @@ fn raw_timestamp_table(
 ) -> Option<(u32, TimestampTable)> {
     let start = header.offset;
     let zero_run = start.checked_add(table::ZERO_RUN)?..start.checked_add(table::FIRST_MARKER)?;
-    let prefix_valid = bytes.get(zero_run)?.iter().all(|byte| *byte == 0)
+    let prefix_valid = zeros_in(bytes, zero_run)
         && *bytes.get(start.checked_add(table::FIRST_MARKER)?)? == table::FIRST_MARKER_VALUE
         && *bytes.get(start.checked_add(table::SECOND_MARKER)?)? == table::SECOND_MARKER_VALUE;
     if !prefix_valid {
@@ -321,7 +322,7 @@ fn entry_record_index(bytes: &[u8], at: usize) -> Option<(u32, usize)> {
     let index_at = at.checked_add(entry::RECORD_INDEX)?;
     let zero_run = at.checked_add(entry::ZERO_RUN)?..at.checked_add(entry::TIMESTAMP)?;
     (*bytes.get(at.checked_add(entry::MARKER)?)? == entry::MARKER_VALUE
-        && bytes.get(zero_run)?.iter().all(|byte| *byte == 0))
+        && zeros_in(bytes, zero_run))
     .then_some((View::u32_le_at(bytes, index_at)?, index_at))
 }
 

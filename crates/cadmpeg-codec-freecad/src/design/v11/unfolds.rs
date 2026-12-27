@@ -39,12 +39,7 @@ pub(super) fn after(wall: &Feature, operation: FeatureOperation) -> Result<Featu
     Ok(Feature {
         id: FeatureId::mint(format!("{}:unfold", wall.id)).map_err(CodecError::malformed)?,
         name: None,
-        definition: FeatureDefinition {
-            operation,
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
+        definition: FeatureDefinition::new(operation),
         placement: None,
         ..wall.clone()
     })
