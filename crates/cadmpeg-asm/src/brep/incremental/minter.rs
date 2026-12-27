@@ -10,8 +10,8 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::{
     AdmittedPrefix, AttributeId, BodyId, CoedgeId, CurveId, EdgeId, FaceId, Identity,
-    IdentityComponent, IdentityKey, LoopId, PcurveId, PointId, ProceduralCurveId,
-    ProceduralSurfaceId, RegionId, ShellId, SurfaceId, UnknownId, VertexId,
+    IdentityComponent, IdentityKey, LoopId, PcurveId, PointId, RegionId, ShellId, SurfaceId,
+    UnknownId, VertexId,
 };
 use cadmpeg_ir::schema::rewrite::typed::RewriteIdentities;
 
@@ -194,18 +194,6 @@ impl ScopeMinter {
     pub(crate) fn reversed_curve(&self, slot: i64) -> CurveId {
         let ns = self.brep_ns(&cadmpeg_ir::identity_component!("entity"));
         CurveId::compose(&ns, brep_key!(slot, ":reversed"))
-    }
-
-    #[inline]
-    pub(crate) fn procedural_surface(&self, slot: i64) -> ProceduralSurfaceId {
-        let ns = self.brep_ns(&cadmpeg_ir::identity_component!("procedural_surface"));
-        ProceduralSurfaceId::compose(&ns, IdentityKey::from(slot))
-    }
-
-    #[inline]
-    pub(crate) fn procedural_curve(&self, slot: i64) -> ProceduralCurveId {
-        let ns = self.brep_ns(&cadmpeg_ir::identity_component!("procedural_curve"));
-        ProceduralCurveId::compose(&ns, IdentityKey::from(slot))
     }
 
     #[inline]
