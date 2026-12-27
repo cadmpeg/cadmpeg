@@ -406,9 +406,8 @@ fn attach_wire_vertex(
     }
     if vertices.insert(fact.vertex.clone()) {
         ir.geometry.vertices.push(Vertex {
-            id: fact.vertex.clone(),
-            point: fact.point.clone(),
             tolerance: fact.tolerance,
+            ..Vertex::new(fact.vertex.clone(), fact.point.clone())
         });
         annotations.note(
             &fact.vertex,
@@ -515,10 +514,9 @@ pub(crate) fn attach_wire_topology(
                         }
                     };
                     ir.geometry.edges.push(Edge {
-                        id: edge.edge.clone(),
-                        carrier: edge.carrier.clone(),
                         ends: Some(ends),
                         tolerance,
+                        ..Edge::new(edge.edge.clone(), edge.carrier.clone())
                     });
                     annotations.note(
                         &edge.edge,
@@ -629,15 +627,9 @@ pub(crate) fn attach_wire_topology(
                 }
             } else {
                 body_slots.insert(body_fact.body.clone(), ir.geometry.bodies.len());
-                ir.geometry.bodies.push(Body {
-                    id: body_fact.body.clone(),
-                    kind: BodyKind::Wire,
-                    transform: None,
-                    name: None,
-                    color: None,
-                    visible: None,
-                    unstated: None,
-                });
+                ir.geometry
+                    .bodies
+                    .push(Body::new(body_fact.body.clone(), BodyKind::Wire));
                 annotations.note(
                     &body_fact.body,
                     stream,

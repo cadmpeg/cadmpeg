@@ -125,11 +125,7 @@ pub(super) fn state_pcurves<'ir>(
         if let Some(coedge) = coedges.get_mut(&coedge_id) {
             coedge.pcurves = pcurves
                 .iter()
-                .map(|pcurve| PcurveUse {
-                    pcurve: pcurve.id.clone(),
-                    isoparametric: None,
-                    parameter_range: None,
-                })
+                .map(|pcurve| PcurveUse::new(pcurve.id.clone()))
                 .collect();
             stated.geometry.pcurves.extend(pcurves);
         }

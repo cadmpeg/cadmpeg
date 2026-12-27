@@ -1034,7 +1034,8 @@ fn deflated_shape_records_survive_release_of_the_inflated_bytes() {
     assert_eq!(shapes["Shape.brp"], b"shape data");
     let entries = super::entry_records(&ctx, &scan, &shapes, &[]).unwrap();
     let expected = serde_json::to_vec(&entries).unwrap();
-    let (live, archived) = crate::native::entry_read::Archived::split(entries, &scan, true);
+    let (live, archived) =
+        crate::native::entry_read::Archived::split(entries, &scan.data, &scan.deflated, true);
     drop(shapes);
     assert_eq!(
         live.iter()

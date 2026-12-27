@@ -131,17 +131,8 @@ fn state_blend(ir: &mut CadIr, support: SurfaceGeometry, spine: CurveGeometry) {
         construction,
         cache: blended.geometry.solved().cloned(),
     };
-    surfaces.push(Surface {
-        id: support_id,
-        geometry: support,
-        source_object: None,
-    });
-    ir.geometry.curves.push(Curve {
-        id: spine_id,
-        parameter_range: None,
-        geometry: spine,
-        source_object: None,
-    });
+    surfaces.push(Surface::new(support_id, support));
+    ir.geometry.curves.push(Curve::new(spine_id, spine));
     ir.finalize();
 }
 

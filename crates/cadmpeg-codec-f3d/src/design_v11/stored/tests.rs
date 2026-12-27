@@ -24,15 +24,7 @@ fn body(key: &str) -> BodyId {
 fn bound(mut document: Document, keys: &[&str], pairs: &[(u64, &str)]) -> Document {
     document.ir.geometry.bodies = keys
         .iter()
-        .map(|key| Body {
-            id: body(key),
-            kind: cadmpeg_ir::topology::BodyKind::Solid,
-            transform: None,
-            name: None,
-            color: None,
-            visible: None,
-            unstated: None,
-        })
+        .map(|key| Body::new(body(key), cadmpeg_ir::topology::BodyKind::Solid))
         .collect();
     document.records.design_body_bindings = pairs
         .iter()
@@ -438,11 +430,12 @@ fn a_mesh_import_assumes_the_state_that_an_unsettled_scope_names() {
 
 #[test]
 fn a_form_states_its_cages_where_every_one_is_read() {
-    let cage = |key: u32| SubdSurface {
-        id: SubdId::mint(format!("f3d:form:subd#{key}")).unwrap(),
-        scheme: cadmpeg_ir::subd::SubdScheme::TSpline,
-        source_object: None,
-        cage: cadmpeg_ir::subd::SubdCage::default(),
+    let cage = |key: u32| {
+        SubdSurface::new(
+            SubdId::mint(format!("f3d:form:subd#{key}")).unwrap(),
+            cadmpeg_ir::subd::SubdScheme::TSpline,
+            cadmpeg_ir::subd::SubdCage::default(),
+        )
     };
     let form = |named: &[u32]| {
         let mut scope = scope(DesignFeatureKind::Form);

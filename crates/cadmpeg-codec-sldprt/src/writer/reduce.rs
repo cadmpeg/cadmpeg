@@ -301,8 +301,11 @@ pub(super) struct HeldPmi<'a> {
 }
 
 fn pmi(ir: &mut CadIr, held: HeldPmi<'_>) -> Result<Vec<LossNote>, CodecError> {
-    let baseline = crate::codec_digests::baseline(held.digests, super::PMI_LOCAL_DIGEST_ATTRIBUTE)
-        .filter(|_| held.retained);
+    let baseline = crate::codec_digests::baseline(
+        held.digests,
+        crate::codec_digests::PMI_LOCAL_DIGEST_ATTRIBUTE,
+    )
+    .filter(|_| held.retained);
     let notes = if held.retained {
         crate::history::project::project_notes(held.histories)?
     } else {
@@ -800,17 +803,18 @@ mod tests {
 
     fn quarter_arc_stated(limits: ResourceLimits) -> Result<bool, CodecError> {
         let edge = Edge {
-            id: mint::<EdgeId>("test:model:entity#edge"),
-            carrier: EdgeCarrier::new(
-                Some(mint::<CurveId>("test:model:entity#curve")),
-                Some([0.0, std::f64::consts::FRAC_PI_2]),
-            )
-            .unwrap(),
             ends: Some(EdgeEnds::new(
                 VertexId::mint(START).unwrap(),
                 VertexId::mint(END).unwrap(),
             )),
-            tolerance: None,
+            ..Edge::new(
+                mint::<EdgeId>("test:model:entity#edge"),
+                EdgeCarrier::new(
+                    Some(mint::<CurveId>("test:model:entity#curve")),
+                    Some([0.0, std::f64::consts::FRAC_PI_2]),
+                )
+                .unwrap(),
+            )
         };
         let geometry = SolvedCurveGeometry::Circle(
             CircleCurve::try_new(

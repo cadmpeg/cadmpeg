@@ -107,6 +107,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-catiav4"
+version = "0.7.17"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+]
+
+[[package]]
 name = "cadmpeg-codec-creo"
 version = "0.7.17"
 dependencies = [
@@ -402,6 +410,7 @@ dependencies = [
  "cadmpeg-lower",
  "hashbrown",
  "itoa",
+ "roxmltree",
  "serde",
  "serde_json",
  "thiserror",
@@ -432,6 +441,14 @@ dependencies = [
  "encoding_rs",
  "memchr",
  "serde_json",
+]
+
+[[package]]
+name = "cadmpeg-codec-wire"
+version = "0.7.17"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
 ]
 
 [[package]]
@@ -506,6 +523,7 @@ dependencies = [
  "cadmpeg-codec-3dxml",
  "cadmpeg-codec-alibre",
  "cadmpeg-codec-catia",
+ "cadmpeg-codec-catiav4",
  "cadmpeg-codec-creo",
  "cadmpeg-codec-dgn",
  "cadmpeg-codec-dwg",
@@ -532,6 +550,7 @@ dependencies = [
  "cadmpeg-codec-step",
  "cadmpeg-codec-usd",
  "cadmpeg-codec-vwx",
+ "cadmpeg-codec-wire",
  "cadmpeg-codec-xt",
  "cadmpeg-codec-zw3d",
  "cadmpeg-container",

@@ -130,14 +130,21 @@ fn a_text_file_decodes_to_the_model_of_its_binary_encoding() {
 
 #[test]
 fn a_text_file_that_stops_before_its_terminator_charges_the_stop() {
-    let mut text = TRANSFERABLE_WIRE_TEXT.to_owned();
-    text.truncate(text.find("29 12").unwrap());
-    let decoded = decode(&transmit_file("text", "\n", text.as_bytes())).unwrap();
-    assert!(decoded
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == XtLossCode::SourceTextStreamStopped.kind()));
+    for (next_node, points) in [("29 12", 1), ("29 255", 0)] {
+        let mut text = TRANSFERABLE_WIRE_TEXT.to_owned();
+        text.truncate(text.find(next_node).unwrap());
+        let decoded = decode(&transmit_file("text", "\n", text.as_bytes())).unwrap();
+        assert_eq!(decoded.ir().geometry.points.len(), points);
+        let charged = |code: XtLossCode| {
+            decoded
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.code == code.kind())
+        };
+        assert!(charged(XtLossCode::SourceTextStreamStopped));
+        assert!(!charged(XtLossCode::GeometryFramedWithoutCarriers));
+    }
 }
 
 #[test]

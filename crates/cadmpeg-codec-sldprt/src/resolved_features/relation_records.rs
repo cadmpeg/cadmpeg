@@ -9,14 +9,15 @@ use super::relation_loci::same_dimension_length;
 use super::scalars::FeatureObjects;
 use super::{is_class_token, RELATION_INSTANCE_ID_PREFIX};
 use crate::archive::compound_opening;
+use crate::classification::FeatureInputRelationFamily;
 use crate::classification::{native_object_class, NativeClassKind};
 use crate::layout::feature_input_scalar_class_prefix as class_prefix;
 use crate::layout::feature_input_shifted_scalar_trailer as shifted_trailer;
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::{
     ArchiveParameterClass, FeatureInputClass, FeatureInputLane, FeatureInputOperand,
-    FeatureInputOperandKind, FeatureInputRelationFamily, FeatureInputRelationInstance,
-    FeatureInputScalar, FeatureInputScalarRole,
+    FeatureInputOperandKind, FeatureInputRelationInstance, FeatureInputScalar,
+    FeatureInputScalarRole,
 };
 use crate::sole::{sole, unanimous};
 use crate::stored::NATIVE_TO_IR;

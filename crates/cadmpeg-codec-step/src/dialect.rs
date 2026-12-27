@@ -78,31 +78,26 @@ const DECLARED_IMPLEMENTATION_LEVEL: &str = "implementation_level";
 pub(crate) enum StepDialect {
     /// A Part 21 identity row: every row with a `FILE_SCHEMA` identifier.
     Part21(Part21Dialect),
+    /// AP242 Business Object Model XML (ISO/TS 10303-3001).
+    Ap242BoModelXml,
+    /// AP242 Domain Model XML (ISO/TS 10303-4442).
+    Ap242DomainModelXml,
     Unknown,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum AlternateEncoding {
     Part28Xml,
-    Ap242BoModelXml,
-    Ap242DomainModelXml,
     Part26Hdf5,
 }
 
 impl AlternateEncoding {
     #[cfg(test)]
-    const ALL: [Self; 4] = [
-        Self::Part28Xml,
-        Self::Ap242BoModelXml,
-        Self::Ap242DomainModelXml,
-        Self::Part26Hdf5,
-    ];
+    const ALL: [Self; 2] = [Self::Part28Xml, Self::Part26Hdf5];
 
     const fn id(self) -> DialectId {
         match self {
             Self::Part28Xml => STEP_PART28_XML,
-            Self::Ap242BoModelXml => STEP_AP242_BO_MODEL_XML,
-            Self::Ap242DomainModelXml => STEP_AP242_DOMAIN_MODEL_XML,
             Self::Part26Hdf5 => STEP_PART26_HDF5,
         }
     }
@@ -111,8 +106,6 @@ impl AlternateEncoding {
         match self {
             Self::Part26Hdf5 => "STEP Part 26 binary/HDF5 encoding",
             Self::Part28Xml => "STEP Part 28 XML encoding",
-            Self::Ap242BoModelXml => "AP242 BO-Model XML sidecar",
-            Self::Ap242DomainModelXml => "AP242 Domain Model XML encoding",
         }
     }
 
@@ -167,7 +160,7 @@ const AP242_MODULE_EDITION_2: &[u64] = &[1, 0, 10303, 442, 2, 1, 4];
 
 impl StepDialect {
     #[cfg(test)]
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 10] = [
         Self::Part21(Part21Dialect::Schema(StepSchema::Ap203Edition1)),
         Self::Part21(Part21Dialect::Schema(StepSchema::Ap203Edition2)),
         Self::Part21(Part21Dialect::Schema(StepSchema::Ap214)),
@@ -175,12 +168,16 @@ impl StepDialect {
         Self::Part21(Part21Dialect::Schema(StepSchema::Ap242Edition1)),
         Self::Part21(Part21Dialect::Schema(StepSchema::Ap242Edition2)),
         Self::Part21(Part21Dialect::Schema(StepSchema::Ap242Edition3)),
+        Self::Ap242BoModelXml,
+        Self::Ap242DomainModelXml,
         Self::Unknown,
     ];
 
-    const fn id(self) -> DialectId {
+    pub(crate) const fn id(self) -> DialectId {
         match self {
             Self::Part21(row) => row.id(),
+            Self::Ap242BoModelXml => STEP_AP242_BO_MODEL_XML,
+            Self::Ap242DomainModelXml => STEP_AP242_DOMAIN_MODEL_XML,
             Self::Unknown => STEP_UNKNOWN,
         }
     }
@@ -369,10 +366,6 @@ pub(crate) fn refuse_alternate_encoding(bytes: &[u8]) -> Result<(), CodecError> 
         AlternateEncoding::Part26Hdf5
     } else if crate::encodings::is_part28_xml(bytes) {
         AlternateEncoding::Part28Xml
-    } else if crate::encodings::is_ap242_bo_model_xml(bytes) {
-        AlternateEncoding::Ap242BoModelXml
-    } else if crate::encodings::is_ap242_domain_model_xml(bytes) {
-        AlternateEncoding::Ap242DomainModelXml
     } else {
         return Ok(());
     };

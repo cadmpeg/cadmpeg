@@ -20,8 +20,8 @@ use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::{EvaluationFailure, PcurvePointTangent};
 use cadmpeg_ir::units::FinitePoint2;
 
-use crate::canonical::placement::Placement;
-use crate::canonical::surface::canal::{CanalColumn, CanalFrame, FootGrid};
+use crate::cached_values::Placement;
+use crate::cached_values::{CanalColumn, CanalFrame, FootGrid};
 use crate::failure::{Measure, MeasureFailure};
 use crate::reason::UnavailableReason;
 use crate::FastMap;
@@ -681,6 +681,8 @@ impl ItemBudget<'_> {
         }
     }
 
+    #[cold]
+    #[inline(never)]
     pub(crate) fn exhaustion(&self) -> MeasureFailure {
         self.note_exhaustion();
         MeasureFailure::unavailable(
@@ -703,8 +705,8 @@ mod tests {
     fn a_record_is_admitted_only_while_its_missed_values_stay_missing_and_its_units_fit() {
         use std::sync::Arc;
 
-        use crate::canonical::placement::Placement;
-        use crate::canonical::surface::canal::FootGrid;
+        use crate::cached_values::FootGrid;
+        use crate::cached_values::Placement;
         use crate::test_support::builders::service_context;
 
         let ctx = service_context();

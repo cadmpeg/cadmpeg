@@ -51,8 +51,17 @@ fn decode_with_warnings(
     warnings: &mut Diagnostics,
 ) -> Result<DecodedSurface, GeometryError> {
     with_test_context(|ctx| {
-        let (surface, mut decoded_warnings) =
-            super::decode(ctx, data, class, range, scale, archive, depth)?;
+        let (surface, mut decoded_warnings) = super::decode(
+            data,
+            class,
+            range,
+            scale,
+            archive,
+            depth,
+            &|reader, depth| {
+                crate::curves::decode_embedded_curve(ctx, data, reader, scale, archive, depth)
+            },
+        )?;
         warnings.append(&mut decoded_warnings);
         Ok(surface)
     })
@@ -101,7 +110,11 @@ fn read_revolution(
     archive: ArchiveVersion,
     depth: usize,
 ) -> Result<DecodedSurface, GeometryError> {
-    with_test_context(|ctx| super::read_revolution(ctx, data, reader, scale, archive, depth))
+    with_test_context(|ctx| {
+        super::read_revolution(reader, scale, depth, &|reader, depth| {
+            crate::curves::decode_embedded_curve(ctx, data, reader, scale, archive, depth)
+        })
+    })
 }
 
 fn push_knots(bytes: &mut Vec<u8>, knots: &[f64]) {
@@ -763,7 +776,16 @@ fn a_sum_construction_lies_on_its_solved_surface() {
     let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("payload range");
     let scale = crate::test_support::millimeter_scale(25.4);
     let decoded = with_test_context(|ctx| {
-        super::read_sum(ctx, &bytes, &mut reader, scale, ArchiveVersion::V5, 0)
+        super::read_sum(&mut reader, scale, 0, &|reader, depth| {
+            crate::curves::decode_embedded_curve(
+                ctx,
+                &bytes,
+                reader,
+                scale,
+                ArchiveVersion::V5,
+                depth,
+            )
+        })
     })
     .expect("sum surface");
     let super::DecodedSurface::Procedural {

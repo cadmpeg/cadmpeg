@@ -31,9 +31,10 @@ use super::{datum, picks, Reader};
 use crate::carchive::reader::{
     PatternBodyCarrier, TablePatternData, TablePatternSkipped, WalkedEntity, WalkedFill,
 };
-use crate::classification::{classify, FeatureClass};
+use crate::classification::FeatureClass;
 use crate::history::project::pattern::{pattern_form, NativePatternClass};
 use crate::records;
+use crate::records::classify;
 use crate::resolved_features::hops::{self, code};
 use crate::resolved_features::patterns::{PatternDirection, PatternOperands};
 use crate::resolved_features::walked_patterns::{walked_circular, EPS_FULL_TURN_RAD};
@@ -100,8 +101,8 @@ fn on_segment<K: ConstructionKind>(
         reference: Some(InputReference::Built(Box::new(AnyConstruction::Curve(
             line,
         )))),
-        value: None,
         reversed,
+        ..ConstructionInput::new()
     }];
     construction
 }
@@ -378,9 +379,8 @@ impl Reader<'_> {
             self.unread("the sense of a direction of a linear pattern");
         }
         PatternLayout::Linear(LinearLayout {
-            first,
             second,
-            seed_only: None,
+            ..LinearLayout::new(first)
         })
     }
 
@@ -473,12 +473,7 @@ impl Reader<'_> {
         };
         if let Some(angular) = self.circular_arms() {
             options.extend(self.arm_turns());
-            return PatternLayout::Circular(CircularLayout {
-                axis,
-                angular,
-                radial: None,
-                orientation: None,
-            });
+            return PatternLayout::Circular(CircularLayout::new(axis, angular));
         }
         let dimensions = self.dimensions();
         let held = |holds: &dyn Fn(&str) -> bool| {
@@ -540,12 +535,7 @@ impl Reader<'_> {
             self.unread("the spacing interpretation of a circular pattern");
             Spacing::Native(cadmpeg_core::nonblank_literal!("sldprt:circular_angle"))
         };
-        PatternLayout::Circular(CircularLayout {
-            axis,
-            angular: PatternRun::new(spacing, None),
-            radial: None,
-            orientation: None,
-        })
+        PatternLayout::Circular(CircularLayout::new(axis, PatternRun::new(spacing, None)))
     }
 
     fn circular_arms(&mut self) -> Option<PatternRun<Angle>> {
@@ -711,10 +701,7 @@ impl Reader<'_> {
                 }
             }
         };
-        PatternLayout::Mirror(MirrorLayout {
-            plane,
-            stitch_tolerance: None,
-        })
+        PatternLayout::Mirror(MirrorLayout::new(plane))
     }
 
     fn walked_coordinate_system(&self, source: u32) -> Option<&records::Feature> {
@@ -998,14 +985,15 @@ fn filled(mut reader: Reader<'_>, fill: &WalkedFill) -> FeatureOperation {
     );
     reader.out.fill_patterns.push(reader.feature.id.clone());
     FeatureOperation::Pattern(Box::new(Pattern {
-        seeds: PatternSeeds::Features {
-            features: seeds,
-            method: None,
-        },
-        layout: PatternLayout::Native(cadmpeg_core::nonblank_literal!("sldprt:fill_pattern")),
-        instances: PatternInstances::Implicit(Vec::new()),
         native_options,
-        source_settings: NativeOptions::new(),
+        ..Pattern::new(
+            PatternSeeds::Features {
+                features: seeds,
+                method: None,
+            },
+            PatternLayout::Native(cadmpeg_core::nonblank_literal!("sldprt:fill_pattern")),
+            PatternInstances::Implicit(Vec::new()),
+        )
     }))
 }
 
@@ -1073,10 +1061,7 @@ pub(super) fn read(mut reader: Reader<'_>) -> FeatureOperation {
         }
     };
     FeatureOperation::Pattern(Box::new(Pattern {
-        seeds,
-        layout,
-        instances: PatternInstances::Implicit(instances),
         native_options,
-        source_settings: NativeOptions::new(),
+        ..Pattern::new(seeds, layout, PatternInstances::Implicit(instances))
     }))
 }

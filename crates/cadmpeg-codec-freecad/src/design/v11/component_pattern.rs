@@ -232,23 +232,22 @@ fn operation(
             seed = Some(copy);
         } else {
             instances.push(ComponentInstance {
-                index: InstanceIndex(pattern.layout.index(position)?),
                 occurrences: vec![copy],
+                ..ComponentInstance::new(InstanceIndex(pattern.layout.index(position)?))
             });
         }
     }
     let seed = joints::pick(vec![seed?], String::new());
     Some(FeatureOperation::ComponentPattern(Box::new(
         ComponentPattern {
-            seeds: Selection {
-                at: Anchor::Current,
-                picks: Picks::Named(Members::new(vec![seed]).ok()?),
-                native: None,
-            },
-            layout: stating.layout(&pattern.layout)?,
             instances,
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
+            ..ComponentPattern::new(
+                Selection::new(
+                    Anchor::Current,
+                    Picks::Named(Members::new(vec![seed]).ok()?),
+                ),
+                stating.layout(&pattern.layout)?,
+            )
         },
     )))
 }
@@ -279,16 +278,21 @@ impl Stating<'_> {
             } => {
                 let angle = Angle::new(degrees.to_radians())?;
                 return Some(PatternLayout::Circular(CircularLayout {
-                    axis: self.axis(*axis, *center)?,
-                    angular: PatternRun::new(
-                        Spacing::Span {
-                            count: Some(self.dimension("NumberPolar", *count, f64::from(*count))),
-                            span: Some(self.dimension("Angle", angle, angle.get())),
-                        },
-                        Some(RunSides::One),
-                    ),
-                    radial: None,
                     orientation: Some(InstanceOrientation::Follow),
+                    ..CircularLayout::new(
+                        self.axis(*axis, *center)?,
+                        PatternRun::new(
+                            Spacing::Span {
+                                count: Some(self.dimension(
+                                    "NumberPolar",
+                                    *count,
+                                    f64::from(*count),
+                                )),
+                                span: Some(self.dimension("Angle", angle, angle.get())),
+                            },
+                            Some(RunSides::One),
+                        ),
+                    )
                 }));
             }
         };
@@ -308,12 +312,12 @@ impl Stating<'_> {
 
     fn linear(&mut self, first: &CopyRun, second: Option<&CopyRun>) -> Option<LinearLayout> {
         Some(LinearLayout {
-            first: self.linear_run(first)?,
             second: match second {
                 Some(second) => Some(self.linear_run(second)?),
                 None => None,
             },
             seed_only: second.map(|_| Dimension::Literal(false)),
+            ..LinearLayout::new(self.linear_run(first)?)
         })
     }
 
@@ -371,7 +375,7 @@ impl Stating<'_> {
             }),
             reference,
             value,
-            reversed: None,
+            ..ConstructionInput::new()
         };
         let inputs = if self.followed.len() == followed {
             Vec::new()
