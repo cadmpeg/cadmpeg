@@ -11,7 +11,7 @@ use super::{
 use crate::declaration::schema_one_declarations;
 use crate::records::{
     Feature, FeatureHistory, FeatureInputLane, FeatureInputName, FeatureInputOperand,
-    FeatureInputOperandKind, FeatureInputScalar,
+    FeatureInputOperandKind, FeatureInputScalar, FeatureInputScalarRole,
 };
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::CodecError;
@@ -25,6 +25,22 @@ use crate::layout::feature_input_padded_scalar_cell as padded;
 use crate::layout::feature_input_padded_sketch_trailer as padded_sketch;
 use crate::records::ObjectId;
 use crate::sole::unanimous;
+
+/// The scalars that state a dimension, of those that hold its name: the driving
+/// ones, or the native ones where none drives.
+pub(crate) fn stating<T>(
+    mut scalars: Vec<T>,
+    role: impl Fn(&T) -> FeatureInputScalarRole,
+) -> Vec<T> {
+    let drives = |scalar: &T| role(scalar) == FeatureInputScalarRole::Driving;
+    let stating = if scalars.iter().any(drives) {
+        FeatureInputScalarRole::Driving
+    } else {
+        FeatureInputScalarRole::Native
+    };
+    scalars.retain(|scalar| role(scalar) == stating);
+    scalars
+}
 
 /// The start of a counted UTF-16 string.
 const STRING_MARKER: &[u8] = &[0xff, 0xfe, 0xff];

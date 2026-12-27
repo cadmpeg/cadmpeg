@@ -82,13 +82,15 @@ pub(super) fn check_resolved_states(
     if !has_evaluations {
         return Ok(());
     }
+    let large_graph = graph.record_count() >= 150_000;
+    let resolved_workers = if large_graph { workers.min(4) } else { workers };
     let forest = Forest::of_evaluations(evaluations);
     let (bottoms, children) = forest.branches();
     let bottoms: Vec<(Bottom<'_>, Vec<usize>)> = bottoms.into_iter().collect();
     let mut by_record = vec![Vec::new(); evaluations.len()];
     let mut ruled = vec![Vec::new(); evaluations.len()];
     let mut committed_bottoms = 0;
-    if bottoms.len() >= 2 && workers > 1 {
+    if bottoms.len() >= 2 && resolved_workers > 1 {
         let weights: Vec<usize> = bottoms
             .iter()
             .map(|(_, roots)| below_roots(evaluations, &children, roots))
@@ -96,14 +98,14 @@ pub(super) fn check_resolved_states(
         let total = weights.iter().sum::<usize>().max(1);
         #[cfg(test)]
         let cap = crate::test_support::evaluation_work::EVALUATION_CAP.with(std::cell::Cell::get);
-        let wave_size = workers.checked_mul(4).unwrap_or(workers);
+        let wave_size = resolved_workers.checked_mul(4).unwrap_or(resolved_workers);
         for wave_start in (0..bottoms.len()).step_by(wave_size) {
             let wave_end = (wave_start + wave_size).min(bottoms.len());
             let wave: Vec<usize> = (wave_start..wave_end).collect();
             if wave.len() < 2 {
                 break;
             }
-            let checked = ctx.fork_prefix(workers, &wave, |fork_ctx, &idx| {
+            let checked = ctx.fork_prefix(resolved_workers, &wave, |fork_ctx, &idx| {
                 let weight = weights[idx];
                 let run = || {
                     let (below, roots) = &bottoms[idx];
@@ -111,10 +113,14 @@ pub(super) fn check_resolved_states(
                         return Some(Vec::new());
                     };
                     let rules = StateRules::new(fork_ctx, ids.native_view());
-                    let inner_workers = if bottoms.len() >= workers {
+                    let inner_workers = if bottoms.len() >= resolved_workers
+                        || (large_graph && bottoms.len() >= 4)
+                    {
                         1
                     } else {
-                        (workers * weight).div_ceil(total).clamp(1, workers)
+                        (resolved_workers * weight)
+                            .div_ceil(total)
+                            .clamp(1, resolved_workers)
                     };
                     let mut ruled = vec![Vec::new(); evaluations.len()];
                     let mut state = Some(initial_state);
@@ -162,13 +168,17 @@ pub(super) fn check_resolved_states(
             }
         }
     }
-    let rule_workers = if bottoms.len() == 1 { workers } else { 1 };
+    let rule_workers = if bottoms.len() == 1 {
+        resolved_workers
+    } else {
+        1
+    };
     for (below, roots) in &bottoms[committed_bottoms..] {
         let Some(state) = resolver.bottom(true, *below) else {
             continue;
         };
         let mut committed = 0;
-        if bottoms.len() == 1 && workers > 1 && roots.len() > 1 {
+        if bottoms.len() == 1 && resolved_workers > 1 && roots.len() > 1 {
             let changed = roots
                 .iter()
                 .filter_map(|&at| evaluations[at].content.as_ref())
@@ -177,10 +187,10 @@ pub(super) fn check_resolved_states(
                 })
                 .sum::<usize>();
             let copies = match below {
-                Bottom::Empty => workers,
+                Bottom::Empty => resolved_workers,
                 Bottom::Current(..) => changed / state.len().max(evaluations.len()),
             };
-            let width = copies.min(workers).min(roots.len()).max(1);
+            let width = copies.min(resolved_workers).min(roots.len()).max(1);
             let batches: Vec<_> = roots.chunks(roots.len().div_ceil(width)).collect();
             let weighted = batches
                 .iter()
@@ -197,8 +207,10 @@ pub(super) fn check_resolved_states(
             let checked = ctx.fork_prefix(width, &weighted, |fork_ctx, &(batch, weight)| {
                 let run = || {
                     let rules = StateRules::new(fork_ctx, ids.native_view());
-                    let per_batch_cap = (workers / width).max(1);
-                    let rule_workers = (workers * weight).div_ceil(total).clamp(1, per_batch_cap);
+                    let per_batch_cap = (resolved_workers / width).max(1);
+                    let rule_workers = (resolved_workers * weight)
+                        .div_ceil(total)
+                        .clamp(1, per_batch_cap);
                     let mut ruled = vec![Vec::new(); evaluations.len()];
                     let walked = rules
                         .run(rule_workers, &mut ruled, |checks| {

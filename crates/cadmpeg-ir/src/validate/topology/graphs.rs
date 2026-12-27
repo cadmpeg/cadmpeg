@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use cadmpeg_core::decode::index_from_u32;
+use cadmpeg_core::decode::{index_from_u32, insert_unique};
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 
@@ -318,14 +318,14 @@ pub(in crate::validate) fn check_wire_topology(
             loop_vertices.insert(vertex.as_str());
         }
     }
-    let mut wire_owners: FastMap<&str, u32> = FastMap::default();
-    let mut free_owners: FastMap<&str, u32> = FastMap::default();
+    let mut wire_owners: FastMap<&str, Option<()>> = FastMap::default();
+    let mut free_owners: FastMap<&str, Option<()>> = FastMap::default();
     for shell in &ir.geometry.shells {
         for edge in shell.wire_edges() {
-            *wire_owners.entry(edge.as_str()).or_insert(0) += 1;
+            insert_unique(&mut wire_owners, edge.as_str(), ());
         }
         for vertex in shell.free_vertices() {
-            *free_owners.entry(vertex.as_str()).or_insert(0) += 1;
+            insert_unique(&mut free_owners, vertex.as_str(), ());
         }
     }
     let emit_shells = |start: usize, end: usize, out: &mut Vec<Finding>| {
@@ -374,7 +374,7 @@ pub(in crate::validate) fn check_wire_topology(
     let emit_edges = |start: usize, end: usize, out: &mut Vec<Finding>| {
         for edge in &ir.geometry.edges[start..end] {
             if !coedge_edges.contains(edge.id.as_str())
-                && wire_owners.get(edge.id.as_str()).copied().unwrap_or(0) != 1
+                && wire_owners.get(edge.id.as_str()) != Some(&Some(()))
             {
                 record_finding(
                     out,
@@ -402,11 +402,11 @@ pub(in crate::validate) fn check_wire_topology(
     }
     let emit_vertices = |start: usize, end: usize, out: &mut Vec<Finding>| {
         for vertex in &ir.geometry.vertices[start..end] {
-            let owner_count = free_owners.get(vertex.id.as_str()).copied().unwrap_or(0);
-            if owner_count > 1
+            let owner = free_owners.get(vertex.id.as_str());
+            if owner == Some(&None)
                 || (!edge_vertices.contains(vertex.id.as_str())
                     && !loop_vertices.contains(vertex.id.as_str())
-                    && owner_count != 1)
+                    && owner.is_none())
             {
                 record_finding(
                     out,
@@ -1221,7 +1221,7 @@ pub(in crate::validate) fn check_solid_edge_uses(
     if bodies.is_empty() {
         return;
     }
-    let mut uses: Vec<FastMap<&str, usize>> =
+    let mut uses: Vec<FastMap<&str, Option<()>>> =
         (0..bodies.len()).map(|_| FastMap::default()).collect();
     for coedge in &geometry.coedges {
         let Some(owners) = index
@@ -1231,15 +1231,15 @@ pub(in crate::validate) fn check_solid_edge_uses(
             continue;
         };
         for &owner in owners {
-            *uses[owner].entry(coedge.edge.as_str()).or_insert(0) += 1;
+            insert_unique(&mut uses[owner], coedge.edge.as_str(), ());
         }
     }
     let emit_body = |body: &crate::topology::Body,
-                     body_uses: &FastMap<&str, usize>,
+                     body_uses: &FastMap<&str, Option<()>>,
                      out: &mut Vec<Finding>| {
         let mut single_edges: Vec<&str> = body_uses
             .iter()
-            .filter_map(|(&edge, &count)| (count == 1).then_some(edge))
+            .filter_map(|(&edge, once)| once.map(|()| edge))
             .collect();
         single_edges.sort_unstable();
         for edge in single_edges {

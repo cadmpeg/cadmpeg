@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The geometry records that the topology of a body uses.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::geometry::{CurveGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::topology::body_reach::{BodyIndex, ReachedIds, UsedRecord};
 use cadmpeg_parasolid::xt::encode::{CarrierId, NamedCarriers};
@@ -18,10 +19,17 @@ impl<'a> BodyRecords<'a> {
     pub(super) fn new(geometry: &'a Topology) -> Self {
         let index = BodyIndex::new(geometry);
         let named = NamedCarriers::new(geometry);
+        let constructions = constructions(geometry);
         let by_body = geometry
             .bodies
             .iter()
-            .map(|body| (&body.id, written_records(&index, &named, &body.id)))
+            .map(|body| {
+                let mut reached = written_records(&index, &named, &body.id);
+                let built = reached.iter().filter_map(|id| constructions.get(id));
+                let built = built.copied().collect::<Vec<_>>();
+                reached.extend(built);
+                (&body.id, reached)
+            })
             .collect();
         Self { geometry, by_body }
     }
@@ -36,32 +44,31 @@ impl<'a> BodyRecords<'a> {
                 ))
             })?);
         }
-        let mut subset = self.geometry.subset(|id| ids.contains(id));
-        subset.subds.clone_from(&self.geometry.subds);
-        subset
-            .procedural_surfaces
-            .clone_from(&self.geometry.procedural_surfaces);
-        subset
-            .procedural_curves
-            .clone_from(&self.geometry.procedural_curves);
-        Ok(subset)
+        Ok(self.geometry.subset(|id| ids.contains(id)))
     }
+}
 
-    pub(super) fn named_in(&self, message: &str) -> BTreeSet<BodyId> {
-        let tokens = message
-            .split_whitespace()
-            .map(|token| {
-                token.trim_matches(|c: char| {
-                    matches!(c, ',' | ';' | ':' | '.' | '(' | ')' | '\'' | '"' | '`')
-                })
-            })
-            .collect::<HashSet<_>>();
-        self.by_body
-            .iter()
-            .filter(|(_, records)| tokens.iter().any(|token| records.contains(token)))
-            .map(|(body, _)| (*body).clone())
-            .collect()
-    }
+/// The construction of each procedural carrier.
+fn constructions(geometry: &Topology) -> HashMap<&str, &str> {
+    let surfaces = geometry
+        .surfaces
+        .iter()
+        .filter_map(|row| match &row.geometry {
+            SurfaceGeometry::Procedural { construction, .. } => {
+                Some((row.id.as_str(), construction.as_str()))
+            }
+            SurfaceGeometry::Solved(_) => None,
+        });
+    let curves = geometry
+        .curves
+        .iter()
+        .filter_map(|row| match &row.geometry {
+            CurveGeometry::Procedural { construction, .. } => {
+                Some((row.id.as_str(), construction.as_str()))
+            }
+            CurveGeometry::Solved(_) => None,
+        });
+    surfaces.chain(curves).collect()
 }
 
 fn written_records<'a>(

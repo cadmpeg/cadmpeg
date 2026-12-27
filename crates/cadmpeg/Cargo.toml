@@ -30,6 +30,7 @@ default = [
   "creo",
   "dgn",
   "dwg",
+  "dxf",
   "edrawings",
   "f3d",
   "fcstd",
@@ -45,6 +46,7 @@ default = [
   "rhino",
   "rvt",
   "sat",
+  "scdoc",
   "shapr3d",
   "skp",
   "sldprt",
@@ -70,6 +72,7 @@ catiav4 = ["cadmpeg-registry/catiav4"]
 creo = ["cadmpeg-registry/creo", "dep:cadmpeg-codec-creo"]
 dgn = ["cadmpeg-registry/dgn"]
 dwg = ["cadmpeg-registry/dwg"]
+dxf = ["cadmpeg-registry/dxf"]
 edrawings = ["cadmpeg-registry/edrawings"]
 f3d = ["cadmpeg-registry/f3d", "dep:cadmpeg-codec-f3d"]
 fcstd = ["cadmpeg-registry/fcstd", "dep:cadmpeg-codec-freecad"]
@@ -85,6 +88,7 @@ pvz = ["cadmpeg-registry/pvz"]
 rhino = ["cadmpeg-registry/rhino", "dep:cadmpeg-codec-rhino"]
 rvt = ["cadmpeg-registry/rvt"]
 sat = ["cadmpeg-registry/sat"]
+scdoc = ["cadmpeg-registry/scdoc"]
 shapr3d = ["cadmpeg-registry/shapr3d"]
 skp = ["cadmpeg-registry/skp"]
 sldprt = ["cadmpeg-registry/sldprt", "dep:cadmpeg-codec-sldprt"]
