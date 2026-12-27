@@ -193,7 +193,8 @@ pub(crate) fn decode_sketch_placements(
         if let Some(mut placement) =
             parse_scope_sketch_placement(bytes, frame, scope.record_index, entity_id, records)
         {
-            let entity_at = entity_offsets.remove(&(stream_scope.as_str(), entity_id.suffix()));
+            let entity_at = native_stream(&scope.id)
+                .and_then(|stream| entity_offsets.remove(&(stream, entity_id.suffix())));
             if let Some(entity_at) = entity_at.flatten() {
                 placement = in_own_frame(bytes, placement, entity_at, records, losses);
             }
