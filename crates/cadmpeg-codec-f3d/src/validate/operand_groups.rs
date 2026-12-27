@@ -96,6 +96,7 @@ pub(super) fn validate_body_recipe_operands<'a>(
     decode: &DecodeContext<'_>,
     ctx: &Ctx<'a, '_>,
     findings: &mut Vec<Finding>,
+    scope_histories: &HashMap<String, String>,
 ) -> Result<HashSet<(&'a str, u32)>, CodecError> {
     let native = ctx.native;
     let records_by_index = &ctx.records_by_index;
@@ -129,6 +130,13 @@ pub(super) fn validate_body_recipe_operands<'a>(
         &native.design_component_naming_spaces,
         &native.asm_histories,
         &mut losses,
+    );
+    history::body_recipe_sources::bind(
+        &mut expected_operands,
+        &native.construction_recipes,
+        &native.design_parameter_scopes,
+        &native.asm_histories,
+        scope_histories,
     );
     let expected_operands = expected_operands
         .iter()

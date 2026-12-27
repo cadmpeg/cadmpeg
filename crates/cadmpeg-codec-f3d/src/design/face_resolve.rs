@@ -215,6 +215,7 @@ pub(crate) fn body_recipe_faces(
         if matches.next().is_some()
             || operand.references().is_empty()
             || operand.resolved_body_slot.is_none()
+            || operand.resolved_brep_source.is_some()
             || operand.resolved_body_face_slots.is_empty()
         {
             return None;

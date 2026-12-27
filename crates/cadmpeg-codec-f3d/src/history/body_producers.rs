@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use super::brep_source::history_of_source;
 use super::scope_graph::ScopeHistoryGraph;
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::history_records::states::{
@@ -11,7 +12,7 @@ use cadmpeg_f3d_native::history_records::states::{
 #[cfg(test)]
 use cadmpeg_f3d_native::history_records::states::{inserts_body, updates_body};
 use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistory};
-use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::ids::{document_prefix, native_stream};
 use cadmpeg_f3d_native::native::F3dNative;
 use cadmpeg_f3d_native::records::feature::combine::DesignCombineForm;
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
@@ -42,6 +43,7 @@ pub(super) struct BodyProducerIndex<'a> {
     state_pos: FastMap<(&'a str, i64), usize>,
     creators: FastMap<(Option<&'a str>, u32), &'a DesignParameterScope>,
     operands_by_scope: FastMap<(Option<&'a str>, u32), Vec<i64>>,
+    sourced_by_scope: FastMap<(Option<&'a str>, u32), Vec<(&'a str, i64)>>,
     inserters_all: FastMap<i64, Option<(&'a str, i64)>>,
     inserters_in_history: FastMap<(&'a str, i64), Option<i64>>,
     writers_in_history: FastMap<(&'a str, i64), Vec<usize>>,
@@ -214,12 +216,20 @@ impl<'a> BodyProducerIndex<'a> {
         }
 
         let mut operands_by_scope: FastMap<(Option<&'a str>, u32), Vec<i64>> = FastMap::default();
+        let mut sourced_by_scope: FastMap<(Option<&'a str>, u32), Vec<(&'a str, i64)>> =
+            FastMap::default();
         for operand in &native.design_body_recipe_operands {
-            if let Some(slot) = operand.resolved_body_slot {
-                operands_by_scope
-                    .entry((native_stream(&operand.id), operand.scope_record_index))
+            let Some(slot) = operand.resolved_body_slot else {
+                continue;
+            };
+            let scope = (native_stream(&operand.id), operand.scope_record_index);
+            if let Some(source) = &operand.resolved_brep_source {
+                sourced_by_scope
+                    .entry(scope)
                     .or_default()
-                    .push(slot);
+                    .push((source.as_str(), slot));
+            } else {
+                operands_by_scope.entry(scope).or_default().push(slot);
             }
         }
 
@@ -229,6 +239,7 @@ impl<'a> BodyProducerIndex<'a> {
             state_pos,
             creators,
             operands_by_scope,
+            sourced_by_scope,
             inserters_all,
             inserters_in_history,
             writers_in_history,
@@ -294,19 +305,34 @@ impl<'a> BodyProducerIndex<'a> {
         let history = graph
             .history_id(scope)
             .and_then(|id| self.histories_by_id.get(id).copied());
+        let written = |history: &'a AsmHistory, slot| {
+            self.state_scope(history.id.as_str(), self.last_writer(history, scope, slot)?)
+        };
+        let inserted = |history: &'a AsmHistory, slot| {
+            let state = self
+                .inserters_in_history
+                .get(&(history.id.as_str(), slot))
+                .copied()
+                .flatten()?;
+            self.state_scope(history.id.as_str(), state)
+        };
         let mut produced = Vec::new();
+        for &(source, slot) in self
+            .sourced_by_scope
+            .get(&(stream, scope.record_index))
+            .into_iter()
+            .flatten()
+        {
+            let Some(history) =
+                history_of_source(&native.asm_histories, document_prefix(&scope.id), source)
+            else {
+                continue;
+            };
+            produced.extend(written(history, slot).or_else(|| inserted(history, slot)));
+        }
         for slot in self.slots(native, graph, scope, history) {
-            let written = history.and_then(|history| {
-                self.state_scope(history.id.as_str(), self.last_writer(history, scope, slot)?)
-            });
-            let inserted = history.and_then(|history| {
-                let state = self
-                    .inserters_in_history
-                    .get(&(history.id.as_str(), slot))
-                    .copied()
-                    .flatten()?;
-                self.state_scope(history.id.as_str(), state)
-            });
+            let written = history.and_then(|history| written(history, slot));
+            let inserted = history.and_then(|history| inserted(history, slot));
             match kind {
                 DesignFeatureKind::Combine => produced.extend(written.or(inserted)),
                 DesignFeatureKind::Move | DesignFeatureKind::ReverseNormal => {
@@ -418,6 +444,21 @@ pub(crate) fn read<'a>(
         .history_id(scope)
         .and_then(|id| native.asm_histories.iter().find(|history| history.id == id));
     let mut produced = Vec::new();
+    for operand in native.design_body_recipe_operands.iter().filter(|operand| {
+        operand.scope_record_index == scope.record_index && native_stream(&operand.id) == stream
+    }) {
+        let (Some(slot), Some(source)) =
+            (operand.resolved_body_slot, &operand.resolved_brep_source)
+        else {
+            continue;
+        };
+        let history = history_of_source(&native.asm_histories, document_prefix(&scope.id), source);
+        produced.extend(history.and_then(|history| {
+            last_writer(history, scope, slot)
+                .and_then(|state| state_scope(native, graph, history, state))
+                .or_else(|| state_scope(native, graph, history, inserter([history], slot)?))
+        }));
+    }
     for slot in slots(native, graph, scope, history) {
         let written = history.and_then(|history| {
             state_scope(native, graph, history, last_writer(history, scope, slot)?)
@@ -492,7 +533,9 @@ fn slots(
         .design_body_recipe_operands
         .iter()
         .filter(|operand| {
-            operand.scope_record_index == scope.record_index && native_stream(&operand.id) == stream
+            operand.scope_record_index == scope.record_index
+                && native_stream(&operand.id) == stream
+                && operand.resolved_brep_source.is_none()
         })
         .filter_map(|operand| operand.resolved_body_slot)
         .collect::<BTreeSet<_>>();
@@ -715,7 +758,10 @@ pub(super) fn combine_recipe_family_tool_slots(
                 && operand.record_index() == *record_index
         });
         let operand = required!(matching.next());
-        if matching.next().is_some() || operand.references().len() != 1 {
+        if matching.next().is_some()
+            || operand.references().len() != 1
+            || operand.resolved_brep_source.is_some()
+        {
             return None;
         }
         let recipe = required!(required!(recipes_by_id.get(operand.recipe_id.as_str())).as_ref());
@@ -881,3 +927,6 @@ pub(super) fn body_revision_without_topology_change(
     }
     Some(body)
 }
+
+#[cfg(test)]
+mod tests;

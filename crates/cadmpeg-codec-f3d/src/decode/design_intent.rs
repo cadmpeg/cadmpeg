@@ -3170,6 +3170,13 @@ fn extend_related_design_records(
         timelines,
         &mut scope_history_losses,
     );
+    crate::history::body_recipe_sources::bind(
+        &mut design.design_body_recipe_operands,
+        &prereqs.construction_recipes,
+        &design.design_parameter_scopes,
+        &design.asm_histories,
+        &scope_histories,
+    );
     let owner_sources = owner_sources_res?;
     let lineage_scopes = crate::history::compact_lineage::bind(
         crate::history::compact_lineage::Inputs {

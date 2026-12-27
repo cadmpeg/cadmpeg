@@ -58,6 +58,17 @@ pub(super) fn sole_history<'a>(
     )
 }
 
+pub(super) fn history_of_source<'h>(
+    histories: &'h [AsmHistory],
+    document: &str,
+    source: &str,
+) -> Option<&'h AsmHistory> {
+    sole(histories.iter().filter(|history| {
+        document_prefix(&history.id) == document
+            && historical_brep_source(&history.id) == Some(source)
+    }))
+}
+
 pub(super) fn output_history<'b>(
     bodies: impl IntoIterator<Item = &'b BodyId>,
     histories: &[AsmHistory],

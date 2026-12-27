@@ -1,0 +1,215 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use super::bind;
+use crate::history::body_recipe_operands::bind_body_recipe_operand_history_candidates;
+use crate::test_support::history::{delta_state, history, history_scope};
+use cadmpeg_f3d_native::history_records::{
+    AsmDeltaState, AsmHistoricalBodyDesignLink, AsmHistoricalTopology, AsmHistory,
+};
+use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::identity::RecordedValue;
+use cadmpeg_f3d_native::records::recipes::{
+    ConstructionRecipe, ConstructionRecipeDesign, ConstructionRecipeKind,
+    ConstructionRecipeSelector,
+};
+use cadmpeg_f3d_native::records::topology::body_recipe::{
+    DesignBodyRecipeOperand, DesignBodyRecipeOperandDraft, DesignBodyRecipeReference,
+    DesignOperandOwner,
+};
+use cadmpeg_f3d_native::records::topology::construction::{
+    DesignConstructionOperandGroup, DesignConstructionOperandRole,
+};
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_ir::ids::FaceId;
+use std::collections::HashMap;
+
+const STREAM: &str = "f3d:Design/BulkStream.dat";
+const SLOT: i64 = 7;
+const FIRST: &str = "first.smbh";
+const SECOND: &str = "second.smbh";
+
+fn history_id(source: &str) -> String {
+    format!("f3d:asset/Breps.BlobParts/BREP.{source}:asm-history#1")
+}
+
+/// A history with the state pair 2 -> 9, whose body with `SLOT` the Design
+/// entity `design_id` made.
+fn linked_history(source: &str, design_id: &str) -> AsmHistory {
+    let id = history_id(source);
+    let states = [(9, Some(2)), (2, None)].map(|(state_id, previous)| {
+        (
+            AsmDeltaState {
+                next_ref: previous,
+                ..delta_state(format!("{id}:asm-delta-state#{state_id}"), &id, state_id)
+            },
+            Some(AsmHistoricalTopology {
+                bodies: vec![SLOT].into(),
+                body_design_links: vec![AsmHistoricalBodyDesignLink {
+                    body: SLOT,
+                    design_id: design_id.into(),
+                    design_reference: 8,
+                    length_assumed: false,
+                }]
+                .into(),
+                ..AsmHistoricalTopology::default()
+            }),
+            Vec::new(),
+        )
+    });
+    history(id.clone(), 0, None, false, states.into())
+}
+
+fn recipe(design_id: &str) -> ConstructionRecipe {
+    ConstructionRecipe {
+        id: format!("{STREAM}:construction-recipe#{design_id}"),
+        byte_offset: 0,
+        kind: ConstructionRecipeKind::Body,
+        design: Some(ConstructionRecipeDesign {
+            id: RecordedValue {
+                value: design_id.into(),
+                offset: 0,
+            },
+            selector: Some(ConstructionRecipeSelector {
+                value: 8,
+                byte_offset: 0,
+            }),
+        }),
+        recipe_index: 0,
+        record_index: None,
+    }
+}
+
+fn operand(scope: u32, record: u32, design_id: &str, source: &str) -> DesignBodyRecipeOperand {
+    let face = FaceId::mint(format!("f3d:brep/{source}/brep:entity#1")).unwrap();
+    DesignBodyRecipeOperand::try_new(DesignBodyRecipeOperandDraft {
+        references: vec![DesignBodyRecipeReference {
+            candidate_faces: vec![face],
+            ..crate::design::test_support::body_recipe_reference(1, 4)
+        }],
+        recipe_id: format!("{STREAM}:construction-recipe#{design_id}"),
+        ..crate::design::test_support::body_recipe_operand_draft(STREAM, scope, record)
+    })
+    .unwrap()
+}
+
+fn scope(record: u32, states: Option<(i64, i64)>) -> DesignParameterScope {
+    history_scope(
+        &format!("{STREAM}:design-parameter-scope#{record}"),
+        DesignFeatureKind::SurfaceStitch,
+        record,
+        states.map(|(state, _)| state),
+        states.map(|(_, previous)| previous),
+    )
+}
+
+/// The body slot and the BREP source of each operand, where the history of
+/// `bound` is that of every scope.
+fn sources(
+    operands: &[DesignBodyRecipeOperand],
+    histories: &[AsmHistory],
+    bound: &str,
+) -> Vec<(Option<i64>, Option<String>)> {
+    let recipes = [recipe("1018"), recipe("2036")];
+    let scopes = [scope(100, Some((9, 2))), scope(200, None)];
+    let scope_histories = scopes
+        .iter()
+        .map(|scope| (scope.id.clone(), history_id(bound)))
+        .collect::<HashMap<_, _>>();
+    let mut operands = operands.to_vec();
+    bind_body_recipe_operand_history_candidates(&mut operands, &recipes, &scopes, histories);
+    bind(
+        &mut operands,
+        &recipes,
+        &scopes,
+        histories,
+        &scope_histories,
+    );
+    operands
+        .into_iter()
+        .map(|operand| (operand.resolved_body_slot, operand.resolved_brep_source))
+        .collect()
+}
+
+#[test]
+fn an_operand_keeps_the_history_that_its_faces_select_beside_that_of_its_scope() {
+    let histories = [
+        linked_history(FIRST, "1018"),
+        linked_history(SECOND, "2036"),
+    ];
+    let operands = [
+        operand(100, 120, "1018", FIRST),
+        operand(100, 140, "2036", SECOND),
+    ];
+    assert_eq!(
+        sources(&operands, &histories, FIRST),
+        [(Some(SLOT), None), (Some(SLOT), Some(SECOND.to_owned()))]
+    );
+    assert_eq!(
+        sources(&operands, &histories, SECOND),
+        [(Some(SLOT), Some(FIRST.to_owned())), (Some(SLOT), None)]
+    );
+}
+
+#[test]
+fn an_operand_of_the_only_history_states_no_source() {
+    let mut stated = operand(100, 120, "1018", FIRST);
+    stated.resolved_brep_source = Some(SECOND.to_owned());
+    assert_eq!(
+        sources(&[stated], &[linked_history(FIRST, "1018")], FIRST),
+        [(Some(SLOT), None)]
+    );
+}
+
+#[test]
+fn an_operand_without_a_state_keeps_the_one_history_of_the_operands_with_its_recipe() {
+    let read = |histories: &[AsmHistory], stated: &[&str]| {
+        let mut operands = stated
+            .iter()
+            .zip(120..)
+            .map(|(source, record)| operand(100, record * 10, "2036", source))
+            .collect::<Vec<_>>();
+        operands.push(operand(200, 4000, "2036", SECOND));
+        sources(&operands, histories, FIRST).pop().unwrap()
+    };
+    let histories = [
+        linked_history(FIRST, "1018"),
+        linked_history(SECOND, "2036"),
+    ];
+    assert_eq!(
+        read(&histories, &[SECOND]),
+        (Some(SLOT), Some(SECOND.to_owned()))
+    );
+    let shared = [
+        linked_history(FIRST, "2036"),
+        linked_history(SECOND, "2036"),
+    ];
+    assert_eq!(read(&shared, &[FIRST, SECOND]), (Some(SLOT), None));
+}
+
+#[test]
+fn a_body_of_another_stream_gives_no_faces_of_the_state_of_its_feature() {
+    let group =
+        DesignConstructionOperandGroup::try_from(crate::design::test_support::operand_group_draft(
+            format!("{STREAM}:group#110"),
+            100,
+            110,
+            crate::design::test_support::located_members(&[120], 0),
+            DesignConstructionOperandRole::Other(DesignOperandRole::BODIES_A),
+        ))
+        .unwrap();
+    let faces = |source: Option<&str>| {
+        let mut operand = operand(100, 120, "1018", FIRST);
+        operand.owner = DesignOperandOwner::Group {
+            group_record_index: 110,
+            group_member_ordinal: 0,
+        };
+        operand.resolved_body_state_id = Some(2);
+        operand.resolved_body_slot = Some(SLOT);
+        operand.resolved_body_face_slots = vec![11, 12];
+        operand.resolved_brep_source = source.map(str::to_owned);
+        let scope = scope(100, Some((9, 2)));
+        crate::design::face_resolve::body_recipe_faces(&scope, &group, &[operand])
+    };
+    assert_eq!(faces(None), Some((2, vec![11, 12])));
+    assert_eq!(faces(Some(SECOND)), None);
+}

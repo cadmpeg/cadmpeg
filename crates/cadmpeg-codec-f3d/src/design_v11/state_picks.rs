@@ -550,6 +550,7 @@ fn walk_feature_in_scope(
         parameters: env.parameters,
         changed: false,
         unstored: 0,
+        absent_operands: std::cell::RefCell::default(),
         marks: &mut walked.marks,
         proven_roles: &mut walked.proven_roles,
         given_up: &mut walked.given_up,
@@ -581,6 +582,12 @@ fn walk_feature_in_scope(
         losses.push(F3dLossCode::FeaturePickStateUnstored.note(format!(
             "feature {}: {} picks resolve to entities of a state that the document does not store at the anchor of their selection; the picks keep their native references and state no resolved entities",
             feature.id, walker.unstored
+        )));
+    }
+    for record in walker.absent_operands.take() {
+        losses.push(F3dLossCode::FeaturePickStateUnstored.note(format!(
+            "feature {}: the pick {record} selects an entity of another BREP stream than that of the feature, and the input state of the feature omits that entity; the pick keeps its native reference",
+            feature.id
         )));
     }
     if walker.assumed_tail.get() {
@@ -1429,6 +1436,7 @@ struct OperandSlots<'a> {
     partly_named_faces: FastSet<OperandKey<'a>>,
     edges: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>>,
     edge_sources: FastMap<OperandKey<'a>, Option<&'a str>>,
+    body_sources: FastMap<OperandKey<'a>, Option<&'a str>>,
     vertices: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>>,
     group_selected: FastMap<OperandKey<'a>, GroupSelected<'a>>,
     joint_groups: FastMap<(&'a str, u32), Option<u32>>,
@@ -1471,6 +1479,19 @@ impl<'a> OperandSlots<'a> {
                 Some((stream, operand.scope_record_index, operand.record_index()))
             })
             .collect();
+
+        let body_sources = unique_index(records.design_body_recipe_operands.iter().filter_map(
+            |operand| {
+                let stream = native_stream(&operand.id)?;
+                let source = operand.resolved_brep_source.as_deref()?;
+                Some((
+                    (stream, operand.scope_record_index, operand.record_index()),
+                    source,
+                ))
+            },
+        ))
+        .into_iter()
+        .collect();
 
         let component_bodies = unique_index(records.design_body_recipe_operands.iter().filter_map(
             |operand| {
@@ -1934,6 +1955,7 @@ impl<'a> OperandSlots<'a> {
             partly_named_faces,
             edges,
             edge_sources,
+            body_sources,
             vertices,
             group_selected,
             joint_groups,
@@ -1944,6 +1966,20 @@ impl<'a> OperandSlots<'a> {
             vertex_operands,
             edge_operands,
         }
+    }
+
+    /// The BREP stream that holds the slots of `kind` that [`Self::resolve`]
+    /// reads for `key`, where the operand states one of its own.
+    fn source(&self, key: OperandKey<'_>, kind: EntityKind) -> Option<&'a str> {
+        let sources = match kind {
+            EntityKind::Edge => &self.edge_sources,
+            EntityKind::Body => &self.body_sources,
+            EntityKind::Face if !matches!(self.faces.get(&key), Some(Some(_))) => {
+                &self.body_sources
+            }
+            EntityKind::Face | EntityKind::Vertex => return None,
+        };
+        sources.get(&key).copied().flatten()
     }
 
     fn resolve_datum(&self, key: OperandKey<'_>) -> Option<(EntityKind, Vec<DatumSlot<'a>>, bool)> {
@@ -3186,6 +3222,7 @@ struct FeatureWalker<'a, 'b> {
     parameters: &'a HashMap<&'a ParameterId, f64>,
     changed: bool,
     unstored: usize,
+    absent_operands: std::cell::RefCell<BTreeSet<i64>>,
     marks: &'a mut Vec<Mark>,
     proven_roles: &'a mut BTreeSet<FeatureId>,
     given_up: &'a mut Vec<GivenUp>,
@@ -3367,27 +3404,13 @@ impl FeatureWalker<'_, '_> {
             return "the decoded design holds no input state for the feature".to_owned();
         }
         let key = (self.stream, self.scope_record_index, record);
-        let edge_source = if expected == ExpectedKind::Edge || expected == ExpectedKind::Any {
-            self.slots
-                .edge_sources
-                .get(&key)
-                .copied()
-                .flatten()
-                .or(self.brep_source)
-        } else {
-            self.brep_source
-        };
         if let Some((kind, named, _)) = self
             .slots
             .resolve(key, expected)
             .map(in_any_brep)
             .or_else(|| self.slots.datum_faces(key))
         {
-            let source = if kind == EntityKind::Edge {
-                edge_source
-            } else {
-                self.brep_source
-            };
+            let source = self.slots.source(key, kind).or(self.brep_source);
             let slots = named.iter().map(|&(slot, _)| slot).collect::<Vec<_>>();
             let entity = match kind {
                 EntityKind::Body => "body",
@@ -3479,6 +3502,7 @@ impl FeatureWalker<'_, '_> {
         };
         let body = body_identity::bound(body, &self.states.pool, stored)?;
         self.assumed_identity.set(true);
+        self.absent_operands.borrow_mut().remove(&value);
         Some((vec![EntityRef::Body(body)], Exactness::Inferred))
     }
 
@@ -3651,20 +3675,14 @@ impl FeatureWalker<'_, '_> {
             }
         }
         let (kind, slots, inferred) = slot_resolution?;
-        let source = if kind == EntityKind::Edge && !asm_slot_direct {
-            u32::try_from(value)
-                .ok()
-                .and_then(|record| {
-                    self.slots
-                        .edge_sources
-                        .get(&(self.stream, self.scope_record_index, record))
-                        .copied()
-                        .flatten()
-                })
-                .or(self.brep_source)
-        } else {
-            self.brep_source
-        };
+        let own_source = u32::try_from(value)
+            .ok()
+            .filter(|_| !asm_slot_direct)
+            .and_then(|record| {
+                self.slots
+                    .source((self.stream, self.scope_record_index, record), kind)
+            });
+        let source = own_source.or(self.brep_source);
         let datum_candidates = self.datum_element
             && u32::try_from(value).ok().is_some_and(|record| {
                 self.slots.datum_face_candidates.contains_key(&(
@@ -3708,7 +3726,18 @@ impl FeatureWalker<'_, '_> {
             }
             let entity = self
                 .states
-                .match_slot(stored, self.prefix, source, kind, slot)?;
+                .match_slot(stored, self.prefix, source, kind, slot)
+                .filter(|entity| {
+                    kind == EntityKind::Edge
+                        || own_source.is_none()
+                        || entity_brep_source(entity.id()) == own_source
+                });
+            let Some(entity) = entity else {
+                if kind != EntityKind::Edge && own_source.is_some() && !stored.is_empty() {
+                    self.absent_operands.borrow_mut().insert(value);
+                }
+                return None;
+            };
             if !resolved.contains(&entity) {
                 resolved.push(entity);
             }
@@ -3730,7 +3759,7 @@ impl FeatureWalker<'_, '_> {
             }
         }
         let body_confirmed = tail.zip(tail_key).is_some_and(|(tail, key)| {
-            historical_brep_source(&tail.history) == self.brep_source
+            historical_brep_source(&tail.history) == source
                 && self
                     .slots
                     .bodies
@@ -4008,10 +4037,7 @@ impl FeatureWalker<'_, '_> {
         }
         let source = self
             .slots
-            .edge_sources
-            .get(&key)
-            .copied()
-            .flatten()
+            .source(key, EntityKind::Edge)
             .or(self.brep_source);
         let candidates = self
             .states
@@ -5738,9 +5764,10 @@ impl FeatureWalker<'_, '_> {
         };
         let key = (self.stream, self.scope_record_index, record);
         if let Some((kind, slots, _)) = self.slots.resolve(key, ExpectedKind::Any) {
+            let source = self.slots.source(key, kind).or(self.brep_source);
             if slots.iter().any(|&slot| {
                 self.states
-                    .slot_in_other_state(stored, self.prefix, self.brep_source, kind, slot)
+                    .slot_in_other_state(stored, self.prefix, source, kind, slot)
             }) {
                 return format!(
                     "pick {record} resolves to geometry in a later model state that is absent from the feature's input state"

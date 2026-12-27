@@ -696,7 +696,7 @@ fn body_recipe_operand_history_pair_for_scope<'a>(
     .map(|pair| (pair, true))
 }
 
-fn body_recipe_operand_state_indexes(
+pub(super) fn body_recipe_operand_state_indexes(
     operand: &cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand,
     scopes_by_key: &FastMap<(Option<&str>, u32), Option<&DesignParameterScope>>,
     histories: &[AsmHistory],

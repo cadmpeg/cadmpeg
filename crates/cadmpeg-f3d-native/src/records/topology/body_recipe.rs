@@ -54,6 +54,10 @@ pub struct DesignBodyRecipeOperand {
     /// face clauses name two bodies of the input state.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disputed_body_slot: Option<i64>,
+    /// The BREP stream whose history holds the resolved face and body, without
+    /// its `BREP.` prefix, where it is not the stream of the scope's history.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolved_brep_source: Option<String>,
     /// The body that a `Combine` tool of another component selects.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub component_body: Option<DesignComponentBody>,
@@ -161,6 +165,7 @@ impl DesignBodyRecipeOperand {
             resolved_body_state_id: draft.resolved_body_state_id,
             resolved_body_slot: draft.resolved_body_slot,
             disputed_body_slot: None,
+            resolved_brep_source: None,
             component_body: None,
             resolved_body_face_slots: draft.resolved_body_face_slots,
             next_record_index: draft.next_record_index,
@@ -276,6 +281,8 @@ impl Serialize for DesignBodyRecipeOperand {
             #[serde(skip_serializing_if = "Option::is_none")]
             disputed_body_slot: Option<i64>,
             #[serde(skip_serializing_if = "Option::is_none")]
+            resolved_brep_source: Option<&'a str>,
+            #[serde(skip_serializing_if = "Option::is_none")]
             component_body: Option<&'a DesignComponentBody>,
             #[serde(skip_serializing_if = "<[i64]>::is_empty")]
             resolved_body_face_slots: &'a [i64],
@@ -303,6 +310,7 @@ impl Serialize for DesignBodyRecipeOperand {
             resolved_body_state_id: self.resolved_body_state_id,
             resolved_body_slot: self.resolved_body_slot,
             disputed_body_slot: self.disputed_body_slot,
+            resolved_brep_source: self.resolved_brep_source.as_deref(),
             component_body: self.component_body.as_ref(),
             resolved_body_face_slots: &self.resolved_body_face_slots,
             next_record_index: self.next_record_index(),
@@ -414,6 +422,14 @@ struct DesignBodyRecipeOperandWire {
         deserialize_with = "deserialize_disputed_body_slot"
     )]
     disputed_body_slot: Option<i64>,
+    /// The BREP stream whose history holds the resolved face and body, without
+    /// its `BREP.` prefix, where it is not the stream of the scope's history.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_resolved_brep_source"
+    )]
+    resolved_brep_source: Option<String>,
     /// The body that a `Combine` tool of another component selects.
     #[serde(
         default,
@@ -461,6 +477,7 @@ impl TryFrom<DesignBodyRecipeOperandWire> for DesignBodyRecipeOperand {
             next_byte_offset: wire.next_byte_offset,
         })?;
         operand.disputed_body_slot = wire.disputed_body_slot;
+        operand.resolved_brep_source = wire.resolved_brep_source;
         operand.component_body = wire.component_body;
         Ok(operand)
     }
@@ -470,6 +487,7 @@ impl TryFrom<DesignBodyRecipeOperandWire> for DesignBodyRecipeOperand {
 impl From<DesignBodyRecipeOperand> for DesignBodyRecipeOperandWire {
     fn from(record: DesignBodyRecipeOperand) -> Self {
         let disputed_body_slot = record.disputed_body_slot;
+        let resolved_brep_source = record.resolved_brep_source.clone();
         let component_body = record.component_body.clone();
         let record = record.into_draft();
         Self {
@@ -493,6 +511,7 @@ impl From<DesignBodyRecipeOperand> for DesignBodyRecipeOperandWire {
             resolved_body_state_id: record.resolved_body_state_id,
             resolved_body_slot: record.resolved_body_slot,
             disputed_body_slot,
+            resolved_brep_source,
             component_body,
             resolved_body_face_slots: record.resolved_body_face_slots,
             next_record_index: record.next_record_index,
@@ -650,6 +669,12 @@ cadmpeg_core::named_optional_field!(
 cadmpeg_core::named_optional_field!(deserialize_resolved_body_slot, i64, "resolved_body_slot");
 
 cadmpeg_core::named_optional_field!(deserialize_disputed_body_slot, i64, "disputed_body_slot");
+
+cadmpeg_core::named_optional_field!(
+    deserialize_resolved_brep_source,
+    String,
+    "resolved_brep_source"
+);
 
 cadmpeg_core::named_optional_field!(
     deserialize_component_body,
