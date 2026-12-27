@@ -3549,7 +3549,7 @@ fn complete_stream_lanes(
         drop(permit);
         move_lanes_to_their_rail(
             ir,
-            (intersection_starts.procedural_curves, &stated_lanes),
+            (intersection_starts.procedural_curves, &mut stated_lanes),
             completion_ledger,
             completion_geometry_budget,
         )?;

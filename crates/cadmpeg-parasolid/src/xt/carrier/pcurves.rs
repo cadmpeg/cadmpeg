@@ -1654,10 +1654,14 @@ fn intersection_curve_ends(
 /// takes an assumed order, and the order that is read later can differ. Only a
 /// lane that raises the tolerance of its curve is measured: it moves when the
 /// other rail is nearer to the ends of the curve. A lane in `stated` comes from
-/// the source and stays.
+/// the source and stays. A moved lane joins `stated`: its rail is measured, and
+/// a later change of the support order does not touch it.
+///
+/// The rails are those of the section order that the supports and the spine
+/// give, also where the construction still lists its supports the other way.
 pub(crate) fn move_lanes_to_their_rail(
     ir: &mut CadIr,
-    (procedural_start, stated): (usize, &BTreeSet<(usize, usize)>),
+    (procedural_start, stated): (usize, &mut BTreeSet<(usize, usize)>),
     ledger: &CompletionLedger,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<(), cadmpeg_core::CodecError> {
@@ -1665,6 +1669,7 @@ pub(crate) fn move_lanes_to_their_rail(
     if raised.is_empty() {
         return Ok(());
     }
+    let geometry_budget = geometry_budget.isolated_slice(geometry_budget.remaining());
     let mut moved = Vec::new();
     {
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
@@ -1705,12 +1710,26 @@ pub(crate) fn move_lanes_to_their_rail(
                     continue;
                 };
                 let miss = |lane: &PcurveGeometry| {
-                    let ends = pcurve_surface_endpoints_with_index_and_budget(
-                        &index, surface, lane, None, &work,
-                    )?;
-                    Ok::<_, cadmpeg_core::decode::ResourceLimit>(ends.map(|[first, last]| {
-                        Point3::distance(first, start).max(Point3::distance(last, end))
-                    }))
+                    let Some(range) = pcurve_parameter_range(lane) else {
+                        return Ok(None);
+                    };
+                    let mut farthest = 0.0_f64;
+                    for (parameter, end) in range.into_iter().zip([start, end]) {
+                        let Some(uv) = finite_or_refusal(cadmpeg_ir::eval::decode::pcurve_uv(
+                            work.ctx, lane, parameter,
+                        ))?
+                        else {
+                            return Ok(None);
+                        };
+                        let Some(point) = blend_surface_point_inner_with_index_and_budget(
+                            &index, surface, uv.u, uv.v, 0, &work,
+                        )?
+                        else {
+                            return Ok(None);
+                        };
+                        farthest = farthest.max(Point3::distance(point, end));
+                    }
+                    Ok::<_, cadmpeg_core::decode::ResourceLimit>(Some(farthest))
                 };
                 let Some(here) = miss(&lane.geometry)?.filter(|here| *here > tolerance) else {
                     continue;
@@ -1725,6 +1744,7 @@ pub(crate) fn move_lanes_to_their_rail(
         }
     }
     for (position, side, lane) in moved {
+        stated.insert((position, side));
         ir.geometry.procedural_curves[position].edit_definition(|definition| {
             if let ProceduralCurveDefinition::Intersection { context, .. } = definition {
                 context.set_unmapped_pcurve(side, Some(lane));
