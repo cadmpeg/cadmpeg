@@ -92,14 +92,23 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
             || current_additive_feature_recipe(&scan.features.operations, feature_id)
                 != Some(crate::feature::operations::FeatureRecipeKind::Revolve)
             || !feature_is_first_material_operation(scan, feature_id)
-            || unique_feature_revolution_extent(&scan.features.revolution_extents, feature_id)
-                .is_none()
         {
+            continue;
+        }
+        let body_id: BodyId = revolution_identity(feature_id, "body")?;
+        if ir.geometry.bodies.iter().any(|body| body.id == body_id) {
+            continue;
+        }
+        let mut skip = |stem| push_revolution_loss(losses, feature_id, stem, &[]);
+        if unique_feature_revolution_extent(&scan.features.revolution_extents, feature_id).is_none()
+        {
+            skip("has no single angular extent; its B-rep was skipped");
             continue;
         }
         let Some(definition) =
             unique_feature_definition_for_transform(&scan.features.definitions, transform)
         else {
+            skip("has no single definition for its placed section; its B-rep was skipped");
             continue;
         };
         let extent = feature_revolution_extent(scan, feature_id);
@@ -113,25 +122,24 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
             extent,
         )?
         else {
+            skip("has no resolved axis; its B-rep was skipped");
             continue;
         };
         let Some(sketch_id) = model_sketch_id(scan, definition) else {
+            skip("has no sketch of its section; its B-rep was skipped");
             continue;
         };
         let Some(mut profiles) = resolved_sketch_profiles(ctx, source_carriers, &sketch_id, 2)?
         else {
+            skip("has a section profile that is not a closed chain of resolved curves; its B-rep was skipped");
             continue;
         };
         let [profile] = profiles.as_mut_slice() else {
-            push_revolution_loss(
-                losses,
-                feature_id,
-                "has a section of several closed profiles; its B-rep was skipped",
-                &[],
-            );
+            skip("has a section of several closed profiles; its B-rep was skipped");
             continue;
         };
         let Some(area) = extrusion_profile_signed_area(profile) else {
+            skip("has a section profile that encloses no area; its B-rep was skipped");
             continue;
         };
         let vertex_curves = profile
@@ -272,10 +280,6 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
             );
             continue;
         };
-        let body_id: BodyId = revolution_identity(feature_id, "body")?;
-        if ir.geometry.bodies.iter().any(|body| body.id == body_id) {
-            continue;
-        }
         let region_id: RegionId = revolution_identity(feature_id, "region")?;
         let shell_id: ShellId = revolution_identity(feature_id, "shell")?;
         let count = profile.len();
