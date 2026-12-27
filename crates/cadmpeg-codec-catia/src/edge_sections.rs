@@ -1145,8 +1145,15 @@ fn stations(curve: &SolvedCurveGeometry, range: [f64; 2]) -> Vec<f64> {
     stations
 }
 
-/// The images of the edge on the coedges that state none. A line or a conic on
-/// an analytic surface has a closed form there and takes no spline.
+/// Whether the image of `curve` in the parameters of `surface` has a closed
+/// form: a line or a conic on an analytic surface.
+const fn has_closed_form(curve: &SolvedCurveGeometry, surface: &SolvedSurfaceGeometry) -> bool {
+    !matches!(curve, SolvedCurveGeometry::Nurbs(_))
+        && !matches!(surface, SolvedSurfaceGeometry::Nurbs(_))
+}
+
+/// The images of the edge on the coedges that state none. An image that has a
+/// closed form takes no spline.
 fn parameter_curves(
     ir: &CadIr,
     sides: &Sides<'_, '_, '_, '_>,
@@ -1156,12 +1163,11 @@ fn parameter_curves(
 ) -> Result<Vec<(usize, PcurveGeometry, FitTolerance)>, CodecError> {
     let mut pcurves = Vec::new();
     for (side, (_, coedge)) in target.surfaces.iter().enumerate() {
-        let closed_form = !matches!(curve, SolvedCurveGeometry::Nurbs(_))
-            && sides.supports[side]
-                .solved()
-                .is_some_and(|surface| !matches!(surface, SolvedSurfaceGeometry::Nurbs(_)));
+        let stated = sides.supports[side]
+            .solved()
+            .is_some_and(|surface| has_closed_form(curve, surface));
         let Some(coedge) =
-            coedge.filter(|&index| !closed_form && ir.geometry.coedges[index].pcurves.is_empty())
+            coedge.filter(|&index| !stated && ir.geometry.coedges[index].pcurves.is_empty())
         else {
             continue;
         };

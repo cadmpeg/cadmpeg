@@ -731,6 +731,25 @@ impl<'a> LooseStoredRail<'a> {
             .fold(0.0, f64::max)
     }
 
+    /// Moves the chart so far that no lane reproduces it within its chordal
+    /// error.
+    fn move_chart_off_the_blend(&mut self) {
+        let mut points = self.pending.1.points();
+        let parameters = self.pending.1.parameters();
+        let off = 0.02;
+        for point in &mut points {
+            point.x += off;
+            point.y += off;
+            point.z += off;
+        }
+        self.pending.1 =
+            super::ChartSamples::from_test_values(points, parameters).expect("chart samples");
+    }
+
+    fn raised(&self, ledger: &super::CompletionLedger) -> bool {
+        ledger.raised().contains_key(&self.construction)
+    }
+
     fn completed_lane(&mut self, support_samples: usize) -> Vec<Point2> {
         complete(self.ctx, &mut self.ir, &self.pending, support_samples);
         let [_, Some(lane)] = support_lanes(&self.ir, &self.construction) else {
@@ -746,21 +765,34 @@ fn complete(
     pending: &super::PendingExt11SupportUv,
     support_samples: usize,
 ) {
+    complete_within(ctx, ir, pending, (support_samples, 1 << 24));
+}
+
+/// Completes the lanes within `support_samples` and `geometry_work`. Returns
+/// the geometry work that this took and the ledger.
+fn complete_within(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    ir: &mut CadIr,
+    pending: &super::PendingExt11SupportUv,
+    (support_samples, geometry_work): (usize, usize),
+) -> (usize, super::CompletionLedger) {
     let support_budget = WorkBudget::new(support_samples);
-    let geometry_budget = GeometryWorkBudget::from_context(ctx, 1 << 24);
+    let geometry_budget = GeometryWorkBudget::from_context(ctx, geometry_work);
+    let ledger = super::CompletionLedger::default();
     complete_support_uv_with_budget_and_endpoint_witnesses(
         ir,
         std::slice::from_ref(pending),
         (&support_budget, &geometry_budget),
         (&support_budget, &geometry_budget),
         super::SupportUvCompletionScope {
-            raises: &super::CompletionLedger::default(),
+            raises: &ledger,
             endpoint_witnesses: &mut BTreeMap::new(),
             lane_work: super::SupportUvLaneWork::default(),
             workers: 1,
         },
     )
     .expect("completion stays within session limits");
+    (geometry_budget.consumed(), ledger)
 }
 
 #[test]
@@ -795,16 +827,7 @@ fn an_open_side_solves_before_it_takes_a_stored_lane_that_misses_the_chart() {
 fn a_stored_lane_stays_when_the_solved_lane_misses_the_chart_too() {
     crate::test_support::with_decode_context(|ctx| {
         let mut rail = LooseStoredRail::new(ctx);
-        let mut points = rail.pending.1.points();
-        let parameters = rail.pending.1.parameters();
-        let off = 0.02;
-        for point in &mut points {
-            point.x += off;
-            point.y += off;
-            point.z += off;
-        }
-        rail.pending.1 =
-            super::ChartSamples::from_test_values(points, parameters).expect("chart samples");
+        rail.move_chart_off_the_blend();
         let stated = rail.departure(&rail.stored);
         assert!(stated < crate::test_support::intersection::OFFSET_SPINE_FIT_TOLERANCE);
         let lane = rail.completed_lane(1 << 16);
@@ -818,6 +841,36 @@ fn a_stored_lane_that_misses_the_chart_stays_when_no_lane_solves() {
         let mut rail = LooseStoredRail::new(ctx);
         let lane = rail.completed_lane(0);
         assert_eq!(lane, rail.stored);
+    });
+}
+
+#[test]
+fn a_stored_lane_stays_when_the_work_ends_before_the_solved_lane_is_checked() {
+    crate::test_support::with_decode_context(|ctx| {
+        let mut rail = LooseStoredRail::new(ctx);
+        rail.move_chart_off_the_blend();
+        rail.pending.3 = super::SerializedSupportUv::from_values([None, None]);
+        let (whole, _) =
+            complete_within(ctx, &mut rail.ir.clone(), &rail.pending, (1 << 16, 1 << 24));
+        for short in [0, 1, whole / 64, whole / 16, whole / 4, whole / 2, whole] {
+            let mut ir = rail.ir.clone();
+            let (_, ledger) =
+                complete_within(ctx, &mut ir, &rail.pending, (1 << 16, whole - short));
+            let [_, Some(lane)] = support_lanes(&ir, &rail.construction) else {
+                panic!("the rail keeps a blend-side lane")
+            };
+            assert_eq!(lane, rail.stored, "{short} of {whole} missing");
+            assert!(rail.raised(&ledger), "{short} of {whole} missing");
+        }
+    });
+}
+
+#[test]
+fn a_stored_lane_that_misses_the_chart_raises_the_tolerance_without_a_solve() {
+    crate::test_support::with_decode_context(|ctx| {
+        let mut rail = LooseStoredRail::new(ctx);
+        let (_, ledger) = complete_within(ctx, &mut rail.ir, &rail.pending, (0, 1 << 24));
+        assert!(rail.raised(&ledger));
     });
 }
 

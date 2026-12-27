@@ -6,7 +6,7 @@ use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, TAU};
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::analytic::{
-    CircleCurve, ConeSurface, CylinderSurface, PlaneSurface, SphereSurface, TorusSurface,
+    CircleCurve, ConeSurface, CylinderSurface, LineCurve, PlaneSurface, SphereSurface, TorusSurface,
 };
 use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
@@ -19,8 +19,8 @@ use cadmpeg_ir::geometry::surface_payloads::{
     LinearSweepSurfaceConstruction, OffsetSurfaceConstruction, RevolutionSurfaceConstruction,
 };
 use cadmpeg_ir::geometry::{
-    Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, SolvedCurveGeometry,
-    SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+    Curve, CurveGeometry, PlacedCurve, PlacedSurface, ProceduralCurve, ProceduralSurface,
+    SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PointId, ProceduralCurveId,
@@ -37,6 +37,7 @@ use cadmpeg_ir::topology::{
     Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary, LoopRing, Point,
     Sense, Vertex,
 };
+use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, UnitVector3};
 
 use super::trace::{Outlines, MAX_TRACE_STEPS_PER_ITEM};
@@ -1006,7 +1007,91 @@ fn a_parameter_line_that_ends_beside_zero_gives_each_coedge_its_parameter_curve(
     let mut ir = edge_between([SolvedSurfaceGeometry::Nurbs(swept), cut], &samples, true);
     assert!(complete(&mut ir).is_empty());
     assert_eq!(curve(&ir).1, [low, high]);
-    assert_eq!(ir.geometry.pcurves.len(), 2);
+    assert_every_coedge_has_the_image_of_the_edge(&ir, 1.0e-4);
+}
+
+#[test]
+fn a_parameter_curve_from_two_stations_reaches_a_collapsed_corner_at_either_end() {
+    let poles = [
+        ORIGIN,
+        Point3::new(5.0, 2.0, 0.0),
+        Point3::new(10.0, 0.0, 0.0),
+    ];
+    let reversed = [poles[2], poles[1], poles[0]];
+    let ir = edge_between(
+        [cornered(0.0), plane(ORIGIN, Z, X)],
+        &[poles[0], poles[2]],
+        false,
+    );
+    let index = ModelIndex::new(&ir);
+    let support = Support::new(&index, &ir.geometry.surfaces[0]).expect("support");
+    crate::test_support::with_service_context(|ctx| {
+        let sides = super::fit::Sides {
+            ctx,
+            supports: vec![&support],
+        };
+        for poles in [poles, reversed] {
+            let border = NurbsCurve::from_lanes(
+                2,
+                vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                poles.to_vec(),
+                None,
+                false,
+            )
+            .expect("border");
+            let (_, distance) = super::fit::parameter_curve(
+                &sides,
+                0,
+                &SolvedCurveGeometry::Nurbs(border),
+                &[0.0, 1.0],
+            )
+            .expect("within the session limits")
+            .expect("the image of the border");
+            assert!(distance < 1.0e-4, "{distance}");
+        }
+    });
+}
+
+#[test]
+fn only_a_line_or_a_conic_on_an_analytic_surface_has_a_closed_form() {
+    let line = SolvedCurveGeometry::Line(LineCurve::try_new(ORIGIN, X).expect("line"));
+    let circle =
+        SolvedCurveGeometry::Circle(CircleCurve::try_new(ORIGIN, Z, X, 3.0).expect("circle"));
+    let spline = SolvedCurveGeometry::Nurbs(
+        NurbsCurve::from_lanes(
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![ORIGIN, Point3::new(1.0, 0.0, 0.0)],
+            None,
+            false,
+        )
+        .expect("spline"),
+    );
+    let placed = |basis: SolvedSurfaceGeometry| {
+        SolvedSurfaceGeometry::Transformed(
+            PlacedSurface::try_new(Box::new(basis), Transform::identity()).expect("placement"),
+        )
+    };
+    let analytic = [plane(ORIGIN, Z, X), cylinder(Z, X, 3.0)];
+    let other = [
+        cornered(0.0),
+        placed(cornered(0.0)),
+        SolvedSurfaceGeometry::Unknown { record: None },
+    ];
+    for curve in [&line, &circle] {
+        for surface in &analytic {
+            assert!(super::has_closed_form(curve, surface), "{surface:?}");
+        }
+        for surface in &other {
+            assert!(!super::has_closed_form(curve, surface), "{surface:?}");
+        }
+    }
+    let placed_spline = SolvedCurveGeometry::Transformed(
+        PlacedCurve::try_new(Box::new(spline.clone()), Transform::identity()).expect("placement"),
+    );
+    for curve in [&spline, &placed_spline] {
+        assert!(!super::has_closed_form(curve, &analytic[0]), "{curve:?}");
+    }
 }
 
 fn hub(spokes: u32) -> (CadIr, [Point3; 3]) {
