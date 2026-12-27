@@ -16,7 +16,8 @@ use crate::history::brep_source::historical_brep_source;
 use crate::history::face_selections::extrude_selection_state;
 use crate::history::recipe_index::RecipeTopologyCache;
 use crate::history::topology_cache::TopologyQueryCache;
-use crate::history::vertex_recipes::{common_recipe_vertex, unique_historical_vertex_position};
+use crate::history::vertex_recipes::common_recipe_vertex;
+use cadmpeg_f3d_native::history_records::face_points::VertexPositions;
 use cadmpeg_f3d_native::records::dimensions::DesignRecipeReference;
 use cadmpeg_f3d_native::records::feature::extrude::limit_face::DesignExtrudeLimitVertex;
 use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayloadMut};
@@ -116,7 +117,7 @@ impl Inputs<'_> {
         let slot = common_recipe_vertex(&mut names, &topology, &mut recipes, &mut queries)?;
         let read = || {
             let slot = slot?;
-            let position = unique_historical_vertex_position(slot, &topology)?;
+            let position = VertexPositions::new(&topology).position(slot)?;
             Some(DesignExtrudeLimitVertex {
                 group_record_index: group.record_index,
                 record_index: member.value,

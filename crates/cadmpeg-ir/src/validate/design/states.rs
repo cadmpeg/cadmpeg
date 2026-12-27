@@ -12,8 +12,9 @@ use std::sync::{Arc, OnceLock};
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 
+use crate::design::edit::state_view::StateChains;
 use crate::design::edit::{EditError, ExtentIndex};
-use crate::design::evaluation::{CurrentState, Evaluation, StateBase, StateDelta};
+use crate::design::evaluation::{CurrentState, Evaluation, StateDelta};
 use crate::design::names::NameEntry;
 use crate::design::refs::EntityRef;
 use crate::design::selection::OccurrencePath;
@@ -47,6 +48,7 @@ struct Layer<'a> {
 
 pub(super) struct Extent<'a> {
     pub(super) scope: &'a str,
+    scope_id: &'a ProductDefinitionId,
     pub(super) state: &'a CurrentState,
     pub(super) records: FastSet<&'a str>,
 }
@@ -64,7 +66,8 @@ enum Reached<'a> {
 pub(in crate::validate) struct States<'a> {
     ir: &'a CadIr,
     geometry: FastMap<&'a str, (Arena, Option<usize>)>,
-    layers: FastMap<&'a str, Layer<'a>>,
+    chains: StateChains<'a, usize>,
+    layers: Vec<Option<Layer<'a>>>,
     pub(super) extents: Vec<Arc<Extent<'a>>>,
     extents_by_scope: FastMap<&'a str, Vec<usize>>,
     extent_by_scope_position: FastMap<(&'a str, PositionKey<'a>), usize>,
@@ -79,18 +82,9 @@ pub(super) struct Chain<'s, 'a> {
     pub(super) bottom: Option<&'s Extent<'a>>,
 }
 
-enum Bottom<'s, 'a> {
-    Empty,
-    Current(&'s Extent<'a>),
-}
-
 impl<'a> States<'a> {
     pub(in crate::validate) fn new(ir: &'a CadIr) -> Self {
-        let mut layers = FastMap::with_capacity_and_hasher(
-            ir.design.evaluations.len(),
-            FastBuildHasher::default(),
-        );
-        let build_layer = |evaluation: &'a Evaluation| -> Option<(&'a str, Layer<'a>)> {
+        let build_layer = |evaluation: &'a Evaluation| -> Option<Layer<'a>> {
             let content = evaluation.content.as_ref()?;
             let mut removed = FastSet::with_capacity_and_hasher(
                 content.delta.removed.len(),
@@ -99,25 +93,17 @@ impl<'a> States<'a> {
             for record in &content.delta.removed {
                 removed.insert(Arena::of_record(record).1);
             }
-            Some((
-                evaluation.id.as_str(),
-                Layer {
-                    evaluation,
-                    entities: entities(&content.delta.records),
-                    removed,
-                },
-            ))
+            Some(Layer {
+                evaluation,
+                entities: entities(&content.delta.records),
+                removed,
+            })
         };
         let evaluations = &ir.design.evaluations;
         let workers = Schedule::at_once(cadmpeg_core::parallelism());
-        for (id, layer) in workers
+        let layers: Vec<Option<Layer<'a>>> = workers
             .when(evaluations.len() >= 16)
-            .map(evaluations.len(), |at| build_layer(&evaluations[at]))
-            .into_iter()
-            .flatten()
-        {
-            layers.entry(id).or_insert(layer);
-        }
+            .map(evaluations.len(), |at| build_layer(&evaluations[at]));
         let has_extents = ir
             .design
             .scopes
@@ -158,6 +144,7 @@ impl<'a> States<'a> {
                                 .map(|state| {
                                     Arc::new(Extent {
                                         scope: scope.definition.as_str(),
+                                        scope_id: &scope.definition,
                                         state,
                                         records: reached_from(&mut state.bodies.iter())
                                             .into_iter()
@@ -205,9 +192,17 @@ impl<'a> States<'a> {
                 .entry((extent.scope, PositionKey::of(&extent.state.at)))
                 .or_insert(i);
         }
+        let chains = StateChains::new(
+            evaluations,
+            extents
+                .iter()
+                .enumerate()
+                .map(|(i, extent)| (extent.scope_id, &extent.state.at, i)),
+        );
         Self {
             ir,
             geometry: entities(&ir.geometry),
+            chains,
             layers,
             extents,
             extents_by_scope,
@@ -235,12 +230,6 @@ impl<'a> States<'a> {
                 .unproduced
                 .get(scope)
                 .is_some_and(|records| records.contains(entity.id()))
-    }
-
-    fn extent_ref(&self, scope: &str, at: PositionKey<'_>) -> Option<&Extent<'a>> {
-        self.extent_by_scope_position
-            .get(&(scope, at))
-            .map(|&i| self.extents[i].as_ref())
     }
 
     pub(super) fn extent(&self, scope: &str, at: PositionKey<'_>) -> Option<Arc<Extent<'a>>> {
@@ -288,29 +277,25 @@ impl<'a> States<'a> {
         arena: &str,
         id: &str,
     ) -> Option<bool> {
-        let mut at = self.layers.get(evaluation)?;
-        for _ in 0..=self.layers.len() {
+        let mut last = self.chains.index(evaluation)?;
+        for index in self.chains.down(last) {
+            last = index;
+            let at = self.layers[index].as_ref()?;
             if at.removed.contains(id) {
                 return Some(false);
             }
             if let Some((found, _)) = at.entities.get(id) {
                 return Some(found.label() == arena);
             }
-            match self.bottom_or_next(at)? {
-                Ok(next) => at = next,
-                Err(Bottom::Empty) => return Some(false),
-                Err(Bottom::Current(extent)) => {
-                    return Some(
-                        extent.records.contains(id)
-                            && self
-                                .geometry
-                                .get(id)
-                                .is_some_and(|(found, _)| found.label() == arena),
-                    )
-                }
-            }
         }
-        None
+        let start = self.chains.start(last).ok()?;
+        Some(start.is_some_and(|extent| {
+            self.extents[extent].records.contains(id)
+                && self
+                    .geometry
+                    .get(id)
+                    .is_some_and(|(found, _)| found.label() == arena)
+        }))
     }
 
     pub(in crate::validate) fn body_of_face(&self, evaluation: &str, id: &str) -> Option<&'a str> {
@@ -344,8 +329,10 @@ impl<'a> States<'a> {
                 None => rows.iter().find(|row| key(row) == id),
             }
         };
-        let mut at = self.layers.get(evaluation)?;
-        for _ in 0..=self.layers.len() {
+        let mut last = self.chains.index(evaluation)?;
+        for index in self.chains.down(last) {
+            last = index;
+            let at = self.layers[index].as_ref()?;
             if at.removed.contains(id) {
                 return None;
             }
@@ -353,40 +340,32 @@ impl<'a> States<'a> {
             if let Some(record) = at.entities.get(id).and_then(|entry| get(topology, entry)) {
                 return Some(record);
             }
-            match self.bottom_or_next(at)? {
-                Ok(next) => at = next,
-                Err(Bottom::Empty) => return None,
-                Err(Bottom::Current(extent)) => {
-                    return extent
-                        .records
-                        .contains(id)
-                        .then(|| get(&self.ir.geometry, self.geometry.get(id)?))
-                        .flatten()
-                }
-            }
         }
-        None
+        let extent = self.extents[self.chains.start(last).ok()??].as_ref();
+        extent
+            .records
+            .contains(id)
+            .then(|| get(&self.ir.geometry, self.geometry.get(id)?))
+            .flatten()
     }
 
     pub(super) fn table(&self, evaluation: &str) -> Option<BTreeMap<&'a EntityRef, &'a NameEntry>> {
         let mut seen: BTreeMap<&'a EntityRef, Option<&'a NameEntry>> = BTreeMap::new();
-        let mut at = self.layers.get(evaluation)?;
-        for _ in 0..=self.layers.len() {
+        let mut last = self.chains.index(evaluation)?;
+        for index in self.chains.down(last) {
+            last = index;
+            let at = self.layers[index].as_ref()?;
             if let Some(content) = &at.evaluation.content {
                 for (entity, entry) in &content.delta.names {
                     seen.entry(entity).or_insert(entry.as_ref());
                 }
             }
-            match self.bottom_or_next(at)? {
-                Ok(next) => at = next,
-                Err(Bottom::Empty) => break,
-                Err(Bottom::Current(extent)) => {
-                    for (entity, entry) in self.ir.design.names.entries() {
-                        if extent.records.contains(entity.id()) {
-                            seen.entry(entity).or_insert(Some(entry));
-                        }
-                    }
-                    break;
+        }
+        if let Some(extent) = self.chains.start(last).ok()? {
+            let extent = self.extents[extent].as_ref();
+            for (entity, entry) in self.ir.design.names.entries() {
+                if extent.records.contains(entity.id()) {
+                    seen.entry(entity).or_insert(Some(entry));
                 }
             }
         }
@@ -403,27 +382,18 @@ impl<'a> States<'a> {
     }
 
     pub(super) fn chain(&self, evaluation: &str) -> Option<Chain<'_, 'a>> {
-        let mut chain = Chain {
-            layers: Vec::new(),
-            bottom: None,
-        };
-        let mut at = self.layers.get(evaluation)?;
-        for _ in 0..=self.layers.len() {
-            let evaluation = at.evaluation;
-            let content = evaluation.content.as_ref()?;
-            chain.layers.push((&content.delta.records, &at.removed));
-            match &content.base {
-                StateBase::Empty => return Some(chain),
-                StateBase::Evaluation(base) => at = self.layers.get(base.as_str())?,
-                StateBase::Current(position) => {
-                    chain.bottom = Some(
-                        self.extent_ref(evaluation.scope.as_str(), PositionKey::of(position))?,
-                    );
-                    return Some(chain);
-                }
-            }
+        let mut layers = Vec::new();
+        let mut last = self.chains.index(evaluation)?;
+        for index in self.chains.down(last) {
+            last = index;
+            let at = self.layers[index].as_ref()?;
+            let content = at.evaluation.content.as_ref()?;
+            layers.push((&content.delta.records, &at.removed));
         }
-        None
+        Some(Chain {
+            layers,
+            bottom: (self.chains.start(last).ok()?).map(|extent| self.extents[extent].as_ref()),
+        })
     }
 
     pub(super) fn instance_paths(&self, evaluation: &str) -> Vec<&'a OccurrencePath> {
@@ -461,34 +431,22 @@ impl<'a> States<'a> {
         map: impl Fn(&'a StateDelta) -> &'a BTreeMap<K, Option<V>>,
     ) -> (BTreeMap<&'a K, Option<&'a V>>, Option<&Extent<'a>>) {
         let mut entries = BTreeMap::new();
-        let Some(mut at) = self.layers.get(evaluation) else {
+        let Some(mut last) = self.chains.index(evaluation) else {
             return (entries, None);
         };
-        for _ in 0..=self.layers.len() {
+        for index in self.chains.down(last) {
+            last = index;
+            let Some(at) = self.layers[index].as_ref() else {
+                break;
+            };
             if let Some(content) = &at.evaluation.content {
                 for (key, value) in map(&content.delta) {
                     entries.entry(key).or_insert(value.as_ref());
                 }
             }
-            match self.bottom_or_next(at) {
-                Some(Ok(next)) => at = next,
-                Some(Err(Bottom::Current(extent))) => return (entries, Some(extent)),
-                Some(Err(Bottom::Empty)) | None => break,
-            }
         }
-        (entries, None)
-    }
-
-    fn bottom_or_next(&self, layer: &Layer<'a>) -> Option<Result<&Layer<'a>, Bottom<'_, 'a>>> {
-        let evaluation = layer.evaluation;
-        let content = evaluation.content.as_ref()?;
-        Some(match &content.base {
-            StateBase::Empty => Err(Bottom::Empty),
-            StateBase::Evaluation(base) => Ok(self.layers.get(base.as_str())?),
-            StateBase::Current(position) => Err(Bottom::Current(
-                self.extent_ref(evaluation.scope.as_str(), PositionKey::of(position))?,
-            )),
-        })
+        let start = self.chains.start(last).ok().flatten();
+        (entries, start.map(|extent| self.extents[extent].as_ref()))
     }
 }
 
