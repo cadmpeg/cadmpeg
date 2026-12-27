@@ -416,11 +416,8 @@ impl CompactReferencePlaneIndex {
             return None;
         }
         let unique = |start| {
-            let mut records = self.component_frames_in(start, profile_end, profile_start);
-            let first = records.next()?;
-            records
-                .all(|record| record.frame == first.frame)
-                .then_some((start, first.frame))
+            let records = self.component_frames_in(start, profile_end, profile_start);
+            unanimous(records.map(|record| record.frame)).map(|frame| (start, frame))
         };
         unique(profile_start).or_else(|| {
             (context_start <= profile_end)

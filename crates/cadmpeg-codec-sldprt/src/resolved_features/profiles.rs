@@ -387,13 +387,8 @@ impl ExactProfiles {
 
     pub(crate) fn children(&self, lane: &str, feature: u32) -> &[u32] {
         let held = self.slice(lane, |walk| &walk.feature_children).iter();
-        let mut held = held.filter(|(owner, _)| *owner == feature);
-        let first = held.next().map_or(&[][..], |(_, children)| children);
-        if held.all(|(_, other)| other == first) {
-            first
-        } else {
-            &[]
-        }
+        let held = held.filter(|(owner, _)| *owner == feature);
+        sole::unanimous(held.map(|(_, children)| children.as_slice())).unwrap_or_default()
     }
 
     pub(crate) fn edges_in(

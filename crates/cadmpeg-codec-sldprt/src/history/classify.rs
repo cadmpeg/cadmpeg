@@ -6,7 +6,7 @@ use crate::classification::{
     principal_plane_with_siblings, FeatureClass, NativeClassKind, PrincipalPlane, TreeNodeRole,
 };
 use crate::records::{Feature, FeatureContent};
-use crate::sole::sole;
+use crate::sole::{sole, unanimous};
 use cadmpeg_ir::design::options::BooleanOp;
 use std::cell::OnceCell;
 
@@ -471,13 +471,11 @@ pub(super) fn is_extrude(feature: &Feature) -> bool {
 }
 
 pub(crate) fn source_depth(feature: &Feature) -> Option<&str> {
-    let mut source_dimensions = feature.content.iter().filter_map(|content| match content {
+    let source_dimensions = feature.content.iter().filter_map(|content| match content {
         FeatureContent::Dimension(name) => Some(name.as_str()),
         FeatureContent::Feature(_) | FeatureContent::Text(_) => None,
     });
-    source_dimensions
-        .next()
-        .filter(|first| source_dimensions.all(|name| name == *first))
+    unanimous(source_dimensions)
 }
 
 pub(crate) fn is_legacy_history_extrusion(feature: &Feature) -> bool {
