@@ -239,7 +239,6 @@ pub(crate) enum F3dLossCode {
     /// record has version 3.
     AssemblyRigidJointAssumed,
     AssemblyRigidGroupAssumed,
-    /// Joint, constraint, and rigid-group scopes whose owner collection names no single
     AssemblyJointOwnerUnread,
     AssemblyRigidGroupComponentOmitted,
     AssemblyRigidGroupOriginUnplaced,
