@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 use crate::feature::operation::operands::{InputEdge, InputFace};
-use cadmpeg_ir::ids::{HistoricalEdgeId, HistoricalFaceId};
+use cadmpeg_ir::ids::HistoricalFaceId;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
@@ -36,8 +36,7 @@ fn input_edges_keep_their_selector_and_sample() {
     };
     let value = edges(&EdgeRead::Historical {
         edges: vec![InputEdge {
-            id: mint::<HistoricalEdgeId>("inventor:input-edge#synthetic-7"),
-            selector: 7,
+            selector: crate::feature::edge_selection::historical::EdgeKey { item: 1, source: 7 },
             sample,
         }],
         native: GROUP.to_owned(),

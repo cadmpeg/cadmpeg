@@ -417,6 +417,29 @@ pub(crate) struct RseInventory<'a> {
 }
 
 impl<'a> RseInventory<'a> {
+    /// The framed record tables of the segments of `kinds`, each with its
+    /// segment and that segment's major version.
+    pub(crate) fn record_tables<'s>(
+        &'s self,
+        kinds: &'s [SegmentKind],
+    ) -> impl Iterator<Item = (&'s SegmentDescriptor<'a>, u8, &'s RseRecordTable<'a>)> {
+        self.segments
+            .iter()
+            .filter(|segment| kinds.contains(&segment.kind))
+            .filter_map(|segment| {
+                Some((segment, segment.version_major()?, segment.record_table()?))
+            })
+    }
+
+    /// The record tables whose segment version the record readers support.
+    pub(crate) fn readable_tables<'s>(
+        &'s self,
+        kinds: &'s [SegmentKind],
+    ) -> impl Iterator<Item = (&'s SegmentDescriptor<'a>, u8, &'s RseRecordTable<'a>)> {
+        self.record_tables(kinds)
+            .filter(|(segment, _, _)| segment.readable_version().is_some())
+    }
+
     pub(crate) fn build(
         ctx: &DecodeContext<'a>,
         snapshot: &CompoundSnapshot<'a>,
@@ -1492,6 +1515,7 @@ mod tests {
                     &[([0x39; 16], vec![0x27; 24])],
                     vec![(KERNEL_LINK, marked.clone())],
                     major,
+                    false,
                 );
             let arena = DecodeArena::new();
             let (ctx, root) =
