@@ -230,7 +230,8 @@ fn legacy_entries(payload: &[u8]) -> Option<(u32, Vec<Entry>)> {
     Some((version, entries))
 }
 
-fn ascii_string(payload: &[u8], at: &mut usize) -> Option<String> {
+/// The text of printable ASCII at `at` after its `u8` length. Moves `at` past it.
+pub(crate) fn ascii_string(payload: &[u8], at: &mut usize) -> Option<String> {
     let length = usize::from(*payload.get(*at)?);
     let start = *at + 1;
     let end = start.checked_add(length)?;

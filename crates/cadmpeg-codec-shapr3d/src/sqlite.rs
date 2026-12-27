@@ -1208,7 +1208,7 @@ fn split_top_level_commas(sql: &str) -> Vec<&str> {
     for (i, byte) in code_bytes(sql) {
         match byte {
             b'(' => depth += 1,
-            b')' => depth = depth.saturating_sub(1),
+            b')' if depth > 0 => depth -= 1,
             b',' if depth == 0 => {
                 parts.push(&sql[start..i]);
                 start = i + 1;

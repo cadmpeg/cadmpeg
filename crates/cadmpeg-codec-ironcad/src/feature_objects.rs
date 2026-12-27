@@ -12,7 +12,7 @@ use cadmpeg_ir::transform::Transform;
 use crate::layout::{shape_object_header as header, shape_object_item as item, sweep_ends as ends};
 use crate::legacy::AccessNode;
 use crate::parameter_table::{frame, ParameterTable, ANCHOR_TABLE, FRAME_PREFIX, PLACEMENT_TABLE};
-use crate::placement::{name_at, NAME_MARKER};
+use crate::placement::{name_at, M_TO_MM, NAME_MARKER};
 use crate::sweep::{apart, Curve, End, Extent, Loop, Profile, Segment, Swept};
 
 const SIZE_ITEM: u16 = 1;
@@ -42,8 +42,6 @@ const SHAPE_DATA_ITEM: u32 = 16;
 const LEGACY_ITEM_LEN: usize = 24;
 // resource-cap: MAX_ITEMS = 1
 const MAX_ITEMS: usize = 256;
-
-const M_TO_MM: f64 = 1000.0;
 
 /// An object of `Shape Contents` with the `Shape Data` spans of its items.
 #[derive(Debug, Clone, PartialEq, Eq)]

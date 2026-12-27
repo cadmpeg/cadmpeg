@@ -28,6 +28,8 @@ pub(crate) enum IronCadLossCode {
     FaceBoundaryUnstated,
     FacesNotEmitted,
     SurfaceUntyped,
+    SurfaceTorusSheetUnresolved,
+    SurfaceTorusSheetAssumed,
     CurveUndecoded,
     CurveApproximated,
     PcurveUndecoded,
@@ -115,6 +117,14 @@ impl IronCadLossCode {
                 LossTaxonomy::TopologyNotTransferred,
             ),
             Self::SurfaceUntyped => ("surface.untyped", LossTaxonomy::GeometryNotTransferred),
+            Self::SurfaceTorusSheetUnresolved => (
+                "surface.torus-sheet-unresolved",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
+            Self::SurfaceTorusSheetAssumed => (
+                "surface.torus-sheet-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
             Self::CurveUndecoded => (
                 "geometry.procedural-curve-undecoded",
                 LossTaxonomy::ProceduralReduced,
