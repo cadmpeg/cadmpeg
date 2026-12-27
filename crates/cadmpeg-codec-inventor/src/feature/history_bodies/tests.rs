@@ -363,9 +363,11 @@ fn a_sheet_has_border_edges_and_no_edge_with_more_than_two_uses() {
 }
 
 #[test]
-fn a_body_with_a_loop_that_does_not_go_round_is_not_closed() {
+fn a_body_with_two_coedges_that_run_alike_on_an_edge_is_not_closed() {
     let mut geometry = cube();
-    geometry.coedges[0].next = geometry.coedges[0].id.clone();
+    for coedge in first_edge_uses(&mut geometry) {
+        coedge.sense = Sense::Forward;
+    }
     assert!(matches!(
         measure_cube(&geometry),
         Err(Unbuilt::NotClosed(_))
