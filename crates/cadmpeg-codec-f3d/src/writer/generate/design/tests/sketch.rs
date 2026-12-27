@@ -1510,12 +1510,13 @@ fn a_relation_whose_activity_parameter_is_off_is_omitted_by_name() {
     use cadmpeg_ir::design::parameter::ParameterValue;
     use cadmpeg_ir::design::units::ValueKind;
 
-    for (active, value, written) in [
-        (Dimension::Parameter as fn(_) -> _, false, false),
+    let cases: [(fn(_) -> _, _, _); 4] = [
+        (Dimension::Parameter, false, false),
         (Dimension::Parameter, true, true),
         (Dimension::Negated, true, false),
         (Dimension::Negated, false, true),
-    ] {
+    ];
+    for (active, value, written) in cases {
         let (mut ir, constraint) = origin_sketch([0.0, 0.0, 0.0]);
         let mut flag = super::parameter(
             "flag",

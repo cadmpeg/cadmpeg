@@ -2197,12 +2197,12 @@ pub(crate) fn repeated_target_component_insert_carrier(
 /// The role of a grouped identity carrier, and its offset. The class tag is
 /// the row of the record type in the table of its segment, so the members
 /// alone select the form (f3d.md §3.1).
-pub(crate) fn grouped_component_insert_identity<'a>(
-    bytes: &'a [u8],
+pub(crate) fn grouped_component_insert_identity(
+    bytes: &[u8],
     carrier_at: usize,
     relation_at: usize,
     carrier_record_index: u32,
-) -> Option<(Utf16View<'a>, usize)> {
+) -> Option<(Utf16View<'_>, usize)> {
     const ROLE_LEN: std::ops::RangeInclusive<usize> = 36..=256;
     const AFTER_ROLE_VALUE: &[u8] = &[0, 0, 0, 0, 1, 0, 0, 0];
     const MARKER_AFTER_METADATA: &[u8] = &[0, 1, 3, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0];

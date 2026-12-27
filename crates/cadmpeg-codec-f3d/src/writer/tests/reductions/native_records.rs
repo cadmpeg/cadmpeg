@@ -1337,7 +1337,7 @@ fn a_class_tag_selects_its_row_in_the_table_of_its_own_segment() {
     let (expected, decoded) = (f3d_native(&expected), f3d_native(&decoded));
     let points = |native: &cadmpeg_f3d_native::native::F3dNative| {
         (native.sketch_points.iter())
-            .map(|point| point.coordinates())
+            .map(cadmpeg_f3d_native::records::sketch_geometry::SketchPoint::coordinates)
             .collect::<Vec<_>>()
     };
     let curves = |native: &cadmpeg_f3d_native::native::F3dNative| {

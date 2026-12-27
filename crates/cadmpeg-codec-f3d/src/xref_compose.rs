@@ -1050,8 +1050,8 @@ pub(crate) mod operation_pose {
         }
 
         fn world(&self, mut i: usize, mut baseline: bool) -> Result<Transform, CodecError> {
-            // discarded-value: only the refusal of an owner cycle has a reader.
-            let _ = self.tree.owner_chain(i)?;
+            // The walk below ends only when the owners form no cycle.
+            self.tree.owner_chain(i).map(|_| ())?;
             let mut chain = Vec::new();
             loop {
                 let o = self.occurrence(i)?;

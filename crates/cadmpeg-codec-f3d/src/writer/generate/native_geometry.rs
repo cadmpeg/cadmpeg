@@ -188,7 +188,10 @@ pub(crate) fn native_procedural_surface(
     };
     if written {
         let bounds = procedural.record_bounds();
-        for bound in bounds.into_iter().flat_map(|bounds| bounds.get()) {
+        for bound in bounds
+            .into_iter()
+            .flat_map(cadmpeg_ir::geometry::RecordBounds::get)
+        {
             native_optional_f64(bytes, bound);
         }
     }
@@ -3915,7 +3918,9 @@ fn native_cached_procedural_curve(
             native_enum(bytes, version.post_enum());
         }
         native_curve_cache(bytes, procedural, solved_cache)?;
-        let stamped = version.as_ref().map(|version| version.parameter_range());
+        let stamped = version
+            .as_ref()
+            .map(cadmpeg_ir::geometry::intersection_curves::LawCurveVersionForm::parameter_range);
         native_intcurve_support_context(bytes, model, context, stamped)?;
         native_i64(bytes, *extension);
         native_law_formula(bytes, model, &primary.formula().to_raw())?;

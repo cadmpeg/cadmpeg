@@ -243,10 +243,12 @@ fn source_less_writer_writes_the_part_and_names_its_saved_properties() {
     let mut ir = cadmpeg_test_support::solids::source_less_cube();
     let id = "sldprt:metadata:default_property#8:2:Saved";
     ir.model.attributes.push(SourceAttribute {
-        id: AttributeId::mint(id).unwrap(),
-        target: AttributeTarget::Document.into(),
-        name: "Saved".into(),
         values: vec![Some(AttributeValue::Integer(7))],
+        ..SourceAttribute::new(
+            AttributeId::mint(id).unwrap(),
+            AttributeTarget::Document.into(),
+            "Saved".into(),
+        )
     });
     let plan = crate::test_support::plan_fixture_with_native_envelope(
         cadmpeg_ir::codec::write::EncodeInput::new(&ir, None),

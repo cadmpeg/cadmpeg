@@ -46,14 +46,13 @@ fn charted_blend_with_native(lift: f64) -> (ProjectedBrep, PcurveNurbs) {
         false,
     )
     .unwrap();
-    let blend = Surface {
-        id: SurfaceId::mint(key("blend")).unwrap(),
-        source_object: None,
-        geometry: SurfaceGeometry::Procedural {
+    let blend = Surface::new(
+        SurfaceId::mint(key("blend")).unwrap(),
+        SurfaceGeometry::Procedural {
             construction: ProceduralSurfaceId::mint(key("blend-construction")).unwrap(),
             cache: Some(SolvedSurfaceGeometry::Nurbs(cache)),
         },
-    };
+    );
     let chart = NurbsCurve::from_lanes(
         1,
         vec![0.0, 0.0, 5.0, 10.0, 10.0],
@@ -86,11 +85,9 @@ fn charted_blend_with_native(lift: f64) -> (ProjectedBrep, PcurveNurbs) {
                 pcurve: Some(SupportPcurve::from(PcurveGeometry::Nurbs {
                     nurbs: native.clone(),
                 })),
+                ..IntcurveSupportSide::new()
             },
-            IntcurveSupportSide {
-                surface: None,
-                pcurve: None,
-            },
+            IntcurveSupportSide::new(),
         ],
         [0.0, 10.0],
         [Vec::new(), Vec::new(), Vec::new()],
@@ -109,15 +106,13 @@ fn charted_blend_with_native(lift: f64) -> (ProjectedBrep, PcurveNurbs) {
             cache: Some(LegacyCache::try_new(1.0e-6).unwrap()),
         },
     ));
-    brep.curves.push(Curve {
-        id: CurveId::mint(key("meet-curve")).unwrap(),
-        parameter_range: None,
-        source_object: None,
-        geometry: CurveGeometry::Procedural {
+    brep.curves.push(Curve::new(
+        CurveId::mint(key("meet-curve")).unwrap(),
+        CurveGeometry::Procedural {
             construction,
             cache: Some(SolvedCurveGeometry::Nurbs(chart)),
         },
-    });
+    ));
     (brep, native)
 }
 
@@ -136,47 +131,32 @@ fn charted_blend_face(lift: f64) -> ProjectedBrep {
             None,
         ));
         let vertex = VertexId::mint(key(&format!("vertex-{x}"))).unwrap();
-        brep.vertices.push(Vertex {
-            id: vertex.clone(),
-            point,
-            tolerance: None,
-        });
+        brep.vertices.push(Vertex::new(vertex.clone(), point));
         vertex
     });
     let [start, end] = vertices;
-    brep.faces.push(Face {
-        id: face.clone(),
-        shell: ShellId::mint(key("shell")).unwrap(),
-        surface: brep.surfaces[0].id.clone(),
-        sense: Sense::Forward,
-        loops: FaceLoops::unspecified(vec![lp.clone()]),
-        name: None,
-        color: None,
-        tolerance: None,
-    });
+    brep.faces.push(Face::new(
+        face.clone(),
+        ShellId::mint(key("shell")).unwrap(),
+        brep.surfaces[0].id.clone(),
+        Sense::Forward,
+        FaceLoops::unspecified(vec![lp.clone()]),
+    ));
     brep.loops.push(Loop {
         id: lp.clone(),
         face,
         boundary: LoopBoundary::Ring(LoopRing::new(vec![coedge.clone()], Vec::new()).unwrap()),
     });
     brep.edges.push(Edge {
-        id: edge.clone(),
-        carrier: EdgeCarrier::new(Some(brep.curves[0].id.clone()), Some([0.0, 10.0])).unwrap(),
         ends: Some(EdgeEnds::new(start, end)),
-        tolerance: None,
+        ..Edge::new(
+            edge.clone(),
+            EdgeCarrier::new(Some(brep.curves[0].id.clone()), Some([0.0, 10.0])).unwrap(),
+        )
     });
     brep.coedges.push(Coedge {
-        id: coedge.clone(),
-        owner_loop: lp,
-        edge,
-        radial_next: coedge,
-        sense: Sense::Forward,
-        pcurves: vec![PcurveUse {
-            pcurve: pcurve.clone(),
-            isoparametric: None,
-            parameter_range: None,
-        }],
-        use_curve: None,
+        pcurves: vec![PcurveUse::new(pcurve.clone())],
+        ..Coedge::new(coedge.clone(), lp, edge, coedge, Sense::Forward)
     });
     brep.pcurves.push(Pcurve {
         id: pcurve,

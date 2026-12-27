@@ -165,7 +165,7 @@ fn body_boxes(target: &CadIr) -> Result<BodyBoxes, CodecError> {
                 .any(|axis| max[axis] > min[axis])
                 .then_some(BodyBox { min, max })?;
             if whole.is_none() {
-                of_vertices.push(body.body().to_string());
+                of_vertices.push(body.body().clone());
             }
             Some(found)
         })

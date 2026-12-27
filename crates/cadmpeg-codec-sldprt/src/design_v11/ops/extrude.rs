@@ -478,6 +478,7 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
         SolidOutput {
             body: reader.form(false),
             boolean: Some(Boolean::NewBody),
+            ..SolidOutput::new()
         }
     } else {
         reader.output(sheet, op.as_ref(), false)
@@ -539,18 +540,16 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
         reader.out.extrudes.draft_sense.push(feature);
     }
     FeatureOperation::Extrude(Box::new(Extrude {
-        profile: profile.unwrap_or_else(|| reader.unread_picks("the profile of an extrude")),
-        loops: None,
         direction,
         origin,
         span: Some(span),
         draft,
-        fit: None,
         outside: cuts_outside.then_some(Dimension::Literal(true)),
-        sheet_cut: None,
-        output,
         native_options,
-        source_settings: NativeOptions::new(),
+        ..Extrude::new(
+            profile.unwrap_or_else(|| reader.unread_picks("the profile of an extrude")),
+            output,
+        )
     }))
 }
 

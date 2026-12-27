@@ -7,12 +7,7 @@ use cadmpeg_ir::design::expr::{Neutral, Node};
 fn parameter(n: usize, reads: &[usize]) -> (ParameterId, Option<Expression>) {
     let sum = reads
         .iter()
-        .map(|&read| {
-            Node::Reference(ParameterRef {
-                target: RefTarget::Parameter(id(read)),
-                through: None,
-            })
-        })
+        .map(|&read| Node::Reference(ParameterRef::new(RefTarget::Parameter(id(read)))))
         .reduce(|sum, read| Node::add(sum, cadmpeg_ir::design::expr::AddOp::Add, read));
     (id(n), sum.map(|sum| Expression::Neutral(Neutral(sum))))
 }

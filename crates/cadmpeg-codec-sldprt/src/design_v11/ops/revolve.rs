@@ -14,7 +14,7 @@ use cadmpeg_ir::design::ops::sketch::{
     EntityDefinition, EntityForm, Planar, PlanarCurve, SketchEntity,
 };
 use cadmpeg_ir::design::ops::swept::Revolve;
-use cadmpeg_ir::design::options::{Boolean, NativeOptions, SolidOutput, SymmetricMeasure};
+use cadmpeg_ir::design::options::{Boolean, SolidOutput, SymmetricMeasure};
 use cadmpeg_ir::design::regions::linear_form::{LinearForm, Side};
 use cadmpeg_ir::design::selection::PickTarget;
 use cadmpeg_ir::geometry::{parallel, SurfaceGeometry};
@@ -285,14 +285,12 @@ pub(super) fn revolve(mut reader: Reader<'_>) -> FeatureOperation {
         None => reader.output(sheet, objects.operations.get(&record.id), adds),
     };
     FeatureOperation::Revolve(Box::new(Revolve {
-        profile: picks.unwrap_or_else(|| reader.unread_picks("the profile of a revolve")),
-        loops: None,
         axis: Some(axis.unwrap_or_else(|| reader.unread_construction("the axis of a revolve"))),
         span,
-        fit: None,
-        output,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..Revolve::new(
+            picks.unwrap_or_else(|| reader.unread_picks("the profile of a revolve")),
+            output,
+        )
     }))
 }
 

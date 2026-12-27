@@ -270,10 +270,22 @@ fn empty_secondary_document_table_delegates_disjoint_members_to_primary_names() 
         of(0x8000_0003, 15, "Primary"),
         Some(&ParameterScope::Document)
     );
+    assert!(!scopes.is_delegated_secondary(
+        "segment",
+        PmDcReference::from_packed(0x8000_0003),
+        15,
+        "Primary",
+    ));
     assert_eq!(
         of(0x8000_0006, 16, "Spilled"),
         Some(&ParameterScope::Document)
     );
+    assert!(scopes.is_delegated_secondary(
+        "segment",
+        PmDcReference::from_packed(0x8000_0006),
+        16,
+        "Spilled",
+    ));
     // Wrong name, overlap with primary members, unlisted member, duplicate primary name,
     // member claimed by two secondary tables, and wrong-context table are all refused.
     assert_eq!(of(0x8000_0006, 16, "Other"), None);

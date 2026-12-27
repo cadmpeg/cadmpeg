@@ -1202,13 +1202,14 @@ impl Reader<'_, '_> {
                 "admit SLDPRT stored state records",
             )?;
             output.between.evaluations.push(Evaluation {
-                id,
-                scope: self.definition.clone(),
                 configuration: end.configuration.cloned(),
-                of: Evaluated::State(Position::After(Member::Feature(feature))),
-                status: end.status,
                 content: Some(content),
-                native_ref: None,
+                ..Evaluation::new(
+                    id,
+                    self.definition.clone(),
+                    Evaluated::State(Position::After(Member::Feature(feature))),
+                    end.status,
+                )
             });
         }
         joined.refuse("the replay does not reach their mark");
@@ -1464,7 +1465,10 @@ fn read_state_written(
         |id| prefix.includes(mark, id),
     );
     Ok(Ok(Ok(Read {
-        held: HeldState { records, names },
+        held: HeldState {
+            names,
+            ..HeldState::new(records)
+        },
         faces: decoded.faces,
         annotations: decoded.annotations,
         losses: decoded.losses,

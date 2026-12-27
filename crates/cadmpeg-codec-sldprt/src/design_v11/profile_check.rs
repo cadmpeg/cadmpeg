@@ -356,6 +356,7 @@ pub(super) fn stored_regions(
     let regions = regions.into_iter().map(|(outer, holes)| SketchRegion {
         outer: uses(outer),
         holes: holes.into_iter().map(uses).collect(),
+        ..SketchRegion::new()
     });
     Some(regions.collect())
 }
@@ -382,9 +383,9 @@ pub(super) fn bounded_regions(
     let uses = |ring: &Vec<FaceUse>| {
         ring.iter()
             .map(|usage| BoundaryUse {
-                entity: usage.entity.clone(),
                 fragment: usage.fragment,
                 reversed: Some(usage.reversed),
+                ..BoundaryUse::new(usage.entity.clone())
             })
             .collect::<Vec<_>>()
     };
@@ -395,6 +396,7 @@ pub(super) fn bounded_regions(
             Some(SketchRegion {
                 outer: uses(&face.outer),
                 holes: face.holes.iter().map(uses).collect(),
+                ..SketchRegion::new()
             })
         })
         .collect::<Option<Vec<_>>>()?;
