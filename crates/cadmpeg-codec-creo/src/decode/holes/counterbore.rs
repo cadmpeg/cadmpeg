@@ -23,7 +23,7 @@ use super::drilled::paired_corner_envelope_axis_spans;
 use super::patches::{envelope_scale, PatchRanges};
 use crate::decode::analytic::planes::{placed_planes, reconciled_model_plane};
 use crate::decode::source_carriers::SourceUnitCarriers;
-use crate::uniqueness::exactly_one;
+use crate::uniqueness::{all_equal, exactly_one};
 
 const EPS_COUNTERBORE_GEOMETRY: f64 = 1.0e-9;
 const EPS_COUNTERBORE_EXACT_GEOMETRY: f64 = 1.0e-12;
@@ -1121,14 +1121,11 @@ fn complete_cylinder_source_carrier(
     existing_geometries: &BTreeMap<u32, SurfaceGeometry>,
     radius: f64,
 ) -> Option<CylinderSurface> {
-    let mut carriers = ids.iter().map(|id| existing_geometries.get(id));
-    let first = carriers.next()??;
-    let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)) = first else {
+    let carrier = all_equal(ids.iter().map(|id| existing_geometries.get(id)))??;
+    let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)) = carrier else {
         return None;
     };
-    ((cylinder.radius().get() - radius).abs() <= EPS_COUNTERBORE_GEOMETRY
-        && carriers.all(|candidate| candidate == Some(first)))
-    .then_some(*cylinder)
+    ((cylinder.radius().get() - radius).abs() <= EPS_COUNTERBORE_GEOMETRY).then_some(*cylinder)
 }
 
 #[cfg(test)]

@@ -260,8 +260,10 @@ pub(crate) fn plan(
             let mut body = ExportBody::new(
                 text,
                 cadmpeg_ir::report::export::EntityCensus {
-                    basis: cadmpeg_ir::report::export::CensusBasis::IrArenas,
                     counts: written.census(),
+                    ..cadmpeg_ir::report::export::EntityCensus::new(
+                        cadmpeg_ir::report::export::CensusBasis::IrArenas,
+                    )
                 },
                 WritePath::Synthesized {
                     consumption: Consumption::NotConsumed,
@@ -708,7 +710,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         };
         let mut group_bindings = BTreeMap::new();
         for binding in &ir.model.appearance_bindings {
-            if binding.target.state.is_some() || binding.target.path.is_some() {
+            if binding.target.current().is_none() {
                 continue;
             }
             if let AppearanceTarget::TriangleGroup {

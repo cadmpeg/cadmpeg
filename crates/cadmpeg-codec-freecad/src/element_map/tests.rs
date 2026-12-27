@@ -883,10 +883,10 @@ fn strict_decode_refuses_an_unreadable_element_map() {
 
 #[test]
 fn topology_binds_each_map_to_its_own_property_occurrences_in_order() {
+    use crate::brep::topology_transfer::TopologyOccurrence;
     use crate::native::element_map::{
         ElementMapGroup, ElementMapNode, ElementMapNodes, ElementMapRecord, ElementMappedName,
     };
-    use crate::topology_transfer::TopologyOccurrence;
     let map = |property: &str| ElementMapRecord {
         id: format!("map-{property}"),
         property: property.into(),

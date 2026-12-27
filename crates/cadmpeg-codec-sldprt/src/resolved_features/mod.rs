@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Typed views over `SolidWorks` `ResolvedFeatures` sketch records.
 
-const SKETCH_MARKER: &[u8] = &[0xff, 0xff, 0x1f, 0x00, 0x03];
+pub(crate) const SKETCH_MARKER: &[u8] = &[0xff, 0xff, 0x1f, 0x00, 0x03];
 
 const LEGACY_SKETCH_MARKER: &[u8] = &[0xff, 0xff, 0x07, 0x00, 0x01];
 
@@ -49,7 +49,7 @@ const SKETCH_POINT_TOLERANCE: f64 = 1.0e-9;
 
 const SKETCH_ANGLE_TOLERANCE: f64 = 1.0e-9;
 
-const SPATIAL_VERTEX_PREFIX: &[u8] = &[
+pub(crate) const SPATIAL_VERTEX_PREFIX: &[u8] = &[
     0xff, 0xfe, 0xff, 0x06, b'V', 0x00, b'e', 0x00, b'r', 0x00, b't', 0x00, b'e', 0x00, b'x', 0x00,
 ];
 
@@ -156,7 +156,6 @@ pub(crate) mod feature_sources;
 pub(crate) mod scalars;
 
 pub(crate) mod setbacks;
-pub(crate) mod sheet_classes;
 
 pub(crate) mod scale_tail;
 
@@ -174,7 +173,7 @@ pub(crate) mod side_generators;
 
 pub(crate) mod stream_readings;
 
-pub(crate) mod sketch_write;
+pub(crate) mod stream_votes;
 
 pub(crate) mod template_dimensions;
 
@@ -194,10 +193,6 @@ pub(crate) mod transforms;
 pub(crate) mod turn_sense;
 
 pub(crate) mod typed_relations;
-
-pub(crate) mod validate;
-
-pub(crate) mod write_prepare;
 
 pub(crate) mod net_blend;
 

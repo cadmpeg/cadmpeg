@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use super::{Frame, Hosts, On};
-use crate::drawing::{LinkTargets, Role};
+use crate::drawing_roles::{LinkTargets, Role};
 use crate::native::{
     AnnotationRuntimeType, DrawingRecord, LinkTarget, LinkTargetWire, SemanticAnnotationRecord,
     TechDrawKind,

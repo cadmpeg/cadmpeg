@@ -34,9 +34,9 @@ fn axial_line_fixture(
     let start_point = PointId::mint("test:axial:start-point#1").expect("identity grammar");
     let end_point = PointId::mint("test:axial:end-point#1").expect("identity grammar");
     ProjectedBrep {
-        surfaces: vec![Surface {
-            id: surface_id.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+        surfaces: vec![Surface::new(
+            surface_id.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
                 CylinderSurface::try_new(
                     cylinder_origin,
                     Vector3::new(0.0, 0.0, 1.0),
@@ -45,26 +45,20 @@ fn axial_line_fixture(
                 )
                 .expect("valid cylinder fixture"),
             )),
-            source_object: None,
-        }],
-        curves: vec![Curve {
-            parameter_range: None,
-            id: curve_id.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+        )],
+        curves: vec![Curve::new(
+            curve_id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(
                 LineCurve::try_new(line_origin, line_direction).expect("valid line fixture"),
             )),
-            source_object: None,
-        }],
-        faces: vec![Face {
-            id: face_id.clone(),
-            shell: shell_id,
-            surface: surface_id,
-            sense: Sense::Forward,
-            loops: cadmpeg_ir::topology::FaceLoops::unspecified(vec![loop_id.clone()]),
-            name: None,
-            color: None,
-            tolerance: None,
-        }],
+        )],
+        faces: vec![Face::new(
+            face_id.clone(),
+            shell_id,
+            surface_id,
+            Sense::Forward,
+            cadmpeg_ir::topology::FaceLoops::unspecified(vec![loop_id.clone()]),
+        )],
         loops: vec![Loop {
             id: loop_id.clone(),
             face: face_id,
@@ -73,35 +67,26 @@ fn axial_line_fixture(
                     .expect("valid loop ring"),
             ),
         }],
-        coedges: vec![Coedge {
-            id: coedge_id,
-            owner_loop: loop_id,
-            edge: edge_id.clone(),
-            radial_next: CoedgeId::mint("test:axial:coedge#2").expect("identity grammar"),
-            sense: Sense::Forward,
-            pcurves: Vec::new(),
-            use_curve: None,
-        }],
+        coedges: vec![Coedge::new(
+            coedge_id,
+            loop_id,
+            edge_id.clone(),
+            CoedgeId::mint("test:axial:coedge#2").expect("identity grammar"),
+            Sense::Forward,
+        )],
         edges: vec![Edge {
-            id: edge_id,
-            carrier: cadmpeg_ir::topology::EdgeCarrier::unbounded(Some(curve_id)),
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                 start_vertex.clone(),
                 end_vertex.clone(),
             )),
-            tolerance: None,
+            ..Edge::new(
+                edge_id,
+                cadmpeg_ir::topology::EdgeCarrier::unbounded(Some(curve_id)),
+            )
         }],
         vertices: vec![
-            Vertex {
-                id: start_vertex,
-                point: start_point.clone(),
-                tolerance: None,
-            },
-            Vertex {
-                id: end_vertex,
-                point: end_point.clone(),
-                tolerance: None,
-            },
+            Vertex::new(start_vertex, start_point.clone()),
+            Vertex::new(end_vertex, end_point.clone()),
         ],
         points: vec![
             Point::new(

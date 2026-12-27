@@ -1,18 +1,18 @@
 use super::{project_relation_point_geometry, RelationPointNotes};
+use crate::classification::FeatureInputRelationFamily;
+use crate::configuration::{
+    align_configuration_parameter_kinds, project_configuration_design_states,
+    project_configuration_sketch_states_with_cache,
+};
 use crate::design_read::nodes::{Node, Role};
 use crate::design_read::sketches::{
     Sketch, SketchEntity, SketchGeometry, SketchGeometryDefinition, SketchPlacement, SketchProfiles,
-};
-use crate::history::configuration::{
-    align_configuration_parameter_kinds, project_configuration_design_states,
-    project_configuration_sketch_states_with_cache,
 };
 use crate::loss::SldprtLossCode;
 use crate::native::SldprtNative;
 use crate::records::{
     Configuration, Feature as NativeFeature, FeatureHistory, FeatureInputLane, FeatureInputOperand,
-    FeatureInputOperandKind, FeatureInputRelationFamily, FeatureInputRelationInstance,
-    FeatureSource,
+    FeatureInputOperandKind, FeatureInputRelationInstance, FeatureSource,
 };
 use crate::records::{SketchInputKind, SketchInputLink, SketchRelationKind};
 use crate::resolved_features::stream_readings::SolidEdges;
@@ -210,9 +210,8 @@ fn a_configuration_write_with_a_subnormal_marker_goes_on_and_reports_the_point()
         pmi_dimensions: Vec::new(),
     };
     let ir = cadmpeg_ir::CadIr::empty();
-    let configurations =
-        crate::design_read::configurations::read(&native.feature_histories).unwrap();
-    let nodes = crate::design_read::nodes::read(
+    let configurations = crate::configuration::read(&native.feature_histories).unwrap();
+    let nodes = crate::node_read::read(
         &native.feature_histories,
         &crate::resolved_features::datums::Datums::default(),
         &native.feature_input_lanes,
@@ -242,14 +241,14 @@ fn a_configuration_write_with_a_subnormal_marker_goes_on_and_reports_the_point()
     let projection = project_configuration_design_states(
         &ctx,
         &[],
-        crate::history::configuration::ConfigurationSources {
+        crate::configuration::ConfigurationSources {
             configurations: &configurations,
             histories: &native.feature_histories,
             lanes: &native.feature_input_lanes,
             pmi_dimensions: &[],
-            part: crate::history::configuration::PartStatement::default(),
+            part: crate::configuration::PartStatement::default(),
             nodes: &nodes,
-            walked_starts: &crate::resolved_features::extrusion_start::WalkedStartTags::default(),
+            walked_starts: &crate::design_read::WalkedStartTags::default(),
         },
     )
     .unwrap();
@@ -267,7 +266,7 @@ fn a_configuration_write_with_a_subnormal_marker_goes_on_and_reports_the_point()
     let (_, decode_points) = project_configuration_sketch_states_with_cache(
         &ctx,
         &mut decoded,
-        crate::history::configuration::ConfigurationSketchSources {
+        crate::configuration::ConfigurationSketchSources {
             read: &mut read,
             histories: &native.feature_histories,
             exact: &crate::resolved_features::profiles::ExactProfiles::default(),
@@ -341,11 +340,10 @@ impl Readings {
                             .unwrap(),
                         None,
                     ));
-                    vertices.push(Vertex {
-                        id: VertexId::mint(format!("synthetic:test:id#vertex-{index}")).unwrap(),
+                    vertices.push(Vertex::new(
+                        VertexId::mint(format!("synthetic:test:id#vertex-{index}")).unwrap(),
                         point,
-                        tolerance: None,
-                    });
+                    ));
                 }
             }
         }
@@ -466,4 +464,25 @@ fn a_later_pass_that_draws_a_named_marker_withdraws_the_note() {
     assert_near(drawn_at(&readings.entities, &readings.marker), FITTED);
     let losses = decisions.into_notes().collect::<Vec<_>>();
     assert!(losses.is_empty(), "{losses:?}");
+}
+
+#[test]
+fn a_relation_point_that_two_readings_place_apart_is_drawn_and_charged() {
+    for (marks, place, charged) in [
+        (&[][..], FITTED, true),
+        (&[Mark::Curve(FRAMED)][..], FRAMED, false),
+        (&[Mark::Curve(FITTED)][..], FITTED, false),
+    ] {
+        let mut readings = Readings::new(SWAPPED_ANCHORS, marks);
+        readings.lane.relation_instances = fixture([0.003, 0.009]).2.relation_instances;
+        let losses = readings.project().into_notes().collect::<Vec<_>>();
+        assert_near(drawn_at(&readings.entities, &readings.marker), place);
+        let codes = losses.iter().map(|loss| loss.code.clone());
+        let unsettled = SldprtLossCode::SketchRelationPointPlaceUnsettled.kind();
+        assert_eq!(
+            codes.collect::<Vec<_>>(),
+            vec![unsettled; usize::from(charged)],
+            "{marks:?}"
+        );
+    }
 }

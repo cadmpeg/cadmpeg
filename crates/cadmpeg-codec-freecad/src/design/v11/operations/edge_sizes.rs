@@ -1,13 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `Part` fillets and chamfers whose edges differ in size.
 
-use std::collections::BTreeMap;
-
 use cadmpeg_ir::design::ops::dressup::{
     Along, BlendControls, Chamfer, ChamferSize, Fillet, FilletSection, FilletSet, FilletSize,
     StationAt, Stations, ValueStation,
 };
-use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::OrderedSelection;
 use cadmpeg_ir::scalar::{Fraction, NonNegativeLength, PositiveLength};
 
@@ -34,8 +31,7 @@ pub(super) fn fillet(
             edges,
             section: FilletSection {
                 size,
-                profile: None,
-                weight: None,
+                ..FilletSection::new()
             },
             spine: None,
             hold: [None, None],
@@ -44,9 +40,7 @@ pub(super) fn fillet(
     note(dropped, stating, losses);
     let operation = FeatureOperation::Fillet(Box::new(Fillet {
         sets,
-        controls: BlendControls::default(),
-        native_options: NativeOptions::new(),
-        source_settings: BTreeMap::new(),
+        ..Fillet::new(BlendControls::default())
     }));
     (operation, false)
 }
@@ -80,9 +74,7 @@ pub(super) fn chamfer(
     note(dropped, stating, losses);
     let operation = FeatureOperation::Chamfer(Box::new(Chamfer {
         sets,
-        controls: BlendControls::default(),
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
+        ..Chamfer::new(BlendControls::default())
     }));
     (operation, false)
 }
@@ -102,17 +94,16 @@ fn stations(
         .zip(radii)
         .map(|(at, radius)| {
             Some(ValueStation {
-                at: StationAt::Parameter {
+                value: Some(Dimension::Literal(NonNegativeLength::from(radius))),
+                ..ValueStation::new(StationAt::Parameter {
                     along: Along::Edge(edge.clone()),
                     fraction: Some(Dimension::Literal(Fraction::new(at)?)),
-                },
-                value: Some(Dimension::Literal(NonNegativeLength::from(radius))),
+                })
             })
         })
         .collect::<Option<Vec<_>>>()?;
     Some(Stations {
         points,
-        law: None,
-        chain_start: None,
+        ..Stations::new()
     })
 }

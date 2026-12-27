@@ -7,8 +7,8 @@ use super::{
     frame_header, skip_body, ActiveFrame, FrameDecoder, FrameFacts, FrameFault, BLOCK_BYTES,
     MAX_DECODER_WINDOW,
 };
+use crate::decode::scan_budget::{ScanBudget, StopReason};
 use crate::decode::{u64_from_index, View};
-use crate::scan::{ScanBudget, StopReason};
 use crate::CodecError;
 
 const LITERAL_BYTES: u64 = 1024 * 1024;

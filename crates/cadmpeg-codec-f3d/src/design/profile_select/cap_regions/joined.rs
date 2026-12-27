@@ -7,7 +7,8 @@ use super::{
     PlaneFrame, PARALLEL_CAP,
 };
 use crate::design::extrude_travel::ExtrudeTravel;
-use crate::design::geometry::{atomic_sketch_regions, atomic_sketch_regions_cached};
+use crate::design::geometry::atomic_sketch_regions;
+use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::profile_select::{ResolvedProfileSelection, ScopedExtrudeProfileResolution};
 use crate::design::profiles::PlanarProfileRef;
 use crate::design::sketches::{Sketch, SketchGeometry};
@@ -15,6 +16,7 @@ use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::body_index::CompleteBodyIndex;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_f3d_native::history_records::keyed_rows::KeyedRows;
 use cadmpeg_f3d_native::history_records::{
     AsmHistoricalEnvelope, AsmHistoricalTopology, AsmHistoricalTransition,
 };
@@ -226,16 +228,6 @@ fn unchanged_faces_agree(
     body: i64,
     tolerance: f64,
 ) -> bool {
-    fn grouped<T>(
-        rows: &cadmpeg_f3d_native::history_records::SharedVec<T>,
-        key: impl Fn(&T) -> i64,
-    ) -> FastMap<i64, Vec<&T>> {
-        let mut groups = FastMap::<_, Vec<_>>::default();
-        for row in rows {
-            groups.entry(key(row)).or_default().push(row);
-        }
-        groups
-    }
     let Some(faces) = CompleteBodyIndex::new(before).sole_owner_body_faces(body) else {
         return false;
     };
@@ -271,18 +263,13 @@ fn unchanged_faces_agree(
         HistoricalTopologyIndex::new(before),
         HistoricalTopologyIndex::new(after),
     ];
-    let face_surfaces =
-        [before, after].map(|topology| grouped(&topology.face_surfaces, |row| row.entity));
-    let surface_planes =
-        [before, after].map(|topology| grouped(&topology.surface_planes, |row| row.surface));
+    let face_surfaces = [before, after].map(|topology| KeyedRows::new(&topology.face_surfaces));
+    let surface_planes = [before, after].map(|topology| KeyedRows::new(&topology.surface_planes));
     let surface_cylinders =
-        [before, after].map(|topology| grouped(&topology.surface_cylinders, |row| row.surface));
-    let face_envelopes =
-        [before, after].map(|topology| grouped(&topology.face_envelopes, |row| row.entity));
-    let vertex_points =
-        [before, after].map(|topology| grouped(&topology.vertex_points, |row| row.entity));
-    let point_positions =
-        [before, after].map(|topology| grouped(&topology.point_positions, |row| row.point));
+        [before, after].map(|topology| KeyedRows::new(&topology.surface_cylinders));
+    let face_envelopes = [before, after].map(|topology| KeyedRows::new(&topology.face_envelopes));
+    let vertex_points = [before, after].map(|topology| KeyedRows::new(&topology.vertex_points));
+    let point_positions = [before, after].map(|topology| KeyedRows::new(&topology.point_positions));
     let mut before_loops = FastMap::default();
     let mut after_loops = FastMap::default();
     for face in faces {
@@ -292,61 +279,26 @@ fn unchanged_faces_agree(
         if !remaining.contains(&face) {
             return false;
         }
-        let Some(binding) = unique(face_surfaces[0].get(&face).into_iter().flatten().copied())
-        else {
+        let Some(binding) = face_surfaces[0].sole(face) else {
             return false;
         };
-        let plane = unique(
-            surface_planes[0]
-                .get(&binding.carrier)
-                .into_iter()
-                .flatten()
-                .copied(),
-        );
-        let cylinder = unique(
-            surface_cylinders[0]
-                .get(&binding.carrier)
-                .into_iter()
-                .flatten()
-                .copied(),
-        );
+        let plane = surface_planes[0].sole(binding.carrier);
+        let cylinder = surface_cylinders[0].sole(binding.carrier);
         if (plane.is_none() && cylinder.is_none())
             || surface_planes[0]
-                .get(&binding.carrier)
-                .into_iter()
-                .flatten()
-                .copied()
-                .ne(surface_planes[1]
-                    .get(&binding.carrier)
-                    .into_iter()
-                    .flatten()
-                    .copied())
+                .each(binding.carrier)
+                .ne(surface_planes[1].each(binding.carrier))
             || surface_cylinders[0]
-                .get(&binding.carrier)
-                .into_iter()
-                .flatten()
-                .copied()
-                .ne(surface_cylinders[1]
-                    .get(&binding.carrier)
-                    .into_iter()
-                    .flatten()
-                    .copied())
+                .each(binding.carrier)
+                .ne(surface_cylinders[1].each(binding.carrier))
         {
             return false;
         }
         if !stable(binding.carrier)
-            || face_surfaces[1]
-                .get(&face)
-                .into_iter()
-                .flatten()
-                .copied()
-                .ne(face_surfaces[0].get(&face).into_iter().flatten().copied())
+            || face_surfaces[1].each(face).ne(face_surfaces[0].each(face))
             || face_envelopes[1]
-                .get(&face)
-                .into_iter()
-                .flatten()
-                .copied()
-                .ne(face_envelopes[0].get(&face).into_iter().flatten().copied())
+                .each(face)
+                .ne(face_envelopes[0].each(face))
         {
             return false;
         }
@@ -393,27 +345,15 @@ fn unchanged_faces_agree(
                     return false;
                 };
                 for vertex in [edge.start_vertex, edge.end_vertex] {
-                    let Some(point) =
-                        unique(vertex_points[0].get(&vertex).into_iter().flatten().copied())
-                    else {
+                    let Some(point) = vertex_points[0].sole(vertex) else {
                         return false;
                     };
                     if vertex_points[0]
-                        .get(&vertex)
-                        .into_iter()
-                        .flatten()
-                        .copied()
-                        .ne(vertex_points[1].get(&vertex).into_iter().flatten().copied())
+                        .each(vertex)
+                        .ne(vertex_points[1].each(vertex))
                         || point_positions[0]
-                            .get(&point.carrier)
-                            .into_iter()
-                            .flatten()
-                            .copied()
-                            .ne(point_positions[1]
-                                .get(&point.carrier)
-                                .into_iter()
-                                .flatten()
-                                .copied())
+                            .each(point.carrier)
+                            .ne(point_positions[1].each(point.carrier))
                     {
                         return false;
                     }
@@ -928,7 +868,7 @@ pub(in crate::design::profile_select) fn candidate(
     let Some(initial_sampled) = sample_regions(&initial, tolerance, &work) else {
         return Ok(None);
     };
-    let Some(regions) = atomic_sketch_regions_cached(
+    let Some(regions) = atomic_sketch_regions(
         sketch,
         resolution.entities,
         tolerance,
@@ -941,7 +881,7 @@ pub(in crate::design::profile_select) fn candidate(
     let Some(sampled) = sample_regions(&regions, tolerance, &work) else {
         return Ok(None);
     };
-    if work.assumed_flags().into_iter().any(|flag| flag) {
+    if work.assumed() != ProfileNotes::NONE {
         return Ok(None);
     }
     let mut found = None;

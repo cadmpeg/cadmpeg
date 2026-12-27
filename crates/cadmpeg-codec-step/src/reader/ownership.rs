@@ -70,10 +70,8 @@ pub(super) fn mark_supports(
             let object_id = cadmpeg_core::text::NonBlankString::new(format!("#{id}"))
                 .ok_or_else(|| CodecError::malformed("STEP source support identity is blank"))?;
             *source = Some(SourceObjectAssociation {
-                format: cadmpeg_ir::codec_id!("step"),
                 geometry_role: Some(role),
-                object_id,
-                instance_path: Vec::new(),
+                ..SourceObjectAssociation::new(cadmpeg_ir::codec_id!("step"), object_id)
             });
         } else if let Some(source) = source {
             source.geometry_role = Some(role);

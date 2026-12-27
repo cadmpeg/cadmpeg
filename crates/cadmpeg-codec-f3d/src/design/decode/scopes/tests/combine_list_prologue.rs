@@ -35,7 +35,6 @@ fn read(
         ),
         &mut losses,
     )
-    .unwrap()
     .expect("Combine operation");
     assert_eq!(combine.target_record_index, TARGET);
     assert_eq!(

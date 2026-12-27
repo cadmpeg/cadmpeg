@@ -912,15 +912,14 @@ mod tests {
     }
 
     fn plane_z(z: f64) -> cadmpeg_ir::geometry::Surface {
-        cadmpeg_ir::geometry::Surface {
-            id: cadmpeg_ir::ids::SurfaceId::mint("catia:test:surface#0").expect("surface id"),
-            geometry: plane(
+        cadmpeg_ir::geometry::Surface::new(
+            cadmpeg_ir::ids::SurfaceId::mint("catia:test:surface#0").expect("surface id"),
+            plane(
                 cadmpeg_ir::math::Point3::new(0.0, 0.0, z),
                 cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
                 cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
             ),
-            source_object: None,
-        }
+        )
     }
 
     fn prefix_count_first(n_floats: u32, kind: u8) -> Vec<u8> {
@@ -1110,12 +1109,11 @@ mod tests {
                     cadmpeg_ir::units::FinitePoint3::new(Point3::new(x, y, z)).expect("finite"),
                     None,
                 ));
-                ir.geometry.vertices.push(cadmpeg_ir::topology::Vertex {
-                    id: cadmpeg_ir::ids::VertexId::mint(format!("catia:test:vertex#{index}"))
+                ir.geometry.vertices.push(cadmpeg_ir::topology::Vertex::new(
+                    cadmpeg_ir::ids::VertexId::mint(format!("catia:test:vertex#{index}"))
                         .expect("vertex id"),
                     point,
-                    tolerance: None,
-                });
+                ));
             }
             let mut report = report();
             if left_out {
@@ -1190,12 +1188,13 @@ mod tests {
                     Point3::new(10.0, 0.0, height),
                 ];
                 let geometry = swept_segment(&mut ir, profile, sweep);
-                ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
-                    id: cadmpeg_ir::ids::SurfaceId::mint("catia:test:surface#0")
-                        .expect("surface id"),
-                    geometry,
-                    source_object: None,
-                });
+                ir.geometry
+                    .surfaces
+                    .push(cadmpeg_ir::geometry::Surface::new(
+                        cadmpeg_ir::ids::SurfaceId::mint("catia:test:surface#0")
+                            .expect("surface id"),
+                        geometry,
+                    ));
                 let mut report = report();
                 attach_bytes(&full_triangle(), &mut ir, &mut report);
                 assert_eq!(ir.model.tessellations.len(), emitted);
@@ -1208,13 +1207,14 @@ mod tests {
     fn a_mesh_with_only_unmeasurable_surfaces_is_omitted() {
         let bytes = full_triangle();
         let mut ir = CadIr::empty();
-        ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
-            id: cadmpeg_ir::ids::SurfaceId::mint("catia:test:surface#0").expect("surface id"),
-            geometry: cadmpeg_ir::geometry::SurfaceGeometry::Solved(
-                cadmpeg_ir::geometry::SolvedSurfaceGeometry::Unknown { record: None },
-            ),
-            source_object: None,
-        });
+        ir.geometry
+            .surfaces
+            .push(cadmpeg_ir::geometry::Surface::new(
+                cadmpeg_ir::ids::SurfaceId::mint("catia:test:surface#0").expect("surface id"),
+                cadmpeg_ir::geometry::SurfaceGeometry::Solved(
+                    cadmpeg_ir::geometry::SolvedSurfaceGeometry::Unknown { record: None },
+                ),
+            ));
         let mut report = report();
         attach_bytes(&bytes, &mut ir, &mut report);
         assert!(ir.model.tessellations.is_empty());

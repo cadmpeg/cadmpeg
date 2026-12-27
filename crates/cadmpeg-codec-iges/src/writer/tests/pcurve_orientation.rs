@@ -48,11 +48,7 @@ fn a_pcurve_end_whose_support_point_overflows_is_refused_as_non_finite() {
         coedge: None,
     };
     let error = context
-        .map(&[PcurveUse {
-            pcurve: id,
-            isoparametric: None,
-            parameter_range: None,
-        }])
+        .map(&[PcurveUse::new(id)])
         .expect_err("the end has no finite point");
     assert_eq!(
         error.to_string(),
@@ -89,11 +85,7 @@ fn line_pcurve_end_error(surface: &SurfaceGeometry, line: LinePcurve) -> String 
         coedge: None,
     };
     context
-        .map(&[PcurveUse {
-            pcurve: id,
-            isoparametric: None,
-            parameter_range: None,
-        }])
+        .map(&[PcurveUse::new(id)])
         .expect_err("the end has no finite point")
         .to_string()
 }
@@ -154,10 +146,9 @@ fn a_pcurve_on_an_extrusion_whose_directrix_acceleration_overflows_maps_to_finit
         .expect("identity grammar");
     let id = PcurveId::mint("test:iges:pcurve#extrusion").expect("identity grammar");
     let mut ir = CadIr::empty();
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: directrix.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Transformed(
+    ir.geometry.curves.push(Curve::new(
+        directrix.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Transformed(
             PlacedCurve::try_new(
                 Box::new(SolvedCurveGeometry::Circle(
                     cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
@@ -177,8 +168,7 @@ fn a_pcurve_on_an_extrusion_whose_directrix_acceleration_overflows_maps_to_finit
             )
             .expect("valid PlacedCurve fixture"),
         )),
-        source_object: None,
-    });
+    ));
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
         construction.clone(),
         ProceduralSurfaceDefinition::Extrusion(
@@ -223,11 +213,7 @@ fn a_pcurve_on_an_extrusion_whose_directrix_acceleration_overflows_maps_to_finit
     };
     assert_eq!(
         context
-            .map(&[PcurveUse {
-                pcurve: id,
-                isoparametric: None,
-                parameter_range: None,
-            }])
+            .map(&[PcurveUse::new(id)])
             .map_err(|error| error.to_string()),
         Ok(vec![(
             Point3::new(0.0, 0.0, 0.0),

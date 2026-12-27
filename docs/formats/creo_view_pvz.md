@@ -231,6 +231,7 @@ A PVS file that begins with `<PV_FILE` is an XML document with root element `PV_
 | `component/shape_source@file_name`, `@bbox` | Geometry element (§3.8); `bbox` holds six comma-separated reals in §3.8 order. |
 | `component/component_instance@index`, `@translation`, `@orientation`, `@id` | Child occurrence (§3.9); `orientation` holds the nine basis values in §3.10 order. |
 | `component/illustration3d_source@file_name`, `@name` | Element `0x3b` (§3.12). |
+| `section_properties` | Property stream (§3.13) with the empty name. |
 | `section_properties/property_component_ref@index_offset` | Property set (§3.13); `index_offset` is `step`. |
 | `property@name`, `@value` | Property (§3.13). |
 
@@ -407,12 +408,12 @@ A primitive record holds `u32` vertex indexes; its length is a multiple of 4. Ea
 | `0x0100000b` | 0 | Stream scope marker. |
 | `0x0100000c` | 4 or 8 | `u32` values. |
 | `0x0a` | 12, 16, 20, or 24 | `u32` values. |
-| `0x01000017` | 10 or 22 | Contains an `f32` at offset 4. |
+| `0x01000017` | 10 or 22 | When 10 bytes: a `u32`, an `f32` at offset 4, and two bytes. When 22 bytes: contains an `f32` at offset 4. |
 | `0x01000018` | 11 | `u32`, `u32` (can equal the patch ordinal), three bytes. |
 | `0x1c`, `0x1d` | variable | Line primitives (§7.2). |
 | 0 | 0 | Scope terminator. |
 
-In a stream of shaded patches, records `0x01000002`, `0x0100000b`, `0x0100000c`, `0x0100000d`, `0x01000016`, `0x01000017`, and `0x01000018` each open a scope closed by one terminator, and `0x1b` is a leaf inside `0x01000018`. These records, and the records with tags `0x26`, `0x01000021`, and `0x01000027`, are open items. The records of §6.2 to §6.4 define the shaded geometry.
+In a stream of shaded patches, scopes nest in order `0x01000002`, `0x0100000b`, `0x0100000c`, and then per patch `0x0100000d`, `0x01000016`, `0x01000017`, and `0x01000018`; each opens a scope closed by one terminator, and `0x1b` is a leaf inside `0x01000018`. These records, and the records with tags `0x26`, `0x01000021`, and `0x01000027`, are open items. The records of §6.2 to §6.4 define the shaded geometry.
 
 ## 7. Edge tessellation stream
 
@@ -713,9 +714,11 @@ On a periodic surface (cylinder, cone, sphere in u; torus in u and v) containmen
 
 The stream has no vertex records and no shell records. A vertex is the common point of the coedge ends that meet in a loop chain (§8.18), and of both ends of a singular edge (§8.13). The ends of the edge curves give its position. When no edge at a vertex has a curve that evaluates, the pcurve images of the coedge ends give the position. An edge is shared when coedges of two faces reference it.
 
-A stream can also store a model edge as one edge record per coedge use. The two records of such an edge are not shared: each has one coedge use, and the two faces meet along their coincident curves. The two curves have the same ends and the same point set. Such a pair joins the two faces as a shared edge does.
+A stream can also store a model edge as one edge record per coedge use. The two records of such an edge are not shared: each has one coedge use, and the two faces meet along their coincident curves. The two curves have the same ends and the same point set. Such a pair joins the two faces as a shared edge does. When an edge record coincides with more than one other record, the stream does not state which two belong together. The decoder joins the two with the smallest distance and reports the edges in `pvz/exact.edge-partner-assumed`.
 
 A shell is a set of face regions connected through shared edges and coincident edge pairs. A shell is closed when it has at least one edge and each non-singular edge in it has exactly two coedge uses, counting both records of a coincident pair as one edge; otherwise it is open.
+
+A closed shell that lies inside another closed shell bounds a void of the solid when an odd number of closed shells is around it. It belongs to the region of the next shell around it, and its faces turn into the void. The stream does not state this, so the decoder reports each such shell in `pvz/exact.shell-void-assumed`. With an even number of closed shells around it, the shell bounds a solid of its own.
 
 The stream stores no face side. In an oriented shell the two coedges of a shared edge, or of a coincident pair, traverse it in opposite directions, so the stored loop directions give the side of each face relative to its neighbours. The winding of an outer loop in the parameter domain relates the loop direction to the surface normal. When the outer loops wrap around the one periodic direction of the domain, the signed area between all loops of the face gives the winding. When neither an outer loop that closes in the domain nor such a band gives it, the decoder assumes counter-clockwise loops and reports the face side in `pvz/exact.face-side-gauge`. When a pcurve of the only outer loop does not evaluate, the decoder assumes the winding from the other pcurves of the loop and reports the face side in `pvz/exact.face-side-gauge`.
 
@@ -730,7 +733,7 @@ The decoder gives up a unit that it does not transfer with one loss. The loss is
 | Unit | `record.undecoded` | `record.unreadable` |
 | ---- | ------------------ | ------------------- |
 | Structure member, an `archive-entry` part | An encrypted member, a compression method other than 0 or 8 (§1), an element descriptor outside §3.4, or a stream codec other than 1 (§3.3). | Any other structure member that does not decode. |
-| Property stream, a `pvs-stream` part | An element descriptor outside §3.4, or a stream codec other than 1 (§3.3). | Any other property stream that does not decode. |
+| Property stream (§3.13) or `section_properties` element (§3.14), a `pvs-stream` part | An element descriptor outside §3.4, or a stream codec other than 1 (§3.3). | Any other property stream or `section_properties` element that does not decode. |
 | Geometry member, an `archive-entry` part | An encrypted member, a compression method other than 0 or 8 (§1), a signature outside §4.1, or a header `version` other than 1. | Any other geometry member that does not open or decode. |
 | Geometry stream, an `ol-stream` part | A vertex block `layout` with a bit outside §6.3, a member with more than one exact-geometry stream (§4.5), or an exact stream with a vertex that no edge curve and no pcurve image places (§8.20). | Any other stream that does not decode. |
 | Exact surface, edge-curve, or pcurve record | A B-spline degree above 20. | Any other record of a defined type that does not follow its layout (§8.3, §8.15, §8.16). |

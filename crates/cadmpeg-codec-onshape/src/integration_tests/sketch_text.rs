@@ -217,3 +217,109 @@ fn zero_radius_circle_keeps_narrow_geometry_and_radial_constraint_losses() {
         .any(|entity| matches!(&entity.definition,
         EntityDefinition::Defined { form, .. } if matches!(form.as_ref(), EntityForm::Native(_)))));
 }
+
+fn text_with(edit_text: impl Fn(&mut serde_json::Value)) -> cadmpeg_ir::codec::DecodeResult {
+    decode(&edit(&bundle(false), |path, document| {
+        if path == "partstudios/studio/features.json" {
+            edit_text(
+                document["features"][0]["entities"]
+                    .as_array_mut()
+                    .unwrap()
+                    .last_mut()
+                    .unwrap(),
+            );
+        }
+    }))
+}
+
+fn unprojected(result: &cadmpeg_ir::codec::DecodeResult, field: &str) -> usize {
+    result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| {
+            crate::loss::OnshapeLossCode::DesignParameterUnprojected.matches(loss)
+                && loss.message.contains(field)
+        })
+        .count()
+}
+
+fn text_content(
+    result: &cadmpeg_ir::codec::DecodeResult,
+) -> &cadmpeg_ir::design::ops::sketch::TextContent {
+    result
+        .ir()
+        .design
+        .sketch_entities
+        .iter()
+        .find_map(|entity| match &entity.definition {
+            EntityDefinition::Defined { form, .. } => match form.as_ref() {
+                EntityForm::Text(text) => Some(&text.text),
+                _ => None,
+            },
+            EntityDefinition::Free(_) => None,
+        })
+        .unwrap_or_else(|| panic!("no text: {:?}", result.report().losses))
+}
+
+#[test]
+fn an_unreadable_sketch_font_costs_only_the_font() {
+    for font in [json!(""), json!(" "), json!(7)] {
+        let result = text_with(|text| text["fontName"] = font.clone());
+        let text = text_content(&result);
+        assert_eq!(text.content.as_str(), "SIZE");
+        assert!(text.font.is_none());
+        assert!(text.height.is_some() && text.angle.is_some());
+        assert_eq!(unprojected(&result, "fontName"), 1, "{font}");
+        crate::test_support::review::validate(result);
+    }
+}
+
+#[test]
+fn a_sketch_text_ascent_that_is_not_positive_states_no_height() {
+    for ascent in [0.0, -0.005] {
+        let result = text_with(|text| text["ascent"] = json!(ascent));
+        let text = text_content(&result);
+        assert_eq!(text.content.as_str(), "SIZE");
+        assert!(text.height.is_none(), "{ascent}: {:?}", text.height);
+        assert!(text.font.is_some());
+        assert_eq!(unprojected(&result, "ascent"), 1, "{ascent}");
+        crate::test_support::review::validate(result);
+    }
+}
+
+#[test]
+fn a_text_anchor_does_not_take_the_id_of_a_stored_entity() {
+    let result = decode(&edit(&bundle(false), |path, document| {
+        if path == "partstudios/studio/features.json" {
+            document["features"][0]["entities"]
+                .as_array_mut()
+                .unwrap()
+                .push(
+                    json!({"btType":"BTMSketchPoint-158","entityId":"label.anchor",
+                    "x":0.007,"y":0.008}),
+                );
+        }
+    }));
+    let entities = &result.ir().design.sketch_entities;
+    let stored = entities
+        .iter()
+        .filter(|entity| {
+            matches!(&entity.definition, EntityDefinition::Free(PlanarCurve::Point(at))
+                if (at.as_raw().u - 7.0).abs() < 1e-12)
+        })
+        .count();
+    let anchors = entities
+        .iter()
+        .filter(|entity| {
+            entity
+                .roles
+                .iter()
+                .any(|role| matches!(role.role, DefiningRole::Anchor))
+        })
+        .count();
+    assert_eq!((stored, anchors), (1, 1));
+    let ids: std::collections::BTreeSet<_> = entities.iter().map(|entity| &entity.id).collect();
+    assert_eq!(ids.len(), entities.len());
+    crate::test_support::review::validate(result);
+}

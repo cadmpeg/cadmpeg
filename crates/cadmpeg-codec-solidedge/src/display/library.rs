@@ -3,6 +3,7 @@
 //! `Display/Styles/DefaultStyles` (`docs/formats/solidedge.md` §16.2).
 
 use cadmpeg_core::decode::View;
+use cadmpeg_ir::topology::Color;
 
 use super::{read_f32, read_u32};
 use crate::layout::{default_styles as ds_layout, display_style_record_header as hdr};
@@ -36,21 +37,18 @@ impl StyleRecord {
         matches!(self.kind, KIND_FACE_5 | KIND_FACE_6 | KIND_FACE_10)
     }
 
-    /// The diffuse colour, when each component is from 0 to 1.
-    pub(crate) fn diffuse(&self) -> Option<[f64; 3]> {
-        let [r, g, b, _] = self.colors[1];
-        let [r, g, b] = [r, g, b].map(unit_fraction);
-        Some([r?, g?, b?])
+    /// The diffuse colour, opaque when the transparency is not from 0 to 1.
+    pub(crate) fn diffuse(&self) -> Option<Color> {
+        let [r, g, b, _] = self.colors[1].map(f64::from);
+        Color::new(r, g, b, self.transparency().unwrap_or(0.0)).map(Color::invert_alpha)
     }
 
     /// The transparency, when it is from 0 to 1.
     pub(crate) fn transparency(&self) -> Option<f64> {
-        unit_fraction(self.scalars[1])
+        (0.0..=1.0)
+            .contains(&self.scalars[1])
+            .then(|| f64::from(self.scalars[1]))
     }
-}
-
-fn unit_fraction(value: f32) -> Option<f64> {
-    (0.0..=1.0).contains(&value).then(|| f64::from(value))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

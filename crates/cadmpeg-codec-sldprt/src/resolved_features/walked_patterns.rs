@@ -1,9 +1,11 @@
 //! Circular-pattern operands the exact archive walk read (sldprt.md §2.2,
 //! §2.3).
 
+use crate::sole::sole;
+use crate::stored::millimetres;
 use std::collections::HashMap;
 
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
@@ -15,8 +17,6 @@ use crate::carchive::PatternSeeds;
 mod tests;
 
 pub(crate) type WalkedPatterns = HashMap<String, Vec<PatternSeeds>>;
-
-const NATIVE_TO_IR: f64 = 1000.0;
 
 const EPS_UNIT_DIRECTION: f64 = 1e-9;
 
@@ -37,12 +37,12 @@ pub(crate) fn walked_circular(
     name: &str,
     listed: impl Fn(&str) -> bool,
 ) -> Option<WalkedCircular> {
-    let mut matching = walked
+    let named = walked
         .get(lane)?
         .iter()
         .filter(|pattern| pattern.pattern.as_deref() == Some(name));
-    let pattern = matching.next()?;
-    if matching.next().is_some() || (pattern.other_sources && pattern.body_sources.is_none()) {
+    let pattern = sole(named)?;
+    if pattern.other_sources && pattern.body_sources.is_none() {
         return None;
     }
     let seeds = pattern
@@ -52,11 +52,7 @@ pub(crate) fn walked_circular(
         .collect::<Option<Vec<_>>>()
         .filter(|seeds| !seeds.is_empty());
     let axis = pattern.axis.and_then(|(tail, _)| {
-        let origin = FinitePoint3::new(Point3::new(
-            tail[1] * NATIVE_TO_IR,
-            tail[2] * NATIVE_TO_IR,
-            tail[3] * NATIVE_TO_IR,
-        ))?;
+        let origin = millimetres([tail[1], tail[2], tail[3]])?;
         let raw = Vector3::new(tail[4], tail[5], tail[6]);
         if (raw.dot(raw) - 1.0).abs() > EPS_UNIT_DIRECTION {
             return None;
@@ -69,17 +65,17 @@ pub(crate) fn walked_circular(
         .filter(|_| pattern.axis_line)
         .and_then(|((tail, _), (origin, direction))| line_segment(origin, direction, tail[0]));
     let listed_value = |class: &str| {
-        let mut values = pattern
-            .parameters
-            .iter()
-            .filter_map(|parameter| match &parameter.name {
-                V::Str(name) if &*parameter.class == class && listed(name) => {
-                    Some((name.clone(), parameter.value))
-                }
-                _ => None,
-            });
-        let value = values.next()?;
-        values.next().is_none().then_some(value)
+        sole(
+            pattern
+                .parameters
+                .iter()
+                .filter_map(|parameter| match &parameter.name {
+                    V::Str(name) if &*parameter.class == class && listed(name) => {
+                        Some((name.clone(), parameter.value))
+                    }
+                    _ => None,
+                }),
+        )
     };
     let count = listed_value("moIntegerParameter_c").and_then(|(name, count)| {
         let count = Some(count)

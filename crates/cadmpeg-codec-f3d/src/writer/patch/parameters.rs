@@ -188,11 +188,9 @@ impl Parameters {
                 continue;
             }
             if edits.iter().any(Replacement::resizes) {
-                if let Some(name) = entry
-                    .name
-                    .strip_suffix("BulkStream.dat")
-                    .map(|prefix| format!("{prefix}MetaStream.dat"))
-                    .filter(|name| scan.entries.iter().any(|entry| entry.name == *name))
+                if let Some(name) = scan
+                    .paired_meta(&entry.name)
+                    .map(|entry| entry.name.clone())
                 {
                     match scan.entry_bytes(&name).and_then(|meta| {
                         crate::metastream::relocate_records(meta, &name, bytes.len(), |offset| {

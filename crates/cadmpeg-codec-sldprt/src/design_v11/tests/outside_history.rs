@@ -18,7 +18,7 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use super::state_zero::{read_fixture, read_fixture_for};
 use super::{assert_no_design_findings, ROOT};
-use crate::history::configuration::ConfigurationSamples;
+use crate::design_read::configurations::ConfigurationSamples;
 use crate::loss::SldprtLossCode;
 
 pub(in crate::design_v11) fn project_from(
@@ -31,7 +31,7 @@ pub(in crate::design_v11) fn project_from(
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let datums = crate::resolved_features::datums::Datums::default();
     let read = crate::design_read::DesignRead {
-        nodes: crate::design_read::nodes::read(histories, &datums, lanes).unwrap(),
+        nodes: crate::node_read::read(histories, &datums, lanes).unwrap(),
         parameters: crate::history::parameters::project_parameters(&ctx, parameter_histories)
             .unwrap(),
         ..Default::default()
