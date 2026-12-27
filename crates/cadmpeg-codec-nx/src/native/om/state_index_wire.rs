@@ -420,6 +420,27 @@ mod tests {
     }
 
     #[test]
+    fn counter_rows_bound_two_byte_timestamp_extents() {
+        let json = r#"{"id":"counter","section_link":"section","ordinal":0,"row_kind":1,"object_index":0,"raw_object_index":"900000","introduced_state":128,"modified_state":2,"object_index_source_offset":102,"source_entry":"om","source_offset":100}"#;
+        assert_canonical_wire::<OmOperationStateCounter>(json);
+        assert_extent_bounds::<OmOperationStateCounter>(
+            json,
+            ("object_index_source_offset", 103),
+            &[
+                ("source_offset", u64::MAX - 9),
+                ("object_index_source_offset", u64::MAX - 7),
+            ],
+            &[
+                ("source_offset", u64::MAX - 8),
+                ("object_index_source_offset", u64::MAX - 6),
+            ],
+        );
+        let mut out_of_range: serde_json::Value = serde_json::from_str(json).unwrap();
+        out_of_range["introduced_state"] = cadmpeg_core::json!(0x7f00);
+        assert!(json::from_value::<OmOperationStateCounter>(out_of_range).is_err());
+    }
+
+    #[test]
     fn index_slots_reject_null_value_and_token_disagreement() {
         for json in [
             r#"{"ordinal":0,"object_index":null,"raw_object_index":""}"#,

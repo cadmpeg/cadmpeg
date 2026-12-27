@@ -5,6 +5,7 @@ use super::body_write::BodyWriteIndex;
 use super::compact::CompactIndexAtom;
 use super::reference_index::{FeatureReferenceToken, PayloadIndexToken};
 use super::scalar::ShiftedBinary64;
+use super::state_index::StateIndexToken;
 use std::num::NonZeroU8;
 
 pub(super) struct Reader<'a> {
@@ -51,6 +52,28 @@ impl<'a> Reader<'a> {
         let atom = CompactIndexAtom::read(self.bytes.get(self.at..)?)?;
         self.at += usize::from(atom.byte_len());
         Some(atom)
+    }
+    pub(super) fn state_index(&mut self) -> Option<StateIndexToken> {
+        let token = StateIndexToken::read_at(self.bytes, self.at)?;
+        self.at += token.raw().len();
+        Some(token)
+    }
+    /// Reads the `UGS::ModlDirect::Constrain::ManagerOptions` core header:
+    /// tolerance (`zero_or_binary64`), `03 50 44 00 00`, one compact token,
+    /// `46`, two state-index tokens separated by `01`, `01 01`, one varying
+    /// byte, and `04 02 01 02 01 00 00 00 00`. Varying field meanings stay
+    /// unnamed.
+    pub(super) fn manager_options(&mut self) -> Option<()> {
+        self.zero_or_binary64()?;
+        self.fixed(b"\x03\x50\x44\0\0")?;
+        self.compact()?;
+        self.fixed(b"\x46")?;
+        self.state_index()?;
+        self.fixed(b"\x01")?;
+        self.state_index()?;
+        self.fixed(b"\x01\x01")?;
+        self.byte()?;
+        self.fixed(b"\x04\x02\x01\x02\x01\0\0\0\0")
     }
     pub(super) fn body_write_frame(&mut self) -> Option<u8> {
         self.fixed(b"\x01\x02")?;

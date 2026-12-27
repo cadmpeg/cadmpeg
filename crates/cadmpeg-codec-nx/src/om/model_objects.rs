@@ -788,14 +788,8 @@ pub(crate) fn parse_datum_plane(
     let pos = find(bytes, &DATUM_PLANE_MARKER).or_else(|| find(bytes, &DATUM_AXIS_MARKER))?;
     let mut at = pos + DATUM_PLANE_MARKER.len();
     let origin = read_model_position(bytes, &mut at, length_scale)?;
-    let nx = read_om_scalar(bytes, &mut at)?;
-    let ny = read_om_scalar(bytes, &mut at)?;
-    let nz = read_om_scalar(bytes, &mut at)?;
+    let normal = read_unit_direction(bytes, &mut at)?;
     if bytes.get(at..at + DATUM_AXIS_SUFFIX.len()) == Some(&DATUM_AXIS_SUFFIX) {
-        return None;
-    }
-    let normal_vec = Vector3::new(nx, ny, nz);
-    if (normal_vec.dot(normal_vec).sqrt() - 1.0).abs() > ORTHONORMAL_TOLERANCE {
         return None;
     }
     let mp = find(bytes, &SKETCH_MATRIX_MARKER)?;
@@ -805,7 +799,7 @@ pub(crate) fn parse_datum_plane(
     let [u, _, _] = parse_matrix(mat_bytes)?;
     let plane = PlaneValue {
         origin: FinitePoint3::new(origin)?,
-        normal: UnitVector3::normalized(normal_vec)?,
+        normal,
         x_axis: UnitVector3::normalized(u)?,
     };
     plane.is_orthonormal(tolerances).then_some(plane)

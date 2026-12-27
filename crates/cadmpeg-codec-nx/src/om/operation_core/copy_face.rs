@@ -44,8 +44,8 @@ pub(super) fn read(bytes: &[u8]) -> Option<[u8; 7]> {
     r.payload()?;
     r.fixed(b"\xff\0\0")?;
     let options = selector(&mut r)?;
-    r.zero_or_binary64()?;
-    r.fixed(b"\x03\x50\x44\0\0\x81\x01\x46\x8b\xba\x01\xa3\xae\x30\x01\x01\x02\x04\x02\x01\x02\x01\0\0\0\0\x01\0")?;
+    r.manager_options()?;
+    r.fixed(b"\x01\0")?;
     r.payload()?;
     r.fixed(b"\0\0\0\xff\xff\xff\xff\xff\xff\xff\xff\xff\0\0\0\0")?;
     let endpoint = r.body_write_frame()?;

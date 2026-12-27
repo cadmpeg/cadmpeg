@@ -128,6 +128,14 @@ impl StateCounter<usize> {
     }
 }
 
+fn compact_u15_len(value: u16) -> Result<u64, &'static str> {
+    match value {
+        0..=0x7f => Ok(1),
+        0x80..=0x7eff => Ok(2),
+        _ => Err("state counter timestamp exceeds compact u15 range"),
+    }
+}
+
 impl StateCounter {
     pub(crate) fn new(
         offset: u64,
@@ -136,8 +144,14 @@ impl StateCounter {
         introduced: u16,
         modified: u16,
     ) -> Result<Self, &'static str> {
+        let introduced_len = compact_u15_len(introduced)?;
+        let modified_len = compact_u15_len(modified)?;
         offset
-            .checked_add(5 + cadmpeg_core::decode::u64_from_index(object.raw().len()))
+            .checked_add(
+                3 + cadmpeg_core::decode::u64_from_index(object.raw().len())
+                    + introduced_len
+                    + modified_len,
+            )
             .ok_or("source_offset: counter row extent overflows")?;
         Ok(Self {
             offset,
