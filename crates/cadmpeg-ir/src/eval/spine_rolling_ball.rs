@@ -566,7 +566,9 @@ impl<'surface, 'ctx, 'arena> Support<'surface, 'ctx, 'arena> {
         let Some([u, v]) = parameters else {
             return Ok(None);
         };
-        let jet = surface_jet(self.admission, geometry, u, v)?;
+        let jet = super::decode::Scratch::evaluate(self.admission, |scratch| {
+            super::surface_jet_solved(scratch, solved, u, v)
+        })?;
         let (Some(first), Some(second)) = (present(jet.first)?, present(jet.second)?) else {
             return Ok(None);
         };
@@ -644,10 +646,11 @@ fn swept_rail(
     parameter: f64,
 ) -> Result<SweptRail, EvaluationFailure<Point3>> {
     let unreached = |failure: EvaluationFailure<()>| failure.map(|()| UNREACHED_POINT);
-    let tangent = super::curve_tangent_solved(admission, curve, parameter)
-        .map_err(unreached)?
-        .get();
-    let bend = super::curve_second_derivative_solved(admission, curve, parameter)
+    let tangent =
+        super::curve_derivative(admission, curve, parameter, super::CurveDerivative::First)
+            .map_err(unreached)?
+            .get();
+    let bend = super::curve_derivative(admission, curve, parameter, super::CurveDerivative::Second)
         .map_err(unreached)?
         .get();
     Ok(SweptRail {

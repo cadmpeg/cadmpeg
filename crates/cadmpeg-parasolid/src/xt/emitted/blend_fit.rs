@@ -3027,15 +3027,11 @@ mod tests {
                             continue;
                         }
                         let v = f64::from(across) / 16.0;
-                        let point = cadmpeg_ir::eval::surface_partials_solved(
-                            &ctx,
-                            &surface,
-                            direction * y,
-                            v,
-                        )
-                        .unwrap()
-                        .into_raw()
-                        .point;
+                        let point =
+                            cadmpeg_ir::eval::surface_partials(&ctx, &surface, direction * y, v)
+                                .unwrap()
+                                .into_raw()
+                                .point;
                         assert!((point.y - y).abs() <= super::BLEND_FIT_TOLERANCE_MM);
                         assert!(
                             ((point.x - 1.0).hypot(point.z - 1.0) - 1.0).abs()
@@ -3158,7 +3154,7 @@ mod tests {
         assert_eq!(fitted.surface.u_knots(), prior.surface.u_knots());
         let surface = SolvedSurfaceGeometry::Nurbs(fitted.surface);
         for expected in boundary {
-            let point = cadmpeg_ir::eval::surface_partials_solved(&ctx, &surface, expected.y, 0.0)
+            let point = cadmpeg_ir::eval::surface_partials(&ctx, &surface, expected.y, 0.0)
                 .unwrap()
                 .into_raw()
                 .point;
