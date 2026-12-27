@@ -1155,7 +1155,7 @@ impl PendingScope {
         let Some(existing) = self.eval_ids() else {
             return true;
         };
-        let stated: HashSet<&str> = candidate.iter().map(EvaluationId::as_str).collect();
+        let stated: FastSet<&str> = candidate.iter().map(EvaluationId::as_str).collect();
         existing
             .iter()
             .all(|evaluation| stated.contains(evaluation.as_str()))

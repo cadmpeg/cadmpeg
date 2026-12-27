@@ -16,7 +16,7 @@ use crate::decode;
 use crate::loss::F3dLossCode;
 use crate::writer::primitives::f3d_native;
 use crate::writer::read_written_document;
-use cadmpeg_asm::nurbs::reader::LEN_TO_MM;
+use cadmpeg_asm::units::LEN_TO_MM;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_lower::edits::DesignEdit;
 pub(crate) mod design;

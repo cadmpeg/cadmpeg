@@ -75,7 +75,7 @@ pub enum CarrierKey {
     },
 }
 
-type FrozenMap<T> = super::FastMap<CarrierKey, FrozenKept<T>>;
+type FrozenMap<T> = crate::fast_hash::FastMap<CarrierKey, FrozenKept<T>>;
 
 struct FrozenKept<T> {
     keep_alive: Option<TokenSlice>,
@@ -592,11 +592,11 @@ struct Kept<T> {
     table: u64,
 }
 
-struct Decoded<T>(RefCell<super::FastMap<CarrierKey, Kept<T>>>);
+struct Decoded<T>(RefCell<crate::fast_hash::FastMap<CarrierKey, Kept<T>>>);
 
 impl<T> Default for Decoded<T> {
     fn default() -> Self {
-        Self(RefCell::new(super::FastMap::default()))
+        Self(RefCell::new(crate::fast_hash::FastMap::default()))
     }
 }
 
@@ -606,7 +606,7 @@ impl<T> Decoded<T> {
     }
 
     fn clear(&self) {
-        *self.0.borrow_mut() = super::FastMap::default();
+        *self.0.borrow_mut() = crate::fast_hash::FastMap::default();
     }
 
     fn len(&self) -> usize {

@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bind grouped patch members to their serialized edge and supporting-face roles.
 
+use cadmpeg_f3d_native::history_records::fast_map::FastSet;
 use cadmpeg_f3d_native::records::topology::{
     edge_identity::DesignEdgeOperand, historical_context::AsmFaceBoundary,
 };
 use cadmpeg_ir::ids::EdgeId;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 #[derive(Debug, PartialEq)]
 pub(super) enum SurfacePatchRecipeEdges {
@@ -30,7 +31,7 @@ pub(super) fn surface_patch_grouped_recipe_edges(
         cadmpeg_core::decode::insert_unique(&mut boundaries, boundary.id.as_str(), boundary);
     }
     let mut edges = Vec::new();
-    let mut distinct = HashSet::new();
+    let mut distinct = FastSet::default();
     for operand in operands {
         let Some(edge) = member_edge(operand, &boundaries) else {
             return SurfacePatchRecipeEdges::Inconclusive;
@@ -100,7 +101,7 @@ fn member_edge(
 }
 
 fn common_reference(left: &[u32], right: &[u32]) -> Option<usize> {
-    let mut common = left.iter().copied().collect::<HashSet<_>>();
+    let mut common = left.iter().copied().collect::<FastSet<_>>();
     common.retain(|ordinal| right.contains(ordinal));
     if common.len() != 1 {
         return None;
@@ -112,7 +113,7 @@ fn support_edges(
     operand: &DesignEdgeOperand,
     face_ordinal: usize,
     boundaries: &HashMap<&str, Option<&AsmFaceBoundary>>,
-) -> Option<HashSet<i64>> {
+) -> Option<FastSet<i64>> {
     let lane =
         *cadmpeg_f3d_native::records::dimensions::reference_lanes(&operand.recipe_references)
             .get(face_ordinal)?;
@@ -122,9 +123,9 @@ fn support_edges(
     {
         return None;
     }
-    let mut faces = HashSet::new();
+    let mut faces = FastSet::default();
     for reference in lane {
-        let mut named = HashSet::new();
+        let mut named = FastSet::default();
         for face in &reference.candidate_faces {
             let slot = face.as_str().rsplit_once('#')?.1.parse::<i64>().ok()?;
             if !named.insert(slot) {
@@ -141,8 +142,8 @@ fn support_edges(
     if contexts.next().is_some() || context.preceding_face_boundary_ids.is_empty() {
         return None;
     }
-    let mut found_faces = HashSet::new();
-    let mut edges = HashSet::new();
+    let mut found_faces = FastSet::default();
+    let mut edges = FastSet::default();
     let mut parent = None;
     for id in &context.preceding_face_boundary_ids {
         let boundary = boundaries.get(id.as_str())?.as_ref()?;

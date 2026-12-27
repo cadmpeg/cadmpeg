@@ -686,26 +686,9 @@ struct Opened<'a> {
     view: View<'a>,
 }
 
-fn largest_tolerances(stated: &[(String, Tolerances)]) -> Option<Tolerances> {
-    stated
-        .iter()
-        .map(|(_, tolerances)| *tolerances)
-        .reduce(|largest, next| Tolerances {
-            linear: if next.linear.get() > largest.linear.get() {
-                next.linear
-            } else {
-                largest.linear
-            },
-            angular: if next.angular.get() > largest.angular.get() {
-                next.angular
-            } else {
-                largest.angular
-            },
-        })
-}
-
 fn state_tolerances(build: &mut Build) {
-    let Some(largest) = largest_tolerances(&build.tolerances) else {
+    let stated = build.tolerances.iter().map(|(_, tolerances)| *tolerances);
+    let Some(largest) = stated.reduce(Tolerances::larger) else {
         return;
     };
     build.ir.tolerances = largest;

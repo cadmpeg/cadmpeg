@@ -347,7 +347,7 @@ pub(super) fn named_frame(
             && p.offset >= frame_start
     }))?;
     let field = prototype.field("local_sys")?;
-    let body = field.body.strip_prefix(&[psb::token::SCALAR_BODY, 4, 3])?;
+    let body = field.body.strip_prefix(&psb::token::LOCAL_SYSTEM_PREFIX)?;
     let floating = revolution_frames::cylinder_rotation_prefix(body, cache).is_some();
     let decoded = revolution_frames::cylinder_prefix(body, cache)?;
     let admitted = (|| {

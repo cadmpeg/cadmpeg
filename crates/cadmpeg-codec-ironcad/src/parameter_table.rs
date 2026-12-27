@@ -200,17 +200,27 @@ fn after_text(bytes: &[u8], mut at: usize, wide: bool) -> Option<usize> {
     (end <= bytes.len()).then_some(end)
 }
 
-/// The rigid map of a placement or anchor table: a rotation about an axis
-/// through the origin, then a translation. A slot without a value is `0`.
+/// The rigid or reflected map of a placement or anchor table: an optional
+/// reflection of the local X axis (`slot 9 == 1`), a rotation about an axis
+/// through the origin, and then a translation. A slot without a value is `0`.
 pub(crate) fn frame(table: &ParameterTable, scale: f64) -> Option<Transform> {
     if ![ANCHOR_TABLE, PLACEMENT_TABLE].contains(&table.kind) {
         return None;
     }
     let value = |slot: u32| table.real(slot).unwrap_or(0.0);
+    let reflect = if table.kind == PLACEMENT_TABLE {
+        match table.integer(9) {
+            None | Some(0) => 1.0,
+            Some(1) => -1.0,
+            Some(_) => return None,
+        }
+    } else {
+        1.0
+    };
     let turn = rotation([value(4), value(5), value(6)], value(7));
     Transform::affine([0, 1, 2].map(|row| {
         let [x, y, z] = turn[row];
-        [x, y, z, value([1, 2, 3][row]) * scale]
+        [reflect * x, y, z, value([1, 2, 3][row]) * scale]
     }))
 }
 

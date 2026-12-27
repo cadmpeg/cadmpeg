@@ -19,10 +19,11 @@ use crate::chunks::{
     chunk_at, finish_anonymous_chunk, verify_checksum_ranges, ArchiveVersion, BoundedReader,
     ChecksumStatus, Chunk, FramingError,
 };
-use crate::curves::{error, DecodedGeometry, GeometryError};
-use crate::objects::{
+use crate::class_wrapper::{
     parse_class_wrapper, parse_class_wrapper_with_userdata, ClassUserdata, UserdataDescriptor,
 };
+use crate::curves::{error, DecodedGeometry};
+use crate::geometry_error::GeometryError;
 use crate::settings::{
     bbox, interval, BoundingBox, CoordinateLane, Interval, MillimeterScale, Point3,
 };
@@ -2803,7 +2804,7 @@ mod tests {
         range: std::ops::Range<usize>,
         archive: ArchiveVersion,
         writer_version: Option<i64>,
-        userdata: &[crate::objects::UserdataDescriptor],
+        userdata: &[crate::class_wrapper::UserdataDescriptor],
     ) -> Result<super::BrepParse, GeometryError> {
         let arena = cadmpeg_core::decode::DecodeArena::new();
         let policy = cadmpeg_core::decode::DecodePolicy::service();
@@ -2813,9 +2814,9 @@ mod tests {
     }
 
     use crate::chunks::{ArchiveVersion, BoundedReader};
-    use crate::curves::GeometryError;
+    use crate::class_wrapper::ClassUserdata;
+    use crate::geometry_error::GeometryError;
     use crate::loss::Diagnostics;
-    use crate::objects::ClassUserdata;
     use crate::settings::{BoundingBox, Interval};
     use crate::test_support::class_userdata;
     use crate::wire::Uuid;
