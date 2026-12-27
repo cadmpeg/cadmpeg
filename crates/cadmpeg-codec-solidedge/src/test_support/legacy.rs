@@ -53,7 +53,7 @@ pub(crate) struct OpenExtent<'a> {
     pub(crate) older: bool,
 }
 
-pub(crate) fn open_extent_document(frame: &ProfileFrame, extent: OpenExtent<'_>) -> Vec<u8> {
+pub(crate) fn open_extent_document(frame: &ProfileFrame, extent: &OpenExtent<'_>) -> Vec<u8> {
     let classes = if extent.older {
         classes(&super::EXTENT_CLASSES)
     } else {

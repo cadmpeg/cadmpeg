@@ -48,7 +48,7 @@ fn extent<'a>(function: &'a str, members: &'a [Member2d], tail: &'a [u8]) -> Ope
     }
 }
 
-fn decode(extent: OpenExtent<'_>) -> DecodeResult {
+fn decode(extent: &OpenExtent<'_>) -> DecodeResult {
     test_support::decode(open_extent_document(&XY, extent))
 }
 
@@ -149,7 +149,7 @@ fn a_face_for_each_selected_curve_and_end_states_closure_on_the_stored_side() {
         let tail = faces(4, 4);
         let mut form = extent(PROTRUSION, &members, &tail);
         form.profile_side = Slot::Double(side);
-        let result = decode(form);
+        let result = decode(&form);
         assert_closure(&result, true);
         assert_eq!(text(&result, "open-profile-side"), Some(expected));
         assert_box(&result, false);
@@ -161,7 +161,7 @@ fn a_face_for_each_selected_curve_and_end_states_closure_on_the_stored_side() {
 fn unread_or_different_face_counts_keep_the_operands_and_a_refusal() {
     for (count, records) in [(2, 2), (4, 4), (3, 4), (4, 3), (0, 0), (u32::MAX, 3)] {
         let tail = faces(count, records);
-        let result = decode(extent(PROTRUSION, &line(), &tail));
+        let result = decode(&extent(PROTRUSION, &line(), &tail));
         assert_closure(&result, false);
         assert_eq!(text(&result, "open-profile-side"), Some("left"));
         assert_eq!(losses(&result, SolidEdgeLossCode::FeatureExtentUnread), 1);
@@ -184,7 +184,7 @@ fn unread_or_different_face_counts_keep_the_operands_and_a_refusal() {
 fn an_edge_geometry_class_does_not_supply_a_created_face() {
     let mut tail = faces(3, 3);
     tail[9..15].copy_from_slice(&[0x74, 0x0c, 0x54, 0x25, 0x15, 0x3a]);
-    let result = decode(extent(PROTRUSION, &line(), &tail));
+    let result = decode(&extent(PROTRUSION, &line(), &tail));
     assert_closure(&result, false);
     assert_eq!(losses(&result, SolidEdgeLossCode::FeatureExtentUnread), 1);
 }
@@ -209,7 +209,7 @@ fn partial_and_full_turns_use_their_end_face_counts() {
                 Slot::Dim(angle),
             );
             form.slots.side = Slot::Double(side);
-            let result = decode(form);
+            let result = decode(&form);
             assert_closure(&result, expected);
             assert_eq!(
                 losses(&result, SolidEdgeLossCode::FeatureExtentUnread),
@@ -229,7 +229,7 @@ fn both_box_forms_are_read_independently_of_closure() {
                 Vec::new()
             };
             tail.extend(body_box(long, CORNERS_M));
-            let result = decode(extent(PROTRUSION, &line(), &tail));
+            let result = decode(&extent(PROTRUSION, &line(), &tail));
             assert_box(&result, true);
             assert_closure(&result, readable_list);
         }
@@ -249,7 +249,7 @@ fn a_revolved_protrusion_retains_its_box() {
         },
         Slot::Dim(std::f64::consts::TAU),
     );
-    let result = decode(form);
+    let result = decode(&form);
     assert_closure(&result, true);
     assert_box(&result, true);
 }
@@ -285,7 +285,7 @@ fn unread_boxes_keep_a_readable_closure() {
     ] {
         let mut tail = faces(3, 3);
         tail.extend(box_bytes);
-        let result = decode(extent(PROTRUSION, &line(), &tail));
+        let result = decode(&extent(PROTRUSION, &line(), &tail));
         assert_closure(&result, true);
         assert_box(&result, false);
     }
@@ -298,7 +298,7 @@ fn an_unbounded_extent_keeps_its_box_without_a_closure_guess() {
     let members = line();
     let mut form = extent(PROTRUSION, &members, &tail);
     form.slots.kind = Slot::Double(16.0);
-    let result = decode(form);
+    let result = decode(&form);
     assert_box(&result, true);
     assert_closure(&result, false);
     assert_eq!(losses(&result, SolidEdgeLossCode::FeatureExtentUnread), 1);
@@ -313,7 +313,7 @@ fn current_or_suppressed_features_do_not_get_older_result_options() {
         let mut form = extent(PROTRUSION, &members, &tail);
         form.older = older;
         form.state = state;
-        let result = decode(form);
+        let result = decode(&form);
         assert_closure(&result, false);
         assert_box(&result, false);
         assert_eq!(text(&result, "open-profile-side"), Some("left"));
@@ -331,12 +331,12 @@ fn cutouts_and_closed_profiles_keep_their_existing_reading() {
         (PROTRUSION, circle.to_vec(), None),
         (PROTRUSION, test_support::square(), None),
     ] {
-        let result = decode(extent(function, &members, &tail));
+        let result = decode(&extent(function, &members, &tail));
         assert_closure(&result, false);
         assert_box(&result, false);
         assert_eq!(text(&result, "open-profile-side"), side);
         assert_eq!(losses(&result, SolidEdgeLossCode::FeatureExtentUnread), 0);
-        let baseline = decode(extent(function, &members, &[]));
+        let baseline = decode(&extent(function, &members, &[]));
         assert_eq!(
             result.ir().design.features[0].definition.operation,
             baseline.ir().design.features[0].definition.operation
@@ -352,7 +352,7 @@ fn an_unread_profile_side_keeps_its_reason_without_result_options() {
         let members = line();
         let mut form = extent(PROTRUSION, &members, &tail);
         form.profile_side = side;
-        let result = decode(form);
+        let result = decode(&form);
         assert_closure(&result, false);
         assert_box(&result, false);
         assert_eq!(text(&result, "open-profile-side"), None);
@@ -372,7 +372,7 @@ fn a_branched_profile_keeps_the_side_refusal() {
     ];
     let mut tail = faces(5, 5);
     tail.extend(body_box(true, CORNERS_M));
-    let result = decode(extent(PROTRUSION, &members, &tail));
+    let result = decode(&extent(PROTRUSION, &members, &tail));
     assert_closure(&result, false);
     assert_box(&result, false);
     assert_eq!(text(&result, "open-profile-side"), None);
