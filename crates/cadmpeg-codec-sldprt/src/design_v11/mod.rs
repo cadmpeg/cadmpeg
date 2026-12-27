@@ -438,6 +438,14 @@ pub(crate) fn project(
     let votes = StreamVotes::new(active);
     let templates = crate::resolved_features::template_dimensions::read(histories, lanes, &votes);
     readings.exact = sheet_metal::exact_lengths(histories, &templates, &timeline, &entries);
+    readings
+        .exact
+        .extend(parameters::helix_pitch::exact_lengths(
+            histories,
+            &timeline,
+            &entries,
+            &readings.manager,
+        ));
     entries.mark_configuration_only(
         configurations.active.as_ref(),
         configuration_samples,
@@ -1140,6 +1148,7 @@ pub(crate) fn project(
     });
     design.containers.extend(containers);
     design.features.extend(features);
+    sketches.derive_entities();
     design.sketches.extend(sketches.records);
     design.sketch_entities.extend(sketches.entities);
     design.sketch_constraints.extend(sketches.constraints);
@@ -1248,6 +1257,7 @@ pub(crate) fn project(
             .single_point
             .into_iter()
             .chain(sketches.not_applied)
+            .chain(sketches.projection_rows)
             .collect(),
         annotations: annotations.build(),
     })

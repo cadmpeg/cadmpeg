@@ -3,7 +3,14 @@
 
 use crate::{
     directory::{DirectoryEntry, SeqIndex},
-    parameter::ParameterRecord,
+    parameter::{
+        pointers::{
+            CurveUses, ANALYTIC_LOCATION, BOUNDARY_SUPPORT, BOUNDED_SUPPORT,
+            CURVE_ON_SURFACE_CURVE, CURVE_ON_SURFACE_PCURVE, CURVE_ON_SURFACE_SUPPORT,
+            TRIMMED_SUPPORT,
+        },
+        ParameterRecord,
+    },
 };
 use cadmpeg_ir::{identity_hash::FastBuildHasher, CadIr, SourceGeometryRole};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -48,11 +55,8 @@ pub(crate) fn mark_supports(
                 .filter_map(|point| point.source_object.as_mut()),
         )
     {
-        if source
-            .object_id
-            .as_str()
-            .strip_prefix('D')
-            .and_then(|value| value.parse::<u32>().ok())
+        if super::geometry::SourceObjectId::parse(source.object_id.as_str())
+            .map(super::geometry::SourceObjectId::sequence)
             .is_some_and(|sequence| supports.contains(&sequence))
         {
             source.geometry_role = Some(SourceGeometryRole::Support);
@@ -74,14 +78,15 @@ fn visit_support_fields(
     let fixed: &[usize] = match (owner.entity_type, owner.form) {
         (108, -1..=1) => &[5],
         (118, 0 | 1) | (120, 0) => &[1, 2],
-        (122 | 162 | 164 | 144, 0) | (162 | 510, 1) => &[1],
+        (122 | 162 | 164, 0) | (162 | 510, 1) => &[1],
+        (144, 0) => &[TRIMMED_SUPPORT],
         (130, 0) if record.integer(2) == Some(3) => &[1, 3],
         (130, 0) => &[1],
         (140, 0) => &[5],
-        (141, 0) => &[3],
-        (142, 0) => &[2, 4],
-        (143, 0) => &[2],
-        (190 | 192 | 194 | 196 | 198, 0 | 1) => &[1],
+        (141, 0) => &[BOUNDARY_SUPPORT],
+        (142, 0) => &[CURVE_ON_SURFACE_SUPPORT, CURVE_ON_SURFACE_CURVE],
+        (143, 0) => &[BOUNDED_SUPPORT],
+        (190 | 192 | 194 | 196 | 198, 0 | 1) => &[ANALYTIC_LOCATION],
         _ => &[],
     };
     for index in fixed {
@@ -89,10 +94,10 @@ fn visit_support_fields(
     }
     match (owner.entity_type, owner.form) {
         (102, 0) => visit_fixed_items(record, 1, 2, 1, visit),
-        (142, 0) => visit(3, SupportSpace::Parameter),
+        (142, 0) => visit(CURVE_ON_SURFACE_PCURVE, SupportSpace::Parameter),
         (504, 1) => visit_fixed_items(record, 1, 2, 5, visit),
-        (141, 0) => visit_variable_items(record, 4, 5, 3, 1, 0, visit),
-        (508, 1) => visit_variable_items(record, 1, 2, 5, 2, 1, visit),
+        (141, 0) => visit_curve_uses(record, CurveUses::BOUNDARY, 0, visit),
+        (508, 1) => visit_curve_uses(record, CurveUses::LOOP, 1, visit),
         _ => {}
     }
 }
@@ -121,41 +126,30 @@ fn visit_fixed_items(
     }
 }
 
-fn visit_variable_items(
+fn visit_curve_uses(
     record: &ParameterRecord,
-    count_index: usize,
-    mut start: usize,
-    prefix: usize,
-    pcurve_stride: usize,
-    pointer_offset: usize,
+    uses: CurveUses,
+    carrier: usize,
     visit: &mut impl FnMut(usize, SupportSpace),
 ) {
-    let count = declared_count(record, count_index)
-        .unwrap_or(0)
-        .min(record.parameter_end() / prefix);
-    for _ in 0..count {
-        let Some(available) = record.parameter_end().checked_sub(start) else {
+    let end = record.parameter_end();
+    let mut start = uses.first();
+    for _ in 0..declared_count(record, uses.count).unwrap_or(0) {
+        let Some(count) = uses.pcurve_count(start).filter(|count| *count < end) else {
             break;
         };
-        if available < prefix {
-            break;
-        }
-        visit(start + pointer_offset, SupportSpace::Model);
-        let Some(pcurves) = declared_count(record, start + prefix - 1) else {
+        visit(start + carrier, SupportSpace::Model);
+        let Some(pcurves) = declared_count(record, count) else {
             break;
         };
-        start += prefix;
-        let available = (available - prefix) / pcurve_stride;
-        for item in 0..pcurves.min(available) {
-            visit(
-                start + item * pcurve_stride + pcurve_stride - 1,
-                SupportSpace::Parameter,
-            );
+        for index in (0..pcurves).map_while(|item| uses.pcurve(start, item).filter(|at| *at < end))
+        {
+            visit(index, SupportSpace::Parameter);
         }
-        if pcurves > available {
+        let Some(next) = uses.next(start, pcurves) else {
             break;
-        }
-        start += pcurves * pcurve_stride;
+        };
+        start = next;
     }
 }
 
