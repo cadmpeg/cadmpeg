@@ -10,18 +10,14 @@ use std::sync::Arc;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, DecodeTrace};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::attributes::{AttributeTarget, SourceAttribute};
 use cadmpeg_ir::eval::decode::{pcurve_uv, surface_point};
 use cadmpeg_ir::eval::end_order::EndOrder;
-use cadmpeg_ir::eval::{nurbs_curve_parameter_domain, EvaluationFailure};
+use cadmpeg_ir::eval::EvaluationFailure;
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
-use cadmpeg_ir::geometry::pcurve::{
-    Pcurve, PcurveGeneralForm, PcurveGeometry, PcurveInlineForm, PcurveMetadata, PcurveNurbs,
-};
+use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::{
-    Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, SolvedCurveGeometry,
-    SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+    Curve, ProceduralCurve, ProceduralSurface, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{
     CurveId, EdgeId, FaceId, LoopId, PointId, RegionId, ShellId, SurfaceId, VertexId,
@@ -32,46 +28,39 @@ use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary,
     LoopRing, Point, Region, Sense, Shell, Vertex,
 };
-use cadmpeg_ir::units::{binding_allowance, FiniteVector, COINCIDENCE_TOLERANCE};
+use cadmpeg_ir::units::{binding_allowance, COINCIDENCE_TOLERANCE};
 
 use super::graph::{LiveSlotGraph, PcurveUseSite};
 use super::minter::ScopeMinter;
 use super::paged::SmallRevSet;
 use super::types::{OrderKey, OrderPass};
 use crate::brep::attributes::{
-    attribute_chain_color_carrier, attribute_chain_name_with, attribute_value_with,
-    decode_transform,
+    attribute_chain_color_carrier, attribute_chain_name_with, decode_transform,
+};
+use crate::brep::carrier_order::{
+    surface_chart, CarrierReader, CarrierRecord, Recovery, UnknownSurfaceFaceStat,
 };
 use crate::brep::carriers::{CarrierDecodes, StreamCarriers};
-use crate::brep::dense::{
-    RecordKind, FLAG_HAS_BSPLINE_MARKER, FLAG_HAS_SUBTYPE_OPEN, R_COEDGE, R_EDGE, R_FACE, R_LOOP,
-    R_POINT, R_VERTEX,
-};
+use crate::brep::dense::{RecordKind, R_COEDGE, R_EDGE, R_FACE, R_LOOP, R_POINT, R_VERTEX};
 use crate::brep::emit::{
     edge_tolerance, emit_carrier_curve_dense, emit_carrier_surface_dense,
     evaluated_vertex_tolerance, SurfaceEmission,
 };
 use crate::brep::entity;
 use crate::brep::geometry::{
-    analytic_procedural_surface, coedge_pcurve_interval, coedge_pcurve_ref, decode_curve,
-    decode_surface, pcurve_inline_tail_flags, pcurve_uv_offset,
-    procedural_surface_definition_is_exact_carrier, record_reversed,
-    reverse_procedural_curve_definition, vertex_point_ref,
+    coedge_pcurve_ref, decode_curve, decode_surface, pcurve_metadata, vertex_point_ref,
 };
 use crate::brep::line_pcurves::{line_of, same_values, EVALUATION_ROUNDING};
 use crate::brep::records::BodyNativeKey;
-use crate::brep::topology::intcurve_recovery::{
-    edge_endpoints_and_tolerance, edge_raw_range, recover_cacheless_intcurve_with, EdgeUseContext,
-    RecoveredCurve,
-};
+use crate::brep::topology::intcurve_recovery::EdgeUseContext;
 use crate::brep::{
-    count_kind, ApproximatedProceduralCurveEdge, AsmBrep, Carriers, ProceduralCurveSource, Stats,
-    UnboundedFace, UndecodedProceduralCurveEdge,
+    ApproximatedProceduralCurveEdge, AsmBrep, Carriers, Stats, UnboundedFace,
+    UndecodedProceduralCurveEdge,
 };
 use crate::fast_hash::FastMap;
 use crate::nurbs;
 use crate::nurbs::toks::SubtypeTable;
-use crate::sab::{Record, Token};
+use crate::sab::Token;
 
 // ---------------------------------------------------------------------------
 // Subphase 1: Point, Vertex, Surface, RawPcurve
@@ -137,12 +126,6 @@ pub(super) fn compute_vertex_unit(
     })
 }
 
-#[derive(Clone, Debug)]
-pub(crate) enum UnknownSurfaceFaceStat {
-    MeshSentinel,
-    Kind(String),
-}
-
 #[derive(Clone)]
 pub(crate) struct SurfaceUnitResult {
     /// Raw decoded surface geometry for Subphase 2 `intcurve` recovery (before
@@ -206,17 +189,19 @@ fn compute_surface_unit_inner(
         });
     };
     let surf_kind = graph.kind(slot).unwrap_or(RecordKind::Other);
-    let surf_flags = graph.flag(slot);
-    let decodes = CarrierDecodes {
-        table: token_table,
-        shared,
+    let reader = CarrierReader {
+        ctx,
+        decodes: CarrierDecodes {
+            table: token_table,
+            shared,
+        },
+        format: minter.format(),
     };
 
     let mut carriers = Carriers::default();
     let mut cached_unknown = FastMap::<i64, Option<f64>>::default();
     let mut stats = Stats::default();
     let mut inward_normal = false;
-    let mut undecoded_carrier = false;
 
     if surf_kind.is_analytic_surface() {
         if let Some((geometry, inward)) = decode_surface(surf_rec) {
@@ -227,85 +212,19 @@ fn compute_surface_unit_inner(
         }
     }
 
-    // Exact `first_use` block of `keep_faces_and_carriers_dense` (`topology.rs:191-294`).
-    if (surf_flags & FLAG_HAS_SUBTYPE_OPEN) == 0 {
-        let _depth = ctx.enter_nested("resolve ASM procedural surface reference")?;
-    } else if let Some(procedural) = decodes.procedural_surface(ctx, &surf_rec.tokens) {
-        let procedural = procedural?;
-        stats.count_dropped_fields(&procedural);
-        carriers.procedural_surface_defs.insert(slot, procedural);
-    }
-
-    if let Some(procedural) = carriers.procedural_surface_defs.get(&slot) {
-        if let Some(geometry) = analytic_procedural_surface(procedural.definition()) {
-            carriers.surface_geo.insert(slot, geometry);
-        }
-    }
-
-    let exact_cacheless_construction =
-        carriers
-            .procedural_surface_defs
-            .get(&slot)
-            .is_some_and(|procedural| {
-                procedural.cache_fit_tolerance().is_none()
-                    && procedural_surface_definition_is_exact_carrier(procedural.definition())
-            });
-
-    if !exact_cacheless_construction
-        && !carriers.surface_geo.contains_key(&slot)
-        && (surf_flags & (FLAG_HAS_SUBTYPE_OPEN | FLAG_HAS_BSPLINE_MARKER)) != 0
-    {
-        let untyped = surf_kind == RecordKind::Spline
-            && !carriers.procedural_surface_defs.contains_key(&slot);
-        let cache = if untyped {
-            decodes.untyped_surface_cache(ctx, &surf_rec.tokens)
-        } else {
-            decodes.surface_cache(ctx, &surf_rec.tokens)
-        };
-        if let Some(ns) = cache {
-            let ns = ns?;
-            if untyped {
-                cached_unknown.insert(slot, ns.cache_fit_tolerance().map(FitTolerance::get));
-                count_kind(
-                    &mut stats.other_record_kinds,
-                    crate::brep::stats::CACHED_SURFACE_UNTYPED,
-                );
-            }
-            carriers.surface_geo.insert(
-                slot,
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(ns)),
-            );
-            stats.nurbs_surfaces += 1;
-        }
-    }
-
-    let unqualified = minter.unqualified();
-    if !carriers.surface_geo.contains_key(&slot)
-        && carriers.procedural_surface_defs.contains_key(&slot)
-    {
-        let construction_is_exact_carrier = carriers
-            .procedural_surface_defs
-            .get(&slot)
-            .is_some_and(|procedural| {
-                procedural_surface_definition_is_exact_carrier(procedural.definition())
-            });
-        carriers.surface_geo.insert(
-            slot,
-            if construction_is_exact_carrier {
-                SurfaceGeometry::Procedural {
-                    construction: unqualified.procedural_surface(slot),
-                    cache: None,
-                }
-            } else {
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
-                    record: Some(unqualified.unknown_record_id(surf_rec)?),
-                })
-            },
-        );
-        if !construction_is_exact_carrier {
-            undecoded_carrier = true;
-        }
-    }
+    let surface = CarrierRecord {
+        record: surf_rec,
+        index: slot,
+        kind: surf_kind,
+        flags: graph.flag(slot),
+    };
+    let mut undecoded_carrier = reader.keep_surface(
+        surface,
+        None,
+        &mut carriers,
+        &mut cached_unknown,
+        &mut stats,
+    )?;
 
     let raw_geometry = carriers.surface_geo.get(&slot).cloned();
     let mut scratch = AsmBrep {
@@ -315,7 +234,7 @@ fn compute_surface_unit_inner(
     let mut unknown_face_stat = None;
 
     if raw_geometry.is_some() {
-        let unqualified_surface_id = unqualified.surface(slot);
+        let unqualified_surface_id = minter.unqualified().surface(slot);
         let (_, emission) = emit_carrier_surface_dense(
             &mut scratch,
             surf_rec,
@@ -337,45 +256,14 @@ fn compute_surface_unit_inner(
                 record: Some(minter.unknown_record_id(surf_rec)?),
             }),
         ));
-        if surf_kind == RecordKind::MeshSurface && surf_rec.chunks().next().is_none() {
-            unknown_face_stat = Some(UnknownSurfaceFaceStat::MeshSentinel);
-        } else {
-            let native_kind = if surf_kind == RecordKind::Spline {
-                nurbs::toks::owned_construction_subtype(&surf_rec.tokens)
-            } else {
-                None
-            };
-            unknown_face_stat = Some(UnknownSurfaceFaceStat::Kind(
-                native_kind.unwrap_or_else(|| surf_rec.head().to_owned()),
-            ));
-        }
+        unknown_face_stat = Some(UnknownSurfaceFaceStat::of(surf_kind, surf_rec));
     }
 
-    let surfaces = scratch
-        .surfaces
-        .into_iter()
-        .enumerate()
-        .map(|(idx, s)| Ok((carrier_order_key(slot, idx)?, Arc::new(s))))
-        .collect::<Result<Vec<_>, CodecError>>()?;
+    let surfaces = in_carrier_order(slot, scratch.surfaces)?;
     let primary_surface = surfaces.first().map(|(_, s)| Arc::clone(s));
-    let curves = scratch
-        .curves
-        .into_iter()
-        .enumerate()
-        .map(|(idx, c)| Ok((carrier_order_key(slot, idx)?, Arc::new(c))))
-        .collect::<Result<Vec<_>, CodecError>>()?;
-    let procedural_surfaces = scratch
-        .procedural_surfaces
-        .into_iter()
-        .enumerate()
-        .map(|(idx, ps)| Ok((carrier_order_key(slot, idx)?, Arc::new(ps))))
-        .collect::<Result<Vec<_>, CodecError>>()?;
-    let procedural_curves = scratch
-        .procedural_curves
-        .into_iter()
-        .enumerate()
-        .map(|(idx, pc)| Ok((carrier_order_key(slot, idx)?, Arc::new(pc))))
-        .collect::<Result<Vec<_>, CodecError>>()?;
+    let curves = in_carrier_order(slot, scratch.curves)?;
+    let procedural_surfaces = in_carrier_order(slot, scratch.procedural_surfaces)?;
+    let procedural_curves = in_carrier_order(slot, scratch.procedural_curves)?;
 
     Ok(SurfaceUnitResult {
         raw_geometry,
@@ -459,10 +347,13 @@ fn compute_raw_pcurve_unit_inner(
             trace: empty_trace,
         });
     };
-    let pc_flags = graph.flag(pc_slot);
-    let decodes = CarrierDecodes {
-        table: token_table,
-        shared,
+    let reader = CarrierReader {
+        ctx,
+        decodes: CarrierDecodes {
+            table: token_table,
+            shared,
+        },
+        format: minter.format(),
     };
 
     let mut last_nurbs: Option<PcurveNurbs> = None;
@@ -476,84 +367,17 @@ fn compute_raw_pcurve_unit_inner(
         ..
     } in sites.iter()
     {
-        let decoded = match (prec.chunk(3), prec.chunk(4)) {
-            (Some(Token::Long(0)), Some(Token::True | Token::False)) => {
-                if let Some(span) = nurbs::toks::payload_subtype_toks(prec, 5, "exp_par_cur")
-                    .or_else(|| nurbs::toks::payload_subtype_toks(prec, 5, "exppc"))
-                {
-                    nurbs::pcurve::explicit_pcurve_cache(span).map(|pcurve| Ok((pcurve, true)))
-                } else if let Some(span) = nurbs::toks::payload_subtype_toks(prec, 5, "ref") {
-                    match span.interior() {
-                        [_, Token::Long(index), ..] | [Token::Long(index)] => {
-                            nurbs::pcurve::explicit_pcurve_cache_from_subtype_ref(
-                                *index,
-                                token_table,
-                            )
-                            .map(|pcurve| Ok((pcurve, true)))
-                        }
-                        _ => None,
-                    }
-                } else {
-                    None
-                }
-            }
-            (Some(Token::Long(selector)), Some(Token::Ref(reference)))
-                if matches!(*selector, 1 | 2 | -1 | -2) =>
-            {
-                (graph.kind(*reference) == Some(RecordKind::Intcurve))
-                    .then(|| graph.record(*reference))
-                    .flatten()
-                    .and_then(|intcurve| {
-                        decodes.pcurve(ctx, &intcurve.tokens, *selector).map(|res| {
-                            res.map(|(mut curve, native_chart)| {
-                                if (*selector < 0) ^ record_reversed(intcurve) {
-                                    curve.reverse_parameterization();
-                                }
-                                (curve, native_chart)
-                            })
-                        })
-                    })
-            }
-            _ => None,
-        }
-        .transpose()?;
-
         let edge_rec = edge_slot.and_then(|ei| graph.record(ei));
         let ce_sense = graph
             .record(coedge_slot)
             .map_or(Sense::Forward, |ce| sense_at(ce, 7));
-
-        let normalized = decoded
-            .map(|(mut decoded, native_chart)| -> Result<_, CodecError> {
-                let chart = match surface_slot.and_then(|s| graph.record(s)) {
-                    Some(surface) => nurbs::support_chart::SupportChart::of_surface_record(
-                        surface.head(),
-                        &surface.tokens,
-                    ),
-                    None => Some(nurbs::support_chart::SupportChart::Canonical),
-                };
-                let Some(chart) = chart else {
-                    return Ok(None);
-                };
-                let offset = pcurve_uv_offset(prec).unwrap_or([0.0, 0.0]);
-                if !offset.iter().all(|c| c.is_finite()) {
-                    return Err(CodecError::malformed(PcurveMetadata::NON_FINITE_UV_OFFSET));
-                }
-                let Some(()) = chart.normalize_with_offset(&mut decoded, offset, native_chart)
-                else {
-                    return Ok(None);
-                };
-                Ok(coedge_pcurve_interval(
-                    &decoded,
-                    edge_rec,
-                    ce_sense,
-                    matches!(prec.chunk(4), Some(Token::True)),
-                )
-                .map(|interval| (decoded, interval)))
-            })
-            .transpose()?
-            .flatten();
-
+        let normalized = reader.pcurve_use(
+            graph,
+            prec,
+            (edge_rec, ce_sense),
+            || surface_chart(surface_slot.and_then(|s| graph.record(s))),
+            |_, _| None,
+        )?;
         if let Some((nurbs_pc, interval)) = normalized {
             last_nurbs = Some(nurbs_pc);
             coedge_ranges.insert(coedge_slot, interval);
@@ -563,13 +387,12 @@ fn compute_raw_pcurve_unit_inner(
     }
 
     let raw_pcurve = if let Some(nurbs_pc) = &last_nurbs {
-        let metadata = build_pcurve_metadata(pc_flags, prec)?;
         let pcurve = Arc::new(Pcurve {
             id: minter.pcurve(pc_slot),
             geometry: PcurveGeometry::Nurbs {
                 nurbs: nurbs_pc.clone(),
             },
-            metadata,
+            metadata: pcurve_metadata(prec)?,
         });
         Some((OrderKey::new(OrderPass::Pcurves, pc_slot, 0), pcurve))
     } else {
@@ -585,58 +408,6 @@ fn compute_raw_pcurve_unit_inner(
         head_name: prec.head().to_owned(),
         trace: empty_trace,
     })
-}
-
-fn build_pcurve_metadata(pc_flags: u8, r: &Record) -> Result<PcurveMetadata, CodecError> {
-    let wrapper_reversed = match r.chunk(4) {
-        Some(Token::True) if matches!(r.chunk(3), Some(Token::Long(0))) => Some(true),
-        Some(Token::False) if matches!(r.chunk(3), Some(Token::Long(0))) => Some(false),
-        _ => None,
-    };
-    let native_tail_flags = pcurve_inline_tail_flags(r);
-    let uv_offset = pcurve_uv_offset(r)
-        .map(|offset| FiniteVector::new(offset).ok_or(PcurveMetadata::NON_FINITE_UV_OFFSET))
-        .transpose()
-        .map_err(CodecError::malformed)?;
-    let fit_tolerance = match (r.chunk(3), r.chunk(4)) {
-        (Some(Token::Long(0)), Some(Token::True | Token::False)) => {
-            nurbs::toks::payload_subtype_toks(r, 5, "exp_par_cur")
-                .or_else(|| nurbs::toks::payload_subtype_toks(r, 5, "exppc"))
-                .and_then(nurbs::pcurve::pcurve_fit_tolerance)
-        }
-        _ => None,
-    }
-    .map(|value| FitTolerance::try_new(value).map_err(|_| PcurveMetadata::INVALID_FIT_TOLERANCE))
-    .transpose()
-    .map_err(CodecError::malformed)?;
-
-    Ok(
-        match (
-            wrapper_reversed,
-            native_tail_flags,
-            uv_offset,
-            fit_tolerance,
-        ) {
-            (
-                Some(wrapper_reversed),
-                Some(native_tail_flags),
-                Some(uv_offset),
-                Some(fit_tolerance),
-            ) => PcurveMetadata::AsmInline {
-                form: PcurveInlineForm::new(
-                    wrapper_reversed,
-                    native_tail_flags,
-                    uv_offset,
-                    fit_tolerance,
-                ),
-            },
-            (wrapper_reversed, _, uv_offset, fit_tolerance) => {
-                let mut form = PcurveGeneralForm::new(wrapper_reversed, None, fit_tolerance);
-                form.uv_offset = uv_offset;
-                PcurveMetadata::General { form }
-            }
-        },
-    )
 }
 
 // ---------------------------------------------------------------------------
@@ -796,11 +567,19 @@ fn compute_curve_unit_inner<'s>(
     saved_edges.sort_unstable();
     wire_only.sort_unstable();
 
-    let kind = graph.kind(cv_slot).unwrap_or(RecordKind::Other);
-    let flags = graph.flag(cv_slot);
-    let decodes = CarrierDecodes {
-        table: token_table,
-        shared,
+    let curve = CarrierRecord {
+        record: crec,
+        index: cv_slot,
+        kind: graph.kind(cv_slot).unwrap_or(RecordKind::Other),
+        flags: graph.flag(cv_slot),
+    };
+    let reader = CarrierReader {
+        ctx,
+        decodes: CarrierDecodes {
+            table: token_table,
+            shared,
+        },
+        format: minter.format(),
     };
 
     let mut carriers = Carriers::default();
@@ -808,91 +587,48 @@ fn compute_curve_unit_inner<'s>(
     let mut sticky_undecoded = false;
     let mut approximated_residual: Option<f64> = None;
 
-    let unqualified = minter.unqualified();
-
-    if kind.is_analytic_curve() {
+    if curve.kind.is_analytic_curve() {
         if let Some(g) = decode_curve(crec) {
             carriers.curve_geo.insert(cv_slot, g);
         }
     }
+    let mut recover = |uses: &[EdgeUseContext], carriers: &mut Carriers, stats: &mut Stats| {
+        let recovery = reader.keep_recovered_curve(
+            (cv_slot, crec),
+            &surface_lookup,
+            uses,
+            &mut carriers.curve_geo,
+            stats,
+        )?;
+        match recovery {
+            Recovery::Unread => sticky_undecoded = true,
+            Recovery::Approximated(max_residual) => approximated_residual = Some(max_residual),
+            Recovery::Exact => {}
+        }
+        Ok::<_, CodecError>(())
+    };
     if !carriers.curve_geo.contains_key(&cv_slot) {
         // (a) Grouped face-use pool attempt.
-        if !face_pool.is_empty()
-            && !try_decode_edge_curve(
-                ctx,
-                crec,
-                flags,
-                cv_slot,
-                decodes,
-                (&unqualified, &mut carriers, &mut stats),
-            )?
-        {
+        if !face_pool.is_empty() && !reader.keep_curve(curve, None, &mut carriers, &mut stats)? {
             let mut uses = Vec::with_capacity(face_pool.len());
             for &(_, ei) in &face_pool {
                 let Some(edge) = graph.record(ei) else {
                     continue;
                 };
-                let (start, end, tolerance) =
-                    edge_endpoints_and_tolerance(edge, |idx| graph.record(idx));
-                let mut adjacent_surfaces = Vec::new();
-                let mut coedge_pcurves = Vec::new();
-                if let Some(ce_uses) = graph.edge_face_uses.get(ei) {
-                    for u in ce_uses.iter() {
-                        if let Some(sr) = u.surface_slot {
-                            if !adjacent_surfaces.contains(&sr) {
-                                adjacent_surfaces.push(sr);
-                            }
-                            if let Some(pc_ref) = u.pcurve_slot {
-                                if let Some(nurbs_pc) = pcurve_lookup(pc_ref) {
-                                    coedge_pcurves.push((sr, nurbs_pc.clone()));
-                                }
-                            }
-                        }
+                let mut context = EdgeUseContext::of(edge, |idx| graph.record(idx));
+                for u in graph
+                    .edge_face_uses
+                    .get(ei)
+                    .into_iter()
+                    .flat_map(|uses| uses.iter())
+                {
+                    if let Some(surface) = u.surface_slot {
+                        context.add_surface(surface, u.pcurve_slot.and_then(&pcurve_lookup));
                     }
                 }
-                uses.push(EdgeUseContext {
-                    start,
-                    end,
-                    raw_range: edge_raw_range(edge),
-                    sense: sense_at(edge, 9),
-                    tolerance,
-                    adjacent_surfaces,
-                    coedge_pcurves,
-                });
+                uses.push(context);
             }
-            let embedded = decodes
-                .cacheless_curve_supports(ctx, &crec.tokens)
-                .transpose()?;
-            match recover_cacheless_intcurve_with(
-                ctx,
-                record_reversed(crec),
-                embedded.as_ref(),
-                &surface_lookup,
-                &uses,
-            )? {
-                Some(RecoveredCurve::Exact(curve)) => {
-                    carriers.curve_geo.insert(
-                        cv_slot,
-                        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
-                    );
-                    stats.nurbs_curves += 1;
-                }
-                Some(RecoveredCurve::Approximated {
-                    curve,
-                    max_residual,
-                }) => {
-                    approximated_residual = Some(max_residual);
-                    carriers.curve_geo.insert(
-                        cv_slot,
-                        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
-                    );
-                    stats.nurbs_curves += 1;
-                }
-                None => {
-                    sticky_undecoded = true;
-                    count_kind(&mut stats.procedural_curve_kinds, crec.head());
-                }
-            }
+            recover(&uses, &mut carriers, &mut stats)?;
         }
 
         // (b) Saved-edge singleton attempts, then (c) Wire-shell singleton attempts.
@@ -900,66 +636,16 @@ fn compute_curve_unit_inner<'s>(
             .into_iter()
             .chain(wire_only.into_iter().map(|(_, e)| e))
         {
-            if carriers.curve_geo.contains_key(&cv_slot) {
-                break;
-            }
-            if try_decode_edge_curve(
-                ctx,
-                crec,
-                flags,
-                cv_slot,
-                decodes,
-                (&unqualified, &mut carriers, &mut stats),
-            )? {
+            if carriers.curve_geo.contains_key(&cv_slot)
+                || reader.keep_curve(curve, None, &mut carriers, &mut stats)?
+            {
                 break;
             }
             let Some(edge) = graph.record(ei) else {
                 continue;
             };
-            let (start, end, tolerance) =
-                edge_endpoints_and_tolerance(edge, |idx| graph.record(idx));
-            let uses = [EdgeUseContext {
-                start,
-                end,
-                raw_range: edge_raw_range(edge),
-                sense: sense_at(edge, 9),
-                tolerance,
-                adjacent_surfaces: Vec::new(),
-                coedge_pcurves: Vec::new(),
-            }];
-            let embedded = decodes
-                .cacheless_curve_supports(ctx, &crec.tokens)
-                .transpose()?;
-            match recover_cacheless_intcurve_with(
-                ctx,
-                record_reversed(crec),
-                embedded.as_ref(),
-                &surface_lookup,
-                &uses,
-            )? {
-                Some(RecoveredCurve::Exact(curve)) => {
-                    carriers.curve_geo.insert(
-                        cv_slot,
-                        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
-                    );
-                    stats.nurbs_curves += 1;
-                }
-                Some(RecoveredCurve::Approximated {
-                    curve,
-                    max_residual,
-                }) => {
-                    approximated_residual = Some(max_residual);
-                    carriers.curve_geo.insert(
-                        cv_slot,
-                        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
-                    );
-                    stats.nurbs_curves += 1;
-                }
-                None => {
-                    sticky_undecoded = true;
-                    count_kind(&mut stats.procedural_curve_kinds, crec.head());
-                }
-            }
+            let uses = [EdgeUseContext::of(edge, |idx| graph.record(idx))];
+            recover(&uses, &mut carriers, &mut stats)?;
         }
     }
 
@@ -971,7 +657,7 @@ fn compute_curve_unit_inner<'s>(
     };
 
     if curve_decoded {
-        let unqualified_curve_id = unqualified.curve(cv_slot);
+        let unqualified_curve_id = minter.unqualified().curve(cv_slot);
         emit_carrier_curve_dense(
             &mut scratch,
             cv_slot,
@@ -984,30 +670,10 @@ fn compute_curve_unit_inner<'s>(
         scratch = minter.qualify_brep(ctx, scratch)?;
     }
 
-    let curves = scratch
-        .curves
-        .into_iter()
-        .enumerate()
-        .map(|(idx, c)| Ok((carrier_order_key(cv_slot, idx)?, Arc::new(c))))
-        .collect::<Result<Vec<_>, CodecError>>()?;
-    let surfaces = scratch
-        .surfaces
-        .into_iter()
-        .enumerate()
-        .map(|(idx, s)| Ok((carrier_order_key(cv_slot, idx)?, Arc::new(s))))
-        .collect::<Result<Vec<_>, CodecError>>()?;
-    let procedural_surfaces = scratch
-        .procedural_surfaces
-        .into_iter()
-        .enumerate()
-        .map(|(idx, ps)| Ok((carrier_order_key(cv_slot, idx)?, Arc::new(ps))))
-        .collect::<Result<Vec<_>, CodecError>>()?;
-    let procedural_curves = scratch
-        .procedural_curves
-        .into_iter()
-        .enumerate()
-        .map(|(idx, pc)| Ok((carrier_order_key(cv_slot, idx)?, Arc::new(pc))))
-        .collect::<Result<Vec<_>, CodecError>>()?;
+    let curves = in_carrier_order(cv_slot, scratch.curves)?;
+    let surfaces = in_carrier_order(cv_slot, scratch.surfaces)?;
+    let procedural_surfaces = in_carrier_order(cv_slot, scratch.procedural_surfaces)?;
+    let procedural_curves = in_carrier_order(cv_slot, scratch.procedural_curves)?;
 
     Ok(CurveUnitResult {
         curve_decoded,
@@ -1023,79 +689,18 @@ fn compute_curve_unit_inner<'s>(
     })
 }
 
-fn carrier_order_key(slot: i64, idx: usize) -> Result<OrderKey, CodecError> {
-    let sub_ordinal = u32::try_from(idx)
-        .map_err(|_| CodecError::malformed("ASM carrier emission ordinal exceeds the u32 range"))?;
-    Ok(OrderKey::new(OrderPass::Carriers, slot, sub_ordinal))
-}
-
-fn try_decode_edge_curve(
-    ctx: &DecodeContext<'_>,
-    record: &Record,
-    flags: u8,
-    index: i64,
-    decodes: CarrierDecodes<'_>,
-    out: (&ScopeMinter, &mut Carriers, &mut Stats),
-) -> Result<bool, CodecError> {
-    let (minter, carriers, stats) = out;
-    let tokens = &record.tokens;
-    let reversed = record_reversed(record);
-    let geometry = if (flags & (FLAG_HAS_SUBTYPE_OPEN | FLAG_HAS_BSPLINE_MARKER)) == 0 {
-        let _procedural = ctx.enter_nested("resolve ASM procedural curve reference")?;
-        let _cacheless = ctx.enter_nested("resolve ASM cacheless curve reference")?;
-        None
-    } else if let Some(decoded) = decodes.procedural_curve(ctx, tokens).transpose()? {
-        let parsed_domain = nurbs::proc_curve::nurbs_curve_parameter_domain(&decoded.curve);
-        let mut curve = decoded.curve;
-        if reversed {
-            curve.reverse_parameterization();
-        }
-        carriers.procedural_curve_defs.insert(
-            index,
-            ProceduralCurveSource::Cached {
-                construction: Box::new(decoded.construction),
-                cache_fit_tolerance: decoded.cache_fit_tolerance,
-                parsed_domain,
-                reversed,
-            },
-        );
-        stats.nurbs_curves += 1;
-        Some(CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)))
-    } else if let Some((definition, axis_assumed)) = decodes
-        .cacheless_curve(ctx, tokens)
-        .transpose()?
-        .and_then(|helix| {
-            let axis_assumed = helix.stores_zero_axis();
-            let mut definition = helix.into_definition().ok()?;
-            if reversed {
-                reverse_procedural_curve_definition(&mut definition).ok()?;
-            }
-            Some((definition, axis_assumed))
+fn in_carrier_order<T>(slot: i64, items: Vec<T>) -> Result<Vec<(OrderKey, Arc<T>)>, CodecError> {
+    items
+        .into_iter()
+        .enumerate()
+        .map(|(index, item)| {
+            let sub_ordinal = u32::try_from(index).map_err(|_| {
+                CodecError::malformed("ASM carrier emission ordinal exceeds the u32 range")
+            })?;
+            let key = OrderKey::new(OrderPass::Carriers, slot, sub_ordinal);
+            Ok((key, Arc::new(item)))
         })
-    {
-        stats.helix_axes_assumed += usize::from(axis_assumed);
-        carriers.procedural_curve_defs.insert(
-            index,
-            ProceduralCurveSource::Cacheless(Box::new(definition)),
-        );
-        Some(CurveGeometry::Procedural {
-            construction: minter.procedural_curve(index),
-            cache: None,
-        })
-    } else if let Some(mut curve) = decodes.isoline(ctx, tokens).transpose()? {
-        if reversed {
-            curve.reverse_parameterization();
-        }
-        stats.nurbs_curves += 1;
-        Some(CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)))
-    } else {
-        None
-    };
-    let Some(geometry) = geometry else {
-        return Ok(false);
-    };
-    carriers.curve_geo.insert(index, geometry);
-    Ok(true)
+        .collect()
 }
 
 fn first_wire_edge_order(graph: &LiveSlotGraph, edge_slot: i64) -> Option<(i64, usize)> {
@@ -1977,38 +1582,6 @@ fn compute_pcurve_restate_inner(
         restated_pcurve,
         restated_coedges: accepted_coedges,
         trace: empty_trace,
-    })
-}
-
-// ---------------------------------------------------------------------------
-// Subphase 4b: SourceAttribute construction (local AttributeValue::Reference!)
-// ---------------------------------------------------------------------------
-
-pub(super) fn build_source_attribute(
-    record: &Record,
-    target: AttributeTarget,
-    minter: &ScopeMinter,
-) -> Result<SourceAttribute, CodecError> {
-    let mut values = Vec::with_capacity(record.tokens.len());
-    for token in record.chunks() {
-        let value = attribute_value_with(token, |raw_val| {
-            minter.local_entity_ref(raw_val).as_str().to_owned()
-        })
-        .ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "attribute record {} ({}) holds a non-finite number",
-                record.index, record.name
-            ))
-        })?;
-        values.push(Some(value));
-    }
-    Ok(SourceAttribute {
-        values,
-        ..SourceAttribute::new(
-            minter.attribute(record.index),
-            target.into(),
-            record.name.clone(),
-        )
     })
 }
 

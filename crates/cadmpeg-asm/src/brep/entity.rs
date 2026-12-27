@@ -16,7 +16,7 @@ use cadmpeg_ir::topology::{
 };
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector};
 
-use super::dense::RecordKind;
+use super::dense::{ReachableBits, RecordKind, RecordTableView};
 use super::emit::clamp_to_knot_domain;
 use super::geometry::{
     collect_carrier, double_at, record_reversed, sense_at, straight_parameter_scale,
@@ -27,6 +27,37 @@ use super::{count_kind, stats, Stats};
 use crate::nurbs::{self, toks::SubtypeTable};
 use crate::sab::{Record, Token};
 use crate::units::{millimetres, LEN_TO_MM};
+
+/// The records of one decode and what the topology walk found out about them.
+pub(super) trait RecordGraph {
+    fn record(&self, index: i64) -> Option<&Record>;
+    fn kind(&self, index: i64) -> Option<RecordKind>;
+    /// Whether the walk set `flag`, one of the `R_*` flags, on the record.
+    fn has_reach(&self, index: i64, flag: u32) -> bool;
+}
+
+/// The [`RecordGraph`] of a whole record table.
+pub(super) struct TableGraph<'a, R> {
+    pub(super) records: &'a [R],
+    pub(super) view: &'a RecordTableView,
+    pub(super) reach: &'a ReachableBits,
+}
+
+impl<R: AsRef<Record>> RecordGraph for TableGraph<'_, R> {
+    fn record(&self, index: i64) -> Option<&Record> {
+        self.view
+            .pos_of(index)
+            .map(|pos| self.records[pos].as_ref())
+    }
+
+    fn kind(&self, index: i64) -> Option<RecordKind> {
+        self.view.pos_of(index).map(|pos| self.view.kinds[pos])
+    }
+
+    fn has_reach(&self, index: i64, flag: u32) -> bool {
+        self.reach.has_index(self.view, index, flag)
+    }
+}
 
 /// The index of a record as the native records keep it.
 pub(super) fn native_index(record: &Record) -> Result<u32, CodecError> {

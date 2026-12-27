@@ -46,6 +46,35 @@ pub(crate) struct EdgeUseContext {
     pub(crate) coedge_pcurves: Vec<(i64, PcurveNurbs)>,
 }
 
+impl EdgeUseContext {
+    /// The use of an edge without its faces.
+    pub(in crate::brep) fn of<'r>(
+        edge: &Record,
+        lookup: impl FnMut(i64) -> Option<&'r Record>,
+    ) -> Self {
+        let (start, end, tolerance) = edge_endpoints_and_tolerance(edge, lookup);
+        Self {
+            start,
+            end,
+            raw_range: edge_raw_range(edge),
+            sense: sense_at(edge, 9),
+            tolerance,
+            adjacent_surfaces: Vec::new(),
+            coedge_pcurves: Vec::new(),
+        }
+    }
+
+    /// Add the surface of one coedge of the edge and its parameter curve.
+    pub(in crate::brep) fn add_surface(&mut self, surface: i64, pcurve: Option<&PcurveNurbs>) {
+        if !self.adjacent_surfaces.contains(&surface) {
+            self.adjacent_surfaces.push(surface);
+        }
+        if let Some(pcurve) = pcurve {
+            self.coedge_pcurves.push((surface, pcurve.clone()));
+        }
+    }
+}
+
 pub(crate) enum RecoveredCurve {
     Exact(NurbsCurve),
     Approximated {
@@ -192,23 +221,7 @@ impl<'a> Iterator for SurfacePairIter<'a> {
     }
 }
 
-pub(super) fn recover_cacheless_intcurve(
-    ctx: &DecodeContext<'_>,
-    record_reversed: bool,
-    embedded: Option<&CachelessCurveSupports>,
-    surface_geo: &crate::fast_hash::FastMap<i64, SurfaceGeometry>,
-    uses: &[EdgeUseContext],
-) -> Result<Option<RecoveredCurve>, CodecError> {
-    recover_cacheless_intcurve_with(
-        ctx,
-        record_reversed,
-        embedded,
-        |si| surface_geo.get(&si),
-        uses,
-    )
-}
-
-pub(in crate::brep) fn recover_cacheless_intcurve_with<'e, 's: 'e>(
+pub(in crate::brep) fn recover_cacheless_intcurve<'e, 's: 'e>(
     ctx: &DecodeContext<'_>,
     record_reversed: bool,
     embedded: Option<&'e CachelessCurveSupports>,

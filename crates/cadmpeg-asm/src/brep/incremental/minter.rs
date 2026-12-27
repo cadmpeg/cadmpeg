@@ -9,13 +9,14 @@
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::{
-    AdmittedPrefix, AttributeId, BodyId, CoedgeId, CurveId, EdgeId, FaceId, Identity,
-    IdentityComponent, IdentityKey, LoopId, PcurveId, PointId, ProceduralCurveId,
-    ProceduralSurfaceId, RegionId, ShellId, SurfaceId, UnknownId, VertexId,
+    AdmittedPrefix, AttributeId, BodyId, CoedgeId, CurveId, EdgeId, FaceId, Identity, IdentityKey,
+    LoopId, PcurveId, PointId, ProceduralCurveId, ProceduralSurfaceId, RegionId, ShellId,
+    SurfaceId, UnknownId, VertexId,
 };
+
 use cadmpeg_ir::schema::rewrite::typed::RewriteIdentities;
 
-use crate::brep::attributes::UNNAMED_RECORD;
+use crate::brep::attributes::unknown_record_kind;
 use crate::brep::emit::SAVED_EDGE_BODY_ORIGIN;
 use crate::brep::identity_rewrite::Qualifier;
 use crate::brep::records::identity::NativeRecordNamespace;
@@ -244,16 +245,7 @@ impl ScopeMinter {
     }
 
     pub(crate) fn unknown_record_id(&self, rec: &Record) -> Result<UnknownId, CodecError> {
-        let head = if rec.head().is_empty() {
-            UNNAMED_RECORD
-        } else {
-            rec.head()
-        };
-        let kind = IdentityComponent::try_new(head.to_owned()).map_err(|error| {
-            CodecError::malformed(format_args!(
-                "invalid ASM source identity component: {error}"
-            ))
-        })?;
+        let kind = unknown_record_kind(rec)?;
         let id = match &self.scope {
             Some(scope) => scope.try_brep_identity(&kind, rec.index)?,
             None => self.format.try_brep_identity(&kind, rec.index)?,

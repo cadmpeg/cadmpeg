@@ -9,6 +9,7 @@ use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::ids::{AttributeId, IdentityComponent, UnknownId};
 use cadmpeg_ir::topology::Color;
 use std::collections::HashMap;
+use std::ops::ControlFlow;
 
 pub(super) fn collect_attributes<'r>(
     first: i64,
@@ -63,6 +64,22 @@ pub fn attribute_owner(record: &Record) -> Option<i64> {
     record.ref_at(AttributeBase::of(record)?.owner_chunk()?)
 }
 
+/// One link of the chain from an attribute to the entity that it describes.
+/// `host` is the answer for the record where the record is such an entity, and
+/// a parent attribute leads on to its own owner.
+pub(super) fn host_or_parent<T>(
+    host: Option<T>,
+    record: Option<&Record>,
+) -> ControlFlow<Option<T>, i64> {
+    if host.is_some() {
+        return ControlFlow::Break(host);
+    }
+    record
+        .filter(|record| record.is_attribute())
+        .and_then(attribute_owner)
+        .map_or(ControlFlow::Break(None), ControlFlow::Continue)
+}
+
 /// The numeric record-index key of an attribute id
 /// (`<format>:brep:attribute#<index>`), used to key records derived from that
 /// attribute.
@@ -80,15 +97,30 @@ pub fn attribute_key(attribute: &SourceAttribute) -> &str {
     s
 }
 
+/// [`scoped_source_attribute`] with the identities of a whole record table.
 pub(super) fn source_attribute(
     record: &Record,
     target: AttributeTarget,
     id_cache: &mut super::dense::IdCache,
     format: IdFormat,
 ) -> Result<SourceAttribute, cadmpeg_core::CodecError> {
+    let id = brep_id!(format, AttributeId, "attribute", record.index);
+    scoped_source_attribute(record, id, target, |index| {
+        id_cache.for_raw_index(index).as_str().to_owned()
+    })
+}
+
+/// The neutral attribute of an attribute record. `reference` gives the identity
+/// that a record reference names.
+pub(super) fn scoped_source_attribute(
+    record: &Record,
+    id: AttributeId,
+    target: AttributeTarget,
+    mut reference: impl FnMut(i64) -> String,
+) -> Result<SourceAttribute, cadmpeg_core::CodecError> {
     let mut values = Vec::with_capacity(record.tokens.len());
     for token in record.chunks() {
-        let value = attribute_value(token, id_cache).ok_or_else(|| {
+        let value = attribute_value(token, &mut reference).ok_or_else(|| {
             cadmpeg_core::CodecError::malformed(format_args!(
                 "attribute record {} ({}) holds a non-finite number",
                 record.index, record.name
@@ -98,15 +130,11 @@ pub(super) fn source_attribute(
     }
     Ok(SourceAttribute {
         values,
-        ..SourceAttribute::new(
-            brep_id!(format, AttributeId, "attribute", record.index),
-            target.into(),
-            record.name.clone(),
-        )
+        ..SourceAttribute::new(id, target.into(), record.name.clone())
     })
 }
 
-pub(crate) fn attribute_value_with(
+fn attribute_value(
     token: &Token,
     mut format_ref: impl FnMut(i64) -> String,
 ) -> Option<AttributeValue> {
@@ -129,12 +157,6 @@ pub(crate) fn attribute_value_with(
         Token::Ident(value) | Token::SubIdent(value) => {
             AttributeValue::String(value.as_str().to_owned())
         }
-    })
-}
-
-fn attribute_value(token: &Token, id_cache: &mut super::dense::IdCache) -> Option<AttributeValue> {
-    attribute_value_with(token, |value| {
-        id_cache.for_raw_index(value).as_str().to_owned()
     })
 }
 
@@ -360,6 +382,22 @@ pub(super) fn attribute_chain_name_with<'a>(
 
 pub(super) const UNNAMED_RECORD: &str = "untyped-record";
 
+/// The kind that a preserved record has in its identity.
+pub(super) fn unknown_record_kind(
+    rec: &Record,
+) -> Result<IdentityComponent, cadmpeg_core::CodecError> {
+    let head = if rec.head().is_empty() {
+        UNNAMED_RECORD
+    } else {
+        rec.head()
+    };
+    IdentityComponent::try_new(head.to_owned()).map_err(|error| {
+        cadmpeg_core::CodecError::malformed(format_args!(
+            "invalid ASM source identity component: {error}"
+        ))
+    })
+}
+
 /// The `UnknownId` for a preserved carrier record. Shared by the passthrough
 /// `UnknownRecord` and any `SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown)` that links to it, so the
 /// reference resolves under validation.
@@ -367,17 +405,7 @@ pub fn unknown_record_id(
     rec: &Record,
     format: IdFormat,
 ) -> Result<UnknownId, cadmpeg_core::CodecError> {
-    let head = if rec.head().is_empty() {
-        UNNAMED_RECORD
-    } else {
-        rec.head()
-    };
-    let name = head.to_owned();
-    let kind = IdentityComponent::try_new(name).map_err(|error| {
-        cadmpeg_core::CodecError::malformed(format_args!(
-            "invalid ASM source identity component: {error}"
-        ))
-    })?;
+    let kind = unknown_record_kind(rec)?;
     Ok(UnknownId::from(format.try_brep_identity(&kind, rec.index)?))
 }
 

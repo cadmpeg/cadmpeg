@@ -43,9 +43,7 @@ use cadmpeg_ir::geometry::blends::{
 };
 use cadmpeg_ir::geometry::lofts::LoftPathCurve;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
-use cadmpeg_ir::geometry::pcurve::{
-    Pcurve, PcurveGeometry, PcurveInlineForm, PcurveMetadata, PcurveNurbs,
-};
+use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::variable_blends::VariableBlendConstruction;
 use cadmpeg_ir::geometry::{
@@ -167,20 +165,19 @@ fn map_law_formula(
 
 use super::attributes::{
     attribute_chain_color_carrier, attribute_chain_name_with, attribute_owner, collect_attributes,
-    decode_transform, source_attribute, unknown_record_id,
+    decode_transform, host_or_parent, source_attribute, unknown_record_id,
 };
 use super::dense::{
     IdCache, ReachableBits, RecordKind, RecordTableView, VisitedMarks, FLAG_EMPTY_HEAD,
-    FLAG_ENDS_WITH_ATTRIB, FLAG_IS_DELIMITER, NONE_POS, R_COEDGE, R_CURVE, R_CURVE_FORWARD_USE,
-    R_CURVE_REVERSED_USE, R_EDGE, R_EMITTED_ATTR, R_EMITTED_BODY, R_EMITTED_ENTITY,
-    R_EMITTED_PROC_CURVE, R_EMITTED_PROC_SURF, R_EMITTED_SHELL, R_EMITTED_UNKNOWN, R_FACE,
-    R_INWARD_NORMAL, R_KEPT_TRANSFORM, R_LOOP, R_PCURVE, R_PCURVE_INTCURVE, R_POINT, R_RANGED_EDGE,
-    R_SURFACE, R_UNDECODED_CARRIER, R_UNKNOWN_SURFACE, R_VERTEX,
+    FLAG_IS_DELIMITER, NONE_POS, R_COEDGE, R_CURVE, R_CURVE_FORWARD_USE, R_CURVE_REVERSED_USE,
+    R_EDGE, R_EMITTED_ATTR, R_EMITTED_BODY, R_EMITTED_ENTITY, R_EMITTED_PROC_CURVE,
+    R_EMITTED_PROC_SURF, R_EMITTED_SHELL, R_EMITTED_UNKNOWN, R_FACE, R_INWARD_NORMAL,
+    R_KEPT_TRANSFORM, R_LOOP, R_PCURVE, R_PCURVE_INTCURVE, R_POINT, R_RANGED_EDGE, R_SURFACE,
+    R_UNDECODED_CARRIER, R_UNKNOWN_SURFACE, R_VERTEX,
 };
 use super::entity;
 use super::geometry::{
-    coedge_pcurve_ref, pcurve_inline_tail_flags, pcurve_uv_offset, record_reversed,
-    reverse_curve_geometry, vertex_point_ref,
+    coedge_pcurve_ref, pcurve_metadata, record_reversed, reverse_curve_geometry, vertex_point_ref,
 };
 use super::topology::{
     loop_chain_dense, region_chain_dense, ring_coedges_dense, shell_chain_dense, shell_faces_dense,
@@ -3905,68 +3902,10 @@ pub(super) fn emit_pcurves_dense(
                     reach.insert(ic_pos, R_PCURVE_INTCURVE);
                 }
             }
-            let wrapper_reversed = match r.chunk(4) {
-                Some(Token::True) if matches!(r.chunk(3), Some(Token::Long(0))) => Some(true),
-                Some(Token::False) if matches!(r.chunk(3), Some(Token::Long(0))) => Some(false),
-                _ => None,
-            };
-            let native_tail_flags = pcurve_inline_tail_flags(r);
-            let uv_offset = pcurve_uv_offset(r);
-            let fit_tolerance = match (r.chunk(3), r.chunk(4)) {
-                (Some(Token::Long(0)), Some(Token::True | Token::False)) => {
-                    nurbs::toks::payload_subtype_toks(r, 5, "exp_par_cur")
-                        .or_else(|| nurbs::toks::payload_subtype_toks(r, 5, "exppc"))
-                        .and_then(nurbs::pcurve::pcurve_fit_tolerance)
-                }
-                _ => None,
-            };
-            let uv_offset = uv_offset
-                .map(|offset| {
-                    cadmpeg_ir::units::FiniteVector::new(offset)
-                        .ok_or(PcurveMetadata::NON_FINITE_UV_OFFSET)
-                })
-                .transpose()
-                .map_err(cadmpeg_core::CodecError::malformed)?;
-            let fit_tolerance = fit_tolerance
-                .map(|value| {
-                    cadmpeg_ir::geometry::legacy_cache::FitTolerance::try_new(value)
-                        .map_err(|_| PcurveMetadata::INVALID_FIT_TOLERANCE)
-                })
-                .transpose()
-                .map_err(cadmpeg_core::CodecError::malformed)?;
-            let metadata = match (
-                wrapper_reversed,
-                native_tail_flags,
-                uv_offset,
-                fit_tolerance,
-            ) {
-                (
-                    Some(wrapper_reversed),
-                    Some(native_tail_flags),
-                    Some(uv_offset),
-                    Some(fit_tolerance),
-                ) => PcurveMetadata::AsmInline {
-                    form: PcurveInlineForm::new(
-                        wrapper_reversed,
-                        native_tail_flags,
-                        uv_offset,
-                        fit_tolerance,
-                    ),
-                },
-                (wrapper_reversed, _, uv_offset, fit_tolerance) => {
-                    let mut form = cadmpeg_ir::geometry::pcurve::PcurveGeneralForm::new(
-                        wrapper_reversed,
-                        None,
-                        fit_tolerance,
-                    );
-                    form.uv_offset = uv_offset;
-                    PcurveMetadata::General { form }
-                }
-            };
             out.pcurves.push(Pcurve {
                 id: <PcurveId>::from(id_cache.for_pos(canon, i)),
                 geometry,
-                metadata,
+                metadata: pcurve_metadata(r)?,
             });
             reach.insert(canon, R_EMITTED_ENTITY);
         }
@@ -4892,21 +4831,10 @@ pub(super) fn emit_attributes_dense(
             let Some(pos) = view.pos_of(owner) else {
                 return ControlFlow::Break(None);
             };
-            if let Some(kind) = host_kinds[pos] {
-                return ControlFlow::Break(build_attr_target(
-                    kind,
-                    pos,
-                    owner,
-                    region_body_pos,
-                    view,
-                    id_cache,
-                ));
-            }
-            if view.flags[pos] & FLAG_ENDS_WITH_ATTRIB == 0 {
-                return ControlFlow::Break(None);
-            }
-            attribute_owner(records[pos].as_ref())
-                .map_or(ControlFlow::Break(None), ControlFlow::Continue)
+            let host = host_kinds[pos].and_then(|kind| {
+                build_attr_target(kind, pos, owner, region_body_pos, view, id_cache)
+            });
+            host_or_parent(host, Some(records[pos].as_ref()))
         });
         if let Some(target) = target {
             reach.insert(canon, R_EMITTED_ATTR);

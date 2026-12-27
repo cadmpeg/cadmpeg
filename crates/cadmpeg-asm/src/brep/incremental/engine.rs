@@ -4,7 +4,6 @@
 //! checkpoints, `AsmStepOutput`, and subphase-barriered multi-step wave execution.
 
 use std::collections::BTreeMap;
-use std::ops::ControlFlow;
 use std::sync::Arc;
 
 use cadmpeg_core::decode::{
@@ -31,27 +30,27 @@ use super::graph::{
 use super::minter::ScopeMinter;
 use super::paged::{PagedArena, PagedMap, PagedSet, SlotPagedMap, SlotPagedSet, SmallRevSet};
 use super::subphases::{
-    build_source_attribute, compute_body_unit, compute_coedge_unit, compute_curve_unit,
-    compute_edge_unit, compute_face_unit, compute_loop_unit, compute_pcurve_restate,
-    compute_point_unit, compute_raw_pcurve_unit, compute_region_unit, compute_saved_edge_unit,
-    compute_shell_unit, compute_surface_unit, compute_vertex_unit, is_edge_collapsed,
-    BodyUnitResult, CoedgeUnitResult, CurveUnitResult, EdgeUnitResult, FaceUnitResult,
-    LoopUnitResult, PcurveRestateLookup, PcurveRestateOutput, PointUnitResult, RawPcurveUnitResult,
-    RegionUnitResult, SavedEdgeUnitResult, ShellUnitOutcome, SurfaceUnitResult,
-    UnknownSurfaceFaceStat, VertexUnitResult,
+    compute_body_unit, compute_coedge_unit, compute_curve_unit, compute_edge_unit,
+    compute_face_unit, compute_loop_unit, compute_pcurve_restate, compute_point_unit,
+    compute_raw_pcurve_unit, compute_region_unit, compute_saved_edge_unit, compute_shell_unit,
+    compute_surface_unit, compute_vertex_unit, is_edge_collapsed, BodyUnitResult, CoedgeUnitResult,
+    CurveUnitResult, EdgeUnitResult, FaceUnitResult, LoopUnitResult, PcurveRestateLookup,
+    PcurveRestateOutput, PointUnitResult, RawPcurveUnitResult, RegionUnitResult,
+    SavedEdgeUnitResult, ShellUnitOutcome, SurfaceUnitResult, VertexUnitResult,
 };
 use super::types::{
     AdditiveTraceTotals, ArenaKind, AsmSlotChange, AsmStepPlan, DirtyEditManifest, InputSource,
     OrderKey, OrderPass, SubphaseId, WholeDecodeReason,
 };
-use crate::brep::attributes::{attribute_chain, attribute_owner};
-use crate::brep::carriers::StreamCarriers;
-use crate::brep::dense::{
-    record_flags, RecordKind, FLAG_ENDS_WITH_ATTRIB, R_COEDGE, R_EDGE, R_FACE, R_LOOP, R_POINT,
-    R_VERTEX,
+use crate::brep::attributes::{
+    attribute_chain, attribute_owner, host_or_parent, scoped_source_attribute,
 };
+use crate::brep::carrier_order::UnknownSurfaceFaceStat;
+use crate::brep::carriers::StreamCarriers;
+use crate::brep::dense::{record_flags, RecordKind, FLAG_ENDS_WITH_ATTRIB, R_EDGE, R_FACE};
 use crate::brep::entity;
-use crate::brep::geometry::{coedge_pcurve_ref, collect_carrier, vertex_point_ref};
+use crate::brep::geometry::coedge_pcurve_ref;
+use crate::brep::given_up::{face_children, withheld_cause};
 use crate::brep::records::BodyNativeKey;
 use crate::brep::{
     decode_graph_with_workers, ApproximatedProceduralCurveEdge, AsmBrep, ChainOrder, LocalAsmBrep,
@@ -1791,11 +1790,11 @@ impl AsmIncrementalEngine {
     ) -> Result<WaveLateOutput, CodecError> {
         enum WaveLateJob {
             Body(usize, i64),
-            Attr(usize, i64, OrderKey, i64, AttributeTarget),
+            Attr(usize, AttrJob),
         }
         enum WaveLateOut {
             Body(usize, i64, Arc<BodyUnitResult>),
-            Attr(usize, Option<(i64, OrderKey, i64, Arc<SourceAttribute>)>),
+            Attr(usize, Option<BuiltAttr>),
         }
 
         let step_count = plans.len();
@@ -1811,143 +1810,19 @@ impl AsmIncrementalEngine {
             let graph = &plans[k].graph;
             let delta = &plans[k].delta;
 
-            let mut dirty_hosts = FastSet::default();
-            for &f in &delta.dirty_faces {
-                dirty_hosts.insert(f);
-            }
-            for &e in &delta.dirty_edges {
-                dirty_hosts.insert(e);
-            }
-            let mut dirty_attrs = FastSet::default();
-            for &a in &delta.dirty_attribs {
-                if graph.kind(a).is_some_and(|kind| {
-                    matches!(
-                        kind,
-                        RecordKind::Face | RecordKind::Edge | RecordKind::TEdge
-                    )
-                }) || run_host_chains.contains_key(a)
-                {
-                    dirty_hosts.insert(a);
-                } else {
-                    dirty_attrs.insert(a);
-                }
-            }
-            let seed_attrs: Vec<i64> = dirty_attrs.iter().copied().collect();
-            for attr in seed_attrs {
-                if let Some(claimants) = run_claimants.get(attr) {
-                    for (host, _) in claimants.iter() {
-                        dirty_hosts.insert(host);
-                    }
-                }
-            }
-
-            let dirty_hosts_vec = into_sorted_vec(dirty_hosts);
-            for &host_slot in &dirty_hosts_vec {
-                if let Some(old_chain) = run_host_chains.remove(host_slot) {
-                    for (ord, &attr_slot) in old_chain.iter().enumerate() {
-                        let ord_u32 = u32::try_from(ord).map_err(|_| {
-                            CodecError::malformed(
-                                "ASM attribute chain ordinal exceeds the u32 range",
-                            )
-                        })?;
-                        Self::remove_from_pair_set(
-                            &mut run_claimants,
-                            attr_slot,
-                            (host_slot, ord_u32),
-                        );
-                        dirty_attrs.insert(attr_slot);
-                    }
-                }
-                if is_attr_host_eligible_on(graph, host_slot) {
-                    if let Some(first_attr) = graph.ref_at_slot(host_slot, 0) {
-                        let chain: Vec<i64> = attribute_chain(first_attr, |idx| graph.record(idx))
-                            .map(|(idx, _)| idx)
-                            .collect();
-                        for (ord, &attr_slot) in chain.iter().enumerate() {
-                            let ord_u32 = u32::try_from(ord).map_err(|_| {
-                                CodecError::malformed(
-                                    "ASM attribute chain ordinal exceeds the u32 range",
-                                )
-                            })?;
-                            Self::insert_into_pair_set(
-                                &mut run_claimants,
-                                attr_slot,
-                                (host_slot, ord_u32),
-                            );
-                            dirty_attrs.insert(attr_slot);
-                        }
-                        if !chain.is_empty() {
-                            run_host_chains.insert(host_slot, Arc::from(chain));
-                        }
-                    }
-                }
-            }
-
-            let mut stack: Vec<i64> = dirty_attrs
-                .iter()
-                .copied()
-                .chain(delta.dirty_faces.iter().copied())
-                .chain(delta.dirty_edges.iter().copied())
-                .collect();
-            let mut seen = FastSet::default();
-            while let Some(cur) = stack.pop() {
-                if !seen.insert(cur) {
-                    continue;
-                }
-                if let Some(children) = graph.attr_owner_rev.get(cur) {
-                    for ch in children.iter() {
-                        dirty_attrs.insert(ch);
-                        stack.push(ch);
-                    }
-                }
-            }
-
-            let dirty_attrs_vec = into_sorted_vec(dirty_attrs);
-            for &attr_slot in &dirty_attrs_vec {
-                let Some(rec) = graph.record(attr_slot) else {
-                    continue;
-                };
-                if let Some((winner_host, chain_ord)) =
-                    run_claimants.get(attr_slot).and_then(SmallRevSet::first)
-                {
-                    if let Some(target) = attr_target_of_host_on(graph, winner_host, minter) {
-                        let key = OrderKey::new(OrderPass::Attributes, winner_host, chain_ord);
-                        jobs.push(WaveLateJob::Attr(k, attr_slot, key, winner_host, target));
-                    }
-                    continue;
-                }
-                if (graph.flag(attr_slot) & FLAG_ENDS_WITH_ATTRIB) == 0 {
-                    continue;
-                }
-                let Some(owner) = attribute_owner(rec) else {
-                    continue;
-                };
-                let mut known = FastMap::default();
-                let resolved_host = follow(owner, &mut known, |cur| {
-                    if is_attr_host_eligible_on(graph, cur) {
-                        return ControlFlow::Break(Some(cur));
-                    }
-                    if (graph.flag(cur) & FLAG_ENDS_WITH_ATTRIB) == 0 {
-                        return ControlFlow::Break(None);
-                    }
-                    graph
-                        .record(cur)
-                        .and_then(attribute_owner)
-                        .map_or(ControlFlow::Break(None), ControlFlow::Continue)
-                });
-                if let Some(host_slot) = resolved_host {
-                    if let Some(target) = attr_target_of_host_on(graph, host_slot, minter) {
-                        let key = OrderKey::new(OrderPass::InheritedAttributes, attr_slot, 0);
-                        jobs.push(WaveLateJob::Attr(k, attr_slot, key, host_slot, target));
-                    }
-                }
-            }
-
+            let plan = plan_attributes(
+                graph,
+                delta,
+                &mut run_host_chains,
+                &mut run_claimants,
+                minter,
+            )?;
+            jobs.extend(plan.jobs.into_iter().map(|job| WaveLateJob::Attr(k, job)));
             s4b_batches.push(WaveS4bBatch {
                 host_attr_chains: run_host_chains.clone(),
                 attr_claimants: run_claimants.clone(),
-                dirty_hosts: dirty_hosts_vec,
-                dirty_attrs: dirty_attrs_vec,
+                dirty_hosts: plan.dirty_hosts,
+                dirty_attrs: plan.dirty_attrs,
                 built: Vec::new(),
             });
         }
@@ -1965,16 +1840,10 @@ impl AsmIncrementalEngine {
                     minter,
                 )?),
             )),
-            WaveLateJob::Attr(k, attr_slot, key, host_slot, target) => {
-                let Some(rec) = plans[*k].graph.record(*attr_slot) else {
-                    return Ok(WaveLateOut::Attr(*k, None));
-                };
-                let attr = Arc::new(build_source_attribute(rec, target.clone(), minter)?);
-                Ok(WaveLateOut::Attr(
-                    *k,
-                    Some((*attr_slot, *key, *host_slot, attr)),
-                ))
-            }
+            WaveLateJob::Attr(k, job) => Ok(WaveLateOut::Attr(
+                *k,
+                build_attribute(&plans[*k].graph, job, minter)?,
+            )),
         })?;
 
         let mut bodies_all: Vec<Vec<(i64, Arc<BodyUnitResult>)>> =
@@ -3180,33 +3049,15 @@ impl AsmIncrementalEngine {
         }
 
         // Subphase 4b provenance + fold (Attributes).
-        for host_slot in s4b.dirty_hosts {
-            let src = wave_tracker.source_of(SubphaseId::Subphase3aTopology, host_slot, step_u32);
-            manifest.record_input_source(SubphaseId::Subphase4bAttributes, host_slot, src);
-        }
         self.state.host_attr_chains = s4b.host_attr_chains;
         self.state.attr_claimants = s4b.attr_claimants;
-        for attr_slot in s4b.dirty_attrs {
-            if let Some((old_key, _)) = self.state.attr_emitted.remove(attr_slot) {
-                AsmPagedArenas::remove(
-                    &mut self.state.arenas.attributes,
-                    ArenaKind::Attributes,
-                    old_key,
-                    &mut manifest,
-                );
-            }
-        }
-        for (attr_slot, key, host_slot, attr) in s4b.built {
-            AsmPagedArenas::set(
-                &mut self.state.arenas.attributes,
-                ArenaKind::Attributes,
-                key,
-                attr,
-                &mut manifest,
-            );
-            self.state.attr_emitted.insert(attr_slot, (key, host_slot));
-            wave_tracker.record(SubphaseId::Subphase4bAttributes, attr_slot, step_u32);
-        }
+        self.fold_attributes(
+            &s4b.dirty_hosts,
+            &s4b.dirty_attrs,
+            s4b.built.into_iter(),
+            (Some(step_u32), &mut *wave_tracker),
+            &mut manifest,
+        );
 
         // Subphase 4c provenance + fold (PostEdges, BodyKind, Unknowns, Withheld).
         for &e in &dirty_post_edges {
@@ -5260,108 +5111,47 @@ impl AsmIncrementalEngine {
         manifest: &mut DirtyEditManifest,
     ) -> Result<(), CodecError> {
         let (wave_step, wave_tracker) = wave;
-        // Identify dirty eligible hosts (`Face` with `R_FACE`, `Edge|TEdge` with `R_EDGE`)
-        // and dirty attributes.
-        let mut dirty_hosts = FastSet::default();
-        for &f in &delta.dirty_faces {
-            dirty_hosts.insert(f);
-        }
-        for &e in &delta.dirty_edges {
-            dirty_hosts.insert(e);
-        }
-        let mut dirty_attrs = FastSet::default();
-        for &a in &delta.dirty_attribs {
-            if self.state.graph.kind(a).is_some_and(|k| {
-                matches!(k, RecordKind::Face | RecordKind::Edge | RecordKind::TEdge)
-            }) || self.state.host_attr_chains.contains_key(a)
-            {
-                dirty_hosts.insert(a);
-            } else {
-                dirty_attrs.insert(a);
-            }
-        }
-        // Also find any hosts whose existing chain contains a dirty attribute!
-        let seed_attrs: Vec<i64> = dirty_attrs.iter().copied().collect();
-        for attr in seed_attrs {
-            if let Some(claimants) = self.state.attr_claimants.get(attr) {
-                for (host, _) in claimants.iter() {
-                    dirty_hosts.insert(host);
-                }
-            }
-        }
+        let graph = &self.state.graph;
+        let AttrPlan {
+            dirty_hosts,
+            dirty_attrs,
+            jobs,
+        } = plan_attributes(
+            graph,
+            delta,
+            &mut self.state.host_attr_chains,
+            &mut self.state.attr_claimants,
+            minter,
+        )?;
+        let built = parallel_map(&jobs, workers, checkpoint, |_, job| {
+            build_attribute(graph, job, minter)
+        })?;
+        self.fold_attributes(
+            &dirty_hosts,
+            &dirty_attrs,
+            built.into_iter().flatten(),
+            (wave_step, wave_tracker),
+            manifest,
+        );
+        Ok(())
+    }
 
-        // Update Pass-1 chains for dirty hosts and collect all affected attributes.
-        for host_slot in into_sorted_vec(dirty_hosts) {
-            if let Some(step) = wave_step {
+    /// Replace the attributes of the `dirty_attrs` records by the `built` ones.
+    fn fold_attributes(
+        &mut self,
+        dirty_hosts: &[i64],
+        dirty_attrs: &[i64],
+        built: impl Iterator<Item = BuiltAttr>,
+        (wave_step, wave_tracker): (Option<u32>, &mut WaveProvenanceTracker),
+        manifest: &mut DirtyEditManifest,
+    ) {
+        if let Some(step) = wave_step {
+            for &host_slot in dirty_hosts {
                 let src = wave_tracker.source_of(SubphaseId::Subphase3aTopology, host_slot, step);
                 manifest.record_input_source(SubphaseId::Subphase4bAttributes, host_slot, src);
             }
-            if let Some(old_chain) = self.state.host_attr_chains.remove(host_slot) {
-                for (ord, &attr_slot) in old_chain.iter().enumerate() {
-                    let ord_u32 = u32::try_from(ord).map_err(|_| {
-                        CodecError::malformed("ASM attribute chain ordinal exceeds the u32 range")
-                    })?;
-                    Self::remove_from_pair_set(
-                        &mut self.state.attr_claimants,
-                        attr_slot,
-                        (host_slot, ord_u32),
-                    );
-                    dirty_attrs.insert(attr_slot);
-                }
-            }
-            if self.is_attr_host_eligible(host_slot) {
-                if let Some(first_attr) = self.state.graph.ref_at_slot(host_slot, 0) {
-                    let chain: Vec<i64> =
-                        attribute_chain(first_attr, |idx| self.state.graph.record(idx))
-                            .map(|(idx, _)| idx)
-                            .collect();
-                    for (ord, &attr_slot) in chain.iter().enumerate() {
-                        let ord_u32 = u32::try_from(ord).map_err(|_| {
-                            CodecError::malformed(
-                                "ASM attribute chain ordinal exceeds the u32 range",
-                            )
-                        })?;
-                        Self::insert_into_pair_set(
-                            &mut self.state.attr_claimants,
-                            attr_slot,
-                            (host_slot, ord_u32),
-                        );
-                        dirty_attrs.insert(attr_slot);
-                    }
-                    if !chain.is_empty() {
-                        self.state
-                            .host_attr_chains
-                            .insert(host_slot, Arc::from(chain));
-                    }
-                }
-            }
         }
-
-        // Also propagate to Pass-2 inherited attributes whose `owner` chain passes
-        // through any dirty host or dirty attribute!
-        let mut stack: Vec<i64> = dirty_attrs
-            .iter()
-            .copied()
-            .chain(delta.dirty_faces.iter().copied())
-            .chain(delta.dirty_edges.iter().copied())
-            .collect();
-        let mut seen = FastSet::default();
-        while let Some(cur) = stack.pop() {
-            if !seen.insert(cur) {
-                continue;
-            }
-            if let Some(children) = self.state.graph.attr_owner_rev.get(cur) {
-                for ch in children.iter() {
-                    dirty_attrs.insert(ch);
-                    stack.push(ch);
-                }
-            }
-        }
-
-        // Resolve winning `(attr_slot, OrderKey, host_slot, AttributeTarget)` first,
-        // then build attribute payloads in parallel across `workers` threads!
-        let mut to_build = Vec::<(i64, OrderKey, i64, AttributeTarget)>::new();
-        for attr_slot in into_sorted_vec(dirty_attrs) {
+        for &attr_slot in dirty_attrs {
             if let Some((old_key, _)) = self.state.attr_emitted.remove(attr_slot) {
                 AsmPagedArenas::remove(
                     &mut self.state.arenas.attributes,
@@ -5370,62 +5160,8 @@ impl AsmIncrementalEngine {
                     manifest,
                 );
             }
-            let Some(rec) = self.state.graph.record(attr_slot) else {
-                continue;
-            };
-            // Pass 1 winner?
-            if let Some((winner_host, chain_ord)) = self
-                .state
-                .attr_claimants
-                .get(attr_slot)
-                .and_then(SmallRevSet::first)
-            {
-                if let Some(target) = self.attr_target_of_host(winner_host, minter) {
-                    let key = OrderKey::new(OrderPass::Attributes, winner_host, chain_ord);
-                    to_build.push((attr_slot, key, winner_host, target));
-                }
-                continue;
-            }
-            // Pass 2 (`InheritedAttributes`): only records with `FLAG_ENDS_WITH_ATTRIB`.
-            if (self.state.graph.flag(attr_slot) & FLAG_ENDS_WITH_ATTRIB) == 0 {
-                continue;
-            }
-            let Some(owner) = attribute_owner(rec) else {
-                continue;
-            };
-            let mut known = FastMap::default();
-            let resolved_host = follow(owner, &mut known, |cur| {
-                if self.is_attr_host_eligible(cur) {
-                    return ControlFlow::Break(Some(cur));
-                }
-                if (self.state.graph.flag(cur) & FLAG_ENDS_WITH_ATTRIB) == 0 {
-                    return ControlFlow::Break(None);
-                }
-                self.state
-                    .graph
-                    .record(cur)
-                    .and_then(attribute_owner)
-                    .map_or(ControlFlow::Break(None), ControlFlow::Continue)
-            });
-            if let Some(host_slot) = resolved_host {
-                if let Some(target) = self.attr_target_of_host(host_slot, minter) {
-                    let key = OrderKey::new(OrderPass::InheritedAttributes, attr_slot, 0);
-                    to_build.push((attr_slot, key, host_slot, target));
-                }
-            }
         }
-
-        let graph = &self.state.graph;
-        let built = parallel_map(&to_build, workers, checkpoint, |_, item| {
-            let (attr_slot, key, host_slot, target) = item;
-            let Some(rec) = graph.record(*attr_slot) else {
-                return Ok(None);
-            };
-            let attr = Arc::new(build_source_attribute(rec, target.clone(), minter)?);
-            Ok(Some((*attr_slot, *key, *host_slot, attr)))
-        })?;
-
-        for (attr_slot, key, host_slot, attr) in built.into_iter().flatten() {
+        for (attr_slot, key, host_slot, attr) in built {
             AsmPagedArenas::set(
                 &mut self.state.arenas.attributes,
                 ArenaKind::Attributes,
@@ -5437,25 +5173,6 @@ impl AsmIncrementalEngine {
             if let Some(step) = wave_step {
                 wave_tracker.record(SubphaseId::Subphase4bAttributes, attr_slot, step);
             }
-        }
-        Ok(())
-    }
-
-    fn is_attr_host_eligible(&self, slot: i64) -> bool {
-        match self.state.graph.kind(slot) {
-            Some(RecordKind::Face) => self.state.graph.has_reach(slot, R_FACE),
-            Some(RecordKind::Edge | RecordKind::TEdge) => self.state.graph.has_reach(slot, R_EDGE),
-            _ => false,
-        }
-    }
-
-    fn attr_target_of_host(&self, slot: i64, minter: &ScopeMinter) -> Option<AttributeTarget> {
-        match self.state.graph.kind(slot) {
-            Some(RecordKind::Face) => Some(AttributeTarget::Face(minter.face(slot))),
-            Some(RecordKind::Edge | RecordKind::TEdge) => {
-                Some(AttributeTarget::Edge(minter.edge(slot)))
-            }
-            _ => None,
         }
     }
 
@@ -5773,7 +5490,7 @@ impl AsmIncrementalEngine {
             let Some(kind) = self.state.graph.kind(slot) else {
                 continue;
             };
-            if !self.is_slot_withheld(slot, kind, rec) {
+            if withheld_cause(&self.state.graph, slot, kind, rec).is_none() {
                 continue;
             }
 
@@ -5805,7 +5522,7 @@ impl AsmIncrementalEngine {
                 }
                 // Validate `unknown_record_id` on un-emitted face children identically to
                 // `given_up.rs:161-164` (`face_children_dense`).
-                for (child_slot, child_rec) in face_children_in_graph(&self.state.graph, slot) {
+                for (child_slot, child_rec) in face_children(&self.state.graph, slot, rec) {
                     if !self.is_entity_emitted(child_slot) {
                         minter.unknown_record_id(child_rec)?;
                     }
@@ -5903,28 +5620,6 @@ impl AsmIncrementalEngine {
         }
     }
 
-    fn is_slot_withheld(&self, slot: i64, kind: RecordKind, r: &Record) -> bool {
-        let g = &self.state.graph;
-        match kind {
-            RecordKind::Face if r.ref_at(5).is_none() => true,
-            RecordKind::Face => match r.ref_at(7) {
-                None => true,
-                Some(surf) => g.record(surf).is_none(),
-            },
-            RecordKind::Loop if g.has_reach(slot, R_LOOP) => true,
-            k if k.is_coedge() && g.has_reach(slot, R_COEDGE) => true,
-            k if k.is_edge() && g.has_reach(slot, R_EDGE) => true,
-            k if k.is_vertex() && g.has_reach(slot, R_VERTEX) => true,
-            RecordKind::Point
-                if g.has_reach(slot, R_POINT) && collect_carrier(r).first_position().is_none() =>
-            {
-                true
-            }
-            RecordKind::RegionOrLump if r.ref_at(5).is_none() => true,
-            _ => false,
-        }
-    }
-
     #[inline]
     fn insert_into_set_map(map: &mut SlotPagedMap<SmallRevSet<i64>>, key: i64, val: i64) {
         map.insert_rev(key, val);
@@ -5932,24 +5627,6 @@ impl AsmIncrementalEngine {
 
     #[inline]
     fn remove_from_set_map(map: &mut SlotPagedMap<SmallRevSet<i64>>, key: i64, val: i64) {
-        map.remove_rev(key, &val);
-    }
-
-    #[inline]
-    fn insert_into_pair_set(
-        map: &mut SlotPagedMap<SmallRevSet<(i64, u32)>>,
-        key: i64,
-        val: (i64, u32),
-    ) {
-        map.insert_rev(key, val);
-    }
-
-    #[inline]
-    fn remove_from_pair_set(
-        map: &mut SlotPagedMap<SmallRevSet<(i64, u32)>>,
-        key: i64,
-        val: (i64, u32),
-    ) {
         map.remove_rev(key, &val);
     }
 }
@@ -6041,7 +5718,7 @@ struct WaveS4bBatch {
     attr_claimants: SlotPagedMap<SmallRevSet<(i64, u32)>>,
     dirty_hosts: Vec<i64>,
     dirty_attrs: Vec<i64>,
-    built: Vec<(i64, OrderKey, i64, Arc<SourceAttribute>)>,
+    built: Vec<BuiltAttr>,
 }
 
 type PostEdgeRow = (i64, bool, Option<(OrderKey, Arc<Edge>, Option<Arc<Curve>>)>);
@@ -6115,7 +5792,166 @@ struct PrecomputedWaveStep {
     s4c_post_edges: Vec<PostEdgeRow>,
 }
 
-fn is_attr_host_eligible_on(graph: &LiveSlotGraph, slot: i64) -> bool {
+/// One attribute to build: its slot, its place in the arena, the slot of the
+/// entity that it describes, and that entity.
+type AttrJob = (i64, OrderKey, i64, AttributeTarget);
+
+/// One built attribute: its slot, its place in the arena, and the slot of the
+/// entity that it describes.
+type BuiltAttr = (i64, OrderKey, i64, Arc<SourceAttribute>);
+
+struct AttrPlan {
+    dirty_hosts: Vec<i64>,
+    dirty_attrs: Vec<i64>,
+    jobs: Vec<AttrJob>,
+}
+
+/// Bring the attribute chains of the entities that `delta` touches up to date,
+/// and list the attributes to build again. An attribute belongs to the first
+/// entity whose chain holds it, and an attribute on no chain to the entity that
+/// its owners lead to.
+fn plan_attributes(
+    graph: &LiveSlotGraph,
+    delta: &Subphase0Delta,
+    host_attr_chains: &mut SlotPagedMap<Arc<[i64]>>,
+    attr_claimants: &mut SlotPagedMap<SmallRevSet<(i64, u32)>>,
+    minter: &ScopeMinter,
+) -> Result<AttrPlan, CodecError> {
+    let mut jobs = Vec::new();
+    let mut dirty_hosts = FastSet::default();
+    for &f in &delta.dirty_faces {
+        dirty_hosts.insert(f);
+    }
+    for &e in &delta.dirty_edges {
+        dirty_hosts.insert(e);
+    }
+    let mut dirty_attrs = FastSet::default();
+    for &a in &delta.dirty_attribs {
+        if graph.kind(a).is_some_and(|kind| {
+            matches!(
+                kind,
+                RecordKind::Face | RecordKind::Edge | RecordKind::TEdge
+            )
+        }) || host_attr_chains.contains_key(a)
+        {
+            dirty_hosts.insert(a);
+        } else {
+            dirty_attrs.insert(a);
+        }
+    }
+    let seed_attrs: Vec<i64> = dirty_attrs.iter().copied().collect();
+    for attr in seed_attrs {
+        if let Some(claimants) = attr_claimants.get(attr) {
+            for (host, _) in claimants.iter() {
+                dirty_hosts.insert(host);
+            }
+        }
+    }
+
+    let dirty_hosts = into_sorted_vec(dirty_hosts);
+    for &host_slot in &dirty_hosts {
+        if let Some(old_chain) = host_attr_chains.remove(host_slot) {
+            for (ord, &attr_slot) in old_chain.iter().enumerate() {
+                let ord_u32 = u32::try_from(ord).map_err(|_| {
+                    CodecError::malformed("ASM attribute chain ordinal exceeds the u32 range")
+                })?;
+                attr_claimants.remove_rev(attr_slot, &(host_slot, ord_u32));
+                dirty_attrs.insert(attr_slot);
+            }
+        }
+        if is_attr_host(graph, host_slot) {
+            if let Some(first_attr) = graph.ref_at_slot(host_slot, 0) {
+                let chain: Vec<i64> = attribute_chain(first_attr, |idx| graph.record(idx))
+                    .map(|(idx, _)| idx)
+                    .collect();
+                for (ord, &attr_slot) in chain.iter().enumerate() {
+                    let ord_u32 = u32::try_from(ord).map_err(|_| {
+                        CodecError::malformed("ASM attribute chain ordinal exceeds the u32 range")
+                    })?;
+                    attr_claimants.insert_rev(attr_slot, (host_slot, ord_u32));
+                    dirty_attrs.insert(attr_slot);
+                }
+                if !chain.is_empty() {
+                    host_attr_chains.insert(host_slot, Arc::from(chain));
+                }
+            }
+        }
+    }
+
+    let mut stack: Vec<i64> = dirty_attrs
+        .iter()
+        .copied()
+        .chain(delta.dirty_faces.iter().copied())
+        .chain(delta.dirty_edges.iter().copied())
+        .collect();
+    let mut seen = FastSet::default();
+    while let Some(cur) = stack.pop() {
+        if !seen.insert(cur) {
+            continue;
+        }
+        if let Some(children) = graph.attr_owner_rev.get(cur) {
+            for ch in children.iter() {
+                dirty_attrs.insert(ch);
+                stack.push(ch);
+            }
+        }
+    }
+
+    let dirty_attrs = into_sorted_vec(dirty_attrs);
+    for &attr_slot in &dirty_attrs {
+        let Some(rec) = graph.record(attr_slot) else {
+            continue;
+        };
+        if let Some((winner_host, chain_ord)) =
+            attr_claimants.get(attr_slot).and_then(SmallRevSet::first)
+        {
+            if let Some(target) = attr_target(graph, winner_host, minter) {
+                let key = OrderKey::new(OrderPass::Attributes, winner_host, chain_ord);
+                jobs.push((attr_slot, key, winner_host, target));
+            }
+            continue;
+        }
+        if (graph.flag(attr_slot) & FLAG_ENDS_WITH_ATTRIB) == 0 {
+            continue;
+        }
+        let Some(owner) = attribute_owner(rec) else {
+            continue;
+        };
+        let mut known = FastMap::default();
+        let resolved_host = follow(owner, &mut known, |cur| {
+            let host = is_attr_host(graph, cur).then_some(cur);
+            host_or_parent(host, graph.record(cur))
+        });
+        if let Some(host_slot) = resolved_host {
+            if let Some(target) = attr_target(graph, host_slot, minter) {
+                let key = OrderKey::new(OrderPass::InheritedAttributes, attr_slot, 0);
+                jobs.push((attr_slot, key, host_slot, target));
+            }
+        }
+    }
+    Ok(AttrPlan {
+        dirty_hosts,
+        dirty_attrs,
+        jobs,
+    })
+}
+
+fn build_attribute(
+    graph: &LiveSlotGraph,
+    (attr_slot, key, host_slot, target): &AttrJob,
+    minter: &ScopeMinter,
+) -> Result<Option<BuiltAttr>, CodecError> {
+    let Some(record) = graph.record(*attr_slot) else {
+        return Ok(None);
+    };
+    let id = minter.attribute(record.index);
+    let attr = scoped_source_attribute(record, id, target.clone(), |index| {
+        minter.local_entity_ref(index).as_str().to_owned()
+    })?;
+    Ok(Some((*attr_slot, *key, *host_slot, Arc::new(attr))))
+}
+
+fn is_attr_host(graph: &LiveSlotGraph, slot: i64) -> bool {
     match graph.kind(slot) {
         Some(RecordKind::Face) => graph.has_reach(slot, R_FACE),
         Some(RecordKind::Edge | RecordKind::TEdge) => graph.has_reach(slot, R_EDGE),
@@ -6123,11 +5959,7 @@ fn is_attr_host_eligible_on(graph: &LiveSlotGraph, slot: i64) -> bool {
     }
 }
 
-fn attr_target_of_host_on(
-    graph: &LiveSlotGraph,
-    slot: i64,
-    minter: &ScopeMinter,
-) -> Option<AttributeTarget> {
+fn attr_target(graph: &LiveSlotGraph, slot: i64, minter: &ScopeMinter) -> Option<AttributeTarget> {
     match graph.kind(slot) {
         Some(RecordKind::Face) => Some(AttributeTarget::Face(minter.face(slot))),
         Some(RecordKind::Edge | RecordKind::TEdge) => {
@@ -6422,113 +6254,6 @@ fn apply_unknown_face_stat(
             }
         }
     }
-}
-
-fn reach_graph_child<'a>(
-    graph: &'a LiveSlotGraph,
-    slot_opt: Option<i64>,
-    kind_ok: fn(RecordKind) -> bool,
-    seen: &mut FastSet<i64>,
-    reached: &mut Vec<(i64, &'a Record)>,
-) -> Option<(i64, &'a Record)> {
-    let s = slot_opt?;
-    let k = graph.kind(s)?;
-    if !kind_ok(k) {
-        return None;
-    }
-    let rec = graph.record(s)?;
-    if seen.insert(s) {
-        reached.push((s, rec));
-    }
-    Some((s, rec))
-}
-
-/// Exact `face_children_dense` traversal over [`LiveSlotGraph`] (`given_up.rs:307-363`).
-fn face_children_in_graph(graph: &LiveSlotGraph, face_slot: i64) -> Vec<(i64, &Record)> {
-    let mut reached = Vec::new();
-    let mut seen = FastSet::default();
-
-    reach_graph_child(
-        graph,
-        graph.ref_at_slot(face_slot, 7),
-        |k| k.is_analytic_surface() || k == RecordKind::Spline,
-        &mut seen,
-        &mut reached,
-    );
-    let mut next_loop = graph.ref_at_slot(face_slot, 4);
-    while let Some(loop_slot) = next_loop {
-        if graph.kind(loop_slot) != Some(RecordKind::Loop)
-            || graph.ref_at_slot(loop_slot, 5) != Some(face_slot)
-        {
-            break;
-        }
-        let Some(lp_rec) = graph.record(loop_slot) else {
-            break;
-        };
-        if !seen.insert(loop_slot) {
-            break;
-        }
-        reached.push((loop_slot, lp_rec));
-
-        let mut next_coedge = graph.ref_at_slot(loop_slot, 4);
-        while let Some(ce_slot) = next_coedge {
-            if !graph.kind(ce_slot).is_some_and(RecordKind::is_coedge)
-                || graph.ref_at_slot(ce_slot, 8) != Some(loop_slot)
-            {
-                break;
-            }
-            let Some(ce_rec) = graph.record(ce_slot) else {
-                break;
-            };
-            if !seen.insert(ce_slot) {
-                break;
-            }
-            reached.push((ce_slot, ce_rec));
-
-            reach_graph_child(
-                graph,
-                coedge_pcurve_ref(ce_rec),
-                |k| k == RecordKind::Pcurve,
-                &mut seen,
-                &mut reached,
-            );
-            if let Some((e_slot, _)) = reach_graph_child(
-                graph,
-                graph.ref_at_slot(ce_slot, 6),
-                RecordKind::is_edge,
-                &mut seen,
-                &mut reached,
-            ) {
-                reach_graph_child(
-                    graph,
-                    graph.ref_at_slot(e_slot, 8),
-                    |k| k.is_analytic_curve() || k == RecordKind::Intcurve,
-                    &mut seen,
-                    &mut reached,
-                );
-                for field in [3_usize, 5] {
-                    if let Some((_, v_rec)) = reach_graph_child(
-                        graph,
-                        graph.ref_at_slot(e_slot, field),
-                        RecordKind::is_vertex,
-                        &mut seen,
-                        &mut reached,
-                    ) {
-                        reach_graph_child(
-                            graph,
-                            vertex_point_ref(v_rec),
-                            |k| k == RecordKind::Point,
-                            &mut seen,
-                            &mut reached,
-                        );
-                    }
-                }
-            }
-            next_coedge = graph.ref_at_slot(ce_slot, 3);
-        }
-        next_loop = graph.ref_at_slot(loop_slot, 3);
-    }
-    reached
 }
 
 /// Tracks which wave step last produced each `(SubphaseId, slot)` so

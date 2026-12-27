@@ -9,9 +9,12 @@ use crate::ids::{brep_id, IdFormat};
 use crate::nurbs::proc_surface::{
     DecodedProceduralSurfaceDefinition, EmbeddedRollingBall, EmbeddedScaledCompoundLoftShape,
 };
+use crate::nurbs::toks::{payload_subtype_toks, SubtypeScope};
 use crate::sab::{Record, Token};
 use crate::units::millimetres;
 use cadmpeg_ir::geometry::analytic::{CylinderSurface, DegenerateCurve, LineCurve, TorusSurface};
+use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
+use cadmpeg_ir::geometry::pcurve::{PcurveGeneralForm, PcurveInlineForm, PcurveMetadata};
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
@@ -503,7 +506,72 @@ pub(super) fn pcurve_uv_offset(rec: &Record) -> Option<[f64; 2]> {
     }
 }
 
-pub(super) fn pcurve_inline_tail_flags(rec: &Record) -> Option<[bool; 4]> {
+/// The sense bit of a pcurve record that stores its curve inline.
+pub(super) fn wrapper_reversed(rec: &Record) -> Option<bool> {
+    match (rec.chunk(3), rec.chunk(4)) {
+        (Some(Token::Long(0)), Some(Token::True)) => Some(true),
+        (Some(Token::Long(0)), Some(Token::False)) => Some(false),
+        _ => None,
+    }
+}
+
+/// The scope of the curve that a pcurve record stores inline.
+pub(super) fn inline_pcurve_scope(rec: &Record) -> Option<SubtypeScope<'_>> {
+    wrapper_reversed(rec)?;
+    payload_subtype_toks(rec, 5, "exp_par_cur").or_else(|| payload_subtype_toks(rec, 5, "exppc"))
+}
+
+/// The intcurve that a pcurve record takes a side of, and the selector of the
+/// side. A negative selector runs against the intcurve.
+pub(super) fn intcurve_side(rec: &Record) -> Option<(i64, i64)> {
+    match (rec.chunk(3), rec.chunk(4)) {
+        (Some(&Token::Long(selector @ (1 | 2 | -1 | -2))), Some(&Token::Ref(reference))) => {
+            Some((reference, selector))
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn pcurve_metadata(rec: &Record) -> Result<PcurveMetadata, cadmpeg_core::CodecError> {
+    let uv_offset = pcurve_uv_offset(rec)
+        .map(|offset| FiniteVector::new(offset).ok_or(PcurveMetadata::NON_FINITE_UV_OFFSET))
+        .transpose()
+        .map_err(cadmpeg_core::CodecError::malformed)?;
+    let fit_tolerance = inline_pcurve_scope(rec)
+        .and_then(crate::nurbs::pcurve::pcurve_fit_tolerance)
+        .map(|value| {
+            FitTolerance::try_new(value).map_err(|_| PcurveMetadata::INVALID_FIT_TOLERANCE)
+        })
+        .transpose()
+        .map_err(cadmpeg_core::CodecError::malformed)?;
+    let wrapper_reversed = wrapper_reversed(rec);
+    Ok(
+        match (
+            wrapper_reversed,
+            pcurve_inline_tail_flags(rec),
+            uv_offset,
+            fit_tolerance,
+        ) {
+            (Some(wrapper_reversed), Some(tail_flags), Some(uv_offset), Some(fit_tolerance)) => {
+                PcurveMetadata::AsmInline {
+                    form: PcurveInlineForm::new(
+                        wrapper_reversed,
+                        tail_flags,
+                        uv_offset,
+                        fit_tolerance,
+                    ),
+                }
+            }
+            _ => {
+                let mut form = PcurveGeneralForm::new(wrapper_reversed, None, fit_tolerance);
+                form.uv_offset = uv_offset;
+                PcurveMetadata::General { form }
+            }
+        },
+    )
+}
+
+fn pcurve_inline_tail_flags(rec: &Record) -> Option<[bool; 4]> {
     if !matches!(rec.chunk(3), Some(Token::Long(0))) {
         return None;
     }

@@ -15,6 +15,7 @@ use crate::brep::dense::{
     record_flags, RecordKind, FLAG_ENDS_WITH_ATTRIB, R_COEDGE, R_EDGE, R_FACE, R_LOOP, R_POINT,
     R_VERTEX,
 };
+use crate::brep::entity::RecordGraph;
 use crate::brep::geometry::{coedge_pcurve_ref, vertex_point_ref};
 use crate::brep::topology::walk_subshells;
 use crate::fast_hash::{FastMap, FastSet};
@@ -265,6 +266,20 @@ impl Subphase0Delta {
         sort_dedup(&mut self.dirty_bodies);
         sort_dedup(&mut self.dirty_saved_edges);
         sort_dedup(&mut self.dirty_attribs);
+    }
+}
+
+impl RecordGraph for LiveSlotGraph {
+    fn record(&self, index: i64) -> Option<&Record> {
+        LiveSlotGraph::record(self, index)
+    }
+
+    fn kind(&self, index: i64) -> Option<RecordKind> {
+        LiveSlotGraph::kind(self, index)
+    }
+
+    fn has_reach(&self, index: i64, flag: u32) -> bool {
+        LiveSlotGraph::has_reach(self, index, flag)
     }
 }
 

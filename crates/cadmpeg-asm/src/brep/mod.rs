@@ -19,6 +19,7 @@
 
 pub mod annotations;
 pub mod attributes;
+mod carrier_order;
 pub mod carriers;
 mod dense;
 pub mod emit;
