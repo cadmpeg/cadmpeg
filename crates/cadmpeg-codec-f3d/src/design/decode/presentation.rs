@@ -149,7 +149,7 @@ pub(super) fn browser_nodes(
         primary_frames,
         (BROWSER_NODE_TYPE_GUID, "browser-node"),
         losses,
-        |frame| browser_node(bytes, frame),
+        |frame| browser_node(bytes, frame).map(Some),
     )
 }
 
@@ -218,7 +218,7 @@ pub(crate) fn parse_browser_node_payload(record: &[u8]) -> Option<BrowserNodePay
 fn browser_node(
     bytes: &[u8],
     frame: &TypedPrimaryFrame<'_>,
-) -> Result<Option<BrowserNodeRecord>, CodecError> {
+) -> Result<BrowserNodeRecord, CodecError> {
     let version = frame.design_type.version;
     if version != BROWSER_NODE_TYPE_VERSION {
         return Err(CodecError::NotImplemented(format!(
@@ -237,31 +237,26 @@ fn browser_node(
             frame.entity_id
         ))
     })?;
-    if u64::from(record_index) != frame.entity_id || record.get(11..21) != Some(&[0; 10]) {
+    if u64::from(record_index) != frame.entity_id {
         return Err(crate::design::text::malformed_design(format_args!(
             "F3D Design browser-node entity {} has an invalid header",
             frame.entity_id
         )));
     }
-    let Some(payload) = parse_browser_node_payload(record) else {
-        if browser_node_guid(record).is_some_and(|(guid, after_guid)| {
-            is_guid_prefix(&guid) && record.get(after_guid).is_some_and(|&flag| flag > 1)
-        }) {
-            return Err(crate::design::text::malformed_design(format_args!(
-                "F3D Design browser-node entity {} has an invalid hidden flag",
-                frame.entity_id
-            )));
-        }
-        return Ok(None);
-    };
+    let payload = parse_browser_node_payload(record).ok_or_else(|| {
+        crate::design::text::malformed_design(format_args!(
+            "F3D Design browser-node entity {} has an invalid payload",
+            frame.entity_id
+        ))
+    })?;
 
-    Ok(Some(BrowserNodeRecord {
+    Ok(BrowserNodeRecord {
         record_index,
         guid: payload.guid,
         entity_suffix: payload.entity_suffix,
         hidden_offset: u64_from_index(frame.start + payload.hidden_offset),
         hidden: payload.hidden,
-    }))
+    })
 }
 
 /// The LP-UTF16 GUID that a browser-node record stores after its ten zero
@@ -1259,14 +1254,15 @@ mod tests {
     #[test]
     fn an_unread_browser_node_is_one_loss_and_keeps_the_other_node() {
         const GUID: &str = "11111111-2222-8333-A444-555555555555";
-        for (hidden, version) in [
-            (2, BROWSER_NODE_TYPE_VERSION),
-            (0, BROWSER_NODE_TYPE_VERSION + 1),
+        for (flags, version) in [
+            ([2, 1], BROWSER_NODE_TYPE_VERSION),
+            ([0, 2], BROWSER_NODE_TYPE_VERSION),
+            ([0, 1], BROWSER_NODE_TYPE_VERSION + 1),
         ] {
             let mut bytes = Vec::new();
             push_browser_node(&mut bytes, "256", 43, GUID, [0, 1, 1], 42);
             let second = bytes.len();
-            push_browser_node(&mut bytes, "257", 44, GUID, [hidden, 1, 1], 45);
+            push_browser_node(&mut bytes, "257", 44, GUID, [flags[0], flags[1], 1], 45);
             let meta = meta_of(
                 vec![
                     browser_node_type(BROWSER_NODE_TYPE_VERSION, vec![43]),
@@ -1641,5 +1637,26 @@ mod tests {
         assert_eq!(nodes.len(), 1);
         assert!(nodes[0].hidden);
         assert_eq!(nodes[0].entity_suffix, 42);
+    }
+
+    #[test]
+    fn a_default_body_name_is_no_user_name_in_any_interface_language() {
+        let named = |name: &str| BodyPresentation {
+            byte_offset: 0,
+            entity_suffix: 42,
+            name: Some(name.to_owned()),
+            owner: BodyPresentationOwner::Bare,
+            browser_node: None,
+            material: None,
+        };
+        let names = |name: &str| {
+            let mut names = std::collections::BTreeMap::new();
+            super::collect_body_presentation_names("stream", &[named(name)], &mut names);
+            names.into_values().flatten().collect::<Vec<_>>()
+        };
+        for name in ["Body1", "K\u{f6}rper1", "Corps1", "\u{5b9e}\u{4f53}1"] {
+            assert_eq!(names(name), Vec::<String>::new(), "{name}");
+        }
+        assert_eq!(names("Bracket"), ["Bracket"]);
     }
 }
