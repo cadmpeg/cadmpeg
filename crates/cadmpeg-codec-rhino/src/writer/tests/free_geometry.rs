@@ -385,7 +385,9 @@ fn standalone_mesh_round_trips_across_archive_versions() {
                 cadmpeg_ir::tessellation::TextureCoordinateAddressing::Vertex,
             )
         }])
-        .expect("one coordinate pair per vertex");
+        .expect("one coordinate pair per vertex")
+        .with_chordal_deflection(Some(0.5))
+        .expect("a deflection");
     let (decoded, losses) = super::written(&ir);
     assert_eq!(decoded.model.tessellations.len(), 1);
     assert_eq!(
@@ -398,7 +400,8 @@ fn standalone_mesh_round_trips_across_archive_versions() {
                 .kind()
                 .to_string()
         ) && loss.contains("triangle groups")
-            && loss.contains("texture coordinates")),
+            && loss.contains("texture coordinates")
+            && loss.contains("chordal deflection")),
         "{losses:?}"
     );
 }

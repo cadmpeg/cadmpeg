@@ -1,3 +1,4 @@
+use super::shared_frames::zeros_in;
 use crate::design::decode::text::{fixed_guid_end, fixed_relaxed_guid_text, fixed_utf16_ascii_eq};
 use crate::layout::base_feature_class_377_prefix as class_377;
 use crate::layout::base_feature_class_452_262_compact as class_452_compact;
@@ -793,10 +794,7 @@ fn exact_typed_zero_body_base_feature(
             .copied()
             .eq([metadata_record])
         || guid_count_at < reference_end
-        || !bytes
-            .get(reference_end..guid_count_at)?
-            .iter()
-            .all(|byte| *byte == 0)
+        || !zeros_in(bytes, reference_end..guid_count_at)
     {
         return None;
     }
@@ -1559,11 +1557,7 @@ pub(in crate::design::decode) fn exact_base_feature_construction_flagged(
             if uuid_offset < start + legacy_zero_body::ZERO_PADDING_8 {
                 return None;
             }
-            if !bytes
-                .get(start + legacy_zero_body::ZERO_PADDING_8..uuid_offset)?
-                .iter()
-                .all(|byte| *byte == 0)
-            {
+            if !zeros_in(bytes, start + legacy_zero_body::ZERO_PADDING_8..uuid_offset) {
                 return None;
             }
             return Some(Ok(DesignBaseFeatureConstruction::ResultBodies {
@@ -1900,10 +1894,7 @@ pub(in crate::design::decode) fn exact_base_feature_construction_flagged(
         let uuid_offset = usize::try_from(scope.kind_offset())
             .ok()?
             .checked_sub(102)?;
-        let admitted = cursor <= uuid_offset
-            && bytes
-                .get(cursor..uuid_offset)
-                .is_some_and(|padding| padding.iter().all(|byte| *byte == 0));
+        let admitted = cursor <= uuid_offset && zeros_in(bytes, cursor..uuid_offset);
         let bodies = match first {
             Some(first) => DesignBaseFeatureResults::WithRepeatedFields { first, rest },
             None if scope
@@ -2151,11 +2142,7 @@ fn exact_typed_result_bodies(
             .checked_sub(TYPED_RESULT_BODY_GUID_BEFORE_REFERENCE_COUNT)?,
     )
     .ok()?;
-    if bytes
-        .get(cursor..uuid_offset)?
-        .iter()
-        .any(|byte| *byte != 0)
-    {
+    if !zeros_in(bytes, cursor..uuid_offset) {
         return None;
     }
     let mut rows = rows.into_iter();
@@ -2290,7 +2277,7 @@ fn exact_suffix_result_bodies(
     let tail_end = start
         .checked_add(kind_offset)?
         .checked_sub(SUFFIX_RESULT_BODY_TAIL_END_BEFORE_KIND)?;
-    if bytes.get(cursor..tail_end)?.iter().any(|byte| *byte != 0) {
+    if !zeros_in(bytes, cursor..tail_end) {
         return None;
     }
     Some(DesignBaseFeatureConstruction::SuffixResultBodies {

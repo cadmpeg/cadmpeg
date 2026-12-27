@@ -196,9 +196,9 @@ impl WalkedStartTags {
     pub(crate) fn of(exact: &super::profiles::ExactProfiles) -> Self {
         Self {
             tags: exact.class_tags(CLASS),
-            ends: exact.end_specs().clone(),
-            starts: exact.starts().clone(),
-            types: exact.start_types().clone(),
+            ends: exact.by_lane(|walk| &walk.end_specs),
+            starts: exact.by_lane(|walk| &walk.starts),
+            types: exact.by_lane(|walk| &walk.start_types),
         }
     }
 
