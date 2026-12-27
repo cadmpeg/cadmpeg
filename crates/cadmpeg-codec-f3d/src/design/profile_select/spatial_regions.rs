@@ -229,9 +229,10 @@ fn ring_profile(
 /// Each of them is a boundary curve, or traces the same geometry as one.
 fn boundary_profile(frame: &SpatialFrame<'_>, named: &[&SpatialSketchEntity]) -> Option<u32> {
     let first = named.first()?;
-    let index = super::picked_loops::only_loop(
-        &super::picked_loops::loops_using(&frame.sketch.profiles, first.id()).collect::<Vec<_>>(),
-    )?;
+    let index = super::picked_loops::sole_loop(super::picked_loops::loops_using(
+        &frame.sketch.profiles,
+        first.id(),
+    ))?;
     let profile = frame.sketch.profiles.get(usize::try_from(index).ok()?)?;
     let mut boundary = Vec::new();
     for use_ in &profile.boundary {

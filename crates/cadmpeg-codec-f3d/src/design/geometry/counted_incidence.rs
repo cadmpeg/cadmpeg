@@ -796,3 +796,36 @@ pub(super) fn coincident_interval_overlap(
         _ => Ok(Vec::new()),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+
+    fn line_entity(sketch: &SketchId, name: &str, v: f64) -> SketchEntity {
+        SketchEntity::new(
+            SketchEntityId::mint(format!("synthetic:test:id#{name}")).unwrap(),
+            sketch.clone(),
+            SketchGeometry::line(Point2::new(0.0, v), Point2::new(10.0, v)).unwrap(),
+        )
+    }
+
+    #[test]
+    fn coincident_interval_overlap_uses_single_tolerance_for_lines() {
+        let sketch = SketchId::mint("synthetic:test:id#collinear-tol").unwrap();
+        let tolerance = 1.0e-3;
+        let base = line_entity(&sketch, "base", 0.0);
+        let near = line_entity(&sketch, "near", 0.5 * tolerance);
+        let far = line_entity(&sketch, "far", 1.5 * tolerance);
+        crate::test_support::with_decode_context(|ctx| {
+            let near_overlap =
+                coincident_interval_overlap(&base, [0.0, 1.0], &near, [0.0, 1.0], tolerance, ctx)
+                    .unwrap();
+            assert!(!near_overlap.is_empty());
+            let far_overlap =
+                coincident_interval_overlap(&base, [0.0, 1.0], &far, [0.0, 1.0], tolerance, ctx)
+                    .unwrap();
+            assert!(far_overlap.is_empty());
+        });
+    }
+}

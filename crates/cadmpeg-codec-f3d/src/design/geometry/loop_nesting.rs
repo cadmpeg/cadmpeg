@@ -115,6 +115,7 @@ pub(in crate::design) fn region_with_cylinder_loops(
     let boundaries = profile_boundaries(sketch, entities, tolerance, work)?;
     let nesting = strict_nesting(&boundaries);
     let outer_idx = index(outer, boundaries.len())?;
+    let direct_children = nesting.inside(outer_idx);
     let mut holes = Vec::new();
     let mut enclosing = Vec::new();
     for &cyl in cyl_loops {
@@ -122,7 +123,7 @@ pub(in crate::design) fn region_with_cylinder_loops(
             continue;
         }
         let cyl_idx = index(cyl, boundaries.len())?;
-        if nesting.contains(outer_idx, cyl_idx) {
+        if direct_children.contains(&cyl_idx) {
             holes.push(cyl);
         } else if nesting.contains(cyl_idx, outer_idx) {
             enclosing.push(cyl_idx);

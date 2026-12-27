@@ -1848,3 +1848,102 @@ fn split_carrier_resolves_duplicate_pair_records_by_record_id() {
     );
     assert_eq!(got, Some(vec![rec1.id().clone(), rec2.id().clone()]));
 }
+
+#[test]
+fn cap_replacement_clears_transition_assumptions_and_keeps_prior_flags() {
+    use crate::design::geometry::profile_notes::ProfileNotes;
+    use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
+
+    let name = "f3d:model:sketch#cap_clears_transition";
+    let sk_id = SketchId::mint(name).unwrap();
+    let s0 = line_entity(&sk_id, "s0", Point2::new(0.0, 0.0), Point2::new(10.0, 0.0));
+    let s1 = line_entity(
+        &sk_id,
+        "s1",
+        Point2::new(10.0, 0.0),
+        Point2::new(10.0, 10.0),
+    );
+    let s2 = line_entity(
+        &sk_id,
+        "s2",
+        Point2::new(10.0, 10.0),
+        Point2::new(0.0, 10.0),
+    );
+    let s3 = line_entity(&sk_id, "s3", Point2::new(0.0, 10.0), Point2::new(0.0, 0.0));
+    let corner = |u: f64, v: f64| Point2::new(10.0 + u * 3.0, 5.0 + v * 2.0);
+    let straddling = SketchEntity::new(
+        SketchEntityId::mint("synthetic:test:id#straddling").unwrap(),
+        sk_id.clone(),
+        SketchGeometry::Curve(cadmpeg_ir::design::ops::sketch::PlanarCurve::Nurbs(
+            PcurveNurbs::from_lanes(
+                2,
+                vec![-2.0, -1.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
+                vec![
+                    corner(-1.0, -1.0),
+                    corner(1.0, -1.0),
+                    corner(1.0, 1.0),
+                    corner(-1.0, 1.0),
+                    corner(-1.0, -1.0),
+                    corner(1.0, -1.0),
+                ],
+                None,
+                true,
+            )
+            .unwrap(),
+        )),
+    );
+    let entities = vec![s0.clone(), s1.clone(), s2.clone(), s3.clone(), straddling];
+    let sketch = make_sketch(
+        name,
+        vec![vec![
+            s0.id().clone(),
+            s1.id().clone(),
+            s2.id().clone(),
+            s3.id().clone(),
+        ]],
+    );
+    let rect = vec![(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)];
+    let topo1 = crate::test_support::history::plane_faces(&[
+        (1, 0.0, vec![rect.clone()]),
+        (2, 5.0, vec![rect]),
+    ]);
+    let history = history_with_topologies(&[AsmHistoricalTopology::default(), topo1]);
+    let group = extrude_group(vec![]);
+    crate::test_support::with_decode_context(|ctx| {
+        let profile_work = ProfileGeometryWork::new();
+        profile_work.note(ProfileNotes::POLYLINE_SIDE);
+        let scope_histories = HashMap::new();
+        let scoped = ExtrudeProfileResolution {
+            entities: &entities,
+            spatial_sketches: &[],
+            spatial_entities: &[],
+            histories: std::slice::from_ref(&history),
+            scope_histories: &scope_histories,
+            linear_tolerance: EPS,
+            angular_tolerance: 1.0e-9,
+            profile_work: &profile_work,
+            ctx,
+        }
+        .scoped(std::slice::from_ref(&history));
+        let resolved = super::super::resolved_extrude_profile_selection(
+            &sk_id,
+            &group,
+            &[],
+            &sketch,
+            scoped,
+            super::super::ExtrudeTransition {
+                history_state_id: Some(1),
+                previous_history_state_id: Some(0),
+                cut: false,
+                reach: Some(5.0),
+            },
+        )
+        .unwrap();
+        assert!(matches!(
+            resolved,
+            ProfileRef::Planar(PlanarProfileRef::SketchRegions { .. })
+        ));
+        assert!(profile_work.assumed().holds(ProfileNotes::POLYLINE_SIDE));
+        assert!(!profile_work.assumed().holds(ProfileNotes::ISLAND_ABSENCE));
+    });
+}
