@@ -3006,7 +3006,7 @@ mod tests {
         let mut builder = XtNodes::new();
         builder
             .plane(2, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0])
-            .cylinder(3, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], radius)
+            .cylinder(3, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], radius, [1.0, 0.0, 0.0])
             .chart(4, (0.0, 1.0), 0.01, &quarter)
             .limit(5, b'L', [radius, 0.0, 0.0])
             .limit(6, b'L', [radius, 0.0, 0.0])
@@ -3023,7 +3023,7 @@ mod tests {
         let result = super::ring_limits(&nodes, nodes[&8]);
         assert!(
             result.is_err(),
-            "partial trim over a closed intersection curve must be refused, got {result:?}"
+            "partial trim over a closed intersection curve must be refused"
         );
     }
 }
