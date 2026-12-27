@@ -20,8 +20,9 @@ fn edge(local: u32) -> WalkedEntity {
 }
 
 /// The ruled surface of the kind `kind` whose object names `entities`, and what the decoder states
-/// as unread.
-fn ruled(kind: u32, entities: Vec<WalkedEntity>) -> (ImplicitSweep, String) {
+/// as unread, and whether it reports the reading of its closing words. `directed` says whether the
+/// last entity is the one of a direction.
+fn ruled(kind: u32, entities: Vec<WalkedEntity>, directed: bool) -> (ImplicitSweep, String, bool) {
     let ir = part_with_history(
         br#"<Keywords Name="Part"><Feature Name="Plane1" id="3"/><Feature Name="Sheet1" id="7"/><Feature Name="Ruled1" id="9"><Dimension Name="D1">50mm</Dimension><Dimension Name="D2">15deg</Dimension></Feature></Keywords>"#,
         &[
@@ -40,8 +41,13 @@ fn ruled(kind: u32, entities: Vec<WalkedEntity>) -> (ImplicitSweep, String) {
     let entities = entities.into_iter().map(|entity| (at + 1, Some(entity)));
     walk_of(&mut exact, &lane.id).entities = entities.collect();
     let options = [0, 0, 1];
+    let words = SurfaceWords::Ruled {
+        kind,
+        options,
+        directed,
+    };
     let surfaces = WalkedSurfaces {
-        words: vec![(end, SurfaceWords::Ruled { kind, options })],
+        words: vec![(end, words)],
         ..WalkedSurfaces::default()
     };
     walk_of(&mut exact, &lane.id).surfaces = surfaces;
@@ -52,11 +58,13 @@ fn ruled(kind: u32, entities: Vec<WalkedEntity>) -> (ImplicitSweep, String) {
     let Operation::ImplicitSweep(sweep) = &feature.definition.operation else {
         panic!("expected a ruled surface")
     };
+    let words = SldprtLossCode::DesignSurfaceWordsAssumed.kind();
+    let assumed = typed.operations.iter().any(|note| note.code == words);
     let notes = typed.operations.iter();
     let unread = SldprtLossCode::DesignOperandUnread.kind();
     let unread = notes.filter(|note| note.code == unread);
     let unread = unread.map(|note| note.message.as_str()).collect();
-    ((**sweep).clone(), unread)
+    ((**sweep).clone(), unread, assumed)
 }
 
 #[test]
@@ -64,7 +72,8 @@ fn a_ruled_surface_leaves_its_edges_as_its_kind_states() {
     let plane = WalkedEntity::Datum(3);
     for (kind, along) in [(0, None), (1, None), (2, Some(&plane)), (3, Some(&plane))] {
         let entities = [edge(1), edge(2)].into_iter().chain(along.cloned());
-        let (sweep, unread) = ruled(kind, entities.collect());
+        let (sweep, unread, assumed) = ruled(kind, entities.collect(), along.is_some());
+        assert!(assumed);
         for operand in ["the section and the edges", "a dimension that"] {
             assert!(!unread.contains(operand), "kind {kind}: {unread}");
         }
@@ -101,12 +110,16 @@ fn a_ruled_surface_leaves_its_edges_as_its_kind_states() {
 #[test]
 fn a_ruled_surface_without_edges_or_of_another_kind_is_unread() {
     let plane = WalkedEntity::Datum(3);
-    for (kind, entities) in [
-        (0, vec![edge(1), plane.clone()]),
-        (3, vec![plane.clone()]),
-        (4, vec![edge(1), plane]),
+    for (kind, entities, directed) in [
+        (0, vec![edge(1), plane.clone()], true),
+        (3, vec![plane.clone()], true),
+        (4, vec![edge(1), plane], true),
+        // No direction holds the last entity.
+        (2, vec![edge(1), edge(2)], false),
+        (3, vec![edge(1), WalkedEntity::Body(None)], false),
     ] {
-        let (sweep, unread) = ruled(kind, entities);
+        let (sweep, unread, assumed) = ruled(kind, entities, directed);
+        assert!(!assumed);
         assert!(matches!(sweep.section, ImplicitSection::Native(_)));
         assert!(unread.contains("the section and the edges"));
     }

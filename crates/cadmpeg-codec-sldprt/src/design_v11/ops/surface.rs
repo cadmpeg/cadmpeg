@@ -3,6 +3,7 @@
 //! knits, patches, ruled surfaces, boundary fills, and curve features.
 
 use cadmpeg_ir::design::construction::FrameValue;
+use cadmpeg_ir::design::construction::Relation;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::{CodecName, NameKind};
@@ -267,13 +268,18 @@ pub(super) fn ruled(mut reader: Reader<'_>) -> FeatureOperation {
 /// other one.
 fn ruled_mode(reader: &mut Reader<'_>, native_options: &mut NativeOptions) -> Option<LineMode> {
     let read = reader.context.read;
-    let Some(SurfaceWords::Ruled { kind, options }) = read.surface_words(reader.record) else {
+    let Some(SurfaceWords::Ruled {
+        kind,
+        options,
+        directed,
+    }) = read.surface_words(reader.record)
+    else {
         return None;
     };
     let named = read.walked_entities(reader.record)?;
     let (along, edges) = match kind {
         RULED_TANGENT | RULED_NORMAL => (None, &named[..]),
-        RULED_TAPERED | RULED_PERPENDICULAR => {
+        RULED_TAPERED | RULED_PERPENDICULAR if directed => {
             let (along, edges) = named.split_last()?;
             (Some(*along), edges)
         }
@@ -288,6 +294,7 @@ fn ruled_mode(reader: &mut Reader<'_>, native_options: &mut NativeOptions) -> Op
     };
     let guide = picks::named(edges.iter().map(|edge| reader.entity(edge)))?;
     let guide = reader.selection(guide);
+    reader.out.surface_words.push(reader.feature.id.clone());
     for (name, word) in RULED_OPTIONS.into_iter().zip(options) {
         if let Some(key) = CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), name) {
             let value = NativeOption::Integer(Dimension::Literal(i64::from(word)));
@@ -309,7 +316,7 @@ fn ruled_mode(reader: &mut Reader<'_>, native_options: &mut NativeOptions) -> Op
             angle: None,
         });
     };
-    let direction = picks::along(reader.selection(along));
+    let direction = picks::whole_through(Relation::Parallel, reader.selection(along));
     let tapered = kind == RULED_TAPERED;
     let angle = tapered.then(|| reader.named_size("D2", &ANGLE, Angle::new));
     Some(LineMode::Direction {
