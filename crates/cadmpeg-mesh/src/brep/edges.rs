@@ -29,6 +29,9 @@ pub(super) enum EdgeCurve {
 
 const ARC_SAMPLES: u32 = 16;
 
+/// Farthest distance of an edge from its faces.
+const EDGE_TOLERANCE_MM: f64 = 0.01;
+
 /// Greatest angle of an arc between two vertices of the mesh.
 const MAX_STEP: f64 = 0.8;
 
@@ -181,11 +184,7 @@ fn spline(chain: &[V3], shapes: [&Shape; 2]) -> Option<EdgeCurve> {
             let one = add(pair[0], scale(from, length / 3.0));
             let two = sub(pair[1], scale(to, length / 3.0));
             for t in [0.25_f64, 0.5, 0.75] {
-                let s = 1.0 - t;
-                let p = add(
-                    add(scale(pair[0], s * s * s), scale(one, 3.0 * s * s * t)),
-                    add(scale(two, 3.0 * s * t * t), scale(pair[1], t * t * t)),
-                );
+                let p = cubic([pair[0], one, two, pair[1]], t);
                 if !on(shapes, p) {
                     continue 'finer;
                 }
@@ -199,6 +198,62 @@ fn spline(chain: &[V3], shapes: [&Shape; 2]) -> Option<EdgeCurve> {
         return Some(EdgeCurve::Spline { knots, poles });
     }
     None
+}
+
+/// A curve near both `shapes` through the vertices of an edge, with its
+/// greatest distance from them, where no curve lies on both.
+pub(super) fn near(chain: &[V3], shapes: [&Shape; 2]) -> Option<(EdgeCurve, f64)> {
+    if !chain.iter().all(|&p| on(shapes, p)) {
+        return None;
+    }
+    let off = |point: V3| {
+        shapes
+            .iter()
+            .map(|shape| shape.distance(point).abs())
+            .fold(0.0, f64::max)
+    };
+    let mut farthest = 0.0_f64;
+    if let &[from, to] = chain {
+        for step in 1..8 {
+            let t = f64::from(step) / 8.0;
+            farthest = farthest.max(off(add(from, scale(sub(to, from), t))));
+        }
+        return (farthest <= EDGE_TOLERANCE_MM).then_some((EdgeCurve::Line, farthest));
+    }
+    let count = chain.len();
+    let toward = |at: usize| {
+        let before = chain[at.saturating_sub(1)];
+        let after = chain[(at + 1).min(count - 1)];
+        unit(sub(after, before))
+    };
+    let mut poles = vec![*chain.first()?];
+    let mut knots = vec![0.0; 4];
+    let mut at = 0.0;
+    for (index, pair) in chain.windows(2).enumerate() {
+        let length = distance(pair[0], pair[1]);
+        if length < 1.0e-9 {
+            return None;
+        }
+        let one = add(pair[0], scale(toward(index)?, length / 3.0));
+        let two = sub(pair[1], scale(toward(index + 1)?, length / 3.0));
+        for t in [0.2, 0.4, 0.5, 0.6, 0.8] {
+            farthest = farthest.max(off(cubic([pair[0], one, two, pair[1]], t)));
+        }
+        poles.extend([one, two]);
+        at += length;
+        let copies = if index + 2 == count { 4 } else { 2 };
+        knots.extend(std::iter::repeat_n(at, copies));
+    }
+    poles.push(*chain.last()?);
+    (farthest <= EDGE_TOLERANCE_MM).then_some((EdgeCurve::Spline { knots, poles }, farthest))
+}
+
+pub(super) fn cubic([a, b, c, d]: [V3; 4], t: f64) -> V3 {
+    let s = 1.0 - t;
+    add(
+        add(scale(a, s * s * s), scale(b, 3.0 * s * s * t)),
+        add(scale(c, 3.0 * s * t * t), scale(d, t * t * t)),
+    )
 }
 
 /// The curve on both `shapes` along the vertices of an edge.

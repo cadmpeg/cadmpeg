@@ -4,7 +4,7 @@
 use cadmpeg_ir::math::array::{add, cross, dot, scale, segment_distance, sub};
 
 use super::curved::FIT_TOLERANCE_MM;
-use super::edges::EdgeCurve;
+use super::edges::{cubic, EdgeCurve};
 use super::geom::{to_u32, to_usize, Slot, NONE, V3};
 use super::mesh::Mesh;
 use super::regions::Regions;
@@ -46,12 +46,25 @@ fn points(curve: &EdgeCurve, from: V3, to: V3) -> Vec<V3> {
                 angle += ARC_STEP;
             }
         }
-        EdgeCurve::Spline { poles, .. } => {
-            for piece in poles.windows(4).step_by(3) {
-                if let &[a, b, c, d] = piece {
-                    let middle = add(add(scale(a, 0.125), scale(b, 0.375)), scale(c, 0.375));
-                    points.extend([add(middle, scale(d, 0.125)), d]);
-                }
+        EdgeCurve::Spline { knots, poles } => {
+            // The pieces are cubics of equal speed where they meet.
+            let pieces = poles.len() / 2 - 1;
+            let length = |piece: usize| match (knots.get(3 + 2 * piece), knots.get(4 + 2 * piece)) {
+                (Some(low), Some(high)) => high - low,
+                _ => 0.0,
+            };
+            let mut start = from;
+            for piece in 0..pieces {
+                let (one, two) = (poles[1 + 2 * piece], poles[2 + 2 * piece]);
+                let end = if piece + 1 == pieces {
+                    to
+                } else {
+                    let (here, next) = (length(piece), length(piece + 1));
+                    let share = here / (here + next);
+                    add(scale(two, 1.0 - share), scale(poles[3 + 2 * piece], share))
+                };
+                points.extend([cubic([start, one, two, end], 0.5), end]);
+                start = end;
             }
             points.pop();
         }

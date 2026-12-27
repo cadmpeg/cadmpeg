@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Coedge runs: maximal boundary half-edge sequences between kept vertices.
 
-use super::edges::{fit, EdgeCurve};
+use super::edges::{fit, near, EdgeCurve};
 use super::geom::{to_u32, to_usize, Slot, NONE};
 use super::loops::Loops;
 use super::mesh::Mesh;
@@ -16,6 +16,9 @@ pub(super) struct Run {
     /// The half-edges, where a curved face is on a side.
     pub(super) along_curved: Vec<u32>,
     pub(super) curve: EdgeCurve,
+    /// Greatest distance of the curve from the faces, where it lies on no
+    /// curve of both.
+    pub(super) tolerance: Option<f64>,
 }
 
 pub(super) struct RunSet {
@@ -97,6 +100,7 @@ pub(super) fn build(
                 Vec::new()
             },
             curve: EdgeCurve::Line,
+            tolerance: None,
         });
     }
     for (index, run) in runs.iter().enumerate() {
@@ -185,6 +189,11 @@ impl RunSet {
             ];
             if let Some(curve) = fit(&chain, [&shapes[0], &shapes[1]]) {
                 run.curve = curve;
+                continue;
+            }
+            if let Some((curve, tolerance)) = near(&chain, [&shapes[0], &shapes[1]]) {
+                run.curve = curve;
+                run.tolerance = Some(tolerance);
                 continue;
             }
             {

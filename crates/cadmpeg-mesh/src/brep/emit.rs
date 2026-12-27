@@ -345,9 +345,10 @@ fn emit_inner(
             .push(Curve::new(curve_id.clone(), CurveGeometry::Solved(curve)));
         geometry.edges.push(Edge {
             ends: Some(EdgeEnds::new(start_id, end_id)),
-            tolerance: match run.curve {
-                EdgeCurve::Line => None,
-                _ => PositiveLength::new(FIT_TOLERANCE_MM),
+            tolerance: match (run.tolerance, &run.curve) {
+                (Some(tolerance), _) => PositiveLength::new(tolerance.max(FIT_TOLERANCE_MM)),
+                (None, EdgeCurve::Line) => None,
+                (None, _) => PositiveLength::new(FIT_TOLERANCE_MM),
             },
             ..Edge::new(
                 edge_id.clone(),
