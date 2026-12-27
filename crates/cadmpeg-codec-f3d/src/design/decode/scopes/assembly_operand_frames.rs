@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact assembly operand frames, including as-built frames.
 
-use super::shared_frames::zeros_in;
 use crate::layout::assembly_compact_wide_limit_owner_run as limit_run;
 use crate::layout::assembly_compact_wide_scope as compact_wide;
 use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_f3d_native::bytes::zeros_in;
 
 use super::legacy_operand_paths::exact_legacy_class_388_scope;
 use super::shared_frames::marked_record_reference;

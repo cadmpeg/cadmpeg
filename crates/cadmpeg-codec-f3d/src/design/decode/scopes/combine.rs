@@ -4,6 +4,7 @@
 use super::draft::contains_consecutive_guid_pair;
 use super::parameter_scope::parameter_scope_payload_length;
 use super::position::operation_base_version;
+use super::shared_frames::empty_prologue_end;
 use super::shared_frames::MARKED_REFERENCE_LEN;
 use crate::design::decode::body_consumers::REMOVE_BODY_TYPE_GUID;
 use crate::design::decode::text::{fixed_guid_end, unbraced_guid};
@@ -43,7 +44,6 @@ use std::collections::HashMap;
 use std::collections::HashSet;
 
 const COMBINE_CLAUSE_LEN: usize = 12;
-const EMPTY_PROPERTY_BLOCK_LEN: usize = 4;
 const OPERATION_ENTRY_MIN_LEN: usize = 9;
 
 const COMBINE_BASE_TYPE_GUID: &str = "2EDC2536-D95B-4469-8ACA-DC07124D9C43";
@@ -313,19 +313,9 @@ fn extended_reference_prologue(bytes: &[u8], start: usize) -> Option<CombineProl
 }
 
 fn operand_list_prologue(prologue: &[u8], start: usize) -> Option<CombinePrologue> {
-    let property_block = match prologue.get(start + combine_lists::PROPERTY_PRESENCE)? {
-        0 => 0,
-        1 if View::u32_le_at(prologue, start + combine_lists::OPERATION)? == 0 => {
-            EMPTY_PROPERTY_BLOCK_LEN
-        }
-        _ => return None,
-    };
-    if prologue.get(start + combine_lists::ZERO_RUN_9..start + combine_lists::PROPERTY_PRESENCE)?
-        != [0; 9]
-    {
-        return None;
-    }
-    let mut cursor = start.checked_add(combine_lists::COMPANION_COUNT + property_block)?;
+    let operation_offset = empty_prologue_end(prologue, start)?;
+    let mut cursor =
+        operation_offset.checked_add(combine_lists::COMPANION_COUNT - combine_lists::OPERATION)?;
     let companion_limit = prologue.len().checked_sub(cursor)? / MARKED_REFERENCE_LEN;
     let companions = take_marked_records(prologue, &mut cursor, companion_limit)?;
     let shift = cursor.checked_sub(start.checked_add(combine_lists::KEEP_TOOLS)?)?;
@@ -353,9 +343,7 @@ fn operand_list_prologue(prologue: &[u8], start: usize) -> Option<CombinePrologu
     }
     Some(CombinePrologue {
         form: DesignCombineForm::OperandLists,
-        operation_offset: start
-            .checked_add(combine_lists::OPERATION)?
-            .checked_add(property_block)?,
+        operation_offset,
         keep_tools_offset: field(combine_lists::KEEP_TOOLS)?,
         lists: Some(OperandLists {
             tool_count_offset: cursor,

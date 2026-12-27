@@ -3,7 +3,6 @@
 //! operation ([spec §1.5](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#15-multi-document-archives-f3z)).
 
 use crate::container::ContainerScan;
-use crate::design::decode::scopes::shared_frames::zeros_in;
 use crate::layout::{
     external_derive_element as element, external_derive_prefix as prefix,
     external_derive_result as result,
@@ -12,6 +11,7 @@ use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::is_guid_hyphenated;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_f3d_native::bytes::{lp_ascii_filtered_view, lp_utf16_bounded_view_no_control};
 use cadmpeg_f3d_native::records::entity_header::{SegmentTypeData, DESIGN_MODULE_FUSION};
 

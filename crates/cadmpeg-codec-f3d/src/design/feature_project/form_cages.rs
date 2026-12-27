@@ -13,6 +13,7 @@ use crate::layout::{
 use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::ids::{self, native_stream};
 use cadmpeg_f3d_native::records::feature::form_evidence as native;
@@ -3274,8 +3275,7 @@ fn form_tracking_members(
             let mut cursor = at;
             *member = take_form_reference(ctx, &frame[..end], &mut cursor)?.filter(|reference| {
                 cursor == end
-                    || (matches!(reference, FormReference::Null)
-                        && frame[cursor..end].iter().all(|byte| *byte == 0))
+                    || (matches!(reference, FormReference::Null) && zeros_in(frame, cursor..end))
             });
             at = end;
         }
@@ -4578,9 +4578,7 @@ fn form_serializer_entry(
     let reference = take_form_reference(ctx, frame, &mut cursor)?;
     let valid = reference.as_ref().is_some_and(|reference| {
         if is_class_335 {
-            bytes
-                .get(cursor..next)
-                .is_some_and(|tail| tail.iter().all(|byte| *byte == 0))
+            zeros_in(bytes, cursor..next)
                 && reference
                     .local()
                     .and_then(|(surface, _)| u32::try_from(surface).ok())

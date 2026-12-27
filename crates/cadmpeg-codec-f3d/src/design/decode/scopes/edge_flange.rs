@@ -1,3 +1,4 @@
+use super::shared_frames::skip_empty_prologue;
 use super::shared_frames::zeros;
 use crate::design::decode::meta::StreamTypes;
 use crate::layout::edge_flange_full_edge_wrapper as full_layout;
@@ -25,7 +26,6 @@ use cadmpeg_ir::scalar::PositiveReal;
 
 const OPERATION_GUID: &str = "7AFA0A65-B53C-472C-ACA4-5C7C0A65001C";
 const EDGE_WRAPPER_GUID: &str = "4A557CE2-375C-4F69-AA76-2403109F1491";
-const EXTENSION_LEN: usize = 4;
 
 fn word(view: &mut View<'_>) -> Option<Located<u32>> {
     Some(Located {
@@ -305,12 +305,7 @@ fn edge_wrapper(
 /// starts at the indexed header of the scope.
 fn mitered(mut frame: View<'_>) -> Option<Located<bool>> {
     frame.skip(v7_prefix::ZERO_RUN)?;
-    zeros(&mut frame, v7_prefix::EXTENSION - v7_prefix::ZERO_RUN)?;
-    match frame.u8()? {
-        0 => {}
-        1 => zeros(&mut frame, EXTENSION_LEN)?,
-        _ => return None,
-    }
+    skip_empty_prologue(&mut frame)?;
     let offset = u64_from_index(frame.position());
     let value = match frame.u8()? {
         0 => false,

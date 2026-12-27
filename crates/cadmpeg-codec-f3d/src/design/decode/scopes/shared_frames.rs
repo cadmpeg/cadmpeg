@@ -6,8 +6,7 @@ use super::sheet_metal_rule::typed;
 use crate::design::decode::meta::StreamTypes;
 use crate::design::decode::text::fixed_relaxed_guid_text;
 use crate::design::{design_feature_family, DesignFeatureFamily};
-use crate::layout::chamfer_scope_prologue as chamfer_prologue;
-use crate::layout::fillet_scope_prologue as fillet_prologue;
+use crate::layout::indexed_design_record_header as indexed_header;
 use crate::layout::typed_fixed_extrude_scalar_frame as typed_extrude_scalar;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::u64_from_index;
@@ -15,7 +14,10 @@ use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 use cadmpeg_f3d_native::bytes::matrix_rows_at;
-use cadmpeg_f3d_native::bytes::take_reference;
+use cadmpeg_f3d_native::bytes::zeros_in;
+use cadmpeg_f3d_native::bytes::{
+    local_reference_target, take_reference, TYPED_LOCAL_REFERENCE_LEN,
+};
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
@@ -194,6 +196,7 @@ pub(in crate::design::decode) fn marked_record_reference(bytes: &[u8], at: usize
     View::u32_le_at(bytes, at + 1)
 }
 
+const COUNT_LEN: usize = 4;
 pub(super) const UNSET_LEN: usize = 4;
 
 #[derive(Clone, Copy)]
@@ -238,12 +241,7 @@ impl Members<'_> {
     }
 
     pub(super) fn run(&mut self) -> Option<Vec<u32>> {
-        let stored = self.0.u32_le()?;
-        let count = self
-            .0
-            .counted(u64::from(stored), MARKED_REFERENCE_LEN)?
-            .get();
-        (0..count).map(|_| self.reference()?.record()).collect()
+        marked_references(&mut self.0)
     }
 
     pub(super) fn unset(&mut self) -> Option<()> {
@@ -255,13 +253,7 @@ pub(in crate::design) fn extrude_operation_at(
     bytes: &[u8],
     offset: usize,
 ) -> Option<DesignExtrudeOperation> {
-    match View::u32_le_at(bytes, offset)? {
-        1 => Some(DesignExtrudeOperation::Join),
-        2 => Some(DesignExtrudeOperation::Cut),
-        3 => Some(DesignExtrudeOperation::Intersect),
-        4 => Some(DesignExtrudeOperation::NewBody),
-        _ => None,
-    }
+    DesignExtrudeOperation::from_code(View::u32_le_at(bytes, offset)?)
 }
 
 pub(super) fn located_flag(bytes: &[u8], at: usize) -> Option<Located<bool>> {
@@ -272,7 +264,7 @@ pub(super) fn located_flag(bytes: &[u8], at: usize) -> Option<Located<bool>> {
 }
 
 pub(in crate::design::decode) fn zeros(view: &mut View<'_>, count: usize) -> Option<()> {
-    all_zero(view.take(count)?)
+    zeros_in(view.take(count)?, 0..count).then_some(())
 }
 
 /// The end of the run of `len` zero bytes at `at`.
@@ -282,33 +274,73 @@ pub(in crate::design::decode) fn zero_run_end(
     len: usize,
 ) -> Option<usize> {
     let end = at.checked_add(len)?;
-    all_zero(bytes.get(at..end)?)?;
-    Some(end)
+    zeros_in(bytes, at..end).then_some(end)
 }
 
-pub(in crate::design::decode) fn zeros_in(bytes: &[u8], range: std::ops::Range<usize>) -> bool {
-    bytes.get(range).and_then(all_zero).is_some()
+pub(in crate::design::decode) fn local_reference_len(typed: bool) -> usize {
+    if typed {
+        TYPED_LOCAL_REFERENCE_LEN
+    } else {
+        MARKED_REFERENCE_LEN
+    }
 }
 
-fn all_zero(bytes: &[u8]) -> Option<()> {
-    bytes.iter().all(|byte| *byte == 0).then_some(())
-}
-
-/// A counted run of marked references, each [`MARKED_REFERENCE_LEN`] bytes.
-pub(super) fn marked_reference_run<'a>(view: &mut View<'a>) -> Option<&'a [u8]> {
+/// The entries of a counted run of local references of one spelling.
+pub(super) fn reference_run<'a>(view: &mut View<'a>, typed: bool) -> Option<&'a [u8]> {
+    let width = local_reference_len(typed);
     let stored = view.u32_le()?;
-    let count = view.counted(u64::from(stored), MARKED_REFERENCE_LEN)?.get();
-    let run = view.take(count.checked_mul(MARKED_REFERENCE_LEN)?)?;
-    run.chunks_exact(MARKED_REFERENCE_LEN)
-        .all(|entry| marked_record_reference(entry, 0).is_some())
+    let count = view.counted(u64::from(stored), width)?.get();
+    let run = view.take(count.checked_mul(width)?)?;
+    run.chunks_exact(width)
+        .all(|entry| local_reference_target(entry, 0, typed).is_some())
         .then_some(run)
 }
 
-const _: () = assert!(
-    chamfer_prologue::LEN == fillet_prologue::LEN
-        && chamfer_prologue::ZERO_RUN_9 == fillet_prologue::ZERO_RUN_9
-        && chamfer_prologue::PROLOGUE_BYTE == fillet_prologue::PROLOGUE_BYTE
-);
+/// The records that a [`reference_run`] names, and where it stores their indices.
+pub(in crate::design::decode) fn located_references(
+    view: &mut View<'_>,
+    typed: bool,
+) -> Option<Vec<Located<u32>>> {
+    let first = view.position().checked_add(COUNT_LEN)?;
+    let width = local_reference_len(typed);
+    reference_run(view, typed)?
+        .chunks_exact(width)
+        .enumerate()
+        .map(|(ordinal, entry)| {
+            Some(Located {
+                value: local_reference_target(entry, 0, typed)?,
+                offset: u64_from_index(first + ordinal * width + 1),
+            })
+        })
+        .collect()
+}
+
+/// The records that a run of marked references names.
+pub(in crate::design::decode) fn marked_references(view: &mut View<'_>) -> Option<Vec<u32>> {
+    reference_run(view, false)?
+        .chunks_exact(MARKED_REFERENCE_LEN)
+        .map(|entry| marked_record_reference(entry, 0))
+        .collect()
+}
+
+/// Pass the prologue of a record without properties: nine zero bytes, and a
+/// presence byte that is `0`, or `1` before a zero property count.
+pub(in crate::design::decode) fn skip_empty_prologue(view: &mut View<'_>) -> Option<()> {
+    zeros(view, 9)?;
+    match view.u8()? {
+        0 => Some(()),
+        1 => zeros(view, COUNT_LEN),
+        _ => None,
+    }
+}
+
+/// The position after the empty prologue of the record at `start`.
+pub(in crate::design::decode) fn empty_prologue_end(bytes: &[u8], start: usize) -> Option<usize> {
+    let mut view = View::over_retained(bytes);
+    view.seek(start.checked_add(indexed_header::LEN)?)?;
+    skip_empty_prologue(&mut view)?;
+    Some(view.position())
+}
 
 /// The frame of a `Chamfer` or `Fillet` scope of `family`, and the position
 /// after its prologue.
@@ -323,27 +355,21 @@ pub(super) fn treatment_scope_prologue<'a>(
     let start = usize::try_from(scope.byte_offset()).ok()?;
     let end = start.checked_add(usize::try_from(scope.frame_length()).ok()?)?;
     let frame = bytes.get(start..end)?;
-    let prologue_at = zero_run_end(frame, fillet_prologue::ZERO_RUN_9, 9)?;
-    let after = match *frame.get(prologue_at)? {
-        0 => fillet_prologue::LEN,
-        1 => zero_run_end(frame, fillet_prologue::LEN, 4)?,
-        _ => return None,
-    };
-    Some((frame, after))
+    Some((frame, empty_prologue_end(frame, 0)?))
 }
 
-/// Read the operation of each scope of `kind` whose record is version 1 of the
-/// type `guid`, and write it to the payload slot that `slot` selects.
+/// Read the operation of each scope of `kind` whose record has the type `guid`
+/// in `version`, and write it to the payload slot that `slot` selects.
 pub(super) fn bind_typed_scope<T>(
     scopes: &mut [DesignParameterScope],
     types: &StreamTypes<'_>,
-    (kind, guid): (DesignFeatureKind, &str),
+    (kind, guid, version): (DesignFeatureKind, &str, u32),
     read: impl Fn(&DesignParameterScope) -> Option<T>,
     slot: impl for<'a> Fn(DesignScopePayloadMut<'a>) -> Option<&'a mut Option<T>>,
 ) {
     for scope in scopes
         .iter_mut()
-        .filter(|scope| scope.kind() == kind && typed(types, scope.record_index, guid, 1))
+        .filter(|scope| scope.kind() == kind && typed(types, scope.record_index, guid, version))
     {
         let value = read(scope);
         if let Some(slot) = slot(scope.payload_mut()) {

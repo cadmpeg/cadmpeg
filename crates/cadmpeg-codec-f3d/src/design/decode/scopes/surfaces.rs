@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact surface extend, offset, boundary and stitch operation scopes.
 
-use super::shared_frames::{marked_reference_run, zeros_in, MARKED_REFERENCE_LEN};
+use super::shared_frames::{reference_run, MARKED_REFERENCE_LEN};
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_f3d_native::bytes::zeros_in;
 
 use super::shared_frames::exact_fixed_scalar;
 use super::shared_frames::marked_record_reference;
@@ -243,7 +244,7 @@ fn surface_untrim_frame<'a>(
         return None;
     }
     let mut view = View::over_retained(bytes.get(count_at..)?);
-    let groups = marked_reference_run(&mut view)?;
+    let groups = reference_run(&mut view, false)?;
     let mut cursor = count_at.checked_add(view.position())?;
     let extension_record_index = marked_record_reference(bytes, cursor)?;
     cursor = cursor.checked_add(MARKED_REFERENCE_LEN)?;

@@ -8,7 +8,6 @@ use super::point_direction::sole_start;
 use super::shared_frames::exact_fixed_scalar;
 use super::shared_frames::marked_record_reference;
 use super::shared_frames::rigid_transform_at;
-use super::shared_frames::zeros_in;
 use crate::design::decode::operands::entity_selections::{
     parse_compact_three_record_entity_selection_frame, parse_entity_selection_frame,
 };
@@ -22,6 +21,7 @@ use cadmpeg_core::decode::{bounded_len, View, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::bytes::finite_reals_at;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
+use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::patterns;
 use cadmpeg_f3d_native::records::feature::patterns::DesignCircularPatternConstruction;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Coil scopes whose driving dimensions occupy nullable reference slots.
 
+use super::super::shared_frames::extrude_operation_at;
 use super::CoilDiscriminators;
 use crate::design::decode::scopes::shared_frames::rigid_transform_at;
 use crate::layout::coil_compact_scope_discriminators as compact;
@@ -85,16 +86,14 @@ pub(super) fn read(
         _ => return None,
     };
     let operation_at = at(prologue::OPERATION)?;
-    let operation = match (
-        reference_members.len(),
-        View::u32_le_at(bytes, operation_at)?,
-    ) {
-        (10, 1) => DesignExtrudeOperation::Join,
-        (10, 2) => DesignExtrudeOperation::Cut,
-        (10, 3) => DesignExtrudeOperation::Intersect,
-        (8, 4) => DesignExtrudeOperation::NewBody,
-        _ => return None,
+    let operation = extrude_operation_at(bytes, operation_at)?;
+    let references = match operation {
+        DesignExtrudeOperation::NewBody => 8,
+        _ => 10,
     };
+    if reference_members.len() != references {
+        return None;
+    }
     let extent_at = at(compact::EXTENT)?;
     let (extent, height, pitch, revolutions) = match View::u32_le_at(bytes, extent_at)? {
         1 => (DesignCoilExtent::RevolutionsHeight, true, false, true),

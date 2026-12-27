@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::shared_frames::marked_record_reference;
-use super::shared_frames::zeros_in;
 use crate::design::decode::text::fixed_relaxed_guid_text;
 use crate::layout::reverse_normal_prefix as compact;
 use crate::layout::shifted_reverse_normal_prefix as shifted;
 use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_f3d_native::records::feature::body_ops::DesignReverseNormalOperation;
 use cadmpeg_f3d_native::records::identity::Located;
 

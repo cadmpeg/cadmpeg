@@ -4,7 +4,6 @@
 use super::face_sources::indexed_operand_headers;
 use crate::container::ContainerScan;
 use crate::design::decode::meta::StreamTypes;
-use crate::design::decode::scopes::shared_frames::zeros_in;
 use crate::design::decode::text::{design_record_id, unbraced_guid};
 use crate::layout::{
     coil_compact_face_selection_prefix as coil_face_sel,
@@ -22,6 +21,7 @@ use crate::metastream::{
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_f3d_native::bytes::{is_guid_relaxed, lp_ascii_filtered_view, lp_utf16_bounded};
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::decal::DesignRecordHeader;

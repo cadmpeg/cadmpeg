@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parameter-scope tail offset tables and rigid-group scope wire layouts.
 
+use crate::bytes::zeros_in;
 use cadmpeg_core::decode::u64_from_index;
 
 use crate::layout::thread_hole_companion_tail as thread_companion_tail;
@@ -247,10 +248,7 @@ impl OrdinaryRigidGroupTail {
     pub fn read(tail: &[u8]) -> Option<Self> {
         use crate::layout::ordinary_rigid_group_tail_76 as short;
         let target = |at| crate::bytes::local_reference_target(tail, at, false).is_some();
-        if !tail
-            .get(short::ZERO_RUN..short::STATE_BYTES)?
-            .iter()
-            .all(|byte| *byte == 0)
+        if !zeros_in(tail, short::ZERO_RUN..short::STATE_BYTES)
             || !tail
                 .get(short::STATE_BYTES..short::FIRST_REFERENCE)?
                 .iter()
@@ -274,9 +272,7 @@ impl OrdinaryRigidGroupTail {
                     .filter(|candidate| {
                         target(candidate.second_reference)
                             && target(candidate.final_reference)
-                            && tail
-                                .get(candidate.zero_tail..candidate.end)
-                                .is_some_and(|run| run.iter().all(|byte| *byte == 0))
+                            && zeros_in(tail, candidate.zero_tail..candidate.end)
                     })
             }),
         )
@@ -355,11 +351,7 @@ impl RigidGroupLayout {
         use crate::layout::assembly_alternate_rigid_group_prefix as alternate;
         use crate::layout::assembly_rigid_as_built_scope as ordinary;
         let bytes = frame.window();
-        let zero = |range: std::ops::Range<usize>| {
-            bytes
-                .get(range)
-                .is_some_and(|run| run.iter().all(|byte| *byte == 0))
-        };
+        let zero = |range| zeros_in(bytes, range);
         if self.pathless_reference == alternate::PATHLESS_LOCATOR_REFERENCE {
             zero(alternate::ZERO_RUN_8..alternate::LEADING_BLOCK_PRESENCE)
                 && bytes.get(alternate::LEADING_BLOCK_PRESENCE)

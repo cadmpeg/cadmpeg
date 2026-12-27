@@ -9,10 +9,10 @@ pub(crate) fn scan_kind(
     family::from_type_guid(guid)
 }
 
-use super::shared_frames::zeros_in;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
+use cadmpeg_f3d_native::bytes::zeros_in;
 
 use super::assembly_alignment::exact_assembly_alignment_with_types;
 use super::axial_assembly::bind_axial_assembly_operand_targets;

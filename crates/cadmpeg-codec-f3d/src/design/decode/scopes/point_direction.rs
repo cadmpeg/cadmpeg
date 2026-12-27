@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::parameter_scope::payload_prologue;
-use super::shared_frames::zeros_in;
 use super::shared_frames::{exact_indexed_header_at, rigid_transform_at};
 use crate::design::assembly::RigidGroupLocatorLayout;
 use crate::design::decode::meta::StreamTypes;
@@ -16,6 +15,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::bytes::finite_reals_at;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 use cadmpeg_f3d_native::bytes::utf16::Utf16View;
+use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_f3d_native::bytes::Reference;
 use cadmpeg_f3d_native::bytes::{take_reference, take_reference_lossless};
 use cadmpeg_f3d_native::records::feature::direction_frame::{

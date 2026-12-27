@@ -1,4 +1,5 @@
 use super::parameter_scope::ParameterScopeSources;
+use super::shared_frames::skip_empty_prologue;
 use super::sheet_metal_rule::{linked_settings_rule, local, rule_values, typed};
 use crate::design::decode::meta::StreamTypes;
 use crate::layout::{
@@ -203,14 +204,7 @@ fn operation(
         usize::try_from(scope.reference_count_offset()).ok()?,
     )?;
     frame.skip(prefix::ZERO_RUN)?;
-    if frame.take(prefix::EXTENSION - prefix::ZERO_RUN)? != [0; 9] {
-        return None;
-    }
-    match frame.u8()? {
-        0 => {}
-        1 if frame.u32_le()? == 0 => {}
-        _ => return None,
-    }
+    skip_empty_prologue(&mut frame)?;
     if frame.u8()? != 1 {
         return None;
     }

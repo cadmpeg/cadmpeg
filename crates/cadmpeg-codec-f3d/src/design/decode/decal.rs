@@ -6,12 +6,12 @@ use crate::design::decode::image::embedded_image_asset;
 use crate::design::decode::meta::stream_types_by_class_tag;
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
 use crate::design::decode::scopes::shared_frames::zero_run_end;
-use crate::design::decode::scopes::shared_frames::zeros_in;
 use crate::design::decode::scopes::shared_frames::MARKED_REFERENCE_LEN;
 use crate::loss::named_records::NamedRecords;
 use crate::metastream::next_indexed_record_offset;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
+use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_f3d_native::bytes::{typed_local_reference, TYPED_LOCAL_REFERENCE_LEN};
 
 use crate::layout::design_decal_image_asset_record as decal_asset;

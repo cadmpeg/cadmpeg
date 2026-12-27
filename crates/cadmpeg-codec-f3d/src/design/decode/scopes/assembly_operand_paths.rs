@@ -4,7 +4,6 @@
 use super::shared_frames::exact_indexed_header_at;
 use super::shared_frames::exact_same_segment_record_reference;
 use super::shared_frames::rigid_transform_at;
-use super::shared_frames::zeros_in;
 use crate::design::assembly::{
     path_keys_allow_wrapper_gap, typed_path_wrapper_gap, RigidGroupLocatorLayout,
 };
@@ -22,6 +21,7 @@ use crate::layout::captured_position_v4_path_wrapper as v4_wrapper;
 use crate::metastream::next_indexed_record_offset;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
+use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyOperandPath;
 use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyOperandPathLink;
 use cadmpeg_f3d_native::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID;
@@ -264,11 +264,9 @@ pub(super) fn version_four_wide_prefix_loss(
     }
     let at = usize::try_from(link.locator_byte_offset).ok()?;
     let word = View::u32_le_at(bytes, at.checked_add(wide_locator::PREFIX_WORD)?)?;
-    let zeros = bytes.get(
-        at.checked_add(wide_locator::ZERO_RUN_13)?
-            ..at.checked_add(wide_locator::NONZERO_RECORD_REFERENCE)?,
-    )?;
-    (!(matches!(word, 2 | 3) && zeros.iter().all(|byte| *byte == 0))).then(|| {
+    let zero_run = at.checked_add(wide_locator::ZERO_RUN_13)?
+        ..at.checked_add(wide_locator::NONZERO_RECORD_REFERENCE)?;
+    (!(matches!(word, 2 | 3) && zeros_in(bytes, zero_run))).then(|| {
         crate::loss::F3dLossCode::AssemblyLocatorPrefixFrameAssumed.note(format!(
             "Version-four locator {} uses its matrix at offset 58 as the operand frame; the unaccounted prefix is assumed to leave that frame unchanged (DR-1195).",
             link.locator_record_index,
@@ -882,7 +880,7 @@ fn exact_assembly_operand_path(
                                 });
                             }
                         }
-                        if !bytes.get(position..limit)?.iter().all(|byte| *byte == 0) {
+                        if !zeros_in(bytes, position..limit) {
                             if type_guid.is_none() || View::u32_le_at(bytes, position)? > 1 {
                                 return None;
                             }

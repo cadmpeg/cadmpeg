@@ -2,11 +2,11 @@
 //! Exact copy-paste bodies operation scopes.
 
 use super::shared_frames::marked_record_reference;
-use super::shared_frames::zeros_in;
 use crate::layout::copy_paste_bodies_scope_prefix as prefix;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::View;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
+use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_f3d_native::records::feature::body_ops;
 use cadmpeg_f3d_native::records::feature::body_ops::DesignCopyPasteBodiesOperation;
 use cadmpeg_f3d_native::records::feature::scope;

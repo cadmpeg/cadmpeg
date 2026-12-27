@@ -7,9 +7,7 @@ use super::recipe_operands::{parse_recipe_operand, RecipeOperandTerminator};
 use super::work_constructions::{recipe_envelope_end, resolve_sketch_point_selection};
 use crate::container::ContainerScan;
 use crate::design::decode::meta::stream_types_by_entity;
-use crate::design::decode::scopes::point_data::{
-    exact_point_data_construction, POINT_DATA_TYPE_GUID,
-};
+use crate::design::decode::scopes::point_data::exact_point_data_construction;
 use crate::design::decode::scopes::point_direction::{
     point_direction_carrier_at, PointDirectionBoundary,
 };
@@ -27,6 +25,7 @@ use cadmpeg_f3d_native::records::feature::work_axes::{
     DesignWorkAxisCandidate, DesignWorkAxisSource,
 };
 use cadmpeg_f3d_native::records::feature::work_geometry::joint_origin::DirectJointOriginCarrier;
+use cadmpeg_f3d_native::records::feature::work_geometry::POINT_DATA_TYPE_GUID;
 use cadmpeg_f3d_native::records::feature::work_geometry::{
     DesignWorkPointInputCarrier, POINT_DIRECTION_TYPE_GUID,
 };

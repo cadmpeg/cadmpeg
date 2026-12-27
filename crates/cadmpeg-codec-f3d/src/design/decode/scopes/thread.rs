@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact thread construction scopes and thread payloads.
 
-use super::shared_frames::zeros_in;
 use crate::layout::marked_thread_hole_companion_flags as marked_flags;
 use crate::layout::thread_compact_construction_tail as thread_compact_tail;
 use crate::layout::thread_compact_hole_owners_prefix as hole_owners;
@@ -18,6 +17,7 @@ use crate::layout::thread_standard_legacy_construction_tail as thread_standard_l
 use crate::layout::thread_standard_scope_prefix as thread_standard;
 use crate::layout::thread_standard_typed_owners_trailer as typed_owners_trailer;
 use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_f3d_native::bytes::{
     lp_utf16_bounded, typed_local_reference, TYPED_LOCAL_REFERENCE_LEN,
 };

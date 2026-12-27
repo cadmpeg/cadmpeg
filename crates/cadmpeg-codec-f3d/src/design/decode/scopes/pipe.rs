@@ -2,6 +2,7 @@
 //! Exact source framing and complete native Pipe binding.
 
 use super::point_data::exact_point_data_construction;
+use super::shared_frames::empty_prologue_end;
 use super::shared_frames::{
     exact_fixed_scalar, extrude_operation_at, marked_record_reference, MARKED_REFERENCE_LEN,
 };
@@ -10,7 +11,6 @@ use crate::design::decode::meta::{
     metadata_for_bulk_stream, scan_design_primary_frames, DesignPrimaryFrame,
 };
 use crate::layout::fixed_pipe_operation_prefix as compact;
-use crate::layout::legacy_pipe_operation_prefix as legacy;
 use crate::layout::pipe_section_frame as section_frame;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::container::ContainerRole;
@@ -336,25 +336,9 @@ pub(crate) struct PipePrefix {
 
 pub(crate) fn pipe_prefix(bytes: &[u8], start: usize) -> Option<PipePrefix> {
     let frame = bytes.get(start..)?;
-    let (hollow_at, operation_at, opaque_at) =
-        if frame.get(compact::ZERO_RUN_10..compact::IS_HOLLOW) == Some(&[0; 10]) {
-            (
-                compact::IS_HOLLOW,
-                compact::OPERATION,
-                compact::OPAQUE_POST_OPERATION,
-            )
-        } else if frame.get(legacy::ZERO_RUN_9..legacy::PREFIX_MARKER) == Some(&[0; 9])
-            && frame.get(legacy::PREFIX_MARKER) == Some(&legacy::PREFIX_MARKER_VALUE)
-            && frame.get(legacy::ZERO_RUN_4..legacy::IS_HOLLOW) == Some(&[0; 4])
-        {
-            (
-                legacy::IS_HOLLOW,
-                legacy::OPERATION,
-                legacy::OPAQUE_POST_OPERATION,
-            )
-        } else {
-            return None;
-        };
+    let hollow_at = empty_prologue_end(frame, 0)?;
+    let operation_at = hollow_at + compact::OPERATION - compact::IS_HOLLOW;
+    let opaque_at = hollow_at + compact::OPAQUE_POST_OPERATION - compact::IS_HOLLOW;
     let at = |offset: usize| u64::try_from(start.checked_add(offset)?).ok();
     let opaque: Option<[u8; 2]> = frame
         .get(opaque_at..opaque_at.checked_add(2)?)

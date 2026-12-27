@@ -4,7 +4,7 @@
 use super::point_direction::{
     point_direction_carrier_at, selector_identity, PointDirectionBoundary,
 };
-use super::shared_frames::{marked_record_reference, marked_reference_run, MARKED_REFERENCE_LEN};
+use super::shared_frames::marked_references;
 use crate::design::decode::text::fixed_relaxed_guid_text;
 use crate::layout::{surface_ruled_controls as controls, surface_ruled_scope_header as header};
 use crate::metastream::IndexedRecordOffsets;
@@ -72,15 +72,15 @@ fn ruled_surface_at(
         local_reference_target(fixed, controls::ANGLE_OWNER_REFERENCE, false)?;
     let distance_owner_record_index =
         local_reference_target(fixed, controls::DISTANCE_OWNER_REFERENCE, false)?;
-    let edge_group_record_indices = references(&mut view)?;
+    let edge_group_record_indices = marked_references(&mut view)?;
     if view.u32_le()? != 0 {
         return None;
     }
-    let auxiliary_record_indices = references(&mut view)?;
+    let auxiliary_record_indices = marked_references(&mut view)?;
     if view.u32_le()? != 0 {
         return None;
     }
-    let input_record_indices = references(&mut view)?;
+    let input_record_indices = marked_references(&mut view)?;
     let (entity_guid, after_guid) = fixed_relaxed_guid_text(bytes, view.position())
         .ok()
         .flatten()?;
@@ -115,13 +115,6 @@ fn boolean(byte: u8) -> Option<bool> {
         1 => Some(true),
         _ => None,
     }
-}
-
-fn references(view: &mut View<'_>) -> Option<Vec<u32>> {
-    marked_reference_run(view)?
-        .chunks_exact(MARKED_REFERENCE_LEN)
-        .map(|reference| marked_record_reference(reference, 0))
-        .collect()
 }
 
 pub(super) fn direction(

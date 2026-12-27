@@ -25,6 +25,13 @@ use utf16::Utf16View;
 
 pub const MIN_PROPERTY_LEN: usize = 9;
 
+/// Whether `range` lies in `bytes` and holds zero bytes alone.
+pub fn zeros_in(bytes: &[u8], range: std::ops::Range<usize>) -> bool {
+    bytes
+        .get(range)
+        .is_some_and(|run| run.iter().all(|byte| *byte == 0))
+}
+
 pub fn lp_u32_bytes_at(bytes: &[u8], offset: usize) -> Option<(&[u8], usize)> {
     let length = usize::try_from(View::u32_le_at(bytes, offset)?).ok()?;
     let start = offset.checked_add(4)?;

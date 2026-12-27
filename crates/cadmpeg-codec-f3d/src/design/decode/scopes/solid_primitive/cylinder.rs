@@ -1,5 +1,5 @@
-use crate::design::decode::scopes::shared_frames::zeros_in;
 use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_ir::transform::Transform;
 
 use super::{

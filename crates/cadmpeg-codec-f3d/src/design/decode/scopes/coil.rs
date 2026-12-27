@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact coil placements, discriminators and coil extents.
 
-use super::shared_frames::zeros_in;
+use super::shared_frames::extrude_operation_at;
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_f3d_native::bytes::zeros_in;
 
 use super::shared_frames::exact_indexed_header_at;
 use super::shared_frames::marked_record_reference;
@@ -523,20 +524,17 @@ fn fixed_lane_discriminators(
         coil_compact::OPERATION
     })?;
     let operation = match (kind, View::u32_le_at(bytes, operation_offset)?) {
-        (_, 1) if ten_reference => DesignExtrudeOperation::Join,
-        (_, 2) if ten_reference => DesignExtrudeOperation::Cut,
-        (_, 3) if ten_reference => DesignExtrudeOperation::Intersect,
-        _ if ten_reference => return None,
+        (_, code) if ten_reference => DesignExtrudeOperation::from_code(code)
+            .filter(|operation| *operation != DesignExtrudeOperation::NewBody)?,
         (&scope::DesignFeatureKind::CoilPrimitive, _)
             if !COMPACT_COIL_REFERENCE_COUNTS.contains(&reference_members.len()) =>
         {
             return None
         }
-        (&scope::DesignFeatureKind::SpirePrimitive, 1) => DesignExtrudeOperation::Join,
-        (&scope::DesignFeatureKind::SpirePrimitive, 2) => DesignExtrudeOperation::Cut,
-        (&scope::DesignFeatureKind::SpirePrimitive, 3) => DesignExtrudeOperation::Intersect,
-        (&scope::DesignFeatureKind::SpirePrimitive, 4)
-        | (&scope::DesignFeatureKind::CoilPrimitive, 1) => DesignExtrudeOperation::NewBody,
+        (&scope::DesignFeatureKind::SpirePrimitive, code) => {
+            DesignExtrudeOperation::from_code(code)?
+        }
+        (&scope::DesignFeatureKind::CoilPrimitive, 1) => DesignExtrudeOperation::NewBody,
         _ => return None,
     };
     // SpirePrimitive stores the clockwise Boolean; the compact dialect stores
@@ -757,20 +755,20 @@ fn exact_long_coil_discriminators(
     let operation_at = start
         .checked_add(coil_long::OPERATION)?
         .checked_add(shift)?;
-    let operation_value = View::u32_le_at(bytes, operation_at)?;
+    let operation = extrude_operation_at(bytes, operation_at)?;
     let left_hand_at = start
         .checked_add(coil_long::LEFT_HAND)?
         .checked_add(shift)?;
-    let operation = match (frame_length, operation_value) {
-        (450, 1) => DesignExtrudeOperation::Join,
-        (450, 2) => DesignExtrudeOperation::Cut,
-        (450, 3) => DesignExtrudeOperation::Intersect,
-        (572 | 573 | 578 | 582, 1) if matrix_form => DesignExtrudeOperation::Join,
-        (572 | 573 | 578 | 582, 2) if matrix_form => DesignExtrudeOperation::Cut,
-        (572 | 573 | 578 | 582, 3) if matrix_form => DesignExtrudeOperation::Intersect,
-        (560, 4) if matrix_form => DesignExtrudeOperation::NewBody,
-        _ => return None,
+    let new_body = operation == DesignExtrudeOperation::NewBody;
+    let admitted = match frame_length {
+        450 => !new_body,
+        572 | 573 | 578 | 582 => matrix_form && !new_body,
+        560 => matrix_form && new_body,
+        _ => false,
     };
+    if !admitted {
+        return None;
+    }
     let (section, section_offset, section_placement, section_placement_offset) = if matrix_form {
         let (placement_at, shape_at) = if frame_length == 572 {
             (

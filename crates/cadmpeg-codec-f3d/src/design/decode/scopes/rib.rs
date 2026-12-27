@@ -2,8 +2,8 @@
 //! The prefix of a `Rib` or `Web` scope (f3d.md §3.1).
 
 use super::shared_frames::located_flag;
+use super::shared_frames::located_references;
 use super::shared_frames::marked_record_reference;
-use super::shared_frames::zeros_in;
 use super::shared_frames::MARKED_REFERENCE_LEN;
 use crate::design::decode::text::fixed_relaxed_guid_text;
 use crate::layout::{
@@ -13,6 +13,7 @@ use crate::layout::{
     web_scope_head_no_block as web_no_block_head,
 };
 use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_f3d_native::records::feature::rib::{DesignRibCurve, DesignRibOperation};
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_f3d_native::records::identity::Located;
@@ -21,7 +22,6 @@ pub(super) const RIB_TYPE_GUID: &str = "3ADC8F37-EE17-4A94-AFC6-36188081F201";
 pub(super) const WEB_TYPE_GUID: &str = "0D9CECE3-B155-4796-8422-2F1F29C072AC";
 const RIB_TYPE_VERSION: u32 = 5;
 const WEB_TYPE_VERSION: u32 = 2;
-const GROUP_COUNT_LEN: usize = 4;
 const NULL_REFERENCE: u8 = 0;
 const NULL_LINK_GUID: &str = "00000000-0000-0000-0000-000000000000";
 const EXTENT_TO_NEXT: u32 = 0;
@@ -139,16 +139,13 @@ pub(super) fn decode(
         });
         cursor = cursor.checked_add(curve_entry::LEN)?;
     }
-    let count = usize::try_from(View::u32_le_at(bytes, cursor)?).ok()?;
-    cursor = cursor.checked_add(GROUP_COUNT_LEN)?;
-    if count == 0 || count.checked_mul(MARKED_REFERENCE_LEN)? > end.checked_sub(cursor)? {
+    let mut view = View::over_retained(bytes.get(..end)?);
+    view.seek(cursor)?;
+    let profile_groups = located_references(&mut view, false)?;
+    if profile_groups.is_empty() || !profile_groups.iter().all(|group| named(group.value)) {
         return None;
     }
-    let mut profile_groups = Vec::new();
-    for _ in 0..count {
-        profile_groups.push(reference(cursor)?);
-        cursor = cursor.checked_add(MARKED_REFERENCE_LEN)?;
-    }
+    cursor = view.position();
 
     let control = |offset: usize| located_flag(bytes, cursor.checked_add(offset)?);
     let flipped = control(wall::FLIPPED)?;

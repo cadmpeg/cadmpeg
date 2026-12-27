@@ -1,5 +1,5 @@
 use super::parameter_scope::ParameterScopeSources;
-use super::shared_frames::zeros;
+use super::shared_frames::skip_empty_prologue;
 use super::sheet_metal_rule::{linked_settings_rule, local, rule_values, typed, UNFOLD_GUID};
 use crate::design::decode::meta::StreamTypes;
 use crate::layout::sheet_metal_bend_line as line_layout;
@@ -36,12 +36,7 @@ pub(super) fn scope_prefix<'a>(
         usize::try_from(end).ok()?,
     )?;
     view.skip(prefix::ZERO_RUN)?;
-    zeros(&mut view, prefix::EXTENSION - prefix::ZERO_RUN)?;
-    match view.u8()? {
-        0 => {}
-        1 if view.u32_le()? == 0 => {}
-        _ => return None,
-    }
+    skip_empty_prologue(&mut view)?;
     Some(view)
 }
 
