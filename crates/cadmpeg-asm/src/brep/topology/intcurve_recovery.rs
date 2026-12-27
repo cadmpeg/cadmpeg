@@ -1130,11 +1130,6 @@ mod tests {
         }
         assert!(plane_plane_intersection(&plane(0.0), &plane(0.0), span).is_none());
     }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
 
     #[test]
     fn a_fitted_curve_does_not_depend_on_the_side_of_the_tangents() {
