@@ -397,7 +397,7 @@ mod tests {
         assert_eq!(uses.len(), both.coedges.len() + 1);
         assert_eq!(uses.last(), Some(&(&both.bodies[1].id, &wire)));
         both.loops[0].face = id("face", "missing");
-        let lost = both.loops[0].coedges().count();
+        let lost = both.loops[0].coedges().len();
         assert_eq!(both.body_edges().count(), both.coedges.len() + 1 - lost);
     }
 

@@ -155,7 +155,10 @@ pub(super) fn cage_owners(ir: &CadIr) -> HashMap<&str, CageOwner<'_>> {
         let Some(body) = body.and_then(|body| bodies.get(body.as_str()).copied()) else {
             continue;
         };
-        let cages = shell.subds().map(|id| id.as_str()).collect::<Vec<_>>();
+        let cages = shell
+            .subds()
+            .map(cadmpeg_ir::ids::SubdId::as_str)
+            .collect::<Vec<_>>();
         if cages.is_empty()
             || cages.len() != shell.members.len()
             || face_shells.contains(shell.id.as_str())
