@@ -1130,9 +1130,12 @@ const RING_OVER_CORNER: [Member; 5] = [
 
 #[test]
 fn a_ring_curve_that_a_lengthened_curve_of_the_ring_cuts_off_is_no_part_of_the_outline() {
-    for form in [Form::Counted, Form::Group] {
-        let bound = cut_beside(form, &[CUT_CORNER], &[(0, false, &RING_OVER_CORNER)]);
-        assert_middle_part_without_a_ring_curve(&bound);
+    let turned: Segment = (FORMER, (12.0, 6.0), (18.0, 6.0));
+    for former in [CUT_CORNER, turned] {
+        for form in [Form::Counted, Form::Group] {
+            let bound = cut_beside(form, &[former], &[(0, false, &RING_OVER_CORNER)]);
+            assert_middle_part_without_a_ring_curve(&bound);
+        }
     }
 }
 
@@ -1152,7 +1155,6 @@ fn two_ring_curves_off_the_outline_keep_the_native_pick() {
 
 #[test]
 fn a_ring_curve_off_the_outline_without_a_sign_of_an_edit_keeps_the_native_pick() {
-    let beside: Segment = (FORMER, (12.0, 6.0), (20.0, 6.0));
     let partly_named: [Member; 4] = [
         (UNLISTED, [1, 1]),
         (FORMER, [1, 1]),
@@ -1168,8 +1170,7 @@ fn a_ring_curve_off_the_outline_without_a_sign_of_an_edit_keeps_the_native_pick(
         (DIVIDER, [1, 1]),
     ];
     let lost: [Member; 2] = [(BOTTOM, [2, 3]), (LOST, [1, 1])];
-    let cases: [(Segment, Stored<'_>); 3] = [
-        (beside, &[(0, false, &RING_OVER_CORNER)]),
+    let cases: [(Segment, Stored<'_>); 2] = [
         (CUT_CORNER, &[(0, false, &partly_named)]),
         (CUT_CORNER, &[(0, false, &closed), (1, false, &lost)]),
     ];

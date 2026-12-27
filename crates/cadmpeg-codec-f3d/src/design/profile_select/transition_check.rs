@@ -1031,12 +1031,10 @@ fn left_by_edits(
         })
 }
 
-/// Whether every other curve of `ring` is on `outline`, which shows at one joint
-/// of two of them, `x` and `y`, that `curve` left the ring there. A curve on
-/// the line or circle of an outline curve is not on `outline`. Either the
-/// ring names the whole outline, `x` and `y` meet at the joint, and `curve`
-/// meets both, so that one of them now cuts `curve` off; or curves that no
-/// stored ring names join `x` and `y`, and `curve` no longer meets both.
+/// Whether every other curve of `ring` is on `outline`, and either the ring names
+/// the whole outline, which then closes without `curve`, or curves that no
+/// stored ring names join two curves of the ring there that `curve` no longer
+/// joins. A curve on the line or circle of an outline curve is not on `outline`.
 fn closes_without(
     curve: &SketchEntityId,
     ring: &FastSet<SketchEntityId>,
@@ -1052,7 +1050,9 @@ fn closes_without(
     let (true, Some(first)) = (is_held, first) else {
         return false;
     };
-    let is_named = outline.iter().all(|other| ring.contains(other));
+    if outline.iter().all(|other| ring.contains(other)) {
+        return true;
+    }
     let mut before = &outline[first];
     // Whether all curves since `before` have no name, if there are any.
     let mut run = None::<bool>;
@@ -1066,12 +1066,7 @@ fn closes_without(
         else {
             return false;
         };
-        let meets_both = meets_before && meets_other;
-        let left = match run {
-            None => is_named && other != before && meets_both,
-            Some(unnamed) => unnamed && !meets_both,
-        };
-        if left {
+        if run == Some(true) && !(meets_before && meets_other) {
             return true;
         }
         before = other;
