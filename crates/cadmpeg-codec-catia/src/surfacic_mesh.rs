@@ -14,6 +14,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::{
     Meshed, Tessellation, TessellationId, TessellationMesh, TessellationTriangleGroup,
 };
+use cadmpeg_ir::topology::owners::loop_bodies;
 use cadmpeg_ir::topology::Face;
 
 use crate::display_mesh::TopologyIndex;
@@ -986,11 +987,7 @@ pub(crate) fn vertex_boxes(ir: &CadIr) -> VertexBoxes {
         };
     }
     let faces = geometry.body_owners().of_faces(&geometry.faces);
-    let loops: HashMap<_, _> = geometry
-        .loops
-        .iter()
-        .filter_map(|ring| Some((&ring.id, *faces.get(&ring.face)?)))
-        .collect();
+    let loops = loop_bodies(&faces, &geometry.loops);
     let ends: HashMap<_, _> = geometry
         .edges
         .iter()

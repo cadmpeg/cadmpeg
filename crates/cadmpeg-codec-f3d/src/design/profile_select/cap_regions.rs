@@ -53,12 +53,12 @@ use crate::design::geometry::{
     profile_loop_contains_points, AtomicSketchRegion, ProfileGeometryWork,
 };
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
-use cadmpeg_f3d_native::history_records::keyed_rows::{KeyedRows, Several};
+use cadmpeg_f3d_native::history_records::keyed_rows::{sole_owners, KeyedRows, Several};
 use cadmpeg_f3d_native::history_records::{
     AsmDeltaState, AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalCurveAxis,
     AsmHistoricalCylinder, AsmHistoricalEdge, AsmHistoricalEdgeSample,
-    AsmHistoricalOptionalCarrierBinding, AsmHistoricalPlane, AsmHistoricalPoint,
-    AsmHistoricalRelation, AsmHistoricalTopology, AsmHistoricalTransition, AsmHistory,
+    AsmHistoricalOptionalCarrierBinding, AsmHistoricalPlane, AsmHistoricalTopology,
+    AsmHistoricalTransition, AsmHistory,
 };
 
 const ARC_SEGMENTS: u32 = 64;
@@ -1525,15 +1525,10 @@ pub(super) struct HistoricalTopologyIndex<'a> {
     face_surfaces: KeyedRows<'a, AsmHistoricalCarrierBinding>,
     surface_planes: KeyedRows<'a, AsmHistoricalPlane>,
     surface_cylinders: KeyedRows<'a, AsmHistoricalCylinder>,
-    face_loops: KeyedRows<'a, AsmHistoricalRelation>,
-    loop_coedges: KeyedRows<'a, AsmHistoricalRelation>,
-    coedges: KeyedRows<'a, AsmHistoricalCoedge>,
-    edge_vertices: KeyedRows<'a, AsmHistoricalEdge>,
+    points: cadmpeg_f3d_native::history_records::face_points::FacePoints<'a>,
     edge_curves: KeyedRows<'a, AsmHistoricalOptionalCarrierBinding>,
     edge_samples: KeyedRows<'a, AsmHistoricalEdgeSample>,
     curve_axes: KeyedRows<'a, AsmHistoricalCurveAxis>,
-    vertex_points: KeyedRows<'a, AsmHistoricalCarrierBinding>,
-    point_positions: KeyedRows<'a, AsmHistoricalPoint>,
     loop_owner_face: std::cell::OnceCell<FastMap<i64, Option<i64>>>,
     coedges_by_edge: std::cell::OnceCell<CoedgesByEdge<'a>>,
 }
@@ -1545,15 +1540,10 @@ impl<'a> HistoricalTopologyIndex<'a> {
             face_surfaces: KeyedRows::new(&topology.face_surfaces),
             surface_planes: KeyedRows::new(&topology.surface_planes),
             surface_cylinders: KeyedRows::new(&topology.surface_cylinders),
-            face_loops: KeyedRows::new(&topology.face_loops),
-            loop_coedges: KeyedRows::new(&topology.loop_coedges),
-            coedges: KeyedRows::new(&topology.coedge_topology),
-            edge_vertices: KeyedRows::new(&topology.edge_vertices),
+            points: cadmpeg_f3d_native::history_records::face_points::FacePoints::new(topology),
             edge_curves: KeyedRows::new(&topology.edge_curves),
             edge_samples: KeyedRows::new(&topology.edge_samples),
             curve_axes: KeyedRows::new(&topology.curve_axes),
-            vertex_points: KeyedRows::new(&topology.vertex_points),
-            point_positions: KeyedRows::new(&topology.point_positions),
             loop_owner_face: std::cell::OnceCell::new(),
             coedges_by_edge: std::cell::OnceCell::new(),
         }
@@ -1577,17 +1567,15 @@ impl<'a> HistoricalTopologyIndex<'a> {
     }
 
     pub(super) fn face_loops(&self, face: i64) -> Result<Option<&'a [i64]>, Several> {
-        let relation = self.face_loops.at_most_one(face)?;
-        Ok(relation.map(|relation| relation.member_refs.as_slice()))
+        self.points.boundaries().face_loops(face)
     }
 
     pub(super) fn loop_coedges(&self, loop_id: i64) -> Result<Option<&'a [i64]>, Several> {
-        let relation = self.loop_coedges.at_most_one(loop_id)?;
-        Ok(relation.map(|relation| relation.member_refs.as_slice()))
+        self.points.boundaries().loop_coedges(loop_id)
     }
 
     fn coedge_by_id(&self, coedge: i64) -> Result<Option<&'a AsmHistoricalCoedge>, Several> {
-        self.coedges.at_most_one(coedge)
+        self.points.boundaries().coedge(coedge)
     }
 
     fn edge_curve(
@@ -1598,7 +1586,7 @@ impl<'a> HistoricalTopologyIndex<'a> {
     }
 
     fn edge_vertices(&self, edge: i64) -> Result<Option<&'a AsmHistoricalEdge>, Several> {
-        self.edge_vertices.at_most_one(edge)
+        self.points.edge_vertices(edge)
     }
 
     fn curve_axis(&self, curve: i64) -> Result<Option<&'a AsmHistoricalCurveAxis>, Several> {
@@ -1606,21 +1594,18 @@ impl<'a> HistoricalTopologyIndex<'a> {
     }
 
     fn loop_owner_face(&self) -> &FastMap<i64, Option<i64>> {
-        self.loop_owner_face.get_or_init(|| {
-            use std::hash::BuildHasherDefault;
-            let mut map = FastMap::with_capacity_and_hasher(
-                self.topology.face_loops.len(),
-                BuildHasherDefault::default(),
-            );
-            let owners = self.topology.face_loops.iter().flat_map(|relation| {
-                relation
-                    .member_refs
-                    .iter()
-                    .map(|&loop_id| (loop_id, relation.owner_ref))
-            });
-            cadmpeg_core::decode::extend_unique(&mut map, owners);
-            map
-        })
+        self.loop_owner_face
+            .get_or_init(|| sole_owners(&self.topology.face_loops))
+    }
+
+    /// The faces that use `edge`, one for each coedge. `None` for a coedge
+    /// whose loop has no sole face.
+    fn edge_faces(&self, edge: i64) -> impl Iterator<Item = Option<i64>> + '_ {
+        let owners = self.loop_owner_face();
+        let coedges = self.coedges_by_edge().get(edge).unwrap_or_default();
+        coedges
+            .iter()
+            .map(|row| owners.get(&row.owner_loop).copied().flatten())
     }
 
     fn coedges_by_edge(&self) -> &CoedgesByEdge<'a> {
@@ -1782,10 +1767,7 @@ pub(super) fn oriented_loops(
     index: &HistoricalTopologyIndex<'_>,
     face: i64,
 ) -> Option<Vec<Vec<(i64, Point3, Point3)>>> {
-    let position = |vertex: i64| -> Option<Point3> {
-        let point = index.vertex_points.sole(vertex)?.carrier;
-        Some(index.point_positions.sole(point)?.position)
-    };
+    let position = |vertex: i64| -> Option<Point3> { index.points.sole_vertex_position(vertex) };
     let mut loops = Vec::new();
     let mut edges_seen = 0usize;
     for loop_ in index.face_loops(face).ok()?? {
@@ -1796,11 +1778,8 @@ pub(super) fn oriented_loops(
         }
         let mut ends = Vec::with_capacity(coedges.len());
         for coedge in coedges {
-            ends.push(
-                index
-                    .edge_vertices
-                    .sole(index.coedges.sole(*coedge)?.edge)?,
-            );
+            let edge = index.points.boundaries().coedges.sole(*coedge)?.edge;
+            ends.push(index.points.edge_vertices(edge).ok()??);
         }
         loops.push(oriented_steps(&ends, position)?);
     }
@@ -1881,17 +1860,14 @@ fn edge_piece(
         }
     }
     let mut surfaces = Vec::new();
-    if let Some(coedges) = index.coedges_by_edge().get(edge) {
-        let loop_owners = index.loop_owner_face();
-        for row in coedges {
-            let owner = loop_owners.get(&row.owner_loop).copied().flatten()?;
-            if owner == face {
-                continue;
-            }
-            let surface = index.face_surface(owner).ok()??;
-            if !surfaces.contains(&surface) {
-                surfaces.push(surface);
-            }
+    for owner in index.edge_faces(edge) {
+        let owner = owner?;
+        if owner == face {
+            continue;
+        }
+        let surface = index.face_surface(owner).ok()??;
+        if !surfaces.contains(&surface) {
+            surfaces.push(surface);
         }
     }
     let mut cylinders = surfaces
