@@ -523,7 +523,8 @@ fn a_cone_reports_the_offset_construction_that_its_chart_does_not_state() {
     assert_eq!(
         notes
             .iter()
-            .filter(|note| note.code.local_code() == "geometry.b5-cone-offset-not-transferred")
+            .filter(|note| note.code
+                == crate::loss::CatiaLossCode::GeometryB5ConeOffsetNotTransferred.kind())
             .count(),
         1
     );

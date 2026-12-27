@@ -164,7 +164,14 @@ fn a_stream_with_two_topology_graphs_reports_that_no_graph_is_selected() {
     .expect("resolve the topology runs");
     assert_eq!(runs, 2);
     assert!(graph.is_none());
-    assert_eq!(refusal.take_notes().len(), 1);
+    assert_eq!(
+        refusal
+            .take_notes()
+            .iter()
+            .map(|note| note.code.clone())
+            .collect::<Vec<_>>(),
+        [crate::loss::CatiaLossCode::TopologyB5GraphAmbiguous.kind()]
+    );
 }
 
 #[test]

@@ -1086,12 +1086,7 @@ fn a_surface_that_no_face_of_the_result_uses_is_reported() {
     let geometry = &result.ir().geometry;
     assert_eq!((geometry.faces.len(), geometry.surfaces.len()), (2, 2));
     assert_eq!(
-        result
-            .report()
-            .losses
-            .iter()
-            .filter(|loss| loss.code.local_code() == "geometry.e5-surface-unused")
-            .count(),
+        charges(&result, crate::loss::CatiaLossCode::GeometryE5SurfaceUnused),
         1
     );
 }
