@@ -265,7 +265,10 @@ pub(super) fn check_annotations(
                 let mut fields = match entity {
                     NativeEntity::Product(product) => product.fields()?,
                     NativeEntity::Source(source) => {
-                        serde_json::Map::from_iter([("links".to_owned(), source.links().into())])
+                        let links = source.links();
+                        let stated =
+                            (!links.is_empty()).then(|| ("links".to_owned(), links.into()));
+                        serde_json::Map::from_iter(stated)
                     }
                 };
                 fields.insert("id".to_owned(), id.into());

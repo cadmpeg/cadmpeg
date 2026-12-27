@@ -280,6 +280,45 @@ fn a_native_record_links_no_neutral_record_while_a_stub_may() {
     );
 }
 
+#[test]
+fn a_field_path_of_a_stub_names_its_id_or_a_link_that_it_holds() {
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+    let cube = unit_cube().unwrap();
+    let face = cube.geometry.faces[0].id.as_str().to_owned();
+    let mut wire = json::to_value(&cube).unwrap();
+    wire["native"] = cadmpeg_core::json!({"test": {"unknowns": [
+        {"id": "test:source:unknown#linked", "links": [face]},
+        {"id": "test:source:unknown#plain", "links": []}
+    ]}});
+    let ir = crate::CadIr::from_json(&wire.to_string()).unwrap();
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    for (id, path, resolves) in [
+        ("test:source:unknown#linked", "id", true),
+        ("test:source:unknown#linked", "links", true),
+        ("test:source:unknown#linked", "links.0", true),
+        ("test:source:unknown#linked", "links.1", false),
+        ("test:source:unknown#linked", "offset", false),
+        ("test:source:unknown#plain", "id", true),
+        ("test:source:unknown#plain", "links", false),
+    ] {
+        let mut builder = crate::AnnotationBuilder::new();
+        builder.derived(id, path).unwrap();
+        let all_ids = super::BorrowedIdentities::build(|add| add(id, ()));
+        let mut findings = Vec::new();
+        check_annotations(
+            &ctx,
+            crate::native::view::NativeView::new(&ir, None),
+            &builder.build(),
+            &all_ids,
+            &mut findings,
+        )
+        .unwrap();
+        assert_eq!(findings.is_empty(), resolves, "{id} {path}: {findings:?}");
+    }
+}
+
 fn cube_with_vertex_state() -> (crate::CadIr, crate::design::ids::EvaluationId) {
     use crate::design::evaluation::{
         Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,

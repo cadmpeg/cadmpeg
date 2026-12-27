@@ -232,13 +232,13 @@ fn integer_attributes_that_spell_text_are_cleared() {
         &Tokens::default(),
         &mut BTreeMap::new(),
     );
-    let numbers = |index: usize| -> Vec<_> {
-        let values = value["attributes"][index]["values"].as_array().unwrap();
-        values
-            .iter()
-            .filter_map(|item| item.as_object()?.values().find_map(Value::as_u64))
-            .collect()
-    };
-    assert_eq!(numbers(0), [0; 4]);
-    assert_eq!(numbers(1), [5, 7]);
+    fn numbers(value: &Value) -> Vec<u64> {
+        match value {
+            Value::Array(items) => items.iter().flat_map(numbers).collect(),
+            Value::Object(fields) => fields.values().flat_map(numbers).collect(),
+            value => value.as_u64().into_iter().collect(),
+        }
+    }
+    assert_eq!(numbers(&value["attributes"][0]), [0; 4]);
+    assert_eq!(numbers(&value["attributes"][1]), [5, 7]);
 }
