@@ -53,6 +53,7 @@ pub(super) mod resolution_rules;
 mod revolve_rings;
 pub(super) mod selection_fixtures;
 mod spatial_transition;
+mod turned_bodies;
 mod typed_regions;
 mod unnamed_split;
 mod unprofiled_curves;
