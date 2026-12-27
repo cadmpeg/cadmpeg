@@ -61,9 +61,19 @@ pub(crate) fn load_resolved_artifact(
     catalog: &InputCatalog,
     path: &Path,
     options: &DecodeOptions,
-    resolved: ResolvedFile<'_>,
+    mut resolved: ResolvedFile<'_>,
 ) -> Result<LoadedDocument, ApplicationError> {
-    let document = load_with_resolved(catalog, path, options, resolved, None, DigestReaders::Any)?;
+    use std::io::Seek as _;
+    resolved
+        .file
+        .seek(std::io::SeekFrom::Start(0))
+        .with_context(|| format!("rewinding {}", path.display()))?;
+    resolved.prefix.clear();
+    let companions = companions::Directory::beside(path);
+    let arena = DecodeArena::new();
+    let ctx =
+        DecodeContext::new(&arena, &options.policy, options.demand).with_companions(&companions);
+    let document = load_with_resolved(catalog, path, options, ctx, resolved, DigestReaders::Any)?;
     print_load_notice(path, &document);
     Ok(document)
 }
@@ -143,6 +153,10 @@ fn load(
     let arena = DecodeArena::new();
     let ctx =
         DecodeContext::new(&arena, &options.policy, options.demand).with_companions(&companions);
+    let ctx = match spool {
+        Some(spool) => ctx.with_spool(spool),
+        None => ctx,
+    };
     let mut file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
     let prefix =
         cadmpeg_container::compound::read_detection_prefix(&ctx, &mut file, DETECTION_PREFIX_LEN)
@@ -159,12 +173,12 @@ fn load(
         catalog,
         path,
         options,
+        ctx,
         ResolvedFile {
             file,
             prefix,
             source: resolved,
         },
-        spool,
         readers,
     )
 }
@@ -173,8 +187,8 @@ fn load_with_resolved(
     catalog: &InputCatalog,
     path: &Path,
     options: &DecodeOptions,
+    ctx: DecodeContext<'_>,
     resolved: ResolvedFile<'_>,
-    spool: Option<&PayloadSpool>,
     readers: DigestReaders,
 ) -> Result<LoadedDocument, ApplicationError> {
     let ResolvedFile {
@@ -182,14 +196,6 @@ fn load_with_resolved(
         mut prefix,
         source: resolved,
     } = resolved;
-    let companions = companions::Directory::beside(path);
-    let arena = DecodeArena::new();
-    let ctx =
-        DecodeContext::new(&arena, &options.policy, options.demand).with_companions(&companions);
-    let ctx = match spool {
-        Some(spool) => ctx.with_spool(spool),
-        None => ctx,
-    };
     match resolved {
         ResolvedSource::Native { codec, selection } => {
             let format_id = codec.id();
