@@ -19,6 +19,7 @@ use crate::application::document::{LoadOrigin, LoadedDocument};
 use crate::application::refusal::{ApplicationError, ConversionRefusal};
 
 pub(crate) mod companions;
+pub(crate) mod components;
 
 pub(crate) fn detection_failure(error: &ResolveSourceError) -> anyhow::Error {
     anyhow!("{error}; pass --input-format")

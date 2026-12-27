@@ -504,7 +504,7 @@ pub(crate) fn prepare_opened(
     policy: &ConversionPolicy,
 ) -> Result<PreparedConversion, ApplicationError> {
     let OpenedConversion {
-        document,
+        mut document,
         spool,
         destination,
         assets,
@@ -516,6 +516,16 @@ pub(crate) fn prepare_opened(
         target
             .admit_edit(edit)
             .map_err(|error| error.with_load(&document))?;
+    }
+    let format = target.selection.format;
+    if format != Format::Cadir
+        && document
+            .ir
+            .source
+            .as_ref()
+            .is_some_and(|source| source.format() != format.name().as_str())
+    {
+        loader::components::place(inputs, source.path, &source.options, &mut document)?;
     }
     let validation = match validate_loaded_with_demand(
         inputs,
