@@ -3,7 +3,7 @@
 
 use std::io::Read;
 
-use cadmpeg_core::decode::{DecodeContext, ExpandSpec, ExpandWriter, View};
+use cadmpeg_core::decode::{u64_from_index, DecodeContext, ExpandSpec, ExpandWriter, View};
 use cadmpeg_core::CodecError;
 use flate2::bufread::MultiGzDecoder;
 use flate2::read::DeflateDecoder;
@@ -43,10 +43,20 @@ fn inflate_zlib_writer<'ctx, 'a>(
     source: View<'_>,
     spec: ExpandSpec,
 ) -> Result<(ExpandWriter<'ctx, 'a>, usize), CodecError> {
-    let input = source.window();
-    let mut admitted_input = input.len().min(INFLATE_CHUNK);
-    let mut decoder = Decompress::new(true);
     let mut writer = ctx.begin_expand(spec)?;
+    let consumed = inflate_stream(source.window(), true, |chunk| writer.write(chunk))?;
+    Ok((writer, consumed))
+}
+
+/// Gives the expansion of the zlib or raw-DEFLATE member that starts `input` to
+/// `write`, in order, and returns the length of the member.
+fn inflate_stream(
+    input: &[u8],
+    zlib: bool,
+    mut write: impl FnMut(&[u8]) -> Result<(), CodecError>,
+) -> Result<usize, CodecError> {
+    let name = if zlib { "zlib" } else { "raw-DEFLATE" };
+    let mut decoder = Decompress::new(zlib);
     let mut chunk = [0_u8; INFLATE_CHUNK];
     let mut source_offset = 0usize;
     loop {
@@ -56,16 +66,15 @@ fn inflate_zlib_writer<'ctx, 'a>(
             .checked_add(INFLATE_CHUNK)
             .ok_or_else(|| CodecError::Malformed("zlib input overflow".into()))?
             .min(input.len());
-        if source_end > admitted_input {
-            admitted_input = source_end;
-        }
         let status = decoder
             .decompress(
                 &input[source_offset..source_end],
                 &mut chunk,
                 FlushDecompress::None,
             )
-            .map_err(|error| CodecError::malformed(format_args!("invalid zlib member: {error}")))?;
+            .map_err(|error| {
+                CodecError::malformed(format_args!("invalid {name} member: {error}"))
+            })?;
         let consumed = usize::try_from(decoder.total_in() - before_in)
             .map_err(|_| CodecError::Malformed("zlib input overflow".into()))?;
         source_offset = source_offset
@@ -73,15 +82,17 @@ fn inflate_zlib_writer<'ctx, 'a>(
             .ok_or_else(|| CodecError::Malformed("zlib input overflow".into()))?;
         let produced = usize::try_from(decoder.total_out() - before_out)
             .map_err(|_| CodecError::Malformed("zlib output overflow".into()))?;
-        writer.write(&chunk[..produced])?;
+        write(&chunk[..produced])?;
         if status == Status::StreamEnd {
             break;
         }
         if consumed == 0 && produced == 0 {
-            return Err(CodecError::Malformed("truncated zlib member".into()));
+            return Err(CodecError::malformed(format_args!(
+                "truncated {name} member"
+            )));
         }
     }
-    Ok((writer, source_offset))
+    Ok(source_offset)
 }
 
 const DCL_LITERAL_RUNS: [u8; 98] = [
@@ -276,14 +287,45 @@ impl<'ctx, 'a> DclOutput<'ctx, 'a> {
     }
 }
 
+/// Why the one zlib member of a span did not inflate.
+#[derive(Debug)]
+pub enum ExactZlibError {
+    /// The member itself is refused.
+    Member(CodecError),
+    /// The member ends before its span does.
+    Trailing {
+        /// Bytes of the span.
+        declared: usize,
+        /// Bytes of the member.
+        actual: usize,
+    },
+}
+
+impl From<CodecError> for ExactZlibError {
+    fn from(error: CodecError) -> Self {
+        Self::Member(error)
+    }
+}
+
+impl From<ExactZlibError> for CodecError {
+    fn from(error: ExactZlibError) -> Self {
+        match error {
+            ExactZlibError::Member(error) => error,
+            ExactZlibError::Trailing { .. } => {
+                Self::Malformed("compressed member does not exhaust its declared input".into())
+            }
+        }
+    }
+}
+
 /// Inflates the one zlib member that fills `source`. Truncation and bytes after
 /// the member's end are errors. `spec` is the stated expanded size, if any.
 pub fn inflate_zlib_exact<'a>(
     ctx: &DecodeContext<'a>,
     source: View<'_>,
     spec: ExpandSpec,
-) -> Result<View<'a>, CodecError> {
-    filling_zlib_writer(ctx, source, spec)?.finalize()
+) -> Result<View<'a>, ExactZlibError> {
+    Ok(filling_zlib_writer(ctx, source, spec)?.finalize()?)
 }
 
 /// [`inflate_zlib_exact`] into an owned buffer.
@@ -291,22 +333,48 @@ pub fn inflate_zlib_exact_owned(
     ctx: &DecodeContext<'_>,
     source: View<'_>,
     spec: ExpandSpec,
-) -> Result<Vec<u8>, CodecError> {
-    filling_zlib_writer(ctx, source, spec)?.finalize_owned()
+) -> Result<Vec<u8>, ExactZlibError> {
+    Ok(filling_zlib_writer(ctx, source, spec)?.finalize_owned()?)
 }
 
 fn filling_zlib_writer<'ctx, 'a>(
     ctx: &'ctx DecodeContext<'a>,
     source: View<'_>,
     spec: ExpandSpec,
-) -> Result<ExpandWriter<'ctx, 'a>, CodecError> {
+) -> Result<ExpandWriter<'ctx, 'a>, ExactZlibError> {
     let (writer, consumed) = inflate_zlib_writer(ctx, source, spec)?;
-    if consumed != source.window().len() {
-        return Err(CodecError::Malformed(
-            "zlib member does not exhaust its declared input".into(),
-        ));
-    }
+    member_fills(source.window(), consumed)?;
     Ok(writer)
+}
+
+fn member_fills(span: &[u8], actual: usize) -> Result<(), ExactZlibError> {
+    let declared = span.len();
+    if actual != declared {
+        return Err(ExactZlibError::Trailing { declared, actual });
+    }
+    Ok(())
+}
+
+/// Gives the expansion of the one zlib or raw-DEFLATE member that fills `source`
+/// to `sink`, in order, without a decode context. An expansion past `limit`
+/// bytes is an error.
+pub fn inflate_exact_into(
+    source: &[u8],
+    zlib: bool,
+    limit: u64,
+    mut sink: impl FnMut(&[u8]),
+) -> Result<(), ExactZlibError> {
+    let mut left = limit;
+    let consumed = inflate_stream(source, zlib, |chunk| {
+        left = left
+            .checked_sub(u64_from_index(chunk.len()))
+            .ok_or_else(|| {
+                CodecError::malformed(format_args!("member expands past {limit} bytes"))
+            })?;
+        sink(chunk);
+        Ok(())
+    })?;
+    member_fills(source, consumed)
 }
 
 /// Inflates exactly one Zstandard data frame through the shared bounded decoder.
@@ -403,7 +471,7 @@ pub(crate) fn deflate_writer<'ctx, 'a>(
     let mut decoder = DeflateDecoder::new(source.window());
     let mut writer = ctx.begin_expand(spec)?;
     write_chunks(&mut writer, |chunk| decoder.read(chunk).map_err(&invalid))?;
-    let whole = cadmpeg_core::decode::u64_from_index(source.window().len());
+    let whole = u64_from_index(source.window().len());
     Ok((writer, decoder.total_in() == whole))
 }
 
@@ -459,9 +527,7 @@ pub fn expand_zstd_member_owned(
     spec: ExpandSpec,
     crc32: u32,
 ) -> Result<Vec<u8>, CodecError> {
-    let mut source = ctx.begin_expand(ExpandSpec::Exact(cadmpeg_core::decode::u64_from_index(
-        stored.len(),
-    )))?;
+    let mut source = ctx.begin_expand(ExpandSpec::Exact(u64_from_index(stored.len())))?;
     source.write(stored)?;
     let bytes = zstd_writer(ctx, source.finalize()?, spec)?.finalize_owned()?;
     if crc32fast::hash(&bytes) != crc32 {
@@ -483,8 +549,9 @@ mod tests {
     use flate2::{write::DeflateEncoder, write::ZlibEncoder, Compression};
 
     use super::{
-        expand_zstd_member_owned, inflate_deflate, inflate_deflate_owned, inflate_zlib_exact,
-        inflate_zlib_exact_owned, inflate_zlib_member, inflate_zlib_member_owned,
+        expand_zstd_member_owned, inflate_deflate, inflate_deflate_owned, inflate_exact_into,
+        inflate_zlib_exact, inflate_zlib_exact_owned, inflate_zlib_member,
+        inflate_zlib_member_owned, ExactZlibError,
     };
 
     mod chunks;
@@ -559,18 +626,66 @@ mod tests {
 
     #[test]
     fn exact_inflate_rejects_trailing_bytes() {
-        let mut compressed = zlib_of(b"one member");
+        let valid = zlib_of(b"one member");
+        let mut compressed = valid.clone();
         compressed.extend_from_slice(b"suffix");
         with_root(&compressed, &DecodePolicy::default(), |ctx, root| {
             assert!(matches!(
                 inflate_zlib_exact(ctx, root, ExpandSpec::Unknown),
-                Err(CodecError::Malformed(_))
+                Err(ExactZlibError::Trailing { declared, actual })
+                    if declared == compressed.len() && actual == valid.len()
             ));
             assert!(matches!(
                 inflate_zlib_exact_owned(ctx, root, ExpandSpec::Exact(10)),
-                Err(CodecError::Malformed(_))
+                Err(ExactZlibError::Trailing { declared, actual })
+                    if declared == compressed.len() && actual == valid.len()
             ));
         });
+        assert!(matches!(
+            inflate_exact_into(&compressed, true, 10, |_| ()),
+            Err(ExactZlibError::Trailing { declared, actual })
+                if declared == compressed.len() && actual == valid.len()
+        ));
+    }
+
+    fn expanded(stream: &[u8], zlib: bool, limit: u64) -> Result<Vec<u8>, ExactZlibError> {
+        let mut bytes = Vec::new();
+        inflate_exact_into(stream, zlib, limit, |chunk| bytes.extend_from_slice(chunk))?;
+        Ok(bytes)
+    }
+
+    #[test]
+    fn a_stream_expands_in_chunks_to_its_bytes() {
+        let bytes = (0..=255_u8).cycle().take(200_000).collect::<Vec<_>>();
+        for (stream, empty, zlib) in [
+            (deflate_of(&bytes), deflate_of(&[]), false),
+            (zlib_of(&bytes), zlib_of(&[]), true),
+        ] {
+            assert_eq!(expanded(&stream, zlib, 200_000).expect("stream"), bytes);
+            assert!(expanded(&empty, zlib, 0).expect("no bytes").is_empty());
+        }
+    }
+
+    #[test]
+    fn a_stream_that_overruns_truncates_or_trails_is_refused() {
+        let bytes = vec![7_u8; 100_000];
+        for (stream, zlib) in [(deflate_of(&bytes), false), (zlib_of(&bytes), true)] {
+            for (refused, limit) in [
+                (&stream[..], 99_999),
+                (&stream[..stream.len() - 1], 100_000),
+                (b"\xff\xff\xff", 100_000),
+            ] {
+                assert!(matches!(
+                    expanded(refused, zlib, limit),
+                    Err(ExactZlibError::Member(CodecError::Malformed(_)))
+                ));
+            }
+            let trailing = [&stream[..], &[0]].concat();
+            assert!(matches!(
+                expanded(&trailing, zlib, 100_000),
+                Err(ExactZlibError::Trailing { actual, .. }) if actual == stream.len()
+            ));
+        }
     }
 
     #[test]
@@ -590,7 +705,7 @@ mod tests {
             );
             assert!(matches!(
                 inflate_zlib_exact_owned(ctx, root, ExpandSpec::Exact(9)),
-                Err(CodecError::Malformed(_))
+                Err(ExactZlibError::Member(CodecError::Malformed(_)))
             ));
         });
     }

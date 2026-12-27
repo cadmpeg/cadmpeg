@@ -29,7 +29,7 @@ use cadmpeg_ir::native::NativeToken;
 use cadmpeg_core::container::ContainerRole;
 
 use cadmpeg_asm::brep::annotations::annotate;
-use cadmpeg_asm::brep::loss::{AsmLoss, KindCounts, RetainedKind};
+use cadmpeg_asm::brep::loss::{settle_losses, AsmLoss, KindCounts};
 use cadmpeg_asm::brep::transfer::{transfer_typed, AsmTransferRemainder};
 use cadmpeg_core::decode::ArenaClass;
 use cadmpeg_core::decode::{DecodeContext, DecodeDepth, Product};
@@ -5953,31 +5953,17 @@ impl SelectedBreps {
         } else {
             (256 << 20, 128 << 20)
         };
-        let mut wave_ranges = Vec::new();
-        let mut pos = 0;
-        while pos < breps.len() {
-            let mut end = pos + 1;
-            let mut weight = breps[pos].uncompressed_len;
-            while end < breps.len() {
-                let next_w = breps[end].uncompressed_len;
-                let Some(sum) = weight.checked_add(next_w) else {
-                    break;
-                };
-                if sum > wave_bytes {
-                    break;
-                }
-                weight = sum;
-                end += 1;
-            }
-            wave_ranges.push(pos..end);
-            pos = end;
-        }
+        let waves: Vec<_> =
+            cadmpeg_core::decode::wave_ranges(breps, usize::MAX, wave_bytes, |brep| {
+                brep.uncompressed_len
+            })
+            .collect();
         let schedule = cadmpeg_core::decode::ForkOptions {
             workers,
             max_inflight_weight: Some(inflight_bytes),
         };
-        if wave_ranges.len() == 1 {
-            let wave = &breps[wave_ranges[0].clone()];
+        if let [range] = waves.as_slice() {
+            let wave = &breps[range.clone()];
             let (forks, wave_pending) = ctx.fork_each_with_beside(
                 schedule,
                 wave,
@@ -6019,7 +6005,7 @@ impl SelectedBreps {
             });
             let mut all_committed = true;
             let mut wave_err = None;
-            for range in wave_ranges {
+            for range in waves {
                 let wave = &breps[range];
                 let forks = ctx.fork_each_with(
                     schedule,
@@ -6509,18 +6495,22 @@ fn source_attributes_and_tolerances(
                     attributes.insert("save_date".to_owned(), copy);
                 }
             }
-            crate::report::admit_kernel_tolerances(h, &mut tolerances);
+            h.state_tolerances(&mut tolerances);
         }
     }
 
     (attributes, tolerances)
 }
 
-fn kernel_loss(loss: &AsmLoss<'_>) -> Option<cadmpeg_ir::report::loss::LossNote> {
+fn kernel_loss(loss: &AsmLoss<'_>) -> cadmpeg_ir::report::loss::LossNote {
     let (code, message) = match loss {
-        AsmLoss::RecordRetained(
-            RetainedKind::Vertex | RetainedKind::Shell | RetainedKind::Unnamed,
-        ) => (F3dLossCode::SolvedRecordUntyped, format!("{loss}.")),
+        AsmLoss::RecordRetained(_)
+        | AsmLoss::SurfaceCacheUntyped { .. }
+        | AsmLoss::SurfaceFieldsUnprojected { .. }
+        | AsmLoss::UseCurveIntervalInvalid { .. }
+        | AsmLoss::TolerantCoedgeExtensionUnsettled { .. }
+        | AsmLoss::TolerantCoedgeExtensionTailUnread { .. }
+        | AsmLoss::RecordsUnread(_) => (F3dLossCode::SolvedRecordUntyped, format!("{loss}.")),
         AsmLoss::FaceBoundaryUnstated(_) => (
             F3dLossCode::TopologyFaceBoundaryUnstated,
             format!("ASM {loss}"),
@@ -6568,15 +6558,12 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> Option<cadmpeg_ir::report::loss::LossNote>
                 "{curves} helix curve record(s) store the zero vector as the axis; each curve keeps its stored center, major, minor and pitch vectors, apex factor and interval, and its axis is stated as the unit vector of the stored major x minor."
             ),
         ),
-        AsmLoss::RecordRetained(RetainedKind::Edge | RetainedKind::Carrier)
-        | AsmLoss::SurfaceCacheUntyped { .. }
-        | AsmLoss::SurfaceFieldsUnprojected { .. }
-        | AsmLoss::UseCurveIntervalInvalid { .. }
-        | AsmLoss::TolerantCoedgeExtensionUnsettled { .. }
-        | AsmLoss::TolerantCoedgeExtensionTailUnread { .. }
-        | AsmLoss::RecordsUnread { .. } => return None,
+        AsmLoss::UnmappedSupportChart { .. } => (
+            F3dLossCode::ProceduralSupportChartUnresolved,
+            loss.to_string(),
+        ),
     };
-    Some(code.note(message))
+    code.note(message)
 }
 
 /// The loss of the Design-referenced BREP `blobs` that the decoder does not
@@ -6654,18 +6641,7 @@ fn geometry_losses(decoded: &Brep) -> Vec<cadmpeg_ir::report::loss::LossNote> {
             ),
         );
     }
-    losses.extend(decoded.asm.losses().iter().filter_map(kernel_loss));
-    if s.other_records() > 0 {
-        push_loss_vec(
-            &mut losses,
-            F3dLossCode::SolvedRecordUntyped,
-            format_args!(
-                "{} solved-record application/refinement record(s) were not transferred: {}.",
-                s.other_records(),
-                KindCounts(&s.other_record_kinds)
-            ),
-        );
-    }
+    losses.extend(settle_losses(decoded.asm.losses(), &[], kernel_loss));
     push_loss_vec(
         &mut losses,
         F3dLossCode::MaterialNotTransferred,

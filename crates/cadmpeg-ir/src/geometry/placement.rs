@@ -12,6 +12,7 @@ pub mod image;
 
 use std::borrow::Cow;
 
+use self::image::{snapped, SIMILARITY_TOLERANCE};
 use super::analytic::{
     CircleCurve, ConeSurface, CylinderSurface, DegenerateCurve, EllipseCurve, HyperbolaCurve,
     LineCurve, ParabolaCurve, PlaneSurface, SphereSurface, TorusSurface,
@@ -21,14 +22,11 @@ use super::pcurve::{
     TrimmedPcurve,
 };
 use super::{SolvedCurveGeometry, SolvedSurfaceGeometry};
-use crate::math::portable::Portable;
 use crate::math::Point2;
 use crate::scalar::PositiveReal;
 use crate::transform::{Transform, Transform2};
 use crate::units::FinitePoint3;
 use crate::units::{FinitePoint2, NonzeroPoint2, OrthonormalFrame3, UnitVector3};
-
-const EPS_PROPER_SIMILARITY_2D: f64 = 1.0e-9;
 
 /// The composition of `placements`, outermost first.
 #[must_use]
@@ -301,37 +299,6 @@ pub fn placed_surface(
     })
 }
 
-/// The factor by which `transform` scales every length, where it keeps every
-/// angle and the sense of a turn.
-fn proper_similarity_2d(transform: Transform2) -> Option<PositiveReal> {
-    let [[a, b, _], [c, d, _]] = transform.affine_rows();
-    let length = a.portable_hypot(c);
-    let scale = if (length - 1.0).abs() <= EPS_PROPER_SIMILARITY_2D {
-        1.0
-    } else {
-        length
-    };
-    let bound = EPS_PROPER_SIMILARITY_2D * scale;
-    ((a - d).abs() <= bound && (b + c).abs() <= bound)
-        .then(|| PositiveReal::new(scale))
-        .flatten()
-}
-
-#[must_use]
-fn compose_2d(outer: Transform2, inner: Transform2) -> Option<Transform2> {
-    let left = outer.rows();
-    let right = inner.rows();
-    let entry = |row: usize, column: usize| {
-        (0..3)
-            .map(|inner| left[row][inner] * right[inner][column])
-            .sum::<f64>()
-    };
-    Transform2::affine([
-        [entry(0, 0), entry(0, 1), entry(0, 2)],
-        [entry(1, 0), entry(1, 1), entry(1, 2)],
-    ])
-}
-
 fn placed_point_2d(transform: Transform2, point: FinitePoint2) -> Option<FinitePoint2> {
     FinitePoint2::new(transform.apply_point(point.get()))
 }
@@ -355,12 +322,15 @@ fn placed_axis_2d(
 #[must_use]
 pub fn placed_pcurve(transform: Transform2, geometry: &PcurveGeometry) -> Option<PcurveGeometry> {
     let center = |point: &FinitePoint2| placed_point_2d(transform, *point);
-    let similarity = proper_similarity_2d(transform);
+    let similarity = transform
+        .similarity(SIMILARITY_TOLERANCE)
+        .filter(|similarity| !similarity.mirrored)
+        .and_then(|similarity| PositiveReal::new(snapped(similarity.scale.get(), 1.0)));
     let axis = |point: &FinitePoint2| placed_axis_2d(transform, similarity?, *point);
     let length = |length: PositiveReal| PositiveReal::new(length.get() * similarity?.get());
     Some(match geometry {
         PcurveGeometry::Transformed(placed) => {
-            return placed_pcurve(compose_2d(transform, *placed.transform())?, placed.basis());
+            return placed_pcurve(transform.compose(*placed.transform()).ok()?, placed.basis());
         }
         PcurveGeometry::Trimmed(trimmed) => PcurveGeometry::Trimmed(
             TrimmedPcurve::try_new(
