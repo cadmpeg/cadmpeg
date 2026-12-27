@@ -140,3 +140,17 @@ impl From<DuplicateDialectLayer> for CodecError {
         Self::malformed(format_args!("duplicate dialect layer key: {layer:?}"))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{readable, CodecError};
+
+    #[test]
+    fn damage_reads_as_nothing_and_a_failed_read_stays_an_error() {
+        assert_eq!(readable(Ok(7)).unwrap(), Some(7));
+        let damaged = readable::<u32>(Err(CodecError::malformed("a wrong length")));
+        assert_eq!(damaged.unwrap(), None);
+        let failed = readable::<u32>(Err(CodecError::Io(std::io::Error::other("no device"))));
+        assert!(matches!(failed, Err(CodecError::Io(_))));
+    }
+}
