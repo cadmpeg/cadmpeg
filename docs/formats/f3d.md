@@ -565,6 +565,12 @@ The design-metadata specification is split by feature family under `docs/formats
 - [Empty-timeline and Sketch design records](f3d/18-empty-and-sketch-designs.md)
 - [Construction-plane items and profile loops](f3d/19-construction-plane-and-loops.md)
 
+#### Coincident members in profile rings
+
+Each stored profile ring names curve identities and traversal flags. The directed arrangement walk checks the identities and multiplicities of that ring separately. A ring whose identities admit one walk does not require a coincident-direction assumption because another ring admits several walks. A coincident edge requires `feature.profile-coincident-direction-assumed` when traversal flags choose between several walks of its own ring. An arrangement made from only part of the Sketch retains that assumption when it contains a coincident edge.
+
+A compact region group can use these independently resolved rings for its exterior and holes. When the directed intervals of its further regions compose the boundary of the first region, with opposite intervals cancelled, the further regions replace the first region. For an Extrude whose stored transition settles the regions, the cap and transition checks retain precedence over this group reading. Other incidence, island, and crossing assumptions keep their own loss codes.
+
 ### 3.2 Materials
 
 Visual and physical materials are distinct serialized channels.

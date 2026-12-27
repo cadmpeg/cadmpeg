@@ -2886,6 +2886,8 @@ fn member_ring_regions(
     };
     let settled = |mut selected: MemberRingRegions| {
         selected.identity_unique &= !local;
+        selected.coincident_direction |=
+            local && selected.assumptions.holds(RingAssumptions::COINCIDENT);
         selected
     };
     if let Some(selected) = match_member_rings(
@@ -3030,6 +3032,7 @@ fn match_member_rings(
     let mut holes = Vec::new();
     let mut assumptions = RingAssumptions::NONE;
     let mut identity_unique = true;
+    let mut coincident_direction = false;
     for (ring_index, members) in rings.iter().enumerate() {
         let mut found = None;
         for crossing in [false, true] {
@@ -3046,6 +3049,7 @@ fn match_member_rings(
                 &candidates
             };
             let mut identity_matches = 0usize;
+            let mut ring_coincident = false;
             for MemberRingCandidate {
                 face: index,
                 hole,
@@ -3085,8 +3089,7 @@ fn match_member_rings(
                     ring.has_curves(members)
                 };
                 identity_matches += usize::from(has_curves);
-                assumptions |=
-                    RingAssumptions::COINCIDENT.when(ring.shared_fragments() != 0 && has_curves);
+                ring_coincident |= ring.shared_fragments() != 0 && has_curves;
                 let ring_matched = if counted_coincident {
                     has_curves
                 } else {
@@ -3136,8 +3139,10 @@ fn match_member_rings(
                 }
                 found = Some((*index, *hole, *joined));
             }
+            assumptions |= RingAssumptions::COINCIDENT.when(ring_coincident);
             if found.is_some() {
                 identity_unique &= identity_matches == 1;
+                coincident_direction |= ring_coincident && identity_matches != 1;
                 assumptions |= RingAssumptions::CROSSING_RUNS.when(crossing);
                 break;
             }
@@ -3155,6 +3160,7 @@ fn match_member_rings(
     Ok(Some(MemberRingRegions {
         unnamed_split_ignored: false,
         identity_unique,
+        coincident_direction,
         regions,
         assumptions,
     }))
@@ -3173,6 +3179,7 @@ struct MemberRings<'a> {
 pub(super) struct MemberRingRegions {
     pub(super) unnamed_split_ignored: bool,
     pub(super) identity_unique: bool,
+    coincident_direction: bool,
     pub(super) regions: Vec<crate::design::profiles::SketchProfileRegion>,
     pub(super) assumptions: RingAssumptions,
 }
@@ -3183,7 +3190,7 @@ impl MemberRingRegions {
     }
 
     pub(super) fn assumed(&self, allow_assumptions: bool) -> RingAssumptions {
-        let by_identity = !allow_assumptions && self.identity_unique;
+        let by_identity = !allow_assumptions && !self.coincident_direction;
         self.assumptions
             .without(RingAssumptions::COINCIDENT.when(by_identity))
     }

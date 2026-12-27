@@ -6055,11 +6055,16 @@ fn resolve_profile_curve_arrangement_regions_with_unions(
                             (None, false)
                         };
                         if let Some(selected) = matched {
-                            if selected.identity_unique
-                                && RingAssumptions::PIECE_PARTITION.holds(selected.assumptions)
+                            let assumptions = if resolve_unions {
+                                selected.assumed(false)
+                            } else {
+                                selected.assumptions
+                            };
+                            if (resolve_unions || selected.identity_unique)
+                                && RingAssumptions::PIECE_PARTITION.holds(assumptions)
                             {
                                 if let [region] = selected.regions.as_slice() {
-                                    ring_assumptions |= selected.assumptions;
+                                    ring_assumptions |= assumptions;
                                     subset_further |= from_subset;
                                     if position > 0 {
                                         further_found.push(region.clone());
