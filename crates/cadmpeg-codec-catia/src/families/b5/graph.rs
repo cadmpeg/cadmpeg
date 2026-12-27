@@ -44,7 +44,7 @@ use placement::SurfacePlacement;
 
 use super::vecmath::{add, components, coordinates, scale};
 use crate::analytic::{
-    periodic_angular_range_is_valid, sphere_angular_ranges_are_valid, sphere_circle_chart_u,
+    periodic_angular_range_is_valid, sphere_chart_origin, sphere_circle_chart_u,
     sphere_circle_uses_affine_station, torus_tube_range_is_valid,
 };
 use crate::checked::ExactUnitVector3;
@@ -3334,9 +3334,9 @@ fn parse_surface(record: &B5Record) -> Option<B5Surface> {
             let direction_y =
                 UnitVector3::normalized_by_largest_component(Vector3::from(stored_y))?;
             let axis = UnitVector3::normalized_by_largest_component(Vector3::from(stored_axis))?;
-            let expected_chart_angle =
-                (azimuth_range[0] + azimuth_range[1]) * 0.5 - std::f64::consts::PI;
-            let expected_chart_origin = construction_radius * expected_chart_angle;
+            let admitted_construction_radius = PositiveLength::new(construction_radius)?;
+            let expected_chart_origin =
+                sphere_chart_origin(azimuth_range, latitude_range, admitted_construction_radius)?;
             let chart_origin_tolerance = 2.0
                 * f64::EPSILON
                 * chart_origin
@@ -3347,10 +3347,7 @@ fn parse_surface(record: &B5Record) -> Option<B5Surface> {
             let admitted_radius = PositiveLength::new(radius)?;
             let frame =
                 OrthonormalFrame3::right_handed_euclidean_1e12(axis, direction_x, direction_y)?;
-            let admitted_construction_radius = PositiveLength::new(construction_radius)?;
-            (sphere_angular_ranges_are_valid(azimuth_range, latitude_range)
-                && expected_chart_origin.is_finite()
-                && (chart_origin.get() - expected_chart_origin).abs() <= chart_origin_tolerance
+            ((chart_origin.get() - expected_chart_origin).abs() <= chart_origin_tolerance
                 && [stored_x, stored_y, stored_axis].iter().all(|direction| {
                     ((vector_length(*direction) / radius) - 1.0).abs()
                         <= EPS_B5_GRAPH_EXACT_GEOMETRY

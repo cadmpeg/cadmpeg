@@ -76,7 +76,7 @@ fn standard_full_circle_edge_uses_vertex_seam_and_radian_domain() {
         geometry: super::super::checked_circle(Point3::new(0.0, 0.0, 0.0), 2.0),
     };
     let (curve, range) = crate::test_support::with_service_context(|ctx| {
-        let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
+        let mut admission = crate::admission::FamilyEntityAdmission::new(ctx);
         build_standard_edge_curve(
             ctx,
             crate::families::standard::decode::edge_geometry::BuildStandardEdgeCurveInputs {

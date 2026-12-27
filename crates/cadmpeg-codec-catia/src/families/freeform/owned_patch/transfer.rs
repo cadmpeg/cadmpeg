@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Transfer bounded patches as sheet components with shared native edges.
 
+mod component;
+mod shell_nesting;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::eval::decode::{pcurve_uv, surface_point_solved};
-use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::pcurve::Pcurve;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::{
@@ -17,7 +17,6 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::topology::shell_volume::{mean_chart_point, ShellVolume};
 use cadmpeg_ir::topology::wire_body::WireBodyIds;
 use cadmpeg_ir::topology::{
     radial_rings, Body, BodyKind, Coedge, Edge, EdgeCarrier, Face, FaceLoops, Loop, LoopBoundary,
@@ -27,15 +26,16 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use super::roster::BodyRoots;
+use crate::admission::FamilyEntityAdmission;
 use crate::assemble::{annotate, cgm_source};
-use crate::families::FamilyEntityAdmission;
 use crate::loss::CatiaLossCode;
 use crate::nurbs::LaneRefusals;
 
+use self::component::Component;
 use super::curve_gauge::CurveGauge;
 use super::{
-    curve_point, edge_alignment, interval_parameter, trimmed_face, Patch, SheetSurfaceFit, Use,
-    GAP_MM,
+    curve_point, edge_alignment, interval_parameter, midpoint_of_ends, trimmed_face, Patch,
+    SheetSurfaceFit, Use, GAP_MM,
 };
 
 const EDGE_SAMPLES: u32 = 40;
@@ -43,67 +43,7 @@ const EDGE_SAMPLES: u32 = 40;
 const MAX_SHARED_EDGE_SEED_GAP_MM: f64 = 0.005;
 // resource-cap: MAX_CORROBORATED_VERTEX_GAP_MM = N
 pub(super) const MAX_CORROBORATED_VERTEX_GAP_MM: f64 = 0.005;
-const MIN_CLOSED_SOLID_VOLUME_MM3: f64 = 1.0e-3;
-const VOLUME_EDGE_STEPS: u32 = 4;
 type AdmittedEdges = BTreeMap<usize, (usize, usize, usize)>;
-
-#[derive(Clone, Copy)]
-struct ComponentOutcome {
-    appended: bool,
-    closed_solid: bool,
-}
-
-fn closed_shell_signed_volume(patches: &[&Patch]) -> Result<Option<f64>, CodecError> {
-    let mut volume = ShellVolume::default();
-    for patch in patches {
-        let mut rings = Vec::new();
-        let mut start = 0;
-        let ends = patch.inner_starts.iter().copied();
-        for end in ends.chain([patch.sides.len()]) {
-            let mut ring = Vec::new();
-            for side in &patch.sides[start..end] {
-                let range = side.curve.full_knot_endpoints().endpoints();
-                for step in 0..VOLUME_EDGE_STEPS {
-                    let fraction = f64::from(step) / f64::from(VOLUME_EDGE_STEPS);
-                    let fraction = if side.forward {
-                        fraction
-                    } else {
-                        1.0 - fraction
-                    };
-                    let at = interval_parameter(range, fraction);
-                    let Some(point) = curve_point(&side.curve, at) else {
-                        return Ok(None);
-                    };
-                    ring.push(point);
-                }
-            }
-            start = end;
-            rings.push(ring);
-        }
-        if volume.add_face(&rings, inside_point(patch)?).is_none() {
-            return Ok(None);
-        }
-    }
-    Ok(volume.signed())
-}
-
-fn inside_point(patch: &Patch) -> Result<Option<Point3>, CodecError> {
-    let mut middles = Vec::new();
-    for side in &patch.sides {
-        let range = side.curve.full_knot_endpoints().endpoints();
-        let middle = interval_parameter(range, 0.5);
-        let uv = pcurve_uv(EvaluationAdmission::Standard, &side.pcurve, middle);
-        let Some(uv) = finite_or_refusal(uv)? else {
-            return Ok(None);
-        };
-        middles.push(uv.get());
-    }
-    let Some(uv) = mean_chart_point(&middles) else {
-        return Ok(None);
-    };
-    let point = surface_point_solved(EvaluationAdmission::Standard, &patch.surface, uv.u, uv.v);
-    Ok(finite_or_refusal(point)?.map(FinitePoint3::get))
-}
 
 #[derive(Clone, Copy, Default)]
 struct Reconciliation {
@@ -152,6 +92,22 @@ fn matches_edge_within(a: &Use, b: &Use, tolerance: f64) -> Option<bool> {
             first.meets(at(a, f), &second, at(b, g), tolerance)
         })
         .then_some(same)
+}
+
+/// A component that is ready for its transfer.
+struct ReadComponent<'p> {
+    source: usize,
+    body: usize,
+    roots: BTreeSet<usize>,
+    container: Option<usize>,
+    component: Component<'p>,
+    reconciliations: Vec<Reconciliation>,
+}
+
+/// The region that took a component, for the shells inside it.
+struct PlacedShell {
+    region: RegionId,
+    cavity: bool,
 }
 
 pub(super) struct TransferOutcome {
@@ -232,6 +188,7 @@ pub(super) fn append_with_wires(
                 (*source, container, order, *body)
             })
     });
+    let mut components = Vec::new();
     let mut count = 0;
     let mut closed_solids = 0;
     let mut inferred_senses = 0;
@@ -240,13 +197,14 @@ pub(super) fn append_with_wires(
     let mut max_discrepancy_mm = 0.0_f64;
     let (mut rolling_ball, mut offset, mut ruled, mut extrusion) = (0, 0, 0, 0);
     let (mut adjusted, mut max_shift_mm) = (0, 0.0_f64);
-    for ((source, body), mut patches) in ordered_bodies {
+    for ((source, body), patches) in &mut ordered_bodies {
+        let (source, body) = (*source, *body);
         let roots = body_roots
             .get(&(source, body))
             .cloned()
             .unwrap_or_else(|| BTreeSet::from([body]));
         let mut edge_spans = BTreeMap::<usize, f64>::new();
-        for patch in &patches {
+        for patch in patches.iter() {
             for side in &patch.sides {
                 let span = side.vertices[0].1.distance(side.vertices[1].1);
                 edge_spans
@@ -263,7 +221,7 @@ pub(super) fn append_with_wires(
         };
         patches.sort_by_key(|patch| (collapsed(patch), patch.priority));
         let mut reconciliations = BTreeMap::new();
-        let selected = compatible_patches(&mut patches, &mut reconciliations);
+        let selected = compatible_patches(patches, &mut reconciliations);
         for &index in &selected {
             let gap = patches[index].recovery.endpoint_vertex_shift;
             if gap > 0.0 {
@@ -271,6 +229,7 @@ pub(super) fn append_with_wires(
                 record.vertex_repair = Some(record.vertex_repair.unwrap_or(0.0).max(gap));
             }
         }
+        let patches = &*patches;
         let mut by_edge = BTreeMap::<_, Vec<_>>::new();
         for &index in &selected {
             for side in &patches[index].sides {
@@ -292,89 +251,114 @@ pub(super) fn append_with_wires(
                 }
             }
             component.sort_unstable();
-            let patches = component.iter().map(|&i| &patches[i]).collect::<Vec<_>>();
-            for &root in &roots {
-                let outcome = append_component(
-                    ir,
-                    annotations,
-                    ComponentPlacement {
-                        source,
-                        root,
-                        body,
-                        container: containers.get(&(source, body)).map(|&(c, _)| c),
-                        hidden: hidden_source == Some(source),
-                    },
-                    &patches,
-                    tags,
-                    admission,
-                )?;
-                if outcome.appended {
-                    count += patches.len();
-                    if outcome.closed_solid {
-                        closed_solids += 1;
+            let members = component.iter().map(|&i| &patches[i]).collect();
+            let Some(read) = Component::read(members)? else {
+                continue;
+            };
+            components.push(ReadComponent {
+                source,
+                body,
+                roots: roots.clone(),
+                container: containers.get(&(source, body)).map(|&(c, _)| c),
+                component: read,
+                reconciliations: component
+                    .iter()
+                    .filter_map(|index| reconciliations.remove(index))
+                    .collect(),
+            });
+        }
+    }
+    let around = shells_around_components(&components)?;
+    let mut placed = BTreeMap::<(usize, usize), PlacedShell>::new();
+    for index in outer_first(&around) {
+        let read = &components[index];
+        let patches = &read.component.patches;
+        let closed_solid = read.component.volume.is_some();
+        for &root in &read.roots {
+            let cavity_of = around[index]
+                .iter()
+                .find_map(|&outer| placed.get(&(outer, root)))
+                .filter(|outer| !outer.cavity)
+                .map(|outer| outer.region.clone());
+            let cavity = cavity_of.is_some();
+            let region = append_component(
+                ir,
+                annotations,
+                ComponentPlacement {
+                    source: read.source,
+                    root,
+                    body: read.body,
+                    container: read.container,
+                    cavity_of,
+                    hidden: hidden_source == Some(read.source),
+                },
+                &read.component,
+                tags,
+                admission,
+            )?;
+            placed.insert((index, root), PlacedShell { region, cavity });
+            count += patches.len();
+            if closed_solid {
+                closed_solids += 1;
+            }
+            for record in &read.reconciliations {
+                for (count, gap) in reconciled.iter_mut().zip([
+                    record.vertex_repair,
+                    record.seed_alignment,
+                    record.retry,
+                    record.replaced_edge,
+                ]) {
+                    if let Some(gap) = gap {
+                        *count += 1;
+                        max_discrepancy_mm = max_discrepancy_mm.max(gap);
                     }
-                    for index in &component {
-                        if let Some(record) = reconciliations.get(index) {
-                            for (count, gap) in reconciled.iter_mut().zip([
-                                record.vertex_repair,
-                                record.seed_alignment,
-                                record.retry,
-                                record.replaced_edge,
-                            ]) {
-                                if let Some(gap) = gap {
-                                    *count += 1;
-                                    max_discrepancy_mm = max_discrepancy_mm.max(gap);
-                                }
-                            }
-                        }
+                }
+            }
+            for patch in patches {
+                if let Some(extension) = patch.recovery.ruled_extension {
+                    refusal.push_ruled_sheet_extension(
+                        patch.face,
+                        extension.original_v,
+                        extension.recovered_v,
+                        extension.max_extension_mm,
+                        extension.from_face_bounds,
+                    );
+                }
+                if !closed_solid {
+                    if let Some(bounds) = patch.recovery.untransferred_plane_bounds {
+                        refusal.push_plane_bounds_not_transferred(patch.face, bounds);
                     }
-                    for patch in &patches {
-                        if let Some(extension) = patch.recovery.ruled_extension {
-                            refusal.push_ruled_sheet_extension(
-                                patch.face,
-                                extension.original_v,
-                                extension.recovered_v,
-                                extension.max_extension_mm,
-                                extension.from_face_bounds,
-                            );
-                        }
-                        if !outcome.closed_solid {
-                            if let Some(bounds) = patch.recovery.untransferred_plane_bounds {
-                                refusal.push_plane_bounds_not_transferred(patch.face, bounds);
-                            }
-                        }
-                        let accuracy_gap = patch
-                            .sides
-                            .iter()
-                            .map(|side| side.lift_error_mm)
-                            .filter(|&gap| gap > GAP_MM)
-                            .fold(0.0_f64, f64::max);
-                        for ((faces, largest), gap) in boundary_recovery.iter_mut().zip([
-                            patch.recovery.rolling_extension_mm,
-                            patch.recovery.affine_vertex_shift_mm,
-                            accuracy_gap,
-                            patch.recovery.spherical_station_shift_mm,
-                            patch.recovery.spline_endpoint_shift_mm,
-                        ]) {
-                            if gap > 0.0 {
-                                *faces += 1;
-                                *largest = largest.max(gap);
-                            }
-                        }
+                }
+                let accuracy_gap = patch
+                    .sides
+                    .iter()
+                    .map(|side| side.lift_error_mm)
+                    .filter(|&gap| gap > GAP_MM)
+                    .fold(0.0_f64, f64::max);
+                for ((faces, largest), gap) in boundary_recovery.iter_mut().zip([
+                    patch.recovery.rolling_extension_mm,
+                    patch.recovery.affine_vertex_shift_mm,
+                    accuracy_gap,
+                    patch.recovery.spherical_station_shift_mm,
+                    patch.recovery.spline_endpoint_shift_mm,
+                ]) {
+                    if gap > 0.0 {
+                        *faces += 1;
+                        *largest = largest.max(gap);
                     }
-                    inferred_senses += patches.iter().filter(|patch| patch.sense_inferred).count();
-                    for fit in patches.iter().filter_map(|patch| patch.surface_fit) {
-                        match fit {
-                            SheetSurfaceFit::RollingBall { max_rail_shift_mm } => {
-                                rolling_ball += 1;
-                                adjusted += usize::from(max_rail_shift_mm > 0.0);
-                                max_shift_mm = max_shift_mm.max(max_rail_shift_mm);
-                            }
-                            SheetSurfaceFit::Offset => offset += 1,
-                            SheetSurfaceFit::Ruled => ruled += 1,
-                            SheetSurfaceFit::Extrusion => extrusion += 1,
-                        }
+                }
+            }
+            inferred_senses += patches.iter().filter(|patch| patch.sense_inferred).count();
+            for fit in patches.iter().filter_map(|patch| patch.surface_fit) {
+                match fit {
+                    SheetSurfaceFit::RollingBall { max_rail_shift_mm } => {
+                        rolling_ball += 1;
+                        adjusted += usize::from(max_rail_shift_mm > 0.0);
+                        max_shift_mm = max_shift_mm.max(max_rail_shift_mm);
                     }
+                    SheetSurfaceFit::Offset => offset += 1,
+                    SheetSurfaceFit::Ruled => ruled += 1,
+                    SheetSurfaceFit::Extrusion => extrusion += 1,
                 }
             }
         }
@@ -438,6 +422,45 @@ pub(super) fn append_with_wires(
         loss,
         complete_exact,
     })
+}
+
+/// For each component, the closed shells of its container around it, the
+/// smallest first.
+fn shells_around_components(
+    components: &[ReadComponent<'_>],
+) -> Result<Vec<Vec<usize>>, CodecError> {
+    let mut closed = BTreeMap::<_, Vec<usize>>::new();
+    for (index, read) in components.iter().enumerate() {
+        if let (Some(container), Some(_)) = (read.container, read.component.volume) {
+            let shells = closed.entry((read.source, container)).or_default();
+            shells.push(index);
+        }
+    }
+    let mut around = vec![Vec::new(); components.len()];
+    for shells in closed.values().filter(|shells| shells.len() > 1) {
+        let patches = shells
+            .iter()
+            .map(|&index| components[index].component.patches.as_slice())
+            .collect::<Vec<_>>();
+        for (&index, outer) in shells.iter().zip(shell_nesting::shells_around(&patches)?) {
+            around[index] = outer.into_iter().map(|place| shells[place]).collect();
+        }
+    }
+    Ok(around)
+}
+
+/// The stored order, with the shells around a shell moved before it.
+fn outer_first(around: &[Vec<usize>]) -> Vec<usize> {
+    let mut order = Vec::new();
+    let mut listed = vec![false; around.len()];
+    for (index, outer) in around.iter().enumerate() {
+        for &next in outer.iter().rev().chain([&index]) {
+            if !std::mem::replace(&mut listed[next], true) {
+                order.push(next);
+            }
+        }
+    }
+    order
 }
 
 fn repair_corroborated_vertices(
@@ -723,16 +746,7 @@ fn common_vertex_center(points: &[Point3]) -> Option<Point3> {
     if points.iter().all(|point| point.distance(anchor) <= GAP_MM) {
         return None;
     }
-    let (a, b) = points
-        .iter()
-        .enumerate()
-        .flat_map(|(i, a)| points[i + 1..].iter().map(move |b| (a, b)))
-        .max_by(|(a, b), (c, d)| a.distance(**b).total_cmp(&c.distance(**d)))?;
-    let center = Point3::new(a.x.midpoint(b.x), a.y.midpoint(b.y), a.z.midpoint(b.z));
-    points
-        .iter()
-        .all(|point| point.distance(center) <= GAP_MM)
-        .then_some(center)
+    midpoint_of_ends(points)
 }
 
 fn centered_candidate(
@@ -896,89 +910,45 @@ fn retry_shared_boundary(
         return None;
     }
     record.retry = Some(max_gap_mm);
-    trimmed_face::holes_are_contained(&retry)?.then_some((retry, record))
+    trimmed_face::holes_are_contained(&retry).then_some((retry, record))
 }
 
-#[derive(Clone, Copy)]
 struct ComponentPlacement {
     source: usize,
     root: usize,
     body: usize,
     container: Option<usize>,
+    /// The region of the shell in which this closed shell is a cavity.
+    cavity_of: Option<RegionId>,
     hidden: bool,
 }
 
+/// Returns the region that holds the shell of the component.
 fn append_component(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
     placement: ComponentPlacement,
-    patches: &[&Patch],
+    component: &Component<'_>,
     tags: &BTreeMap<(usize, usize), u32>,
     admission: &mut FamilyEntityAdmission<'_, '_>,
-) -> Result<ComponentOutcome, CodecError> {
+) -> Result<RegionId, CodecError> {
     let ComponentPlacement {
         source,
         root,
         body,
         container,
+        cavity_of,
         hidden,
     } = placement;
-    let rejected = ComponentOutcome {
-        appended: false,
-        closed_solid: false,
-    };
-    let mut vertices = BTreeMap::new();
-    let mut vertex_gaps = BTreeMap::<usize, f64>::new();
-    let mut edges = BTreeMap::<usize, Vec<(usize, &Use)>>::new();
-    let mut orders = BTreeMap::new();
-    for patch in patches {
-        for side in &patch.sides {
-            let parameters = side.curve.full_knot_endpoints().endpoints();
-            for (&(vertex, point), parameter) in side.vertices.iter().zip(parameters) {
-                let representative = vertices.entry(vertex).or_insert(point);
-                if point.distance(*representative) > GAP_MM {
-                    return Ok(rejected);
-                }
-                let Some(on_curve) = curve_point(&side.curve, parameter) else {
-                    return Ok(rejected);
-                };
-                let gap = representative.distance(on_curve);
-                vertex_gaps
-                    .entry(vertex)
-                    .and_modify(|old| *old = old.max(gap))
-                    .or_insert(gap);
-            }
-            let uses = edges.entry(side.edge).or_default();
-            let same = match uses.as_slice() {
-                [] => true,
-                [(_, first)] => {
-                    let Some(same) = matches_edge(first, side) else {
-                        return Ok(rejected);
-                    };
-                    same
-                }
-                _ => return Ok(rejected),
-            };
-            orders.insert((patch.face, side.edge), same);
-            uses.push((patch.face, side));
-        }
-    }
-    let manifold_closed = !edges.is_empty()
-        && edges.values().all(|uses| {
-            if let [(face_a, side_a), (face_b, side_b)] = uses.as_slice() {
-                (side_a.forward == orders[&(*face_a, side_a.edge)])
-                    != (side_b.forward == orders[&(*face_b, side_b.edge)])
-            } else {
-                false
-            }
-        });
-    let signed_volume = if manifold_closed {
-        closed_shell_signed_volume(patches)?
-    } else {
-        None
-    };
-    let closed_solid =
-        signed_volume.is_some_and(|volume| volume.abs() > MIN_CLOSED_SOLID_VOLUME_MM3);
+    let Component {
+        patches,
+        vertices,
+        vertex_gaps,
+        edges,
+        orders,
+        volume,
+    } = component;
+    let closed_solid = volume.is_some();
     let affine_vertices = patches
         .iter()
         .filter(|patch| patch.recovery.affine_vertex_shift_mm > 0.0)
@@ -1015,27 +985,28 @@ fn append_component(
         .bodies
         .iter()
         .any(|candidate| candidate.id == body_id);
-    let region = if let Some(container_pos) = container {
-        RegionId::mint(format!(
-            "catia:owned-patch:region#{source}:{root}:{container_pos}"
-        ))
-        .map_err(CodecError::malformed)?
-    } else if closed_solid && !new_body {
-        id!(RegionId, "region", body)
+    let kind = if closed_solid {
+        BodyKind::Solid
     } else {
-        RegionId::mint(format!("catia:owned-patch:region#{source}:{root}"))
-            .map_err(CodecError::malformed)?
+        BodyKind::Sheet
     };
-    let new_region = !ir
-        .geometry
-        .regions
-        .iter()
-        .any(|candidate| candidate.id == region);
-    let flip_shell = match signed_volume {
-        Some(volume) if volume > MIN_CLOSED_SOLID_VOLUME_MM3 => !new_region,
-        Some(volume) if volume < -MIN_CLOSED_SOLID_VOLUME_MM3 => new_region,
-        _ => false,
+    let region_exists = |region: &RegionId| {
+        let regions = &ir.geometry.regions;
+        regions.iter().any(|candidate| candidate.id == *region)
     };
+    let mut region = RegionId::mint(match container {
+        Some(container) => format!("catia:owned-patch:region#{source}:{root}:{container}"),
+        None => format!("catia:owned-patch:region#{source}:{root}"),
+    })
+    .map_err(CodecError::malformed)?;
+    let cavity = cavity_of.is_some();
+    if let Some(around) = cavity_of {
+        region = around;
+    } else if closed_solid && region_exists(&region) {
+        region = id!(RegionId, "region", body);
+    }
+    let new_region = !region_exists(&region);
+    let flip_shell = volume.is_some_and(|volume| (volume > 0.0) == cavity);
     if new_body {
         admit(
             cadmpeg_ir::annotations::AnnotationKey::from(&body_id),
@@ -1056,7 +1027,7 @@ fn append_component(
         "bounded_face_subset",
     )?;
     let tolerance = cadmpeg_ir::scalar::PositiveLength::new(GAP_MM);
-    for (vertex, point) in vertices {
+    for (&vertex, &point) in vertices {
         let point_id = id!(PointId, "point", vertex);
         let vertex_id = id!(VertexId, "vertex", vertex);
         let point = FinitePoint3::new(point)
@@ -1085,7 +1056,7 @@ fn append_component(
             ..Vertex::new(vertex_id, point_id)
         });
     }
-    for (&edge, uses) in &edges {
+    for (&edge, uses) in edges {
         let side = uses[0].1;
         let curve = id!(CurveId, "curve", edge);
         let edge_id = id!(EdgeId, "edge", edge);
@@ -1173,15 +1144,7 @@ fn append_component(
         });
         let outer = ring.clone();
         let mut inner_rings = Vec::new();
-        let mut start = 0;
-        let ends = patch
-            .inner_starts
-            .iter()
-            .copied()
-            .chain([patch.sides.len()]);
-        for (index, end) in ends.enumerate() {
-            let sides = &patch.sides[start..end];
-            start = end;
+        for (index, sides) in patch.rings().enumerate() {
             let ring = if index != 0 {
                 let id = id!(LoopId, "inner-loop", format_args!("{}:{index}", patch.face));
                 admit(
@@ -1289,7 +1252,7 @@ fn append_component(
     } else {
         ir.geometry
             .regions
-            .push(Region::new(region, body_id.clone(), vec![shell]));
+            .push(Region::new(region.clone(), body_id.clone(), vec![shell]));
     }
     if new_body {
         if hidden {
@@ -1297,29 +1260,17 @@ fn append_component(
         }
         ir.geometry.bodies.push(Body {
             visible: hidden.then_some(false),
-            ..Body::new(
-                body_id,
-                if closed_solid {
-                    BodyKind::Solid
-                } else {
-                    BodyKind::Sheet
-                },
-            )
+            ..Body::new(body_id, kind)
         });
-    } else if !closed_solid {
-        if let Some(existing) = ir
-            .geometry
-            .bodies
-            .iter_mut()
-            .find(|existing| existing.id == body_id)
-        {
-            existing.kind = BodyKind::Sheet;
-        }
+    } else if let Some(existing) = ir
+        .geometry
+        .bodies
+        .iter_mut()
+        .find(|existing| existing.id == body_id && existing.kind != kind)
+    {
+        existing.kind = BodyKind::General;
     }
-    Ok(ComponentOutcome {
-        appended: true,
-        closed_solid,
-    })
+    Ok(region)
 }
 
 fn append_wire_body(
@@ -1355,7 +1306,7 @@ fn append_wire_body(
             "owned_wire",
             u64_from_index(pos),
             tag,
-            Exactness::ByteExact,
+            Exactness::Derived,
         )
     };
     admit(
