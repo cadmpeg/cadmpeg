@@ -7,8 +7,8 @@ use cadmpeg_core::decode::unique_keys;
 
 use super::{Coedge, Edge, Face, Loop, Region, Shell};
 use crate::document::Topology;
+use crate::identity_hash::FastBuildHasher;
 use crate::ids::{BodyId, FaceId, LoopId, RegionId, ShellId};
-use crate::index::FastBuildHasher;
 
 type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
 type FastSet<T> = HashSet<T, FastBuildHasher>;

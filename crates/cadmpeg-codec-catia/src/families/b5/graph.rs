@@ -6132,7 +6132,7 @@ fn attached_geometry(
     frames: &[ObjectFrame],
     lone: &HashMap<u32, Option<ObjectFrame>>,
 ) -> Vec<ObjectFrame> {
-    use cadmpeg_ir::index::FastBuildHasher;
+    use cadmpeg_ir::identity_hash::FastBuildHasher;
 
     let referenced = frames
         .iter()

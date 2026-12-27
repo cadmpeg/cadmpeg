@@ -32,6 +32,7 @@ use serde::{Deserialize, Serialize};
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "CompoundComponent_{T}"))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct CompoundComponent<T, R = f64> {
     /// Scalar paired with this component.
     pub parameter: R,
@@ -43,6 +44,7 @@ pub struct CompoundComponent<T, R = f64> {
 #[derive(Debug, Clone, PartialEq, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "CompoundCurveConstructionWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct CompoundCurveConstruction {
     pub(super) parameters: Vec<FiniteReal>,
     #[cfg_attr(feature = "schema", schemars(with = "Vec<CompoundComponent<CurveId>>"))]
@@ -374,6 +376,7 @@ impl ProceduralCurveDefinition {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct SupportPcurve {
     /// UV curve carried by the support side.
     pub geometry: PcurveGeometry,
@@ -410,6 +413,8 @@ impl From<PcurveGeometry> for SupportPcurve {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(transparent)]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
 pub struct DirectedParameterRange([f64; 2]);
 
 one_zero_wrapper!(DirectedParameterRange);
@@ -508,6 +513,7 @@ pub(super) fn require_mapped_interval(
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum DeformableCurveData<R = f64, V = Vector3, P = Point3> {
     /// Mode 8 vector field followed by ordered scalar pairs.
     VectorField {
@@ -555,6 +561,7 @@ pub enum DeformableCurveData<R = f64, V = Vector3, P = Point3> {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum DeformableCurveSource {
     /// Source geometry resolved to a neutral curve carrier.
     Curve {
@@ -578,6 +585,7 @@ pub enum DeformableCurveSource {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(with = "IntersectionAsmWire"))]
 #[serde(try_from = "IntersectionAsmWire", into = "IntersectionAsmWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub enum IntersectionAsm {
     /// Native boolean following the discontinuity arrays, in the layout whose
     /// support context precedes the solved cache.
@@ -651,6 +659,7 @@ impl IntersectionAsm {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[derive(cadmpeg_derive::Identities)]
 pub enum ProceduralCurveDefinition {
     /// An exact native intcurve whose solved NURBS cache is authoritative.
     Exact {
@@ -917,6 +926,9 @@ impl<'de> Deserialize<'de> for ProceduralCurveDefinition {
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct VectorOffsetRoles {
     /// Code of the source role.
     pub source: i64,
