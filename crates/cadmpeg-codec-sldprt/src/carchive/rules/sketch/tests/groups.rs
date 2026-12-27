@@ -130,6 +130,7 @@ fn an_offset_dimension_names_what_it_sizes() {
     let parameter = V::map([
         ("name", V::Str("D4".to_owned())),
         ("ops", V::List(vec![V::Int(7), V::Int(1)])),
+        ("role", V::Int(2)),
     ]);
     let dimension = |class: &str| {
         let parameter = object("moLengthParameter_c", parameter.clone());
@@ -139,6 +140,7 @@ fn an_offset_dimension_names_what_it_sizes() {
         Some(WalkedOffset {
             name: "D4".to_owned(),
             sketch,
+            applied: true,
             operand: Some(7),
         })
     };

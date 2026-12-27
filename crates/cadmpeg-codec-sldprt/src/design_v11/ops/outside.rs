@@ -64,6 +64,8 @@ pub(in crate::design_v11) struct Stated {
     pub(in crate::design_v11) members: Vec<SketchConstraintId>,
     /// The rows with an operand that has no name in the design.
     pub(in crate::design_v11) unnamed: Vec<SketchConstraintId>,
+    /// The offsets whose dimension has another value than their geometry.
+    pub(in crate::design_v11) unsized_offsets: Vec<SketchConstraintId>,
 }
 
 pub(in crate::design_v11) fn rows(
@@ -123,6 +125,9 @@ pub(in crate::design_v11) fn rows(
             let Some(offset) = reader.offset(operands, row.size.as_deref()) else {
                 continue;
             };
+            if row.size.is_some() && matches!(offset.distance, Dimension::Literal(_)) {
+                stated.unsized_offsets.push(row.relation.clone());
+            }
             let statement = Statement::Relations(SketchRelation::Offset(offset), Vec::new());
             stated.relations.push((row.relation.clone(), statement));
         } else if row.code == USE_EDGE {
@@ -147,6 +152,22 @@ pub(in crate::design_v11) fn rows(
         }
     }
     stated
+}
+
+/// The operand that `place` states. `None` where the design has no name for what lies outside.
+pub(super) fn place_operand(
+    reader: &Reader<'_>,
+    place: &Place,
+    read: &RowRelations,
+) -> Option<Operand<Planar>> {
+    match place {
+        Place::Own(entity) => Some(Operand::Entity(kept(reader.context, entity).clone())),
+        Place::Outside(projection) => {
+            let picked = reader.projected(projection.as_ref()?, read)?;
+            let pick = Selection::one(Anchor::Input, picked);
+            Some(Operand::Model(Box::new(pick)))
+        }
+    }
 }
 
 /// The entity that states what `entity` stated, where the design leaves that out as a repeat.

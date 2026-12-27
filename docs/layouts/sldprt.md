@@ -5048,6 +5048,7 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 4 | `object_id` | `u32` | little | spec | the parameter's object identifier as a little-endian u32 at trailer +0 |
+| 18 | 4 | `measure` | `u32` | little | spec | the operand count stands at trailer +22 |
 | 22 | 2 | `operand_count` | `u16` | little | spec | the operand count stands at trailer +22 |
 | 24 | 4 | `word` | `u32` | little | spec | the u32 at trailer +24 |
 | 28 | 2 | `flag` | `u16` | little | spec | Before 10000 the u16 at trailer +28 is a separate word |
@@ -5056,7 +5057,6 @@ Parsed by:
 Unstated regions:
 
 - `4..18` (14 B): Fourteen bytes.
-- `18..22` (4 B): The relation code of the measure, two bytes before its place in later files.
 
 ## `sketch_external_handle_block_54`
 

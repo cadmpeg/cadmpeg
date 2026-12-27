@@ -33,12 +33,12 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::declaration::schema_one_declarations;
 use crate::design_read::relations::{
-    ArrayKind, RowGroup, RowPlace, RowRelation, RowRelations, SketchConstraint,
+    ArrayKind, RowDimension, RowGroup, RowPlace, RowRelation, RowRelations, SketchConstraint,
     SketchConstraintDefinitionInput, SketchCoordinateAxis, SketchNativeOperand,
     SketchSameCoordinate, UnownedRow,
 };
 use crate::design_read::sketches::{SketchEntity, SketchGeometryDefinition};
-use cadmpeg_core::decode::View;
+use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::nonblank_literal;
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::sketch_measure::{Residual, Tolerance};
@@ -50,7 +50,8 @@ use super::sketch_lists::{external_pointer, point_array_record};
 use super::sketch_projection::is_profile_stream_sketch;
 use super::transforms::sketch_entity_locus_points;
 use crate::carchive::reader::{
-    WalkedEntry, WalkedGroup, WalkedOffset, WalkedRecordKind, WalkedRow, WalkedSketch,
+    WalkedDimension, WalkedEntry, WalkedGroup, WalkedOffset, WalkedRecordKind, WalkedRow,
+    WalkedSketch,
 };
 use crate::records::{FeatureInputLane, SketchInputEntity};
 
@@ -103,6 +104,9 @@ impl RelationRow {
         }
         let code = View::u32_le_at(payload, row.at)?;
         let sizes = |offset: &&WalkedOffset| {
+            if !offset.applied {
+                return false;
+            }
             let operand = offset.operand.map(usize::from);
             match code {
                 OFFSET_EDGE => {
@@ -115,7 +119,7 @@ impl RelationRow {
                 _ => false,
             }
         };
-        let size = crate::sole::sole(offsets.iter().filter(sizes));
+        let size = offsets.iter().find(sizes);
         Some(Self {
             offset: row.at,
             code,
@@ -136,6 +140,7 @@ pub(crate) struct SketchTable {
     pub(crate) splines: Vec<usize>,
     pub(crate) parabolas: Vec<usize>,
     pub(crate) groups: Vec<WalkedGroup>,
+    pub(crate) dimensions: Vec<WalkedDimension>,
     pub(crate) rows: Vec<RelationRow>,
 }
 
@@ -169,6 +174,7 @@ impl SketchTable {
         let members = sketch.groups.iter().flat_map(|group| &group.members);
         let rows = sketch.rows.iter().chain(members.map(|member| &member.row));
         table.groups.clone_from(&sketch.groups);
+        table.dimensions.clone_from(&sketch.dimensions);
         table.rows = rows
             .filter_map(|row| RelationRow::walked(payload, row, &sketch.offsets))
             .collect();
@@ -1044,10 +1050,10 @@ pub(super) fn project_relation_tables_with_cache(
             read.unowned.insert(lane.id.clone(), Vec::new());
         }
     }
-    if tables
-        .iter()
-        .all(|sketches| sketches.iter().all(|sketch| sketch.rows.is_empty()))
-    {
+    if tables.iter().all(|sketches| {
+        let bare = |sketch: &SketchTable| sketch.rows.is_empty() && sketch.dimensions.is_empty();
+        sketches.iter().all(bare)
+    }) {
         return read;
     }
     let cached_declarations = cache.and_then(|cache| {
@@ -1119,6 +1125,14 @@ pub(super) fn project_relation_tables_with_cache(
             }
         }
         for sketch in sketches.as_ref() {
+            let unapplied = sketch.dimensions.iter();
+            for dimension in unapplied.filter(|dimension| !dimension.applied) {
+                let span = u64_from_index(dimension.at)..u64_from_index(dimension.end);
+                let instances = lane.relation_instances.iter();
+                let within = instances.filter(|instance| span.contains(&instance.offset));
+                read.unapplied
+                    .extend(within.map(|instance| instance.id.clone()));
+            }
             let block_feature = block_feature(sketch, &records);
             let block_sketch = block_feature.and_then(|feature| {
                 let bound = sketches_by_feature.get(feature).copied();
@@ -1177,10 +1191,72 @@ pub(super) fn project_relation_tables_with_cache(
                 let groups = groups.collect::<Vec<_>>();
                 read.groups.extend(groups);
             }
-            if sketch.rows.is_empty() {
+            if sketch.rows.is_empty() && sketch.dimensions.is_empty() {
                 continue;
             }
             let curves = CurveIndex::new(&lane.native_payload, sketch);
+            let resolve = |operand: &RowOperand| {
+                let kind = operand_kind(operand, &kinds, classes);
+                let record = kind.and_then(|kind| sketch.record(kind, operand.slot));
+                let marker = record.and_then(|record| records.marker(record));
+                let entity = record
+                    .and_then(|record| records.entity(record))
+                    .filter(|entity| kind.is_some() && geometry_kind(entity) == kind)
+                    .map(|entity| entity.id().clone());
+                let locus = match kind {
+                    Some(ArrayKind::Point) => point_locus_on_curves(
+                        &lane.native_payload,
+                        sketch,
+                        &curves,
+                        operand.slot,
+                        &records,
+                    )
+                    .or_else(|| entity.clone().map(SketchLocus::Entity)),
+                    Some(_) => entity.clone().map(SketchLocus::Entity),
+                    None => None,
+                };
+                Resolved {
+                    kind,
+                    tag: operand.tag.clone(),
+                    slot: operand.slot,
+                    record,
+                    marker,
+                    entity,
+                    locus,
+                }
+            };
+            if let Some(bound) = block_sketch {
+                let in_sketch = |entity: &SketchEntityId| {
+                    let owner = entities.get(entity);
+                    owner.is_some_and(|owner| &owner.sketch == bound)
+                };
+                let applied = sketch.dimensions.iter();
+                let applied = applied.filter(|dimension| dimension.applied);
+                let dimensions = applied.filter_map(|dimension| {
+                    let handles = dimension.operands.iter();
+                    let handles = handles.filter(|(class, _)| class_kind(class).is_some());
+                    let operands = handles.map(|(class, slot)| {
+                        let operand = resolve(&RowOperand {
+                            tag: HandleTag::Declared(class.clone()),
+                            slot: (*slot)?,
+                        });
+                        let own = operand.locus.clone();
+                        let own = own.filter(|_| operand.complete(in_sketch));
+                        let place = own.map(RowPlace::Own);
+                        Some((operand.kind?, place.or_else(|| projected(operand.record?))?))
+                    });
+                    Some(RowDimension {
+                        id: SketchConstraintId::mint(row_id(lane_key, dimension.at)).ok()?,
+                        sketch: bound.clone(),
+                        class: dimension.class.clone(),
+                        name: dimension.name.clone(),
+                        measure: dimension.measure,
+                        operands: operands.collect(),
+                    })
+                });
+                let dimensions = dimensions.collect::<Vec<_>>();
+                read.dimensions.extend(dimensions);
+            }
             for row in &sketch.rows {
                 let row_identity = row_id(lane_key, row.offset);
                 let earlier = existing.get(&row_identity).copied();
@@ -1189,41 +1265,10 @@ pub(super) fn project_relation_tables_with_cache(
                 {
                     continue;
                 }
-                let mut resolved = Vec::new();
-                let mut owners = HashSet::new();
-                for operand in &row.operands {
-                    let kind = operand_kind(operand, &kinds, classes);
-                    let record = kind.and_then(|kind| sketch.record(kind, operand.slot));
-                    let marker = record.and_then(|record| records.marker(record));
-                    if let Some(feature) = marker.and_then(|marker| marker.feature_ref.as_deref()) {
-                        owners.insert(feature);
-                    }
-                    let entity = record
-                        .and_then(|record| records.entity(record))
-                        .filter(|entity| kind.is_some() && geometry_kind(entity) == kind)
-                        .map(|entity| entity.id().clone());
-                    let locus = match kind {
-                        Some(ArrayKind::Point) => point_locus_on_curves(
-                            &lane.native_payload,
-                            sketch,
-                            &curves,
-                            operand.slot,
-                            &records,
-                        )
-                        .or_else(|| entity.clone().map(SketchLocus::Entity)),
-                        Some(_) => entity.clone().map(SketchLocus::Entity),
-                        None => None,
-                    };
-                    resolved.push(Resolved {
-                        kind,
-                        tag: operand.tag.clone(),
-                        slot: operand.slot,
-                        record,
-                        marker,
-                        entity,
-                        locus,
-                    });
-                }
+                let resolved = row.operands.iter().map(resolve).collect::<Vec<_>>();
+                let owners = resolved.iter().filter_map(|operand| operand.marker);
+                let owners = owners.filter_map(|marker| marker.feature_ref.as_deref());
+                let owners = owners.collect::<HashSet<_>>();
                 let block_owner = UnownedRow {
                     id: row_identity.clone(),
                     feature: block_feature.map(str::to_owned),

@@ -259,7 +259,7 @@ use super::feature::dimension::tail_displays;
 use std::sync::Arc;
 
 use super::super::reader::{
-    bad, ClassTable, GlyphOutline, Ptr, Reader, Res, Stop, TextSize, WalkedCharFormat,
+    applied, bad, ClassTable, GlyphOutline, Ptr, Reader, Res, Stop, TextSize, WalkedCharFormat,
     WalkedCharacter, WalkedEntry, WalkedForm, WalkedGroup, WalkedMember, WalkedOffset,
     WalkedRecordKind, WalkedRow, WalkedSketch, WalkedText, V,
 };
@@ -1415,9 +1415,14 @@ fn dimension_groups(reader: &mut Reader<'_>, walked: &mut WalkedSketch) -> Res<u
                 )));
             }
             reader.st.sk.set_dimlast(i + 1 == found_);
+            let start = reader.p;
             let res = reader.ptr(None);
             reader.st.sk.set_dimlast(false);
-            walked.offsets.extend(offset_dimension(&res?));
+            let dimension = res?;
+            walked.offsets.extend(offset_dimension(&dimension));
+            walked
+                .dimensions
+                .extend(reader.dimension(start, &dimension));
             ndims += 1;
         }
     }
@@ -1871,6 +1876,7 @@ fn offset_dimension(dimension: &Ptr) -> Option<WalkedOffset> {
     Some(WalkedOffset {
         name: name.clone(),
         sketch,
+        applied: applied(parameter),
         operand: operand.and_then(|operand| u16::try_from(operand).ok()),
     })
 }
@@ -2020,8 +2026,10 @@ pub(crate) fn sketch(reader: &mut Reader<'_>) -> Res<V> {
                 continue;
             }
             if tagword(w0) {
+                let start = reader.p;
                 let object = reader.ptr(None)?;
                 walked.offsets.extend(offset_dimension(&object));
+                walked.dimensions.extend(reader.dimension(start, &object));
                 rels.push((gi, Rel::Obj));
                 continue;
             }

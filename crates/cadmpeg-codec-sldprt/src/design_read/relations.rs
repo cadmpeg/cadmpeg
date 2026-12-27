@@ -427,6 +427,19 @@ pub(crate) struct RowRelation {
     pub(crate) size: Option<String>,
 }
 
+/// A dimension of `sketch`, with its operands.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct RowDimension {
+    pub(crate) id: SketchConstraintId,
+    pub(crate) sketch: SketchId,
+    pub(crate) class: String,
+    /// The name of its parameter.
+    pub(crate) name: String,
+    pub(crate) measure: Option<u32>,
+    /// The operands, or none where a handle names no record that has a place.
+    pub(crate) operands: Option<Vec<(ArrayKind, RowPlace)>>,
+}
+
 /// The polygons and the patterns of one relation group of `sketch`.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct RowGroup {
@@ -445,6 +458,9 @@ pub(crate) struct RowRelations {
     pub(crate) rows: HashMap<SketchConstraintId, RowRelation>,
     pub(crate) slots: HashMap<(SketchId, ArrayKind, u16), SketchEntityId>,
     pub(crate) groups: Vec<RowGroup>,
+    pub(crate) dimensions: Vec<RowDimension>,
+    /// The relation instances whose dimension the sketch does not apply, by id.
+    pub(crate) unapplied: HashSet<String>,
     /// The lanes whose rows are those that the walk of the archive read, by lane id, each with the
     /// rows that belong to no known sketch.
     pub(crate) unowned: HashMap<String, Vec<UnownedRow>>,
@@ -463,6 +479,13 @@ impl RowRelations {
         self.rows.extend(read.rows);
         for (slot, entity) in read.slots {
             self.slots.entry(slot).or_insert(entity);
+        }
+        self.unapplied.extend(read.unapplied);
+        for dimension in read.dimensions {
+            let known = |known: &RowDimension| known.id == dimension.id;
+            if !self.dimensions.iter().any(known) {
+                self.dimensions.push(dimension);
+            }
         }
         self.unowned.extend(read.unowned);
         for group in read.groups {

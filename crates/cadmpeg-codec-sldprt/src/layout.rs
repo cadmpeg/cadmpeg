@@ -4249,6 +4249,8 @@ pub(crate) mod profile_line_side_words {
 pub(crate) mod sketch_dimension_parameter_trailer {
     /// Record length in bytes. Spec §Sketch objects.
     pub(crate) const LEN: usize = 32;
+    /// Offset of `measure` (`u32`, little-endian). Spec §Sketch objects.
+    pub(crate) const MEASURE: usize = 20;
     /// Offset of `operand_count` (`u16`, little-endian). Spec §Sketch objects.
     pub(crate) const OPERAND_COUNT: usize = 24;
     /// Offset of `word` (`u32`, little-endian). Spec §Sketch objects.
@@ -4265,6 +4267,8 @@ pub(crate) mod sketch_dimension_parameter_trailer {
 /// The trailer of a sketch dimension's moLengthParameter_c or moAngleParameter_c after its tolerance pointer in a file whose swVersion is below 10000.
 /// ```
 pub(crate) mod sketch_dimension_parameter_trailer_before_10000 {
+    /// Offset of `measure` (`u32`, little-endian). Spec §Sketch objects.
+    pub(crate) const MEASURE: usize = 18;
     /// Offset of `operand_count` (`u16`, little-endian). Spec §Sketch objects.
     pub(crate) const OPERAND_COUNT: usize = 22;
     /// Offset of `word` (`u32`, little-endian). Spec §Sketch objects.

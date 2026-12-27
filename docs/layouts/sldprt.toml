@@ -17783,10 +17783,12 @@ offset = 4
 size = 14
 note = "Fourteen bytes."
 
-[[record.gap]]
+[[record.field]]
+name = "measure"
 offset = 18
-size = 4
-note = "The relation code of the measure, two bytes before its place in later files."
+type = "u32"
+source = "spec"
+anchor = "the operand count stands at trailer +22"
 
 [[record.field]]
 name = "operand_count"

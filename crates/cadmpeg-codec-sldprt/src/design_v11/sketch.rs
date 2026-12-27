@@ -49,6 +49,7 @@ use cadmpeg_ir::design::construction::{
     kinds, Construction, ConstructionInput, FrameValue, InputReference, InputRole, Relation,
     Subject,
 };
+use cadmpeg_ir::design::curve_points::CurvePoints;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::feature::{
@@ -66,7 +67,7 @@ use cadmpeg_ir::design::parameter::{DesignParameter, DimensionDisplay};
 use cadmpeg_ir::design::selection::{
     Anchor, Members, OrderedSelection, PickTarget, Picked, Picks, PrincipalEntity, Selection,
 };
-use cadmpeg_ir::design::stated_relation::Statement;
+use cadmpeg_ir::design::stated_relation::{SketchLocus, Statement};
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::ids::{Identity, ProductDefinitionId};
 use cadmpeg_ir::math::Point2;
@@ -76,7 +77,10 @@ use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::string_values::string_values;
 use cadmpeg_ir::topology::Sense;
 
-use super::ops::outside::{Place, Row};
+use super::ops::{
+    self,
+    outside::{Place, Row},
+};
 use super::parameters::Entries;
 use super::profile_check;
 
@@ -99,7 +103,9 @@ use records::{first, Records};
 use relations::{native_name, native_options, Minted, Relations};
 
 use crate::design_read::nodes::{Node, Profile, Role};
-use crate::design_read::relations::{RowPlace, SketchConstraint as RelationRecord};
+use crate::design_read::relations::{
+    ArrayKind, RowDimension, RowPlace, SketchConstraint as RelationRecord,
+};
 use crate::design_read::sketches::{self, SketchGeometryDefinition as Geometry};
 use crate::design_read::spatial_sketches;
 use crate::frame::Frame;
@@ -142,6 +148,9 @@ pub(super) struct Sketches {
     pub(super) not_applied: Vec<SketchConstraintId>,
     /// The rows with an operand outside their sketch.
     pub(super) rows: Vec<super::ops::outside::Row>,
+    pub(super) dimensions: Vec<super::ops::dimensions::RowDimension>,
+    /// The dimensions that the design does not state.
+    pub(super) unstated_dimensions: Vec<SketchConstraintId>,
     /// The entities that are projections of model geometry.
     pub(super) derived: Vec<(SketchEntityId, Derivation)>,
     /// The rows that the definition of a derived entity or a pattern states.
@@ -825,7 +834,9 @@ fn restate(
     let (not_applied, relations) = relations
         .iter()
         .copied()
-        .partition::<Vec<_>, _>(|constraint| constraint.definition.not_applied());
+        .partition::<Vec<_>, _>(|constraint| {
+            constraint.definition.not_applied() || context.records.unapplied(constraint)
+        });
     out.not_applied
         .extend(not_applied.iter().map(|constraint| constraint.id.clone()));
     let mut sketch_entities = Vec::with_capacity(entities.len());
@@ -871,10 +882,20 @@ fn restate(
             RowPlace::Own(locus) => Some(locus.place()),
             RowPlace::Outside(_) => None,
         });
+    let sized = context.records.dimensions(&record.id);
+    let sized = sized.map(|dimension| (dimension, dimension_places(dimension)));
+    let sized = sized.collect::<Vec<_>>();
+    let measured = sized.iter().filter_map(|(_, places)| places.as_ref());
+    let measured = measured.flatten();
+    let measured = measured.filter_map(|(_, place)| match place {
+        RowPlace::Own(locus) => Some(locus.place()),
+        RowPlace::Outside(_) => None,
+    });
     let named = stated
         .iter()
         .flat_map(|(_, stated)| stated.places())
-        .chain(own);
+        .chain(own)
+        .chain(measured);
     let (points, ambiguous) = curve_points(context.ctx, &stored, named, context.linear)?;
     out.ambiguous.extend(ambiguous);
     for ((entity, form), reading) in entities
@@ -960,19 +981,22 @@ fn restate(
         ),
         at: &at,
     };
+    for (dimension, operands) in &sized {
+        let operands = operands.as_ref();
+        let operands = operands.and_then(|operands| places_of(&points, operands));
+        out.dimensions.push(ops::dimensions::RowDimension {
+            relation: dimension.id.clone(),
+            sketch: record.id.clone(),
+            owner: owner.clone(),
+            class: dimension.class.clone(),
+            name: dimension.name.clone(),
+            measure: dimension.measure,
+            operands,
+        });
+    }
     for (constraint, (name, stated)) in relations.iter().zip(&stated) {
         if let Some(row) = row(constraint) {
-            let operands = row.operands.iter().map(|(kind, place)| {
-                let place = match place {
-                    RowPlace::Own(locus) => Place::Own(match locus.place() {
-                        (entity, None) => entity.clone(),
-                        (curve, Some(point)) => points.at(curve, point)?.0.clone(),
-                    }),
-                    RowPlace::Outside(projection) => Place::Outside(projection.clone()),
-                };
-                Some((*kind, place))
-            });
-            if let Some(operands) = operands.collect::<Option<Vec<_>>>() {
+            if let Some(operands) = places_of(&points, &row.operands) {
                 out.rows.push(Row {
                     relation: constraint.id.clone(),
                     owner: owner.clone(),
@@ -1136,24 +1160,6 @@ fn restate(
             .filter(|(construction, circle)| !construction || circle.outcome.left_out())
             .map(|(_, circle)| circle),
     );
-    out.measured.extend(
-        constraints
-            .iter()
-            .filter_map(|constraint| match &constraint.relation {
-                SketchRelation::Radial {
-                    measure,
-                    value: Dimension::Parameter(parameter),
-                    ..
-                } => Some((
-                    parameter.clone(),
-                    match measure {
-                        RadialMeasure::Diameter => DimensionDisplay::Diameter,
-                        _ => DimensionDisplay::Radius,
-                    },
-                )),
-                _ => None,
-            }),
-    );
     out.native_relations.extend(
         constraints
             .iter()
@@ -1162,6 +1168,38 @@ fn restate(
     );
     out.constraints.extend(constraints);
     Ok(())
+}
+
+/// The operands of `dimension`. A distance names the center of a circle or an arc.
+fn dimension_places(dimension: &RowDimension) -> Option<Vec<(ArrayKind, RowPlace)>> {
+    let centered = dimension.class.ends_with("Dist");
+    let operands = dimension.operands.as_ref()?;
+    let operands = operands.iter().map(|(kind, place)| match place {
+        RowPlace::Own(SketchLocus::Entity(arc)) if centered && *kind == ArrayKind::Arc => (
+            ArrayKind::Point,
+            RowPlace::Own(SketchLocus::Center(arc.clone())),
+        ),
+        place => (*kind, place.clone()),
+    });
+    Some(operands.collect())
+}
+
+/// The operands with the entity that states each place of the sketch.
+fn places_of(
+    points: &CurvePoints<'_>,
+    operands: &[(ArrayKind, RowPlace)],
+) -> Option<Vec<(ArrayKind, Place)>> {
+    let operands = operands.iter().map(|(kind, place)| {
+        let place = match place {
+            RowPlace::Own(locus) => Place::Own(match locus.place() {
+                (entity, None) => entity.clone(),
+                (curve, Some(point)) => points.at(curve, point)?.0.clone(),
+            }),
+            RowPlace::Outside(projection) => Place::Outside(projection.clone()),
+        };
+        Some((*kind, place))
+    });
+    operands.collect()
 }
 
 impl Sketches {
@@ -1196,6 +1234,26 @@ impl Sketches {
             .into_iter()
             .map(|(_, entity, derivation)| (entity, derivation))
             .collect();
+    }
+
+    /// Keep how each parameter that a radial dimension binds is shown.
+    pub(super) fn measure(&mut self) {
+        let radial = self.constraints.iter();
+        let radial = radial.filter_map(|constraint| match &constraint.relation {
+            SketchRelation::Radial {
+                measure,
+                value: Dimension::Parameter(parameter),
+                ..
+            } => {
+                let display = match measure {
+                    RadialMeasure::Diameter => DimensionDisplay::Diameter,
+                    _ => DimensionDisplay::Radius,
+                };
+                Some((parameter.clone(), display))
+            }
+            _ => None,
+        });
+        self.measured.extend(radial);
     }
 
     /// Define each entity that a projection of model geometry places by that projection.
