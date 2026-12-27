@@ -9,7 +9,7 @@ use cadmpeg_ir::ids::{AdmittedPrefix, Identity};
 use super::geometry::is_stream_delimiter;
 use crate::fast_hash::FastMap;
 use crate::ids::IdFormat;
-use crate::sab::{Record, Token, TokenSlice};
+use crate::sab::{Record, TokenSlice};
 
 pub(super) const NONE_POS: u32 = u32::MAX;
 
@@ -728,6 +728,7 @@ pub(super) struct DenseEmit<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sab::Token;
     use crate::test_support::sab::record;
 
     #[test]
