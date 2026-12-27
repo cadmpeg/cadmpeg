@@ -266,6 +266,24 @@ pub fn rename_ids(
     let Some(members) = table_mut(payload, position) else {
         return false;
     };
+    let table_ok = members.get("asset").is_none_or(|asset| {
+        can_rename_asset(
+            asset,
+            "pim:configuration:tableId",
+            "tableDefinition",
+            table.0,
+        )
+    });
+    let rows_ok = members
+        .get("rows")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|value| value.get("asset"))
+        .all(|asset| can_rename_asset(asset, "pim:configuration:rowId", "rowDefinition", row.0));
+    if !table_ok || !rows_ok {
+        return false;
+    }
     let mut changed = false;
     if let Some(asset) = members.get_mut("asset") {
         changed |= rename_asset(asset, "pim:configuration:tableId", "tableDefinition", table);
@@ -827,20 +845,31 @@ fn table_mut(payload: &mut Map<String, Value>, position: usize) -> Option<&mut M
         .as_object_mut()
 }
 
-fn rename_asset(asset: &mut Value, attribute: &str, definition: &str, id: (&str, &str)) -> bool {
-    if asset
+fn can_rename_asset(asset: &Value, attribute: &str, definition: &str, old: &str) -> bool {
+    let states_old = asset
+        .get("attributes")
+        .and_then(|attributes| attributes.get(attribute))
+        .and_then(Value::as_str)
+        == Some(old);
+    if !states_old {
+        return true;
+    }
+    asset
         .get("components")
         .and_then(Value::as_array)
-        .is_some_and(|components| {
+        .is_none_or(|components| {
             components
                 .iter()
                 .filter(|component| {
                     component.get("name").and_then(Value::as_str) == Some(definition)
                 })
                 .count()
-                > 1
+                <= 1
         })
-    {
+}
+
+fn rename_asset(asset: &mut Value, attribute: &str, definition: &str, id: (&str, &str)) -> bool {
+    if !can_rename_asset(asset, attribute, definition, id.0) {
         return false;
     }
     let Some(stated) = asset

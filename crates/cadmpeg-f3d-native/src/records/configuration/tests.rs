@@ -111,6 +111,14 @@ fn configuration_table_mutators_reject_duplicate_component_names() {
         ("r", "s")
     ));
     assert_eq!(payload, before);
+
+    assert!(!super::table::rename_ids(
+        &mut payload,
+        0,
+        ("1", "2"),
+        ("r", "s")
+    ));
+    assert_eq!(payload, before);
 }
 
 #[test]
