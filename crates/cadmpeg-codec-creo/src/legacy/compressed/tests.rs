@@ -91,3 +91,97 @@ fn a_stream_after_the_banner_line_expands_as_the_rest_of_the_file() {
         assert!(file.rows.is_empty());
     });
 }
+
+#[test]
+fn a_legacy_compressed_section_above_per_expand_allowance_is_skipped_with_a_loss() {
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+    use cadmpeg_ir::unknown::part::Cause;
+
+    let big = b"#Alpha\n0123456789abcdef0123456789abcdef\n";
+    let small = b"#Beta\nab\n";
+    let stored_big = compress(big);
+    let stored_small = compress(small);
+    let data = [HEAD, &stored_big, &stored_small].concat();
+    let start_big = HEAD.len();
+    let start_small = start_big + stored_big.len();
+    let rows = vec![
+        row("Alpha", start_big, stored_big.len(), None),
+        row("Beta", start_small, stored_small.len(), None),
+    ];
+
+    let arena = DecodeArena::new();
+    let mut policy = DecodePolicy::service();
+    policy.limits.max_decompressed_bytes_per_expand = 16;
+    let (ctx, _) = DecodeContext::from_root_bytes(&data, &arena, &policy).expect("root");
+
+    let file = expand(&ctx, &data, 0, rows)
+        .expect("oversized legacy section degrades instead of refusing the file")
+        .expect("compressed regions");
+    assert_eq!(file.losses.len(), 1);
+    assert_eq!(file.losses[0].section_offset, start_big);
+    assert_eq!(file.losses[0].cause, Cause::Undecoded);
+    assert_eq!(file.rows.len(), 2);
+    assert_eq!(file.rows[0].stored, None);
+    assert_eq!(
+        &file.bytes[file.rows[0].offset..file.rows[0].offset + file.rows[0].length],
+        stored_big.as_slice()
+    );
+    assert_eq!(
+        file.rows[1].stored,
+        Some(StoredRegion {
+            offset: start_small,
+            length: stored_small.len()
+        })
+    );
+    assert_eq!(
+        &file.bytes[file.rows[1].offset..file.rows[1].offset + file.rows[1].length],
+        small.as_slice()
+    );
+    assert!(ctx.resource_refusal().is_none());
+}
+
+#[test]
+fn legacy_compressed_section_propagates_session_decompression_limit() {
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
+
+    let banner = b"#Pro/ENGINEER\n";
+    let body = b"@Solid 1 0\n#END_OF_UGC\n";
+    let data = [&banner[..], &compress(body)].concat();
+    let arena = DecodeArena::new();
+    let mut policy = DecodePolicy::service();
+    policy.limits.max_decompressed_bytes_total = 4;
+    let (ctx, _) = DecodeContext::from_root_bytes(&data, &arena, &policy).expect("root");
+
+    let Err(error) = expand(&ctx, &data, 0, Vec::new()) else {
+        panic!("session limit is fatal");
+    };
+    assert!(matches!(
+        error,
+        cadmpeg_core::CodecError::ResourceLimit(limit)
+            if limit.dimension == ResourceDimension::DecompressedBytes
+    ));
+}
+
+#[test]
+fn a_monolithic_legacy_body_above_per_expand_allowance_is_skipped_with_a_loss() {
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+    use cadmpeg_ir::unknown::part::Cause;
+
+    let banner = b"#Pro/ENGINEER\n";
+    let body = b"@Solid 1 0\n0123456789abcdef\n#END_OF_UGC\n";
+    let stored = compress(body);
+    let data = [&banner[..], &stored].concat();
+    let arena = DecodeArena::new();
+    let mut policy = DecodePolicy::service();
+    policy.limits.max_decompressed_bytes_per_expand = 12;
+    let (ctx, _) = DecodeContext::from_root_bytes(&data, &arena, &policy).expect("root");
+
+    let file = expand(&ctx, &data, 0, Vec::new())
+        .expect("oversized monolithic body degrades instead of refusing the file")
+        .expect("compressed body");
+    assert_eq!(file.bytes, data);
+    assert_eq!(file.losses.len(), 1);
+    assert_eq!(file.losses[0].section_offset, banner.len());
+    assert_eq!(file.losses[0].cause, Cause::Undecoded);
+    assert!(ctx.resource_refusal().is_none());
+}

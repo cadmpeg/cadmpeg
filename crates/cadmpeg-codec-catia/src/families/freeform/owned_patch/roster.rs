@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Source-local membership of a wide packed face roster.
 
-use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -13,8 +12,10 @@ use crate::nurbs::LaneRefusals;
 use crate::wire::bytes::allocation_reference;
 use crate::wire::records::{
     parse_consolidated_record, records_are_contiguous, ConsolidatedFamily as Family,
-    ConsolidatedFrameFlag as Flag, ConsolidatedRecord, SourceExtent,
+    ConsolidatedFrameFlag as Flag, ConsolidatedRecord, LogicalExtents, SourceExtent,
 };
+
+pub(super) const ROSTER_SOURCE: &str = "CATIA face roster source";
 
 pub(super) type RecordKey = (usize, usize);
 
@@ -171,28 +172,6 @@ fn walk(
     Some(faces)
 }
 
-pub(super) fn logical_bytes<'a>(
-    ctx: &DecodeContext<'_>,
-    data: &'a [u8],
-    extents: &[SourceExtent],
-) -> Result<Cow<'a, [u8]>, CodecError> {
-    if let [extent] = extents {
-        return Ok(Cow::Borrowed(&data[extent.range()]));
-    }
-    let length = extents.iter().try_fold(0usize, |size, extent| {
-        size.checked_add(extent.range().len())
-            .ok_or_else(|| CodecError::malformed("CATIA roster source length overflow"))
-    })?;
-    let mut bytes = ctx.alloc_filled(length, 0, "CATIA face roster source")?;
-    let mut at = 0;
-    for extent in extents {
-        let range = extent.range();
-        bytes[at..at + range.len()].copy_from_slice(&data[range.clone()]);
-        at += range.len();
-    }
-    Ok(Cow::Owned(bytes))
-}
-
 pub(super) fn legacy_body(group: &[ConsolidatedRecord], data: &[u8]) -> bool {
     let [body, shell, roster] = group else {
         return false;
@@ -229,7 +208,7 @@ pub(super) fn members(
     }
     let mut result = BTreeMap::new();
     for (source, roots) in roots {
-        let bytes = logical_bytes(ctx, data, &sources[source])?;
+        let bytes = LogicalExtents::of_source(&sources[source])?.read(ctx, data, ROSTER_SOURCE)?;
         for (index, &(body, roster)) in roots.iter().enumerate() {
             let limit = roots
                 .get(index + 1)
@@ -316,5 +295,19 @@ mod tests {
                 [crate::loss::CatiaLossCode::TopologyFaceRosterUnresolved.kind()]
             );
         });
+    }
+
+    #[test]
+    fn adjacent_extents_borrow_without_copying() {
+        let data = b"0123456789";
+        let extents = [
+            SourceExtent::within(data, 1, 4).expect("first"),
+            SourceExtent::within(data, 4, 7).expect("second"),
+        ];
+        let borrowed = crate::test_support::with_service_context(|ctx| {
+            LogicalExtents::of_source(&extents)?.read(ctx, data, ROSTER_SOURCE)
+        })
+        .expect("adjacent extents borrow");
+        assert!(matches!(borrowed, std::borrow::Cow::Borrowed(b"123456")));
     }
 }

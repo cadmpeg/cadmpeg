@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use crate::wire::bytes::{AllocationReference, AllocationReferenceEncoding};
 use crate::wire::records::{
     parse_consolidated_allocation_record, records_are_contiguous, stated_journal_start,
-    ConsolidatedRecord, SourceExtent,
+    stream_bytes, ConsolidatedRecord, SourceExtent,
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -234,41 +234,11 @@ fn bridge_allocation_gap(
     if start >= end {
         return None;
     }
-    let gap_len = end - start;
-    let mut logical = 0usize;
-    let mut gap = Vec::new();
-    let mut borrowed: Option<&[u8]> = None;
-    for extent in extents {
-        let range = extent.range();
-        let ext_len = range.end.checked_sub(range.start)?;
-        let ext_end = logical.checked_add(ext_len)?;
-        if ext_end > start && logical < end {
-            let copy_start = start.max(logical) - logical;
-            let copy_end = end.min(ext_end) - logical;
-            let slice = data.get(range.start + copy_start..range.start + copy_end)?;
-            if borrowed.is_none() && gap.is_empty() && slice.len() == gap_len {
-                borrowed = Some(slice);
-                break;
-            }
-            if gap.is_empty() {
-                gap.reserve(gap_len);
-            }
-            gap.extend_from_slice(slice);
-        }
-        logical = ext_end;
-        if logical >= end {
-            break;
-        }
-    }
-    let bytes = match borrowed {
-        Some(slice) => slice,
-        None if gap.len() == gap_len => gap.as_slice(),
-        None => return None,
-    };
+    let bytes = stream_bytes(data, extents.iter().map(SourceExtent::range), start..end)?;
     let mut pos = 0usize;
     let mut total = 0_i64;
     while pos < bytes.len() {
-        let rec = parse_consolidated_allocation_record(bytes, pos, bytes.len())?;
+        let rec = parse_consolidated_allocation_record(&bytes, pos, bytes.len())?;
         total = total.checked_add(rec.token().allocation_delta()?)?;
         let next = rec.range()?.end;
         if next <= pos {

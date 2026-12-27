@@ -14,6 +14,7 @@ use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::IncreasingParameterInterval;
+use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
 
@@ -156,7 +157,7 @@ impl Carrier<'_> {
     }
 
     /// This carrier with every point moved by `transform`.
-    pub(super) fn moved(self, transform: impl Fn(Point3) -> Point3) -> Option<Self> {
+    pub(super) fn moved(self, transform: &Transform) -> Option<Self> {
         let (mut surface, turn) = match self {
             Self::Tensor(surface) | Self::CachedTensor(surface) => (surface.clone(), None),
             Self::OwnedTensor(surface) | Self::Extrusion(surface) => (*surface, None),
@@ -164,7 +165,7 @@ impl Carrier<'_> {
             _ => return None,
         };
         surface
-            .try_map_control_points(|_, point| FinitePoint3::new(transform(point.get())).ok_or(()))
+            .try_map_control_points(|_, point| transform.apply_point(point.get()).ok_or(()))
             .ok()?;
         let surface = Box::new(surface);
         Some(match turn {
