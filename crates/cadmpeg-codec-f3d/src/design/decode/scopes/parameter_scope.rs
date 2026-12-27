@@ -3396,14 +3396,7 @@ fn bind_reciprocal_hole_thread_suppression(
         .collect::<Vec<_>>();
     let mut forms = std::collections::HashMap::<u32, Option<(u32, bool, bool)>>::new();
     for (_, thread, _, _, form) in &members {
-        forms
-            .entry(*thread)
-            .and_modify(|agreed| {
-                if *agreed != Some(*form) {
-                    *agreed = None;
-                }
-            })
-            .or_insert(Some(*form));
+        cadmpeg_core::collections::insert_consistent(&mut forms, *thread, *form);
     }
     for (hole, thread, flag_at, suppressed, _) in members {
         let mut bound = false;

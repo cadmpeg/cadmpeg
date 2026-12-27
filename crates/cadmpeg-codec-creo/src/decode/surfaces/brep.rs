@@ -2843,6 +2843,38 @@ fn ordered_parameter_loops_with_bounds<'a>(
     Some(outer_loop_first(loops, outer))
 }
 
+fn sampled_two_edge_loop_polygon(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    lp: &crate::topology::Loop,
+    boundary: &FaceBoundary<'_>,
+    endpoints: &[[f64; 2]],
+) -> Result<Option<Vec<[f64; 2]>>, cadmpeg_core::CodecError> {
+    if lp.half_edges().len() != 2 || endpoints.len() != 2 {
+        return Ok(None);
+    }
+    let mut polygon = Vec::new();
+    for (half_edge, start) in lp.half_edges().iter().zip(endpoints) {
+        let Some(ends) = boundary.ends(*half_edge) else {
+            return Ok(None);
+        };
+        let Some(curve) = boundary.curves.typed_nonlinear(half_edge.curve_id) else {
+            push_unwrapped_chart_point(boundary.surface, &mut polygon, *start);
+            continue;
+        };
+        let Some(interior) = boundary.interior_points(ctx, curve, ends)? else {
+            return Ok(None);
+        };
+        push_unwrapped_chart_point(boundary.surface, &mut polygon, *start);
+        for point in interior {
+            let Some(chart) = geometry_chart_point(ctx, boundary.surface, point)? else {
+                return Ok(None);
+            };
+            push_unwrapped_chart_point(boundary.surface, &mut polygon, chart);
+        }
+    }
+    Ok((polygon.len() >= 3).then_some(polygon))
+}
+
 fn disjoint_native_parameter_regions<'a>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     loops: &[&'a crate::topology::Loop],
@@ -2854,6 +2886,9 @@ fn disjoint_native_parameter_regions<'a>(
     let mut polygons = Vec::with_capacity(loops.len());
     for lp in loops {
         let polygon = match native_parameter_loop_polygon(ctx, lp, boundary)? {
+            Some(stored) if stored.polygon.len() == 2 && stored.conservative.is_none() => {
+                sampled_two_edge_loop_polygon(ctx, lp, boundary, &stored.polygon)?
+            }
             Some(stored) => Some(stored.polygon),
             None => geometry_sampled_chart_loop_polygon(ctx, lp, boundary)?,
         };

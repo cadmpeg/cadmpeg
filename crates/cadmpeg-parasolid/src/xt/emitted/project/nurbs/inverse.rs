@@ -653,8 +653,13 @@ pub(crate) fn ruled_surface_line_pcurve(
             perpendicular_squared(a.get()).max(perpendicular_squared(b.get())),
         ))
     };
-    let Some(candidates) =
-        super::super::sampled_parameter_minima(fixed_knots, [fixed_min, fixed_max], objective)?
+    let Some(candidates) = super::super::sampled_minima::sampled_parameter_minima(
+        fixed_knots,
+        [fixed_min, fixed_max],
+        super::super::INVERSE_ABSOLUTE_TOLERANCE_MM,
+        objective,
+        |_| true,
+    )?
     else {
         return Ok(InverseResolution::NoMatch);
     };
