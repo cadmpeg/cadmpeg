@@ -12,11 +12,11 @@ use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::units::FiniteVector;
 
 use super::curve::CurveChart;
-use super::placement::Placement;
 use super::surface::canal::{CanalChart, CanalSupport, SupportChart};
 use super::surface::procedural::ProceduralChart;
 use super::surface::Chart;
 use super::{Carrier, Shape};
+use crate::cached_values::Placement;
 use crate::failure::{Measure, MeasureFailure};
 use crate::owners::Owners;
 use crate::reason::UnavailableReason;

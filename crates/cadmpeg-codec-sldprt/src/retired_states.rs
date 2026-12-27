@@ -36,7 +36,7 @@ use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::AnnotationBuilder;
 
 use crate::design_read::configurations::Configuration;
-use crate::design_v11::states::{remove_records, topology_ids, unstated_records};
+use crate::design_v11::states::{topology_ids, unstated_records};
 use crate::loss::SldprtLossCode;
 
 fn annotate_state_records(ir: &CadIr, annotations: &mut Annotations) {
@@ -249,7 +249,7 @@ fn remove<V: Ord>(
             );
         }
     }
-    remove_records(&mut ir.geometry, retired);
+    ir.geometry.retain_records(&|id| !retired.contains_key(id));
     ir.model
         .appearance_bindings
         .retain(|binding| !dropped.contains(binding.id.as_str()));
@@ -298,14 +298,14 @@ fn place_targets_in_states<V>(
                 configuration.clone(),
                 StateRef {
                     configuration: Some(configuration),
-                    of: evaluation.of.clone(),
+                    ..StateRef::new(evaluation.of.clone())
                 },
             ))
         })
         .collect::<BTreeMap<_, _>>();
     ir.place_targets_in_states(|id| {
         let state = states.get(configuration(retired.get(id)?)?)?;
-        Some(InState { state, id: None })
+        Some(InState::new(state))
     })
 }
 

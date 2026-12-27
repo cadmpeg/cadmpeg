@@ -61,10 +61,13 @@ fn color(look: &Value) -> Option<Color> {
     )
 }
 
-fn unread_opacity(look: &Value) -> Option<f64> {
-    look.get("opacity")
-        .and_then(Value::as_f64)
-        .filter(|opacity| !(0.0..=1.0).contains(opacity))
+fn unread_opacity(look: &Value) -> Option<&Value> {
+    look.get("opacity").filter(|opacity| {
+        !opacity.is_null()
+            && !opacity
+                .as_f64()
+                .is_some_and(|opacity| (0.0..=1.0).contains(&opacity))
+    })
 }
 
 /// The appearance record of a look, with the names of its fields that the
@@ -76,10 +79,7 @@ fn appearance(look: &Value) -> Option<(String, Value, Vec<&str>)> {
     let mut unread = Vec::new();
     for (key, value) in look.as_object()? {
         match (key.as_str(), value) {
-            (_, Value::Null)
-            | ("color", _)
-            | ("name", Value::String(_))
-            | ("opacity", Value::Number(_)) => {}
+            (_, Value::Null) | ("color" | "opacity", _) | ("name", Value::String(_)) => {}
             ("pbr", Value::Object(pbr)) => {
                 for (key, value) in pbr {
                     match value.as_f64() {
@@ -215,13 +215,17 @@ impl<'a> Looks<'a> {
                 .user_materials
                 .iter()
                 .find(|user| user.get("name").and_then(Value::as_str) == Some(name));
-            let mut record = user
+            let look = user
                 .and_then(|user| user.get("appearance"))
-                .and_then(|look| self.appearance(look))
-                .map_or_else(
-                    || json!({"properties": {}, "textures": []}),
-                    |(_, record)| record,
-                );
+                .filter(|look| !look.is_null());
+            let read = look.and_then(|look| self.appearance(look));
+            if look.is_some() && read.is_none() {
+                self.unplaced.insert(format!("user_materials/{name}"));
+            }
+            let mut record = read.map_or_else(
+                || json!({"properties": {}, "textures": []}),
+                |(_, record)| record,
+            );
             record["id"] = json!(appearance_id);
             record["name"] = json!(name);
             record["physical_token"] = json!(name);

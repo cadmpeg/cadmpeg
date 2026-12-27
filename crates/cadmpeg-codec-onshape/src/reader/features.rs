@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use std::borrow::Cow;
 
+use cadmpeg_ir::design::options::BooleanOp;
 use serde_json::Value;
 
 use super::expression::Dimension;
@@ -622,24 +623,7 @@ fn line_axis(feature: &Value, sketches: &[sketch::SolvedSketch]) -> Reading<Axis
     }
     let sketch = sketch::find(sketches, selected.sketch.as_str())
         .ok_or("the axis sketch has no resolved frame")?;
-    let frame = sketch.frame;
-    let origin = frame.origin;
-    let u = frame.u_axis;
-    let normal = frame.normal;
-    let v = topology::cross(normal, u);
-    let world = |key: &str| -> Reading<[f64; 3]> {
-        let point = entity.geometry.at(key)?;
-        let a = point.u;
-        let b = point.v;
-        let [ox, oy, oz] = origin;
-        let [ux, uy, uz] = u;
-        let [vx, vy, vz] = v;
-        Ok([
-            ox + a * ux + b * vx,
-            oy + a * uy + b * vy,
-            oz + a * uz + b * vz,
-        ])
-    };
+    let world = |key| Ok::<_, Refusal>(sketch.frame.at(entity.geometry.at(key)?));
     let start = world("start")?;
     let end = world("end")?;
     Ok(Axis {
@@ -649,13 +633,22 @@ fn line_axis(feature: &Value, sketches: &[sketch::SolvedSketch]) -> Reading<Axis
     })
 }
 
-pub(super) fn operation(feature: &Value) -> Reading<&'static str> {
+/// The Boolean that `operationType` names. A new body has none.
+pub(super) fn operation(feature: &Value) -> Reading<Option<BooleanOp>> {
     match value(feature, "operationType") {
-        Some("NEW") => Ok("new_body"),
-        Some("ADD") => Ok("join"),
-        Some("REMOVE") => Ok("cut"),
-        Some("INTERSECT") => Ok("intersect"),
-        _ => Err("the Boolean operation is not supported yet".into()),
+        Some("NEW") => Ok(None),
+        Some("ADD") => Ok(Some(BooleanOp::Join)),
+        Some("REMOVE") => Ok(Some(BooleanOp::Cut)),
+        Some("INTERSECT") => Ok(Some(BooleanOp::Intersect)),
+        _ => Err("operationType does not name a supported Boolean".into()),
+    }
+}
+
+pub(super) fn hole_profile_key(feature: &Value) -> &'static str {
+    if parameter(feature, "locations").is_ok() {
+        "locations"
+    } else {
+        "entities"
     }
 }
 pub(super) fn owned_formula(
@@ -688,18 +681,15 @@ pub(super) fn formula(
     history: &History,
 ) -> Reading<Option<Parameter>> {
     let source = parameter(feature, key)?;
-    let Some(expression) = source
+    if source
         .get("expression")
         .and_then(Value::as_str)
-        .filter(|expression| !super::expression::literal(expression))
-    else {
+        .is_none_or(super::expression::literal)
+    {
         return Ok(None);
-    };
+    }
     let definition = super::expression::definition(source, dimension, history)?;
-    let value = super::expression::evaluate(expression, dimension, history)
-        .ok()
-        .map(|evaluated| evaluated.value)
-        .or_else(|| super::expression::stored(source, dimension));
+    let value = super::expression::value(source, dimension, history);
     let native = text(feature, "featureId")?;
     let index = rows(feature, "parameters")?
         .iter()
@@ -764,14 +754,7 @@ pub(super) fn validate_dependencies(
         Err(format!("feature dependency {native:?} is unresolved before this feature").into())
     };
     let parameters = rows(source, "parameters")?;
-    let hole_profile = if parameters
-        .iter()
-        .any(|p| p.get("parameterId").and_then(Value::as_str) == Some("locations"))
-    {
-        "locations"
-    } else {
-        "entities"
-    };
+    let hole_profile = hole_profile_key(source);
     for parameter in parameters {
         let key = text(parameter, "parameterId")?;
         if let (Operation::Extrude { end, .. }, "endBound", Some("UP_TO_NEXT")) =
@@ -1369,18 +1352,18 @@ pub(super) fn map(
             }
             let profile = profile?;
             if value(feature, "endBound") == Some("SYMMETRIC") {
-                let normal = profile.as_ref().and_then(|profile| {
+                let frame = profile.as_ref().and_then(|profile| {
                     let id = match profile {
                         Profile::Sketch(id) | Profile::Regions { sketch: id, .. } => id,
                         Profile::Entities(entities) => &entities.sketch,
                     };
                     let sketches = inputs.sketches.borrow();
-                    sketch::find(&sketches, id.as_str()).map(|sketch| sketch.frame.normal)
+                    sketch::find(&sketches, id.as_str()).map(|sketch| sketch.frame)
                 });
                 let confirmed = value(feature, "operationType") == Some("NEW")
                     && inputs.symmetric_caps(
                         ordinal,
-                        normal,
+                        frame,
                         length(feature, "depth", history)?,
                     )?;
                 if !confirmed {
@@ -1453,7 +1436,10 @@ pub(super) fn map(
             operation(feature)?;
             Ok(Operation::Extrude { end })
         }
-        "sweep" => super::sweep::map(feature, inputs),
+        "sweep" => {
+            super::sweep::validate_record(feature)?;
+            Ok(Operation::Sweep)
+        }
         "helix" => Ok(Operation::Helix),
         "revolve" => {
             if value(feature, "bodyType") != Some("SOLID") {
@@ -1566,18 +1552,7 @@ fn hole(
         return Err("reversed hole drilling is not supported yet".into());
     }
     report_standard_rows(feature, report)?;
-    profile(
-        feature,
-        if rows(feature, "parameters")?
-            .iter()
-            .any(|p| p.get("parameterId").and_then(Value::as_str) == Some("locations"))
-        {
-            "locations"
-        } else {
-            "entities"
-        },
-        inputs,
-    )?;
+    profile(feature, hole_profile_key(feature), inputs)?;
     if present_scope(feature, "scope")? {
         load(inputs, ordinal, feature)?.body_scope_key(feature, "scope")?;
     }

@@ -773,17 +773,7 @@ pub(in crate::decode) fn placed_carriers(
         .rows
         .iter()
         .chain(&scan.surfaces.nonvisible_rows);
-    let mut row_ids = BTreeSet::new();
-    let mut row_counts = BTreeMap::<u32, usize>::new();
-    for row in rows {
-        row_ids.insert(row.id);
-        match row_counts.entry(row.id) {
-            std::collections::btree_map::Entry::Occupied(mut entry) => *entry.get_mut() += 1,
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert(1);
-            }
-        }
-    }
+    let row_ids = cadmpeg_core::decode::unique_btree_index(rows.map(|row| (row.id, ())));
     let schema_classes = FeatureSchemaClasses::new(scan);
     for (namespace_rows, parameters) in [
         (&scan.surfaces.rows, &scan.surfaces.parameters),
@@ -795,7 +785,7 @@ pub(in crate::decode) fn placed_carriers(
         let parameters = UniqueById::new(parameters, |record| record.surface_id);
         for row in namespace_rows
             .iter()
-            .filter(|row| row_counts.get(&row.id) == Some(&1))
+            .filter(|row| row_ids.get(&row.id) == Some(&Some(())))
         {
             let model_surface = model_surfaces.named(namespaces.prefix(row.id), row.id);
             if let Some(carrier) = positional_cylinder_carrier(
@@ -881,7 +871,7 @@ pub(in crate::decode) fn placed_carriers(
         surfaces.push(surface);
     }
     for (id, model_surfaces) in model_surfaces_by_id {
-        if row_ids.contains(&id) {
+        if row_ids.contains_key(&id) {
             continue;
         }
         let Some(surface) = exactly_one(model_surfaces.into_iter()) else {

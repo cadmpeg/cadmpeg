@@ -50,8 +50,7 @@ fn record_types(
     design_types: &[SegmentType],
 ) -> Vec<(u32, Option<bool>)> {
     let types = native_stream(&scope.id)
-        .and_then(|stream| stream.strip_prefix("f3d:"))
-        .and_then(cadmpeg_core::text::percent_decoded)
+        .and_then(cadmpeg_f3d_native::ids::stream_entry_name)
         .map(|entry| crate::design::decode::meta::stream_types_by_entity(design_types, &entry))
         .unwrap_or_default();
     members

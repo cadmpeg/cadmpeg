@@ -308,14 +308,14 @@ fn operands(
     };
     let picked = Picked::component(std::iter::once(seed.occurrence.clone()).collect());
     Ok(MirrorComponents {
-        seeds: Selection::one(Anchor::Current, picked),
-        plane: Construction::new(Vec::new(), Some(plane)),
         results: vec![MirrorResult {
-            occurrence: result.occurrence.clone(),
             orientation,
+            ..MirrorResult::new(result.occurrence.clone())
         }],
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..MirrorComponents::new(
+            Selection::one(Anchor::Current, picked),
+            Construction::new(Vec::new(), Some(plane)),
+        )
     })
 }
 
@@ -358,19 +358,9 @@ pub(super) fn project(
             Some(ProjectedMirror {
                 feature: Feature {
                     unstated,
-                    id,
                     name: (!mirror.name.is_empty()).then(|| mirror.name.clone()),
                     suppressed: Some(Dimension::Literal(mirror.suppressed)),
-                    definition: FeatureDefinition {
-                        operation,
-                        assembly: None,
-                        refine: None,
-                        fuzzy_tolerance: None,
-                    },
-                    placement: None,
-                    component: None,
-                    driven_by: None,
-                    native_ref: None,
+                    ..Feature::new(id, FeatureDefinition::new(operation))
                 },
                 untyped,
             })

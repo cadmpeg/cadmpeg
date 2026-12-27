@@ -186,7 +186,7 @@ pub(super) fn resolve_two_center_semicircle_profile(
     }
     let mut centers = Vec::new();
     for (center_index, (center_ref, center)) in points.iter().enumerate() {
-        let mut pairs = points
+        let pairs = points
             .iter()
             .enumerate()
             .filter(|(index, _)| *index != center_index)
@@ -214,12 +214,9 @@ pub(super) fn resolve_two_center_semicircle_profile(
                         ))
                     })
             });
-        let Some((endpoint_refs, endpoints, radius)) = pairs.next() else {
+        let Some((endpoint_refs, endpoints, radius)) = sole(pairs) else {
             continue;
         };
-        if pairs.next().is_some() {
-            continue;
-        }
         let Some(record) = sole(records.iter().copied().filter(|record| {
             record
                 .links()
@@ -590,14 +587,14 @@ pub(super) fn resolve_slot_marker_arcs(
         return;
     };
     let cycle_entities = [first, second, third, fourth];
-    let mut native_arcs = cycle_entities.iter().filter(|index| {
+    let native_arcs = cycle_entities.iter().filter(|index| {
         matches!((
             entities[**index].geometry).definition(),
             SketchGeometryDefinition::Native { ref native_kind }
                 if native_kind == "sldprt:marker-geometry:2"
         )
     });
-    let mut resolved_arcs = cycle_entities.iter().filter(|index| {
+    let resolved_arcs = cycle_entities.iter().filter(|index| {
         matches!(
             (entities[**index].geometry).definition(),
             SketchGeometryDefinition::Arc { .. }
@@ -613,12 +610,9 @@ pub(super) fn resolve_slot_marker_arcs(
             )
         })
         .count();
-    let (Some(target), Some(resolved_arc)) = (native_arcs.next(), resolved_arcs.next()) else {
+    let (Some(target), Some(resolved_arc)) = (sole(native_arcs), sole(resolved_arcs)) else {
         return;
     };
-    if native_arcs.next().is_some() || resolved_arcs.next().is_some() {
-        return;
-    }
     if lines != 2 {
         return;
     }

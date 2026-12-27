@@ -140,6 +140,9 @@ pub(crate) fn classify(
         (Encoding::Container(Marker::Other(text)), _) => Err(Unknown::residual(format!(
             "the container marker {text:?} is not a version 1 marker"
         ))),
+        (Encoding::Container(Marker::Unreadable), _) => Err(Unknown::residual(
+            "the container.json marker of the container does not expand",
+        )),
         (Encoding::Container(Marker::Absent), _) => Err(Unknown::residual(
             "the container has no container.json marker",
         )),
