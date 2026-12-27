@@ -1076,3 +1076,207 @@ fn affine_nurbs_plane_matches_general_nurbs_foot_and_loop_winding() {
     assert!((uv[1] - (big_v0 + 2.25)).abs() < 1.0e-12);
     assert!(dist < 1.0e-12);
 }
+
+#[test]
+fn parameter_image_samples_short_knot_spans_inside_a_composite_pcurve() {
+    use super::super::BoundaryItem;
+    use super::{
+        nurbs_span_parameters, parameter_image, winding_from_area, BOUNDARY_WINDING_SAMPLES,
+    };
+    use cadmpeg_ir::ids::EdgeId;
+    use cadmpeg_ir::topology::{Edge, EdgeCarrier};
+
+    // A closed linear pcurve whose first edge spans [0.0, 1.0] and whose
+    // remaining two edges span only [1.0, 1.001], mimicking a Type 102
+    // composite curve combining mismatched parameter lengths.
+    let make_loop = |reverse: bool| {
+        let mut points = vec![
+            Point2::new(0.0, 0.0),
+            Point2::new(1.0, 0.0),
+            Point2::new(0.5, 1.0),
+            Point2::new(0.0, 0.0),
+        ];
+        if reverse {
+            points.reverse();
+        }
+        let pcurve = PcurveGeometry::Nurbs {
+            nurbs: PcurveNurbs::from_lanes(
+                1,
+                vec![0.0, 0.0, 1.0, 1.0005, 1.001, 1.001],
+                points,
+                None,
+                false,
+            )
+            .expect("composite pcurve"),
+        };
+        let start = cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap();
+        vec![BoundaryItem {
+            model_curve: None,
+            sense: Sense::Forward,
+            parameter_curves_authoritative: true,
+            source_edge: Edge::new(
+                EdgeId::mint("iges:model:edge#D1:0:0").expect("edge id"),
+                EdgeCarrier::Free,
+            ),
+            start,
+            end: start,
+            pcurves: vec![(pcurve, [0.0, 1.001])],
+            pcurve_direction: super::super::PcurveDirection::Traversal,
+        }]
+    };
+
+    // Verify knot-span sampling visits both tiny spans past 1.0.
+    let params = nurbs_span_parameters(
+        &[0.0, 0.0, 1.0, 1.0005, 1.001, 1.001],
+        [0.0, 1.001],
+        BOUNDARY_WINDING_SAMPLES,
+    );
+    assert!(params.iter().any(|&t| t > 1.0 && t < 1.0005));
+    assert!(params.iter().any(|&t| t > 1.0005 && t < 1.001));
+
+    let ccw_area = with_service_context(&[], |ctx| {
+        let image = parameter_image(&make_loop(false), ctx)
+            .expect("image decode")
+            .expect("image points");
+        closed_parameter_area(&image, [None, None]).expect("closed area")
+    });
+    assert!(!ccw_area.degenerate(), "area must not alias to zero");
+    assert!((ccw_area.twice - 1.0).abs() < 1.0e-9);
+    assert_eq!(
+        winding_from_area(Some(ccw_area), true),
+        BoundaryWinding::Kept
+    );
+
+    let cw_area = with_service_context(&[], |ctx| {
+        let image = parameter_image(&make_loop(true), ctx)
+            .expect("image decode")
+            .expect("image points");
+        closed_parameter_area(&image, [None, None]).expect("closed area")
+    });
+    assert!(!cw_area.degenerate());
+    assert!((cw_area.twice + 1.0).abs() < 1.0e-9);
+    assert_eq!(
+        winding_from_area(Some(cw_area), true),
+        BoundaryWinding::Reversed
+    );
+
+    // Negative case: a genuinely collinear multi-span loop stays degenerate.
+    let collinear = {
+        let pcurve = PcurveGeometry::Nurbs {
+            nurbs: PcurveNurbs::from_lanes(
+                1,
+                vec![0.0, 0.0, 1.0, 1.0005, 1.001, 1.001],
+                vec![
+                    Point2::new(0.0, 0.0),
+                    Point2::new(1.0, 0.0),
+                    Point2::new(0.5, 0.0),
+                    Point2::new(0.0, 0.0),
+                ],
+                None,
+                false,
+            )
+            .expect("collinear pcurve"),
+        };
+        let start = cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap();
+        vec![BoundaryItem {
+            model_curve: None,
+            sense: Sense::Forward,
+            parameter_curves_authoritative: true,
+            source_edge: Edge::new(
+                EdgeId::mint("iges:model:edge#D1:0:0").expect("edge id"),
+                EdgeCarrier::Free,
+            ),
+            start,
+            end: start,
+            pcurves: vec![(pcurve, [0.0, 1.001])],
+            pcurve_direction: super::super::PcurveDirection::Traversal,
+        }]
+    };
+    let deg_area = with_service_context(&[], |ctx| {
+        let image = parameter_image(&collinear, ctx)
+            .expect("image decode")
+            .expect("image points");
+        closed_parameter_area(&image, [None, None]).expect("closed area")
+    });
+    assert!(deg_area.degenerate());
+    assert!(matches!(
+        winding_from_area(Some(deg_area), true),
+        BoundaryWinding::Unresolved("it encloses no area at the sampling resolution")
+    ));
+}
+
+#[test]
+fn recovered_uv_domain_span_uses_nurbs_knots_instead_of_narrower_stated_range() {
+    use super::{invert_model_points_on_solved, unwrap_recovered_uv, AffineNurbsPlane};
+
+    // A bilinear patch with knot domain [0, 1] x [0, 1] whose stated record
+    // bounds are much narrower ([0, 0.05] x [0, 1]).
+    let patch = NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsSurfaceLanes::new(
+            vec![
+                vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
+                vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
+            ],
+            None,
+        ),
+        false,
+    )
+    .expect("unit nurbs");
+    let solved = SolvedSurfaceGeometry::Nurbs(patch.clone());
+    let stated = [Some([0.0, 0.05]), Some([0.0, 1.0])];
+    let points = vec![
+        Point3::new(0.0, 0.0, 0.0),
+        Point3::new(0.1, 0.0, 0.0),
+        Point3::new(0.2, 0.0, 0.0),
+    ];
+    let affine = AffineNurbsPlane::try_from(&patch);
+    for affine_opt in [affine.as_ref(), None] {
+        let (image, _) = with_service_context(&[], |ctx| {
+            invert_model_points_on_solved(&points, &solved, stated, 1.0e-6, affine_opt, ctx)
+                .expect("invert")
+                .expect("inverted image")
+        });
+        assert!(
+            image.domain_spans[0].is_some_and(|span| (span - 1.0).abs() < 1.0e-12),
+            "expected knot domain span 1.0, got {:?}",
+            image.domain_spans
+        );
+        // Step Δu = 0.1 exceeds 0.5 * 0.05 = 0.025 but is well under 0.5 * 1.0.
+        assert!(unwrap_recovered_uv(image.points, [None, None], image.domain_spans).is_some());
+    }
+    // Negative case: a true jump > 0.5 * 1.0 is still rejected.
+    assert!(unwrap_recovered_uv(
+        vec![[0.0, 0.0], [0.6, 0.0]],
+        [None, None],
+        [Some(1.0), Some(1.0)]
+    )
+    .is_none());
+}
+
+#[test]
+fn nurbs_span_parameters_covers_entire_range_for_many_spans() {
+    use super::{nurbs_span_parameters, BOUNDARY_WINDING_SAMPLES};
+
+    // 229 spans (> 128): must use 1 step per span rather than clamping at 4
+    // and truncating mid-curve at MAX_CURVED_SAMPLES.
+    let knots_229: Vec<f64> = (0..=229_u32).map(f64::from).collect();
+    let params_229 = nurbs_span_parameters(&knots_229, [0.0, 229.0], BOUNDARY_WINDING_SAMPLES);
+    assert_eq!(params_229.len(), 230);
+    assert_eq!(params_229.first().copied(), Some(0.0));
+    assert_eq!(params_229.last().copied(), Some(229.0));
+    assert!(params_229
+        .windows(2)
+        .all(|w| (w[1] - w[0] - 1.0).abs() < 1.0e-12));
+
+    // 600 spans (>= MAX_CURVED_SAMPLES = 512): must stride evenly from start to end.
+    let knots_600: Vec<f64> = (0..=600_u32).map(f64::from).collect();
+    let params_600 = nurbs_span_parameters(&knots_600, [0.0, 600.0], BOUNDARY_WINDING_SAMPLES);
+    assert_eq!(params_600.len(), 513);
+    assert_eq!(params_600.first().copied(), Some(0.0));
+    assert_eq!(params_600.last().copied(), Some(600.0));
+    assert!(params_600
+        .windows(2)
+        .all(|w| w[1] > w[0] && w[1] - w[0] <= 2.0));
+}

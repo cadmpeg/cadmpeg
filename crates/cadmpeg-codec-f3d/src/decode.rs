@@ -3158,6 +3158,7 @@ pub(crate) fn finish_standalone(
         )
     })?;
     drop(histories);
+    drop(history_pool);
     decoded.clear_projection_inputs();
     if ctx.wants_native("f3d")
         || ctx.wants(Product::ModelingHistory)

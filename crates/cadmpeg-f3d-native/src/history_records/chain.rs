@@ -23,22 +23,52 @@ mod membership;
 use membership::Memberships;
 
 pub enum FamilySlots<'a> {
-    Sorted(&'a crate::history_records::PagedSlots),
+    Sorted {
+        family: &'a crate::history_records::PagedSlots,
+        probes: std::cell::Cell<u8>,
+        dense: std::cell::OnceCell<Option<super::keyed_rows::DenseRanks>>,
+    },
     Hashed(HashSet<i64, cadmpeg_ir::identity_hash::FastBuildHasher>),
 }
 
 impl<'a> FamilySlots<'a> {
     pub fn new(family: &'a crate::history_records::PagedSlots) -> Self {
         if family.in_key_order() {
-            Self::Sorted(family)
+            Self::Sorted {
+                family,
+                probes: std::cell::Cell::new(0),
+                dense: std::cell::OnceCell::new(),
+            }
         } else {
             Self::Hashed(family.iter().copied().collect())
         }
     }
 
+    #[inline]
     pub fn contains(&self, slot: i64) -> bool {
         match self {
-            Self::Sorted(family) => family.binary_search(&slot).is_ok(),
+            Self::Sorted {
+                family,
+                probes,
+                dense,
+            } => {
+                if let Some(ranks) = dense.get() {
+                    return match ranks {
+                        Some(dense) => dense.rank(slot).is_some(),
+                        None => family.binary_search(&slot).is_ok(),
+                    };
+                }
+                let count = probes.get();
+                if count >= 8 {
+                    let ranks = dense.get_or_init(|| super::keyed_rows::DenseRanks::new(family));
+                    return match ranks {
+                        Some(dense) => dense.rank(slot).is_some(),
+                        None => family.binary_search(&slot).is_ok(),
+                    };
+                }
+                probes.set(count + 1);
+                family.binary_search(&slot).is_ok()
+            }
             Self::Hashed(family) => family.contains(&slot),
         }
     }

@@ -128,7 +128,7 @@ impl Cur<'_> {
 /// The one BS2 block that an `exp_par_cur` scope owns, which is its first
 /// owned B-spline block.
 fn explicit_pcurve_block(scope: &[Token]) -> Option<CurveBlock<PcurveNurbs>> {
-    located_pcurve_block(scope, *toks::owned_marker_positions(scope)?.first()?)
+    located_pcurve_block(scope, toks::first_owned_marker_balanced(scope)?)
 }
 
 /// Decode the BS2 field owned directly by an `exp_par_cur` scope.
@@ -136,7 +136,7 @@ fn explicit_pcurve_block(scope: &[Token]) -> Option<CurveBlock<PcurveNurbs>> {
 /// The scope grammar makes its first owned B-spline block the pcurve. Nested
 /// support references are not searched because they belong to other fields.
 pub fn explicit_pcurve_cache(scope: toks::SubtypeScope<'_>) -> Option<PcurveNurbs> {
-    explicit_pcurve_block(scope.tokens()).map(|block| block.curve)
+    located_pcurve_block(scope.tokens(), scope.first_owned_marker()?).map(|block| block.curve)
 }
 
 /// Resolve an explicit pcurve through one subtype-table reference.
@@ -151,7 +151,9 @@ pub fn explicit_pcurve_cache_from_subtype_ref(
 /// The parameter-space fit tolerance that immediately follows the pcurve that
 /// [`explicit_pcurve_cache`] returns.
 pub fn pcurve_fit_tolerance(scope: toks::SubtypeScope<'_>) -> Option<f64> {
-    let end = explicit_pcurve_block(scope.tokens())?.controls.end;
+    let end = located_pcurve_block(scope.tokens(), scope.first_owned_marker()?)?
+        .controls
+        .end;
     match scope.tokens().get(end) {
         Some(Token::Double(value)) => Some(*value),
         _ => None,

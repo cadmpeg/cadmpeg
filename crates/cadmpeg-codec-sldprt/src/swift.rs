@@ -243,8 +243,7 @@ impl TopologyIdentityIndex {
         if let Some(target) = self.sequence_targets.get(&suffix) {
             return target.as_ref();
         }
-        let targets = self.entries.get(&suffix)?;
-        (targets.len() == 1).then(|| targets.first()).flatten()
+        sole(self.entries.get(&suffix)?)
     }
 }
 

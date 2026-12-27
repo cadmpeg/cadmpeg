@@ -871,14 +871,12 @@ pub(crate) fn unresolved_configuration_lanes(
 ) -> usize {
     let assigned_lanes =
         configuration_lane_assignments(configurations.iter().map(Configuration::slot), lanes);
-    let mut occurrences = HashMap::<&str, usize>::new();
-    for lane in lanes
-        .iter()
-        .filter(|lane| configuration_state_lane(lane))
-        .filter_map(|lane| lane.configuration.as_deref())
-    {
-        *occurrences.entry(lane).or_default() += 1;
-    }
+    let single_lanes = cadmpeg_core::decode::unique_keys(
+        lanes
+            .iter()
+            .filter(|lane| configuration_state_lane(lane))
+            .filter_map(|lane| lane.configuration.as_deref()),
+    );
     let mut count = 0;
     for (lane_index, lane) in lanes
         .iter()
@@ -886,7 +884,7 @@ pub(crate) fn unresolved_configuration_lanes(
         .filter(|(_, lane)| configuration_state_lane(lane))
     {
         if lane.configuration.as_deref().is_some_and(|slot| {
-            occurrences.get(slot).copied() != Some(1)
+            !single_lanes.contains(slot)
                 || !assigned_lanes
                     .iter()
                     .any(|(_, assigned)| *assigned == lane_index)

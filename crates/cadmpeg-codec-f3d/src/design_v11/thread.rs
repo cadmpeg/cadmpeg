@@ -232,10 +232,7 @@ pub(super) fn stated_by_hole<'a>(
         .iter()
         .filter_map(|scope| Some(((native_stream(&scope.id)?, scope.record_index), scope)))
         .collect::<BTreeMap<_, _>>();
-    let mut threads = BTreeMap::<HoleKey<'_>, usize>::new();
-    for (hole, _) in &stated {
-        *threads.entry(*hole).or_default() += 1;
-    }
+    let single_threads = cadmpeg_core::decode::unique_keys(stated.iter().map(|(hole, _)| *hole));
     let history = |scope: &DesignParameterScope| {
         histories
             .into_iter()
@@ -252,7 +249,7 @@ pub(super) fn stated_by_hole<'a>(
     stated
         .into_iter()
         .map(|((stream, hole), thread)| {
-            let alone = threads.get(&(stream, hole)) == Some(&1);
+            let alone = single_threads.contains(&(stream, hole));
             let own = suppressed.get(&(stream, thread.record_index));
             let same_result =
                 holes

@@ -1652,7 +1652,7 @@ fn same_index_radius_relation_curve_endpoint_markers<'a>(
         return None;
     }
     let object_index = curve.object_index()?;
-    let mut candidates = markers.iter().copied().filter_map(|relation| {
+    let candidates = markers.iter().copied().filter_map(|relation| {
         if relation.feature_ref != curve.feature_ref
             || relation.object_index() != Some(object_index)
             || relation.kind()
@@ -1681,10 +1681,7 @@ fn same_index_radius_relation_curve_endpoint_markers<'a>(
         (first.id() != second.id() && (first.id() == direct.id() || second.id() == direct.id()))
             .then_some((relation, [first, second]))
     });
-    let (relation, pair) = candidates.next()?;
-    if candidates.next().is_some() {
-        return None;
-    }
+    let (relation, pair) = sole(candidates)?;
     if direct_radius_relation.is_some_and(|direct_relation| direct_relation.id() != relation.id()) {
         return None;
     }
