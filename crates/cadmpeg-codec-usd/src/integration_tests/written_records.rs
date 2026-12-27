@@ -38,13 +38,12 @@ fn red() -> Option<Color> {
 }
 
 fn collider(body: BodyId, shape: ColliderShape) -> Collider {
-    Collider {
-        id: crate::ids::collider("collider"),
-        target: PhysicsTarget::Body { body }.into(),
+    Collider::new(
+        crate::ids::collider("collider"),
+        PhysicsTarget::Body { body }.into(),
         shape,
-        enabled: true,
-        material: None,
-    }
+        true,
+    )
 }
 
 fn rooted(document: ExternalDocument) -> CadIr {
@@ -192,13 +191,8 @@ fn a_body_with_no_prim_is_named() {
     assert!(!has(&losses(&ir), "export.body-not-written"));
     let id: BodyId = "test:model:body#empty".try_into().unwrap();
     ir.geometry.bodies.push(Body {
-        id: id.clone(),
-        kind: BodyKind::Sheet,
-        transform: None,
         name: Some("Empty".to_owned()),
-        color: None,
-        visible: None,
-        unstated: None,
+        ..Body::new(id.clone(), BodyKind::Sheet)
     });
     ir.model
         .colliders

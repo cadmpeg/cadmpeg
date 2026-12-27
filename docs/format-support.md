@@ -88,6 +88,7 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 | ZW3D `.z3`, `.z3prt`, and `.z3asm`                 | L0    |
 | Bentley MicroStation `.dgn`                        | L0    |
 | Plasticity `.plasticity`                           | L0    |
+| CATIA V4 `.model` and `.exp`                       | L0    |
 
 <!-- /generated: ladder-table -->
 
@@ -1167,6 +1168,31 @@ Content detection, chunked container framing, JSON manifest metadata, scene hier
 - **Write:** None.
 
 See [`formats/plasticity.md`](formats/plasticity.md) and [`formats/plasticity-open-items.md`](formats/plasticity-open-items.md).
+
+## CATIA V4 `.model` and `.exp`
+
+**Container and kernel:** 80-byte-framed binary model database opening with an EBCDIC `CP037` model-name record, an ASCII `CATIA   ` signature at offset `0x50`, and an EBCDIC model-ID and charset-tag record, followed by EBCDIC-space-padded framed chunks carrying the control block, the 8-byte-word-framed element data stream, and the index stream, terminated by `0xFFFF_FFFF` sentinel records.
+
+<!-- generated: dialects catiav4 -->
+
+**Ladder: L0.**
+
+| Dialect           | Read     | Write |
+| ----------------- | -------- | ----- |
+| `catiav4:model`   | detected | none  |
+| `catiav4:unknown` | refused  | none  |
+
+<!-- /generated: dialects catiav4 -->
+
+Content detection, 80-byte-framed chunk validation, EBCDIC header and control-block decoding, bounded element-record inventory with `*BASIC` and `DATAMARK` metadata extraction, and explicit pending losses establish L0. B-rep/wireframe geometry decoding, index-table decoding, and sequential `.exp` export container framing block L1 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Container and headers:** Detects 80-byte-framed `.model` files carrying `CATIA   ` at offset `0x50`, zero padding bytes at `0x58..0x70`, and a valid `0x40`-padded Chunk 0 header at `0xF0`. Validates 80-byte record alignment, `0x40` header/tail padding, declared Chunk 0 8-byte word counts against actual data and index chunk sizes, and trailing `0xFFFF_FFFF` terminator records, reporting framing mismatches as `catiav4/container.noncanonical`.
+- **Element inventory and metadata:** Decodes EBCDIC `CP037` model name, model ID, and charset tag; extracts Chunk 0 capacity, scale factor, sheet size, and summary element counts; walks Chunk 1's `(element_id, word_len)` 8-byte-word records under `WorkBudget` and record caps to count `*CRV`, `*SUR`, `*FAC`, `*VOL`, `*PLN`, and named body elements; extracts `*BASIC` creator/timestamp/release strings, `DATAMARK` capability tags, and `TCX-` chunk trailer tags; and reports unreadable headers/records (`catiav4/header.unreadable`), work caps (`catiav4/body.scan-capped`), pending geometry (`catiav4/geometry.decode-pending`), and pending index tables (`catiav4/index.decode-pending`).
+- **Write:** None.
+
+See [`formats/catiav4.md`](formats/catiav4.md) and [`formats/catiav4-open-items.md`](formats/catiav4-open-items.md).
 
 ## Maintaining these profiles
 

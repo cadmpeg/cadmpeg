@@ -5,9 +5,9 @@ use crate::classification::TreeNodeRole;
 use crate::history::classify::{feature_tree_node_role, scene_role_is_assumed, PrincipalPlanes};
 use crate::history::project::neutral_feature_id;
 use crate::history::tests::{feature, feature_input_lane};
+use crate::history::WalkedClasses;
 use crate::history::{enrich_design_classes, enrich_scene_classes, DesignClasses};
 use crate::records::{Feature, FeatureContent, FeatureHistory, ObjectId};
-use crate::resolved_features::classes::WalkedClasses;
 use crate::resolved_features::hole_profile::hole_sketch_construction;
 use crate::resolved_features::stream_votes::StreamVotes;
 use crate::test_support::name_record;
@@ -880,10 +880,10 @@ fn sketch_block_placement_refuses_an_identity_flag_the_rows_contradict() {
 #[test]
 fn principal_plane_requires_the_reference_plane_native_class() {
     let mut plane = feature("plane", Some("2"), 0);
-    assert_eq!(crate::classification::principal_plane(&plane), None);
+    assert_eq!(crate::records::principal_plane(&plane), None);
     plane.input_class = Some("moRefPlane_c".into());
     assert_eq!(
-        crate::classification::principal_plane(&plane),
+        crate::records::principal_plane(&plane),
         Some(crate::classification::PrincipalPlane::Front)
     );
 }

@@ -202,3 +202,9 @@ id = "dgn"
 names = ["DgnCodec"]
 fuzz = "absent"
 fuzz_reason = "the codec target calls DgnCodec directly"
+
+[[crate]]
+id = "catiav4"
+names = ["CatiaV4Codec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls CatiaV4Codec directly"

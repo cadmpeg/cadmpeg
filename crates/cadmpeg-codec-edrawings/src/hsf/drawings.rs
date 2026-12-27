@@ -35,7 +35,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength, PositiveReal};
 use cadmpeg_ir::units::{FiniteVector, NonzeroVector};
 
-use super::structure::Structure;
+use super::structure::{first_segment_matrix, Structure};
 use super::tree::{
     apply_text_font, decode_colour_map, decode_text, for_each_option, image_media_type, latin1,
     slot_segment, ClaimedSide, DecodedFont, RecordKind, SegmentId, SegmentTree, Span,
@@ -118,17 +118,6 @@ fn segment_display_name(
     (None, None, false)
 }
 
-fn seg_children<'t>(tree: &'t SegmentTree<'_>, id: SegmentId) -> &'t [SegmentId] {
-    tree.segment(id).map_or(&[], |s| s.children.as_slice())
-}
-
-fn seg_child_named(tree: &SegmentTree<'_>, parent: SegmentId, name: &str) -> Option<SegmentId> {
-    seg_children(tree, parent)
-        .iter()
-        .copied()
-        .find(|&child| tree.segment(child).is_some_and(|s| s.name == name))
-}
-
 fn is_drawing_sheet(tree: &SegmentTree<'_>, seg_id: SegmentId) -> bool {
     if let Some(segment) = tree.segment(seg_id) {
         let mut has_fit = false;
@@ -143,13 +132,13 @@ fn is_drawing_sheet(tree: &SegmentTree<'_>, seg_id: SegmentId) -> bool {
             }
         }
     }
-    seg_children(tree, seg_id).iter().copied().any(|child| {
+    tree.children(seg_id).iter().copied().any(|child| {
         let Some(seg) = tree.segment(child) else {
             return false;
         };
         (indexed_name(&seg.name, PREFIX_VIEW).is_some()
             || indexed_name(&seg.name, PREFIX_BORDERVIEW).is_some())
-            && seg_child_named(tree, child, SEG_2DMODEL).is_some()
+            && tree.child_named(child, SEG_2DMODEL).is_some()
     })
 }
 
@@ -242,7 +231,7 @@ fn apply_style(
         }
         RecordKind::TextFont(span) => {
             if let Some(Record::TextFont(font)) = tree.parse_record(span) {
-                apply_text_font(&font, version, &mut style.text_font);
+                apply_text_font(&font, version, MM_PER_M, &mut style.text_font);
             }
         }
         RecordKind::TextAlignment(byte) => {
@@ -335,6 +324,7 @@ struct Collected2d {
     assets: Vec<AssetId>,
 }
 
+#[derive(Default)]
 struct Model3dInfo {
     direction: Option<NonzeroVector<3>>,
     x_direction: Option<NonzeroVector<3>>,
@@ -519,13 +509,13 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
     }
 
     fn count_perview_bitmaps(&mut self, sheet_seg: SegmentId) {
-        let Some(textures) = seg_child_named(self.tree, sheet_seg, SEG_TEXTURES) else {
+        let Some(textures) = self.tree.child_named(sheet_seg, SEG_TEXTURES) else {
             return;
         };
-        let Some(perview) = seg_child_named(self.tree, textures, SEG_PERVIEW) else {
+        let Some(perview) = self.tree.child_named(textures, SEG_PERVIEW) else {
             return;
         };
-        for &child in seg_children(self.tree, perview) {
+        for &child in self.tree.children(perview) {
             let Some(seg) = self.tree.segment(child) else {
                 continue;
             };
@@ -539,37 +529,25 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
         }
     }
 
-    fn inspect_3dmodel(&self, seg_3d: SegmentId) -> Result<Model3dInfo, CodecError> {
+    fn inspect_3dmodel(&mut self, seg_3d: SegmentId) -> Result<Model3dInfo, CodecError> {
         let Some(seg) = self.tree.segment(seg_3d) else {
-            return Ok(Model3dInfo {
-                direction: None,
-                x_direction: None,
-                clip: None,
-                span: None,
-            });
+            return Ok(Model3dInfo::default());
         };
-        let mut direction = None;
-        let mut x_direction = None;
+        let (matrix, extra) = first_segment_matrix(self.tree, seg);
+        self.extra_view_matrices += extra;
+        let axis = |column: usize| {
+            let matrix = matrix?;
+            NonzeroVector::new([0, 3, 6].map(|row| f64::from(matrix[row + column])))
+        };
         let mut clip = None;
         for record in &seg.records {
-            match record.kind {
-                RecordKind::ModellingMatrix(span) => {
-                    let Some(Record::ModellingMatrix(m)) = self.tree.parse_record(span) else {
-                        continue;
-                    };
-                    let f = m.map(f64::from);
-                    x_direction = NonzeroVector::new([f[0], f[3], f[6]]);
-                    direction = NonzeroVector::new([f[2], f[5], f[8]]);
-                }
-                RecordKind::ClipRegion(span) => {
-                    clip = decode_clip(self.ctx, self.tree, span, Affine2D::identity())?;
-                }
-                _ => {}
+            if let RecordKind::ClipRegion(span) = record.kind {
+                clip = decode_clip(self.ctx, self.tree, span, Affine2D::identity())?;
             }
         }
         Ok(Model3dInfo {
-            direction,
-            x_direction,
+            direction: axis(2),
+            x_direction: axis(0),
             clip,
             span: Some(seg.span),
         })
@@ -778,7 +756,8 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
             }
             RecordKind::PolyPolyline(span) => {
                 match decode_poly_polyline(self.ctx, self.tree, span, tf)? {
-                    Some(geoms) => {
+                    Some((geoms, dropped)) => {
+                        self.dropped_items += dropped;
                         let count = geoms.len();
                         for geom in geoms {
                             curves.push((make_curve(geom, vis, src), key.clone(), layer.clone()));
@@ -1135,43 +1114,30 @@ enum ViewPlacement {
 }
 
 fn view_2d_placement(tree: &SegmentTree<'_>, seg_2d: Option<SegmentId>) -> (ViewPlacement, usize) {
-    let Some(seg_id) = seg_2d else {
+    let Some(segment) = seg_2d.and_then(|id| tree.segment(id)) else {
         return (ViewPlacement::Absent, 0);
     };
-    let Some(segment) = tree.segment(seg_id) else {
-        return (ViewPlacement::Absent, 0);
+    let (matrix, extra) = first_segment_matrix(tree, segment);
+    let Some(matrix) = matrix else {
+        return (ViewPlacement::Absent, extra);
     };
-    let mut placement = None;
-    let mut extra = 0_usize;
-    for record in &segment.records {
-        if let RecordKind::ModellingMatrix(span) = record.kind {
-            if let Some(Record::ModellingMatrix(m)) = tree.parse_record(span) {
-                if placement.is_some() {
-                    if !super::structure::is_identity_matrix(&m) {
-                        extra += 1;
-                    }
-                    continue;
-                }
-                placement = Some(match Affine2D::from_hsf(&m) {
-                    Some(a) => match a.decompose_view() {
-                        Some((scale, rotation, position)) => ViewPlacement::Uniform {
-                            scale,
-                            rotation,
-                            position,
-                        },
-                        None => a.linear_only().map_or(ViewPlacement::Invalid, |linear| {
-                            ViewPlacement::Baked {
-                                linear,
-                                position: a.translation_mm(),
-                            }
-                        }),
-                    },
-                    None => ViewPlacement::Invalid,
-                });
-            }
-        }
-    }
-    (placement.unwrap_or(ViewPlacement::Absent), extra)
+    let placement = match Affine2D::from_hsf(&matrix) {
+        Some(a) => match a.decompose_view() {
+            Some((scale, rotation, position)) => ViewPlacement::Uniform {
+                scale,
+                rotation,
+                position,
+            },
+            None => a
+                .linear_only()
+                .map_or(ViewPlacement::Invalid, |linear| ViewPlacement::Baked {
+                    linear,
+                    position: a.translation_mm(),
+                }),
+        },
+        None => ViewPlacement::Invalid,
+    };
+    (placement, extra)
 }
 
 fn creates_cycle(from: &DrawingId, to: &DrawingId, edges: &BTreeMap<DrawingId, DrawingId>) -> bool {
@@ -1221,7 +1187,8 @@ pub(super) fn emit<'a>(
     admitted: &mut u64,
     losses: &mut Vec<LossNote>,
 ) -> Result<bool, CodecError> {
-    let mut sheet_entries: Vec<(usize, SegmentId)> = seg_children(tree, tree.root())
+    let mut sheet_entries: Vec<(usize, SegmentId)> = tree
+        .children(tree.root())
         .iter()
         .copied()
         .filter_map(|child| {
@@ -1264,7 +1231,7 @@ pub(super) fn emit<'a>(
 
         let mut borderviews = Vec::new();
         let mut views = Vec::new();
-        for &child in seg_children(tree, sheet_seg) {
+        for &child in tree.children(sheet_seg) {
             let Some(seg) = tree.segment(child) else {
                 continue;
             };
@@ -1293,7 +1260,7 @@ pub(super) fn emit<'a>(
                         }
                     }
                 }
-                if let Some(seg_2d) = seg_child_named(tree, border_seg, SEG_2DMODEL) {
+                if let Some(seg_2d) = tree.child_named(border_seg, SEG_2DMODEL) {
                     collector.walk_2d(
                         seg_2d,
                         true,
@@ -1334,8 +1301,8 @@ pub(super) fn emit<'a>(
         }
 
         for (view_idx, view_seg) in views {
-            let seg_2d = seg_child_named(tree, view_seg, SEG_2DMODEL);
-            let seg_3d = seg_child_named(tree, view_seg, SEG_3DMODEL);
+            let seg_2d = tree.child_named(view_seg, SEG_2DMODEL);
+            let seg_3d = tree.child_named(view_seg, SEG_3DMODEL);
             if seg_2d.is_none() && seg_3d.is_none() {
                 continue;
             }
@@ -1372,12 +1339,7 @@ pub(super) fn emit<'a>(
                 span: span_3d,
             } = match seg_3d {
                 Some(s) => collector.inspect_3dmodel(s)?,
-                None => Model3dInfo {
-                    direction: None,
-                    x_direction: None,
-                    clip: None,
-                    span: None,
-                },
+                None => Model3dInfo::default(),
             };
             let mut v_out = Collected2d::default();
             if let Some(s2) = seg_2d {
@@ -1636,7 +1598,7 @@ pub(super) fn emit<'a>(
     }
     if collector.extra_view_matrices > 0 {
         losses.push(EdrawingsLossCode::StructurePlacementIgnored.note(format!(
-            "{} extra non-identity modelling matrix(es) on drawing 2dmodel root segment(s) were \
+            "{} extra non-identity modelling matrix(es) on drawing 2dmodel or 3dmodel root segment(s) were \
              not applied",
             collector.extra_view_matrices
         )));

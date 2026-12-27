@@ -237,6 +237,7 @@ fn relation(record: &Value) -> Option<Relation> {
                 y: Some(make::length(lateral[1])?),
                 z: Some(make::length(number("offset"))?),
                 angle: Some(make::angle(number("angle"))?),
+                ..JointOffset::new()
             },
             limits,
             drives: Vec::new(),
@@ -364,13 +365,7 @@ impl Assembly<'_, '_> {
             }
             let storage = if component_id == 0 {
                 Storage::File {
-                    document: ExternalDocument {
-                        path: None,
-                        document_id: None,
-                        version: None,
-                        stamp: None,
-                        object: None,
-                    },
+                    document: ExternalDocument::new(),
                     source: None,
                 }
             } else {
@@ -380,10 +375,12 @@ impl Assembly<'_, '_> {
             let id = make::product_id(&key);
             if let Some(color) = color {
                 self.ir.model.attributes.push(SourceAttribute {
-                    id: make::attribute_id(&key),
-                    target: AttributeTarget::ProductDefinition(id.clone()).into(),
-                    name: "identification_color_index".to_owned(),
                     values: vec![Some(AttributeValue::Integer(color))],
+                    ..SourceAttribute::new(
+                        make::attribute_id(&key),
+                        AttributeTarget::ProductDefinition(id.clone()).into(),
+                        "identification_color_index".to_owned(),
+                    )
                 });
             }
             self.ir.model.product_definitions.push(ProductDefinition {
@@ -491,31 +488,24 @@ impl Assembly<'_, '_> {
                     visible = Some(false);
                 } else {
                     overrides.push(NestedOverride {
-                        path: path[1..]
-                            .iter()
-                            .map(|step| make::occurrence_id(&step.to_string()))
-                            .collect(),
-                        transform: None,
-                        suppressed: None,
                         visible: Some(false),
-                        representation: None,
+                        ..NestedOverride::new(
+                            path[1..]
+                                .iter()
+                                .map(|step| make::occurrence_id(&step.to_string()))
+                                .collect(),
+                        )
                     });
                 }
             }
             self.ir.model.occurrences.push(Occurrence {
-                id: id.clone(),
-                prototype: make::product_id(&target.to_string()),
-                transform,
-                suppressed: None,
                 visible,
-                excluded_from_bom: None,
-                representation: None,
                 overrides,
                 name: occurrence
                     .get("name")
                     .and_then(Value::as_str)
                     .map(str::to_owned),
-                native_ref: None,
+                ..Occurrence::new(id.clone(), make::product_id(&target.to_string()), transform)
             });
             places.entry(parent).or_default().insert(target);
             owner.entry(parent).or_default().push(id);
@@ -647,7 +637,6 @@ impl Assembly<'_, '_> {
                 Alignment::Aligned
             };
             outcome.joints.push(Feature {
-                id: make::feature_id(&format!("joint:{joint_id}")),
                 name: joint
                     .get("name")
                     .and_then(Value::as_str)
@@ -656,23 +645,14 @@ impl Assembly<'_, '_> {
                 suppressed: Some(Dimension::Literal(
                     joint.get("suppressed").and_then(Value::as_bool) == Some(true),
                 )),
-                definition: FeatureDefinition {
-                    operation: FeatureOperation::Joint(Box::new(Joint {
-                        connectors: [a, b],
-                        kind: relation.kind,
+                ..Feature::new(
+                    make::feature_id(&format!("joint:{joint_id}")),
+                    FeatureDefinition::new(FeatureOperation::Joint(Box::new(Joint {
                         alignment: Some(alignment),
                         native_options: relation.coordinates,
-                        source_settings: NativeOptions::new(),
-                    })),
-                    assembly: None,
-                    refine: None,
-                    fuzzy_tolerance: None,
-                },
-                placement: None,
-                component: None,
-                driven_by: None,
-                unstated: None,
-                native_ref: None,
+                        ..Joint::new([a, b], relation.kind)
+                    }))),
+                )
             });
         }
         for occurrence in list(document, "occurrences") {

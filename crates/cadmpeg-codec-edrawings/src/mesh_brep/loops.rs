@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Face boundary loops.
 
-use super::geom::{dot, sub, to_u32, to_usize, Slot, NONE};
+use super::geom::{to_u32, to_usize, Slot, NONE};
 use super::mesh::{next_in_triangle, Mesh};
 use super::regions::Regions;
 use super::MeshBrepError;
-use cadmpeg_ir::math::array::cross;
+use cadmpeg_ir::math::array::{cross, dot, sub};
 
 pub(super) struct RegionLoops {
     pub(super) loops: Vec<Vec<u32>>,

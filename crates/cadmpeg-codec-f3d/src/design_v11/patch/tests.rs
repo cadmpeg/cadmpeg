@@ -125,6 +125,7 @@ fn each_segment_of_a_fixed_path_states_its_curve_and_condition() {
         SheetOutput {
             solid: Some(Solidify::Sheet),
             boolean: Some(Boolean::NewBody),
+            ..SheetOutput::new()
         }
     );
     let flag = |value| NativeOption::Bool(Dimension::Literal(value));

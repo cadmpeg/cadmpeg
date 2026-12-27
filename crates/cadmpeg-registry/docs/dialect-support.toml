@@ -1927,3 +1927,26 @@ refusal = "no-framing-grammar"
 reason = """
 `dgn:unknown` means no Bentley MicroStation DGN V7 or V8 identity matched.
 Detection returns Confidence::No and the forced codec path returns WrongFormat"""
+
+# --------------------------------------------------------------------------
+# catiav4
+# --------------------------------------------------------------------------
+
+[format.catiav4]
+level = 0
+scored = ["catiav4:model"]
+
+[[support]]
+dialect = "catiav4:model"
+read = "detected"
+write = "none"
+reason = "Content detection, 80-byte-framed chunk validation, EBCDIC CP037 header metadata, control-header word counts and summary counts, bounded data-stream element inventory, *BASIC release metadata, DATAMARK capability tags, trailer tags, and explicit pending losses. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "catiav4:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`catiav4:unknown` means no CATIA V4 80-byte-framed model header matched.
+Detection returns Confidence::No and the forced codec path returns WrongFormat"""
