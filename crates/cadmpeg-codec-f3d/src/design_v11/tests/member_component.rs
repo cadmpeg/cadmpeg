@@ -424,3 +424,218 @@ fn settled_root_spans_cross_a_member_file_only_when_it_holds_several_definitions
         assert_eq!(spanned, ir.spanned_definitions_of_scopes());
     }
 }
+
+#[test]
+fn member_features_with_an_owner_outside_the_span_or_a_component_insert_keep_none() {
+    use cadmpeg_f3d_native::records::feature::owner::DesignScopeOwner;
+
+    let member = "f3d:xref:product-definition#member.f3d";
+    let part = "f3d:member.f3d@model:component#part";
+    let outside = "f3d:other.f3d@model:component#part";
+    let stream = "f3d:member.f3d@FusionAssetName[Active]/Design1/BulkStream.dat";
+    let (mut ir, ids, _) = component_document(
+        member,
+        vec![
+            file_definition(member),
+            definition(part, Storage::Embedded, &[]),
+            definition(outside, Storage::Embedded, &[]),
+        ],
+        &[
+            ("root", member),
+            ("part", part),
+            ("outside", outside),
+            ("insert", part),
+        ],
+    );
+    let records = [
+        (DesignFeatureKind::Extrude, member),
+        (DesignFeatureKind::Extrude, part),
+        (DesignFeatureKind::Extrude, outside),
+        (DesignFeatureKind::ComponentInsert, part),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(index, (kind, owner))| {
+        let mut record = scope(stream, kind, 100 + u32::try_from(index).unwrap());
+        record.product_owner = Some(DesignScopeOwner::Component(
+            ProductDefinitionId::mint(owner).unwrap(),
+        ));
+        ir.design.features[index].native_ref =
+            Some(cadmpeg_ir::ids::Identity::new(&record.id).unwrap());
+        record
+    })
+    .collect::<Vec<_>>();
+    let owners = ir
+        .design
+        .features
+        .iter()
+        .zip(&records)
+        .filter_map(|(feature, scope)| {
+            Some((
+                feature.id.clone(),
+                crate::design_v11::owning_definition(&ir.model.product_definitions, &[], scope)?,
+            ))
+        })
+        .collect();
+    let mut losses = Vec::new();
+    crate::design_v11::settle_components(
+        &mut ir,
+        &[(ProductDefinitionId::mint(member).unwrap(), ids)],
+        &owners,
+        &crate::design_v11::unstated_components(&records),
+        &mut losses,
+    );
+    assert_eq!(components(&ir), [Some(member), Some(part), None, None]);
+    assert_eq!(losses.len(), 2);
+    assert!(losses
+        .iter()
+        .all(|loss| loss.code == crate::loss::F3dLossCode::HistoryMemberComponentUnstated.kind()));
+    assert_eq!(
+        ir.spanned_definitions(&ir.design.scopes[0].definition),
+        BTreeSet::from([member, part])
+    );
+}
+
+#[test]
+fn a_folded_root_in_a_single_definition_member_keeps_none_without_a_loss() {
+    use cadmpeg_f3d_native::records::feature::owner::DesignScopeOwner;
+
+    let member = "f3d:xref:product-definition#member.f3d";
+    let stream = "f3d:member.f3d@FusionAssetName[Active]/Design1/BulkStream.dat";
+    let (mut ir, ids, _) =
+        component_document(member, vec![file_definition(member)], &[("root", member)]);
+    let mut record = scope(stream, DesignFeatureKind::Extrude, 100);
+    record.product_owner = Some(DesignScopeOwner::Component(
+        ProductDefinitionId::mint("f3d:member.f3d@model:component#root").unwrap(),
+    ));
+    let owner =
+        crate::design_v11::owning_definition(&ir.model.product_definitions, &[], &record).unwrap();
+    assert_eq!(owner.as_str(), member);
+    ir.design.features[0].native_ref = Some(cadmpeg_ir::ids::Identity::new(record.id).unwrap());
+    let owners = HashMap::from([(ir.design.features[0].id.clone(), owner)]);
+    let mut losses = Vec::new();
+    crate::design_v11::settle_components(
+        &mut ir,
+        &[(ProductDefinitionId::mint(member).unwrap(), ids)],
+        &owners,
+        &BTreeSet::new(),
+        &mut losses,
+    );
+    assert_eq!(components(&ir), [None]);
+    assert!(losses.is_empty());
+}
+
+/// Two member documents, each with an inner component, place `screw.f3d`, which has no scope.
+/// `placers` states which of them place it, and `inner` whether it holds a component.
+fn components_beside_a_placed_file(placers: [bool; 2], inner: bool) -> [bool; 2] {
+    // The first file that places it holds its definition.
+    let screw = "f3d:a.f3d@xref:product-definition#screw.f3d";
+    let members = ["a.f3d", "b.f3d"].map(|key| {
+        (
+            format!("f3d:xref:product-definition#{key}"),
+            format!("f3d:{key}@model:component#part"),
+            format!("f3d:{key}@xref:product-definition#screw.f3d"),
+        )
+    });
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    let mut owners = HashMap::new();
+    let mut scoped = Vec::new();
+    let mut occurrence = 0;
+    let mut place = |ir: &mut cadmpeg_ir::CadIr, owner: &str, prototype: &str| {
+        let id = format!("f3d:model:occurrence#{occurrence}");
+        let id = cadmpeg_ir::ids::OccurrenceId::mint(id).unwrap();
+        occurrence += 1;
+        let definitions = &mut ir.model.product_definitions;
+        let owner = definitions
+            .iter_mut()
+            .find(|held| held.id.as_str() == owner);
+        owner.unwrap().occurrences.push(id.clone());
+        let prototype = ProductDefinitionId::mint(prototype).unwrap();
+        let placed = cadmpeg_ir::products::Occurrence::new(id, prototype, None);
+        ir.model.occurrences.push(placed);
+    };
+    let shared = placers == [true, true];
+    if shared {
+        ir.model.product_definitions.push(file_definition(screw));
+    }
+    for (index, (member, part, own_screw)) in members.iter().enumerate() {
+        let definitions = &mut ir.model.product_definitions;
+        definitions.push(file_definition(member));
+        definitions.push(definition(part, Storage::Embedded, &[]));
+        let mut feature = sketch_feature(&format!("f3d:model:feature#{index}"));
+        let native = format!(
+            "f3d:{}@FusionAssetName[Active]/Design1/BulkStream.dat:design-parameter-scope#{index}",
+            ["a.f3d", "b.f3d"][index]
+        );
+        feature.native_ref = Some(cadmpeg_ir::ids::Identity::new(native).unwrap());
+        owners.insert(
+            feature.id.clone(),
+            ProductDefinitionId::mint(part.as_str()).unwrap(),
+        );
+        let container = ContainerId::mint(format!("f3d:model:container#{index}")).unwrap();
+        ir.design.containers.push(Container::Ordered {
+            id: container.clone(),
+            name: None,
+            kind: OrderedKind::Timeline,
+            members: vec![Member::Feature(feature.id.clone())],
+            folders: Vec::new(),
+            rollback: Some(Rollback::End),
+            placement: None,
+        });
+        let id = ProductDefinitionId::mint(member.as_str()).unwrap();
+        ir.design
+            .scopes
+            .push(cadmpeg_ir::design::scope::DesignScope {
+                roots: vec![container],
+                ..cadmpeg_ir::design::scope::DesignScope::new(id.clone())
+            });
+        scoped.push((id, BTreeSet::from([feature.id.clone()])));
+        ir.design.features.push(feature);
+        if placers[index] {
+            let placed = if shared { screw } else { own_screw.as_str() };
+            if !shared {
+                let definitions = &mut ir.model.product_definitions;
+                definitions.push(file_definition(placed));
+            }
+            place(&mut ir, member, placed);
+            if inner && index == 0 {
+                let part = "f3d:screw.f3d@model:component#part";
+                let definitions = &mut ir.model.product_definitions;
+                definitions.push(definition(part, Storage::Embedded, &[]));
+                place(&mut ir, placed, part);
+            }
+        }
+    }
+    let mut losses = Vec::new();
+    crate::design_v11::settle_components(&mut ir, &scoped, &owners, &BTreeSet::new(), &mut losses);
+    let stated = [0, 1].map(|index: usize| ir.design.features[index].component.is_some());
+    assert_eq!(
+        losses.len(),
+        stated.iter().filter(|stated| !**stated).count()
+    );
+    stated
+}
+
+#[test]
+fn members_that_span_the_same_file_keep_their_components_unstated() {
+    assert_eq!(
+        components_beside_a_placed_file([false, false], false),
+        [true, true]
+    );
+    assert_eq!(
+        components_beside_a_placed_file([true, false], false),
+        [true, true]
+    );
+    assert_eq!(
+        components_beside_a_placed_file([true, true], false),
+        [false, false]
+    );
+}
+
+#[test]
+fn a_member_that_spans_the_component_of_another_file_keeps_its_components_unstated() {
+    assert_eq!(
+        components_beside_a_placed_file([true, false], true),
+        [false, true]
+    );
+}

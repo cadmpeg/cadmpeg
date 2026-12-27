@@ -1412,14 +1412,12 @@ fn member_component(
     feature: &cadmpeg_ir::design::feature::Feature,
     owner: &ProductDefinitionId,
 ) -> Option<ProductDefinitionId> {
-    let stream = feature
+    feature
         .native_ref
         .as_ref()
         .map(cadmpeg_ir::ids::Identity::as_str)
-        .and_then(cadmpeg_f3d_native::ids::native_stream)?;
-    cadmpeg_f3d_native::ids::document_prefix(stream)
-        .is_empty()
-        .then(|| owner.clone())
+        .and_then(cadmpeg_f3d_native::ids::native_stream)
+        .map(|_| owner.clone())
 }
 
 /// The scopes whose features leave the component unstated: Component Insert
@@ -1536,6 +1534,7 @@ fn settle_components(
             feature.component = None;
         }
     }
+    withhold_components_of_shared_spans(ir, scoped);
     for (definition, members) in scoped {
         let mut withheld = BTreeMap::<&ProductDefinitionId, Vec<&str>>::new();
         for feature in &ir.design.features {
@@ -1550,6 +1549,44 @@ fn settle_components(
                 "scope {definition}: features {} retain component None; their model owner is {owner}",
                 features.join(", ")
             )));
+        }
+    }
+}
+
+/// Leave the components of a member document unstated where stating them makes
+/// its scope span a record of another file, or a definition that another scope
+/// spans. A scope with several definitions spans the files without a scope that
+/// it places (CADIR §5.1), but the records of a component file are its own
+/// (§3.1), and a body belongs to one scope.
+fn withhold_components_of_shared_spans(
+    ir: &mut CadIr,
+    scoped: &[(ProductDefinitionId, BTreeSet<FeatureId>)],
+) {
+    let spans = ir.spanned_definitions_of_scopes();
+    let mut spanning = BTreeMap::<&str, usize>::new();
+    for definition in spans.values().flatten() {
+        *spanning.entry(definition).or_default() += 1;
+    }
+    for (definition, members) in scoped {
+        let Some(key) = cadmpeg_f3d_native::ids::member_definition_key(definition.as_str()) else {
+            continue;
+        };
+        let shared = spans.get(definition.as_str()).is_some_and(|span| {
+            span.iter().any(|spanned| {
+                spanned != definition.as_str()
+                    && (cadmpeg_f3d_native::ids::member_key(spanned) != Some(key)
+                        || spanning
+                            .get(spanned.as_str())
+                            .is_some_and(|scopes| *scopes > 1))
+            })
+        });
+        if !shared {
+            continue;
+        }
+        for feature in &mut ir.design.features {
+            if members.contains(&feature.id) {
+                feature.component = None;
+            }
         }
     }
 }
