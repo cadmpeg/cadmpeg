@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Histories of meshes of known parts.
 
+use cadmpeg_check::validate::validate_neutral;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::validate::validate_neutral;
 
 use super::layers::parts;
 use super::outline::area;

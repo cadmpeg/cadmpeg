@@ -1104,6 +1104,7 @@ dependencies = [
 name = "cadmpeg-mesh"
 version = "0.7.18"
 dependencies = [
+ "cadmpeg-check",
  "cadmpeg-core",
  "cadmpeg-ir",
  "cadmpeg-tessellate",
