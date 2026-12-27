@@ -183,6 +183,7 @@ fn sheet_size(tree: &SegmentTree<'_>, seg_id: SegmentId) -> (Option<SheetSize>, 
 #[derive(Debug, Default, Clone)]
 struct StyleState {
     transform: Affine2D,
+    transform_overflowed: bool,
     line_rgb: Option<[u8; 3]>,
     text_rgb: Option<[u8; 3]>,
     line_weight: Option<f64>,
@@ -627,7 +628,12 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
                     if !is_2d_root || apply_root_matrix {
                         if let Some(Record::ModellingMatrix(m)) = self.tree.parse_record(span) {
                             if let Some(local) = Affine2D::from_hsf(&m) {
-                                style.transform = local.then(style.transform);
+                                if !style.transform_overflowed {
+                                    match local.then(style.transform) {
+                                        Some(composed) => style.transform = composed,
+                                        None => style.transform_overflowed = true,
+                                    }
+                                }
                             }
                         }
                     }
@@ -734,6 +740,23 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
         let src = style.curve_source();
         let key = style.curve_style_key();
         let layer = style.layer.clone();
+        let placed = matches!(
+            kind,
+            RecordKind::Line { .. }
+                | RecordKind::Polyline(_)
+                | RecordKind::Polygon(_)
+                | RecordKind::PolyPolyline(_)
+                | RecordKind::Circle { .. }
+                | RecordKind::CircularArc { .. }
+                | RecordKind::Ellipse { .. }
+                | RecordKind::EllipticalArc(_)
+                | RecordKind::NurbsCurve(_)
+                | RecordKind::Text(_)
+        );
+        if placed && style.transform_overflowed {
+            self.dropped_items += 1;
+            return Ok(());
+        }
         let tf = style.transform;
         match kind {
             RecordKind::Line { points } => match decode_line(points, tf) {
@@ -1131,10 +1154,12 @@ fn view_2d_placement(tree: &SegmentTree<'_>, seg_2d: Option<SegmentId>) -> (View
                             rotation,
                             position,
                         },
-                        None => ViewPlacement::Baked {
-                            linear: a.linear_only(),
-                            position: a.translation_mm(),
-                        },
+                        None => a.linear_only().map_or(ViewPlacement::Invalid, |linear| {
+                            ViewPlacement::Baked {
+                                linear,
+                                position: a.translation_mm(),
+                            }
+                        }),
                     },
                     None => ViewPlacement::Invalid,
                 });
