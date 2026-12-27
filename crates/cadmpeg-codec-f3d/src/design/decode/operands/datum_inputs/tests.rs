@@ -33,6 +33,7 @@ use cadmpeg_f3d_native::records::topology::extrude_selection::{
 };
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::units::UnitVector3;
 use std::collections::HashMap;
 use std::io::{Cursor, Write};
 
@@ -500,7 +501,7 @@ fn decal_targets(
 fn facing(sole: bool) -> DatumLocus {
     DatumLocus::Facing {
         point: Point3::new(10.0, 20.0, 30.0),
-        normal: Vector3::new(0.0, 0.0, 1.0),
+        normal: UnitVector3::Z_AXIS,
         sole,
     }
 }

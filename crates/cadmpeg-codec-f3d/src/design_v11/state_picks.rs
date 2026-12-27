@@ -554,6 +554,7 @@ fn walk_feature_in_scope(
         assumed_datum_input: std::cell::Cell::new(false),
         ranked_datum_input: std::cell::Cell::new(false),
         assumed_decal_target: std::cell::Cell::new(false),
+        ranked_decal_target: std::cell::Cell::new(false),
         offset_parent: OffsetParentState::Unchanged,
         linear_tolerance: env.document.linear_tolerance,
         angular_tolerance: env.document.angular_tolerance,
@@ -3205,6 +3206,7 @@ struct FeatureWalker<'a, 'b> {
     assumed_datum_input: std::cell::Cell<bool>,
     ranked_datum_input: std::cell::Cell<bool>,
     assumed_decal_target: std::cell::Cell<bool>,
+    ranked_decal_target: std::cell::Cell<bool>,
     offset_parent: OffsetParentState,
     linear_tolerance: f64,
     angular_tolerance: f64,
@@ -3547,13 +3549,13 @@ impl FeatureWalker<'_, '_> {
             },
             held.slot,
         )?;
-        if self.decal_target {
-            self.assumed_decal_target.set(true);
-        } else if ranked {
-            self.ranked_datum_input.set(true);
-        } else {
-            self.assumed_datum_input.set(true);
-        }
+        let reading = match (self.decal_target, ranked) {
+            (true, true) => &self.ranked_decal_target,
+            (true, false) => &self.assumed_decal_target,
+            (false, true) => &self.ranked_datum_input,
+            (false, false) => &self.assumed_datum_input,
+        };
+        reading.set(true);
         Some((vec![entity], Exactness::Inferred))
     }
 
@@ -3567,7 +3569,12 @@ impl FeatureWalker<'_, '_> {
             (
                 &self.assumed_decal_target,
                 F3dLossCode::FeatureDecalTargetAssumed,
-                "a target of the Decal is assumed to select the one face of the input state that carries the names of its recipe and holds the centre of the placement with its normal, or the face that the names alone select",
+                "a target of the Decal is assumed to select the one face of the input state that carries the names of its recipe, whose plane or cylinder passes through the centre of the placement, and whose outward normal there is the normal of the placement",
+            ),
+            (
+                &self.ranked_decal_target,
+                F3dLossCode::FeatureDecalTargetAssumed,
+                "not one face of the input state that carries the names of the recipe of a Decal target has a plane or a cylinder through the centre of the placement with the normal of the placement; with several such faces the target is assumed to select the one whose neighbours carry the most names of the recipe, and with none the one face that the names alone select",
             ),
             (
                 &self.ranked_datum_input,

@@ -21,7 +21,7 @@ use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;
 use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface, SphereSurface};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use std::collections::HashMap;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
@@ -240,8 +240,9 @@ fn an_edge_recipe_selects_the_edge_between_named_faces_on_the_stored_line() {
     );
 }
 
-#[test]
-fn the_own_name_of_a_split_face_does_not_count_for_a_piece_beside_another() {
+/// The faces 10, 11 and 12 share a plane and the name "6"; 13 is the neighbour
+/// "5" of 11.
+fn split_state() -> AsmHistoricalTopology {
     let mut topology = state();
     let plane = |surface| AsmHistoricalPlane {
         surface,
@@ -275,6 +276,12 @@ fn the_own_name_of_a_split_face_does_not_count_for_a_piece_beside_another() {
     topology.surface_axes = Vec::new().into();
     topology.persistent_subentity_tags =
         vec![tag("6", 10), tag("6", 11), tag("6", 12), tag("5", 13)].into();
+    topology
+}
+
+#[test]
+fn the_own_name_of_a_split_face_does_not_count_for_a_piece_beside_another() {
+    let topology = split_state();
     let select = |names: &[&str]| {
         read(
             DesignFeatureKind::WorkAxis,
@@ -457,7 +464,7 @@ fn faced_state() -> AsmHistoricalTopology {
 fn facing(point: Point3, normal: Vector3, sole: bool) -> DatumLocus {
     DatumLocus::Facing {
         point,
-        normal,
+        normal: UnitVector3::normalized(normal).unwrap(),
         sole,
     }
 }
@@ -526,6 +533,25 @@ fn a_recipe_target_takes_the_named_face_that_holds_the_centre() {
         target(topology, &["6"], facing(CORNER, Z, true)),
         entity(DesignDatumEntityKind::Face, 11, false)
     );
+}
+
+#[test]
+fn of_several_named_faces_at_the_centre_a_recipe_target_takes_the_one_with_named_neighbours() {
+    let mut topology = split_state();
+    let sample = |face| AsmHistoricalFaceSample {
+        face,
+        surface: HistoricalFaceSurface::Plane(
+            PlaneSurface::try_new(Point3::new(0.0, 0.0, 0.0), Z, X).unwrap(),
+        ),
+        reversed: false,
+    };
+    topology.face_samples = [10, 11, 12].map(sample).to_vec().into();
+    let select = |names| target(topology.clone(), names, facing(CORNER, Z, true));
+    assert_eq!(
+        select(&["6", "5"]),
+        entity(DesignDatumEntityKind::Face, 11, true)
+    );
+    assert!(select(&["6"]).is_empty());
 }
 
 #[test]

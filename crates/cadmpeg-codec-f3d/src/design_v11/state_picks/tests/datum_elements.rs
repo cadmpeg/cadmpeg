@@ -661,7 +661,10 @@ fn offset_plane_parent_verifies_oriented_planar_face_and_clears_inferred_loss() 
 
 #[test]
 fn a_decal_target_binds_its_face_with_its_own_assumption() {
-    for ranked in [false, true] {
+    for (ranked, reading) in [
+        (false, "passes through the centre of the placement"),
+        (true, "the one face that the names alone select"),
+    ] {
         let base = feature(
             "f3d:model:feature#base",
             None,
@@ -695,6 +698,7 @@ fn a_decal_target_binds_its_face_with_its_own_assumption() {
         let mut records = Records::default();
         records.design_parameter_scopes.push(scope);
         let mut losses = Vec::new();
+        let mut marks = Vec::new();
         resolve(
             &mut ir,
             &records,
@@ -704,7 +708,7 @@ fn a_decal_target_binds_its_face_with_its_own_assumption() {
                 body_tails: &[],
                 bound_move_faces: &BTreeSet::new(),
             },
-            &mut Vec::new(),
+            &mut marks,
             &mut losses,
         )
         .unwrap();
@@ -723,5 +727,14 @@ fn a_decal_target_binds_its_face_with_its_own_assumption() {
         assert!(losses
             .iter()
             .all(|loss| loss.code != F3dLossCode::FeatureDatumRecipeAssumed.kind()));
+        let stated = losses
+            .iter()
+            .filter(|loss| loss.code == F3dLossCode::FeatureDecalTargetAssumed.kind())
+            .collect::<Vec<_>>();
+        assert!(matches!(stated.as_slice(), [loss] if loss.message.contains(reading)));
+        assert!(marks
+            .iter()
+            .any(|mark: &Mark| mark.field.ends_with(".resolved")
+                && mark.exactness == Exactness::Inferred));
     }
 }

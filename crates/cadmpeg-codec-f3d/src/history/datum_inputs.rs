@@ -12,7 +12,7 @@ use super::face_operand_history::{
 use super::feature_states::{last_states, FeatureStates, StateIndex};
 use super::recipe_index::{RecipeTopologyCache, ReferenceJoin};
 use super::topology_cache::{endpoint_index, BoundaryEdges, EdgeEndpoints, TopologyQueryCache};
-use super::topology_rows::{plane_of_surface, surface_of_face};
+use super::topology_rows::{outward, outward_plane, plane_of_surface, surface_of_face};
 use super::vertex_recipes::{common_recipe_vertex, input_state};
 use crate::design::decode::operands::datum_inputs::{
     DatumBody, DatumInputName, DatumInputPick, DatumLocus, DatumRecipe,
@@ -21,7 +21,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::face_points::VertexPositions;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::{
-    AsmHistoricalTopology, AsmHistory, HistoricalFaceSurface,
+    AsmHistoricalFaceSample, AsmHistoricalTopology, AsmHistory, HistoricalFaceSurface,
 };
 use cadmpeg_f3d_native::records::dimensions::reference_lanes;
 use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
@@ -33,6 +33,7 @@ use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;
 use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use std::collections::{BTreeMap, HashMap};
 
@@ -40,12 +41,13 @@ const EPS_DATUM_INPUT_MM: f64 = 1.0e-6;
 
 const EPS_DATUM_INPUT_AXIS: f64 = 1.0e-9;
 
-/// Largest distance, in millimetres, between the centre of a Decal and the
-/// plane of the face that holds it.
+/// Largest distance, in millimetres, of the centre of a Decal from the plane
+/// of its target face, and outside the cylinder of its target face.
 const EPS_DECAL_CENTER_MM: f64 = 1.0e-5;
 
-/// Largest depth, as a part of the radius, of the centre of a Decal under the
-/// cylinder that holds it. The centre lies on a chord of the display mesh.
+/// Largest depth, as a part of the radius, of the centre of a Decal inside the
+/// cylinder of its target face. The centre is assumed to lie on a chord of the
+/// display mesh.
 const DECAL_CHORD_DEPTH: f64 = 1.0e-2;
 
 const DATUM_INPUT_LINE_SINE: f64 = 4.472_135_953_881_546e-5;
@@ -267,6 +269,7 @@ struct Surroundings<'a> {
     vertex_faces: FastMap<i64, Vec<i64>>,
     ends: EdgeEndpoints,
     vertices: VertexPositions,
+    samples: FastMap<i64, &'a AsmHistoricalFaceSample>,
 }
 
 impl<'a> Surroundings<'a> {
@@ -291,6 +294,10 @@ impl<'a> Surroundings<'a> {
             faces.sort_unstable();
             faces.dedup();
         }
+        let mut samples = FastMap::default();
+        for sample in topology.face_samples.iter() {
+            samples.entry(sample.face).or_insert(sample);
+        }
         Self {
             topology,
             boundaries,
@@ -298,6 +305,7 @@ impl<'a> Surroundings<'a> {
             vertex_faces,
             ends,
             vertices: VertexPositions::new(topology),
+            samples,
         }
     }
 
@@ -418,39 +426,35 @@ impl<'a> Surroundings<'a> {
         Ok(face.map(|face| (DesignDatumEntityKind::Face, face, false)))
     }
 
-    /// Whether `face` holds the centre `point` of a Decal with its outward
-    /// normal there along `normal`. `None` for a face that is neither a plane
-    /// nor a cylinder.
-    fn faces(&self, face: i64, point: Point3, normal: Vector3) -> Option<bool> {
-        let sample = self
-            .topology
-            .face_samples
-            .iter()
-            .find(|sample| sample.face == face)?;
-        let (outward, held) = match &sample.surface {
-            HistoricalFaceSurface::Plane(plane) => {
-                let axis = Vector3::from(*plane.frame().axis());
-                let height = point.vector_from(plane.origin().get()).dot(axis);
-                (axis, height.abs() <= EPS_DECAL_CENTER_MM)
-            }
-            HistoricalFaceSurface::Cylinder(cylinder) => {
-                let axis = Vector3::from(*cylinder.frame().axis());
-                let from_origin = point.vector_from(cylinder.origin().get());
-                let radial = from_origin - axis.scale(from_origin.dot(axis));
-                let Some(outward) = radial.unit() else {
-                    return Some(false);
-                };
-                let radius = cylinder.radius().get();
-                let depth = radius - radial.norm();
-                (
-                    outward,
-                    (-EPS_DECAL_CENTER_MM..=radius * DECAL_CHORD_DEPTH).contains(&depth),
-                )
-            }
-            _ => return None,
+    /// Whether the plane or the cylinder of `face` passes through the centre
+    /// `point` of a Decal with its outward normal there along `normal`. `None`
+    /// for a face on another surface.
+    fn faces(&self, face: i64, point: Point3, normal: UnitVector3) -> Option<bool> {
+        let sample = *self.samples.get(&face)?;
+        if let Some(plane) = outward_plane(sample) {
+            return Some(
+                parallel::planes(plane, (point, normal), DATUM_INPUT_LINE_SINE).is_some_and(
+                    |(sense, height)| {
+                        sense == Sense::Forward && height.abs() <= EPS_DECAL_CENTER_MM
+                    },
+                ),
+            );
+        }
+        let HistoricalFaceSurface::Cylinder(cylinder) = &sample.surface else {
+            return None;
         };
-        let cosine = outward.dot(normal) * if sample.reversed { -1.0 } else { 1.0 };
-        Some(held && cosine >= 1.0 - EPS_DATUM_INPUT_AXIS)
+        let axis = *cylinder.frame().axis().as_raw();
+        let from_origin = point.vector_from(cylinder.origin().get());
+        let radial = from_origin - axis.scale(from_origin.dot(axis));
+        let radius = cylinder.radius().get();
+        let depth = radius - radial.norm();
+        Some(
+            (-EPS_DECAL_CENTER_MM..=radius * DECAL_CHORD_DEPTH).contains(&depth)
+                && UnitVector3::normalized(radial).is_some_and(|away| {
+                    parallel::directions(outward(sample, away), normal, DATUM_INPUT_LINE_SINE)
+                        == Some(Sense::Forward)
+                }),
+        )
     }
 
     fn edges(&self, lanes: &[FastSet<i64>]) -> FastSet<i64> {
@@ -528,6 +532,9 @@ impl<'a> Surroundings<'a> {
     }
 
     fn face_agrees(&self, face: i64, locus: DatumLocus) -> bool {
+        if let DatumLocus::Facing { point, normal, .. } = locus {
+            return self.faces(face, point, normal) == Some(true);
+        }
         let Some(surface) = surface_of_face(self.topology, face) else {
             return false;
         };
@@ -563,10 +570,7 @@ impl<'a> Surroundings<'a> {
             DatumLocus::Axis(point, direction) => {
                 normal_to(point, direction) || on_line(point, direction)
             }
-            DatumLocus::Facing { point, normal, .. } => {
-                self.faces(face, point, normal) == Some(true)
-            }
-            DatumLocus::Unplaced => false,
+            DatumLocus::Facing { .. } | DatumLocus::Unplaced => false,
         }
     }
 

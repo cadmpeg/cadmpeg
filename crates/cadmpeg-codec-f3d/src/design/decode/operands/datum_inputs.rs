@@ -36,6 +36,7 @@ use cadmpeg_f3d_native::records::topology::body_recipe::DesignBodyRecipeOperand;
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::units::UnitVector3;
 use std::collections::HashMap;
 
 const MM_PER_CM: f64 = 10.0;
@@ -59,7 +60,7 @@ pub(crate) enum DatumLocus {
     /// A face at the point whose outward normal there is the unit vector.
     Facing {
         point: Point3,
-        normal: Vector3,
+        normal: UnitVector3,
         /// No other input can hold the point.
         sole: bool,
     },
@@ -107,6 +108,35 @@ pub(crate) struct DatumInputRecords<'a> {
     pub(crate) bodies: &'a [DesignBodyRecipeOperand],
 }
 
+/// The records of Decal targets by the stream and the scope that hold them.
+struct DecalRecords<'a> {
+    images: HashMap<(&'a str, u32), Vec<&'a DesignDecalImage>>,
+    bodies: HashMap<(&'a str, u32, u32), &'a DesignBodyRecipeOperand>,
+}
+
+impl<'a> DecalRecords<'a> {
+    fn new(inputs: DatumInputRecords<'a>) -> Self {
+        let mut images = HashMap::<_, Vec<_>>::new();
+        for image in inputs.decals {
+            if let Some(stream) = native_stream(&image.id) {
+                images
+                    .entry((stream, image.scope_record_index()))
+                    .or_default()
+                    .push(image);
+            }
+        }
+        let mut bodies = HashMap::new();
+        for body in inputs.bodies {
+            if let Some(stream) = native_stream(&body.id) {
+                bodies
+                    .entry((stream, body.scope_record_index, body.record_index()))
+                    .or_insert(body);
+            }
+        }
+        Self { images, bodies }
+    }
+}
+
 impl<'a> DatumInputRecords<'a> {
     fn reader<'c>(
         self,
@@ -148,6 +178,7 @@ pub(crate) fn read(
                 .push(group);
         }
     }
+    let decals = DecalRecords::new(inputs);
     let mut picks = Vec::new();
     for (position, scope) in scopes.iter().enumerate() {
         if !matches!(
@@ -164,9 +195,10 @@ pub(crate) fn read(
         let Some(stream) = native_stream(&scope.id) else {
             continue;
         };
-        let limits = groups
+        let groups = groups
             .get(&(stream, scope.record_index))
-            .map_or_else(Vec::new, |groups| limit_records(scope, groups));
+            .map_or(&[][..], Vec::as_slice);
+        let limits = limit_records(scope, groups);
         if scope.extrude_prologue().is_some() && limits.is_empty() {
             continue;
         }
@@ -179,6 +211,8 @@ pub(crate) fn read(
         let reader = inputs.reader(ctx, (stream, &entry.name), (bytes, &records), &headers);
         let names = if scope.extrude_prologue().is_some() {
             reader.limits(&limits)?
+        } else if matches!(scope.kind(), DesignFeatureKind::Decal) {
+            reader.decal(scope, groups, &decals)
         } else {
             reader.scope(scope)?
         };
@@ -301,7 +335,6 @@ impl Reader<'_, '_> {
                     })
                     .collect()
             }
-            DesignFeatureKind::Decal => Ok(self.decal(scope)),
             _ => DirectJointOriginCarrier::input_records(scope, self.bytes)
                 .unwrap_or_default()
                 .into_iter()
@@ -310,48 +343,51 @@ impl Reader<'_, '_> {
         }
     }
 
-    fn decal(&self, scope: &DesignParameterScope) -> Vec<(u32, DatumInputName)> {
-        let mut images = self.inputs.decals.iter().filter(|image| {
-            image.scope_record_index() == scope.record_index
-                && native_stream(&image.id) == Some(self.stream)
-        });
-        let (Some(image), None) = (images.next(), images.next()) else {
+    fn decal(
+        &self,
+        scope: &DesignParameterScope,
+        groups: &[&DesignConstructionOperandGroup],
+        decals: &DecalRecords<'_>,
+    ) -> Vec<(u32, DatumInputName)> {
+        let images = decals.images.get(&(self.stream, scope.record_index));
+        let Some([image]) = images.map(Vec::as_slice) else {
             return Vec::new();
         };
-        let Some(placement) = &image.placement else {
-            return Vec::new();
-        };
-        let Some(group) = self.inputs.groups.iter().find(|group| {
-            group.record_index == image.target_group_record_index
-                && group.scope_record_index == scope.record_index
-                && native_stream(&group.id) == Some(self.stream)
+        let Some((placement, normal)) = image.placement.as_ref().and_then(|placement| {
+            let normal = UnitVector3::normalized(Vector3::from(placement.normal))?;
+            Some((placement, normal))
         }) else {
+            return Vec::new();
+        };
+        let Some(group) = groups
+            .iter()
+            .find(|group| group.record_index == image.target_group_record_index)
+        else {
             return Vec::new();
         };
         let [x, y, z] = placement.origin.map(|value| value * MM_PER_CM);
         let locus = DatumLocus::Facing {
             point: Point3::new(x, y, z),
-            normal: Vector3::from(placement.normal),
+            normal,
             sole: group.members().len() == 1,
         };
         group
             .members()
             .iter()
-            .map(|member| (member.value, self.decal_target(scope, member.value, locus)))
+            .map(|member| {
+                let key = (self.stream, scope.record_index, member.value);
+                let body = decals.bodies.get(&key).copied();
+                (member.value, self.decal_target(body, member.value, locus))
+            })
             .collect()
     }
 
     fn decal_target(
         &self,
-        scope: &DesignParameterScope,
+        body: Option<&DesignBodyRecipeOperand>,
         record: u32,
         locus: DatumLocus,
     ) -> DatumInputName {
-        let body = self.inputs.bodies.iter().find(|operand| {
-            operand.record_index() == record
-                && operand.scope_record_index == scope.record_index
-                && native_stream(&operand.id) == Some(self.stream)
-        });
         if let Some(body) = body {
             return DatumInputName::Body(DatumBody {
                 design_references: body

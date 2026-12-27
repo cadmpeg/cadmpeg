@@ -5,14 +5,15 @@ use super::body_closures::stable_ref;
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::history_records::keyed_rows::KeyedRows;
 use cadmpeg_f3d_native::history_records::{
-    AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalEdge,
+    AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalFaceSample,
     AsmHistoricalOptionalCarrierBinding, AsmHistoricalPlane, AsmHistoricalPoint,
-    AsmHistoricalRelation, AsmHistoricalRow, AsmHistoricalTopology,
+    AsmHistoricalRelation, AsmHistoricalRow, AsmHistoricalTopology, HistoricalFaceSurface,
 };
 use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::units::UnitVector3;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) const EPS_CONE_SLOPE: f64 = 1.0e-9;
@@ -37,6 +38,23 @@ pub(super) fn plane_of_surface(
             .iter()
             .filter(|plane| plane.surface == surface),
     )
+}
+
+/// The plane of a planar face, with the normal that points out of the body.
+pub(super) fn outward_plane(sample: &AsmHistoricalFaceSample) -> Option<(Point3, UnitVector3)> {
+    let HistoricalFaceSurface::Plane(plane) = &sample.surface else {
+        return None;
+    };
+    Some((plane.origin().get(), outward(sample, *plane.frame().axis())))
+}
+
+/// The normal `normal` of the surface of a face, turned out of the body.
+pub(super) fn outward(sample: &AsmHistoricalFaceSample, normal: UnitVector3) -> UnitVector3 {
+    if sample.reversed {
+        normal.reversed()
+    } else {
+        normal
+    }
 }
 
 pub(super) fn plane_of_face(
