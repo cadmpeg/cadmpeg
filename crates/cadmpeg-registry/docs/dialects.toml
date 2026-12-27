@@ -288,8 +288,9 @@ witness = "code:crates/cadmpeg-codec-iges/src/dialect.rs"
 #
 #   FILE_SCHEMA identifier -- the identity axis used below. It is what the
 #     encoder's write targets name (`StepSchema::file_schema`,
-#     crates/cadmpeg-codec-step/src/options.rs:81-90). The registry pins
-#     `step:ap242-e3`. Decode never branches on it: it is read after
+#     crates/cadmpeg-codec-step/src/dialect.rs). The registry pins
+#     `step:ap242-e3` as the newest writable target and `step:ap242-e4` as a
+#     read-only row. Decode never branches on it: it is read after
 #     the parse, for reporting (reader/mod.rs:1076-1101) and for DATA-section
 #     name matching (parse.rs:790-797).
 #
@@ -399,8 +400,8 @@ discriminants = { file_schema_identifier = "AP242_MANAGED_MODEL_BASED_3D_ENGINEE
 witness = "corpus:crates/cadmpeg-codec-step/tests/fixtures/ap242_minimal.p21"
 
 [[dialect]]
-# `StepSchema::Ap242Edition3` (options.rs:88); arcs [1,0,10303,442,4,1,4]
-# (options.rs:100). No fixture carries these arcs.
+# `StepSchema::Ap242Edition3` (dialect.rs); arcs [1,0,10303,442,4,1,4].
+# Fixture verified: ap242_e3_solid.p21 line 5 carries these arcs.
 # ap242_ed3_sections.p21 is a genuine Part-21 edition-3 file (implementation
 # level "4;2") but declares the bare name 'AP242', so `ap242_edition` returns
 # None and it reports "edition unspecified" (codec.rs:202-204). That file
@@ -408,7 +409,19 @@ witness = "corpus:crates/cadmpeg-codec-step/tests/fixtures/ap242_minimal.p21"
 id = "step:ap242-e3"
 title = "STEP AP242 edition 3"
 discriminants = { file_schema_identifier = "AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF", long_form_arcs = "1 0 10303 442 4 1 4" }
-witness = "code:crates/cadmpeg-codec-step/src/options.rs:100"
+witness = "corpus:crates/cadmpeg-codec-step/tests/fixtures/ap242_e3_solid.p21"
+
+[[dialect]]
+# `Part21Dialect::Ap242Edition4` (dialect.rs); arcs [1,0,10303,442,7,1,4].
+# Read-only identity row: no `StepSchema` write target exists yet. Entities
+# introduced in Edition 4 (tessellated B-rep shells, hybrid B-rep
+# representations, UUID attributes, and new PMI entities) are not yet decoded
+# and remain named opaque records.
+id = "step:ap242-e4"
+title = "STEP AP242 edition 4"
+discriminants = { file_schema_identifier = "AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF", long_form_arcs = "1 0 10303 442 7 1 4" }
+seam = "read-only row; Edition 4-specific entities are not yet decoded and remain named opaque records"
+witness = "spec:ISO/TS 10303-442 ed-7"
 
 [[dialect]]
 # `is_part28_xml` (codec.rs:416-437), namespaces at codec.rs:441-444.
