@@ -204,6 +204,7 @@ impl Shape {
         let mut best = self;
         let mut best_cost = cost(&best);
         let mut damping = 1.0e-4;
+        let converged = 1.0e-18 * points.len() as f64;
         for _ in 0..REFINE_STEPS {
             let p = best.parameters();
             let count = p.len();
@@ -254,7 +255,7 @@ impl Shape {
                 if let Some(next) = next {
                     let next_cost = cost(&next);
                     if next_cost < best_cost {
-                        improved = next_cost < best_cost * (1.0 - 1.0e-6);
+                        improved = next_cost < best_cost * (1.0 - 1.0e-3) && next_cost > converged;
                         best = next;
                         best_cost = next_cost;
                         damping *= 0.1;
