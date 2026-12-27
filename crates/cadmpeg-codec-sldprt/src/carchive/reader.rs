@@ -880,10 +880,15 @@ pub(crate) struct WalkedEntry {
 /// records of its kind.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum WalkedForm {
+    /// A polygon, or a circular pattern whose count no dimension states.
     Polygon {
         ordinal: u16,
+        /// The sides, or the instances.
+        sides: u16,
         circle: Option<u16>,
         center: Option<u16>,
+        /// Where the center stands in the sketch, in metres.
+        at: [f64; 2],
     },
     Circular {
         ordinal: u16,

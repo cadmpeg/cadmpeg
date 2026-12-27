@@ -1631,8 +1631,10 @@ pub(crate) fn polygon(r: &mut Reader<'_>, gi: usize) -> Res<(usize, Rel)> {
     r.expect_bytes(&[0, 0], "polygon u16 0")?;
     let form = WalkedForm::Polygon {
         ordinal,
+        sides: instances,
         circle,
         center,
+        at,
     };
     let count = None;
     Ok((gi, Rel::Group(WalkedEntry { id, count, form })))

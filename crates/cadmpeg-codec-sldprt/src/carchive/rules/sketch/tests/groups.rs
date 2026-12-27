@@ -48,8 +48,10 @@ fn a_polygon_entry_names_its_ordinal_and_its_center() {
     let entry_read = read(&bytes, |reader| polygon(reader, 6));
     let form = WalkedForm::Polygon {
         ordinal: 2,
+        sides: 6,
         circle: Some(4),
         center: Some(3),
+        at: [0.0; 2],
     };
     let entry = WalkedEntry {
         id: Some(5),
