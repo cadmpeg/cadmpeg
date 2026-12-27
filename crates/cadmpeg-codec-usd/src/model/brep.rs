@@ -406,9 +406,8 @@ fn pcurve_use(
         },
     });
     Ok(PcurveUse {
-        pcurve: pcurve_id,
-        isoparametric: None,
         parameter_range,
+        ..PcurveUse::new(pcurve_id)
     })
 }
 
@@ -509,12 +508,10 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
         );
         let curve_id = id::curve(key, catalog_name(reference.0), index);
         let geometry = curve_geometry(brep, reference, scale)?;
-        out.curves.push(Curve {
-            id: curve_id.clone(),
-            geometry: CurveGeometry::Solved(geometry),
-            parameter_range: None,
-            source_object: None,
-        });
+        out.curves.push(Curve::new(
+            curve_id.clone(),
+            CurveGeometry::Solved(geometry),
+        ));
         curve_ids.insert((catalog, index), curve_id);
     }
     let mut surface_ids: BTreeMap<(u8, usize), (SurfaceId, usize)> = BTreeMap::new();
@@ -524,19 +521,15 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
             curve_ids.get(&(catalog_key(profile.0), profile.1)).cloned()
         })?;
         match shape {
-            SurfaceShape::Solved(geometry) => out.surfaces.push(Surface {
-                id: surface_id.clone(),
-                geometry: SurfaceGeometry::Solved(geometry),
-                source_object: None,
-            }),
+            SurfaceShape::Solved(geometry) => out.surfaces.push(Surface::new(
+                surface_id.clone(),
+                SurfaceGeometry::Solved(geometry),
+            )),
             SurfaceShape::Constructed(definition) => {
-                out.surfaces.push(Surface {
-                    id: surface_id.clone(),
-                    geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
-                        record: None,
-                    }),
-                    source_object: None,
-                });
+                out.surfaces.push(Surface::new(
+                    surface_id.clone(),
+                    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
+                ));
                 out.constructions.push((
                     surface_id.clone(),
                     ProceduralSurface::new(id::construction(key, reference.1), *definition, None),
@@ -569,11 +562,8 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
             finite_point(brep.vertices[*vertex], scale)?,
             None,
         ));
-        out.vertices.push(Vertex {
-            id: id::vertex(key, *vertex),
-            point,
-            tolerance: None,
-        });
+        out.vertices
+            .push(Vertex::new(id::vertex(key, *vertex), point));
     }
 
     let edge_ids: BTreeMap<usize, EdgeId> = used_edges
@@ -615,13 +605,12 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
             .filter(|tolerance| *tolerance > brep.tolerance)
             .and_then(|tolerance| cadmpeg_ir::scalar::PositiveLength::new(tolerance * scale));
         out.edges.push(Edge {
-            id: edge_id.clone(),
-            carrier,
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                 id::vertex(key, start),
                 id::vertex(key, end),
             )),
             tolerance,
+            ..Edge::new(edge_id.clone(), carrier)
         });
     }
 
@@ -682,17 +671,18 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
                 )?);
             }
             out.coedges.push(Coedge {
-                id: coedge_id.clone(),
-                owner_loop: loop_id.clone(),
-                edge: id::edge(key, use_.edge),
-                radial_next: coedge_id.clone(),
-                sense: if edge.same_sense == use_.orientation {
-                    Sense::Forward
-                } else {
-                    Sense::Reversed
-                },
                 pcurves,
-                use_curve: None,
+                ..Coedge::new(
+                    coedge_id.clone(),
+                    loop_id.clone(),
+                    id::edge(key, use_.edge),
+                    coedge_id.clone(),
+                    if edge.same_sense == use_.orientation {
+                        Sense::Forward
+                    } else {
+                        Sense::Reversed
+                    },
+                )
             });
             coedge_ids.push(coedge_id);
         }
@@ -725,9 +715,8 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
                 .cloned()
                 .ok_or_else(|| format!("loop {loop_} has a pole after no oriented edge"))?;
             vertex_uses.push(AnchoredVertexUse {
-                vertex: id::vertex(key, vertex),
-                after,
                 pcurves,
+                ..AnchoredVertexUse::new(id::vertex(key, vertex), after)
             });
         }
         if coedge_ids.is_empty() {
@@ -771,20 +760,17 @@ pub(super) fn import(brep: &Brep, key: &str, scale: f64) -> Result<Imported, Ref
             }
         };
         let shell = face_shell[face].unwrap_or_default();
-        out.faces.push(Face {
-            id: face_id.clone(),
-            shell: id::shell(key, shell),
-            surface: surface.clone(),
-            sense: if record.same_sense {
+        out.faces.push(Face::new(
+            face_id.clone(),
+            id::shell(key, shell),
+            surface.clone(),
+            if record.same_sense {
                 Sense::Forward
             } else {
                 Sense::Reversed
             },
             loops,
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+        ));
         out.face_ids.insert(record.id, face_id);
     }
     for (shell, record) in brep.shells.iter().enumerate() {
