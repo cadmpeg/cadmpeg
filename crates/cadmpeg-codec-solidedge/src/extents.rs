@@ -7,6 +7,7 @@
 //! does not state, stays unresolved and adds `feature.extent-unread`. Stored
 //! lengths are metres; the design states millimetres.
 
+mod external_vertex;
 mod open_side;
 mod sheet_cut;
 
@@ -187,6 +188,15 @@ impl<'a, 'b> FeatureSlots<'a, 'b> {
         }
     }
 
+    fn named(&self, after: usize, what: &str) -> Result<(Object<'b>, &'a str), String> {
+        named(
+            self.cluster,
+            self.types,
+            slot(self.object, self.end, after)?,
+            what,
+        )
+    }
+
     fn read_scalar(&self, id: u32, what: &str, kind: ScalarSlot) -> Result<f64, String> {
         scalar_value(self.cluster, self.types, id, what, kind)
     }
@@ -312,6 +322,11 @@ fn key_point_limit(
         return Err(format!("the limiting vertex object is of class {class}"));
     }
     let point = crate::proxy::key_point(proxy.bytes)
+        .or_else(|| {
+            (class == external_vertex::CLASS)
+                .then(|| external_vertex::point(proxy.bytes))
+                .flatten()
+        })
         .and_then(|p| FinitePoint3::new(Point3::new(p.x, p.y, p.z)))
         .ok_or("the limiting vertex has no finite point of the vertex class")?;
     let pick = Picked {
@@ -1187,6 +1202,16 @@ pub(crate) fn project(
                     losses.push(SolidEdgeLossCode::FeatureKeyPointPickAssumed.note(
                         format!("feature object {object_id:#x}: the key point limit uses the topology proxy identifier as a native vertex pick; its portable persistent topology reference is not resolved")
                     ));
+                    let shift = extrude_profile_shift(profiles.len())
+                        .and_then(|shift| end.checked_add(shift))
+                        .ok_or_else(|| "the parameter offset overflows".to_owned())?;
+                    let slots = FeatureSlots::new(cluster, types, object, shift);
+                    if let (Some(link), FeatureOperation::Extrude(extrude)) =
+                        (external_vertex::read(&slots), &mut operation)
+                    {
+                        losses.push(link.loss(object_id));
+                        extrude.native_options.extend(link.options());
+                    }
                 }
                 if profiles.len() > 1 {
                     losses.push(

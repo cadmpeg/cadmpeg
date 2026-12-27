@@ -3463,3 +3463,35 @@ pub(crate) mod point_set {
     /// Offset of `count` (`u32`, little-endian). Spec §12.1.
     pub(crate) const COUNT: usize = 408;
 }
+
+/// Byte offsets for the `external_vertex_record` record.
+///
+/// Spec §6.2. Record length 32 B.
+///
+/// ```text
+/// Offsets start after the geometry class identifier.
+/// ```
+pub(crate) mod external_vertex_record {
+    /// Record length in bytes. Spec §6.2.
+    pub(crate) const LEN: usize = 32;
+    /// Offset of `point` (`f64[3]`, little-endian). Spec §6.2.
+    pub(crate) const POINT: usize = 0;
+}
+
+/// Byte offsets for the `external_text` record.
+///
+/// Spec §6.2. Record length 8 B.
+pub(crate) mod external_text {
+    /// Record length in bytes. Spec §6.2.
+    pub(crate) const LEN: usize = 8;
+    /// Offset of `units` (`u32`, little-endian). Spec §6.2.
+    pub(crate) const UNITS: usize = 4;
+}
+
+/// Byte offsets for the `construction_object` record.
+///
+/// Spec §12.1. Record length 140 B.
+pub(crate) mod construction_object {
+    /// Offset of `state` (`u32`, little-endian). Spec §12.1.
+    pub(crate) const STATE: usize = 12;
+}

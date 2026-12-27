@@ -90,7 +90,7 @@ fn geometry_records(bytes: &[u8]) -> impl Iterator<Item = usize> + '_ {
         .map(|(at, _)| at + GEOMETRY_TAIL.len())
 }
 
-fn geometry_at(bytes: &[u8]) -> Option<usize> {
+pub(crate) fn geometry_at(bytes: &[u8]) -> Option<usize> {
     geometry_records(bytes).next()
 }
 

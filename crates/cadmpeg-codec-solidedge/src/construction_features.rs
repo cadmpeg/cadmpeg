@@ -244,6 +244,15 @@ pub(crate) fn project(
         if !matches!(entry.kind, Kind::Construction(_)) {
             continue;
         }
+        if let Some(suppressed) = entry.suppressed {
+            losses.push(
+                SolidEdgeLossCode::FeatureConstructionStateAssumed.note(format!(
+                    "feature object {:#x}: the construction suppressed state {suppressed} is read \
+                 from bit 0x10 of its state word, as for a part function",
+                    entry.object
+                )),
+            );
+        }
         let earlier = listed.get(..position).unwrap_or_default();
         project_construction(cluster, types, earlier, entry, ir, losses);
         let Some(object) = cluster.object(entry.object) else {
