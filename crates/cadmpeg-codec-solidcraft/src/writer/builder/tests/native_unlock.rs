@@ -217,6 +217,7 @@ fn a_canvas_is_omitted_without_a_step_import() {
         FeatureOperation::Native {
             kind: cadmpeg_ir::codec_name!("f3d:Canvas"),
             marker: Some(cadmpeg_ir::design::feature::TimelineMarker::ReferenceImage),
+            geometry: None,
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
         },
@@ -371,6 +372,7 @@ fn canvas_operation() -> FeatureOperation {
     FeatureOperation::Native {
         kind: cadmpeg_ir::codec_name!("f3d:Canvas"),
         marker: Some(cadmpeg_ir::design::feature::TimelineMarker::ReferenceImage),
+        geometry: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     }
@@ -550,6 +552,7 @@ fn weldment_and_body_export_markers_are_omitted_with_a_loss() {
             FeatureOperation::Native {
                 kind: kind.clone(),
                 marker: Some(marker),
+                geometry: None,
                 native_options: NativeOptions::new(),
                 source_settings: NativeOptions::new(),
             },

@@ -203,6 +203,7 @@ fn joint_origin(key: &str) -> Feature {
         FeatureOperation::Native {
             kind: codec_name("JointOrigin").unwrap(),
             marker: None,
+            geometry: None,
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
         },

@@ -386,6 +386,7 @@ pub(crate) fn project(
                         feature.definition.operation = FeatureOperation::Native {
                             kind,
                             marker: None,
+                            geometry: None,
                             native_options: stored_options(cluster, types, entry.object),
                             source_settings: BTreeMap::new(),
                         };

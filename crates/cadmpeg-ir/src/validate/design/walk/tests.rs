@@ -320,6 +320,7 @@ fn walk_reaches_each_native_key_and_region_of_the_json() {
             operation: FeatureOperation::Native {
                 kind: CodecName::new(&codec(), "custom").unwrap(),
                 marker: None,
+                geometry: None,
                 native_options: opt_map(&["sel", "nat_dup"], Some(("sk_nat", "bad_e7"))),
                 source_settings: opt_map(&["nat_dup"], None),
             },
@@ -446,6 +447,7 @@ fn walk_reaches_each_native_key_and_region_of_the_json() {
                         operation: FeatureOperation::Native {
                             kind: CodecName::new(&codec(), "ov").unwrap(),
                             marker: None,
+                            geometry: None,
                             native_options: opt_map(&["cfg_ov_dup"], None),
                             source_settings: opt_map(&["cfg_ov_dup"], None),
                         },
@@ -487,6 +489,7 @@ fn walk_reaches_each_native_key_and_region_of_the_json() {
                         operation: FeatureOperation::Native {
                             kind: CodecName::new(&codec(), "arr_ov").unwrap(),
                             marker: None,
+                            geometry: None,
                             native_options: opt_map(&["arr_ov_dup"], None),
                             source_settings: opt_map(&["arr_ov_dup"], None),
                         },

@@ -153,6 +153,7 @@ pub(crate) fn project(
                     feature.definition.operation = FeatureOperation::Native {
                         kind,
                         marker: None,
+                        geometry: None,
                         native_options,
                         source_settings: BTreeMap::new(),
                     };

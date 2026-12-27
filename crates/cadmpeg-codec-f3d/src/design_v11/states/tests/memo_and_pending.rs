@@ -1010,6 +1010,7 @@ fn t19_multi_inert_forwarding_first_owns_delta_and_keeps_checks_all_inert_ids() 
     let native_inert = |kind: &str, marker: Option<TimelineMarker>| FeatureOperation::Native {
         kind: CodecName::new(&cadmpeg_ir::codec_id!("f3d"), kind).expect("codec name"),
         marker,
+        geometry: None,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
     };

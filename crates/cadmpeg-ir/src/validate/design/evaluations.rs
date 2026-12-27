@@ -11,7 +11,7 @@ use super::selections::check_path;
 use crate::design::container::Container;
 use crate::design::dimension::Dimension;
 use crate::design::evaluation::{EvaluationStatus, StateBase};
-use crate::design::feature::{builds_tool_body, Feature, FeatureOperation};
+use crate::design::feature::{builds_tool_body, Feature, FeatureOperation, NativeGeometry};
 use crate::design::ids::ConfigurationId;
 use crate::design::refs::Position;
 use crate::design::selection::OccurrencePath;
@@ -99,15 +99,15 @@ fn unordered_feature<'a>(
 /// Whether a feature member of an unordered container has a result of its
 /// own in `configuration` (§5.3): it has none where it is stateless there or
 /// its operation there places or connects occurrences. `None` where that
-/// operation is `Native`, which states nothing to decide it.
+/// operation is `Native` and its geometry fact does not decide it.
 fn has_own_result(
     index: &DesignRecords<'_>,
     feature: &Feature,
     configuration: Option<&str>,
 ) -> Option<bool> {
     let operation = &index.definition_in(feature, configuration, None)?.operation;
-    if matches!(operation, FeatureOperation::Native { .. }) {
-        return None;
+    if let FeatureOperation::Native { geometry, .. } = operation {
+        return (*geometry == Some(NativeGeometry::None)).then_some(false);
     }
     if is_stateless(index, feature, configuration)? {
         return Some(false);

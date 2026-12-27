@@ -318,6 +318,7 @@ pub(crate) fn project(
                 FeatureOperation::Native {
                     kind,
                     marker: None,
+                    geometry: None,
                     native_options,
                     source_settings: NativeOptions::new(),
                 }

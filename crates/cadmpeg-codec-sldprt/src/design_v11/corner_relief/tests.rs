@@ -22,6 +22,7 @@ fn feature(key: u32) -> Feature {
             operation: FeatureOperation::Native {
                 kind: cadmpeg_ir::codec_name!("sldprt:Feature"),
                 marker: None,
+                geometry: None,
                 native_options: NativeOptions::new(),
                 source_settings: NativeOptions::new(),
             },

@@ -104,6 +104,7 @@ pub(super) fn base(
             source.scope.kind_name(),
         )?,
         marker: None,
+        geometry: None,
         native_options: moved_options(stored.moved_bodies())
             .into_iter()
             .chain([(consumed::suffix_option(), NativeOption::List(suffixes))])
