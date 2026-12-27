@@ -12,6 +12,7 @@
 use std::ops::Range;
 
 use cadmpeg_core::decode::{bounded_len, u64_from_index, DecodeContext, ParseError, View};
+use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,11 +59,8 @@ pub(crate) fn string_at(
     if view.seek(at).is_none() {
         return Ok(None);
     }
-    match read_framed_string(ctx, &mut view) {
-        Ok(Some(text)) => Ok(Some((text.value, view.position()))),
-        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
-        Ok(None) | Err(_) => Ok(None),
-    }
+    let text = readable(read_framed_string(ctx, &mut view))?.flatten();
+    Ok(text.map(|text| (text.value, view.position())))
 }
 
 pub(crate) fn read_framed_string(

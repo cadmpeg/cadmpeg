@@ -41,6 +41,7 @@ default = [
   "nx",
   "onshape",
   "plasticity",
+  "pln",
   "prc",
   "pvz",
   "rhino",
@@ -83,6 +84,7 @@ jt = ["cadmpeg-registry/jt"]
 nx = ["cadmpeg-registry/nx", "dep:cadmpeg-codec-nx"]
 onshape = ["cadmpeg-registry/onshape", "step"]
 plasticity = ["cadmpeg-registry/plasticity"]
+pln = ["cadmpeg-registry/pln"]
 prc = ["cadmpeg-registry/prc"]
 pvz = ["cadmpeg-registry/pvz"]
 rhino = ["cadmpeg-registry/rhino", "dep:cadmpeg-codec-rhino"]

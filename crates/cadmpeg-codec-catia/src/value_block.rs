@@ -257,6 +257,15 @@ fn property_value(payload: &[u8], at: usize, depth: usize) -> Option<(Option<&[u
             let end = start + usize::from(code - 0xe7);
             return Some((Some(payload.get(start..end)?), end));
         }
+        (0x8e, Some(code @ 0xf0..=0xfd)) => {
+            if payload.get(at + 2) != Some(&0x04) {
+                return None;
+            }
+            let start = at + 3;
+            let end = start + usize::from(code - 0xe7);
+            payload.get(start..end)?;
+            end
+        }
         (0x8e, Some(0xe5)) => framed(at + 2)?,
         (0xe5, _) => framed(at + 1)?,
         _ => return None,
