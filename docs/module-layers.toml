@@ -11,9 +11,6 @@
 # entry that no longer closes a cycle. Do not add one. To list the references:
 #     python3 scripts/module_layers.py CRATE
 
-[cadmpeg-check.backward]
-validate = ["draft"]
-
 [cadmpeg-codec-f3d]
 order = [
     ["archive_pool", "clock", "dialect", "layout", "loss", "manifest", "metastream", "paramesh", "record_ids", "zip_write"],
@@ -36,11 +33,3 @@ order = [
     ["native"],
 ]
 
-[cadmpeg-ir.backward]
-design = ["pmi"]
-drawings = ["pmi"]
-ids = ["annotations", "schema"]
-products = ["design", "pmi"]
-provenance = ["design"]
-references = ["design"]
-tessellation = ["design"]

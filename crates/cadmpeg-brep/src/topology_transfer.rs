@@ -37,7 +37,8 @@ use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::NonzeroPoint2;
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal};
 use cadmpeg_ir::scalar::{PositiveLength, PositiveReal};
-use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationId, TessellationMesh};
+use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationMesh};
+use cadmpeg_ir::ids::TessellationId;
 use cadmpeg_ir::topology::edge_balance::EdgeBalance;
 use cadmpeg_ir::topology::loop_order::loop_order;
 use cadmpeg_ir::topology::{
@@ -619,7 +620,7 @@ impl<'a, 'c, 'r, 'p, 't> Builder<'a, 'c, 'r, 'p, 't> {
             }
             ir.model.tessellations.push(
                 Tessellation::from_parts(
-                    cadmpeg_ir::tessellation::TessellationId::mint((self.profile.model_id)(
+                    cadmpeg_ir::ids::TessellationId::mint((self.profile.model_id)(
                         "tessellation",
                         self.payload.id,
                         &index.to_string(),

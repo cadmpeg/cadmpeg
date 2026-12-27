@@ -8,10 +8,8 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::parameter::{Deviations, Tolerance as DimensionTolerance};
-use cadmpeg_ir::pmi::{
-    DimensionModifier, FitZone, GeometricToleranceKind, PmiAnnotation, PmiDefinition, PmiDimension,
-    PmiTarget,
-};
+use cadmpeg_ir::pmi::{DimensionModifier, GeometricToleranceKind, PmiAnnotation, PmiDefinition, PmiDimension, PmiTarget};
+use cadmpeg_ir::design::parameter::FitZone;
 
 use super::names::HOLE_NAME;
 use super::names::{AttributeName, BodyNames, EntityKind, NameFamily};

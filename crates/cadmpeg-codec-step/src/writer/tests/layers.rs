@@ -101,7 +101,8 @@ fn the_mesh_of_a_body_reads_back_on_its_layer() {
     use cadmpeg_ir::ids::LayerId;
     use cadmpeg_ir::math::Point3;
     use cadmpeg_ir::presentation::{PresentationItem, PresentationLayer};
-    use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationId, TessellationMesh};
+    use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationMesh};
+use cadmpeg_ir::ids::TessellationId;
 
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     let body = ir.geometry.bodies[0].id.clone();
@@ -158,9 +159,8 @@ fn a_layer_item_of_an_instance_is_written_for_its_definition() {
     use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
     use cadmpeg_ir::ids::{LayerId, OccurrenceId, ProductDefinitionId};
     use cadmpeg_ir::presentation::{PresentationItem, PresentationLayer};
-    use cadmpeg_ir::products::{
-        ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
-    };
+    use cadmpeg_ir::ExternalDocument;
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
     use cadmpeg_ir::references::InstanceTarget;
     use cadmpeg_ir::transform::Transform;
 

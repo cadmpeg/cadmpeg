@@ -1682,14 +1682,7 @@ macro_rules! id_type {
             fn one_zero(&mut self) {}
         }
 
-        impl $crate::schema::rewrite::typed::RewriteIdentities for $name {
-            fn visit_identity_references(&self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>) -> Result<(), cadmpeg_core::CodecError> {
-                $crate::schema::rewrite::typed::RewriteIdentities::visit_identity_references(&self.0, ctx, visitor)
-            }
-            fn rewrite_identities(self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, map: &mut $crate::schema::rewrite::typed::IdentityMap<'_>) -> Result<Self, cadmpeg_core::CodecError> {
-                $crate::schema::rewrite::typed::RewriteIdentities::rewrite_identities(self.0, ctx, map).map(Self)
-            }
-        }
+        rewrite_identity_wrapper!($name);
 
         impl serde::Serialize for $name {
             fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
@@ -1731,14 +1724,6 @@ macro_rules! id_type {
 
         impl From<&$name> for $crate::ids::Identity {
             fn from(value: &$name) -> Self { value.0.clone() }
-        }
-
-        impl From<$name> for $crate::annotations::AnnotationKey {
-            fn from(value: $name) -> Self { Self::from(value.0) }
-        }
-
-        impl From<&$name> for $crate::annotations::AnnotationKey {
-            fn from(value: &$name) -> Self { Self::from(&value.0) }
         }
 
         impl From<$crate::ids::Identity> for $name {
@@ -1796,18 +1781,7 @@ macro_rules! local_id_type {
             fn one_zero(&mut self) {}
         }
 
-        impl $crate::schema::rewrite::typed::RewriteIdentities for $name {
-            fn visit_identity_references(&self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>) -> Result<(), cadmpeg_core::CodecError> {
-                $crate::schema::rewrite::typed::RewriteIdentities::visit_identity_references(&self.0, ctx, visitor)
-            }
-            fn visit_local_members(&self, _ctx: &cadmpeg_core::decode::DecodeContext<'_>, visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>) -> Result<(), cadmpeg_core::CodecError> {
-                visitor(&self.0)
-            }
-            fn rewrite_identities(self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, map: &mut $crate::schema::rewrite::typed::IdentityMap<'_>) -> Result<Self, cadmpeg_core::CodecError> {
-                let _depth = ctx.enter_nested("typed rewrite tuple")?;
-                $crate::schema::rewrite::typed::RewriteIdentities::rewrite_identities(self.0, ctx, map).map(Self)
-            }
-        }
+        rewrite_local_wrapper!($name);
 
         #[cfg(feature = "schema")]
         impl schemars::JsonSchema for $name {
@@ -1969,7 +1943,7 @@ id_type!(
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(transparent)]
 #[doc = "Checked native provenance identity that rewrites independently of neutral arena references."]
-pub struct NativeId(Identity);
+pub struct NativeId(pub(crate) Identity);
 
 impl NativeId {
     #[doc = "Admit a native identity with the document identity grammar."]
@@ -1981,25 +1955,6 @@ impl NativeId {
     #[must_use]
     pub fn as_str(&self) -> &str {
         self.0.as_str()
-    }
-}
-
-impl crate::schema::rewrite::typed::RewriteIdentities for NativeId {
-    fn visit_identity_references(
-        &self,
-        _ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-        _visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>,
-    ) -> Result<(), cadmpeg_core::CodecError> {
-        Ok(())
-    }
-
-    fn rewrite_identities(
-        self,
-        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-        map: &mut crate::schema::rewrite::typed::IdentityMap<'_>,
-    ) -> Result<Self, cadmpeg_core::CodecError> {
-        crate::schema::rewrite::typed::RewriteIdentities::rewrite_identities(self.0, ctx, map)
-            .map(Self)
     }
 }
 
@@ -2072,6 +2027,16 @@ id_type!(
 id_type!(
     /// Identifies a [`crate::presentation::PresentationLayer`].
     LayerId
+);
+
+id_type!(
+    /// Stable tessellation identity.
+    TessellationId, compose
+);
+
+id_type!(
+    /// Stable identity of one neutral drawing record.
+    DrawingId, compose
 );
 
 #[cfg(test)]

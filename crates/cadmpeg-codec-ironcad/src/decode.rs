@@ -23,9 +23,8 @@ use cadmpeg_ir::ids::{
     AttributeId, BodyId, IdentityKey, OccurrenceId, ProductDefinitionId, UnknownId,
 };
 use cadmpeg_ir::native::NativeToken;
-use cadmpeg_ir::products::{
-    ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
-};
+use cadmpeg_ir::ExternalDocument;
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};

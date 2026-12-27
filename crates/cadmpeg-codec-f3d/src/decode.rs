@@ -3896,7 +3896,7 @@ fn project_inline_meshes(
             CodecError::malformed(format_args!("inline mesh record {}: {error}", record.id))
         })?;
         let tessellation = cadmpeg_ir::tessellation::Tessellation::from_parts(
-            cadmpeg_ir::tessellation::TessellationId::mint(record.tessellation_id.clone())
+            cadmpeg_ir::ids::TessellationId::mint(record.tessellation_id.clone())
                 .map_err(|error| CodecError::Malformed(error.to_string()))?,
             mesh,
             Vec::new(),

@@ -14,7 +14,7 @@ use cadmpeg_ir::design::feature::{Feature, FeatureOperation, StoredOrigin};
 use cadmpeg_ir::design::selection::{PickContext, Picks};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::native::NativeToken;
-use cadmpeg_ir::products::ExternalDocument;
+use cadmpeg_ir::ExternalDocument;
 
 use super::Followed;
 use crate::container::ContainerScan;

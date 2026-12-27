@@ -11,7 +11,8 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::design::ids::ConfigurationId;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinition};
+use cadmpeg_ir::ExternalDocument;
+use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::loss::SldprtLossCode;

@@ -29,9 +29,8 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::graph::keyed_cycles;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::{
-    ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
-};
+use cadmpeg_ir::ExternalDocument;
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::FiniteVector;
 use cadmpeg_ir::topology::Body;

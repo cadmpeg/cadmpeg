@@ -2,7 +2,8 @@
 //! Part 10: exactly one root definition, which no occurrence places (§8.1).
 
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::ExternalDocument;
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::test_support::root_file_source;
 

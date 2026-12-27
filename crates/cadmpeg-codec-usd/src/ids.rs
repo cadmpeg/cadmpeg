@@ -12,7 +12,7 @@ use cadmpeg_ir::ids::{
     LoopId, OccurrenceId, PcurveId, PointId, ProceduralSurfaceId, ProductDefinitionId, RegionId,
     ShellId, SurfaceId, VertexId,
 };
-use cadmpeg_ir::tessellation::TessellationId;
+use cadmpeg_ir::ids::TessellationId;
 
 fn key(text: &str) -> IdentityKey {
     IdentityKey::encode_segment(text)

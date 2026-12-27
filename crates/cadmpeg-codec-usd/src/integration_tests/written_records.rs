@@ -11,7 +11,7 @@ use cadmpeg_ir::geometry::SurfaceGeometry;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::physics::{Collider, ColliderShape, MassProperties, PhysicsTarget};
-use cadmpeg_ir::products::ExternalDocument;
+use cadmpeg_ir::ExternalDocument;
 use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::topology::{Body, BodyKind, Color, FaceLoops};

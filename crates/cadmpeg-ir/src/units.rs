@@ -123,7 +123,6 @@ macro_rules! named_field {
         }
     };
 }
-
 pub(crate) use named_field;
 
 pub(crate) fn deserialize_named<'de, D, T>(deserializer: D, field: &str) -> Result<T, D::Error>
@@ -140,9 +139,7 @@ crate::units::named_field!(deserialize_linear, PositiveLength, "linear");
 crate::units::named_field!(deserialize_angular, PositiveAngle, "angular");
 
 const EPS_DOCUMENT_LINEAR_MM: f64 = 1.0e-6;
-
 const EPS_DOCUMENT_ANGULAR_RADIANS: f64 = 1.0e-10;
-
 const DEFAULT_LINEAR_TOLERANCE: PositiveLength = match PositiveLength::new(EPS_DOCUMENT_LINEAR_MM) {
     Some(value) => value,
     None => panic!("the default linear tolerance must be positive and finite"),
@@ -165,7 +162,6 @@ const DEFAULT_ANGULAR_TOLERANCE: PositiveAngle =
 /// ```
 /// let stated = cadmpeg_ir::units::Tolerances::new(1.0e-3, 1.0e-4)
 ///     .expect("positive finite tolerances");
-
 /// let moved = cadmpeg_ir::units::Tolerances {
 ///     linear: stated.linear,
 ///     angular: stated.angular,

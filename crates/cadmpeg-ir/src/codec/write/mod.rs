@@ -18,7 +18,8 @@ use crate::hash::digest::Sha256Digest;
 use crate::ids::FormatId;
 use crate::ids::ProductDefinitionId;
 use crate::native::NativeToken;
-use crate::products::{ProductDefinition, RepresentationRef, Storage};
+use crate::products::{ProductDefinition, Storage};
+use crate::design::nested_override::RepresentationRef;
 use crate::report::{
     check::{Finding, ValidationReport},
     export::{

@@ -61,10 +61,8 @@ use cadmpeg_f3d_native::records::mesh::{
     MESH_GUID_TYPE_VERSION,
 };
 use cadmpeg_ir::scalar::FiniteVector3;
-use cadmpeg_ir::tessellation::{
-    ChannelAddressing, Tessellation, TessellationChannel, TessellationId, TessellationMesh,
-    TessellationTriangleGroup,
-};
+use cadmpeg_ir::tessellation::{ChannelAddressing, Tessellation, TessellationChannel, TessellationMesh, TessellationTriangleGroup};
+use cadmpeg_ir::ids::TessellationId;
 use cadmpeg_ir::transform::Transform;
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};

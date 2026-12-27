@@ -17,11 +17,6 @@ use crate::scalar::{FinitePoint3, FiniteVector3};
 use crate::topology::Color;
 use cadmpeg_core::text::NonBlankString;
 
-crate::ids::id_type!(
-    /// Stable tessellation identity.
-    TessellationId, compose
-);
-
 /// Admission error in a tessellation mesh or channel carrier.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TessellationError {

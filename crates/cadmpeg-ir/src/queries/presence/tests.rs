@@ -3,9 +3,9 @@
 
 use crate::document::CadIr;
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
-use crate::products::{
-    ExternalDocument, InstanceBodies, NestedOverride, Occurrence, ProductDefinition, Storage,
-};
+use crate::provenance::ExternalDocument;
+use crate::products::{InstanceBodies, Occurrence, ProductDefinition, Storage};
+use crate::design::nested_override::NestedOverride;
 use crate::queries::presence::{Absence, AbsentParts, Presence};
 
 fn definition(name: &str, occurrences: &[&str]) -> ProductDefinition {

@@ -10,7 +10,8 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{Codec, Confidence, DecodeOptions};
 use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinitionKind, Storage};
+use cadmpeg_ir::ExternalDocument;
+use cadmpeg_ir::products::{ProductDefinitionKind, Storage};
 use cadmpeg_ir::DecodeFailure;
 
 use crate::codec::StepCodec;

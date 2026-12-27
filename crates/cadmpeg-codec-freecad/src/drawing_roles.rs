@@ -4,7 +4,7 @@
 
 use crate::native::DrawingRecord;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::drawings::DrawingId;
+use cadmpeg_ir::ids::DrawingId;
 use std::collections::HashMap;
 
 pub(crate) struct LinkTargets {

@@ -5,9 +5,8 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::tessellation::{
-    Tessellation, TessellationId, TessellationMesh, TessellationTriangleGroup,
-};
+use cadmpeg_ir::tessellation::{Tessellation, TessellationMesh, TessellationTriangleGroup};
+use cadmpeg_ir::ids::TessellationId;
 
 pub(crate) struct MeshPacket<'a> {
     pub(crate) ordinal: usize,

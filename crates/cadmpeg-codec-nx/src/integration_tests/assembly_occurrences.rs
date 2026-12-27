@@ -7,7 +7,8 @@ use crate::test_support::nx_arena;
 
 use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::products::{ExternalDocument, Occurrence, Storage};
+use cadmpeg_ir::ExternalDocument;
+use cadmpeg_ir::products::{Occurrence, Storage};
 use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::transform::Turn;
 use serde_json::Value;

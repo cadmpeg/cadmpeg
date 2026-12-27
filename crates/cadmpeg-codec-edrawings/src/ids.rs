@@ -11,7 +11,7 @@
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{ArrangementId, ConfigurationId};
 use cadmpeg_ir::ids::{IdentityKey, OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::tessellation::TessellationId;
+use cadmpeg_ir::ids::TessellationId;
 
 pub(crate) fn definition(index: usize) -> ProductDefinitionId {
     ProductDefinitionId::compose(

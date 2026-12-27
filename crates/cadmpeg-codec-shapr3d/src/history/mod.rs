@@ -26,7 +26,8 @@ use cadmpeg_ir::design::ids::{ContainerId, FeatureId, SketchId};
 use cadmpeg_ir::design::names::{NameEntry, NameTable};
 use cadmpeg_ir::design::refs::{EntityRef, Member};
 use cadmpeg_ir::ids::{BodyId, FaceId};
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinition};
+use cadmpeg_ir::ExternalDocument;
+use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 

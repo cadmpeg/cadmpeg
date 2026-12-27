@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::ExternalDocument;
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::check::Finding;
 use cadmpeg_ir::transform::Transform;
 

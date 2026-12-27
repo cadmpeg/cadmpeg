@@ -34,7 +34,8 @@ use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
+use cadmpeg_ir::ExternalDocument;
+use cadmpeg_ir::products::{ProductDefinition, Storage};
 use cadmpeg_ir::scalar::ParameterInterval;
 use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};

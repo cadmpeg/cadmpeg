@@ -10,10 +10,8 @@ use cadmpeg_core::serde_erase::json;
 #[test]
 fn a_definition_keeps_the_representation_and_the_row_that_name_a_lost_record() {
     use crate::design::refs::ConfigurationRef;
-    use crate::products::{
-        GeneratedFrom, ListedContent, Occurrence, ProductDefinition, Representation,
-        RepresentationContent, RepresentationRef, Storage,
-    };
+    use crate::products::{GeneratedFrom, ListedContent, Occurrence, ProductDefinition, Representation, RepresentationContent, Storage};
+use crate::design::nested_override::RepresentationRef;
 
     let text = |text: &str| cadmpeg_core::text::NonBlankString::new(text).unwrap();
     let definition = |name: &str| {

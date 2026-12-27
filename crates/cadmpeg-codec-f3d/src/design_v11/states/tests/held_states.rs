@@ -370,7 +370,7 @@ fn a_stored_feature_of_meshes_alone_is_outside_the_histories() {
         tessellations: meshes
             .iter()
             .map(|id| {
-                cadmpeg_ir::tessellation::TessellationId::mint(*id).expect("identity grammar")
+                cadmpeg_ir::ids::TessellationId::mint(*id).expect("identity grammar")
             })
             .collect(),
         origin: cadmpeg_ir::design::feature::StoredOrigin::Base {},

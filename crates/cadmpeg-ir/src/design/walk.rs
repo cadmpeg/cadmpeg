@@ -204,7 +204,7 @@ use crate::design::selection::{
 use crate::design::units::Quantity;
 use crate::ids::{AppearanceId, OccurrenceId, PhysicalMaterialId, ProductDefinitionId};
 use crate::scalar::Angle;
-use crate::tessellation::TessellationId;
+use crate::ids::TessellationId;
 
 /// A value whose selections, constructions, dimensions, expressions, and
 /// references a [`Visit`] can take.

@@ -3,7 +3,8 @@
 
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
 use cadmpeg_ir::codec::DecodeResult;
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
+use cadmpeg_ir::ExternalDocument;
+use cadmpeg_ir::products::{ProductDefinition, Storage};
 use cadmpeg_ir::CadIr;
 
 use crate::loss::StepLossCode;

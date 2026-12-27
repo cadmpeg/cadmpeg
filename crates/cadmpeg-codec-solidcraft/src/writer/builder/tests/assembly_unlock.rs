@@ -330,7 +330,7 @@ fn hidden_top_level_and_nested_occurrences_survive_save_and_reopen() {
     let mut overridden = ir;
     overridden.model.occurrences[0]
         .overrides
-        .push(cadmpeg_ir::products::NestedOverride::new(OccurrencePath(
+        .push(cadmpeg_ir::design::nested_override::NestedOverride::new(OccurrencePath(
             Vec::new(),
         )));
     assert!(matches!(

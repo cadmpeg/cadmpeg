@@ -156,7 +156,8 @@ fn f64_at(bytes: &[u8], at: usize) -> f64 {
 #[test]
 fn an_unmodeled_or_unset_length_unit_falls_back_to_mm_with_a_loss() {
     use cadmpeg_ir::design::units::{UnitSymbol, UnitSystem};
-    use cadmpeg_ir::products::{ExternalDocument, ProductDefinition};
+    use cadmpeg_ir::ExternalDocument;
+use cadmpeg_ir::products::ProductDefinition;
     for (units, label) in [
         (None, "no declared length unit"),
         (
@@ -381,7 +382,8 @@ fn the_snapshot_is_the_solved_part_of_the_history_stream() {
 #[test]
 fn stated_inch_unit_is_written_and_read_back() {
     use cadmpeg_ir::design::units::{UnitSymbol, UnitSystem};
-    use cadmpeg_ir::products::{ExternalDocument, ProductDefinition};
+    use cadmpeg_ir::ExternalDocument;
+use cadmpeg_ir::products::ProductDefinition;
     let mut ir = scoped_cube();
     let mut definition = ProductDefinition::root(super::root(), ExternalDocument::default());
     definition.bodies = ir

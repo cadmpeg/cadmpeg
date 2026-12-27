@@ -10,11 +10,8 @@ use cadmpeg_ir::design::parameter::{
 };
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::pmi::display::NumberFormat;
-use cadmpeg_ir::pmi::{
-    AngleSelection, DimensionModifier, FitStandard, FitZone, LimitsAndFits, MeasuredAlong,
-    MeasuredIn, PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind, PmiQuantity,
-    PmiValue, PresentationForm,
-};
+use cadmpeg_ir::pmi::{AngleSelection, DimensionModifier, MeasuredAlong, MeasuredIn, PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind, PmiQuantity, PmiValue, PresentationForm};
+use cadmpeg_ir::design::parameter::{FitStandard, FitZone, LimitsAndFits};
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::NonzeroVector;
 

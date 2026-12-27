@@ -19,7 +19,8 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::sampled::PolygonalSurface;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
-use cadmpeg_ir::tessellation::{Tessellation, TessellationId, TessellationMesh};
+use cadmpeg_ir::tessellation::{Tessellation, TessellationMesh};
+use cadmpeg_ir::ids::TessellationId;
 
 use super::super::EmitterProfile;
 use super::declaration::{declare, pointer, value, variable, Descriptor};

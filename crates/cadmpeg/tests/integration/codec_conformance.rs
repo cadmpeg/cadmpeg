@@ -513,7 +513,8 @@ mod product_roundtrip {
     use cadmpeg_ir::codec::write::EncodeInput;
     use cadmpeg_ir::codec::write::Encoder;
     use cadmpeg_ir::codec::{Codec, DecodeOptions};
-    use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
+    use cadmpeg_ir::ExternalDocument;
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
     use cadmpeg_ir::transform::Transform;
     use cadmpeg_ir::CadIr;
 

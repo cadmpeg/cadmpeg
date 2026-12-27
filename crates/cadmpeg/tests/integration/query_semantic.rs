@@ -26,7 +26,7 @@ use cadmpeg_ir::design::scope::{DesignScope, OccurrenceDesign};
 use cadmpeg_ir::design::selection::{Anchor, OccurrencePath, PathStep, Picks, Selection, StepRef};
 use cadmpeg_ir::design::units::{Unit, UnitSymbol};
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::NestedOverride;
+use cadmpeg_ir::design::nested_override::NestedOverride;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::{Body, BodyKind};
 use cadmpeg_ir::transform::Transform;

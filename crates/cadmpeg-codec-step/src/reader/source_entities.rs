@@ -2,7 +2,7 @@
 //! The model entities that the reader made from one record.
 
 use cadmpeg_ir::ids::{BodyId, CurveId, EdgeId, FaceId, PointId, SurfaceId, VertexId};
-use cadmpeg_ir::tessellation::TessellationId;
+use cadmpeg_ir::ids::TessellationId;
 
 use super::topology::TopologyData;
 use crate::ids::{self, kind};

@@ -3,7 +3,7 @@
 use crate::validate::design::fixture::{assert_finding, design_findings};
 use cadmpeg_ir::design::parameter::Tolerance;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
-use cadmpeg_ir::pmi::FitZone;
+use cadmpeg_ir::design::parameter::FitZone;
 use cadmpeg_ir::test_support::design::{document, parameter};
 use cadmpeg_ir::test_support::designation;
 

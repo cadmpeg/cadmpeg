@@ -11,7 +11,8 @@ use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::pmi::{Placement, PmiDefinition};
-use cadmpeg_ir::tessellation::{Tessellation, TessellationId, TessellationMesh};
+use cadmpeg_ir::tessellation::{Tessellation, TessellationMesh};
+use cadmpeg_ir::ids::TessellationId;
 
 fn plane() -> Value {
     cadmpeg_core::json!([

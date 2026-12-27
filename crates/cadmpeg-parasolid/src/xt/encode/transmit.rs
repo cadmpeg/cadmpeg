@@ -553,7 +553,7 @@ pub fn write_described_transmit_stream(
 /// MESH record of a polygonal face: vertices, triangles, and per-vertex
 /// normals.
 #[must_use]
-pub fn stated_tessellations(ir: &CadIr) -> BTreeSet<cadmpeg_ir::tessellation::TessellationId> {
+pub fn stated_tessellations(ir: &CadIr) -> BTreeSet<cadmpeg_ir::ids::TessellationId> {
     mesh::stated(ir).into_keys().cloned().collect()
 }
 

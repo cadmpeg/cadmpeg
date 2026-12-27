@@ -143,7 +143,7 @@ fn an_unstated_tessellation_detail_and_a_b_rep_tessellation_are_charged() {
         faces: Vec::new(),
     });
     shading.id =
-        cadmpeg_ir::tessellation::TessellationId::mint("test:model:tessellation#cube").unwrap();
+        cadmpeg_ir::ids::TessellationId::mint("test:model:tessellation#cube").unwrap();
     source.model.tessellations.push(grouped);
     source.model.tessellations.push(shading);
     let (bytes, report) = write(&source);

@@ -14,10 +14,8 @@ use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId, BodyId, FaceId, Product
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::tessellation::{
-    Meshed, Strips, Tessellation, TessellationId, TessellationMesh, TessellationTriangleGroup,
-    TextureCoordinateAddressing, TextureCoordinates,
-};
+use cadmpeg_ir::tessellation::{Meshed, Strips, Tessellation, TessellationMesh, TessellationTriangleGroup, TextureCoordinateAddressing, TextureCoordinates};
+use cadmpeg_ir::ids::TessellationId;
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::CadIr;
 

@@ -6,7 +6,8 @@
 //! uses the rule lists defined by each production route.
 
 use cadmpeg_ir::ids::{PointId, ProductDefinitionId, RegionId, ShellId, VertexId};
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
+use cadmpeg_ir::ExternalDocument;
+use cadmpeg_ir::products::{ProductDefinition, Storage};
 use cadmpeg_ir::topology::{Point, Shell, Vertex};
 use cadmpeg_ir::CadIr;
 

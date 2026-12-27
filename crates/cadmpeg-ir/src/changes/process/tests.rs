@@ -29,9 +29,8 @@ use crate::design::scope::DesignScope;
 use crate::design::selection::{Anchor, Picks, Selection};
 use crate::design::units::{Quantity, ValueKind};
 use crate::ids::{BodyId, ProductDefinitionId};
-use crate::pmi::{
-    FitZone, LimitsAndFits, PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind,
-};
+use crate::design::parameter::{FitZone, LimitsAndFits};
+use crate::pmi::{PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind};
 use crate::process::groups::{ProcessDefinition, ProcessOwner, ProcessParameter};
 use crate::process::operation::Operation;
 use crate::process::setup::Setup;

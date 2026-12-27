@@ -41,7 +41,7 @@ use crate::design::ids::SpreadsheetId;
 use crate::design::ids::{SketchId, SpatialSketchId};
 use crate::ids::{BodyId, Identity, ProductDefinitionId};
 use crate::scalar::{PositiveLength, PositiveReal};
-use crate::tessellation::TessellationId;
+use crate::ids::TessellationId;
 use crate::transform::Transform;
 
 /// A feature of a scope's history.

@@ -176,7 +176,7 @@ impl StepCodec {
         decoded.ir.state_root_definition(
             ctx,
             reader::product::document_definition_id(),
-            cadmpeg_ir::products::ExternalDocument::default(),
+            cadmpeg_ir::ExternalDocument::default(),
         )?;
         Ok(decoded)
     }

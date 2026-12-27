@@ -30,7 +30,7 @@ use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::pmi::{FitZone, LimitsAndFits};
+use cadmpeg_ir::design::parameter::{FitZone, LimitsAndFits};
 use cadmpeg_ir::report::export::ExportReport;
 use cadmpeg_ir::report::strictness::Strictness;
 use cadmpeg_ir::report::Severity;

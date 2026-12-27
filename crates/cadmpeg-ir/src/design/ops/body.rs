@@ -29,7 +29,7 @@ use crate::design::ops::surface::ExtendMethod;
 use crate::design::options::{BooleanOp, NativeOptions, ProjectionDirection};
 use crate::design::selection::{OrderedSelection, SetSelection};
 use crate::ids::OccurrenceId;
-use crate::products::ExternalDocument;
+use crate::provenance::ExternalDocument;
 use crate::scalar::{Angle, FiniteReal, Length, NonNegativeLength, NonZeroReal, PositiveLength};
 use crate::transform::Transform;
 

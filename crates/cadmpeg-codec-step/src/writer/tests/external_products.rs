@@ -3,7 +3,8 @@
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::ExternalDocument;
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::export::ExportReport;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;

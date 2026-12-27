@@ -18,9 +18,9 @@ use cadmpeg_ir::design::selection::{OccurrencePath, StepRef};
 use cadmpeg_ir::document::Model;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::native::NativeToken;
-use cadmpeg_ir::products::{
-    ExternalDocument, NestedOverride, Occurrence, ProductDefinition, Storage,
-};
+use cadmpeg_ir::ExternalDocument;
+use cadmpeg_ir::design::nested_override::NestedOverride;
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::{Transform, TransformError};
 

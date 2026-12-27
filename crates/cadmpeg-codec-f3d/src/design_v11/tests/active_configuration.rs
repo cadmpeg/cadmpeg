@@ -12,7 +12,7 @@ fn unprojected_active_cells(
     let root = crate::tree::file_root_id();
     let scopes = BTreeMap::from([(String::new(), root.clone())]);
     let mut definition =
-        ProductDefinition::root(root, cadmpeg_ir::products::ExternalDocument::default());
+        ProductDefinition::root(root, cadmpeg_ir::ExternalDocument::default());
     definition.part_number = part_number.map(str::to_owned);
     definition.description = description.map(str::to_owned);
     let row = configuration("", "wide", true, cells);
@@ -99,7 +99,7 @@ fn an_empty_part_number_cell_of_another_row_is_named_as_an_assumption() {
     let root = crate::tree::file_root_id();
     let scopes = BTreeMap::from([(String::new(), root.clone())]);
     let mut definition =
-        ProductDefinition::root(root, cadmpeg_ir::products::ExternalDocument::default());
+        ProductDefinition::root(root, cadmpeg_ir::ExternalDocument::default());
     definition.part_number = Some("wide".to_owned());
     let rows = [
         configuration("", "wide", true, &[("property:Part Number", "")]),

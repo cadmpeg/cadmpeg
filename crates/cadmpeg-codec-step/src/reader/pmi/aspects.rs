@@ -12,7 +12,7 @@ use cadmpeg_ir::ids::{CurveId, OccurrenceId, PointId, SurfaceId};
 use cadmpeg_ir::pmi::PmiTarget;
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::tessellation::TessellationId;
+use cadmpeg_ir::ids::TessellationId;
 
 use super::super::source_entities::{topology_entities, SourceEntity};
 use super::super::topology::TopologyData;

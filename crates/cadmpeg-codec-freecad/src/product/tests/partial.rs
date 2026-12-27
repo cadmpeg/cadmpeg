@@ -379,7 +379,7 @@ fn a_link_with_an_unreadable_prototype_keeps_its_elements_under_it() {
         .filter(|definition| {
             definition.storage
                 == cadmpeg_ir::products::Storage::External(
-                    cadmpeg_ir::products::ExternalDocument::default(),
+                    cadmpeg_ir::ExternalDocument::default(),
                 )
         })
         .map(|definition| definition.unstated)

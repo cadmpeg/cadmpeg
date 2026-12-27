@@ -291,7 +291,8 @@ fn occurrence_transform_accepts_cartesian_operator_endpoints() {
 
 #[test]
 fn a_component_linked_to_an_external_file_is_an_external_definition() {
-    use cadmpeg_ir::products::{ExternalDocument, Storage};
+    use cadmpeg_ir::ExternalDocument;
+use cadmpeg_ir::products::Storage;
 
     let result = decode_inline(&assembly(
         "#2300=DOCUMENT_TYPE('');

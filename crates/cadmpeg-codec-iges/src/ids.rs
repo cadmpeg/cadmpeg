@@ -337,7 +337,7 @@ minter!(
 minter!(
     /// The drawing record named by this key.
     drawing,
-    cadmpeg_ir::drawings::DrawingId,
+    cadmpeg_ir::ids::DrawingId,
     "model",
     "drawing"
 );

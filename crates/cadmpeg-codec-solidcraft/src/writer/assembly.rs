@@ -18,7 +18,8 @@ use cadmpeg_ir::display::{DisplayIndex, Look};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::index::records::TopologyRecords;
-use cadmpeg_ir::products::{NestedOverride, ProductDefinition, Storage};
+use cadmpeg_ir::design::nested_override::NestedOverride;
+use cadmpeg_ir::products::{ProductDefinition, Storage};
 use cadmpeg_ir::queries::presence::Presence;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
@@ -713,7 +714,8 @@ fn named_face(
 mod tests {
     use super::*;
     use cadmpeg_ir::design::ops::shared::JointKind;
-    use cadmpeg_ir::products::{ExternalDocument, Occurrence};
+    use cadmpeg_ir::ExternalDocument;
+use cadmpeg_ir::products::Occurrence;
 
     fn assembly_ir() -> CadIr {
         displaced_ir(false, [0.0, 0.0], 0.0, 0.0)

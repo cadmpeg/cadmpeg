@@ -7,7 +7,8 @@ use std::collections::BTreeMap;
 
 use cadmpeg_ir::design::parameter::{DesignParameter, Deviations, ParameterValue, Tolerance};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
-use cadmpeg_ir::pmi::{LimitsAndFits, PmiQuantity};
+use cadmpeg_ir::design::parameter::LimitsAndFits;
+use cadmpeg_ir::pmi::PmiQuantity;
 use cadmpeg_ir::products::{AngularGeneral, GeneralTolerance, LinearGeneral};
 use cadmpeg_ir::queries::design::DesignRecords;
 use cadmpeg_ir::report::check::Finding;

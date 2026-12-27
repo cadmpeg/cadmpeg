@@ -3,7 +3,8 @@
 
 use crate::document::CadIr;
 use crate::ids::{BodyId, ProductDefinitionId};
-use crate::products::{ExternalDocument, ProductDefinition};
+use crate::provenance::ExternalDocument;
+use crate::products::ProductDefinition;
 
 impl CadIr {
     /// The root definition of a document that holds a model (§8.1), stated

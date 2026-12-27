@@ -12,10 +12,9 @@ use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::codec::Decoded;
 use cadmpeg_ir::ids::{component, BodyId, OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::{
-    ExternalDocument, ListedContent, Occurrence, ProductDefinition, ProductDefinitionKind,
-    Representation, RepresentationContent, RepresentationRef, Storage,
-};
+use cadmpeg_ir::ExternalDocument;
+use cadmpeg_ir::products::{ListedContent, Occurrence, ProductDefinition, ProductDefinitionKind, Representation, RepresentationContent, Storage};
+use cadmpeg_ir::design::nested_override::RepresentationRef;
 use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::unknown::part::Cause;

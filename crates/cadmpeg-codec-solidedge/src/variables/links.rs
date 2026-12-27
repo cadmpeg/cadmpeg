@@ -941,7 +941,7 @@ mod tests {
             .product_definitions
             .push(cadmpeg_ir::products::ProductDefinition::root(
                 def.clone(),
-                cadmpeg_ir::products::ExternalDocument::default(),
+                cadmpeg_ir::ExternalDocument::default(),
             ));
         let mut by_oid = BTreeMap::new();
         let mm = unit_of(UnitSymbol::Mm);

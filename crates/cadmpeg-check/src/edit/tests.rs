@@ -31,7 +31,7 @@ use cadmpeg_ir::design::scope::{DesignScope, OccurrenceDesign};
 use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks, Selection};
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::pmi::LimitsAndFits;
+use cadmpeg_ir::design::parameter::LimitsAndFits;
 use cadmpeg_ir::queries::EditError;
 use cadmpeg_ir::queries::ParameterDrivers;
 use cadmpeg_ir::scalar::FinitePoint3;

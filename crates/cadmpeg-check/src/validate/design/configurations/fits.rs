@@ -2,7 +2,7 @@
 //! A design parameter's fit (part 10, §5.12): its `mate` has the other `zone`
 //! than its `fit`.
 
-use cadmpeg_ir::pmi::LimitsAndFits;
+use cadmpeg_ir::design::parameter::LimitsAndFits;
 use cadmpeg_ir::report::check::Finding;
 
 pub(super) fn check_mate_zone(

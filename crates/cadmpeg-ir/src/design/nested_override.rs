@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Overrides of the occurrences below an occurrence.
+//! Overrides of the occurrences below an occurrence, and the content of its
+//! prototype that an occurrence shows.
 
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::RepresentationRef;
+use cadmpeg_core::text::NonBlankString;
 use crate::design::selection::OccurrencePath;
 use crate::transform::Transform;
 
@@ -48,6 +49,24 @@ pub struct NestedOverride {
         deserialize_with = "deserialize_representation"
     )]
     pub representation: Option<RepresentationRef>,
+}
+
+/// The content of its prototype that an occurrence shows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(
+    tag = "kind",
+    content = "value",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+#[derive(cadmpeg_derive::Identities)]
+pub enum RepresentationRef {
+    /// The prototype's full content.
+    #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
+    Full,
+    /// The prototype's representation of this name.
+    Named(NonBlankString),
 }
 
 cadmpeg_core::named_optional_field!(deserialize_transform, Transform, "transform");

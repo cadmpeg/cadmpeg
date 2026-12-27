@@ -140,6 +140,12 @@ impl From<&Identity> for AnnotationKey {
     }
 }
 
+impl<T: AsRef<Identity>> From<T> for AnnotationKey {
+    fn from(id: T) -> Self {
+        Self::from(id.as_ref())
+    }
+}
+
 impl From<&NativeId> for AnnotationKey {
     fn from(id: &NativeId) -> Self {
         Self(Arc::from(id.as_str()))

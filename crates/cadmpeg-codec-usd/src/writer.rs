@@ -375,7 +375,7 @@ enum Geometry<'ir> {
     Mesh(&'ir Tessellation),
     Meshed(
         Option<Box<Tessellation>>,
-        cadmpeg_ir::tessellation::TessellationId,
+        cadmpeg_ir::ids::TessellationId,
         Vec<brep::FaceTriangles>,
         Option<Box<text::Finished>>,
     ),
@@ -657,7 +657,7 @@ struct Writer<'ir, 'spool> {
     positions: FastMap<&'ir str, u32>,
     definition_meshes: BTreeMap<&'ir ProductDefinitionId, Vec<&'ir Tessellation>>,
     preformatted_meshes: std::collections::HashMap<
-        &'ir cadmpeg_ir::tessellation::TessellationId,
+        &'ir cadmpeg_ir::ids::TessellationId,
         text::Finished,
         cadmpeg_ir::identity_hash::FastBuildHasher,
     >,
@@ -679,7 +679,7 @@ struct Writer<'ir, 'spool> {
 #[derive(Clone, Copy)]
 enum MeshTessellation<'a> {
     Loaded(&'a Tessellation),
-    Consumed(&'a cadmpeg_ir::tessellation::TessellationId),
+    Consumed(&'a cadmpeg_ir::ids::TessellationId),
 }
 
 impl<'ir, 'spool> Writer<'ir, 'spool> {
@@ -1302,7 +1302,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         let path = self.material_path(binding)?;
         self.written_bindings.insert(&binding.id);
         let strength = match binding.precedence {
-            Some(cadmpeg_ir::appearance::AppearancePrecedence::Outer) => "strongerThanDescendants",
+            Some(cadmpeg_ir::design::configuration::AppearancePrecedence::Outer) => "strongerThanDescendants",
             _ => "weakerThanDescendants",
         };
         Some(format!(

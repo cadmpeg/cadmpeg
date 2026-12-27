@@ -11,7 +11,7 @@ use cadmpeg_ir::ids::{
     AppearanceBindingId, AppearanceId, AttributeId, Identity, IdentityKey, OccurrenceId,
     ProductDefinitionId,
 };
-use cadmpeg_ir::tessellation::TessellationId;
+use cadmpeg_ir::ids::TessellationId;
 
 fn member_key(member: &str) -> IdentityKey {
     IdentityKey::encode_segment(member)

@@ -746,7 +746,8 @@ fn a_writer_reports_the_members_its_target_does_not_hold() {
 
     use crate::design::feature::Driver;
     use crate::design::refs::ConfigurationRef;
-    use crate::products::{GeneratedFrom, Occurrence, Representation, RepresentationRef};
+    use crate::products::{GeneratedFrom, Occurrence, Representation};
+use crate::design::nested_override::RepresentationRef;
     use crate::test_support::design as fixture;
 
     let mut ir = fixture::document();

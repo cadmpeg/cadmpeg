@@ -9,7 +9,8 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::{Identity, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::native::native_record_id;
-use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::ExternalDocument;
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::unknown::part::{dropped_with, GivenUpRecord};
@@ -1277,7 +1278,8 @@ mod tests {
     use cadmpeg_core::decode::{DecodeArena, DecodePolicy, ResourceDimension};
     use cadmpeg_core::text::NonBlankString;
     use cadmpeg_core::CodecError;
-    use cadmpeg_ir::products::{ExternalDocument, Occurrence, Storage};
+    use cadmpeg_ir::ExternalDocument;
+use cadmpeg_ir::products::{Occurrence, Storage};
 
     use super::{inventory, OCCURRENCE_TYPE};
     use crate::compact_matrix::CompactMatrix;

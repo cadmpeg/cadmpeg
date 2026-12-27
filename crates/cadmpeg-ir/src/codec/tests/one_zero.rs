@@ -10,7 +10,8 @@ use cadmpeg_core::decode::{DecodeContext, DecodePolicy};
 fn finalized_decode_holds_one_zero_in_point_coordinates() {
     use crate::math::{Point3, Vector3};
     use crate::scalar::FinitePoint3;
-    use crate::tessellation::{Tessellation, TessellationId, TessellationMesh};
+    use crate::tessellation::{Tessellation, TessellationMesh};
+use crate::ids::TessellationId;
     use cadmpeg_core::decode::DecodeArena;
 
     for zero in [0.0, -0.0] {

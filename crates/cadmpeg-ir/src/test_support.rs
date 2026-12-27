@@ -12,7 +12,7 @@ use crate::design::ids::{FeatureId, ParameterId};
 use crate::design::parameter::{DesignParameter, ParameterDefinition};
 use crate::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use crate::ids::{ProductDefinitionId, UnknownId};
-use crate::pmi::{FitZone, LimitsAndFits};
+use crate::design::parameter::{FitZone, LimitsAndFits};
 use crate::process::technology::Technology;
 use crate::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};

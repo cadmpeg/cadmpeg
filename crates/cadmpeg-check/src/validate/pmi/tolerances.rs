@@ -11,7 +11,8 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::parameter::{
     Deviations, FitDeviations, LimitSide, ParameterValue, Tolerance,
 };
-use cadmpeg_ir::pmi::{LimitsAndFits, PmiAnnotation, PmiDimension, PmiQuantity};
+use cadmpeg_ir::design::parameter::LimitsAndFits;
+use cadmpeg_ir::pmi::{PmiAnnotation, PmiDimension, PmiQuantity};
 use cadmpeg_ir::report::check::Finding;
 use cadmpeg_ir::report::check::Ruled;
 use cadmpeg_ir::scalar::FiniteReal;

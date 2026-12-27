@@ -6,7 +6,8 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::pmi::modifiers::{DatumModifier, DefinedAreaUnit, ToleranceModifier};
 use cadmpeg_ir::pmi::zones::ToleranceZoneForm;
-use cadmpeg_ir::pmi::{DatumTargetForm, DimensionModifier, FitStandard, PmiQuantity, PmiValue};
+use cadmpeg_ir::pmi::{DatumTargetForm, DimensionModifier, PmiQuantity, PmiValue};
+use cadmpeg_ir::design::parameter::FitStandard;
 use cadmpeg_ir::scalar::{Length, PositiveLength};
 
 const TOLERANCE_MODIFIERS: &[(&str, ToleranceModifier)] = &[

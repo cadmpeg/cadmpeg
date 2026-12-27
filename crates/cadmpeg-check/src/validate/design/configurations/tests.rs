@@ -15,10 +15,9 @@ use cadmpeg_ir::design::scope::OccurrenceDesign;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::ProductDefinitionId;
-use cadmpeg_ir::pmi::LimitsAndFits;
-use cadmpeg_ir::products::{
-    ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
-};
+use cadmpeg_ir::design::parameter::LimitsAndFits;
+use cadmpeg_ir::ExternalDocument;
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::queries::design::DesignRecords;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::test_support::design::{document, feature, id, parameter};
@@ -164,10 +163,10 @@ fn parameter_tolerances_need_a_quantity() {
     let mut angle = parameter("angle", ValueKind::Quantity(Quantity::ANGLE));
     angle.tolerance = Some(Tolerance::Fit {
         fit: LimitsAndFits {
-            source: Some(cadmpeg_ir::pmi::FitStandard::Iso286),
+            source: Some(cadmpeg_ir::design::parameter::FitStandard::Iso286),
             ..LimitsAndFits::new(
                 cadmpeg_core::text::NonBlankString::new("H").unwrap(),
-                cadmpeg_ir::pmi::FitZone::Hole,
+                cadmpeg_ir::design::parameter::FitZone::Hole,
                 cadmpeg_core::text::NonBlankString::new("7").unwrap(),
             )
         },
