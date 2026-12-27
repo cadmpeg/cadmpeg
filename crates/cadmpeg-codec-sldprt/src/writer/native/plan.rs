@@ -49,8 +49,8 @@ use super::extrude::{Extrusion, DEPTH_NAME};
 use super::Feature;
 use crate::design_v11::profile_check;
 use crate::loss::SldprtLossCode;
-use crate::resolved_features::write_prepare::GENERATED_NAME;
 use crate::stored::IR_TO_NATIVE;
+use crate::writer::write_prepare::GENERATED_NAME;
 
 mod sketch;
 #[cfg(test)]

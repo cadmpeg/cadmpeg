@@ -81,6 +81,7 @@ fn turn(axis: FrameAxis, [min, max, rest]: [f64; 3]) -> AxisLimits {
         limits: Some(Bounds {
             min: Some(angle(min)),
             max: Some(angle(max)),
+            ..Bounds::new()
         }),
         rest: Some(angle(rest)),
     }
@@ -92,6 +93,7 @@ fn slide(axis: FrameAxis, [min, max, rest]: [f64; 3]) -> AxisLimits {
         limits: Some(Bounds {
             min: Some(length(min)),
             max: Some(length(max)),
+            ..Bounds::new()
         }),
         rest: Some(length(rest)),
     }
@@ -176,6 +178,7 @@ fn a_scope_range_equal_to_the_stated_range_is_no_second_range() {
                     limits: Some(Bounds {
                         min: Some(angle(stated[0])),
                         max: Some(angle(stated[1])),
+                        ..Bounds::new()
                     }),
                     rest: None,
                 }
@@ -204,6 +207,7 @@ fn the_value_zero_is_the_stated_offset() {
                 limits: Some(Bounds {
                     min: offset.angle.clone(),
                     max: offset.angle.clone(),
+                    ..Bounds::new()
                 }),
                 rest: offset.angle,
             }
@@ -222,6 +226,7 @@ fn the_value_zero_is_the_stated_offset() {
                     limits: Some(Bounds {
                         min: along.clone(),
                         max: along.clone(),
+                        ..Bounds::new()
                     }),
                     rest: along,
                 }
@@ -255,7 +260,7 @@ fn a_one_sided_range_changes_side_with_the_sign() {
             axis: FrameAxis::Z,
             limits: Some(Bounds {
                 min: Some(angle(1.0)),
-                max: None,
+                ..Bounds::new()
             }),
             rest: None,
         }];
@@ -273,7 +278,11 @@ fn a_one_sided_range_changes_side_with_the_sign() {
             limits,
             [AxisLimits::Rotation {
                 axis: FrameAxis::Z,
-                limits: Some(Bounds { min, max }),
+                limits: Some(Bounds {
+                    min,
+                    max,
+                    ..Bounds::new()
+                }),
                 rest: None,
             }]
         );

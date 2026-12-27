@@ -17,9 +17,10 @@ use cadmpeg_ir::topology::Point;
 use cadmpeg_ir::Annotations;
 use cadmpeg_lower::record_edits::{edited_records, EditedRecords};
 
+use crate::parasolid::XT_PRODUCT_LABEL;
 use crate::stored::IR_TO_NATIVE;
 
-pub(crate) fn patch_partition(
+pub(super) fn patch_partition(
     ir: &CadIr,
     annotations: &Annotations,
     source: Option<(&crate::writer::RetainedImage<'_>, &CadIr)>,
@@ -65,7 +66,7 @@ pub(crate) fn patch_partition(
             })
         })
         .collect::<Vec<_>>();
-    crate::decode::order_partition_streams(&mut streams);
+    crate::container::order_partition_streams(&mut streams);
     let native = match ctx.run_part(|| image.partition(ctx, &streams))? {
         Ok(native) => native,
         Err(error) => return Err(CodecError::malformed(error)),
@@ -399,7 +400,7 @@ fn patch_surface(
                 geometry,
                 cadmpeg_parasolid::xt::encode::surface_reference(solved),
                 IR_TO_NATIVE,
-                super::writer::XT_PRODUCT_LABEL,
+                XT_PRODUCT_LABEL,
             )?;
             Ok(patch_record_values(payload, record_ends, offset, &values))
         }
@@ -420,11 +421,8 @@ fn patch_curve(
     {
         return crate::brep::patch::patch_nurbs_curve(payload, offset, old, new);
     }
-    let (_, values) = cadmpeg_parasolid::xt::encode::curve_values(
-        new,
-        IR_TO_NATIVE,
-        super::writer::XT_PRODUCT_LABEL,
-    )?;
+    let (_, values) =
+        cadmpeg_parasolid::xt::encode::curve_values(new, IR_TO_NATIVE, XT_PRODUCT_LABEL)?;
     Ok(patch_record_values(payload, record_ends, offset, &values))
 }
 

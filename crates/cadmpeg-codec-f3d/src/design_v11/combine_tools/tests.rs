@@ -304,10 +304,9 @@ fn projected(mut ir: cadmpeg_ir::CadIr) -> (Vec<Picked>, Vec<LossNote>) {
 }
 
 fn path(occurrence: &str) -> OccurrencePath {
-    OccurrencePath(vec![PathStep {
-        occurrence: StepRef::Occurrence(OccurrenceId::mint(occurrence).unwrap()),
-        configuration: None,
-    }])
+    OccurrencePath(vec![PathStep::new(StepRef::Occurrence(
+        OccurrenceId::mint(occurrence).unwrap(),
+    ))])
 }
 
 fn assert_binds(pick: &Picked, occurrence: &str, body: &str) {
@@ -530,10 +529,7 @@ fn a_legacy_tool_beside_the_component_of_the_combine_is_named_in_context() {
     assert_eq!(
         pick.context,
         Some(PickContext::InContext {
-            assembly: DefinitionRef {
-                definition: crate::tree::file_root_id(),
-                configuration: None,
-            },
+            assembly: DefinitionRef::new(crate::tree::file_root_id()),
             own: Some(path(COMPONENT_OCCURRENCE)),
             target: Some(path(OCCURRENCE)),
         })

@@ -224,6 +224,7 @@ fn the_selected_loops_are_the_rings_of_a_region() {
         regions: vec![SketchRegion {
             outer: boundary(&[1]),
             holes: vec![boundary(&[0])],
+            ..SketchRegion::new()
         }],
     });
     assert_eq!(bound.profile, Some(expected));
@@ -244,7 +245,7 @@ fn a_selected_loop_is_a_region_where_the_sketch_has_no_further_curve() {
         sketch: sketch(1).id,
         regions: vec![SketchRegion {
             outer: boundary(&[0]),
-            holes: Vec::new(),
+            ..SketchRegion::new()
         }],
     });
     let sole = selected(sketch(1), &[circle(0), construction]);

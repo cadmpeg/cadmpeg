@@ -11,8 +11,8 @@ use cadmpeg_ir::design::units::Unit;
 use cadmpeg_ir::document::Design;
 
 use super::{Patcher, Unwritable};
-use crate::design_v11::parameters::LITERAL_UNITS;
 use crate::equation::{self, quoted};
+use crate::history::literals::LITERAL_UNITS;
 use crate::history::literals::{dimension_display, parse_parameter_literal};
 
 #[derive(Debug, Clone)]

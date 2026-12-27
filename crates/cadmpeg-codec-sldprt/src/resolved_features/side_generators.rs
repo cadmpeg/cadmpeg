@@ -12,8 +12,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::sketch_lists::{curve_list_header, curve_side_tail, CurveSideTail, SketchRecordLists};
-use crate::carchive::word::CLASS_TAG_BIT;
 use crate::layout::profile_line_side_words as side_words;
+use crate::word::CLASS_TAG_BIT;
 use cadmpeg_core::decode::View;
 
 use crate::design_read::nodes::{Profile, Role};

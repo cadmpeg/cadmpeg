@@ -526,7 +526,7 @@ pub(crate) fn annotations(
         &root,
         &mut projected,
         face_identities,
-        crate::container::part_version(scan),
+        crate::dialect::part_version(scan),
         losses,
     )?;
     let without_datums = projected

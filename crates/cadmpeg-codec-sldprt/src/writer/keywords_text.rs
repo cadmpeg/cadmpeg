@@ -17,10 +17,10 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::design_read::DesignRead;
-use crate::history::write::xml::{valid_xml_name, xml_char};
 use crate::loss::SldprtLossCode;
 use crate::native::SldprtNative;
 use crate::records::{FeatureContent, HistoryContent, HistoryElement, HistoryElementContent};
+use crate::writer::history_text::xml::{valid_xml_name, xml_char};
 
 const ROOT_ATTRIBUTES: &[&str] = &["Name"];
 const CONFIGURATION_ATTRIBUTES: &[&str] = &["Name", "SourceIndex", "Material"];

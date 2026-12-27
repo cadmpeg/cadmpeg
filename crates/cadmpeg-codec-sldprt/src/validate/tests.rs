@@ -31,7 +31,7 @@ fn native_validation_rejects_broken_feature_graph() {
                 source_id: None,
             });
     });
-    assert!(crate::resolved_features::validate::validate_native(
+    assert!(crate::validate::validate_native(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         cadmpeg_ir::codec::Codec::native_token(&crate::SldprtCodec),
         decoded.ir()
@@ -82,7 +82,7 @@ fn native_validation_rejects_broken_history_root_graph() {
         ];
     });
 
-    let findings = crate::resolved_features::validate::validate_native(
+    let findings = crate::validate::validate_native(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         cadmpeg_ir::codec::Codec::native_token(&crate::SldprtCodec),
         decoded.ir(),
@@ -154,7 +154,7 @@ fn native_validation_rejects_orphan_history_records() {
         orphan_fields,
     )
     .expect("valid native identity");
-    assert!(crate::resolved_features::validate::validate_native(
+    assert!(crate::validate::validate_native(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         cadmpeg_ir::codec::Codec::native_token(&crate::SldprtCodec),
         decoded.ir()
@@ -172,7 +172,7 @@ fn native_validation_rejects_edited_relation_binding() {
         sldprt_with_body_and_resolved_features(&triangle_body(), &[0, 1]),
         |native| {
             native.feature_input_lanes[0].relation_bindings[0].family =
-                crate::records::FeatureInputRelationFamily::LineLineDistance;
+                crate::classification::FeatureInputRelationFamily::LineLineDistance;
         },
         "relation bindings do not match the native payload",
     );
@@ -230,7 +230,7 @@ fn native_link_findings(keywords: &[u8]) -> (Vec<String>, Vec<String>) {
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    let findings = crate::resolved_features::validate::validate_native(
+    let findings = crate::validate::validate_native(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         cadmpeg_ir::codec::Codec::native_token(&crate::SldprtCodec),
         decoded.ir(),
@@ -290,7 +290,7 @@ fn native_validation_rejects_a_bare_parent_identifier_that_names_two_tags() {
             crate::records::FeatureSource::try_from("4").unwrap(),
         ));
     });
-    assert!(crate::resolved_features::validate::validate_native(
+    assert!(crate::validate::validate_native(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         cadmpeg_ir::codec::Codec::native_token(&crate::SldprtCodec),
         decoded.ir()

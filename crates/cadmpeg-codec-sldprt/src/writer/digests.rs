@@ -6,6 +6,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::{nonblank_literal, CodecError};
+use cadmpeg_ir::appearance::AppearanceTarget;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::hash::{canonical_json_sha256, sha256_hex};
@@ -56,7 +57,7 @@ impl LocalDigest {
         };
         let materials = || materials::swobjects_materials(ir).digest_view();
         Ok(match self {
-            Self::Brep => return crate::decode::brep_local_sha256(ctx, ir),
+            Self::Brep => return brep_local_sha256(ctx, ir),
             Self::LinearTolerance => canonical_json_sha256(ctx, &ir.tolerances.linear),
             Self::Pmi => {
                 let supplied = ir
@@ -101,4 +102,76 @@ impl LocalDigest {
             None => Ok(false),
         }
     }
+}
+
+pub(crate) fn brep_local_sha256(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<String, CodecError> {
+    brep_digest(ctx, ir.tolerances, &mut ir.geometry.clone(), &ir.model)
+}
+
+pub(crate) fn brep_digest(
+    ctx: &DecodeContext<'_>,
+    tolerances: cadmpeg_ir::units::Tolerances,
+    geometry: &mut cadmpeg_ir::document::Topology,
+    model: &cadmpeg_ir::document::Model,
+) -> Result<String, CodecError> {
+    let mut partition = CadIr::empty();
+    partition.tolerances = tolerances;
+    partition.model.appearance_bindings = model
+        .appearance_bindings
+        .iter()
+        .filter(|binding| matches!(binding.target.entity, AppearanceTarget::Face(_)))
+        .cloned()
+        .collect();
+    let used = partition
+        .model
+        .appearance_bindings
+        .iter()
+        .map(|binding| &binding.appearance)
+        .collect::<std::collections::HashSet<_>>();
+    let appearances = model
+        .appearances
+        .iter()
+        .filter(|appearance| used.contains(&appearance.id))
+        .cloned()
+        .collect();
+    partition.model.appearances = appearances;
+    exchange_digest_arenas(&mut partition.geometry, geometry);
+    let display = partition
+        .geometry
+        .bodies
+        .iter_mut()
+        .map(|body| (body.name.take(), body.color.take()))
+        .collect::<Vec<_>>();
+    let hash = cadmpeg_ir::hash::canonical_json_sha256(ctx, &partition);
+    for (body, (name, color)) in partition.geometry.bodies.iter_mut().zip(display) {
+        body.name = name;
+        body.color = color;
+    }
+    exchange_digest_arenas(&mut partition.geometry, geometry);
+    Ok(hash?)
+}
+
+fn exchange_digest_arenas(
+    left: &mut cadmpeg_ir::document::Topology,
+    right: &mut cadmpeg_ir::document::Topology,
+) {
+    use std::mem::swap;
+
+    swap(&mut left.bodies, &mut right.bodies);
+    swap(&mut left.regions, &mut right.regions);
+    swap(&mut left.shells, &mut right.shells);
+    swap(&mut left.faces, &mut right.faces);
+    swap(&mut left.loops, &mut right.loops);
+    swap(&mut left.coedges, &mut right.coedges);
+    swap(&mut left.edges, &mut right.edges);
+    swap(&mut left.vertices, &mut right.vertices);
+    swap(&mut left.points, &mut right.points);
+    swap(&mut left.surfaces, &mut right.surfaces);
+    swap(&mut left.curves, &mut right.curves);
+    swap(&mut left.pcurves, &mut right.pcurves);
+    swap(
+        &mut left.procedural_surfaces,
+        &mut right.procedural_surfaces,
+    );
+    swap(&mut left.procedural_curves, &mut right.procedural_curves);
 }

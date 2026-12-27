@@ -8,8 +8,8 @@ use cadmpeg_parasolid::xt::emitted::evaluate;
 
 use crate::brep::feature_source::FeatureSourceId;
 use crate::brep::PersistentFaceIdentity;
-use crate::carchive::declaration::schema_one_declarations;
 use crate::container::{ContainerScan, Section};
+use crate::declaration::schema_one_declarations;
 use crate::framed_string::text_range;
 use crate::sole::unanimous;
 use crate::stored::millimetres;

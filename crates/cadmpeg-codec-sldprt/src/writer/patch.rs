@@ -33,13 +33,14 @@ use cadmpeg_lower::edits::{dropped_edits, replay_expressions, unwritten_edits, D
 use super::RetainedImage;
 use crate::design_read::configurations::Configuration;
 use crate::design_read::DesignRead;
-use crate::history::configuration::configuration_lane_assignments;
 use crate::native::SldprtNative;
+use crate::resolved_features::assembly::configuration_lane_assignments;
 
 mod carriers;
 mod configurations;
 mod difference;
 mod reversal;
+mod sketch_write;
 mod sketches;
 mod text;
 

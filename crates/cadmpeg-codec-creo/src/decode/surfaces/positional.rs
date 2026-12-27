@@ -3,7 +3,6 @@
 
 use crate::feature::schema::SchemaClass;
 use crate::uniqueness::{exactly_one, UniqueById};
-use crate::vecmath::normalize;
 use std::collections::BTreeSet;
 
 use cadmpeg_ir::document::CadIr;
@@ -43,7 +42,7 @@ pub(in super::super) fn transfer_paired_envelope_spheres(
         .into_iter()
         .map(|(prototype, row, section, frame)| (prototype.record(), row, section, frame))
         .collect::<Vec<_>>();
-    for (prototype, associated_row, section, (frame_start, frame_end)) in &associations {
+    for (prototype, associated_row, section, frame) in &associations {
         if !matches!(
             prototype.family,
             crate::surface::SurfacePrototypeFamily::Torus(_)
@@ -63,15 +62,14 @@ pub(in super::super) fn transfer_paired_envelope_spheres(
                     candidate.family,
                     crate::surface::SurfacePrototypeFamily::Torus(_)
                 ) && candidate_row.feature_id == associated_row.feature_id
-                    && candidate_frame == &(*frame_start, *frame_end)
+                    && candidate_frame == frame
             })
             .count();
         if associated_prototype_count != 1 {
             continue;
         }
         let mut rows = scan.surfaces.rows.iter().filter(|row| {
-            row.offset >= *frame_start
-                && row.offset < *frame_end
+            frame.contains(&row.offset)
                 && row.feature_id == associated_row.feature_id
                 && row.kind == crate::surface::SurfaceKind::TorusOrSphere
         });
@@ -251,16 +249,7 @@ pub(in super::super) fn transfer_positional_line_extrusion_planes(
         let Some(frame) = record.line_extrusion_frame() else {
             continue;
         };
-        let directrix =
-            std::array::from_fn(|axis| frame.directrix[1][axis] - frame.directrix[0][axis]);
-        let (Some(_direction), Some(u_axis), Some(normal)) = (
-            normalize(frame.direction),
-            normalize(directrix),
-            normalize(<[f64; 3]>::from(
-                cadmpeg_ir::math::Vector3::from(directrix)
-                    .cross(cadmpeg_ir::math::Vector3::from(frame.direction)),
-            )),
-        ) else {
+        let Some([u_axis, normal]) = frame.plane_axes() else {
             continue;
         };
         let surface_id = crate::identity::compose_checked::<SurfaceId>(

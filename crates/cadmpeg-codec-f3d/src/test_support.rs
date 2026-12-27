@@ -152,17 +152,13 @@ pub(crate) fn parameter_frame_given_up(loss: &cadmpeg_ir::report::loss::LossNote
 }
 
 pub(crate) fn bare_face(id: &str, shell: &str) -> cadmpeg_ir::topology::Face {
-    cadmpeg_ir::topology::Face {
-        id: cadmpeg_ir::ids::FaceId::mint(id).expect("identity grammar"),
-        shell: cadmpeg_ir::ids::ShellId::mint(shell).expect("identity grammar"),
-        surface: cadmpeg_ir::ids::SurfaceId::mint("test:model:surface#bare")
-            .expect("identity grammar"),
-        sense: cadmpeg_ir::topology::Sense::Forward,
-        loops: cadmpeg_ir::topology::FaceLoops::unspecified(Vec::new()),
-        name: None,
-        color: None,
-        tolerance: None,
-    }
+    cadmpeg_ir::topology::Face::new(
+        cadmpeg_ir::ids::FaceId::mint(id).expect("identity grammar"),
+        cadmpeg_ir::ids::ShellId::mint(shell).expect("identity grammar"),
+        cadmpeg_ir::ids::SurfaceId::mint("test:model:surface#bare").expect("identity grammar"),
+        cadmpeg_ir::topology::Sense::Forward,
+        cadmpeg_ir::topology::FaceLoops::unspecified(Vec::new()),
+    )
 }
 
 pub(crate) fn component_occurrence(
