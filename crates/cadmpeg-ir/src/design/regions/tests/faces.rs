@@ -112,6 +112,7 @@ fn region(outer: &[Use<'_>], holes: &[&[Use<'_>]]) -> PickTarget {
         region: SketchRegion {
             outer: ring(outer),
             holes: holes.iter().map(|hole| ring(hole)).collect(),
+            ..SketchRegion::new()
         },
     }
 }
@@ -227,19 +228,13 @@ fn a_line_across_a_rectangle_bounds_two_faces() {
 
 fn definition(loops: Vec<SketchLoop>) -> Sketch {
     Sketch {
-        id: sketch(),
-        owner: FeatureId::mint("inventor:design:feature#synthetic").unwrap(),
-        name: None,
-        plane: SketchPlane::Block,
-        origin: None,
-        solve: SketchSolve {
-            state: None,
-            status: EvaluationStatus::Current,
-        },
         loops,
-        native_options: crate::design::options::NativeOptions::new(),
-        source_settings: crate::design::options::NativeOptions::new(),
-        native_ref: None,
+        ..Sketch::new(
+            sketch(),
+            FeatureId::mint("inventor:design:feature#synthetic").unwrap(),
+            SketchPlane::Block,
+            SketchSolve::new(EvaluationStatus::Current),
+        )
     }
 }
 

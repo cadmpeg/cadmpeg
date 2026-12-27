@@ -17,8 +17,10 @@ impl<T> PerNode<T> {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct TextTriangulation {
-    pub(crate) deflection: NonNegativeReal,
+/// Parsed face triangulation mesh with optional UVs and normals.
+pub struct TextTriangulation {
+    /// Deflection field value.
+    pub deflection: NonNegativeReal,
     nodes: Vec<FinitePoint3>,
     uv_nodes: Option<PerNode<FinitePoint2>>,
     triangles: Vec<[u32; 3]>,
@@ -66,20 +68,23 @@ impl TextTriangulation {
         Ok(triangles)
     }
 
-    pub(crate) fn nodes(&self) -> &[FinitePoint3] {
+    /// Returns triangle vertex positions.
+    pub fn nodes(&self) -> &[FinitePoint3] {
         &self.nodes
     }
 
-    pub(crate) fn triangles(&self) -> &[[u32; 3]] {
+    /// Returns zero-based triangle vertex index triples.
+    pub fn triangles(&self) -> &[[u32; 3]] {
         &self.triangles
     }
 
-    #[cfg(test)]
-    pub(super) fn uv_nodes(&self) -> Option<&[FinitePoint2]> {
+    /// Returns per-node surface UV coordinates, when stored.
+    pub fn uv_nodes(&self) -> Option<&[FinitePoint2]> {
         self.uv_nodes.as_ref().map(|values| values.0.as_slice())
     }
 
-    pub(crate) fn normals(&self) -> Option<&[FiniteVector3]> {
+    /// Returns per-node surface normals, when stored.
+    pub fn normals(&self) -> Option<&[FiniteVector3]> {
         self.normals.as_ref().map(|values| values.0.as_slice())
     }
 }

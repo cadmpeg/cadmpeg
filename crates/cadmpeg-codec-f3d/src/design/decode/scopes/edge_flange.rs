@@ -13,6 +13,7 @@ use crate::layout::edge_flange_v7_prefix as v7_prefix;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::skip_empty_prologue;
 use cadmpeg_f3d_native::bytes::{take_reference, Reference};
 use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
@@ -26,7 +27,6 @@ use cadmpeg_ir::scalar::PositiveReal;
 
 const OPERATION_GUID: &str = "7AFA0A65-B53C-472C-ACA4-5C7C0A65001C";
 const EDGE_WRAPPER_GUID: &str = "4A557CE2-375C-4F69-AA76-2403109F1491";
-const EXTENSION_LEN: usize = 4;
 
 fn word(view: &mut View<'_>) -> Option<Located<u32>> {
     Located::read(view, View::u32_le)
@@ -76,12 +76,7 @@ fn local(view: &mut View<'_>, types: &StreamTypes<'_>) -> Option<LocalReference>
 
 fn member(scope: &DesignParameterScope, reference: Option<&Located<u32>>) -> Option<()> {
     reference
-        .is_none_or(|reference| {
-            scope
-                .reference_members()
-                .values()
-                .any(|value| *value == reference.value)
-        })
+        .is_none_or(|reference| scope.names_record(reference.value))
         .then_some(())
 }
 
@@ -297,12 +292,7 @@ fn edge_wrapper(
 /// starts at the indexed header of the scope.
 fn mitered(mut frame: View<'_>) -> Option<Located<bool>> {
     frame.skip(v7_prefix::ZERO_RUN)?;
-    zeros(&mut frame, v7_prefix::EXTENSION - v7_prefix::ZERO_RUN)?;
-    match frame.u8()? {
-        0 => {}
-        1 => zeros(&mut frame, EXTENSION_LEN)?,
-        _ => return None,
-    }
+    skip_empty_prologue(&mut frame)?;
     Located::read(&mut frame, flag)
 }
 

@@ -407,6 +407,8 @@ pub fn derived_base_output_order<S: std::hash::BuildHasher>(
     state_outputs: &std::collections::HashMap<(usize, i64), Option<Vec<i64>>, S>,
     outputs: Vec<i64>,
 ) -> Vec<i64> {
+    let known: std::collections::HashSet<i64> = outputs.iter().copied().collect();
+    let mut placed = std::collections::HashSet::new();
     let mut ordered = Vec::new();
     for scope in group {
         let Some(Some(slots)) = scope
@@ -416,13 +418,13 @@ pub fn derived_base_output_order<S: std::hash::BuildHasher>(
             continue;
         };
         for slot in slots {
-            if outputs.contains(slot) && !ordered.contains(slot) {
+            if known.contains(slot) && placed.insert(*slot) {
                 ordered.push(*slot);
             }
         }
     }
     for slot in outputs {
-        if !ordered.contains(&slot) {
+        if placed.insert(slot) {
             ordered.push(slot);
         }
     }

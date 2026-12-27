@@ -7,6 +7,10 @@ that lists all of its fields breaks when the record gains another one. It is
 written as `Record { tolerance: Some(t), ..Record::new(id, carrier) }`, or as
 `Record::new(id, carrier)` where it states no optional field.
 
+A literal that carries each field over from the same field of one other value,
+such as `Record { id: self.id, tolerance: self.tolerance }`, stays: there a new
+field has to break it, or its value is lost.
+
     python3 scripts/record_literals.py [PATH ...]         list full literals
     python3 scripts/record_literals.py --fix [PATH ...]   rewrite them
 """
@@ -25,9 +29,6 @@ OPTIONAL = {"Option", "Vec", "BTreeMap", "BTreeSet", "NativeOptions"}
 WRITTEN = {
     ("products.rs", "Occurrence"): ("id", "prototype", "transform"),
 }
-# Crates whose literals are not rewritten yet. Remove a crate with its last
-# full literal, and add none.
-UNFINISHED = frozenset({"cadmpeg-ir"})
 UNSTATED = re.compile(
     r"(?:None|(?:std::vec::)?Vec::new\(\)|vec!\[\s*\]|"
     r"(?:\w+::)*(?:BTreeMap|BTreeSet|NativeOptions)::new\(\)|"
@@ -151,6 +152,15 @@ def is_arm(text, end):
     )
 
 
+def carries(text, fields):
+    """Whether each of `fields` takes its value from the same field of one value."""
+    sources = [
+        set(re.findall(rf"\b(\w+)\s*\.\s*{name}\b", text[value:stop]))
+        for name, value, stop, _ in fields
+    ]
+    return bool(sources and set.intersection(*sources))
+
+
 def literals(text, known):
     """The full literals of the records `known` in blanked `text`."""
     taken = patterns(text)
@@ -178,6 +188,7 @@ def literals(text, known):
             if (
                 record
                 and len(names) == len(set(names))
+                and not carries(text, fields)
                 and not is_arm(text, end + 1)
                 and not (before.endswith("|") and text[end + 1:].lstrip().startswith("|"))
                 and not any(start <= begin < stop for start, stop in taken)
@@ -245,10 +256,10 @@ def fix(source, known):
             return source, found
 
 
-def scan(crate, source):
-    """The line and the message of each full literal in a file of `crate`."""
+def scan(source):
+    """The line and the message of each full literal in a file."""
     known = records()
-    if crate in UNFINISHED or not any(match[1] in known for match in OPENED.finditer(source)):
+    if not any(match[1] in known for match in OPENED.finditer(source)):
         return []
     text = code(source)
     return [

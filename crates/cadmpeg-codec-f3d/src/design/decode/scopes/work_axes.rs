@@ -1,4 +1,4 @@
-use super::point_data::{PointDataMember, PointDataVersion, POINT_DATA_TYPE_GUID};
+use super::point_data::{PointDataMember, PointDataVersion};
 use super::point_direction::{point_direction_members, PointDirectionMember};
 use crate::design::decode::meta::ORIGIN_AXIS_TYPE_GUID;
 use crate::layout::{work_axis_scope_body as scope_body, work_axis_scope_prefix as scope_prefix};
@@ -14,6 +14,7 @@ use cadmpeg_f3d_native::records::feature::work_axes::{
     AxisEndpointReading, AxisReference, AxisReferenceRun, DesignWorkAxisCandidate,
     DesignWorkAxisConstruction, DesignWorkAxisSource,
 };
+use cadmpeg_f3d_native::records::feature::work_geometry::POINT_DATA_TYPE_GUID;
 use cadmpeg_f3d_native::records::feature::work_geometry::{
     PointDirectionVersion, POINT_DIRECTION_TYPE_GUID,
 };

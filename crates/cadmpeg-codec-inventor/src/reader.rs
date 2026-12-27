@@ -6,7 +6,7 @@
 //! in this crate reports a truncation this way, so a consumer parses one form
 //! and covers the codec.
 
-use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::decode::{utf16le_lossy, utf16le_units, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::FiniteReal;
 
@@ -88,13 +88,7 @@ pub(crate) fn utf16_text_units(
     let bytes = take(&mut candidate, len, field)?;
     let value = match ctx.utf16le_text(bytes, count, false, operation) {
         Ok(text) => (text, None),
-        Err(_) => {
-            let mut units = View::over_retained(bytes);
-            (
-                ctx.utf16le_lossy_text(bytes, count, false, operation)?,
-                Some(std::iter::from_fn(|| units.u16_le()).collect()),
-            )
-        }
+        Err(_) => (utf16le_lossy(bytes), Some(utf16le_units(bytes).collect())),
     };
     *source = candidate;
     Ok(value)

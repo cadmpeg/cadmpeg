@@ -271,7 +271,8 @@ impl DesignThreadForm {
 
     pub fn face_groups(self, references: &[u32]) -> Vec<u32> {
         match self {
-            Self::StandardExtended | Self::CompactOwnersTrailing => references
+            Self::StandardExtended => Vec::new(),
+            Self::CompactOwnersTrailing => references
                 .len()
                 .checked_sub(2)
                 .and_then(|pairs| references.get(..pairs))
