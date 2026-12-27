@@ -4,10 +4,9 @@
 use super::composite::{bounded_nurbs_for_curve_with_tolerance, CompositeIndex};
 use super::curve_uses::range_ends_at;
 use super::geometry::{
-    curve_is_line, linear_nurbs_parameters, linear_nurbs_points,
-    planar_polyline_has_self_intersection, planar_polylines_intersect, plane_coordinates,
-    source_object, BoundaryEndpoint, BoundaryVertexDerivation, BoundaryVertexSourceEndpoint,
-    DeclaredInterval, ProjectionOutcome,
+    curve_is_line, linear_nurbs_parameters, linear_nurbs_points, planar_polylines_intersect,
+    plane_coordinates, source_object, BoundaryEndpoint, BoundaryVertexDerivation,
+    BoundaryVertexSourceEndpoint, DeclaredInterval, ProjectionOutcome,
 };
 use super::nurbs_controls::{bezier_blends, bezier_span_count, MAX_BEZIER_BLENDS};
 use super::{affine_parameter_map, directrix_file_interval, point_position, pointer};

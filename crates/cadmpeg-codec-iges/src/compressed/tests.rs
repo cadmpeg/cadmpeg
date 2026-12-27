@@ -13,9 +13,7 @@ use crate::IgesVersion;
 use cadmpeg_core::dialect::Admission;
 use cadmpeg_ir::codec::write::target::TargetRequest;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
-use cadmpeg_ir::codec::Codec;
 use cadmpeg_ir::report::export::{FidelityResolution, WritePath};
-use std::io::Cursor;
 
 #[test]
 fn compressed_optional_global_suffix_recovers_the_same_points_as_fixed_ascii() {

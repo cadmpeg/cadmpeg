@@ -5,7 +5,7 @@ use super::curve_conversion::arc_range;
 use super::free_edge::{FreeEdge, FreeSpan};
 use super::geometry::{admit, points_coincide, WireProjectionOutcome};
 use super::ownership::ArcOwners;
-use super::{push_geometry_loss, push_geometry_loss_needing};
+use super::push_geometry_loss;
 use cadmpeg_ir::unknown::part::Cause;
 
 use crate::directory::DirectoryEntry;

@@ -386,7 +386,7 @@ pub(crate) fn mentions(report: &cadmpeg_ir::report::decode::DecodeReport, text: 
     report.losses.iter().any(|loss| loss.message.contains(text))
 }
 
-pub(crate) fn inspect_default(bytes: &[u8]) -> cadmpeg_core::decode::InspectSummary {
+pub(crate) fn inspect_default(bytes: &[u8]) -> cadmpeg_ir::ContainerSummary {
     use cadmpeg_ir::codec::Codec;
     crate::IgesCodec
         .inspect(

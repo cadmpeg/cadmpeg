@@ -447,7 +447,7 @@ fn resolve_pcurve_uses<'a>(
         allow_reversed,
     } = endpoints;
     if uses.is_empty() {
-        return Ok(Some((Vec::new(), Sense::Forward)));
+        return Ok(Some((Vec::new(), Sense::Forward, false)));
     }
     let (index, composite_index) = match indexes {
         BrepPcurveLookup::Owned(owned) => {
