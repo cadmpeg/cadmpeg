@@ -108,15 +108,15 @@ fn sketch_records(
         let SolvedGeometry::Text { anchor, .. } = &entity.geometry else {
             continue;
         };
-        let id = (1..)
-            .map(|ordinal| match ordinal {
-                1 => format!("{}.anchor", entity.id),
-                _ => format!("{}.anchor-{ordinal}", entity.id),
-            })
-            .map(SketchEntityId::mint)
-            .find(|id| !id.as_ref().is_ok_and(|id| ids.contains(id)))
-            .and_then(Result::ok)
-            .ok_or("the sketch text anchor id is invalid")?;
+        let mut name = format!("{}.anchor", entity.id);
+        let id = loop {
+            let id = SketchEntityId::mint(name.as_str())
+                .map_err(|_| "the sketch text anchor id is invalid")?;
+            if !ids.contains(&id) {
+                break id;
+            }
+            name.push('_');
+        };
         let at = FinitePoint2::new(*anchor).ok_or("the sketch text anchor is invalid")?;
         anchors.push(SketchEntity {
             roles: vec![EntityRole {

@@ -405,10 +405,12 @@ fn refused(source: &Source<'_>, family: Option<OperationFamily>, refusal: Refusa
         && features::shell_record_valid(source.record)
     {
         OnshapeLossCode::ShellNotSupported
+    } else if source.kind() == Some("sweep")
+        && !matches!(refusal.cause, Cause::Parameters | Cause::PathBudget)
+    {
+        OnshapeLossCode::SweepNotSupported
     } else if matches!(refusal.cause, Cause::Parameters | Cause::Parameter(_)) {
         OnshapeLossCode::DesignOperationUnresolved
-    } else if source.kind() == Some("sweep") && refusal.cause != Cause::PathBudget {
-        OnshapeLossCode::SweepNotSupported
     } else if source.kind() == Some("hole") && refusal.reason.starts_with("versioned hole row ") {
         OnshapeLossCode::HoleVersionUnsupported
     } else if source.kind() == Some("cPlane") {

@@ -676,13 +676,19 @@ fn fetched_external_part_accepts_unpadded_configuration_and_checks_snapshot() {
 fn an_absent_or_mismatched_component_file_is_a_loss_of_external_assembly_content() {
     use cadmpeg_ir::report::loss::LossTaxonomy;
     let absent =
-        json!({"documentId":"remote","elementId":"studio","versionId":"v","fetched":"external/1"});
+        json!({"documentId":"remote","elementId":"studio","versionId":"v","fetched":"external/0"});
     let mismatched = json!({"documentId":"remote","elementId":"studio","versionId":"other","configuration":"YT0xO2I9Mg==","fetched":"external/0"});
     for (entry, code) in [
         (absent, "external.member-missing"),
         (mismatched, "external.reference-mismatch"),
     ] {
         let bytes = external_bundle(&entry, |row| row["documentVersion"] = json!("v"));
+        let options = zip::write::SimpleFileOptions::default();
+        let bytes = crate::test_support::review::members_with(&bytes, options, |members| {
+            if code == "external.member-missing" {
+                members.remove("external/0/bodydetails.json");
+            }
+        });
         let result = crate::test_support::review::decode(&bytes);
         let losses = &result.report().losses;
         let charged: Vec<_> = losses

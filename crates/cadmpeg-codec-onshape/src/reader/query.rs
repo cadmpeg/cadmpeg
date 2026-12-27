@@ -174,18 +174,19 @@ pub(super) fn admit(ctx: &DecodeContext<'_>, record: &Value) -> Result<(), Codec
     match record {
         Value::Array(items) => items.iter().try_for_each(|item| admit(ctx, item)),
         Value::Object(fields) => {
-            if let Some(Ok(Compressed::Member { size, bytes })) = fields
+            if let Some(Ok(Compressed::Member { bytes, .. })) = fields
                 .get("queryString")
                 .and_then(Value::as_str)
                 .map(compressed)
             {
-                let mut writer = ctx.begin_expand(ExpandSpec::Exact(size))?;
+                let mut writer = ctx.begin_expand(ExpandSpec::Unknown)?;
                 let mut charged = Ok(());
-                let _ = inflate_exact_into(&bytes, true, size, |chunk| {
+                let expanded = inflate_exact_into(&bytes, true, u64_from_index(BYTES), |chunk| {
                     if charged.is_ok() {
                         charged = writer.write(chunk);
                     }
                 });
+                drop(expanded);
                 charged?;
             }
             fields.values().try_for_each(|field| admit(ctx, field))
@@ -203,7 +204,7 @@ pub(crate) fn resolved(query: &Value) -> Reading<Value> {
         Compressed::Literal(literal) => literal,
         Compressed::Member { size, bytes } => {
             let mut expanded = Vec::new();
-            inflate_exact_into(&bytes, true, size, |chunk| {
+            inflate_exact_into(&bytes, true, u64_from_index(BYTES), |chunk| {
                 expanded.extend_from_slice(chunk);
             })
             .map_err(|_| refused())?;
