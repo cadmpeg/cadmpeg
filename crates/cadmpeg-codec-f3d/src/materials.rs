@@ -824,24 +824,23 @@ fn decode_protein_entry<'a>(
             )?);
         }
         let records = outcome.records;
+        let catalog = appearances_from_schema_records(&records)?;
+        losses.extend(
+            catalog
+                .unresolved_texture_messages()
+                .map(|message| F3dLossCode::MaterialTextureUnresolved.note(message)),
+        );
         let AppearanceCatalog {
             appearances: mut decoded,
             untyped_distances,
             untyped_distance_textures: untyped,
-            unresolved_textures,
             ambiguous_textures,
             ..
-        } = appearances_from_schema_records(&records)?;
+        } = catalog;
         if !ambiguous_textures.is_empty() {
             losses.push(F3dLossCode::MaterialTextureAmbiguous.note(format!(
                 "{} Protein texture GUID(s) name textures that differ; the first of each was used",
                 ambiguous_textures.len()
-            )));
-        }
-        if !unresolved_textures.is_empty() {
-            losses.push(F3dLossCode::MaterialTextureUnresolved.note(format!(
-                "{} Protein texture connection(s) name no readable texture asset and were omitted",
-                unresolved_textures.len()
             )));
         }
         untyped_distance_properties = untyped_distances;
