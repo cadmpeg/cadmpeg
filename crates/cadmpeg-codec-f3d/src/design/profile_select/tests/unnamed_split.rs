@@ -6,8 +6,8 @@ use std::collections::HashMap;
 use crate::design::extrude_travel::TravelSides;
 use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profile_select::{
-    bind_extrude_profile_selections, ExtrudeBindInputs, ExtrudeProfileResolution,
-    SketchCurveSelectionResolution,
+    bind_extrude_profile_selections, EntitySelectionPathResolution, ExtrudeBindInputs,
+    ExtrudeProfileResolution, SketchCurveSelectionResolution,
 };
 use crate::design::profiles::{PlanarProfileRef, ProfileRef, SketchProfileRegion};
 use crate::design::sketches::SketchEntity;
@@ -74,14 +74,16 @@ fn bind(chord_marker: u8) -> (ProfileRef, Vec<LossNote>, Vec<SketchEntity>) {
                 sketches: std::slice::from_ref(&sketch),
                 curve_resolution: &SketchCurveSelectionResolution {
                     groups: &[],
-                    operands: &[],
-                    profile_curves: &[],
-                    placements: &[],
-                    curve_identities: &curves,
-                    sketches: std::slice::from_ref(&sketch),
-                    sketch_entities: &entities,
-                    spatial_sketches: &[],
-                    spatial_sketch_entities: &[],
+                    paths: EntitySelectionPathResolution {
+                        operands: &[],
+                        profile_curves: &[],
+                        placements: &[],
+                        curve_identities: &curves,
+                        sketches: std::slice::from_ref(&sketch),
+                        sketch_entities: &entities,
+                        spatial_sketches: &[],
+                        spatial_sketch_entities: &[],
+                    },
                 },
                 resolution: ExtrudeProfileResolution {
                     entities: &entities,

@@ -19,17 +19,17 @@ pub fn doubling_model(levels: usize) -> (crate::CadIr, crate::ids::CurveId) {
     use crate::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId};
     use crate::math::{Point2, Point3, Vector3};
 
-    let line = |id: &CurveId| Curve {
-        parameter_range: None,
-        id: id.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
-            crate::geometry::analytic::LineCurve::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .unwrap(),
-        )),
-        source_object: None,
+    let line = |id: &CurveId| {
+        Curve::new(
+            id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(
+                crate::geometry::analytic::LineCurve::try_new(
+                    Point3::new(0.0, 0.0, 0.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                )
+                .unwrap(),
+            )),
+        )
     };
     let pcurve = PcurveGeometry::Line(
         LinePcurve::try_new(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)).unwrap(),
@@ -41,9 +41,9 @@ pub fn doubling_model(levels: usize) -> (crate::CadIr, crate::ids::CurveId) {
         let supports = [0, 1]
             .map(|side| SurfaceId::mint(format!("test:model:surface#{level}-{side}")).unwrap());
         for (side, support) in supports.iter().enumerate() {
-            ir.geometry.surfaces.push(Surface {
-                id: support.clone(),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            ir.geometry.surfaces.push(Surface::new(
+                support.clone(),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                     crate::geometry::analytic::PlaneSurface::try_new(
                         Point3::new(0.0, 0.0, 0.0),
                         Vector3::new(0.0, 0.0, 1.0),
@@ -51,8 +51,7 @@ pub fn doubling_model(levels: usize) -> (crate::CadIr, crate::ids::CurveId) {
                     )
                     .unwrap(),
                 )),
-                source_object: None,
-            });
+            ));
             ir.geometry
                 .add_procedural_surface(
                     support,

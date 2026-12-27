@@ -49,11 +49,8 @@ fn assembly() -> CadIr {
 
 fn suppression(path: &[&str], suppressed: bool) -> NestedOverride {
     NestedOverride {
-        path: path.iter().map(|name| occurrence_id(name)).collect(),
-        transform: None,
         suppressed: Some(suppressed),
-        visible: None,
-        representation: None,
+        ..NestedOverride::new(path.iter().map(|name| occurrence_id(name)).collect())
     }
 }
 
@@ -122,8 +119,8 @@ fn a_body_is_absent_where_no_present_part_shows_it() {
     definitions[1].bodies = vec![body("shared")];
     definitions[2].bodies = vec![body("shared"), body("spare")];
     definitions[0].instance_bodies = vec![InstanceBodies {
-        occurrence: [occurrence_id("spare")].into_iter().collect(),
         bodies: vec![body("cut")],
+        ..InstanceBodies::new([occurrence_id("spare")].into_iter().collect())
     }];
     assert!(absent(&ir)[2].is_empty());
     ir.model.occurrences[1].suppressed = Some(true);

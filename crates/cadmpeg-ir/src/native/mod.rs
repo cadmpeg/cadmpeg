@@ -257,14 +257,12 @@ impl NativeConvertError {
         if let Some(limit) = self.resource_limit() {
             return Err(cadmpeg_core::CodecError::ResourceLimit(limit));
         }
-        Ok(Finding {
-            check: Check::NativeLinks,
+        Ok(Finding::new(
+            Check::NativeLinks,
             rule,
-            severity: Severity::Error,
-            message: format!("{summary}: {self}"),
-            entity: None,
-            related: Vec::new(),
-        })
+            Severity::Error,
+            format!("{summary}: {self}"),
+        ))
     }
 
     pub(crate) fn resource_limit(&self) -> Option<cadmpeg_core::decode::ResourceLimit> {
