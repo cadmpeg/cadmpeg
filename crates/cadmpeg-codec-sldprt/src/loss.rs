@@ -548,6 +548,8 @@ pub(crate) enum SldprtLossCode {
     /// The start of a helix without a curve in the solid is taken from the x axis of its sketch.
     DesignHelixFrameAssumed,
     DesignScaleCenterAssumed,
+    /// A sketch-driven pattern keeps two words of its object as native options.
+    DesignSketchPatternWordNative,
     DesignExtrudeSketchEmpty,
     DesignExtrudeProfileUnchecked,
     /// Sketch circles built from a dimension record that the design leaves
@@ -1058,6 +1060,7 @@ impl SldprtLossCode {
             Self::DesignDraftPullSenseAssumed => "design.draft-pull-sense-assumed",
             Self::DesignHelixFrameAssumed => "design.helix-frame-assumed",
             Self::DesignScaleCenterAssumed => "design.scale-center-assumed",
+            Self::DesignSketchPatternWordNative => "design.sketch-pattern-word-native",
             Self::DesignExtrudeSketchEmpty => "design.extrude-sketch-empty",
             Self::DesignExtrudeProfileUnchecked => "design.extrude-profile-unchecked",
             Self::DesignRevolveAxisLineInferred => "design.revolve-axis-line-inferred",
@@ -1469,6 +1472,7 @@ impl SldprtLossCode {
             | Self::DesignDraftPullSenseAssumed
             | Self::DesignHelixFrameAssumed
             | Self::DesignScaleCenterAssumed
+            | Self::DesignSketchPatternWordNative
             | Self::DesignFeatureUnresolved
             | Self::DesignNativeValueOmitted
             | Self::DesignDatumUnresolved
@@ -1732,6 +1736,7 @@ impl SldprtLossCode {
             | Self::DesignDraftPullSenseAssumed
             | Self::DesignHelixFrameAssumed
             | Self::DesignScaleCenterAssumed
+            | Self::DesignSketchPatternWordNative
             | Self::DesignExtrudeSketchEmpty
             | Self::DesignExtrudeProfileUnchecked
             | Self::DesignSketchDimensionCircle
@@ -2437,6 +2442,7 @@ mod tests {
                 "design.draft-pull-sense-assumed",
                 "design.helix-frame-assumed",
                 "design.scale-center-assumed",
+                "design.sketch-pattern-word-native",
                 "design.extrude-sketch-empty",
                 "design.extrude-profile-unchecked",
                 "design.sketch-dimension-circle",
