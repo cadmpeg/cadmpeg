@@ -233,7 +233,9 @@ mod tests {
         assert_box(&ir, [0.0; 3], [1.0; 3]);
         let geometry = &mut ir.geometry;
         // The bottom face alone, whose plane holds the arc.
-        geometry.faces.truncate(1);
+        geometry
+            .faces
+            .retain(|face| face.id.as_str().ends_with("bottom"));
         let bottom = geometry.faces[0].id.clone();
         geometry.loops.retain(|row| row.face == bottom);
         let ring = geometry.loops[0].id.clone();
