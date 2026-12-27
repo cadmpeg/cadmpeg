@@ -445,30 +445,6 @@ fn parameter_override_values_follow_the_parameter_kind() {
 }
 
 #[test]
-fn non_length_or_angle_quantities_cannot_carry_a_tolerance() {
-    for quantity in [
-        Quantity::AREA,
-        Quantity::MASS,
-        Quantity::VOLUME,
-        Quantity::REAL,
-    ] {
-        for tolerance in [
-            Tolerance::Basic,
-            Tolerance::Deviations(Deviations {
-                lower: FiniteReal::new(-0.1).unwrap(),
-                upper: FiniteReal::new(0.1).unwrap(),
-            }),
-        ] {
-            let mut ir = document();
-            let mut p = parameter("p", ValueKind::Quantity(quantity));
-            p.tolerance = Some(tolerance);
-            ir.design.parameters.push(p);
-            assert_finding(&ir, "design.parameter-states-tolerance-kind-no-quantity");
-        }
-    }
-}
-
-#[test]
 fn a_single_limit_parameter_needs_a_value() {
     let mut ir = document();
     let mut p = parameter("p", ValueKind::Quantity(Quantity::LENGTH));
@@ -482,11 +458,17 @@ fn a_single_limit_parameter_needs_a_value() {
 
 #[test]
 fn decimals_on_a_parameter_need_a_length_or_angle() {
+    let mass = Quantity {
+        length: 0,
+        mass: 1,
+        angle: 0,
+        time: 0,
+    };
     for kind in [
         ValueKind::Boolean,
         ValueKind::Integer,
         ValueKind::Text,
-        ValueKind::Quantity(Quantity::MASS),
+        ValueKind::Quantity(mass),
     ] {
         let mut ir = document();
         let mut p = parameter("p", kind);

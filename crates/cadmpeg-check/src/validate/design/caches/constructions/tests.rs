@@ -267,7 +267,7 @@ fn an_angle_plane_meets_its_angle_in_either_sign_and_its_supplement() {
 fn a_midway_plane_lies_between_its_reference_planes() {
     use cadmpeg_ir::design::refs::EntityRef;
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-    let mut geometry = cadmpeg_ir::examples::unit_cube().unwrap().geometry;
+    let geometry = cadmpeg_ir::examples::unit_cube().unwrap().geometry;
     let z_faces: Vec<_> = geometry
         .faces
         .iter()

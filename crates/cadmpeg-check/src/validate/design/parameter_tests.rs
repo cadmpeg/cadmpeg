@@ -879,7 +879,7 @@ fn a_process_source_expression_rejects_repeated_unplaced_references() {
     let target = ParamRef::Design(reference("width"));
     let mut p = ProcessParameter::new(
         id("process-parameter", "p"),
-        ProcessOwner::Global,
+        ProcessOwner::Setup(id("setup", "1")),
         NonBlankString::new("p").unwrap(),
         ProcessDefinition::Expression(Expression::Source {
             dialect: ExpressionDialect::Fusion,

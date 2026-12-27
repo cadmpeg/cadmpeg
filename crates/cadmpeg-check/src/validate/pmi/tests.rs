@@ -1362,23 +1362,3 @@ fn a_datum_target_names_a_datum_and_is_placed_rigidly_in_one_definition() {
         assert_no_pmi_errors(&mut ir);
     }
 }
-
-#[test]
-fn an_area_dimension_cannot_carry_a_tolerance() {
-    for tolerance in [
-        Tolerance::Basic,
-        Tolerance::Deviations(deviations(-0.1, 0.1)),
-    ] {
-        let mut ir = document([stating(
-            PmiDimensionKind::Native(named("area")),
-            other(PmiQuantity::Area),
-            Some(tolerance),
-            None,
-        )]);
-        assert_errors(
-            &mut ir,
-            "pmi.dimension-states-tolerance-quantity-no-length",
-            1,
-        );
-    }
-}

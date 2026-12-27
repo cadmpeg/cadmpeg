@@ -300,19 +300,20 @@ fn a_place_constraint_does_not_match_occurrence_id_in_native_option() {
         PathStep::new(StepRef::Occurrence(id("occurrence", "b"))),
     ])));
     let mut constraint = cadmpeg_ir::design::ops::shared::Joint::new(
-        vec![
+        [
             JointConnector::Entity(named(vec![other_pick.clone()])),
             JointConnector::Entity(named(vec![other_pick])),
         ],
         JointKind::Concentric,
     );
     constraint.native_options.insert(
-        cadmpeg_core::codec_name!("test:note"),
-        NativeOption::Text(
-            id::<cadmpeg_ir::ids::OccurrenceId>("occurrence", "a")
-                .as_str()
-                .to_owned(),
-        ),
+        cadmpeg_ir::codec_name!("test:note"),
+        NativeOption::Text(cadmpeg_ir::design::dimension::Dimension::Literal(
+            cadmpeg_core::text::NonBlankString::new(
+                id::<cadmpeg_ir::ids::OccurrenceId>("occurrence", "a").as_str(),
+            )
+            .unwrap(),
+        )),
     );
     if let FeatureOperation::Place(placed) = &mut ir.design.features[1].definition.operation {
         placed.constraints.push(constraint);
