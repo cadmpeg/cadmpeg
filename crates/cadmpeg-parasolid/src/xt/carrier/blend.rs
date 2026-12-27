@@ -5518,6 +5518,51 @@ pub fn state_blend_supports_in_rail_order(
     state_blend_supports_in_rail_order_with_solves(ctx, ir, completed, None)
 }
 
+/// States the supports of the blends from surface `surface_start` on in rail
+/// order where both supports are solved. The section order of such a blend can
+/// be read before any lane on it is derived. The model evaluator takes `v` from
+/// the first listed support, so that a lane which is measured before the
+/// reorder would be measured on the other rail.
+pub(crate) fn state_solved_blend_supports_in_rail_order(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    ir: &mut cadmpeg_ir::document::CadIr,
+    surface_start: usize,
+) -> Result<(), cadmpeg_core::decode::ResourceLimit> {
+    if !ir
+        .geometry
+        .surfaces
+        .iter()
+        .skip(surface_start)
+        .any(|surface| matches!(surface.geometry, SurfaceGeometry::Procedural { .. }))
+    {
+        return Ok(());
+    }
+    let mut others = CompletedRailOrders::default();
+    let mut found = false;
+    {
+        let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+        let solved = |support: &SurfaceId| {
+            index
+                .surfaces(support.as_str(), cadmpeg_ir::index::StandardIndex)
+                .is_some_and(|surface| surface.geometry.solved().is_some())
+        };
+        for (position, surface) in ir.geometry.surfaces.iter().enumerate() {
+            let Some(blend) = blend_surface_definition_with_index(&index, &surface.id) else {
+                continue;
+            };
+            if position >= surface_start && blend.supports.into_iter().all(solved) {
+                found = true;
+            } else {
+                others.serialized.insert(surface.id.as_str().to_owned());
+            }
+        }
+    }
+    if found {
+        state_blend_supports_in_rail_order(ctx, ir, &others)?;
+    }
+    Ok(())
+}
+
 struct RailCandidate<'a> {
     surface: &'a SurfaceId,
     procedural: &'a cadmpeg_ir::ids::ProceduralSurfaceId,

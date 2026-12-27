@@ -576,6 +576,28 @@ fn a_reordered_blend_states_its_lanes_completed_under_an_assumed_order_on_their_
     });
 }
 
+fn first_support_after_the_early_reorder(mut ir: CadIr, surface_start: usize) -> SurfaceId {
+    crate::test_support::with_decode_context(|ctx| {
+        super::super::state_solved_blend_supports_in_rail_order(ctx, &mut ir, surface_start)
+            .unwrap();
+    });
+    blend(&ir).supports()[0].as_ref().unwrap().surface.clone()
+}
+
+#[test]
+fn only_a_new_blend_on_solved_supports_takes_its_rail_order_before_completion() {
+    let on_planes = || blend_between_planes(Vector3::new(0.0, 0.0, 1.0));
+    assert_eq!(
+        first_support_after_the_early_reorder(on_planes(), 0),
+        id!(SurfaceId, "second-plane")
+    );
+    let end = on_planes().geometry.surfaces.len();
+    assert_eq!(
+        first_support_after_the_early_reorder(on_planes(), end),
+        id!(SurfaceId, "first-plane")
+    );
+}
+
 /// The lane at the section parameter `s` after the derived lanes that raise
 /// the tolerance of their curve took the rail that is nearer to it, and the
 /// supports of the blend their rail order.

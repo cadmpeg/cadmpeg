@@ -1119,7 +1119,7 @@ fn decode_stream(
             &carriers,
             budgets,
             topology_projection,
-            (intersection_starts, &stated_lanes),
+            (first_surface, intersection_starts, &stated_lanes),
         )?;
     }
     if let Some(primary) = parsed.primary(pass.si) {
@@ -3422,8 +3422,17 @@ fn complete_stream_lanes(
     carriers: &StreamCarriers,
     budgets: &DecodeBudgets<'_>,
     topology_projection: TopologyProjection,
-    (intersection_starts, stated_lanes): (IntersectionEntityStarts, &BTreeSet<(usize, usize)>),
+    (first_surface, intersection_starts, stated_lanes): (
+        usize,
+        IntersectionEntityStarts,
+        &BTreeSet<(usize, usize)>,
+    ),
 ) -> Result<(), CodecError> {
+    crate::xt::carrier::blend::state_solved_blend_supports_in_rail_order(
+        ctx,
+        &mut state.ir,
+        first_surface,
+    )?;
     let DecodeState {
         ir,
         annotations,
