@@ -76,7 +76,8 @@ fn plan(ir: &CadIr, directed: bool) -> Option<EdgeRangePlan> {
     let arena = DecodeArena::new();
     let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
     let index = ModelIndex::new_model_only(ir);
-    unstated_edge_ranges(&ctx, &index, &ir.geometry, |_| directed).expect("no resource limit")
+    unstated_edge_ranges(&ctx, &index, &ir.geometry, |_| true, |_| directed)
+        .expect("no resource limit")
 }
 
 fn planned_range(mut ir: CadIr, directed: bool) -> Option<([f64; 2], bool)> {
