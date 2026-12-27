@@ -81,16 +81,14 @@ impl ScopeMinter {
     /// namespace (no-op when unscoped), without consulting any thread-local scope.
     pub(crate) fn qualify_brep(
         &self,
+        ctx: &DecodeContext<'_>,
         brep: crate::brep::AsmBrep,
     ) -> Result<crate::brep::AsmBrep, CodecError> {
         let Some(ns) = self.namespace() else {
             return Ok(brep);
         };
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::default();
-        let (qualify_ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy)?;
         let qualifier = Qualifier::new(self.format, ns);
-        let mut qualified = qualifier.clone().qualify(&qualify_ctx, brep)?;
+        let mut qualified = qualifier.clone().qualify(ctx, brep)?;
         for regions in qualified.chain_order.body_regions.values_mut() {
             for r in regions.iter_mut() {
                 let id = Identity::new(qualifier.id(r.as_str())).map_err(CodecError::malformed)?;

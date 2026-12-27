@@ -349,7 +349,7 @@ fn compute_surface_unit_inner(
         if emission == SurfaceEmission::Undecoded {
             undecoded_carrier = true;
         }
-        scratch = minter.qualify_brep(scratch)?;
+        scratch = minter.qualify_brep(ctx, scratch)?;
     } else {
         undecoded_carrier = true;
         scratch.surfaces.push(Surface::new(
@@ -1004,7 +1004,7 @@ fn compute_curve_unit_inner<'s>(
             use_senses.has_forward(),
             minter.format(),
         )?;
-        scratch = minter.qualify_brep(scratch)?;
+        scratch = minter.qualify_brep(ctx, scratch)?;
     }
 
     let curves = scratch

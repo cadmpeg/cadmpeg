@@ -6654,7 +6654,7 @@ pub fn decode_whole_unit_scoped(
     )?;
     if let Some(ns) = scope.namespace() {
         let minter = ScopeMinter::new(scope.format(), Some(scope));
-        brep = minter.qualify_brep(brep)?;
+        brep = minter.qualify_brep(ctx, brep)?;
         // Keep `AttributeValue::Reference` strictly source-local per §6.1!
         let qualified_prefix = format!("{}:brep/{ns}/", scope.format());
         let unqualified_prefix = format!("{}:", scope.format());
