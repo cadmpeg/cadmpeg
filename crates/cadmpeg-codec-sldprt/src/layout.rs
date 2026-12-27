@@ -5901,6 +5901,18 @@ pub(crate) mod sketch_pattern_reference_tail {
     pub(crate) const ZERO_TAIL: usize = 42;
 }
 
+/// Byte offsets for the `sketch_pattern_signed_tail` record.
+///
+/// Spec §Extrusion feature objects. Record length 58 B.
+pub(crate) mod sketch_pattern_signed_tail {
+    /// Offset of `minus_one` (`bytes[4]`). Spec §Extrusion feature objects.
+    pub(crate) const MINUS_ONE: usize = 12;
+    /// Stated value of `minus_one` (`bytes[4]`). Spec §Extrusion feature objects.
+    pub(crate) const MINUS_ONE_VALUE: [u8; 4] = [0xff, 0xff, 0xff, 0xff];
+    /// Offset of `kind` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const KIND: usize = 16;
+}
+
 /// Byte offsets for the `three_sentinel_box_block` record.
 ///
 /// Spec §In-context references. Record length 64 B.
@@ -5989,6 +6001,62 @@ pub(crate) mod held_line_old {
     pub(crate) const ZEROS: usize = 16;
     /// Offset of `line` (`f64[7]`, little-endian). Spec §Extrusion feature objects.
     pub(crate) const LINE: usize = 32;
+}
+
+/// Byte offsets for the `flex_data` record.
+///
+/// Spec §2. Record length 136 B.
+///
+/// ```text
+/// Offsets begin after the eight zero bytes of the last body of the moBendingData_c and a u16 0. Lengths use metres.
+/// ```
+pub(crate) mod flex_data {
+    /// Record length in bytes. Spec §2.
+    pub(crate) const LEN: usize = 136;
+    /// Offset of `origin` (`f64[3]`, little-endian). Spec §2.
+    pub(crate) const ORIGIN: usize = 0;
+    /// Offset of `axes` (`f64[9]`, little-endian). Spec §2.
+    pub(crate) const AXES: usize = 24;
+    /// Offset of `angle` (`f64`, little-endian). Spec §2.
+    pub(crate) const ANGLE: usize = 96;
+    /// Offset of `length` (`f64`, little-endian). Spec §2.
+    pub(crate) const LENGTH: usize = 104;
+    /// Offset of `kind` (`u32`, little-endian). Spec §2.
+    pub(crate) const KIND: usize = 112;
+    /// Offset of `below` (`f64`, little-endian). Spec §2.
+    pub(crate) const BELOW: usize = 116;
+    /// Offset of `above` (`f64`, little-endian). Spec §2.
+    pub(crate) const ABOVE: usize = 124;
+    /// Offset of `word` (`u32`, little-endian). Spec §2.
+    pub(crate) const WORD: usize = 132;
+    /// Stated value of `word` (`u32`). Spec §2.
+    pub(crate) const WORD_VALUE: u32 = 0x0000_0001;
+}
+
+/// Byte offsets for the `flex_tail` record.
+///
+/// Spec §2. Record length 26 B.
+///
+/// ```text
+/// Offsets begin 26 bytes before the next feature object. Lengths use metres.
+/// ```
+pub(crate) mod flex_tail {
+    /// Record length in bytes. Spec §2.
+    pub(crate) const LEN: usize = 26;
+    /// Offset of `word` (`u32`, little-endian). Spec §2.
+    pub(crate) const WORD: usize = 0;
+    /// Stated value of `word` (`u32`). Spec §2.
+    pub(crate) const WORD_VALUE: u32 = 0x0000_0001;
+    /// Offset of `trims` (`f64[2]`, little-endian). Spec §2.
+    pub(crate) const TRIMS: usize = 4;
+    /// Offset of `last` (`u32`, little-endian). Spec §2.
+    pub(crate) const LAST: usize = 20;
+    /// Stated value of `last` (`u32`). Spec §2.
+    pub(crate) const LAST_VALUE: u32 = 0x0000_0003;
+    /// Offset of `zero` (`bytes[2]`). Spec §2.
+    pub(crate) const ZERO: usize = 24;
+    /// Stated value of `zero` (`bytes[2]`). Spec §2.
+    pub(crate) const ZERO_VALUE: [u8; 2] = [0x00, 0x00];
 }
 
 /// Byte offsets for the `listed_document_tail` record.

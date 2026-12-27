@@ -551,7 +551,7 @@ impl Reader<'_> {
             number.is_some_and(|value| value.0.is_some())
                 && step.is_some_and(|value| value.0.is_some())
         });
-        if !states {
+        if !states || self.shows_total_only() {
             return None;
         }
         let [first, second] = CIRCULAR_ARMS.map(|[number, step]| Spacing::Pitch {
@@ -562,6 +562,24 @@ impl Reader<'_> {
             first,
             Some(RunSides::Reverse(Box::new(second))),
         ))
+    }
+
+    /// Whether the history shows the total angle of a pattern of one direction and no angle between
+    /// neighbours, and the one that the object holds does not give that total. The object
+    /// then keeps a former angle, and the total is read as that of a pattern that holds no angle.
+    fn shows_total_only(&self) -> bool {
+        let [[number, step], [second, _]] = CIRCULAR_ARMS;
+        let shown = &self.record.parameters;
+        let read = || {
+            let whole = self.value(CIRCULAR_TURNS[0], &ANGLE, Angle::new)?.0?;
+            let step = self.value(step, &ANGLE, Angle::new)?.0?;
+            let count = |name| self.value(name, &ValueKind::Integer, count)?.0;
+            let counts = [count(number)?, count(second)?];
+            Some(is_former_step(whole.get(), step.get(), counts))
+        };
+        shown.contains_key(CIRCULAR_TURNS[0])
+            && !shown.contains_key(step)
+            && read().unwrap_or(false)
     }
 
     fn arm_turns(&mut self) -> Vec<(CodecName, NativeOption)> {
@@ -1007,7 +1025,7 @@ pub(super) fn read(mut reader: Reader<'_>) -> FeatureOperation {
         Some(NativePatternClass::Mirror) => reader.mirror(operands),
         None => {
             if record.input_class.as_deref() == Some("moSketchPattern_c") {
-                sketch::read(&mut reader, operands)
+                sketch::read(&mut reader, operands, &mut native_options)
             } else {
                 reader.unread("the layout of a pattern");
                 if record.input_class.as_deref() == Some("moTablePattern_c") {
@@ -1057,4 +1075,29 @@ pub(super) fn read(mut reader: Reader<'_>) -> FeatureOperation {
         native_options,
         ..Pattern::new(seeds, layout, PatternInstances::Implicit(instances))
     }))
+}
+
+/// Whether the angle `step` between neighbours is not that of a pattern of one direction with the
+/// total angle `whole`, in radians. `counts` are those of the two directions with the seed.
+fn is_former_step(whole: f64, step: f64, counts: [u32; 2]) -> bool {
+    let [first, second] = counts;
+    second == 1 && (whole - f64::from(first) * step).abs() > EPS_FULL_TURN_RAD
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_former_step;
+    use std::f64::consts::TAU;
+
+    #[test]
+    fn a_step_that_does_not_give_the_total_is_a_former_one() {
+        for (step, counts, former) in [
+            (0.4833, [16, 1], true),
+            (TAU / 16.0, [16, 1], false),
+            // The second direction has a step of its own.
+            (0.4833, [16, 3], false),
+        ] {
+            assert_eq!(is_former_step(TAU, step, counts), former);
+        }
+    }
 }
