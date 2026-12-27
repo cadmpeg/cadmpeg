@@ -660,7 +660,9 @@ fn nx_operation_body_operands_require_known_distinct_body_identities() {
         id: "reference".to_string(),
         operation_label: "earlier".to_string(),
         ordinal: Some(0),
-        body: crate::om::reference_index::FeatureReferenceToken::from_wire(20, &[20]).unwrap(),
+        body: crate::om::reference_index::FeatureReferenceToken::from_wire(20, &[20])
+            .unwrap()
+            .into(),
         source_offset: 0,
     }];
     let bindings = [SegmentBodyBinding {

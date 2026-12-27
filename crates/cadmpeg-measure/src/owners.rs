@@ -306,6 +306,15 @@ impl<'a, 'ir> Owners<'a, 'ir> {
         self.edge_owner.get(edge).copied()
     }
 
+    pub(crate) fn face_edges<'b>(&'b self, face: &'b Face) -> impl Iterator<Item = &'ir str> + 'b {
+        face.loops
+            .stated()
+            .filter_map(|loop_id| self.loop_(loop_id.as_str()))
+            .flat_map(cadmpeg_ir::topology::Loop::coedges)
+            .filter_map(|coedge| self.coedge(coedge.as_str()))
+            .map(|coedge| coedge.edge.as_str())
+    }
+
     pub(crate) fn body_faces(&self, body: &str) -> impl Iterator<Item = &'ir str> + '_ {
         self.body_faces.get(body).into_iter().flatten().copied()
     }

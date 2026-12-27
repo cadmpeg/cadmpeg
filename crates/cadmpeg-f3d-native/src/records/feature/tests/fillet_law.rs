@@ -56,7 +56,7 @@ fn fillet_law_admission_rejects_invalid_numeric_values() {
         DesignFixedFilletGroup::try_new(None, DesignFixedFilletLaw::Constant(scalar(0.0))).is_err()
     );
     assert!(DesignFixedFilletGroup::try_new(None, variable(0.0, 0.0, &[(0.0, 0.5)])).is_err());
-    for parameter in [-1.0, 1.0] {
+    for parameter in [-1.0, 0.0, 1.0] {
         assert!(
             DesignFixedFilletGroup::try_new(None, variable(1.0, 2.0, &[(1.0, parameter)]))
                 .unwrap_err()

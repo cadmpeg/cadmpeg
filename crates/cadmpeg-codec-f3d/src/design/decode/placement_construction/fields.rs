@@ -73,14 +73,10 @@ pub(super) fn scan(
     } else {
         None
     };
-    let align_up_direction = if version >= 4 {
-        Some(reals(&mut view)?)
-    } else {
-        None
-    };
-    if align_up_direction.as_ref().is_some_and(|value| {
-        !cadmpeg_f3d_native::records::placement_construction::valid_align_up_direction(&value.value)
-    }) {
+    let align_up_direction = reals(&mut view)?;
+    if !cadmpeg_f3d_native::records::placement_construction::valid_align_up_direction(
+        &align_up_direction.value,
+    ) {
         return None;
     }
     let arc_length_for_periodic_face = if (11..16).contains(&version) {
@@ -150,16 +146,7 @@ pub(super) fn scan(
     } else {
         None
     };
-    let pick_point_parameter = if version == 2 {
-        Some(real(&mut view)?)
-    } else {
-        None
-    };
-    let pick_point = if version >= 1 {
-        Some(reals(&mut view)?)
-    } else {
-        None
-    };
+    let pick_point = reals(&mut view)?;
     let edge_references = if version >= 5 {
         Some(references(&mut view)?)
     } else {
@@ -193,7 +180,7 @@ pub(super) fn scan(
             identity,
             matrix,
             old_rotation,
-            pick_point_parameter,
+            pick_point_parameter: (),
             pick_point,
             edge_references,
             origin,
@@ -278,7 +265,7 @@ pub(super) fn retain(
         identity: value.identity,
         matrix: value.matrix,
         old_rotation: value.old_rotation,
-        pick_point_parameter: value.pick_point_parameter,
+        pick_point_parameter: (),
         pick_point: value.pick_point,
         edge_references: value
             .edge_references
