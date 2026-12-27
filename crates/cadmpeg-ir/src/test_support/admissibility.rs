@@ -13,11 +13,10 @@ pub fn accepted_empty() -> CadIr {
 
 pub fn rejected_missing_point(prefix: &str) -> Result<CadIr, IdentityError> {
     let mut ir = CadIr::empty();
-    ir.geometry.vertices.push(Vertex {
-        id: VertexId::mint(format!("{prefix}:vertex#0"))?,
-        point: PointId::mint(format!("{prefix}:point#missing"))?,
-        tolerance: None,
-    });
+    ir.geometry.vertices.push(Vertex::new(
+        VertexId::mint(format!("{prefix}:vertex#0"))?,
+        PointId::mint(format!("{prefix}:point#missing"))?,
+    ));
     Ok(ir)
 }
 
@@ -29,11 +28,9 @@ pub fn rejected_missing_region(prefix: &str) -> Result<CadIr, IdentityError> {
     ir.geometry
         .points
         .push(Point::new(point.clone(), position, None));
-    ir.geometry.vertices.push(Vertex {
-        id: vertex.clone(),
-        point,
-        tolerance: None,
-    });
+    ir.geometry
+        .vertices
+        .push(Vertex::new(vertex.clone(), point));
     ir.geometry.shells.push(Shell::with_free_vertex(
         ShellId::mint(format!("{prefix}:shell#0"))?,
         RegionId::mint(format!("{prefix}:region#missing"))?,
