@@ -919,6 +919,7 @@ pub(in crate::decode) fn transfer_envelope_replay_surfaces(
             continue;
         };
         let geometry = source_carriers.surface_geometry(first_surface).clone();
+        let mut ignored_losses = Vec::new();
         if !sweep_envelope_replay_matches(
             ctx,
             &record.body,
@@ -926,7 +927,7 @@ pub(in crate::decode) fn transfer_envelope_replay_surfaces(
             row.id,
             row.offset,
             if already_held {
-                &mut Vec::new()
+                &mut ignored_losses
             } else {
                 losses
             },

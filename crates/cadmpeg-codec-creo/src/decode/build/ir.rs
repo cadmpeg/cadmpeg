@@ -584,9 +584,10 @@ fn transfer_placed_planes(
                 .nonvisible_frames
                 .iter()
                 .any(|stored| stored.row.id == surface_id && stored.row.offset == offset);
+        let mut ignored_losses = Vec::new();
         let Some(carrier) = stated_plane(
             if already_held {
-                &mut Vec::new()
+                &mut ignored_losses
             } else {
                 losses
             },

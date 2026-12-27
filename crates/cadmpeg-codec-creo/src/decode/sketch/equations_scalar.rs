@@ -911,8 +911,7 @@ pub(super) fn section_equation_scalar_equality_components(
     let mut deferred_function_five = Vec::<(
         SectionScalarVariable,
         SectionScalarVariable,
-        SectionScalarVariable,
-        Option<f64>,
+        &crate::feature::definitions::FeatureVariableRow,
     )>::new();
     for equation in equations
         .rows_without_opaque_values(variables)
