@@ -2206,3 +2206,56 @@ refusal = "no-framing-grammar"
 reason = """
 `slvs:unknown` means no SolveSpaceREVa header identity matched.
 Detection returns Confidence::No and the forced codec path returns WrongFormat"""
+
+[format.ifc]
+level = 0
+scored = [
+  "ifc:ifc2x3",
+  "ifc:ifc4",
+  "ifc:ifc4x1",
+  "ifc:ifc4x2",
+  "ifc:ifc4x3",
+]
+
+[[support]]
+dialect = "ifc:ifc2x3"
+read = "detected"
+write = "none"
+reason = "Content detection, Part 21 header extraction, spatial/unit/entity inventory, and explicit pending losses for IFC2X3. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "ifc:ifc4"
+read = "detected"
+write = "none"
+reason = "Content detection, Part 21 header extraction, spatial/unit/entity inventory, and explicit pending losses for IFC4. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "ifc:ifc4x1"
+read = "detected"
+write = "none"
+reason = "Content detection, Part 21 header extraction, spatial/unit/entity inventory, and explicit pending losses for IFC4X1. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "ifc:ifc4x2"
+read = "detected"
+write = "none"
+reason = "Content detection, Part 21 header extraction, spatial/unit/entity inventory, and explicit pending losses for IFC4X2. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "ifc:ifc4x3"
+read = "detected"
+write = "none"
+reason = "Content detection, Part 21 header extraction, spatial/unit/entity inventory, and explicit pending losses for IFC4X3. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "ifc:ifcxml"
+read = "refused"
+write = "none"
+refusal = "alternate-encoding-no-grammar"
+reason = "`ifc:ifcxml` is refused before decoding in `cadmpeg-codec-ifc` (`dialect::refuse_ifcxml`) because XML serialization has no reader grammar."
+
+[[support]]
+dialect = "ifc:unknown"
+read = "unclassified-recovered"
+write = "none"
+reason = "`ifc:unknown` admits IFC Part 21 exchanges with an unrecognized or missing `FILE_SCHEMA` using the `ifc:ifc4x3` Part 21 grammar and reports `ifc/schema.unknown`."

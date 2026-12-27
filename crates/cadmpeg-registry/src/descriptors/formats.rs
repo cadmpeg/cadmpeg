@@ -77,6 +77,13 @@ writable!(
     super::OutputPhysics::Binary,
     || Box::new(cadmpeg_codec_freecad::FcstdCodec)
 );
+#[cfg(feature = "ifc")]
+reader!(
+    IFC,
+    cadmpeg_ir::format_id!("ifc"),
+    &["ifc", "ifczip"],
+    || Box::new(cadmpeg_codec_ifc::IfcCodec)
+);
 #[cfg(feature = "iges")]
 writable!(
     IGES,
@@ -245,6 +252,8 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&super::FormatDescriptor] = &[
     &F3D,
     #[cfg(feature = "fcstd")]
     &FCSTD,
+    #[cfg(feature = "ifc")]
+    &IFC,
     #[cfg(feature = "iges")]
     &IGES,
     #[cfg(feature = "inventor")]

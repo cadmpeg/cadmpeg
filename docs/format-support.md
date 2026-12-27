@@ -94,6 +94,7 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 | AutoCAD `.dxf`                                     | L0    |
 | Graphisoft ArchiCAD `.pln` and `.pla`              | L0    |
 | SolveSpace `.slvs`                                 | L0    |
+| Industry Foundation Classes `.ifc` and `.ifczip`   | L0    |
 
 <!-- /generated: ladder-table -->
 
@@ -1341,6 +1342,36 @@ Header detection for `SolveSpaceREVa`, bounded framing of all eight record famil
 - **Write:** None.
 
 See [`formats/slvs.md`](formats/slvs.md) and [`formats/slvs-open-items.md`](formats/slvs-open-items.md).
+
+## Industry Foundation Classes `.ifc` and `.ifczip`
+
+**Container and kernel:** ISO 16739 Industry Foundation Classes exchange files encoded as ISO 10303-21 Part 21 clear text (`.ifc`) or wrapped in a ZIP archive (`.ifczip`). Both STEP AP exchanges and IFC exchanges share the `ISO-10303-21;` magic; detection separates them using the declared `FILE_SCHEMA` identifier.
+
+<!-- generated: dialects ifc -->
+
+**Ladder: L0.**
+
+| Dialect       | Read                   | Write |
+| ------------- | ---------------------- | ----- |
+| `ifc:ifc2x3`  | detected               | none  |
+| `ifc:ifc4`    | detected               | none  |
+| `ifc:ifc4x1`  | detected               | none  |
+| `ifc:ifc4x2`  | detected               | none  |
+| `ifc:ifc4x3`  | detected               | none  |
+| `ifc:ifcxml`  | refused                | none  |
+| `ifc:unknown` | unclassified-recovered | none  |
+
+<!-- /generated: dialects ifc -->
+
+Content detection separating IFC from STEP AP schemas, `.ifczip` package opening, `ifcXML` refusal, Part 21 header extraction (`FILE_DESCRIPTION`, `FILE_NAME`, `FILE_SCHEMA`), spatial/unit/application/entity inventory, and explicit pending losses establish L0. Spatial-hierarchy projection, 3D geometry transfer, and property/material transfer block L1 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Container and detection:** Detects Part 21 streams declaring an `IFC*` schema (skipping comments and print controls), bare `ifcXML` documents (refused as `ifc:ifcxml`), and `.ifczip` packages holding `.ifc` or `.ifcxml` members. Validates archive entry paths against traversal, refuses multi-root `.ifczip` packages as not implemented, and refuses `.ifcxml`-only `.ifczip` packages as `ifc:ifcxml`.
+- **Header and inventory:** Reuses `cadmpeg_ir::part21` lexing and string escape decoding to extract `FILE_DESCRIPTION`, `FILE_NAME`, and `FILE_SCHEMA` metadata into `SourceMeta` attributes, then performs one `WorkBudget`-bounded pass over `DATA;` to count entity types, `IFCPROJECT` metadata, spatial entities, `IFCSIUNIT` / `IFCCONVERSIONBASEDUNIT` assignments, `IFCAPPLICATION` entries, and product/geometry/property counts. Reports malformed headers (`ifc/header.noncanonical`), skipped entity statements (`ifc/syntax.skipped`), unrecognized schemas (`ifc/schema.unknown`), work caps (`ifc/data.scan-capped`), pending geometry (`ifc/geometry.decode-pending`), pending properties/materials (`ifc/properties.decode-pending`), and pending spatial projection (`ifc/spatial.decode-pending`).
+- **Write:** None.
+
+See [`formats/ifc.md`](formats/ifc.md) and [`formats/ifc-open-items.md`](formats/ifc-open-items.md).
 
 ## Maintaining these profiles
 

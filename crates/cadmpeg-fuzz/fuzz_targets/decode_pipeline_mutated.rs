@@ -31,6 +31,8 @@ use cadmpeg_codec_edrawings::EdrawingsCodec;
 use cadmpeg_codec_f3d::F3dCodec;
 #[cfg(feature = "freecad")]
 use cadmpeg_codec_freecad::FcstdCodec;
+#[cfg(feature = "ifc")]
+use cadmpeg_codec_ifc::IfcCodec;
 #[cfg(feature = "iges")]
 use cadmpeg_codec_iges::IgesCodec;
 #[cfg(feature = "inventor")]
@@ -193,6 +195,8 @@ fuzz_target!(|data: &[u8]| {
         Box::new(PlnCodec),
         #[cfg(feature = "slvs")]
         Box::new(SlvsCodec),
+        #[cfg(feature = "ifc")]
+        Box::new(IfcCodec),
         #[cfg(feature = "xt")]
         Box::new(XtCodec),
         #[cfg(feature = "jt")]
