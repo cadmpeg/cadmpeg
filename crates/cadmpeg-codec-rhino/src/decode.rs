@@ -755,7 +755,7 @@ impl<'a> DecodeContext<'a> {
                 self.decode_morph(source_order, object)?;
                 continue;
             }
-            if object.class_uuid == crate::curve_on_surface::CLASS {
+            if object.class_uuid == crate::curves::curve_on_surface::CLASS {
                 self.decode_curve_on_surface(source_order, object)?;
                 continue;
             }
@@ -1205,7 +1205,7 @@ impl<'a> DecodeContext<'a> {
             return Ok(());
         };
         let identity = &object.identity;
-        let decoded = crate::curve_on_surface::decode(
+        let decoded = crate::curves::curve_on_surface::decode(
             self.expand.ctx(),
             self.scan.data,
             object.class_data_range.clone(),
@@ -3018,7 +3018,7 @@ impl<'a> DecodeContext<'a> {
                     session,
                     candidate,
                     candidate_annotations,
-                    std::mem::replace(&mut boundary.start_curve, crate::curves::DecodedCurve::leaf(
+                    std::mem::replace(&mut boundary.start_curve, crate::decoded_curve::DecodedCurve::leaf(
                         CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
                         Diagnostics::new(),
                     )),
@@ -4477,7 +4477,7 @@ pub(crate) fn stage_brep(
             .get(&resolved.faces[index].surface)
             .map(|surface| surface.id.clone())
             .ok_or_else(|| {
-                crate::curves::error(face.source_range.start, "surface child missing")
+                crate::geometry_error::error(face.source_range.start, "surface child missing")
             })?;
         let component = grouping.face_groups[index];
         let id = {
@@ -4537,7 +4537,7 @@ pub(crate) fn stage_brep(
             }?;
             let edge_id = if let Some(edge) = trim_refs.edge {
                 edge_ids.get(edge).cloned().ok_or_else(|| {
-                    crate::curves::error(trim.source_range.start, "trim edge missing")
+                    crate::geometry_error::error(trim.source_range.start, "trim edge missing")
                 })?
             } else {
                 let synthetic_id = {
@@ -4580,7 +4580,7 @@ pub(crate) fn stage_brep(
                 let parameter_range = Some(
                     cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new(endpoints)
                         .map_err(|error| {
-                            crate::curves::error(trim.source_range.start, error.to_string())
+                            crate::geometry_error::error(trim.source_range.start, error.to_string())
                         })?,
                 );
                 pcurves.push(cadmpeg_ir::topology::PcurveUse {
@@ -4945,7 +4945,7 @@ fn stage_brep_procedural_surface(
 
 fn stage_curve_tree(
     staged: &mut BrepDraft,
-    curve: crate::curves::DecodedCurve,
+    curve: crate::decoded_curve::DecodedCurve,
     path: &str,
     context: &BrepStageContext<'_>,
 ) -> Result<cadmpeg_ir::ids::CurveId, crate::geometry_error::GeometryError> {
@@ -5007,13 +5007,13 @@ fn decode_pcurves(
             Entry::Occupied(slot) => slot.into_mut(),
             Entry::Vacant(slot) => {
                 let decoded =
-                    (|| -> Result<crate::curves::NurbsJoin, crate::geometry_error::GeometryError> {
+                    (|| -> Result<crate::nurbs_join::NurbsJoin, crate::geometry_error::GeometryError> {
                         let child =
                             raw.c2
                                 .get(trim_curve)
                                 .and_then(Option::as_ref)
                                 .ok_or_else(|| {
-                                    crate::curves::error(
+                                    crate::geometry_error::error(
                                         trim.source_range.start,
                                         "trim C2 slot missing",
                                     )
@@ -5021,7 +5021,7 @@ fn decode_pcurves(
                         let decoded = child.decode_2d(ctx, data, archive)?;
                         let crate::curves::DecodedGeometry::Curve { curve } = decoded.as_ref()
                         else {
-                            return Err(crate::curves::error(
+                            return Err(crate::geometry_error::error(
                                 trim.source_range.start,
                                 "C2 child is not a curve",
                             ));
@@ -5032,7 +5032,7 @@ fn decode_pcurves(
                             curve,
                             format_args!("trim {index}"),
                         )?;
-                        crate::curves::exact_nurbs(curve, trim.source_range.start)
+                        crate::nurbs_join::exact_nurbs(curve, trim.source_range.start)
                     })();
                 let joined = warnings.optional(
                     decoded,
@@ -5296,14 +5296,14 @@ fn component_shells(
 fn append_curve_warnings<P: std::fmt::Display + Copy>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     destination: &mut Diagnostics,
-    curve: &crate::curves::DecodedCurve,
+    curve: &crate::decoded_curve::DecodedCurve,
     prefix: P,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let _nested = ctx.enter_nested("Rhino curve warning tree")?;
     for warning in curve.warnings() {
         destination.push_coded(warning.code, format_args!("{prefix}: {}", warning.message));
     }
-    if let crate::curves::DecodedCurve::Compound { children, .. } = curve {
+    if let crate::decoded_curve::DecodedCurve::Compound { children, .. } = curve {
         for (_, child) in children {
             append_curve_warnings(ctx, destination, child, prefix)?;
         }
@@ -5321,13 +5321,13 @@ struct CurveTreeSource<'a> {
 fn push_curve_tree(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     curves: &mut Vec<Curve>,
-    curve: crate::curves::DecodedCurve,
+    curve: crate::decoded_curve::DecodedCurve,
     source: CurveTreeSource<'_>,
 ) -> Result<cadmpeg_ir::ids::CurveId, crate::geometry_error::GeometryError> {
     let _nested = ctx.enter_nested("Rhino curve tree")?;
     let (geometry, parameter_range) = match curve {
-        crate::curves::DecodedCurve::Leaf { geometry, .. } => (geometry, None),
-        crate::curves::DecodedCurve::Compound {
+        crate::decoded_curve::DecodedCurve::Leaf { geometry, .. } => (geometry, None),
+        crate::decoded_curve::DecodedCurve::Compound {
             mut children,
             end_parameter,
             scale,
@@ -5396,7 +5396,7 @@ fn commit_curve_tree(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &mut CadIr,
     annotations: &mut impl ExactnessTarget,
-    curve: crate::curves::DecodedCurve,
+    curve: crate::decoded_curve::DecodedCurve,
     source: CurveTreeSource<'_>,
 ) -> Result<cadmpeg_ir::ids::CurveId, CandidateError> {
     let mut curves = Vec::new();
@@ -5456,14 +5456,16 @@ fn hatch_plane_transform(
 }
 
 fn transform_decoded_curve(
-    curve: &mut crate::curves::DecodedCurve,
+    curve: &mut crate::decoded_curve::DecodedCurve,
     transform: Transform,
 ) -> Result<(), ReferenceFailure> {
     match curve {
-        crate::curves::DecodedCurve::Compound { children, .. } => children
+        crate::decoded_curve::DecodedCurve::Compound { children, .. } => children
             .iter_mut()
             .try_for_each(|(_, child)| transform_decoded_curve(child, transform)),
-        crate::curves::DecodedCurve::Leaf { geometry, .. } => transform_curve(geometry, transform),
+        crate::decoded_curve::DecodedCurve::Leaf { geometry, .. } => {
+            transform_curve(geometry, transform)
+        }
     }
 }
 
@@ -5486,15 +5488,17 @@ fn transform_curve(
     let placed = match (placed_curve(transform, solved), solved) {
         (Some(placed), _) => placed,
         (None, SolvedCurveGeometry::Circle(_)) => {
-            let decoded = crate::curves::DecodedCurve::leaf(geometry.clone(), Diagnostics::new());
-            let exact = crate::curves::exact_nurbs(&decoded, 0).map_err(|error| match error {
-                crate::geometry_error::GeometryError::Codec(
-                    error @ CodecError::ResourceLimit(_),
-                ) => ReferenceFailure::Codec(error),
-                other => ReferenceFailure::Semantic(format!(
-                    "analytic instance curve conversion failed: {other}"
-                )),
-            })?;
+            let decoded =
+                crate::decoded_curve::DecodedCurve::leaf(geometry.clone(), Diagnostics::new());
+            let exact =
+                crate::nurbs_join::exact_nurbs(&decoded, 0).map_err(|error| match error {
+                    crate::geometry_error::GeometryError::Codec(
+                        error @ CodecError::ResourceLimit(_),
+                    ) => ReferenceFailure::Codec(error),
+                    other => ReferenceFailure::Semantic(format!(
+                        "analytic instance curve conversion failed: {other}"
+                    )),
+                })?;
             placed_curve(transform, &SolvedCurveGeometry::Nurbs(exact.curve))
                 .ok_or_else(|| refused(NON_FINITE_PLACEMENT))?
         }

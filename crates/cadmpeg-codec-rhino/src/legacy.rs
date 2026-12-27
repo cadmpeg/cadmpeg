@@ -42,9 +42,11 @@ use crate::brep::{
 };
 use crate::chunks::{chunk_at, parse_header, ArchiveVersion, BoundedReader, FramingError};
 use crate::container::{give_up_retained, V1_RECORD_PART};
-use crate::curves::{DecodedCurve, DecodedGeometry, NurbsJoin};
+use crate::curves::DecodedGeometry;
+use crate::decoded_curve::DecodedCurve;
 use crate::layout::file_header;
 use crate::loss::{Diagnostics, RhinoLossCode};
+use crate::nurbs_join::NurbsJoin;
 use crate::retention::SourceRetention;
 use crate::settings::{Interval, MillimeterScale};
 use crate::surfaces::{DecodedSurface, TypedSurface};
@@ -866,7 +868,7 @@ fn legacy_curve(
 ) -> Result<NurbsJoin, CodecError> {
     let offset = range.start;
     let segments = legacy_curve_segments(data, range, scale)?;
-    crate::curves::join_nurbs_segments(&segments, offset).map_err(geometry_error)
+    crate::nurbs_join::join_nurbs_segments(&segments, offset).map_err(geometry_error)
 }
 
 fn nested_chunk(

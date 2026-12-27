@@ -23,7 +23,7 @@ use super::{
     annotate_derived, instance_members_are_unique, CandidateError, CurveForm, DecodeContext,
     ExactnessTarget, InstanceSelection, ObjectDisplay, ObjectReference, ReferenceFailure,
 };
-use crate::curves::DecodedCurve;
+use crate::decoded_curve::DecodedCurve;
 use crate::instances::{DefinitionKind, InstanceDefinition};
 use crate::wire::Uuid;
 
