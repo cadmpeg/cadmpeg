@@ -21,7 +21,7 @@ const ADDED_NODES: usize = 256;
 const SECTION_STEPS: usize = 16;
 const SECTION_SETTLED_MM: f64 = 1.0e-7;
 const CONTACT_SETTLED_MM: f64 = 1.0e-5;
-const CONTACT_SINE: f64 = 2.0e-2;
+pub(super) const CONTACT_SINE: f64 = 2.0e-2;
 const LARGEST_TURN: f64 = 2.5;
 
 #[derive(Clone)]

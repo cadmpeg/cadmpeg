@@ -241,3 +241,19 @@ fn small_variable_radius_jet_is_not_masked_by_one_mm_floor() {
     );
     assert!(super::is_variable_radius(&def));
 }
+
+#[test]
+fn rolling_ball_caches_before_general_completion_without_charging() {
+    let quarter = std::f64::consts::FRAC_PI_2;
+    let mut ir = CadIr::empty();
+    add_sheet(&mut ir, "early-blend", 4.0);
+    ir.geometry.surfaces[0].geometry = stated(&mut ir, rolling_ball([quarter; 2]));
+    let mut annotations = cadmpeg_ir::annotations::Annotations::default();
+    crate::test_support::with_service_context(|ctx| {
+        super::complete_rolling_balls(ctx, &mut ir, &mut annotations)
+    })
+    .expect("complete rolling balls");
+    let early = cache(&ir, 0).clone();
+    assert!(complete(&mut ir).is_empty());
+    assert_eq!(cache(&ir, 0), &early);
+}

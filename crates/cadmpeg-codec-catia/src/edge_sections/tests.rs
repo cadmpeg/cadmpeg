@@ -1355,6 +1355,89 @@ fn a_border_off_the_other_surface_is_no_section() {
 }
 
 #[test]
+fn a_displayed_edge_from_a_collapsed_corner_takes_the_border_without_assumption() {
+    let border_point = |x: f64| Point3::new(x, 0.04 * x * (10.0 - x), 0.0);
+    for samples in [
+        [0.0, 2.5, 5.0, 7.5, 10.0].map(border_point),
+        [10.0, 7.5, 5.0, 2.5, 0.0].map(border_point),
+    ] {
+        for surfaces in [
+            [cornered(0.0), plane(ORIGIN, Z, X)],
+            [plane(ORIGIN, Z, X), cornered(0.0)],
+        ] {
+            let mut ir = edge_between(surfaces, &samples, true);
+            let losses = complete(&mut ir);
+            assert!(losses.is_empty(), "unexpected losses: {losses:?}");
+            assert!(matches!(curve(&ir).0, SolvedCurveGeometry::Nurbs(_)));
+            let found = points(&ir);
+            assert!(found[0].distance(samples[0]) < 1.0e-6);
+            assert!(found[found.len() - 1].distance(samples[samples.len() - 1]) < 1.0e-6);
+            for point in found {
+                assert!((point.y - 0.04 * point.x * (10.0 - point.x)).abs() < 1.0e-6);
+                assert!(point.z.abs() < 1.0e-6);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_displayed_edge_off_a_collapsed_corner_border_is_not_snapped_to_it() {
+    let mut samples =
+        [0.0, 2.5, 5.0, 7.5, 10.0].map(|x| Point3::new(x, 0.04 * x * (10.0 - x), 0.0));
+    samples[2].y += 0.02;
+    let mut ir = edge_between([cornered(0.0), plane(ORIGIN, Z, X)], &samples, true);
+    let losses = complete(&mut ir);
+    assert_eq!(count(&losses, "geometry.point-run-edge-sampled"), Some(1));
+    assert_eq!(count(&losses, "geometry.edge-section-assumed"), None);
+    assert!(matches!(curve(&ir).0, SolvedCurveGeometry::Polyline(_)));
+}
+
+#[test]
+fn a_reversed_border_near_zero_evaluates_exact_endpoints() {
+    let lo = 1.188_365_815_33e-16_f64;
+    let hi = 5.960_474_051_353_392_f64;
+    // Confirm the arithmetic that previously overshot the reversed upper knot bound.
+    assert!(-hi + (hi - lo) > -lo);
+    let rows = vec![
+        vec![
+            ORIGIN,
+            Point3::new(5.0, 2.0, 0.0),
+            Point3::new(10.0, 0.0, 0.0),
+        ],
+        vec![
+            ORIGIN,
+            Point3::new(5.0, 2.0, 5.0),
+            Point3::new(10.0, 5.0, 5.0),
+        ],
+    ];
+    let patch = SolvedSurfaceGeometry::Nurbs(
+        NurbsSurface::from_lanes(
+            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+            NurbsSurfaceAxis::new(2, vec![lo, lo, lo, hi, hi, hi], false),
+            NurbsSurfaceLanes::new(rows, None),
+            false,
+        )
+        .expect("patch"),
+    );
+    let border_point = |t: f64| Point3::new(10.0 * t, 4.0 * t * (1.0 - t), 0.0);
+    let samples = [1.0, 0.75, 0.5, 0.25, 0.0].map(border_point);
+    let mut ir = edge_between([patch, plane(ORIGIN, Z, X)], &samples, true);
+    let losses = complete(&mut ir);
+    assert!(losses.is_empty(), "unexpected losses: {losses:?}");
+    let (found_curve, [low, high]) = curve(&ir);
+    assert!(matches!(found_curve, SolvedCurveGeometry::Nurbs(_)));
+    let [start, end] = crate::test_support::with_service_context(|ctx| {
+        [low, high].map(|parameter| {
+            cadmpeg_ir::eval::decode::curve_point_solved(ctx, found_curve, parameter)
+                .expect("endpoint")
+                .get()
+        })
+    });
+    assert!(start.distance(samples[0]) < 1.0e-6);
+    assert!(end.distance(samples[samples.len() - 1]) < 1.0e-6);
+}
+
+#[test]
 fn an_edge_that_names_no_curve_takes_a_new_one() {
     let samples = [ORIGIN, Point3::new(4.0, 0.0, 0.0)];
     let mut ir = edge_between([plane(ORIGIN, Z, X), plane(ORIGIN, Y, X)], &samples, false);
