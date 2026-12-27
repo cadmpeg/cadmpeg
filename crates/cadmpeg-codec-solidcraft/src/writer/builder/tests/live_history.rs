@@ -151,7 +151,7 @@ fn a_mirror_on_a_plane_without_a_record_keeps_its_stored_plane() {
     design::push_sketch(
         &mut ir,
         "Frame",
-        design::frame(UnitVector3::X_AXIS),
+        design::frame(UnitVector3::Z_AXIS),
         design::polygon(&[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]]),
     );
     let member = design::members(&mut ir).pop().unwrap();
@@ -164,7 +164,11 @@ fn a_mirror_on_a_plane_without_a_record_keeps_its_stored_plane() {
     let PatternLayout::Mirror(MirrorLayout { plane, .. }) = &mut pattern.layout else {
         panic!("a mirror plane");
     };
-    plane.resolved = Some(yz_frame(0.0));
+    plane.resolved = Some(plane_value(
+        [0.0; 3],
+        UnitVector3::Z_AXIS,
+        UnitVector3::X_AXIS,
+    ));
     plane.inputs = vec![ConstructionInput::coincident(design::picked(
         PickTarget::SketchFrame {
             sketch: design::sketch_id("Frame"),
