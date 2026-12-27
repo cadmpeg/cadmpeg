@@ -148,6 +148,48 @@ fn a_surface_split_keeps_the_side_of_its_orientation() {
 }
 
 #[test]
+fn a_surface_split_by_a_settled_plane_has_no_assumed_surface_side() {
+    for (orientation, against) in [(1, false), (0, true)] {
+        let result = after_surfaces(
+            feature("GSMSplit")
+                .one("ToCut", SURFACE)
+                .list("Cutting", &[PLANE])
+                .property("Orientation", Property::Integer(orientation)),
+            Vec::new(),
+        );
+        let split = operation(result.ir(), USER)["mode"].clone();
+        assert_eq!(split["kept"]["kind"], "side");
+        assert_eq!(split["kept"]["value"]["side"]["kind"], "literal");
+        assert_eq!(split["kept"]["value"]["side"]["value"], against);
+        assert_eq!(losses(&result), [false, false, false]);
+    }
+    let unplaced_plane = after_surfaces(
+        feature("GSMSplit")
+            .one("ToCut", SURFACE)
+            .list("Cutting", &[22])
+            .property("Orientation", Property::Integer(0)),
+        vec![NamedEntity::new(22, "GSMPlane")],
+    );
+    assert_eq!(losses(&unplaced_plane), [true, false, false]);
+    let surface_tool = after_surfaces(
+        feature("GSMSplit")
+            .one("ToCut", SURFACE)
+            .list("Cutting", &[OTHER])
+            .property("Orientation", Property::Integer(0)),
+        Vec::new(),
+    );
+    assert_eq!(losses(&surface_tool), [true, false, false]);
+    let two_tools = after_surfaces(
+        feature("GSMSplit")
+            .one("ToCut", SURFACE)
+            .list("Cutting", &[PLANE, OTHER])
+            .property("Orientation", Property::Integer(0)),
+        Vec::new(),
+    );
+    assert_eq!(losses(&two_tools), [true, false, false]);
+}
+
+#[test]
 fn a_trim_keeps_the_side_of_each_element() {
     for (previous, next, sides) in [
         (vec![0], vec![1, 1], Some([Some(true), Some(false)])),
