@@ -41,14 +41,13 @@ fn procedural(
         definition,
         None,
     ));
-    brep.surfaces.push(Surface {
-        id: id.clone(),
-        source_object: None,
-        geometry: SurfaceGeometry::Procedural {
+    brep.surfaces.push(Surface::new(
+        id.clone(),
+        SurfaceGeometry::Procedural {
             construction,
             cache: None,
         },
-    });
+    ));
     id
 }
 
@@ -56,12 +55,8 @@ fn procedural(
 fn swept(directrix: SolvedCurveGeometry) -> (ProjectedBrep, SurfaceId) {
     let mut brep = ProjectedBrep::default();
     let id = CurveId::mint(key("directrix")).unwrap();
-    brep.curves.push(Curve {
-        id: id.clone(),
-        parameter_range: None,
-        source_object: None,
-        geometry: CurveGeometry::Solved(directrix),
-    });
+    brep.curves
+        .push(Curve::new(id.clone(), CurveGeometry::Solved(directrix)));
     let sweep = LinearSweepSurfaceConstruction::try_new(id, UP).unwrap();
     let id = procedural(
         &mut brep,
@@ -105,11 +100,9 @@ fn push_parametric_curve(brep: &mut ProjectedBrep, name: &str, sweep: SurfaceId,
             IntcurveSupportSide {
                 surface: Some(sweep),
                 pcurve: Some(pcurve.into()),
+                ..IntcurveSupportSide::new()
             },
-            IntcurveSupportSide {
-                surface: None,
-                pcurve: None,
-            },
+            IntcurveSupportSide::new(),
         ],
         [0.25, 1.0],
     )
@@ -125,15 +118,13 @@ fn push_parametric_curve(brep: &mut ProjectedBrep, name: &str, sweep: SurfaceId,
             fit_tolerance: None,
         },
     ));
-    brep.curves.push(Curve {
-        id: CurveId::mint(key(name)).unwrap(),
-        parameter_range: None,
-        source_object: None,
-        geometry: CurveGeometry::Procedural {
+    brep.curves.push(Curve::new(
+        CurveId::mint(key(name)).unwrap(),
+        CurveGeometry::Procedural {
             construction,
             cache: None,
         },
-    });
+    ));
 }
 
 #[test]

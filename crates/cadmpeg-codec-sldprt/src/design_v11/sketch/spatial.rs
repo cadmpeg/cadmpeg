@@ -28,7 +28,7 @@ use cadmpeg_ir::topology::IncreasingParameterInterval;
 use cadmpeg_ir::units::UnitVector3;
 
 use super::records::{self, Records};
-use super::relations::{native_name, operand_options};
+use super::relations::{self, native_name, operand_options, Minted};
 use super::{Context, Sketches};
 use crate::design_read::spatial_sketches::{
     self as record, SpatialSketchConstraintDefinitionInput as Kind,
@@ -136,23 +136,27 @@ pub(super) fn restate(
             .map(|entity| (entity.id(), &entity.geometry))
             .collect(),
     );
+    let mut minted = Minted::default();
     for constraint in &stated.constraints {
         let id = constraint.id.clone();
         let kind = constraint.definition.kind();
         let dimension = dimension(kind, context.records);
-        let bound = dimension.filter(|(parameter, _)| context.entries.contains(parameter));
-        out.bound
-            .extend(bound.map(|(parameter, quantity)| (parameter.clone(), quantity)));
-        if dimension.is_some() && bound.is_none() {
+        let binding = dimension.and_then(|dimension| {
+            relations::binding(context, owner, dimension, constraint.driving, &minted)
+        });
+        if dimension.is_some() && binding.is_none() {
             restated.unbound.push(id.clone());
         }
-        let value = dimension.and_then(|(parameter, quantity)| match bound {
+        let value = dimension.and_then(|(parameter, quantity)| match &binding {
             Some(_) => ScalarDimension::bound(parameter.clone(), quantity),
             None => {
                 let source = context.records.parameter(parameter)?;
                 ScalarDimension::literal(source.stored(quantity)?, quantity)
             }
         });
+        if let Some(binding) = binding {
+            minted.bind(binding, constraint.driving, context, out);
+        }
         let (name, stated, stored, native_options) = match kind {
             Kind::PointLineDistance { point, line, .. } => (
                 "point_line_distance",
@@ -182,7 +186,11 @@ pub(super) fn restate(
             ),
         };
         let statement = stated
-            .typed(&mut places, value.as_ref(), false)
+            .typed(
+                &mut places,
+                value.as_ref(),
+                constraint.driving == Some(false),
+            )
             .unwrap_or_else(|| {
                 restated.native_relations.push(id.clone());
                 let values = value.into_iter().collect();
@@ -202,6 +210,7 @@ pub(super) fn restate(
             ),
         );
     }
+    out.driven.extend(minted.parameters);
     out.spatial.push(restated);
 }
 
