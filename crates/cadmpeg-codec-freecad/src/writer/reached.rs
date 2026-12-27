@@ -42,10 +42,17 @@ impl<'a> Gaps<'a> {
         *widest = widest.max(gap);
     }
 
-    /// The tolerances wider than `stated`.
-    fn wider(&self, id: &str, stated: PositiveLength) -> Option<PositiveLength> {
-        let gap = self.0.get(id).filter(|gap| **gap > stated.get())?;
-        PositiveLength::new(gap * COVER)
+    /// The tolerance wider than `stated`, with `linear` as the room for the
+    /// image of an edge on its surface.
+    fn wider(
+        &self,
+        id: &str,
+        stated: PositiveLength,
+        linear: PositiveLength,
+    ) -> Option<PositiveLength> {
+        let gap = self.0.get(id).filter(|gap| **gap > linear.get() / 2.0)?;
+        let wider = COVER.mul_add(*gap, linear.get());
+        PositiveLength::new(wider).filter(|wider| wider.get() > stated.get())
     }
 }
 
@@ -119,7 +126,7 @@ impl Reached {
         let mut wider_edges = Vec::new();
         for (at, edge) in ir.geometry.edges.iter().enumerate() {
             let stated = edge.tolerance.unwrap_or(linear);
-            let wider = edges.wider(edge.id.as_str(), stated);
+            let wider = edges.wider(edge.id.as_str(), stated, linear);
             wider_edges.extend(wider.map(|wider| (at, wider)));
             // The tolerance of a vertex is no less than that of its edges.
             for vertex in edge.ends.iter().flat_map(|ends| [&ends.start, &ends.end]) {
@@ -131,7 +138,7 @@ impl Reached {
         let wider_vertices = (ir.geometry.vertices.iter().enumerate())
             .filter_map(|(at, vertex)| {
                 let stated = vertex.tolerance.unwrap_or(linear);
-                Some((at, vertices.wider(vertex.id.as_str(), stated)?))
+                Some((at, vertices.wider(vertex.id.as_str(), stated, linear)?))
             })
             .collect();
         Ok(Self {
