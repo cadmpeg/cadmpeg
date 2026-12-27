@@ -55,7 +55,12 @@ pub(super) fn paths<'a>(
         .collect()
 }
 
-pub(super) fn hand(paths: &[HelicalPath], construction: &DesignThreadConstruction) -> Option<Hand> {
+/// The hand that every helical surface of the thread's pitch and radius band
+/// states, when at least one exists and all agree.
+///
+/// A thread face has a path radius between the minor radius less one pitch and
+/// the major radius plus one pitch.
+fn hand(paths: &[HelicalPath], construction: &DesignThreadConstruction) -> Option<Hand> {
     if !construction.modeled {
         return None;
     }
@@ -68,6 +73,19 @@ pub(super) fn hand(paths: &[HelicalPath], construction: &DesignThreadConstructio
             && path.radius <= major + pitch
     });
     unanimous(matching.map(|path| path.hand))
+}
+
+/// The hand of `construction`: in a record of an assumed layout the hand of
+/// `paths` where they state one, else the stored hand.
+pub(super) fn stated(
+    construction: &DesignThreadConstruction,
+    paths: impl FnOnce() -> Vec<HelicalPath>,
+) -> Hand {
+    construction
+        .layout_assumed
+        .then(|| hand(&paths(), construction))
+        .flatten()
+        .unwrap_or(construction.hand)
 }
 
 #[cfg(test)]

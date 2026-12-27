@@ -820,30 +820,6 @@ pub(crate) mod thread_hole_companion_tail {
     pub(crate) const FLAGS: usize = 62;
 }
 
-/// Byte offsets for the `thread_standard_scope_prefix` record.
-///
-/// Spec §3.1. Record length 34 B.
-///
-/// ```text
-/// Direct-prefix offsets are relative to the primary Thread indexed header. The LP-UTF16 thread class units start at offset 34, and the three LP-UTF16 fields follow the class.
-/// ```
-pub(crate) mod thread_standard_scope_prefix {
-    /// Record length in bytes. Spec §3.1.
-    pub(crate) const LEN: usize = 34;
-}
-
-/// Byte offsets for the `thread_owner_marked_scope_prefix` record.
-///
-/// Spec §3.1. Record length 38 B.
-///
-/// ```text
-/// Offsets are relative to the primary Thread indexed header. The LP-UTF16 thread class units start at offset 38, and the three LP-UTF16 fields follow the class.
-/// ```
-pub(crate) mod thread_owner_marked_scope_prefix {
-    /// Record length in bytes. Spec §3.1.
-    pub(crate) const LEN: usize = 38;
-}
-
 /// Byte offsets for the `move_face_marker_zero_prologue` record.
 ///
 /// Spec §3.1. Record length 131 B.
@@ -1844,18 +1820,6 @@ pub(crate) mod local_component_occurrence_empty_attributes_prefix {
     pub(crate) const OCCURRENCE_GUID: usize = 124;
 }
 
-/// Byte offsets for the `thread_extended_scope_prefix` record.
-///
-/// Spec §3.1. Record length 34 B.
-///
-/// ```text
-/// Offsets are relative to the primary Thread indexed header. The 16-byte entries start at offset 34, and the LP-UTF16 thread class follows them.
-/// ```
-pub(crate) mod thread_extended_scope_prefix {
-    /// Record length in bytes. Spec §3.1.
-    pub(crate) const LEN: usize = 34;
-}
-
 /// Byte offsets for the `dimension_annotation_metadata_header` record.
 ///
 /// Spec §3.1. Record length 5 B.
@@ -1890,14 +1854,6 @@ pub(crate) mod dimension_annotation_absent_metadata {
 pub(crate) mod dimension_annotation_genesis_metadata {
     /// Record length in bytes. Spec §3.1.
     pub(crate) const LEN: usize = 57;
-}
-
-/// Byte offsets for the `thread_compact_owned_scope_prefix` record.
-///
-/// Spec §3.1. Record length 42 B.
-pub(crate) mod thread_compact_owned_scope_prefix {
-    /// Record length in bytes. Spec §3.1.
-    pub(crate) const LEN: usize = 42;
 }
 
 /// Byte offsets for the `rigid_transform_leading_prefix` record.

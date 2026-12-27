@@ -2,11 +2,12 @@
 
 use crate::records::feature::thread::{
     DesignThreadConstruction, DesignThreadConstructionWire, DesignThreadDiameters,
+    DesignThreadOwners,
 };
 use cadmpeg_core::serde_erase::json;
 
 fn thread_wire() -> serde_json::Value {
-    cadmpeg_core::json!({"form":"standard", "class":"6g", "designation_offset":38, "designation":"M1", "nominal_size_text":"1.0", "nominal_size":1.0, "profile":"ISO Metric profile", "major_diameter":1.0, "minor_diameter":0.5, "pitch":0.1, "pitch_diameter":0.75, "modeled":false, "angle":60.0, "face_group_record_indices":[10]})
+    cadmpeg_core::json!({"external":true, "class":"6g", "designation_offset":38, "designation":"M1", "nominal_size_text":"1.0", "nominal_size":1.0, "profile":"ISO Metric profile", "major_diameter":1.0, "minor_diameter":0.5, "pitch":0.1, "pitch_diameter":0.75, "modeled":false, "angle":60.0, "full_length":true, "end": "high", "layout_assumed": false, "hand": "right", "face_group_record_indices":[10]})
 }
 
 #[test]
@@ -45,6 +46,65 @@ fn thread_diameters_require_strict_order_and_positive_finite_values() {
             ][lane] = invalid;
             assert!(DesignThreadConstruction::try_from(wire).is_err());
         }
+    }
+}
+
+#[test]
+fn a_hole_reference_needs_its_record_and_its_offset() {
+    let mut wire = thread_wire();
+    wire["trailing_reference_record_index"] = cadmpeg_core::json!(7);
+    assert!(json::from_value::<DesignThreadConstruction>(wire.clone()).is_err());
+    wire["trailing_reference_offset"] = cadmpeg_core::json!(99);
+    let construction: DesignThreadConstruction = json::from_value(wire.clone()).unwrap();
+    let hole = construction.hole.unwrap();
+    assert_eq!((hole.value.get(), hole.offset), (7, 99));
+    assert_eq!(json::to_value(&construction).unwrap(), wire);
+    wire.as_object_mut()
+        .unwrap()
+        .remove("trailing_reference_record_index");
+    assert!(json::from_value::<DesignThreadConstruction>(wire).is_err());
+}
+
+#[test]
+fn a_thread_keeps_its_owners_and_its_full_length_flag() {
+    for full_length in [false, true] {
+        let mut wire = thread_wire();
+        wire["full_length"] = cadmpeg_core::json!(full_length);
+        let construction: DesignThreadConstruction = json::from_value(wire.clone()).unwrap();
+        assert_eq!(construction.owners, None);
+        assert_eq!(json::to_value(&construction).unwrap(), wire);
+        wire["owners"] =
+            cadmpeg_core::json!({"length_record_index": 123, "offset_record_index": 120});
+        let construction: DesignThreadConstruction = json::from_value(wire.clone()).unwrap();
+        assert_eq!(construction.full_length, full_length);
+        assert_eq!(
+            construction.owners,
+            Some(DesignThreadOwners {
+                length_record_index: 123,
+                offset_record_index: 120,
+            })
+        );
+        assert_eq!(json::to_value(&construction).unwrap(), wire);
+    }
+}
+
+#[test]
+fn the_side_the_hand_and_the_layout_flag_are_required_and_round_trip() {
+    for (field, values) in [
+        ("external", cadmpeg_core::json!([false, true])),
+        ("end", cadmpeg_core::json!(["high", "low"])),
+        ("layout_assumed", cadmpeg_core::json!([false, true])),
+        ("hand", cadmpeg_core::json!(["left", "right"])),
+    ] {
+        for value in values.as_array().unwrap() {
+            let mut wire = thread_wire();
+            wire[field] = value.clone();
+            let construction: DesignThreadConstruction = json::from_value(wire.clone()).unwrap();
+            assert_eq!(json::to_value(&construction).unwrap(), wire);
+        }
+        let mut wire = thread_wire();
+        wire.as_object_mut().unwrap().remove(field);
+        assert!(json::from_value::<DesignThreadConstruction>(wire).is_err());
     }
 }
 

@@ -11,9 +11,7 @@ fn path(radius: f64, pitch: f64, hand: Hand) -> HelicalPath {
 }
 
 fn modeled_internal() -> DesignThreadConstruction {
-    let mut construction = super::super::tests::construction();
-    construction.extended = None;
-    construction
+    super::super::tests::construction()
 }
 
 #[test]
@@ -33,4 +31,30 @@ fn matching_helices_that_disagree_state_no_hand() {
     let construction = modeled_internal();
     let paths = [path(4.2, 1.5, Hand::Left), path(5.4, 1.5, Hand::Right)];
     assert_eq!(hand(&paths, &construction), None);
+}
+
+#[test]
+fn no_matching_helix_states_no_hand() {
+    let construction = modeled_internal();
+    assert_eq!(hand(&[path(4.2, 2.0, Hand::Right)], &construction), None);
+    assert_eq!(hand(&[], &construction), None);
+}
+
+#[test]
+fn a_cosmetic_thread_states_no_hand() {
+    let mut construction = modeled_internal();
+    construction.modeled = false;
+    assert_eq!(hand(&[path(4.2, 1.5, Hand::Right)], &construction), None);
+}
+
+#[test]
+fn the_faces_state_the_hand_of_an_assumed_layout_only() {
+    let mut construction = modeled_internal();
+    construction.hand = Hand::Right;
+    let left = || vec![path(4.2, 1.5, Hand::Left)];
+    for (layout_assumed, expected) in [(false, Hand::Right), (true, Hand::Left)] {
+        construction.layout_assumed = layout_assumed;
+        assert_eq!(stated(&construction, left), expected);
+        assert_eq!(stated(&construction, Vec::new), Hand::Right);
+    }
 }

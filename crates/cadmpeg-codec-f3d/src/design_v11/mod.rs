@@ -1169,10 +1169,7 @@ impl<'a> StateTailsIndex<'a> {
         for scope in &records.design_parameter_scopes {
             if let Some(stream) = cadmpeg_f3d_native::ids::native_stream(&scope.id) {
                 entries.push((stream, scope.record_index, scope));
-                if let Some(hole_ref) = scope
-                    .thread_construction()
-                    .and_then(|stored| stored.form.hole_reference())
-                {
+                if let Some(hole_ref) = scope.thread_construction().and_then(|stored| stored.hole) {
                     let key = (stream, hole_ref.value.get());
                     cadmpeg_core::decode::insert_unique(&mut threads_by_hole, key, scope);
                 }

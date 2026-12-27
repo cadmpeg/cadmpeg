@@ -39,7 +39,6 @@ Records `compact_selection_tail_flags_2`, `compact_selection_tail_flags_3`: Offs
 Records `coil_compact_persistent_selection_prefix`, `coil_compact_face_selection_prefix`: Offsets are relative to the first placement selection header. The asset and context UUID payloads follow the fixed UTF-16 length fields and therefore have variable length.
 Records `work_plane_direct_352_matrix_frame`, `work_plane_direct_363_matrix_frame`, `work_plane_direct_374_matrix_frame`: Offsets are relative to the primary indexed placement header. The two-byte lane at offset 62 is opaque.
 Records `offset_24_extrude_prologue`, `typed_reference_extrude_prologue`, `shifted_typed_reference_extrude_prologue`: Offsets are relative to the Extrude primary indexed header.
-Records `thread_standard_construction_tail`, `thread_compact_construction_tail`, `thread_compact_reference_construction_tail`: Offsets are relative to the first byte after the third LP-UTF16 string.
 Records `move_transform_frame_253`, `move_transform_frame_254`, `move_transform_frame_273`, `move_transform_frame_274`, `move_transform_frame_283`, `move_transform_frame_284`, `move_transform_frame_293`, `move_transform_v3_frame_256`, `move_transform_v3_frame_276`, `move_transform_v3_frame_286`, `move_transform_v3_frame_296`: Offsets are relative to the transform record's primary indexed header.
 Records `modify_marker_zero_prologue`, `modify_marker_one_prologue`: Offsets are relative to the Modify scope's primary indexed header. The group references continue in steps of eleven bytes.
 Records `sketch_point_legacy_tail`, `sketch_point_v8_tail_prefix`, `sketch_point_v10_tail_prefix`, `sketch_point_v11_tail_prefix`: Relative to the first flag byte; excludes the preceding property and first paired reference.
@@ -50,7 +49,6 @@ Records `root_instance_empty_path_frame`, `root_instance_empty_path_separated_fr
 Records `assembly_wide_operand_path_identity_locator`, `assembly_wide_operand_path_matrix_locator`: Offsets are relative to the locator indexed header.
 Records `ordinary_rigid_group_tail_76`, `ordinary_rigid_group_tail_88`: Offsets are relative to the end of the LP-UTF16 kind.
 Records `legacy_attributed_external_placement_identity_tail`, `legacy_attributed_external_placement_matrix_tail`: Offsets are relative to the byte after the identity flag.
-Records `thread_extended_standard_trailer`, `thread_extended_compact_trailer`, `thread_standard_typed_owners_trailer`: Offsets are relative to the construction marker plus 38.
 Records `marked_reference_box_prefix`, `widened_marked_reference_box_prefix`, `prefixed_marked_reference_box_prefix`, `extended_prefixed_marked_reference_box_prefix`: Scope-relative prefix through the ordered reference count.
 
 ## Composite types
@@ -6940,21 +6938,6 @@ Unstated regions:
 - `0..139` (139 B): The preceding shifted prologue and profile-normal envelope are outside this tail.
 - `150..166` (16 B): Sixteen zero bytes separate the first parameter reference from the first-side extent.
 
-## `thread_compact_hole_owners_prefix`
-
-Spec §3.1 · layout: byte offsets · size: 38 B
-
-Relative to the primary Thread indexed header. The LP-UTF16 thread class units start at offset 38, and the designation follows the class.
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | The [word-prefixed compact Thread] |
-| 11 | 10 | `zero_run_10` | `bytes[10]` | little | spec | The [word-prefixed compact Thread] |
-| 21 | 8 | `fixed_scalar` | `f64` | little | spec | The [word-prefixed compact Thread] |
-| 29 | 4 | `prefix_word` | `u32` | little | spec | The [word-prefixed compact Thread] |
-| 33 | 1 | `side` | `u8` | little | spec | stores the side byte `0` at offset 33 |
-| 34 | 4 | `class_units` | `u32` | little | spec | stores the u32 class unit count at offset 34 |
-
 ## `marked_thread_hole_companion_flags`
 
 Spec §3.1 · layout: byte offsets · size: 3 B
@@ -6993,123 +6976,65 @@ Relative to the end of the LP-UTF16 Thread kind.
 | 76 | 11 | `hole` | `bytes[11]` | little | spec | The [88-byte Thread companion tail] |
 | 87 | 1 | `zero_suffix` | `u8` | little | spec | The [88-byte Thread companion tail] |
 
-## `thread_standard_scope_prefix`
+## `thread_direct_scope_prefix`
 
-Spec §3.1 · layout: byte offsets · size: 34 B
+Spec §3.1 · layout: byte offsets · size: 30 B
 
-Direct-prefix offsets are relative to the primary Thread indexed header. The LP-UTF16 thread class units start at offset 34, and the three LP-UTF16 fields follow the class.
+Offsets are relative to the primary Thread indexed header. The members of the type version follow.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/thread.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | The direct prefix stores ten zero bytes at offsets 11 through 20 |
-| 11 | 10 | `zero_run_10` | `bytes[10]` | little | spec | ten zero bytes at offsets 11 through 20 |
-| 21 | 8 | `fixed_scalar` | `f64` | little | spec | the f64 thread angle at offset 21 |
-| 29 | 1 | `side` | `u8` | little | spec | the side byte at offset 29 |
-| 30 | 4 | `class_units` | `u32` | little | spec | the u32 class unit count at offset 30 |
+| 11 | 10 | `zero_run_10` | `bytes[10]` | little | spec | The direct prologue stores ten zero bytes at offsets 11 through 20, the f64 thread angle at offset 21, and the side byte at offset 29. |
+| 21 | 8 | `angle` | `f64` | little | spec | The direct prologue stores ten zero bytes at offsets 11 through 20, the f64 thread angle at offset 21, and the side byte at offset 29. |
+| 29 | 1 | `side` | `u8` | little | spec | The direct prologue stores ten zero bytes at offsets 11 through 20, the f64 thread angle at offset 21, and the side byte at offset 29. |
+
+Unstated regions:
+
+- `0..11` (11 B): Indexed header.
 
 ## `thread_owner_marked_scope_prefix`
 
+Spec §3.1 · layout: byte offsets · size: 34 B
+
+Offsets are relative to the primary Thread indexed header. The members of the type version follow.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/thread.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 11 | 9 | `zero_run_9` | `bytes[9]` | little | spec | The owner-marked prologue stores nine zero bytes at offsets 11 through 19, u32 `1` at offset 20, one zero byte at offset 24, the f64 thread angle at offset 25, and the side byte at offset 33. |
+| 20 | 4 | `owner_marker` | `u32` | little | spec | The owner-marked prologue stores nine zero bytes at offsets 11 through 19, u32 `1` at offset 20, one zero byte at offset 24, the f64 thread angle at offset 25, and the side byte at offset 33. · value `1` |
+| 24 | 1 | `separator` | `u8` | little | spec | The owner-marked prologue stores nine zero bytes at offsets 11 through 19, u32 `1` at offset 20, one zero byte at offset 24, the f64 thread angle at offset 25, and the side byte at offset 33. · value `0` |
+| 25 | 8 | `angle` | `f64` | little | spec | The owner-marked prologue stores nine zero bytes at offsets 11 through 19, u32 `1` at offset 20, one zero byte at offset 24, the f64 thread angle at offset 25, and the side byte at offset 33. |
+| 33 | 1 | `side` | `u8` | little | spec | The owner-marked prologue stores nine zero bytes at offsets 11 through 19, u32 `1` at offset 20, one zero byte at offset 24, the f64 thread angle at offset 25, and the side byte at offset 33. |
+
+Unstated regions:
+
+- `0..11` (11 B): Indexed header.
+
+## `thread_construction_scalars`
+
 Spec §3.1 · layout: byte offsets · size: 38 B
 
-Offsets are relative to the primary Thread indexed header. The LP-UTF16 thread class units start at offset 38, and the three LP-UTF16 fields follow the class.
+Offsets are relative to the first byte after the profile name.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/thread.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | The owner-marked prefix stores nine zero bytes at offsets 11 through 19 |
-| 11 | 9 | `zero_run_9` | `bytes[9]` | little | spec | nine zero bytes at offsets 11 through 19 |
-| 20 | 4 | `owner_marker` | `u32` | little | spec | u32 `1` at offset 20 |
-| 24 | 1 | `separator` | `u8` | little | spec | one zero byte at offset 24 |
-| 25 | 8 | `fixed_scalar` | `f64` | little | spec | the f64 thread angle at offset 25 |
-| 33 | 1 | `side` | `u8` | little | spec | the side byte at offset 33 |
-| 34 | 4 | `class_units` | `u32` | little | spec | the u32 class unit count at offset 34 |
-
-## `thread_standard_construction_tail`
-
-Spec §3.1 · layout: byte offsets · size: 40 B
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 5 | `construction_marker` | `bytes[5]` | little | spec | the five-byte construction marker is `00 01 00 00 00` |
-| 5 | 8 | `major_diameter` | `f64` | little | spec | Major diameter is at marker-relative offset 5 |
+| 0 | 1 | `full_length` | `u8` | little | spec | The construction scalars start with the full-length flag |
+| 1 | 1 | `second_marker` | `u8` | little | spec | A second marker byte follows |
+| 2 | 3 | `zero_run_3` | `bytes[3]` | little | spec | Three zero bytes follow it |
+| 5 | 8 | `major_diameter` | `f64` | little | spec | Major diameter is at scalar-relative offset 5 |
 | 13 | 8 | `minor_diameter` | `f64` | little | spec | minor diameter at 13 |
 | 21 | 1 | `modeled_flag` | `u8` | little | spec | the modeled flag at 21 |
 | 22 | 8 | `pitch` | `f64` | little | spec | pitch at 22 |
 | 30 | 8 | `pitch_diameter` | `f64` | little | spec | pitch diameter at 30 |
-| 38 | 2 | `standard_trailer` | `bytes[2]` | little | spec | The standard trailer at relative offset 38 is `00 01` |
-
-## `thread_compact_construction_tail`
-
-Spec §3.1 · layout: byte offsets · size: 42 B
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 5 | `construction_marker` | `bytes[5]` | little | spec | `01 02 00 00 00` in the compact form |
-| 38 | 4 | `compact_trailer` | `bytes[4]` | little | spec | the four bytes `00 00 00 01` |
-
-Unstated regions:
-
-- `5..38` (33 B): The compact scalar lanes use the same offsets as the standard construction tail.
-
-## `thread_standard_compact_construction_tail`
-
-Spec §3.1 · layout: byte offsets · size: 38 B
-
-Offsets are relative to the first byte after the third LP-UTF16 string. The variable trailer starts at offset 38 and is stated in the specification.
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 5 | `construction_marker` | `bytes[5]` | little | spec | with the construction marker `01 02 00 00 00` |
-
-Unstated regions:
-
-- `5..38` (33 B): The scalar lanes use the same offsets as the compact tail.
-
-## `thread_standard_legacy_construction_tail`
-
-Spec §3.1 · layout: byte offsets · size: 42 B
-
-Offsets are relative to the first byte after the third LP-UTF16 string. This tail keeps the standard one-group reference table, the compact scalar lanes, and the counted face-group trailer.
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 5 | `construction_marker` | `bytes[5]` | little | spec | with the construction marker `01 01 00 00 00` |
-| 5 | 8 | `major_diameter` | `f64` | little | spec | Major diameter is at marker-relative offset 5 |
-| 13 | 8 | `minor_diameter` | `f64` | little | spec | minor diameter at 13 |
-| 21 | 1 | `modeled_flag` | `u8` | little | spec | the scalar offsets of the compact tail |
-| 22 | 8 | `pitch` | `f64` | little | spec | pitch at 22 |
-| 30 | 8 | `pitch_diameter` | `f64` | little | spec | pitch diameter at 30 |
-| 38 | 4 | `counted_trailer` | `bytes[4]` | little | spec | Its trailer at relative offset 38 is the counted face-group trailer with a run of three zero bytes. |
-
-## `thread_compact_legacy_construction_tail`
-
-Spec §3.1 · layout: byte offsets · size: 42 B
-
-Offsets are relative to the first byte after the third LP-UTF16 string. This tail keeps the compact paired reference table, the compact scalar lanes, and the counted face-group trailer.
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 5 | `construction_marker` | `bytes[5]` | little | spec | with the construction marker `01 01 00 00 00` |
-| 5 | 8 | `major_diameter` | `f64` | little | spec | Major diameter is at marker-relative offset 5 |
-| 13 | 8 | `minor_diameter` | `f64` | little | spec | minor diameter at 13 |
-| 21 | 1 | `modeled_flag` | `u8` | little | spec | the scalar offsets of the compact tail |
-| 22 | 8 | `pitch` | `f64` | little | spec | pitch at 22 |
-| 30 | 8 | `pitch_diameter` | `f64` | little | spec | pitch diameter at 30 |
-| 38 | 4 | `counted_trailer` | `bytes[4]` | little | spec | Its trailer at relative offset 38 is the counted face-group trailer with a run of three zero bytes. |
-
-## `thread_compact_reference_construction_tail`
-
-Spec §3.1 · layout: byte offsets · size: 49 B
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 5 | `construction_marker` | `bytes[5]` | little | spec | `01 02 00 00 00` in the compact form |
-| 38 | 1 | `reference_marker` | `u8` | little | spec | byte `01`, a nonzero u32 record index |
-| 39 | 4 | `record_index` | `u32` | little | spec | byte `01`, a nonzero u32 record index |
-| 43 | 6 | `zero_tail` | `bytes[6]` | little | spec | and six zero bytes |
-
-Unstated regions:
-
-- `5..38` (33 B): The compact scalar lanes use the same offsets as the standard construction tail.
 
 ## `sketch_txt_tag_post_reference_members`
 
@@ -12680,69 +12605,6 @@ Parsed by:
 | 47 | 1 | `axis_flipped` | `u8` | little | derived | Follows the one-byte periodic-face mode. |
 | 48 | 1 | `use_u_direction` | `u8` | little | derived | Follows the one-byte axis control. |
 
-## `thread_extended_scope_prefix`
-
-Spec §3.1 · layout: byte offsets · size: 34 B
-
-Offsets are relative to the primary Thread indexed header. The 16-byte entries start at offset 34, and the LP-UTF16 thread class follows them.
-
-Parsed by:
-- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/thread.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 11 | 10 | `zero_run_10` | `bytes[10]` | little | spec | The extended Thread prefix stores ten zero bytes at offsets 11 through 20 and the f64 thread angle at offset 21. |
-| 21 | 8 | `fixed_scalar` | `f64` | little | spec | The extended Thread prefix stores ten zero bytes at offsets 11 through 20 and the f64 thread angle at offset 21. |
-| 29 | 1 | `external_flag` | `u8` | little | spec | Offset 29 is `1` for an external thread and `0` for an internal thread. |
-| 30 | 4 | `entry_count` | `u32` | little | spec | Offset 30 stores the u32 count of the 16-byte entries that follow it |
-
-Unstated regions:
-
-- `0..11` (11 B): Indexed header.
-
-## `thread_extended_standard_trailer`
-
-Spec §3.1 · layout: byte offsets · size: 24 B
-
-Parsed by:
-- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/thread.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 1 | `zero_flag` | `u8` | little | spec | Its trailer stores a zero byte, a marked length-owner reference, a marked offset-owner reference, and the right-handed flag · value `0` |
-| 1 | 11 | `length_reference` | `bytes[11]` | little | spec | Its trailer stores a zero byte, a marked length-owner reference, a marked offset-owner reference, and the right-handed flag |
-| 12 | 11 | `offset_reference` | `bytes[11]` | little | spec | Its trailer stores a zero byte, a marked length-owner reference, a marked offset-owner reference, and the right-handed flag |
-| 23 | 1 | `right_handed` | `u8` | little | spec | Its trailer stores a zero byte, a marked length-owner reference, a marked offset-owner reference, and the right-handed flag |
-
-## `thread_standard_typed_owners_trailer`
-
-Spec §3.1 · layout: byte offsets · size: 108 B
-
-Parsed by:
-- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/thread.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 1 | `zero_flag` | `u8` | little | spec | stores a zero byte, a 51-byte typed local reference to the length owner · value `0` |
-| 1 | 51 | `length_reference` | `bytes[51]` | little | spec | a 51-byte typed local reference to the length owner (`D91D429C-1BB5-4640-B49F-69AF14F463E9`) |
-| 52 | 51 | `offset_reference` | `bytes[51]` | little | spec | a 51-byte typed local reference to the offset owner (`D91D429C-1BB5-4640-B49F-69AF14F463E9`) |
-| 103 | 1 | `flag` | `u8` | little | spec | byte `1`, a positive u32 face-group count · value `1` |
-| 104 | 4 | `group_count` | `u32` | little | spec | a positive u32 face-group count, and that many 51-byte typed local references to the face-selection groups |
-
-## `thread_extended_compact_trailer`
-
-Spec §3.1 · layout: byte offsets · size: 34 B
-
-Parsed by:
-- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/thread.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 11 | `hole_reference` | `bytes[11]` | little | spec | The extended compact trailer stores marked references to the Hole, length owner, and offset owner, followed by the right-handed flag |
-| 11 | 11 | `length_reference` | `bytes[11]` | little | spec | The extended compact trailer stores marked references to the Hole, length owner, and offset owner, followed by the right-handed flag |
-| 22 | 11 | `offset_reference` | `bytes[11]` | little | spec | The extended compact trailer stores marked references to the Hole, length owner, and offset owner, followed by the right-handed flag |
-| 33 | 1 | `right_handed` | `u8` | little | spec | The extended compact trailer stores marked references to the Hole, length owner, and offset owner, followed by the right-handed flag |
-
 ## `design_configuration_table_serializer_prefix`
 
 Spec §1.2 · layout: byte offsets · size: 66 B
@@ -13717,35 +13579,6 @@ Parsed by:
 | 173 | 11 | `index_plus_one_reference` | `bytes[11]` | little | spec | The compact extent direction form is a 196-byte frame. |
 | 184 | 1 | `scope_separator` | `u8` | little | spec | The compact extent direction form is a 196-byte frame. |
 | 185 | 11 | `scope_reference` | `bytes[11]` | little | spec | The compact extent direction form is a 196-byte frame. |
-
-## `thread_compact_owned_scope_prefix`
-
-Spec §3.1 · layout: byte offsets · size: 42 B
-
-Parsed by:
-- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/thread.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | The compact owned Thread prefix has the owner-marked prologue through offset 32. |
-| 11 | 22 | `prologue` | `bytes[22]` | little | spec | The compact owned Thread prefix has the owner-marked prologue through offset 32. |
-| 33 | 4 | `prefix_word` | `u32` | little | spec | The compact owned Thread prefix has the owner-marked prologue through offset 32. |
-| 37 | 1 | `side` | `u8` | little | spec | Its side byte `0` is at offset 37 |
-| 38 | 4 | `class_units` | `u32` | little | spec | its u32 class unit count is at offset 38 |
-
-## `thread_owner_extended_scope_prefix`
-
-Spec §3.1 · layout: byte offsets · size: 38 B
-
-Parsed by:
-- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/thread.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | The owner-marked extended Thread prefix has the owner-marked prologue through offset 32. |
-| 11 | 22 | `prologue` | `bytes[22]` | little | spec | The owner-marked extended Thread prefix has the owner-marked prologue through offset 32. |
-| 33 | 1 | `external_flag` | `u8` | little | spec | The owner-marked extended Thread prefix has the owner-marked prologue through offset 32. |
-| 34 | 4 | `entry_count` | `u32` | little | spec | The owner-marked extended Thread prefix has the owner-marked prologue through offset 32. |
 
 ## `work_axis_scope_prefix`
 
@@ -18803,5 +18636,4 @@ Parsed by:
 | Area | Spec | Reason |
 | ---- | ---- | ------ |
 | Container, manifest, and stream-selection layers (§1, §2) | §1.3 | ZIP entries and variable-position `Manifest.dat` fields. The fixed lineage suffix has its own record. |
-| Design configuration table and rule payloads | §1.2 | Complete JSON objects. Member names and JSON syntax delimit variable-length fields; the empty table object contains zero tables, columns, rows, and cells. |
 | XREF and DERIVED container reference rows | §1.4 | JSON member names delimit variable-length fields in RedirectionsStream.dat and DesignDescription.json. |

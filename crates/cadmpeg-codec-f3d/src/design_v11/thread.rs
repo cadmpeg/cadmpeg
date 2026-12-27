@@ -20,10 +20,7 @@ use super::read::Read;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
-use cadmpeg_f3d_native::records::feature::thread::{
-    DesignThreadConstruction, DesignThreadEnd, DesignThreadForm,
-};
-use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
+use cadmpeg_f3d_native::records::feature::thread::{DesignThreadConstruction, DesignThreadEnd};
 
 mod helix_hand;
 
@@ -41,10 +38,11 @@ pub(super) fn thread(
     stored: &DesignThreadConstruction,
     source: &mut Source<'_>,
 ) -> Option<FeatureOperation> {
-    if stored.form.hole_reference().is_some() {
+    if stored.hole.is_some() {
         return None;
     }
-    let hand = detail(stored, source.scope, "value.spec.hand", source);
+    start(source.scope, source);
+    let hand = hand(stored, source.scope, "value.spec.hand", source);
     let face = source.listed(
         stored.face_group_record_indices.iter().copied(),
         "the threaded face",
@@ -54,13 +52,14 @@ pub(super) fn thread(
             PositiveLength::new(value * MM_PER_CM)
         })
     });
-    let length = extent(stored, source.scope, source.read, length);
+    let length = extent(stored, length, source.scope, source);
     if length.is_none() {
         source.unstated("the length");
     }
     let mut native_options = options(stored);
     if matches!(length, Some(ThreadLength::Blind(_))) {
-        native_options.extend(measured_end(stored, source));
+        let (name, end) = measured_end(stored, source);
+        native_options.insert(name, end);
     }
     Some(FeatureOperation::Thread(Box::new(Thread {
         native_options,
@@ -76,7 +75,8 @@ pub(super) fn of_hole(hole: &mut Hole, source: &mut Source<'_>) {
         }
         return;
     };
-    let hand = detail(stored, scope, "value.thread.hand", source);
+    start(scope, source);
+    let hand = hand(stored, scope, "value.thread.hand", source);
     let length = length_owner(scope, source.read).and_then(|record| {
         let value = source
             .read
@@ -87,12 +87,13 @@ pub(super) fn of_hole(hole: &mut Hole, source: &mut Source<'_>) {
         let literal = PositiveLength::new(value)?;
         Some(source.listed_in(literal, value, Quantity::LENGTH, scope.record_index, record))
     });
-    let length = extent(stored, scope, source.read, length);
+    let length = extent(stored, length, scope, source);
     if length.is_none() {
         source.unstated("the length of the thread");
     }
     if matches!(length, Some(ThreadLength::Blind(_))) {
-        hole.native_options.extend(measured_end(stored, source));
+        let (name, end) = measured_end(stored, source);
+        hole.native_options.insert(name, end);
     }
     let thread = spec(stored, hand, length);
     if let HoleShape::Bore(Bore { diameter, .. }) = &mut hole.shape {
@@ -106,22 +107,15 @@ pub(super) fn of_hole(hole: &mut Hole, source: &mut Source<'_>) {
     }
     hole.standard = None;
     hole.thread = Some(thread);
-    if stored.external() == Some(false) {
-        hole.native_options.extend(flank_angle(stored));
-    } else {
+    if stored.external {
         hole.native_options.extend(options(stored));
+    } else {
+        hole.native_options.extend(flank_angle(stored));
     }
 }
 
-/// The hand of a thread: the one it stores, else that of the helical faces of
-/// its bodies, which `hand_field` marks as inferred. Reports what the thread
-/// does not state.
-fn detail(
-    stored: &DesignThreadConstruction,
-    scope: &DesignParameterScope,
-    hand_field: &'static str,
-    source: &mut Source<'_>,
-) -> Option<Hand> {
+/// Note a start of the thread of `scope` that the operation does not state.
+fn start(scope: &DesignParameterScope, source: &mut Source<'_>) {
     let starts_off = source
         .read
         .local_owner(scope, 0)
@@ -129,45 +123,6 @@ fn detail(
     if starts_off {
         source.unstated("the start of the thread");
     }
-    let stated = stored
-        .extended
-        .as_ref()
-        .and_then(|extended| extended.right_handed)
-        .map(|right| if right { Hand::Right } else { Hand::Left });
-    let hand = stated.or_else(|| {
-        helix_hand::hand(
-            &helix_hand::paths(source.read.procedural_surfaces(scope)),
-            stored,
-        )
-    });
-    let mut unread = Vec::new();
-    if stored.external().is_none() {
-        unread.push("its side");
-    }
-    if stated.is_none() {
-        if hand.is_some() {
-            source.mark(hand_field, Exactness::Inferred);
-            source.assume(
-                F3dLossCode::ThreadDetailNative,
-                format_args!(
-                    "its thread {} does not state its hand; the hand is that of the helical faces of the final model",
-                    scope.id
-                ),
-            );
-        } else {
-            unread.push("its hand");
-        }
-    }
-    if unread.is_empty() {
-        return hand;
-    }
-    let text = format!(
-        "its thread {} does not state {}; the thread specification leaves it unread",
-        scope.id,
-        unread.join(" or "),
-    );
-    source.assume(F3dLossCode::ThreadDetailNative, text);
-    hand
 }
 
 /// A Design stream and the record index of a hole scope in it.
@@ -182,7 +137,7 @@ fn named_by_hole<'a>(
     let named = scopes
         .iter()
         .filter_map(|scope| {
-            let hole = scope.thread_construction()?.form.hole_reference()?;
+            let hole = scope.thread_construction()?.hole?;
             Some(((native_stream(&scope.id)?, hole.value.get()), scope))
         })
         .collect::<Vec<_>>();
@@ -302,78 +257,59 @@ fn length_owner(scope: &DesignParameterScope, read: &Read<'_>) -> Option<u32> {
     Some(read.local_owner(scope, 1)?.record_index())
 }
 
+/// The full length where the thread stores that choice, else `length`. A
+/// thread of `scope` that names no two owners, and whose reference table lists
+/// face-selection groups alone, is assumed to have the full length.
 fn extent(
     stored: &DesignThreadConstruction,
-    scope: &DesignParameterScope,
-    read: &Read<'_>,
     length: Option<Dimension<PositiveLength>>,
+    scope: &DesignParameterScope,
+    source: &mut Source<'_>,
 ) -> Option<ThreadLength> {
-    if stored.full_length == Some(true) {
+    if stored.full_length {
         return Some(ThreadLength::Full);
     }
-    let faces = || {
-        let groups = read.groups(scope);
-        stored
-            .face_group_record_indices
-            .iter()
-            .map(|record| {
-                let group = groups.iter().find(|group| {
-                    group.record_index == *record && group.role() == DesignOperandRole::ROLE_0X10
-                })?;
-                match group.members() {
-                    [member] => Some([*record, member.value]),
-                    _ => None,
-                }
-            })
-            .collect::<Option<Vec<_>>>()
-            .is_some_and(|pairs| {
-                pairs
-                    .iter()
-                    .flatten()
-                    .eq(scope.reference_members().values())
-            })
-    };
-    match length {
-        Some(length) => Some(ThreadLength::Blind(length)),
-        None => faces().then_some(ThreadLength::Full),
+    if let Some(length) = length {
+        return Some(ThreadLength::Blind(length));
     }
+    (stored.owners.is_none() && stored.table_lists_groups_alone(scope)).then(|| {
+        source.assume(
+            F3dLossCode::ThreadFullLengthAssumed,
+            "its thread stores full-length flag 0 and its scope reference table lists face-selection groups alone; it is read as a thread along the full face length (DR-142)",
+        );
+        ThreadLength::Full
+    })
 }
 
 fn measured_end(
     stored: &DesignThreadConstruction,
     source: &mut Source<'_>,
-) -> Option<(CodecName, NativeOption)> {
-    let Some(end) = stored.end() else {
-        source.unstated("the end that the thread is measured from");
-        return None;
-    };
-    let text = match end {
+) -> (CodecName, NativeOption) {
+    let text = match stored.end {
         DesignThreadEnd::High => cadmpeg_core::nonblank_literal!("high"),
         DesignThreadEnd::Low => cadmpeg_core::nonblank_literal!("low"),
     };
-    if stored.form != DesignThreadForm::StandardExtended || stored.extended.is_none() {
+    if stored.layout_assumed {
         source.assume(
             F3dLossCode::ThreadEndAssumed,
             format_args!(
-                "its length is read as measured from the {} end of its face, which the second byte of its construction marker states in the extended standard form (DR-142)",
+                "its length is read as measured from the {} end of its face, which its second marker byte states in type version 5 (DR-142)",
                 text.as_str()
             ),
         );
     }
-    Some((
+    (
         cadmpeg_ir::codec_name!("f3d:thread_end"),
         NativeOption::Text(Dimension::Literal(text)),
-    ))
+    )
 }
 
 fn options(stored: &DesignThreadConstruction) -> NativeOptions {
     let mut options = flank_angle(stored);
-    options.extend(stored.external().into_iter().map(|external| {
-        (
-            cadmpeg_ir::codec_name!("f3d:external"),
-            NativeOption::Bool(Dimension::Literal(external)),
-        )
-    }));
+    options.insert(
+        cadmpeg_ir::codec_name!("f3d:external"),
+        NativeOption::Bool(Dimension::Literal(stored.external)),
+    );
     options
 }
 
@@ -389,11 +325,23 @@ fn flank_angle(stored: &DesignThreadConstruction) -> NativeOptions {
         .collect()
 }
 
-fn spec(
+/// The hand of a thread, which `hand_field` marks as inferred where the record
+/// does not settle it.
+fn hand(
     stored: &DesignThreadConstruction,
-    hand: Option<Hand>,
-    length: Option<ThreadLength>,
-) -> ThreadSpec {
+    scope: &DesignParameterScope,
+    hand_field: &'static str,
+    source: &mut Source<'_>,
+) -> Hand {
+    if stored.hand_assumed() {
+        source.mark(hand_field, Exactness::Inferred);
+    }
+    helix_hand::stated(stored, || {
+        helix_hand::paths(source.read.procedural_surfaces(scope))
+    })
+}
+
+fn spec(stored: &DesignThreadConstruction, hand: Hand, length: Option<ThreadLength>) -> ThreadSpec {
     let millimetres = |value| PositiveLength::new(value * MM_PER_CM).map(Dimension::Literal);
     ThreadSpec {
         standard: Some(StandardSize {
@@ -405,7 +353,7 @@ fn spec(
         minor_diameter: millimetres(stored.diameters.minor()),
         pitch_diameter: millimetres(stored.diameters.pitch()),
         pitch: millimetres(stored.pitch.get()),
-        hand,
+        hand: Some(hand),
         length,
         modeled: Some(Dimension::Literal(stored.modeled)),
         ..ThreadSpec::new()

@@ -7,18 +7,24 @@ use crate::design_v11::StateTailsIndex;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignScopePayload};
-use cadmpeg_ir::Exactness;
+use cadmpeg_f3d_native::records::feature::thread::DesignThreadOwners;
+use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 const FACES: DesignOperandRole = DesignOperandRole::ROLE_0X10;
 
+const OWNERS: DesignThreadOwners = DesignThreadOwners {
+    length_record_index: 30,
+    offset_record_index: 20,
+};
+
 pub(super) fn construction() -> DesignThreadConstruction {
     json::from_value(cadmpeg_core::json!({
-        "form": "standard_extended", "class": "6g", "designation_offset": 100,
+        "external": true, "class": "6g", "designation_offset": 100,
         "designation": "M10x1.5", "nominal_size_text": "10", "nominal_size": 10.0,
         "profile": "ISO Metric profile", "major_diameter": 1.0,
         "minor_diameter": 0.8, "pitch_diameter": 0.9, "pitch": 0.15,
-        "modeled": true, "angle": 60.0, "face_group_record_indices": [100],
-        "full_length": true, "extended": {"external": true, "right_handed": false}
+        "modeled": true, "angle": 60.0, "full_length": true,
+        "end": "high", "layout_assumed": false, "hand": "left", "face_group_record_indices": [100]
     }))
     .unwrap()
 }
@@ -39,6 +45,59 @@ fn stated_thread(stated: &Stated) -> &Thread {
 }
 
 #[test]
+fn the_length_of_a_thread_is_its_second_scalar_or_its_whole_faces() {
+    let mut stored = construction();
+    stored.full_length = false;
+    stored.owners = Some(OWNERS);
+    let stated = document(&stored).owners([(20, 0.0), (30, 1.2)]).stated();
+    assert!(stated.complete());
+    let spec = &stated_thread(&stated).spec;
+    assert_eq!(
+        spec.length,
+        PositiveLength::new(12.0).map(|length| ThreadLength::Blind(Dimension::Literal(length)))
+    );
+    let unowned = document(&stored).stated();
+    assert!(unowned.lost("the length"));
+    assert!(!unowned.noted(F3dLossCode::ThreadFullLengthAssumed));
+
+    let groups_alone = |stored: &DesignThreadConstruction| {
+        Document::new([referring(
+            scope(DesignScopePayload::Thread(Some(stored.clone()))),
+            &[100, 101],
+        )])
+        .groups([group(0, 100, &[101], FACES)])
+        .stated()
+    };
+    let unlisted = groups_alone(&stored);
+    assert!(unlisted.lost("the length"));
+    assert!(!unlisted.noted(F3dLossCode::ThreadFullLengthAssumed));
+    stored.owners = None;
+    let ownerless = groups_alone(&stored);
+    assert!(ownerless.complete());
+    assert!(ownerless.noted(F3dLossCode::ThreadFullLengthAssumed));
+    assert_eq!(
+        stated_thread(&ownerless).spec.length,
+        Some(ThreadLength::Full)
+    );
+    stored.owners = Some(OWNERS);
+
+    stored.full_length = true;
+    let full = document(&stored).owners([(20, 0.0), (30, 1.2)]).stated();
+    assert!(full.complete());
+    assert_eq!(stated_thread(&full).spec.length, Some(ThreadLength::Full));
+    stored.owners = None;
+
+    let whole = Document::new([referring(
+        scope(DesignScopePayload::Thread(Some(stored))),
+        &[100, 101],
+    )])
+    .groups([group(0, 100, &[101], FACES)])
+    .stated();
+    assert!(whole.complete());
+    assert_eq!(stated_thread(&whole).spec.length, Some(ThreadLength::Full));
+}
+
+#[test]
 fn a_thread_of_a_stored_length_states_the_end_that_it_is_measured_from() {
     let end = |stated: &Stated| {
         stated_thread(stated)
@@ -46,45 +105,37 @@ fn a_thread_of_a_stored_length_states_the_end_that_it_is_measured_from() {
             .get(&cadmpeg_ir::codec_name!("f3d:thread_end"))
             .cloned()
     };
-    let text = |end| {
-        let end = NonBlankString::new(end).unwrap();
-        Some(NativeOption::Text(Dimension::Literal(end)))
-    };
     let mut stored = construction();
+    stored.owners = Some(OWNERS);
     for (stored_end, name) in [
         (DesignThreadEnd::High, "high"),
         (DesignThreadEnd::Low, "low"),
     ] {
-        stored.extended.as_mut().unwrap().end = Some(stored_end);
-        stored.full_length = Some(true);
+        stored.end = stored_end;
+        stored.full_length = true;
         assert_eq!(end(&document(&stored).stated()), None);
-        stored.full_length = Some(false);
-        let stated = document(&stored).owners([(20, 0.0), (30, 1.2)]).stated();
-        assert!(stated.complete() && !stated.noted(F3dLossCode::ThreadEndAssumed));
-        assert_eq!(end(&stated), text(name));
-    }
-    stored.extended = None;
-    for (form, name) in [
-        (DesignThreadForm::Standard, "high"),
-        (DesignThreadForm::StandardOwnersLeading, "low"),
-        (DesignThreadForm::CompactOwnersLeading, "high"),
-        (DesignThreadForm::CompactOwnersTrailing, "low"),
-    ] {
-        stored.form = form;
-        let stated = document(&stored).owners([(20, 0.0), (30, 1.2)]).stated();
-        assert!(stated.complete() && stated.noted(F3dLossCode::ThreadEndAssumed));
-        assert_eq!(end(&stated), text(name));
+        stored.full_length = false;
+        for assumed in [false, true] {
+            stored.layout_assumed = assumed;
+            let stated = document(&stored).owners([(20, 0.0), (30, 1.2)]).stated();
+            assert!(stated.complete());
+            assert_eq!(stated.noted(F3dLossCode::ThreadEndAssumed), assumed);
+            let text = NonBlankString::new(name).unwrap();
+            assert_eq!(
+                end(&stated),
+                Some(NativeOption::Text(Dimension::Literal(text)))
+            );
+        }
     }
 }
 
 #[test]
 fn a_thread_that_names_a_hole_is_the_thread_of_the_hole() {
     let mut stored = construction();
-    stored.form =
-        DesignThreadForm::CompactExtended(cadmpeg_f3d_native::records::identity::Located {
-            value: std::num::NonZeroU32::new(10).unwrap(),
-            offset: 0,
-        });
+    stored.hole = Some(cadmpeg_f3d_native::records::identity::Located {
+        value: std::num::NonZeroU32::new(10).unwrap(),
+        offset: 0,
+    });
     let thread = |record| scope_at(DesignScopePayload::Thread(Some(stored.clone())), record);
     let document = |threads: &[u32]| {
         Document::new(
@@ -126,12 +177,11 @@ fn a_thread_that_names_a_hole_is_the_thread_of_the_hole() {
 #[test]
 fn a_hole_reports_a_thread_without_a_length() {
     let mut stored = construction();
-    stored.form =
-        DesignThreadForm::CompactExtended(cadmpeg_f3d_native::records::identity::Located {
-            value: std::num::NonZeroU32::new(10).unwrap(),
-            offset: 0,
-        });
-    stored.full_length = None;
+    stored.hole = Some(cadmpeg_f3d_native::records::identity::Located {
+        value: std::num::NonZeroU32::new(10).unwrap(),
+        offset: 0,
+    });
+    stored.full_length = false;
     let stated = Document::new([
         scope(DesignFeatureKind::Hole),
         scope_at(DesignScopePayload::Thread(Some(stored)), 40),
@@ -161,11 +211,10 @@ fn timeline_entry(
 #[test]
 fn a_thread_that_its_hole_states_is_no_scope_without_a_feature() {
     let mut stored = construction();
-    stored.form =
-        DesignThreadForm::CompactExtended(cadmpeg_f3d_native::records::identity::Located {
-            value: std::num::NonZeroU32::new(10).unwrap(),
-            offset: 0,
-        });
+    stored.hole = Some(cadmpeg_f3d_native::records::identity::Located {
+        value: std::num::NonZeroU32::new(10).unwrap(),
+        offset: 0,
+    });
     let idle_hole = scope(DesignFeatureKind::Hole);
     let idle_thread = scope_at(DesignScopePayload::Thread(Some(stored)), 40);
     let [hole, thread] =
@@ -342,14 +391,15 @@ fn a_thread_that_its_hole_states_is_no_scope_without_a_feature() {
 fn inch_table_physical_scalars_and_tpi_use_design_centimetres() {
     const EPS_MM: f64 = 1e-9;
     let construction: DesignThreadConstruction = json::from_value(cadmpeg_core::json!({
-        "form": "standard", "class": "2A", "designation_offset": 0,
+        "external": true, "class": "2A", "designation_offset": 0,
         "designation": "1/2-28 UNEF", "nominal_size_text": "0.5", "nominal_size": 0.5,
         "profile": "ANSI Unified Screw Threads", "major_diameter": 1.27,
         "minor_diameter": 1.1, "pitch_diameter": 1.2, "pitch": 2.54 / 28.0,
-        "modeled": false, "angle": 60.0, "face_group_record_indices": [10]
+        "modeled": false, "angle": 60.0, "full_length": true,
+        "end": "high", "layout_assumed": false, "hand": "right", "face_group_record_indices": [10]
     }))
     .unwrap();
-    let projected = spec(&construction, None, None);
+    let projected = spec(&construction, Hand::Right, None);
     for (actual, expected) in [
         (projected.major_diameter, 12.7),
         (projected.minor_diameter, 11.0),
@@ -364,13 +414,46 @@ fn inch_table_physical_scalars_and_tpi_use_design_centimetres() {
 }
 
 #[test]
+fn a_thread_states_its_side_and_notes_its_start() {
+    for external in [false, true] {
+        let mut stored = construction();
+        stored.external = external;
+        let stated = document(&stored).stated();
+        assert!(stated.complete());
+        assert_eq!(
+            stated_thread(&stated).native_options[&cadmpeg_ir::codec_name!("f3d:external")],
+            NativeOption::Bool(Dimension::Literal(external))
+        );
+        assert!(stated.native("f3d:flank_angle"));
+    }
+
+    let mut hole_thread = construction();
+    hole_thread.hole = Some(cadmpeg_f3d_native::records::identity::Located {
+        value: std::num::NonZeroU32::new(10).unwrap(),
+        offset: 0,
+    });
+    let hole = Document::new([
+        scope(DesignFeatureKind::Hole),
+        scope_at(DesignScopePayload::Thread(Some(hole_thread)), 40),
+    ]);
+    assert!(hole.stated().native("f3d:flank_angle"));
+
+    let mut offset_thread = construction();
+    offset_thread.full_length = false;
+    offset_thread.owners = Some(OWNERS);
+    let offset_stated = document(&offset_thread)
+        .owners([(20, 22.5), (30, 1.0)])
+        .stated();
+    assert!(offset_stated.lost("the start of the thread"));
+}
+
+#[test]
 fn a_hole_owns_the_adjacent_result_of_its_one_thread() {
     let mut stored = construction();
-    stored.form =
-        DesignThreadForm::CompactExtended(cadmpeg_f3d_native::records::identity::Located {
-            value: std::num::NonZeroU32::new(10).unwrap(),
-            offset: 0,
-        });
+    stored.hole = Some(cadmpeg_f3d_native::records::identity::Located {
+        value: std::num::NonZeroU32::new(10).unwrap(),
+        offset: 0,
+    });
     let mut hole = scope(DesignFeatureKind::Hole);
     let mut thread = scope_at(DesignScopePayload::Thread(Some(stored)), 40);
     for (scope, previous, state) in [(&mut hole, 1, 2), (&mut thread, 2, 3)] {
@@ -404,14 +487,12 @@ fn a_hole_owns_the_adjacent_result_of_its_one_thread() {
 #[test]
 fn the_thread_of_a_hole_charges_an_unread_length() {
     let mut stored = construction();
-    stored.form =
-        DesignThreadForm::CompactExtended(cadmpeg_f3d_native::records::identity::Located {
-            value: std::num::NonZeroU32::new(10).unwrap(),
-            offset: 0,
-        });
-    stored.full_length = None;
-    // A second face reference that no group of the thread holds keeps the
-    // length open.
+    stored.hole = Some(cadmpeg_f3d_native::records::identity::Located {
+        value: std::num::NonZeroU32::new(10).unwrap(),
+        offset: 0,
+    });
+    stored.full_length = false;
+    stored.owners = Some(OWNERS);
     let open = |stored: &DesignThreadConstruction| {
         let thread = referring(
             scope_at(DesignScopePayload::Thread(Some(stored.clone())), 40),
@@ -426,7 +507,7 @@ fn the_thread_of_a_hole_charges_an_unread_length() {
     };
     assert_eq!(hole.thread.as_ref().unwrap().length, None);
 
-    stored.full_length = Some(true);
+    stored.full_length = true;
     let stated = open(&stored);
     assert!(!stated.lost("the length of the thread"));
     let FeatureOperation::Hole(hole) = &stated.operation else {
@@ -464,35 +545,15 @@ fn a_hole_keeps_the_end_that_its_thread_of_a_set_length_is_measured_from() {
         )
         .unwrap()
     };
-    let unread = "the end that the thread is measured from";
-    for (form, stored_end, expected, assumed) in [
-        (
-            DesignThreadForm::CompactExtended(located),
-            Some(DesignThreadEnd::Low),
-            Some("low"),
-            true,
-        ),
-        (
-            DesignThreadForm::CompactExtended(located),
-            None,
-            None,
-            false,
-        ),
-        (
-            DesignThreadForm::Compact(Some(located)),
-            None,
-            Some("low"),
-            true,
-        ),
+    for (end, assumed, name) in [
+        (DesignThreadEnd::High, false, "high"),
+        (DesignThreadEnd::Low, true, "low"),
     ] {
         let mut stored = construction();
-        stored.form = form;
-        stored.full_length = None;
-        if matches!(form, DesignThreadForm::Compact(_)) {
-            stored.extended = None;
-        } else {
-            stored.extended.as_mut().unwrap().end = stored_end;
-        }
+        stored.hole = Some(located);
+        stored.full_length = false;
+        stored.end = end;
+        stored.layout_assumed = assumed;
         let thread = referring(
             scope_at(DesignScopePayload::Thread(Some(stored)), 40),
             &[41],
@@ -508,15 +569,9 @@ fn a_hole_keeps_the_end_that_its_thread_of_a_set_length_is_measured_from() {
             Some(ThreadLength::Blind(_))
         ));
         assert_eq!(
-            hole.native_options
-                .get(&cadmpeg_ir::codec_name!("f3d:thread_end")),
-            expected
-                .map(|end| {
-                    NativeOption::Text(Dimension::Literal(NonBlankString::new(end).unwrap()))
-                })
-                .as_ref()
+            hole.native_options[&cadmpeg_ir::codec_name!("f3d:thread_end")],
+            NativeOption::Text(Dimension::Literal(NonBlankString::new(name).unwrap()))
         );
-        assert_eq!(stated.lost(unread), expected.is_none());
         assert_eq!(stated.noted(F3dLossCode::ThreadEndAssumed), assumed);
     }
 }
@@ -602,9 +657,11 @@ fn add_helical_body(ir: &mut cadmpeg_ir::CadIr, key: &str, hand: Hand) -> cadmpe
     body
 }
 
-fn unstated_hand() -> DesignThreadConstruction {
+/// A record of an assumed layout that stores a right-handed flag.
+fn assumed_layout() -> DesignThreadConstruction {
     let mut stored = construction();
-    stored.extended.as_mut().unwrap().right_handed = None;
+    stored.layout_assumed = true;
+    stored.hand = Hand::Right;
     stored
 }
 
@@ -616,18 +673,17 @@ fn a_hand_read_from_the_helical_faces_is_inferred() {
             .iter()
             .any(|mark| mark.exactness == Exactness::Inferred && mark.field.ends_with(field))
     };
-    let mut alone = document(&unstated_hand());
+    let mut alone = document(&assumed_layout());
     add_helical_body(&mut alone.ir, "only", Hand::Left);
     let stated = alone.stated();
     assert_eq!(stated_thread(&stated).spec.hand, Some(Hand::Left));
     assert!(inferred(&stated, "value.spec.hand"), "{:?}", stated.marks);
 
-    let mut stored = unstated_hand();
-    stored.form =
-        DesignThreadForm::CompactExtended(cadmpeg_f3d_native::records::identity::Located {
-            value: std::num::NonZeroU32::new(10).unwrap(),
-            offset: 0,
-        });
+    let mut stored = assumed_layout();
+    stored.hole = Some(cadmpeg_f3d_native::records::identity::Located {
+        value: std::num::NonZeroU32::new(10).unwrap(),
+        offset: 0,
+    });
     let mut tapped = Document::new([
         scope(DesignFeatureKind::Hole),
         scope_at(DesignScopePayload::Thread(Some(stored)), 40),
@@ -646,7 +702,7 @@ fn a_hand_read_from_the_helical_faces_is_inferred() {
 
 #[test]
 fn a_thread_takes_its_hand_from_the_faces_of_its_own_bodies() {
-    let mut document = document(&unstated_hand());
+    let mut document = document(&assumed_layout());
     let own = add_helical_body(&mut document.ir, "own", Hand::Left);
     add_helical_body(&mut document.ir, "other", Hand::Right);
     document.records.design_parameter_scopes[0].output_bodies = vec![own];

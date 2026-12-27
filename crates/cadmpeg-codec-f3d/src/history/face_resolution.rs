@@ -336,7 +336,7 @@ pub(super) fn resolve_thread_face_by_transition<S: BuildHasher>(
     if !within.is_empty() {
         return sole(within).map(|face| (face, false));
     }
-    if construction.external() != Some(true) {
+    if !construction.external {
         return None;
     }
     sole(cylinders.iter().map(|(face, _)| *face).collect()).map(|face| (face, true))

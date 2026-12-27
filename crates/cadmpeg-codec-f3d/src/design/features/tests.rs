@@ -167,20 +167,18 @@ fn an_assembly_item_takes_the_name_of_its_relation_record() {
 #[test]
 fn the_items_after_a_thread_companion_move_on_with_the_scopes() {
     use cadmpeg_f3d_native::records::feature::scope::DesignScopePayload;
-    use cadmpeg_f3d_native::records::feature::thread::{
-        DesignThreadConstruction, DesignThreadForm,
-    };
+    use cadmpeg_f3d_native::records::feature::thread::DesignThreadConstruction;
 
     let mut construction: DesignThreadConstruction = json::from_value(cadmpeg_core::json!({
-        "form": "standard_extended", "class": "6H", "designation_offset": 100,
+        "external": false, "class": "6H", "designation_offset": 100,
         "designation": "M4x0.7", "nominal_size_text": "4", "nominal_size": 4.0,
         "profile": "ISO Metric profile", "major_diameter": 0.4,
         "minor_diameter": 0.33, "pitch_diameter": 0.36, "pitch": 0.07,
-        "modeled": false, "angle": 60.0, "face_group_record_indices": [],
-        "extended": {"external": false, "right_handed": true}
+        "modeled": false, "angle": 60.0, "full_length": true,
+        "end": "high", "layout_assumed": false, "hand": "right", "face_group_record_indices": []
     }))
     .unwrap();
-    construction.form = DesignThreadForm::CompactExtended(Located {
+    construction.hole = Some(Located {
         value: std::num::NonZeroU32::new(10).unwrap(),
         offset: 0,
     });

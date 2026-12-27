@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Thread constructions, forms, diameters and nominal sizes.
 
-use crate::layout::thread_compact_owned_scope_prefix as compact_owned;
-use crate::layout::thread_extended_scope_prefix as extended_prefix;
-use crate::layout::thread_owner_marked_scope_prefix as owner_prefix;
-use crate::layout::thread_standard_scope_prefix as direct_prefix;
 use crate::records::identity::Located;
+use cadmpeg_ir::design::options::Hand;
 use cadmpeg_ir::scalar::PositiveReal;
 use serde::{ser::SerializeStruct, Deserialize, Serialize, Serializer};
+use std::collections::HashSet;
 use std::num::NonZeroU32;
 
 cadmpeg_core::named_optional_field!(
@@ -20,10 +18,7 @@ cadmpeg_core::named_optional_field!(
     u32,
     "trailing_reference_record_index"
 );
-cadmpeg_core::named_optional_field!(deserialize_extended, DesignThreadExtended, "extended");
-cadmpeg_core::named_optional_field!(deserialize_full_length, bool, "full_length");
-cadmpeg_core::named_optional_field!(deserialize_right_handed, bool, "right_handed");
-cadmpeg_core::named_optional_field!(deserialize_end, DesignThreadEnd, "end");
+cadmpeg_core::named_optional_field!(deserialize_owners, DesignThreadOwners, "owners");
 
 /// The end of its cylindrical face that a Thread measures its offset and
 /// length from.
@@ -35,6 +30,7 @@ pub enum DesignThreadEnd {
 }
 
 impl DesignThreadEnd {
+    /// The end that the second byte of the construction marker states.
     pub const fn of_marker(byte: u8) -> Option<Self> {
         match byte {
             1 => Some(Self::High),
@@ -44,261 +40,22 @@ impl DesignThreadEnd {
     }
 }
 
-/// Fields that the extended Thread prefix and its construction state.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// The parameter-owner records that the trailer of a Thread scope names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct DesignThreadExtended {
-    /// Whether the thread is external rather than internal.
-    pub external: bool,
-    /// Whether the thread is right-handed.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_right_handed"
-    )]
-    pub right_handed: Option<bool>,
-    /// The end that the thread is measured from.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_end"
-    )]
-    pub end: Option<DesignThreadEnd>,
-}
-const SHORTEST_EXTENDED_CLASS_AND_COPY: usize = 10;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DesignThreadForm {
-    Standard,
-    Compact(Option<Located<NonZeroU32>>),
-    StandardLegacy,
-    CompactLegacy,
-    StandardCompact,
-    StandardExtended,
-    StandardOwnersLeading,
-    CompactOwnersLeading,
-    CompactOwnersTrailing,
-    CompactExtended(Located<NonZeroU32>),
+pub struct DesignThreadOwners {
+    /// Record index of the length owner, whose local ordinal is `1`.
+    pub length_record_index: u32,
+    /// Record index of the offset owner, whose local ordinal is `0`.
+    pub offset_record_index: u32,
 }
 
-impl DesignThreadForm {
-    pub const fn hole_reference(self) -> Option<Located<NonZeroU32>> {
-        match self {
-            Self::Compact(Some(reference)) | Self::CompactExtended(reference) => Some(reference),
-            _ => None,
-        }
-    }
-
-    pub fn designation_offset_holds(self, designation: u64, scope: u64, class: &str) -> bool {
-        let Some(delta) = designation
-            .checked_sub(scope)
-            .and_then(|delta| usize::try_from(delta).ok())
-        else {
-            return false;
-        };
-        let after_class = |class_at: usize| {
-            class
-                .encode_utf16()
-                .count()
-                .checked_mul(2)
-                .and_then(|width| class_at.checked_add(width))
-                == Some(delta)
-        };
-        let direct_or_owner = after_class(direct_prefix::LEN) || after_class(owner_prefix::LEN);
-        match self {
-            Self::CompactOwnersLeading | Self::CompactOwnersTrailing => {
-                after_class(compact_owned::LEN)
-            }
-            Self::CompactExtended(_) if direct_or_owner => true,
-            Self::StandardExtended | Self::CompactExtended(_) => {
-                delta >= extended_prefix::LEN + SHORTEST_EXTENDED_CLASS_AND_COPY
-            }
-            _ => direct_or_owner,
-        }
-    }
-
-    pub fn reference_count_holds(self, count: usize) -> bool {
-        count.is_multiple_of(2)
-            && match self {
-                Self::StandardExtended
-                | Self::StandardOwnersLeading
-                | Self::CompactOwnersLeading
-                | Self::CompactOwnersTrailing => count >= 4,
-                Self::CompactExtended(_) => count >= 4,
-                _ => count >= 2,
-            }
-    }
-
-    pub fn owner_ordinals(
-        self,
-        scope: &super::scope::DesignParameterScope,
-        owners: &[crate::records::parameters::DesignParameterOwner],
-    ) -> Option<(usize, usize)> {
-        let count = scope.reference_members().len();
-        match self {
-            Self::CompactOwnersTrailing => Some((count.checked_sub(2)?, count.checked_sub(1)?)),
-            Self::CompactExtended(_) | Self::CompactOwnersLeading | Self::StandardOwnersLeading => {
-                Some((0, 1))
-            }
-            Self::Standard | Self::StandardExtended => {
-                let mut locals = std::collections::HashMap::new();
-                for owner in scope.owners_among(owners) {
-                    cadmpeg_core::decode::insert_unique(
-                        &mut locals,
-                        owner.record_index(),
-                        owner.local_ordinal(),
-                    );
-                }
-                let ordinal_of = |local_ordinal: u32| {
-                    let mut ordinals = scope.reference_members().values().enumerate().filter_map(
-                        |(ordinal, index)| {
-                            (locals.get(index) == Some(&Some(local_ordinal))).then_some(ordinal)
-                        },
-                    );
-                    let ordinal = ordinals.next()?;
-                    ordinals.next().is_none().then_some(ordinal)
-                };
-                Some((ordinal_of(0)?, ordinal_of(1)?))
-            }
-            _ => None,
-        }
-    }
-
-    pub fn owners_hold(
-        self,
-        scope: &super::scope::DesignParameterScope,
-        owners: &[crate::records::parameters::DesignParameterOwner],
-        full_length: Option<bool>,
-    ) -> bool {
-        if !matches!(
-            self,
-            Self::StandardExtended
-                | Self::StandardOwnersLeading
-                | Self::CompactOwnersTrailing
-                | Self::CompactExtended(_)
-                | Self::CompactOwnersLeading
-        ) {
-            return true;
-        }
-        let Some((offset_ordinal, length_ordinal)) = self.owner_ordinals(scope, owners) else {
-            return false;
-        };
-        let owner_at = |ordinal| {
-            let index = scope.reference_members().values().nth(ordinal)?;
-            scope.sole_owner_at(*index, owners)
-        };
-        match (owner_at(offset_ordinal), owner_at(length_ordinal)) {
-            (Some(offset), Some(length)) => {
-                let offset_value = offset.evaluated_value().get();
-                let length_value = length.evaluated_value().get();
-                offset.local_ordinal() == 0
-                    && if matches!(
-                        self,
-                        Self::StandardExtended
-                            | Self::StandardOwnersLeading
-                            | Self::CompactExtended(_)
-                    ) {
-                        offset_value >= 0.0
-                    } else {
-                        offset_value == 0.0
-                    }
-                    && length.local_ordinal() == 1
-                    && (length_value > 0.0 || (full_length == Some(true) && length_value == 0.0))
-            }
-            _ => false,
-        }
-    }
-
-    pub fn extended_standard_face_groups(
-        references: &[u32],
-        owner_ordinals: (usize, usize),
-    ) -> Vec<u32> {
-        references
-            .iter()
-            .enumerate()
-            .filter(|(ordinal, _)| *ordinal != owner_ordinals.0 && *ordinal != owner_ordinals.1)
-            .map(|(_, reference)| *reference)
-            .step_by(2)
-            .collect()
-    }
-
-    pub fn scoped_face_groups(
-        self,
-        scope: &super::scope::DesignParameterScope,
-        owners: &[crate::records::parameters::DesignParameterOwner],
-    ) -> Vec<u32> {
-        let references = scope
-            .reference_members()
-            .values()
-            .copied()
-            .collect::<Vec<_>>();
-        match (self, self.owner_ordinals(scope, owners)) {
-            (Self::StandardExtended, Some(ordinals)) => {
-                Self::extended_standard_face_groups(&references, ordinals)
-            }
-            (Self::Standard, Some((offset, length))) => references
-                .iter()
-                .enumerate()
-                .filter(|(ordinal, _)| *ordinal != offset && *ordinal != length)
-                .map(|(_, reference)| *reference)
-                .take(1)
-                .collect(),
-            _ => self.face_groups(&references),
-        }
-    }
-
-    pub const fn face_reference_start(self) -> usize {
-        match self {
-            Self::CompactExtended(_) | Self::CompactOwnersLeading | Self::StandardOwnersLeading => {
-                2
-            }
-            _ => 0,
-        }
-    }
-
-    pub const fn has_standard_reference_table(&self) -> bool {
-        match self {
-            Self::Standard | Self::StandardLegacy | Self::StandardCompact => true,
-            Self::Compact(_)
-            | Self::CompactExtended(_)
-            | Self::CompactLegacy
-            | Self::CompactOwnersLeading
-            | Self::CompactOwnersTrailing
-            | Self::StandardExtended
-            | Self::StandardOwnersLeading => false,
-        }
-    }
-
-    pub fn face_groups(self, references: &[u32]) -> Vec<u32> {
-        match self {
-            Self::StandardExtended | Self::CompactOwnersTrailing => references
-                .len()
-                .checked_sub(2)
-                .and_then(|pairs| references.get(..pairs))
-                .unwrap_or_default()
-                .iter()
-                .step_by(2)
-                .copied()
-                .collect(),
-            _ if self.has_standard_reference_table() => {
-                references.first().copied().into_iter().collect()
-            }
-            _ => references
-                .iter()
-                .skip(self.face_reference_start())
-                .step_by(2)
-                .copied()
-                .collect(),
-        }
-    }
-}
-
-/// Exact form and size construction carried by a `Thread` scope.
+/// The construction that a `Thread` scope stores.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "DesignThreadConstructionWire")]
 pub struct DesignThreadConstruction {
-    /// Standard, compact, or legacy construction form.
-    pub form: DesignThreadForm,
+    /// Whether the thread is external rather than internal.
+    pub external: bool,
     /// Thread class, such as `6g`, `6H`, or `2B`.
     pub class: cadmpeg_core::text::NonBlankString,
     /// Byte offset of the designation LP-UTF16 field.
@@ -317,38 +74,86 @@ pub struct DesignThreadConstruction {
     pub modeled: bool,
     /// Thread profile angle between the flanks.
     pub angle: DesignThreadAngle,
-    /// Ordered counted face-selection groups referenced by the scope.
+    /// Whether the thread runs along the full face length.
+    pub full_length: bool,
+    /// The end that the thread is measured from.
+    pub end: DesignThreadEnd,
+    /// The Hole scope that the thread belongs to.
+    pub hole: Option<Located<NonZeroU32>>,
+    /// The length and offset owners.
+    pub owners: Option<DesignThreadOwners>,
+    /// Whether a member is read as in type version `5` in a record that does not
+    /// settle it (DR-142).
+    pub layout_assumed: bool,
+    /// The turning sense that the record stores.
+    pub hand: Hand,
+    /// The face-selection groups, in selection order.
     pub face_group_record_indices: Vec<u32>,
-    /// The full-length flag: whether the thread runs along the full face length.
-    pub full_length: Option<bool>,
-    /// Side and hand of an extended prefix.
-    pub extended: Option<DesignThreadExtended>,
 }
 
 impl DesignThreadConstruction {
-    pub fn external(&self) -> Option<bool> {
-        self.extended.as_ref().map(|value| value.external)
+    /// Whether the scope reference table lists each face-selection group that
+    /// the construction names, and the construction names each group once.
+    pub fn groups_hold(&self, scope: &super::scope::DesignParameterScope) -> bool {
+        let table = scope.reference_members();
+        let table = table.values().collect::<HashSet<_>>();
+        let mut groups = HashSet::new();
+        self.face_group_record_indices
+            .iter()
+            .all(|group| table.contains(group) && groups.insert(*group))
     }
 
-    pub fn end(&self) -> Option<DesignThreadEnd> {
-        if let Some(extended) = &self.extended {
-            return extended.end;
-        }
-        DesignThreadEnd::of_marker(match self.form {
-            DesignThreadForm::Standard
-            | DesignThreadForm::StandardLegacy
-            | DesignThreadForm::CompactLegacy
-            | DesignThreadForm::CompactOwnersLeading => 1,
-            DesignThreadForm::Compact(_)
-            | DesignThreadForm::StandardCompact
-            | DesignThreadForm::StandardExtended
-            | DesignThreadForm::StandardOwnersLeading
-            | DesignThreadForm::CompactOwnersTrailing
-            | DesignThreadForm::CompactExtended(_) => 2,
-        })
+    /// Whether `groups` are the face-selection groups that the construction
+    /// names, in any order.
+    pub fn names_the_groups(&self, groups: &[u32]) -> bool {
+        self.face_group_record_indices
+            .iter()
+            .collect::<HashSet<_>>()
+            == groups.iter().collect::<HashSet<_>>()
+    }
+
+    /// Whether the record does not settle the turning sense: in an assumed
+    /// layout, or for the helical faces of a thread with a Hole (DR-142).
+    pub fn hand_assumed(&self) -> bool {
+        self.layout_assumed || (self.modeled && self.hole.is_some())
+    }
+
+    /// Whether the scope reference table lists one pair for each face-selection
+    /// group and nothing else.
+    pub fn table_lists_groups_alone(&self, scope: &super::scope::DesignParameterScope) -> bool {
+        let groups = self.face_group_record_indices.len();
+        groups != 0 && groups.checked_mul(2) == Some(scope.reference_members().len())
+    }
+
+    /// Whether the scope reference table lists the two owners, and each has a
+    /// record of `scope` with the local ordinal and a value that its member
+    /// admits. A thread along the full face length can store length zero.
+    pub fn owners_hold(
+        &self,
+        scope: &super::scope::DesignParameterScope,
+        owners: &[crate::records::parameters::DesignParameterOwner],
+    ) -> bool {
+        let Some(named) = self.owners else {
+            return true;
+        };
+        let holds = |record_index, ordinal, zero_admitted: bool| {
+            let Some(owner) = scope.sole_owner_at(record_index, owners) else {
+                return false;
+            };
+            let value = owner.evaluated_value().get();
+            owner.local_ordinal() == ordinal
+                && (value > 0.0 || (zero_admitted && value >= 0.0))
+                && scope
+                    .reference_members()
+                    .values()
+                    .any(|listed| *listed == record_index)
+        };
+        holds(named.offset_record_index, 0, true)
+            && holds(named.length_record_index, 1, self.full_length)
     }
 }
 
+/// Positive finite thread diameters ordered from minor through pitch to major.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DesignThreadDiameters {
     major: PositiveReal,
@@ -357,6 +162,7 @@ pub struct DesignThreadDiameters {
 }
 
 impl DesignThreadDiameters {
+    /// Admit strictly ordered positive finite thread diameters.
     pub fn new(major: f64, minor: f64, pitch: f64) -> Option<Self> {
         let major = PositiveReal::new(major)?;
         let minor = PositiveReal::new(minor)?;
@@ -367,17 +173,21 @@ impl DesignThreadDiameters {
             pitch,
         })
     }
+    /// Physical major diameter in Design length units.
     pub fn major(self) -> f64 {
         self.major.get()
     }
+    /// Physical minor diameter in Design length units.
     pub fn minor(self) -> f64 {
         self.minor.get()
     }
+    /// Physical pitch diameter in Design length units.
     pub fn pitch(self) -> f64 {
         self.pitch.get()
     }
 }
 
+/// Original spelling of a finite positive nominal thread size.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DesignThreadNominalSize(String);
 
@@ -394,6 +204,8 @@ impl TryFrom<String> for DesignThreadNominalSize {
     }
 }
 
+/// The value of a positive finite decimal, or of a fraction `N/D` of two
+/// positive integers.
 fn nominal_size_value(text: &str) -> Option<f64> {
     let text = numbered_size_decimal(text).unwrap_or(text);
     let value = match text.split_once('/') {
@@ -407,6 +219,7 @@ fn nominal_size_value(text: &str) -> Option<f64> {
     (value.is_finite() && value > 0.0).then_some(value)
 }
 
+/// The decimal of a numbered inch size `D(#N)`.
 fn numbered_size_decimal(text: &str) -> Option<&str> {
     let (decimal, number) = text.strip_suffix(')')?.split_once("(#")?;
     if number.is_empty() || !number.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -434,16 +247,20 @@ impl DesignThreadNominalSize {
     }
 }
 
+/// Thread profile angle between the flanks, in degrees.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DesignThreadAngle(f64);
 
 impl DesignThreadAngle {
+    /// The 60-degree profile angle.
     pub const SIXTY: Self = Self(60.0);
 
+    /// Admit a finite angle strictly between zero and 180 degrees.
     pub fn new(degrees: f64) -> Option<Self> {
         (degrees.is_finite() && degrees > 0.0 && degrees < 180.0).then_some(Self(degrees))
     }
 
+    /// The angle in degrees.
     pub fn degrees(self) -> f64 {
         self.0
     }
@@ -455,35 +272,11 @@ impl Serialize for DesignThreadConstruction {
             .nominal_size
             .value()
             .ok_or_else(|| serde::ser::Error::custom("nominal_size_text is not a positive size"))?;
-        let (form, trailing_reference) = match &self.form {
-            DesignThreadForm::Standard => (DesignThreadFormWire::Standard, None),
-            DesignThreadForm::Compact(reference) => {
-                (DesignThreadFormWire::Compact, reference.as_ref())
-            }
-            DesignThreadForm::CompactExtended(reference) => {
-                (DesignThreadFormWire::CompactExtended, Some(reference))
-            }
-            DesignThreadForm::StandardLegacy => (DesignThreadFormWire::StandardLegacy, None),
-            DesignThreadForm::CompactLegacy => (DesignThreadFormWire::CompactLegacy, None),
-            DesignThreadForm::StandardCompact => (DesignThreadFormWire::StandardCompact, None),
-            DesignThreadForm::StandardExtended => (DesignThreadFormWire::StandardExtended, None),
-            DesignThreadForm::StandardOwnersLeading => {
-                (DesignThreadFormWire::StandardOwnersLeading, None)
-            }
-            DesignThreadForm::CompactOwnersLeading => {
-                (DesignThreadFormWire::CompactOwnersLeading, None)
-            }
-            DesignThreadForm::CompactOwnersTrailing => {
-                (DesignThreadFormWire::CompactOwnersTrailing, None)
-            }
-        };
         let mut fields = serializer.serialize_struct(
             "DesignThreadConstructionWire",
-            14 + if trailing_reference.is_some() { 2 } else { 0 }
-                + usize::from(self.full_length.is_some())
-                + usize::from(self.extended.is_some()),
+            18 + 2 * usize::from(self.hole.is_some()) + usize::from(self.owners.is_some()),
         )?;
-        fields.serialize_field("form", &form)?;
+        fields.serialize_field("external", &self.external)?;
         fields.serialize_field("class", self.class.as_str())?;
         fields.serialize_field("designation_offset", &self.designation_offset)?;
         fields.serialize_field("designation", self.designation.as_str())?;
@@ -496,45 +289,26 @@ impl Serialize for DesignThreadConstruction {
         fields.serialize_field("pitch_diameter", &self.diameters.pitch())?;
         fields.serialize_field("modeled", &self.modeled)?;
         fields.serialize_field("angle", &self.angle.degrees())?;
-        if let Some(reference) = trailing_reference {
-            fields.serialize_field("trailing_reference_record_index", &reference.value.get())?;
-            fields.serialize_field("trailing_reference_offset", &reference.offset)?;
+        fields.serialize_field("full_length", &self.full_length)?;
+        if let Some(hole) = &self.hole {
+            fields.serialize_field("trailing_reference_record_index", &hole.value.get())?;
+            fields.serialize_field("trailing_reference_offset", &hole.offset)?;
         }
+        if let Some(owners) = &self.owners {
+            fields.serialize_field("owners", owners)?;
+        }
+        fields.serialize_field("end", &self.end)?;
+        fields.serialize_field("layout_assumed", &self.layout_assumed)?;
+        fields.serialize_field("hand", &self.hand)?;
         fields.serialize_field("face_group_record_indices", &self.face_group_record_indices)?;
-        if let Some(full_length) = &self.full_length {
-            fields.serialize_field("full_length", full_length)?;
-        }
-        if let Some(extended) = &self.extended {
-            fields.serialize_field("extended", extended)?;
-        }
         fields.end()
     }
 }
 
 #[derive(Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum DesignThreadFormWire {
-    /// Standard prefix, construction marker, and trailer layout.
-    Standard,
-    /// Compact prefix, construction marker, and trailer layout.
-    Compact,
-    /// Standard prefix with the legacy construction marker.
-    StandardLegacy,
-    /// Compact prefix with the legacy construction marker.
-    CompactLegacy,
-    /// Standard prefix with the compact construction marker.
-    StandardCompact,
-    StandardExtended,
-    StandardOwnersLeading,
-    CompactOwnersLeading,
-    CompactOwnersTrailing,
-    CompactExtended,
-}
-
-#[derive(Serialize, Deserialize)]
 struct DesignThreadConstructionWire {
-    /// Standard, compact, or legacy construction form.
-    form: DesignThreadFormWire,
+    /// Whether the thread is external rather than internal.
+    external: bool,
     /// Thread class.
     class: String,
     /// Byte offset of the designation LP-UTF16 field.
@@ -559,7 +333,9 @@ struct DesignThreadConstructionWire {
     modeled: bool,
     /// Thread profile angle between the flanks, in degrees.
     angle: f64,
-    /// Record named by the reference-bearing compact trailer.
+    /// Whether the thread runs along the full face length.
+    full_length: bool,
+    /// Record index of the Hole scope that the thread belongs to.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -573,22 +349,22 @@ struct DesignThreadConstructionWire {
         deserialize_with = "deserialize_trailing_reference_offset"
     )]
     trailing_reference_offset: Option<u64>,
-    /// Ordered counted face-selection groups referenced by the scope.
+    /// The length and offset owners.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_owners"
+    )]
+    owners: Option<DesignThreadOwners>,
+    /// The end that the thread is measured from.
+    end: DesignThreadEnd,
+    /// Whether a member is read as in type version `5` in a record that does not
+    /// settle it (DR-142).
+    layout_assumed: bool,
+    /// The turning sense that the record stores.
+    hand: Hand,
+    /// The face-selection groups, in selection order.
     face_group_record_indices: Vec<u32>,
-    /// The full-length flag: whether the thread runs along the full face length.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_full_length"
-    )]
-    full_length: Option<bool>,
-    /// Side and hand of an extended prefix.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_extended"
-    )]
-    extended: Option<DesignThreadExtended>,
 }
 
 impl TryFrom<DesignThreadConstructionWire> for DesignThreadConstruction {
@@ -602,7 +378,7 @@ impl TryFrom<DesignThreadConstructionWire> for DesignThreadConstruction {
         {
             return Err("nominal_size must match nominal_size_text".into());
         }
-        let reference = match (
+        let hole = match (
             value.trailing_reference_record_index,
             value.trailing_reference_offset,
         ) {
@@ -617,36 +393,8 @@ impl TryFrom<DesignThreadConstructionWire> for DesignThreadConstruction {
                     .into(),
             ),
         };
-        let form = match (value.form, reference) {
-            (DesignThreadFormWire::Compact, reference) => DesignThreadForm::Compact(reference),
-            (DesignThreadFormWire::CompactExtended, Some(reference)) => {
-                DesignThreadForm::CompactExtended(reference)
-            }
-            (DesignThreadFormWire::CompactExtended, None) => {
-                return Err("compact_extended requires a trailing Hole reference".into());
-            }
-            (DesignThreadFormWire::Standard, None) => DesignThreadForm::Standard,
-            (DesignThreadFormWire::StandardLegacy, None) => DesignThreadForm::StandardLegacy,
-            (DesignThreadFormWire::CompactLegacy, None) => DesignThreadForm::CompactLegacy,
-            (DesignThreadFormWire::StandardCompact, None) => DesignThreadForm::StandardCompact,
-            (DesignThreadFormWire::StandardExtended, None) => DesignThreadForm::StandardExtended,
-            (DesignThreadFormWire::StandardOwnersLeading, None) => {
-                DesignThreadForm::StandardOwnersLeading
-            }
-            (DesignThreadFormWire::CompactOwnersLeading, None) => {
-                DesignThreadForm::CompactOwnersLeading
-            }
-            (DesignThreadFormWire::CompactOwnersTrailing, None) => {
-                DesignThreadForm::CompactOwnersTrailing
-            }
-            _ => {
-                return Err(
-                    "trailing_reference_record_index is only valid for compact form".into(),
-                );
-            }
-        };
         Ok(Self {
-            form,
+            external: value.external,
             class: cadmpeg_core::text::NonBlankString::new(value.class).ok_or("class must not be empty")?,
             designation_offset: value.designation_offset,
             designation: cadmpeg_core::text::NonBlankString::new(value.designation).ok_or("designation must not be empty")?,
@@ -658,9 +406,13 @@ impl TryFrom<DesignThreadConstructionWire> for DesignThreadConstruction {
             modeled: value.modeled,
             angle: DesignThreadAngle::new(value.angle)
                 .ok_or("angle must be finite and strictly between 0 and 180 degrees")?,
-            face_group_record_indices: value.face_group_record_indices,
             full_length: value.full_length,
-            extended: value.extended,
+            end: value.end,
+            hole,
+            owners: value.owners,
+            layout_assumed: value.layout_assumed,
+            hand: value.hand,
+            face_group_record_indices: value.face_group_record_indices,
         })
     }
 }

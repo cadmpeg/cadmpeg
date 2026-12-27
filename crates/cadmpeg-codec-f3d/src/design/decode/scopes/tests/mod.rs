@@ -24,6 +24,7 @@ mod marked_symmetric_revolve;
 mod move_scope_matrix;
 mod path_pattern_settings;
 mod surfaces;
+mod thread;
 mod typed_boolean_revolve;
 mod zero_body_frames;
 
