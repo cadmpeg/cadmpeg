@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0
+[package]
+name = "cadmpeg-brep"
+description = "Shared Open CASCADE BRep text and binary topology, geometry, and CADIR transfer parsers."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+keywords = ["cad", "brep", "occt", "geometry", "topology"]
+categories = ["encoding", "parser-implementations"]
+
+[dependencies]
+cadmpeg-core.workspace = true
+cadmpeg-ir.workspace = true
+
+[dev-dependencies]
+cadmpeg-test-features.workspace = true
+cadmpeg-test-support.workspace = true
+
+[lints]
+workspace = true

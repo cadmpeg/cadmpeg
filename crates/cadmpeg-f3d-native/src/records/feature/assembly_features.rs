@@ -8,7 +8,7 @@ use crate::layout::local_component_occurrence_leading_flag_body as leading_body;
 use crate::layout::local_component_occurrence_leading_flag_prefix as leading_prefix;
 use crate::layout::local_component_occurrence_prefix as fixed_prefix;
 use crate::layout::local_component_occurrence_sourced_prefix as sourced_prefix;
-use crate::records::identity::{Located, IDENTITY_MATRIX};
+use crate::records::identity::Located;
 use crate::records::mesh::{DesignGuidText, DesignOccurrenceKey, DesignRelaxedGuidText};
 use crate::records::references::DesignClassTag;
 use crate::records::sketch_placement::{placements_agree, SketchPlacementMatrix};
@@ -423,30 +423,16 @@ impl Serialize for DesignComponentInsertConstruction {
 impl TryFrom<DesignComponentInsertConstructionWire> for DesignComponentInsertConstruction {
     type Error = String;
     fn try_from(wire: DesignComponentInsertConstructionWire) -> Result<Self, Self::Error> {
-        let placement = match (wire.transform_offset, wire.carrier_transform_offset) {
-            (Some(offset), carrier_offset) => Some(DesignComponentInsertMatrix {
-                scope: Located {
-                    value: wire.transform,
-                    offset,
-                },
-                carrier_offset,
-            }),
-            (None, None) => {
-                if wire
-                    .transform
-                    .iter()
-                    .flatten()
-                    .zip(IDENTITY_MATRIX.iter().flatten())
-                    .any(|(value, identity)| value.to_bits() != identity.to_bits())
-                {
-                    return Err("transform must be identity when transform_offset is absent".into());
-                }
-                None
-            }
-            (None, Some(_)) => {
-                return Err("carrier_transform_offset requires transform_offset".into())
-            }
-        };
+        let placement = wire
+            .transform
+            .stored_at(wire.transform_offset)?
+            .map(|scope| DesignComponentInsertMatrix {
+                scope,
+                carrier_offset: wire.carrier_transform_offset,
+            });
+        if placement.is_none() && wire.carrier_transform_offset.is_some() {
+            return Err("carrier_transform_offset requires transform_offset".into());
+        }
         let occurrence_key = match (wire.occurrence_key, wire.occurrence_key_offset) {
             (Some(value), Some(offset)) => Some(Located { value, offset }),
             (None, None) => None,

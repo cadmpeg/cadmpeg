@@ -138,7 +138,7 @@ fn placement_ordered_owner_run(
         && (compact || table.len() == 9 + count)
         && additional_owners
             .iter()
-            .all(|owner| table.values().any(|value| *value == owner.record_index()))
+            .all(|owner| scope.names_record(owner.record_index()))
         && members_match_once(scope, owners)
 }
 
@@ -342,9 +342,10 @@ fn legacy_assembly_alignment(
         if as_built_421 {
             let exact = exact_legacy_as_built_421_alignment(bytes, scope, &lanes)?;
             let form = match exact_legacy_as_built_421_solved_frame(bytes, records, scope) {
-                Some(solved_frame) => DesignAssemblyAlignmentForm::SolvedOnly {
+                Some(solved_frame) => DesignAssemblyAlignmentForm::Solved {
                     solved_frame,
                     limits: Some(exact.limits),
+                    carriers: None,
                 },
                 None => DesignAssemblyAlignmentForm::LimitsOnly {
                     limits: exact.limits,

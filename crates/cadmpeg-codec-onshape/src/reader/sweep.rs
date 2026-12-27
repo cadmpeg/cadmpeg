@@ -12,6 +12,7 @@ use super::selection::{Entities, Profile};
 use super::sketch::{self, SolvedEntity, SolvedSketch};
 use super::{features, rows, text, topology, Mapping};
 
+const PATH_CONNECTION_TOLERANCE_MM: f64 = 1e-6;
 const PATH_CONNECTION_WORK_LIMIT: usize = 1_000_000;
 
 pub(super) fn validate_record(feature: &Value) -> Reading<()> {
@@ -140,7 +141,9 @@ fn order_path(
             Ok(endpoints(entity)?.map(|end| owner.frame.at(end)))
         })
         .collect::<Mapping<Vec<_>>>()?;
-    let tolerance = coordinate_roundoff(ends.iter().flatten().flatten().copied());
+    let tolerance = PATH_CONNECTION_TOLERANCE_MM.max(coordinate_roundoff(
+        ends.iter().flatten().flatten().copied(),
+    ));
     let mut joints = PointGrid::<[f64; 3], 3>::new(tolerance);
     let joints: Vec<_> = ends
         .into_iter()

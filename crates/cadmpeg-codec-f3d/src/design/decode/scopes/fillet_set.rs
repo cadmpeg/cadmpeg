@@ -93,12 +93,7 @@ pub(super) fn fillet_scope_prefix(
     }
     group_references
         .iter()
-        .all(|group| {
-            scope
-                .reference_members()
-                .values()
-                .any(|member| member == group)
-        })
+        .all(|group| scope.names_record(*group))
         .then_some(FilletScopePrefix {
             set_references,
             compatibility,

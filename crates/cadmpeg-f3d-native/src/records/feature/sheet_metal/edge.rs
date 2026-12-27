@@ -137,18 +137,7 @@ cadmpeg_core::named_optional_field!(deserialize_result_count, Located<u32>, "res
 
 impl DesignReferenceEdgeFlange {
     pub fn valid_for_scope(&self, scope: &super::super::scope::DesignParameterScope) -> bool {
-        let within = |offset: u64, width: u64| {
-            offset >= scope.byte_offset()
-                && offset
-                    .checked_add(width)
-                    .is_some_and(|end| end <= scope.reference_count_offset())
-        };
-        let member = |field: &Located<u32>| {
-            scope
-                .reference_members()
-                .values()
-                .any(|value| *value == field.value)
-        };
+        let within = |offset, width| scope.holds_field(offset, width);
         [
             self.bend_position.as_ref(),
             self.edge_count.as_ref(),
@@ -184,12 +173,12 @@ impl DesignReferenceEdgeFlange {
             ]
             .into_iter()
             .flatten()
-            .all(|field| member(field) && within(field.offset, 1))
+            .all(|field| scope.holds_reference(field))
             && self.edges.iter().all(|edge| {
                 [edge.wrapper.as_ref(), edge.group.as_ref()]
                     .into_iter()
                     .flatten()
-                    .all(|field| member(field) && within(field.offset, 1))
+                    .all(|field| scope.holds_reference(field))
                     && [
                         edge.first_owner.as_ref(),
                         edge.second_owner.as_ref(),
@@ -198,7 +187,7 @@ impl DesignReferenceEdgeFlange {
                     ]
                     .into_iter()
                     .flatten()
-                    .all(member)
+                    .all(|field| scope.names_record(field.value))
                     && match edge.wrapper_member_count.as_ref().map(|count| count.value) {
                         None | Some(two_offset_wrapper::MEMBER_COUNT_VALUE) => true,
                         Some(full_edge_wrapper::MEMBER_COUNT_VALUE) => edge.is_unbounded(),
@@ -209,7 +198,7 @@ impl DesignReferenceEdgeFlange {
                 result
                     .record
                     .as_ref()
-                    .is_none_or(|field| within(field.offset, 1))
+                    .is_none_or(|field| within(field.offset, 11))
                     && result.trailer.as_ref().is_none_or(|field| {
                         within(field.offset, 4)
                             && field.value == u32::from(ordinal + 1 < self.results.len())

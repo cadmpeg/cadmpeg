@@ -129,7 +129,7 @@ impl Joint {
             None | Some(Alignment::Nearest | Alignment::Native(_)) => {}
         }
         let shown = self.sense_axis()?;
-        Some(reversed(&self.placed_frames(placement)?, shown))
+        reversed(&self.placed_frames(placement)?, shown)
     }
 
     /// Whether `placement` holds the second frame of a joint that leaves no
@@ -149,7 +149,7 @@ impl Joint {
             && held
             && self
                 .placed_frames(placement)
-                .is_some_and(|frames| reversed(&frames, FrameAxis::X))
+                .is_some_and(|frames| reversed(&frames, FrameAxis::X) == Some(true))
     }
 
     fn sense_axis(&self) -> Option<FrameAxis> {
@@ -168,12 +168,27 @@ impl Joint {
 }
 
 const AXES: [FrameAxis; 3] = [FrameAxis::X, FrameAxis::Y, FrameAxis::Z];
+const AXIS_DOT_TOLERANCE: f64 = 1e-12;
 
 fn turns(motion: &JointMotion, axis: FrameAxis) -> bool {
     motion.leaves(DriveAxis::Rotation { axis }) != Some(false)
 }
 
-fn reversed([first, second]: &[Transform; 2], axis: FrameAxis) -> bool {
+/// Whether `axis` of `second` opposes `axis` of `first`, or `None` when the
+/// dot product is non-finite or perpendicular within [`AXIS_DOT_TOLERANCE`].
+pub fn frame_alignment(
+    first: &Transform,
+    second: &Transform,
+    axis: FrameAxis,
+) -> Option<Alignment> {
+    Some(if reversed(&[*first, *second], axis)? {
+        Alignment::Opposed
+    } else {
+        Alignment::Aligned
+    })
+}
+
+fn reversed([first, second]: &[Transform; 2], axis: FrameAxis) -> Option<bool> {
     let direction = |frame: &Transform| {
         let [x, y, z] = frame.affine_rows().map(|row| match axis {
             FrameAxis::X => row[0],
@@ -182,7 +197,11 @@ fn reversed([first, second]: &[Transform; 2], axis: FrameAxis) -> bool {
         });
         Vector3::new(x, y, z)
     };
-    direction(first).dot(direction(second)) < 0.0
+    let dot = direction(first).dot(direction(second));
+    if !dot.is_finite() || dot.abs() <= AXIS_DOT_TOLERANCE {
+        return None;
+    }
+    Some(dot < 0.0)
 }
 
 fn picks(input: &ConstructionInput) -> &[Picked] {

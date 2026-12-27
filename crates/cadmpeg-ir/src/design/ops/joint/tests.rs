@@ -257,3 +257,48 @@ fn a_range_holds_a_bound_and_is_not_reversed() {
         Err(Reversed)
     );
 }
+
+#[test]
+fn perpendicular_and_non_finite_frames_do_not_settle_opposed() {
+    let planar = moving(JointMotion::Planar { axis: FrameAxis::Z }, None, None);
+    let perpendicular = |id: &OccurrenceId| {
+        if id.as_str().ends_with("#a") {
+            return Some(Transform::identity());
+        }
+        Transform::affine([
+            [0.0, 0.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [-1.0, 0.0, 0.0, 0.0],
+        ])
+    };
+    assert_eq!(planar.opposed(perpendicular), None);
+
+    let big = Transform::affine([
+        [0.0, 0.0, 1e200, 0.0],
+        [0.0, 0.0, 1e200, 0.0],
+        [0.0, 0.0, 1e200, 0.0],
+    ])
+    .unwrap();
+    let opposing_big = Transform::affine([
+        [0.0, 0.0, 1e200, 0.0],
+        [0.0, 0.0, -1e200, 0.0],
+        [0.0, 0.0, 0.0, 0.0],
+    ])
+    .unwrap();
+    assert_eq!(frame_alignment(&big, &big, FrameAxis::Z), None);
+    assert_eq!(frame_alignment(&big, &opposing_big, FrameAxis::Z), None);
+    assert_eq!(
+        planar.opposed(|_| Some(big)),
+        None,
+        "dot product overflowing to infinity must return None"
+    );
+    assert_eq!(
+        planar.opposed(|id| Some(if id.as_str().ends_with("#a") {
+            big
+        } else {
+            opposing_big
+        })),
+        None,
+        "dot product canceling inf - inf to NaN must return None"
+    );
+}
