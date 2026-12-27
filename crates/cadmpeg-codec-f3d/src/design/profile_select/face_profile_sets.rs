@@ -54,8 +54,7 @@ use cadmpeg_f3d_native::records::feature::extrude::{
     DesignExtrudeOperation, DesignExtrudePrologue,
 };
 use cadmpeg_f3d_native::records::topology::{
-    construction::DesignConstructionOperandGroup, extrude_selection::DesignExtrudeOperandRole,
-    face::DesignFaceOperand,
+    extrude_selection::DesignExtrudeOperandRole, face::DesignFaceOperand,
 };
 
 const FACE_SAMPLE_GRID: u32 = 24;

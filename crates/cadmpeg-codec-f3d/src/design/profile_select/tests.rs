@@ -757,7 +757,7 @@ fn entity_selection_profile_requires_unique_profile_membership() {
     let operands = [operand(10, 0, 100), operand(11, 1, 200)];
     let resolution = EntitySelectionPathResolution {
         profile_curves: &[],
-        operands: &operands,
+        operands: Operands::held(&operands),
         placements: std::slice::from_ref(&placement),
         curve_identities: &curves,
         sketches: &sketches,
@@ -779,7 +779,7 @@ fn entity_selection_profile_requires_unique_profile_membership() {
     });
     let ambiguous_resolution = EntitySelectionPathResolution {
         profile_curves: &[],
-        operands: &operands,
+        operands: Operands::held(&operands),
         placements: std::slice::from_ref(&placement),
         curve_identities: &curves,
         sketches: &sketches,

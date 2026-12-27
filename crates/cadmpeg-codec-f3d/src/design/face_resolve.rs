@@ -391,7 +391,6 @@ fn collect_extrude_profile_group_operands(
                 let child_indices = collect_extrude_profile_group_operands(
                     ctx,
                     child,
-                    stream,
                     groups_by_record,
                     operands,
                     visited_groups,

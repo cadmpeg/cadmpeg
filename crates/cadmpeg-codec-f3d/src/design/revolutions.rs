@@ -16,7 +16,6 @@ use crate::design::feature_project::revolve::{
 use crate::design::profile_select::named_curves::named_curves;
 use crate::design::profile_select::SketchProfileResolution;
 use crate::design::scope_members::{Operands, ScopeGroups};
-use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::path_features::DesignRevolveConstruction;
 use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 use cadmpeg_f3d_native::records::feature::swept_selection::DesignAxisSense;

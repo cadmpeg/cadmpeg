@@ -417,7 +417,7 @@ fn mark_side_neighbor_selection(
     mut selection: GroupEdges,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> GroupEdges {
-    for operand in operands {
+    for operand in operands.iter() {
         if operand.scope_record_index == group.scope_record_index
             && native_stream(&operand.id) == native_stream(&group.id)
             && group
@@ -609,7 +609,6 @@ fn edge_group_with_transition_chain(
             .unwrap_or(GroupEdges::Unresolved)
         }
     };
-    let stream = native_stream(&group.id);
     let has_surface_patch_operand = members
         .iter()
         .flat_map(|member| operands.at(group, member.value))

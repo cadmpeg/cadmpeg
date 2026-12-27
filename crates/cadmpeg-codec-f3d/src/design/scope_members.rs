@@ -32,20 +32,20 @@ impl<'a> ScopeGroups<'a> {
         Self(held)
     }
 
-    pub(crate) fn at(
-        &self,
-        stream: Option<&str>,
+    pub(crate) fn at<'s>(
+        &'s self,
+        stream: Option<&'s str>,
         scope_record_index: u32,
-    ) -> &[&'a DesignConstructionOperandGroup] {
+    ) -> &'s [&'a DesignConstructionOperandGroup] {
         self.0
             .get(&(stream, scope_record_index))
             .map_or(&[], Vec::as_slice)
     }
 
-    pub(crate) fn of_scope(
-        &self,
-        scope: &DesignParameterScope,
-    ) -> &[&'a DesignConstructionOperandGroup] {
+    pub(crate) fn of_scope<'s>(
+        &'s self,
+        scope: &'s DesignParameterScope,
+    ) -> &'s [&'a DesignConstructionOperandGroup] {
         self.at(native_stream(&scope.id), scope.record_index)
     }
 }

@@ -933,7 +933,7 @@ pub(crate) fn primary_frames_given_up(
             frames,
             &mut given_up,
             cadmpeg_ir::unknown::part::Cause::Undecoded,
-            RecordFrame::new(&entry.name, 0, bytes.len()),
+            super::record::RecordFrame::new(&entry.name, 0, bytes.len()),
             format_args!("The record index of {}", entry.name),
         )?;
     }
