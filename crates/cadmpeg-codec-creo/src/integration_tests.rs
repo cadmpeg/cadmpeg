@@ -721,7 +721,7 @@ fn a_complete_rotation_frame_wins_over_a_coordinate_axis_frame() {
         .expect("surface parameter fields");
     assert_eq!(
         row["positional_cylinder_frame"]["length"],
-        serde_json::json!(3.5),
+        cadmpeg_core::json!(3.5),
         "{row:#?}"
     );
 }
