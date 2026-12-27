@@ -16,7 +16,7 @@ use cadmpeg_ir::units::FinitePoint2;
 use super::operand_places::of_root_sketch;
 use super::*;
 use crate::design_v11::body::tests::scope_at;
-use crate::test_support::origin_types::axis_row;
+use crate::test_support::origin_types::{axis_row, component_row, origin_design_types};
 
 const CODE: F3dLossCode = F3dLossCode::FeatureRevolveAxisStoredLineAssumed;
 
@@ -140,7 +140,12 @@ fn an_axis_selection_names_the_work_axis_that_its_identity_references() {
         let mut document = Document::new([revolution(&turn()), work_axis])
             .groups(groups())
             .entities([entity(111, 458, None)]);
-        document.records.design_types = vec![axis_row("f3d:Design/MetaStream.dat", 458)];
+        let meta_stream = "f3d:Design/MetaStream.dat";
+        document.records.design_types = origin_design_types(meta_stream, 40);
+        document.records.design_types.extend([
+            component_row(meta_stream, [1]),
+            axis_row(meta_stream, 458),
+        ]);
         for elsewhere in [false, true] {
             let scope = &mut document.records.design_parameter_scopes[0];
             scope.swept_selection.as_mut().unwrap().axis_stored = elsewhere;
