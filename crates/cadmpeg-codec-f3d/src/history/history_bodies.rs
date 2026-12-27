@@ -499,13 +499,8 @@ fn body_record_closure_from_lease(
     let mut incoming_containers: FastMap<i64, Vec<i64>> = FastMap::default();
     let mut incoming_attribs: FastMap<i64, Vec<i64>> = FastMap::default();
     for (&slot, &rev) in versions {
-        let key = archive.key_at_slot(rev, slot)?;
+        let key = archive.closed_key_at_slot(rev, slot, |to| versions.contains_key(&to))?;
         let meta = archive.meta(key)?;
-        for &target in archive.nonneg_refs(key) {
-            if !versions.contains_key(&target.get()) {
-                return None;
-            }
-        }
         match head_of(key) {
             "lump" | "region" => {
                 if let Some(owner) = ref_at(key, 5) {

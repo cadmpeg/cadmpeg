@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use crate::design::selection::{OccurrencePath, StepRef};
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use crate::products::{relist, InstanceBodies, ProductDefinition};
-use crate::queries::entities::{remove, upsert, ExtentIndex};
+use crate::queries::entities::{upsert, ExtentIndex};
 use crate::queries::state_view::ResolvedState;
 use crate::queries::EditError;
 use crate::CadIr;
@@ -75,7 +75,7 @@ impl CadIr {
         if leaving.is_empty() {
             return;
         }
-        remove(&mut self.geometry, leaving);
+        self.geometry.retain_records(&|id| !leaving.contains(id));
         self.design
             .names
             .entries_mut()
