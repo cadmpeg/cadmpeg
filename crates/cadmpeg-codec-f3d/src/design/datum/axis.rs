@@ -77,37 +77,28 @@ fn native_input(
         }),
         witness: position.map(|point| Witness {
             point: Some(point),
-            direction: None,
-            endpoints: None,
-            frame: None,
-            curves: Vec::new(),
-            surface: None,
-            body: None,
+            ..Witness::new()
         }),
         ..Picked::new(PickTarget::Native { within: None })
     };
     Some(ConstructionInput {
-        role: None,
         reference: Some(InputReference::Picks(OrderedSelection {
             at: Anchor::Input,
             picks: Picks::Named(Members::new(vec![pick]).ok()?),
             native: None,
         })),
-        value: None,
-        reversed: None,
+        ..ConstructionInput::new()
     })
 }
 
 fn unread_input() -> ConstructionInput {
     ConstructionInput {
-        role: None,
         reference: Some(InputReference::Picks(OrderedSelection {
             at: Anchor::Input,
             picks: Picks::Unread,
             native: None,
         })),
-        value: None,
-        reversed: None,
+        ..ConstructionInput::new()
     }
 }
 

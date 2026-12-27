@@ -1032,15 +1032,10 @@ fn historical_topology_retains_ordered_ownership_and_incidence() {
 
     let id = |slot| format!("f3d:brep:entity#{slot}");
     let mut brep = cadmpeg_asm::brep::AsmBrep::default();
-    brep.bodies.push(Body {
-        id: BodyId::mint(id(1)).expect("identity grammar"),
-        kind: BodyKind::Solid,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
+    brep.bodies.push(Body::new(
+        BodyId::mint(id(1)).expect("identity grammar"),
+        BodyKind::Solid,
+    ));
     brep.regions.push(Region::new(
         RegionId::mint(id(2)).expect("identity grammar"),
         BodyId::mint(id(1)).expect("identity grammar"),
@@ -1050,18 +1045,15 @@ fn historical_topology_retains_ordered_ownership_and_incidence() {
         ShellId::mint(id(3)).expect("identity grammar"),
         RegionId::mint(id(2)).expect("identity grammar"),
     ));
-    brep.faces.push(Face {
-        id: FaceId::mint(id(4)).expect("identity grammar"),
-        shell: ShellId::mint(id(3)).expect("identity grammar"),
-        surface: SurfaceId::mint(id(20)).expect("identity grammar"),
-        sense: Sense::Forward,
-        loops: cadmpeg_ir::topology::FaceLoops::unspecified(vec![
+    brep.faces.push(Face::new(
+        FaceId::mint(id(4)).expect("identity grammar"),
+        ShellId::mint(id(3)).expect("identity grammar"),
+        SurfaceId::mint(id(20)).expect("identity grammar"),
+        Sense::Forward,
+        cadmpeg_ir::topology::FaceLoops::unspecified(vec![
             LoopId::mint(id(5)).expect("identity grammar")
         ]),
-        name: None,
-        color: None,
-        tolerance: None,
-    });
+    ));
     brep.loops.push(Loop {
         id: LoopId::mint(id(5)).expect("identity grammar"),
         face: FaceId::mint(id(4)).expect("identity grammar"),
@@ -1073,32 +1065,30 @@ fn historical_topology_retains_ordered_ownership_and_incidence() {
             .expect("fixture ring admission"),
         ),
     });
-    brep.coedges.push(Coedge {
-        id: CoedgeId::mint(id(6)).expect("identity grammar"),
-        owner_loop: LoopId::mint(id(5)).expect("identity grammar"),
-        edge: EdgeId::mint(id(7)).expect("identity grammar"),
-        radial_next: CoedgeId::mint(id(6)).expect("identity grammar"),
-        sense: Sense::Forward,
-        pcurves: Vec::new(),
-        use_curve: None,
-    });
+    brep.coedges.push(Coedge::new(
+        CoedgeId::mint(id(6)).expect("identity grammar"),
+        LoopId::mint(id(5)).expect("identity grammar"),
+        EdgeId::mint(id(7)).expect("identity grammar"),
+        CoedgeId::mint(id(6)).expect("identity grammar"),
+        Sense::Forward,
+    ));
     brep.edges.push(Edge {
-        id: EdgeId::mint(id(7)).expect("identity grammar"),
-        carrier: cadmpeg_ir::topology::EdgeCarrier::unbounded(Some(
-            CurveId::mint(id(21)).expect("identity grammar"),
-        )),
         ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
             VertexId::mint(id(8)).expect("identity grammar"),
             VertexId::mint(id(9)).expect("identity grammar"),
         )),
-        tolerance: None,
+        ..Edge::new(
+            EdgeId::mint(id(7)).expect("identity grammar"),
+            cadmpeg_ir::topology::EdgeCarrier::unbounded(Some(
+                CurveId::mint(id(21)).expect("identity grammar"),
+            )),
+        )
     });
     for slot in [8, 9] {
-        brep.vertices.push(Vertex {
-            id: VertexId::mint(id(slot)).expect("identity grammar"),
-            point: PointId::mint(id(slot + 20)).expect("identity grammar"),
-            tolerance: None,
-        });
+        brep.vertices.push(Vertex::new(
+            VertexId::mint(id(slot)).expect("identity grammar"),
+            PointId::mint(id(slot + 20)).expect("identity grammar"),
+        ));
     }
 
     let topology = historical_topology(&brep)

@@ -93,16 +93,12 @@ fn follow_curves(document: &mut Document, follow: Follow) {
                 fixed: None,
             });
         document.sketches.entities.push(SketchEntity {
-            id: SketchEntityId::mint(format!("synthetic:test:sketch-entity#{record}")).unwrap(),
-            sketch: SketchId::mint("synthetic:test:sketch#path").unwrap(),
-            definition: EntityDefinition::Free(curve),
-            roles: Vec::new(),
-            construction: None,
-            centerline: None,
-            native: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
             native_ref: cadmpeg_ir::native::native_record_id(&native_id),
+            ..SketchEntity::new(
+                SketchEntityId::mint(format!("synthetic:test:sketch-entity#{record}")).unwrap(),
+                SketchId::mint("synthetic:test:sketch#path").unwrap(),
+                EntityDefinition::Free(curve),
+            )
         });
     }
     document.records.design_construction_operand_groups[0] =
