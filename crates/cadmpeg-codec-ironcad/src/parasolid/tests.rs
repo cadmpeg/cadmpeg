@@ -116,7 +116,9 @@ fn charted_triangle(
         .plane(100, [0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0])
         .plane(101, [0.0; 3], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0])
         .chart(81, (0.0, 1.0), error, &chart.map(|x| [x, 0.0, 0.0]))
-        .intersection(80, [100, 101], 81, (1, 1))
+        .intersection(80, [100, 101], 81, (82, 83))
+        .limit(82, b'L', [chart[0], 0.0, 0.0])
+        .limit(83, b'L', [chart[1], 0.0, 0.0])
         .planar_nurbs_curve(71, 72, 1, &pcurve, &knots, &[2, 2])
         .sp_curve(70, 100, 71);
     decode_nodes(&nodes)
@@ -143,20 +145,23 @@ fn probe_support_pcurves() {
         ([-0.01, 0.02], 1e-9, on(0.0, 0.01, 0.0), [0.01, 0.02]),
     ] {
         let decoded = charted_triangle(chart, error, pcurve, knots);
-        out += &format!(
-            "\n== {chart:?} {error} {pcurve:?} {knots:?}\n{:?}\n{:?}\n{:?}\n",
-            decoded.geometry.procedural_curves,
-            decoded
-                .geometry
-                .coedges
-                .iter()
-                .map(|c| &c.pcurves)
-                .collect::<Vec<_>>(),
-            decoded
-                .losses
-                .iter()
-                .map(|l| &l.message)
-                .collect::<Vec<_>>()
+        let _ = std::fmt::Write::write_fmt(
+            &mut out,
+            format_args!(
+                "\n== {chart:?} {error} {pcurve:?} {knots:?}\n{:?}\n{:?}\n{:?}\n",
+                decoded.geometry.procedural_curves,
+                decoded
+                    .geometry
+                    .coedges
+                    .iter()
+                    .map(|c| &c.pcurves)
+                    .collect::<Vec<_>>(),
+                decoded
+                    .losses
+                    .iter()
+                    .map(|l| &l.message)
+                    .collect::<Vec<_>>()
+            ),
         );
     }
     panic!("{out}");
