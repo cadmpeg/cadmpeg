@@ -82,11 +82,6 @@ fn construction_offsets(bytes: &[u8]) -> Option<ConstructionOffsets> {
             option: end.checked_add(slots::EDGE_SENSE),
         });
     }
-
-    fixed_construction_offsets(bytes)
-}
-
-fn fixed_construction_offsets(bytes: &[u8]) -> Option<ConstructionOffsets> {
     if has_slot_header(bytes, reference_plane_construction_current::SLOT_TAG) {
         Some(ConstructionOffsets {
             kind: reference_plane_construction_current::KIND,
@@ -467,28 +462,8 @@ fn stored_options(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> NativeOp
     let Some(offsets) = construction_offsets(object.bytes) else {
         return BTreeMap::new();
     };
-    let mut options = stored_options_at(cluster, types, &object, offsets, "");
-    if let Some(fixed) = fixed_construction_offsets(object.bytes).filter(|fixed| *fixed != offsets)
-    {
-        options.extend(stored_options_at(cluster, types, &object, fixed, "fixed-"));
-    }
-    options
-}
-
-fn stored_options_at(
-    cluster: &Cluster<'_>,
-    types: &TypeTable,
-    object: &Object<'_>,
-    offsets: ConstructionOffsets,
-    prefix: &str,
-) -> NativeOptions {
     let mut options = BTreeMap::new();
-    let key = |name| {
-        CodecName::new(
-            &cadmpeg_ir::codec_id!("solidedge"),
-            &format!("{prefix}{name}"),
-        )
-    };
+    let key = |name| CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), name);
     let selector_id = View::u32_le_at(object.bytes, offsets.kind);
     if let (Some(id), Some(key)) = (selector_id, key("plane-construction-selector-object")) {
         options.insert(
@@ -587,27 +562,7 @@ fn unread_construction(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Vec
     let Some(object) = cluster.object(id) else {
         return Vec::new();
     };
-    let offsets = construction_offsets(object.bytes);
-    let mut unread = unread_construction_at(cluster, types, &object, offsets);
-    if let Some(fixed) =
-        fixed_construction_offsets(object.bytes).filter(|fixed| Some(*fixed) != offsets)
-    {
-        for slot in unread_construction_at(cluster, types, &object, Some(fixed)) {
-            if !unread.contains(&slot) {
-                unread.push(slot);
-            }
-        }
-    }
-    unread
-}
-
-fn unread_construction_at(
-    cluster: &Cluster<'_>,
-    types: &TypeTable,
-    object: &Object<'_>,
-    offsets: Option<ConstructionOffsets>,
-) -> Vec<&'static str> {
-    let Some(offsets) = offsets else {
+    let Some(offsets) = construction_offsets(object.bytes) else {
         return vec!["construction slot header"];
     };
     let mut unread = Vec::new();

@@ -20,11 +20,11 @@ use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use super::{finite_point, REF_PLANE_CLASS};
+use crate::feature_list::sketch_id;
 use crate::feature_list::ListedIndex;
 use crate::layout::reference_plane_parent_slots as slots;
 use crate::proxy::{self, PROXY_CLASS};
 use crate::psm::{Cluster, Object, TypeTable};
-use crate::sketches::sketch_id;
 use crate::slots::{double_object, is, named, scalar_object, typed_one_slot};
 use crate::units::MM_PER_M;
 

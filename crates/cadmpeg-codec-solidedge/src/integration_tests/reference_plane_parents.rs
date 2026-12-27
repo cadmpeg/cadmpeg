@@ -775,7 +775,7 @@ fn moved_parent_parameters_keep_the_dependency_and_signed_offset() {
 }
 
 #[test]
-fn incomplete_and_duplicate_function_records_keep_the_stored_frame() {
+fn a_plane_without_one_function_name_uses_the_fixed_slots() {
     let slots = [(40, 10), (68, 1), (152, 11), (180, 12)];
     for case in 0..4 {
         let mut body = test_support::driven_plane_body([0.0, 0.0, 0.01], Z, X, &slots);
@@ -791,7 +791,13 @@ fn incomplete_and_duplicate_function_records_keep_the_stored_frame() {
         }
         let mut parts = measured(11.0, 0.01, 2.0);
         parts.push((20, PlanePart::RawPlane(body)));
-        decode_plane(&parts, 20).assert_stays();
+        let decoded = decode_plane(&parts, 20);
+        if case < 2 {
+            decoded.assert_stays();
+        } else {
+            assert_eq!(decoded.plane.inputs.len(), 1);
+            assert!((distance(&decoded.plane.inputs[0]) - 10.0).abs() < EPS_VALUE);
+        }
     }
 }
 
@@ -857,23 +863,22 @@ fn an_offset_without_a_typed_key_point_slot_follows_its_parent() {
 }
 
 #[test]
-fn named_constructions_keep_fixed_layout_native_values() {
+fn named_constructions_keep_native_values() {
     use cadmpeg_ir::design::names::CodecName;
     use cadmpeg_ir::design::options::NativeOption;
 
     let mut parts = measured(11.0, 0.01, 2.0);
     parts.push((20, plane([0.0, 0.0, 0.01], Z, X, 1, &MEASURED)));
     let decoded = decode_plane(&parts, 20);
-    for name in [
+    let key = CodecName::new(
+        &cadmpeg_ir::codec_id!("solidedge"),
         "plane-first-parent-object",
-        "fixed-plane-first-parent-object",
-    ] {
-        let key = CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), name).unwrap();
-        assert_eq!(
-            decoded.native_options.get(&key),
-            Some(&NativeOption::Integer(Dimension::Literal(1)))
-        );
-    }
+    )
+    .unwrap();
+    assert_eq!(
+        decoded.native_options.get(&key),
+        Some(&NativeOption::Integer(Dimension::Literal(1)))
+    );
 }
 
 #[test]

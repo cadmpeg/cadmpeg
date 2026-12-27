@@ -2518,9 +2518,8 @@ Coincident points, collinear triples and parallel intersection planes do
 not define the required construction. Unread operands, unsupported controls,
 and disagreement with the stored frame keep the stored placement and report
 `feature.plane-construction-assumed`, with the reason. Readable native values
-remain in native options. When the fixed and name-relative layouts differ,
-the fixed-layout values also remain under native keys with the `fixed-`
-prefix. A parallel offset from a reference plane uses the distance tolerance
+remain in native options. An object without one readable function name uses
+the fixed slot offsets below. A parallel offset from a reference plane uses the distance tolerance
 and normal-flip rule below for both operand layouts. It does not require a
 typed key-point slot; a key point that is present excludes it. Unread construction
 slots keep the stored frame. For types `11` and `12`, the origin within the
