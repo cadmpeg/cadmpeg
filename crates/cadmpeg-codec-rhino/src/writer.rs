@@ -344,6 +344,42 @@ fn brep_scopes(
     (scopes, splits)
 }
 
+/// Keeps the carriers and vertices that a 3DM brep stores, so that the others
+/// are named as left out: the vertex and pcurves of a loop without edges, the
+/// curve of a coedge use, the segments of a composite curve and the support of
+/// a pcurve.
+fn retain_stored(geometry: &mut cadmpeg_ir::document::Topology) {
+    let stored = (geometry.faces.iter().map(|face| face.surface.as_str()))
+        .chain(
+            (geometry.coedges.iter())
+                .flat_map(|coedge| coedge.pcurves.iter().map(|use_| use_.pcurve.as_str())),
+        )
+        .chain((geometry.edges.iter()).flat_map(|edge| {
+            let ends = edge.vertices().map(cadmpeg_ir::ids::VertexId::as_str);
+            ends.chain(edge.curve().map(cadmpeg_ir::ids::CurveId::as_str))
+        }))
+        .collect::<BTreeSet<_>>();
+    let is_stored = |id: &str| stored.contains(id);
+    geometry
+        .surfaces
+        .retain(|record| is_stored(record.id.as_str()));
+    geometry
+        .pcurves
+        .retain(|record| is_stored(record.id.as_str()));
+    geometry
+        .curves
+        .retain(|record| is_stored(record.id.as_str()));
+    geometry
+        .vertices
+        .retain(|record| is_stored(record.id.as_str()));
+    let points = (geometry.vertices.iter())
+        .map(|vertex| vertex.point.as_str())
+        .collect::<BTreeSet<_>>();
+    geometry
+        .points
+        .retain(|record| points.contains(record.id.as_str()));
+}
+
 fn brep_scope<'a>(
     ir: &CadIr,
     index: &BodyIndex<'a>,
@@ -360,6 +396,7 @@ fn brep_scope<'a>(
     let mut scoped = CadIr::empty();
     scoped.tolerances = ir.tolerances;
     scoped.geometry = index.part(faces.iter().map(|face| UsedRecord::Face(&face.id)));
+    retain_stored(&mut scoped.geometry);
     scoped.geometry.bodies.push(body.clone());
     let mut region = region.clone();
     if !region.stated_shells().eq(std::iter::once(shell)) {
