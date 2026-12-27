@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Regions with a spline on their boundary.
 
-use super::{block, body, lines, names, regions_between, sketch, Block};
+use super::{block, body, lines, names, regions_between, regions_with_names, sketch, Block};
 use crate::design::extrude_travel::{TravelEnd, TravelSides};
+use crate::design::profile_select::ring_names::RingNames;
 use crate::design::profiles::SketchProfileRegion;
 use crate::design::sketches::{SketchEntity, SketchGeometry};
 use crate::test_support::extrusion::travel;
@@ -71,4 +72,58 @@ fn a_region_with_a_spline_side_is_read_from_the_material_over_it() {
 #[test]
 fn material_that_changes_beyond_a_spline_side_refuses_the_region() {
     assert_eq!(cut(3.0), None);
+}
+
+/// How many regions the names rule out when a closed spline around a rectangle
+/// of 40 by `height` lies over air, beside a Cut through the middle cell.
+fn ruled_out_inside_spline(height: f64) -> Option<usize> {
+    let mut entities = super::cells();
+    let middle = ["bottom", "first", "second", "top"];
+    let named = entities
+        .iter()
+        .filter(|entity| {
+            middle
+                .iter()
+                .any(|name| entity.id().as_str().ends_with(name))
+        })
+        .map(|entity| (entity.id().clone(), entity.geometry.segment().unwrap()))
+        .collect();
+    let poles = [
+        (0.0, 0.0),
+        (40.0, 0.0),
+        (40.0, height),
+        (0.0, height),
+        (0.0, 0.0),
+    ]
+    .map(|(u, v)| Point2::new(10.0 + u, 10.0 + v));
+    let whole = 80.0 + 2.0 * height;
+    let knots = vec![0.0, 0.0, 40.0, 40.0 + height, 80.0 + height, whole, whole];
+    let spline = PcurveNurbs::from_lanes(1, knots, poles.to_vec(), None, false).unwrap();
+    let id = SketchEntityId::mint("synthetic:test:curve#spline").unwrap();
+    entities.push(SketchEntity::new(
+        id.clone(),
+        sketch().id,
+        SketchGeometry::Curve(PlanarCurve::Nurbs(spline)),
+    ));
+    let rings = RingNames::new(named, [id].into_iter().collect());
+    let [first, last] = [[0.0, 1.0], [2.0, 3.0]].map(|x| block(11, x, -1.0, 2.0));
+    let last = Block { slot: 13, ..last };
+    let states = [
+        &[first, block(12, [1.0, 2.0], -1.0, 2.0), last][..],
+        &[first, last],
+    ]
+    .map(|blocks| (body(blocks), Vec::new()));
+    let through = travel(
+        DesignExtrudeOperation::Cut,
+        TravelSides::One(TravelEnd::ThroughAll),
+    );
+    regions_with_names(&entities, states, &through, Some(&rings)).map(|(_, ruled_out)| ruled_out)
+}
+
+/// The chords of the spline cut its corners by more than a quarter of the half
+/// width of the narrow region, so no point of that region is read.
+#[test]
+fn a_region_too_narrow_for_its_chords_is_not_without_work() {
+    assert_eq!(ruled_out_inside_spline(20.0), Some(1));
+    assert_eq!(ruled_out_inside_spline(1.0), None);
 }
