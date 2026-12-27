@@ -51,8 +51,8 @@ fn line(origin: Point2, direction: Point2) -> cadmpeg_ir::geometry::pcurve::Pcur
 
 #[test]
 fn a_b_surface_support_evaluates_where_surface_point_does() {
-    use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
     use cadmpeg_ir::geometry::SurfaceGeometry;
+    use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let rows = [
         [[0.0, 0.0, 0.0], [0.0, 30.0, 5.0]],
@@ -121,7 +121,7 @@ fn a_span_over_several_b_surface_pieces_is_not_resolved() {
 
 #[test]
 fn a_fit_resolves_a_ridge_narrower_than_its_samples() {
-    use crate::xt::emitted::fit::{fit_curve, FIT_TOLERANCE_MM};
+    use crate::xt::emitted::fit::{FIT_TOLERANCE_MM, fit_curve};
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let surface = ridged();
     let pcurve = line(Point2::new(0.0, 0.5), Point2::new(1.0, 0.0));
