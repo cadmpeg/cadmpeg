@@ -215,9 +215,7 @@ impl<'a> RecordIndex<'a> {
             .types
             .iter()
             .enumerate()
-            .filter(|(_, row)| {
-                row.module == module && row.type_guid.as_str().eq_ignore_ascii_case(type_guid)
-            })
+            .filter(|(_, row)| row.module == module && row.is_type(type_guid))
             .map(|(ordinal, _)| ordinal)
             .collect::<Vec<_>>();
         let registered = rows
