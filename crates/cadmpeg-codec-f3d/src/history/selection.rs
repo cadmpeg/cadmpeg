@@ -1128,15 +1128,12 @@ pub(crate) fn bind_circular_pattern_axes(
             continue;
         };
         *resolved = None;
-        let ids = [*persistent_identity]
-            .into_iter()
-            .chain(snapshot_edge_identity_revision(
-                *persistent_identity,
-                history,
-            ));
+        let revision = snapshot_edge_identity_revision(*persistent_identity, history);
+        let ids = [*persistent_identity].into_iter().chain(revision);
         let identities = HistoricalIdentityIndex::build(std::slice::from_ref(history), ids);
         let mut axes = historical_pattern_identity_axes(
             *persistent_identity,
+            revision,
             &identities,
             history,
             input_state_id,
@@ -1157,17 +1154,14 @@ pub(crate) fn bind_circular_pattern_axes(
 
 pub(super) fn historical_pattern_identity_axes(
     identity: u64,
+    revision: Option<u64>,
     identities: &HistoricalIdentityIndex,
     history: &AsmHistory,
     input_state_id: Option<i64>,
 ) -> Vec<cadmpeg_f3d_native::records::recipes::DesignAxis> {
-    let selection = identities.selection_identity_kind(identity).or_else(|| {
-        let revision = snapshot_edge_identity_revision(identity, history)?;
-        identities.selection_identity_kind(revision).or_else(|| {
-            HistoricalIdentityIndex::build(std::slice::from_ref(history), [revision])
-                .selection_identity_kind(revision)
-        })
-    });
+    let selection = identities
+        .selection_identity_kind(identity)
+        .or_else(|| identities.selection_identity_kind(revision?));
     let Some((kind, entity_ref, state_ids)) = selection else {
         return Vec::new();
     };

@@ -7,9 +7,7 @@ use super::brep_source::{
 };
 use super::face_boundaries::face_boundary_contexts_for_slots;
 use super::topology_cache::TopologyQueryCache;
-use super::{
-    EPS_HISTORY_CYCLIC_POINT_SUBSEQUENCE_E12, EPS_HISTORY_RESOLVE_THREAD_FACE_BY_TRANSITION_E9,
-};
+use super::{EPS_HISTORY_CYCLIC_POINT_SUBSEQUENCE_E12, EPS_HISTORY_SURFACE_RADIUS_E9};
 use cadmpeg_f3d_native::history_records::body_index::CompleteBodyIndex;
 use cadmpeg_f3d_native::history_records::fast_map::FastSet;
 use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, AsmHistory};
@@ -180,6 +178,14 @@ pub(super) fn resolve_draft_face_by_surface_transition(
     changed
 }
 
+fn surface_radius_tolerance(scale: f64) -> f64 {
+    EPS_HISTORY_SURFACE_RADIUS_E9 * (1.0 + scale.abs())
+}
+
+fn same_surface_radius(expected: f64, radius: f64) -> bool {
+    (expected - radius).abs() <= surface_radius_tolerance(expected.abs().max(radius.abs()))
+}
+
 pub(super) fn resolve_pattern_face_by_surface_radius<S: BuildHasher>(
     candidates: &[cadmpeg_ir::ids::FaceId],
     preceding: &cadmpeg_f3d_native::history_records::AsmHistoricalTopology,
@@ -216,9 +222,7 @@ pub(super) fn resolve_pattern_face_by_surface_radius<S: BuildHasher>(
         }
         match result_radius {
             None => result_radius = Some(radius),
-            Some(expected)
-                if (expected - radius).abs()
-                    <= super::fillet_blends::FILLET_BLEND_RADIUS_TOLERANCE => {}
+            Some(expected) if same_surface_radius(expected, radius) => {}
             Some(_) => return None,
         }
     }
@@ -239,9 +243,8 @@ pub(super) fn resolve_pattern_face_by_surface_radius<S: BuildHasher>(
             (radii.next().is_none()
                 && radius.radius.is_finite()
                 && radius.radius > 0.0
-                && (radius.radius - result_radius).abs()
-                    <= super::fillet_blends::FILLET_BLEND_RADIUS_TOLERANCE)
-                .then_some(binding.entity)
+                && same_surface_radius(result_radius, radius.radius))
+            .then_some(binding.entity)
         });
     let face = matches.next()?;
     matches.next().is_none().then_some(face)
@@ -292,7 +295,7 @@ pub(super) fn resolve_thread_face_by_transition<S: BuildHasher>(
     if !minimum_radius.is_finite() || !maximum_radius.is_finite() {
         return None;
     }
-    let tolerance = EPS_HISTORY_RESOLVE_THREAD_FACE_BY_TRANSITION_E9 * (1.0 + maximum_radius.abs());
+    let tolerance = surface_radius_tolerance(maximum_radius);
     let cylinders = topology
         .faces
         .iter()

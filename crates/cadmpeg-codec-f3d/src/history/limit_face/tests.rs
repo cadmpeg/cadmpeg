@@ -207,7 +207,8 @@ fn limit_after(
             linear_tolerance: 1.0e-8,
             angular_tolerance: 1.0e-9,
         },
-    );
+    )
+    .unwrap();
     let mut charged = OwnNameFace::charge(&own_names, &operands);
     charged.extend(BoundFace::charge(&bound_faces, &operands));
     let [operand] = operands;
@@ -428,7 +429,8 @@ fn start_at_face_recovers_start_point_for_stored_cap_support() {
             linear_tolerance: 1.0e-8,
             angular_tolerance: 1.0e-9,
         },
-    );
+    )
+    .unwrap();
     let mut charged = OwnNameFace::charge(&own_names, &operands);
     charged.extend(BoundFace::charge(&bound_faces, &operands));
     let codes = charged

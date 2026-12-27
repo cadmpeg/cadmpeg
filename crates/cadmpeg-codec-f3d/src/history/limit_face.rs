@@ -4,7 +4,9 @@
 //! and charge a bound face that they do not support alone.
 
 use super::body_closures::stable_ref;
-use super::extrude_target::{changed_faces, exact_plane, profile_frame, sweep_with_start, Inputs};
+use super::extrude_target::{
+    changed_faces, exact_plane, profile_frame, start_face_slot, sweep_with_start, Inputs,
+};
 use super::face_boundaries::face_changes_across_state_chain;
 use super::face_operand_history::{FaceNames, OwnNameFace};
 use super::face_recipe::{own_name::named_faces, FaceRecipeIndex, MAX_FACE_RECIPE_MATCH_WORK};
@@ -13,9 +15,11 @@ use crate::design::extrusions::Extrusion;
 use crate::design::sketches::Sketch;
 use crate::loss::F3dLossCode;
 use cadmpeg_core::decode::WorkBudget;
+use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::fast_map::FastSet;
 use cadmpeg_f3d_native::history_records::{AsmHistoricalPlane, AsmHistoricalTopology};
 use cadmpeg_f3d_native::records::feature::scope_layout::sole;
+use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -71,8 +75,7 @@ pub(super) fn bound_face_loss(operand: &str, bound: i64, own: i64) -> LossNote {
     ))
 }
 
-struct Limit<'a> {
-    group: &'a str,
+struct Limit {
     offset: Offset,
     travel: Option<(Point3, Vector3)>,
     start: bool,
@@ -128,13 +131,13 @@ impl StateChange<'_> {
             .any(|(_, distance)| distance.abs() <= self.linear_tolerance)
     }
 
-    fn supports_alone(&self, limit: &Limit<'_>, face: i64, other: i64) -> bool {
+    fn supports_alone(&self, limit: &Limit, face: i64, other: i64) -> bool {
         [Along::Outward, Along::Travel]
             .into_iter()
             .all(|along| self.supports_alone_along(limit, along, face, other))
     }
 
-    fn supports_alone_along(&self, limit: &Limit<'_>, along: Along, face: i64, other: i64) -> bool {
+    fn supports_alone_along(&self, limit: &Limit, along: Along, face: i64, other: i64) -> bool {
         let (Ok(Some(other_plane)), Ok(plane)) = (
             self.limit_plane(other, limit.offset, along),
             self.limit_plane(face, limit.offset, along),
@@ -160,162 +163,152 @@ pub(crate) fn bind(
     extrusions: &[Extrusion<'_>],
     sketches: &[Sketch],
     input: &mut Inputs<'_>,
-) -> Vec<BoundFace> {
+) -> Result<Vec<BoundFace>, CodecError> {
     let mut kept = Vec::new();
     for extrusion in extrusions {
-        for limit in limits(extrusion, sketches, input) {
-            bind_limit(extrusion, &limit, input, &mut kept);
+        let travel = &extrusion.travel;
+        let mut raw = Vec::new();
+        if let TravelStart::Faces { group, offset } = &travel.start {
+            raw.push((group.as_str(), true, Some(*offset), false));
         }
-    }
-    kept
-}
-
-fn limits<'a>(
-    extrusion: &'a Extrusion<'_>,
-    sketches: &[Sketch],
-    input: &Inputs<'_>,
-) -> Vec<Limit<'a>> {
-    let travel = &extrusion.travel;
-    let mut limits = Vec::new();
-    let mut start_face = None;
-    if let TravelStart::Faces { group, offset } = &travel.start {
-        limits.push(Limit {
-            group,
-            offset: if *offset == 0.0 {
-                Offset::None
-            } else {
-                Offset::Outward(*offset)
-            },
-            travel: None,
-            start: true,
-        });
-        if let Some(group) = sole(input.groups.iter().filter(|held| held.id == *group)) {
-            if let [member] = group.members() {
-                let stream = cadmpeg_f3d_native::ids::native_stream(&group.id);
-                if let Some(operand) = sole(input.operands.iter().filter(|operand| {
-                    operand.scope_record_index == group.scope_record_index
-                        && operand.group_record_index() == Some(group.record_index)
-                        && operand.record_index() == member.value
-                        && cadmpeg_f3d_native::ids::native_stream(&operand.id) == stream
-                })) {
-                    if let [slot] = operand.resolved_face_slots.as_slice() {
-                        start_face = Some(*slot);
-                    }
-                }
+        let mut push_end = |end: &TravelEnd, sole: bool| {
+            if let TravelEnd::Faces { group, offset } = end {
+                raw.push((group.as_str(), false, *offset, sole));
             }
+        };
+        match &travel.sides {
+            TravelSides::One(only) => push_end(only, true),
+            TravelSides::Two(first, second) => {
+                push_end(first, false);
+                push_end(second, false);
+            }
+            TravelSides::Symmetric(_) | TravelSides::Unread => {}
         }
-    }
-    let frame = profile_frame(&extrusion.profile, sketches);
-    let before = start_face.and_then(|_| {
-        let state = super::face_selections::scope_selection_state(
+        let qualifying: Vec<_> = raw
+            .into_iter()
+            .filter_map(|(id, start, offset, is_sole)| {
+                let group = sole(input.groups.iter().filter(|group| group.id == id))?;
+                let stream = cadmpeg_f3d_native::ids::native_stream(&group.id);
+                input
+                    .operands
+                    .iter()
+                    .any(|operand| is_member(operand, group, stream))
+                    .then_some((group, start, offset, is_sole))
+            })
+            .collect();
+        if qualifying.is_empty() {
+            continue;
+        }
+        let Some(state) = super::face_selections::scope_selection_state(
             extrusion.scope,
             input.scope_histories,
             input.histories,
             |_, _| true,
-        )?;
+        ) else {
+            continue;
+        };
         let history = &input.histories[state.history];
-        history.topology(&history.states()[state.previous])
-    });
-    let sweep = frame.and_then(|frame| {
-        if let Some(before) = before.as_deref() {
-            sweep_with_start(travel, &frame, before, start_face, input.angular_tolerance)
+        let current = &history.states()[state.state];
+        let previous = &history.states()[state.previous];
+        let Some(before) = history.topology(previous) else {
+            continue;
+        };
+        let states = face_changes_across_state_chain(history, current, previous.state_id)
+            .zip(changed_faces(history, current, previous))
+            .zip(history.topology(current))
+            .map(|((changed, touched), after)| StateChange {
+                before: &before,
+                changed,
+                caps: touched
+                    .into_iter()
+                    .filter_map(|face| exact_plane(&after, face)?.point_normal())
+                    .collect(),
+                linear_tolerance: input.linear_tolerance,
+                angular_tolerance: input.angular_tolerance,
+            });
+        let (frame, sweep) = if qualifying.iter().any(|&(_, start, _, _)| !start) {
+            let frame = profile_frame(&extrusion.profile, sketches);
+            let start_face = start_face_slot(
+                travel,
+                extrusion.scope,
+                input.groups,
+                input.operands,
+                current,
+            )?;
+            let sweep = frame.and_then(|frame| {
+                sweep_with_start(travel, &frame, &before, start_face, input.angular_tolerance)
+            });
+            (frame, sweep)
         } else {
-            travel.sweep(&frame)
-        }
-    });
-    let mut end = |end: &'a TravelEnd, sole: bool| {
-        if let TravelEnd::Faces { group, offset } = end {
-            limits.push(Limit {
-                group,
-                offset: match *offset {
-                    None => Offset::Unread,
-                    Some(0.0) => Offset::None,
-                    Some(distance) => Offset::End {
+            (None, None)
+        };
+        for (group, start, offset, is_sole) in qualifying {
+            let limit = Limit {
+                offset: match (start, offset) {
+                    (true, Some(0.0)) | (false, Some(0.0)) => Offset::None,
+                    (true, Some(distance)) => Offset::Outward(distance),
+                    (_, None) => Offset::Unread,
+                    (false, Some(distance)) => Offset::End {
                         distance,
                         profile_normal: frame
                             .and_then(|frame| UnitVector3::normalized(frame.normal.get())),
-                        travel: sweep.map(|(direction, _)| direction).filter(|_| sole),
+                        travel: sweep.map(|(direction, _)| direction).filter(|_| is_sole),
                     },
                 },
                 travel: sweep
-                    .and_then(|(direction, start)| Some((start?, direction)))
-                    .filter(|_| sole),
-                start: false,
-            });
+                    .and_then(|(direction, origin)| Some((origin?, direction)))
+                    .filter(|_| !start && is_sole),
+                start,
+            };
+            bind_limit(
+                group,
+                &limit,
+                &before,
+                states.as_ref(),
+                input.operands,
+                input.own_names,
+                &mut kept,
+            );
         }
-    };
-    match &travel.sides {
-        TravelSides::One(only) => end(only, true),
-        TravelSides::Two(first, second) => {
-            end(first, false);
-            end(second, false);
-        }
-        TravelSides::Symmetric(_) | TravelSides::Unread => {}
     }
-    limits
+    Ok(kept)
+}
+
+fn is_member(
+    operand: &DesignFaceOperand,
+    group: &DesignConstructionOperandGroup,
+    stream: Option<&str>,
+) -> bool {
+    operand.scope_record_index == group.scope_record_index
+        && operand.group_record_index() == Some(group.record_index)
+        && cadmpeg_f3d_native::ids::native_stream(&operand.id) == stream
+        && operand.resolved_active_face.is_none()
+        && operand.resolved_face_slots.len() == 1
+        && names_several_faces(operand)
 }
 
 fn bind_limit(
-    extrusion: &Extrusion<'_>,
-    limit: &Limit<'_>,
-    input: &mut Inputs<'_>,
+    group: &DesignConstructionOperandGroup,
+    limit: &Limit,
+    before: &AsmHistoricalTopology,
+    states: Option<&StateChange<'_>>,
+    operands: &mut [DesignFaceOperand],
+    own_names: &mut Vec<OwnNameFace>,
     kept: &mut Vec<BoundFace>,
 ) {
-    let Some(group) = sole(input.groups.iter().filter(|group| group.id == limit.group)) else {
-        return;
-    };
     let stream = cadmpeg_f3d_native::ids::native_stream(&group.id);
-    let is_member = |operand: &DesignFaceOperand| {
-        operand.scope_record_index == group.scope_record_index
-            && operand.group_record_index() == Some(group.record_index)
-            && cadmpeg_f3d_native::ids::native_stream(&operand.id) == stream
-            && operand.resolved_active_face.is_none()
-            && operand.resolved_face_slots.len() == 1
-            && names_several_faces(operand)
-    };
-    if !input.operands.iter().any(is_member) {
-        return;
-    }
-    let Some(state) = super::face_selections::scope_selection_state(
-        extrusion.scope,
-        input.scope_histories,
-        input.histories,
-        |_, _| true,
-    ) else {
-        return;
-    };
-    let history = &input.histories[state.history];
-    let current = &history.states()[state.state];
-    let previous = &history.states()[state.previous];
-    let Some(before) = history.topology(previous) else {
-        return;
-    };
-    let states = face_changes_across_state_chain(history, current, previous.state_id)
-        .zip(changed_faces(history, current, previous))
-        .zip(history.topology(current))
-        .map(|((changed, touched), after)| StateChange {
-            before: &before,
-            changed,
-            caps: touched
-                .into_iter()
-                .filter_map(|face| exact_plane(&after, face)?.point_normal())
-                .collect(),
-            linear_tolerance: input.linear_tolerance,
-            angular_tolerance: input.angular_tolerance,
-        });
     let mut recipes = None;
-    for operand in input
-        .operands
+    for operand in operands
         .iter_mut()
-        .filter(|operand| is_member(operand))
+        .filter(|operand| is_member(operand, group, stream))
     {
         let [bound] = operand.resolved_face_slots[..] else {
             continue;
         };
-        if named_faces(operand, &before).len() < 2 {
+        if named_faces(operand, before).len() < 2 {
             continue;
         }
-        let recipes = recipes.get_or_insert_with(|| FaceRecipeIndex::new(&before));
+        let recipes = recipes.get_or_insert_with(|| FaceRecipeIndex::new(before));
         let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
         let binds = recipes.resolve(operand) == Some(bound)
             || recipes.resolve_boundary_program(operand, &work) == Ok(Some(bound));
@@ -323,17 +316,14 @@ fn bind_limit(
             continue;
         }
         let work = WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK);
-        let Ok(Some(own)) = recipes.resolve_own_name(operand, &before, &work) else {
+        let Ok(Some(own)) = recipes.resolve_own_name(operand, before, &work) else {
             continue;
         };
         if own == bound {
             continue;
         }
-        let supports_alone = |face, other| {
-            states
-                .as_ref()
-                .is_some_and(|states| states.supports_alone(limit, face, other))
-        };
+        let supports_alone =
+            |face, other| states.is_some_and(|states| states.supports_alone(limit, face, other));
         if !supports_alone(own, bound) {
             if !supports_alone(bound, own) {
                 kept.push(BoundFace {
@@ -345,8 +335,8 @@ fn bind_limit(
             continue;
         }
         operand.resolved_face_slots = vec![own];
-        OwnNameFace::settle(input.own_names, &operand.id);
-        input.own_names.push(OwnNameFace {
+        OwnNameFace::settle(own_names, &operand.id);
+        own_names.push(OwnNameFace {
             operand: operand.id.clone(),
             face: own,
             names: FaceNames::FirstOperand,

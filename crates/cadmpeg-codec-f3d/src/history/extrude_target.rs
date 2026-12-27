@@ -119,36 +119,15 @@ fn reconciled(
     let Some((before, after)) = history.topology(previous).zip(history.topology(current)) else {
         return Ok(None);
     };
-    let faces = |group: &str, operands: &[DesignFaceOperand]| {
-        let Some(group) = sole(input.groups.iter().filter(|held| held.id == group)) else {
-            return Ok(None);
-        };
-        let mut selection = crate::design::face_resolve::selected_limit(scope, group, operands)?;
-        let updated = current
-            .transition
-            .as_ref()
-            .map_or(&[][..], |transition| &transition.topology.faces.updated);
-        super::selection::bind_face_selection(
-            &mut selection,
-            scope,
-            input.groups,
-            operands,
-            updated,
-        );
-        Ok::<_, CodecError>(Some((group, selection)))
-    };
-    let Some((group, face)) = faces(native, input.operands)? else {
+    let Some((group, face)) =
+        selected_group_faces(scope, native, input.groups, input.operands, current)?
+    else {
         return Ok(None);
     };
     let [member] = group.members() else {
         return Ok(None);
     };
-    let start_face = match &travel.start {
-        TravelStart::Faces { group, .. } => faces(group, input.operands)?
-            .and_then(|(_, face)| selection_slots(&face))
-            .and_then(|slots| sole(slots.into_iter())),
-        _ => None,
-    };
+    let start_face = start_face_slot(travel, scope, input.groups, input.operands, current)?;
     let Some(operand) = sole(input.operands.iter_mut().filter(|operand| {
         operand.scope_record_index == group.scope_record_index
             && operand.group_record_index() == Some(group.record_index)
@@ -451,6 +430,42 @@ pub(super) fn changed_faces(
         }
     }
     Some(changed)
+}
+
+fn selected_group_faces<'a>(
+    scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
+    group_id: &str,
+    groups: &'a [DesignConstructionOperandGroup],
+    operands: &[DesignFaceOperand],
+    current: &AsmDeltaState,
+) -> Result<Option<(&'a DesignConstructionOperandGroup, FaceSelection)>, CodecError> {
+    let Some(group) = sole(groups.iter().filter(|held| held.id == group_id)) else {
+        return Ok(None);
+    };
+    let mut selection = crate::design::face_resolve::selected_limit(scope, group, operands)?;
+    let updated = current
+        .transition
+        .as_ref()
+        .map_or(&[][..], |transition| &transition.topology.faces.updated);
+    super::selection::bind_face_selection(&mut selection, scope, groups, operands, updated);
+    Ok(Some((group, selection)))
+}
+
+pub(super) fn start_face_slot(
+    travel: &crate::design::extrude_travel::ExtrudeTravel,
+    scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
+    groups: &[DesignConstructionOperandGroup],
+    operands: &[DesignFaceOperand],
+    current: &AsmDeltaState,
+) -> Result<Option<i64>, CodecError> {
+    let TravelStart::Faces { group, .. } = &travel.start else {
+        return Ok(None);
+    };
+    Ok(
+        selected_group_faces(scope, group, groups, operands, current)?
+            .and_then(|(_, face)| selection_slots(&face))
+            .and_then(|slots| sole(slots.into_iter())),
+    )
 }
 
 fn selection_slots(face: &FaceSelection) -> Option<Vec<i64>> {
