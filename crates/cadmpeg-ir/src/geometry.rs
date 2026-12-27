@@ -91,6 +91,9 @@ pub const MAX_GEOMETRY_NESTING: usize = 256;
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum LegacyExtensionFlags {
     /// The compact `offsur` layout has no extension flag.
     Absent {},
@@ -123,6 +126,7 @@ pub enum LegacyExtensionFlags {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 #[cfg_attr(feature = "schema", schemars(bound = "R: JsonSchema + Serialize"))]
+#[derive(cadmpeg_derive::Identities)]
 pub enum OffsetAsm<R = f64> {
     /// Pre-revision record.
     Legacy {
@@ -161,6 +165,7 @@ pub enum OffsetAsm<R = f64> {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum SolvedSurfaceGeometry {
     /// Infinite plane through `origin` with the given `normal`.
     Plane(PlaneSurface),
@@ -265,6 +270,7 @@ impl SolvedSurfaceGeometry {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "PlacedSurfaceWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct PlacedSurface {
     basis: Box<SolvedSurfaceGeometry>,
     transform: Transform,
@@ -344,6 +350,7 @@ impl TryFrom<PlacedSurfaceWire> for PlacedSurface {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum SurfaceGeometry {
     /// Exact surface defined by a procedural construction in the same model.
     Procedural {
@@ -430,6 +437,7 @@ impl SurfaceGeometry {
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct Surface {
     /// Arena id.
     pub id: SurfaceId,
@@ -457,6 +465,7 @@ pub struct Surface {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum SolvedCurveGeometry {
     /// Infinite line.
     Line(LineCurve),
@@ -585,6 +594,7 @@ impl SolvedCurveGeometry {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "PlacedCurveWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct PlacedCurve {
     basis: Box<SolvedCurveGeometry>,
     transform: Transform,
@@ -665,6 +675,7 @@ impl TryFrom<PlacedCurveWire> for PlacedCurve {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum InlineCurve {
     /// Infinite line.
     Line(LineCurve),
@@ -726,6 +737,7 @@ impl InlineCurve {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum InlineSurface {
     /// Infinite plane.
     Plane(PlaneSurface),
@@ -783,6 +795,7 @@ impl InlineSurface {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum CurveGeometry {
     /// Exact curve defined by a procedural construction in the same model.
     Procedural {
@@ -874,6 +887,7 @@ impl CurveGeometry {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[serde(try_from = "Vec<CompositeCurveSegment>")]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[derive(cadmpeg_derive::Identities)]
 pub struct CompositeCurveSegments(Vec<CompositeCurveSegment>);
 
 impl TryFrom<Vec<CompositeCurveSegment>> for CompositeCurveSegments {
@@ -914,6 +928,7 @@ impl<'a> IntoIterator for &'a CompositeCurveSegments {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct CompositeCurveSegment {
     /// Referenced child curve carrier.
     pub curve: CurveId,
@@ -930,6 +945,7 @@ pub struct CompositeCurveSegment {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum CompositeCurveTransition {
     /// No positional continuity is asserted.
     Discontinuous,
@@ -971,6 +987,7 @@ pub fn derive_reference_direction(axis: Vector3) -> Vector3 {
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct Curve {
     /// Arena id.
     pub id: CurveId,
@@ -1005,6 +1022,9 @@ pub struct Curve {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "[Option<f64>; 4]", into = "[Option<f64>; 4]")]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct RecordBounds([Option<f64>; 4]);
 
 /// A record-bound quartet contained a non-finite value.
@@ -1075,6 +1095,7 @@ impl From<RecordBounds> for [Option<f64>; 4] {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct ProceduralSurface {
     /// Stable construction identity.
     pub id: ProceduralSurfaceId,
@@ -1183,6 +1204,7 @@ impl ProceduralSurface {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct ProceduralCurve {
     /// Stable construction identity.
     pub id: ProceduralCurveId,

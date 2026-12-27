@@ -19,6 +19,8 @@ use crate::units::{FinitePoint3, FiniteVector3};
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(transparent)]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
 pub struct Transform2 {
     rows: [[f64; 3]; 2],
 }
@@ -182,6 +184,8 @@ pub enum TransformError {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(transparent)]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
 pub struct Transform {
     rows: [[f64; 4]; 3],
 }

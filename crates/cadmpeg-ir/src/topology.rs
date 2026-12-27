@@ -27,6 +27,9 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Color {
     /// Red component.
     pub r: Fraction,
@@ -126,6 +129,7 @@ impl Color {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum Sense {
     /// Same direction as the referenced geometry.
     Forward,
@@ -149,6 +153,7 @@ pub enum Sense {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum BodyKind {
     /// A closed, volume-bounding solid body.
     #[default]
@@ -174,6 +179,7 @@ pub enum BodyKind {
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct Body {
     /// Arena id.
     pub id: BodyId,
@@ -226,6 +232,7 @@ pub struct Body {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct Region {
     /// Arena id.
     pub id: RegionId,
@@ -355,6 +362,7 @@ impl crate::schema::EntitySchema for Region {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum Unstated {
     /// A record or value the source states and this record does not.
     Members,
@@ -374,6 +382,7 @@ pub enum Unstated {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum RegionUnstated {
     /// `shells` holds the exterior first; a void is not stated.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
@@ -404,6 +413,7 @@ pub enum RegionUnstated {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum ShellMember {
     /// An edge belonging directly to a wire shell.
     WireEdge {
@@ -442,6 +452,7 @@ impl ShellMember {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct Shell {
     /// Arena id.
     pub id: ShellId,
@@ -715,6 +726,7 @@ impl<'a> ChildLists<'a> {
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct Face {
     /// Arena id.
     pub id: FaceId,
@@ -783,6 +795,7 @@ impl Face {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum FaceLoops {
     /// The source did not classify outer versus inner; loops keep source order.
     Unspecified {
@@ -1031,6 +1044,7 @@ pub enum LoopBoundaryRole {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct Loop {
     /// Arena id.
     pub id: LoopId,
@@ -1052,6 +1066,7 @@ pub struct Loop {
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct PcurveUse {
     /// Parameter-space curve carrier.
     pub pcurve: PcurveId,
@@ -1106,6 +1121,7 @@ impl PcurveUse {
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum LoopBoundary {
     /// One unanchored vertex at a surface singularity.
     Vertex {
@@ -1134,6 +1150,7 @@ impl std::error::Error for LoopRingError {}
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "LoopRingWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct LoopRing {
     coedges: Vec<CoedgeId>,
     vertex_uses: Vec<AnchoredVertexUse>,
@@ -1374,6 +1391,7 @@ impl Loop {
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct AnchoredVertexUse {
     /// Referenced pole vertex.
     pub vertex: VertexId,
@@ -1398,6 +1416,7 @@ pub struct AnchoredVertexUse {
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct Coedge {
     /// Arena id.
     pub id: CoedgeId,
@@ -1432,6 +1451,7 @@ pub fn coedge_ring_neighbors(loops: &[Loop], coedge: &Coedge) -> Option<(CoedgeI
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct CoedgeUseCurve {
     /// Local 3D curve carrier.
     pub curve: CurveId,
@@ -1443,6 +1463,9 @@ pub struct CoedgeUseCurve {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "[f64; 2]", into = "[f64; 2]")]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct ParameterInterval([f64; 2]);
 
 impl ParameterInterval {
@@ -1552,6 +1575,9 @@ impl From<IncreasingParameterInterval> for ParameterInterval {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "[f64; 2]", into = "[f64; 2]")]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct IncreasingParameterInterval([f64; 2]);
 
 impl IncreasingParameterInterval {
@@ -1617,6 +1643,7 @@ impl From<IncreasingParameterInterval> for [f64; 2] {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(with = "EdgeCarrierWire"))]
 #[serde(try_from = "EdgeCarrierWire", into = "EdgeCarrierWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub enum EdgeCarrier {
     /// Neither a carrier curve nor parameter endpoints.
     Free,
@@ -1749,6 +1776,7 @@ impl crate::structural_order::StructuralOrd for EdgeCarrier {
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct Edge {
     /// Arena id.
     pub id: EdgeId,
@@ -1772,6 +1800,7 @@ pub struct Edge {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct EdgeEnds {
     /// Start vertex.
     pub start: VertexId,
@@ -1873,6 +1902,7 @@ impl Edge {
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct Vertex {
     /// Arena id.
     pub id: VertexId,
@@ -1888,6 +1918,7 @@ pub struct Vertex {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "PointWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct Point {
     /// Arena id.
     pub id: PointId,
@@ -2731,7 +2762,6 @@ pub mod band_seam;
 pub mod body_placement;
 pub mod body_reach;
 pub mod edge_balance;
-mod identity_rewrite;
 pub mod loop_order;
 pub mod owners;
 pub mod radial_rings;

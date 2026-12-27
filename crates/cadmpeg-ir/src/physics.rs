@@ -27,6 +27,7 @@ pub mod solver;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum PhysicsTarget {
     /// One body, in its own coordinates.
     Body {
@@ -49,6 +50,7 @@ pub enum PhysicsTarget {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct PhysicalMaterial {
     /// Globally unique material identity.
     pub id: PhysicalMaterialId,
@@ -93,6 +95,7 @@ pub struct PhysicalMaterial {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct PrincipalInertia {
     /// Moments about the three principal axes, in kilogram square
     /// millimetres.
@@ -115,6 +118,7 @@ pub struct PrincipalInertia {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct MassProperties {
     /// Globally unique record identity.
     pub id: MassPropertiesId,
@@ -177,6 +181,7 @@ impl MassProperties {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct RigidBody {
     /// Globally unique record identity.
     pub id: RigidBodyId,
@@ -211,6 +216,9 @@ pub struct RigidBody {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum ColliderShape {
     /// The geometry itself.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
@@ -280,6 +288,7 @@ impl ColliderShape {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct Collider {
     /// Globally unique record identity.
     pub id: ColliderId,
@@ -305,6 +314,7 @@ pub struct Collider {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct Articulation {
     /// Globally unique record identity.
     pub id: ArticulationId,
@@ -317,6 +327,7 @@ pub struct Articulation {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct PhysicsScene {
     /// Globally unique scene identity.
     pub id: PhysicsSceneId,
@@ -345,7 +356,6 @@ pub struct PhysicsScene {
     pub gravity_magnitude: Option<NonNegativeReal>,
 }
 
-mod identity_rewrite;
 #[cfg(test)]
 mod tests;
 

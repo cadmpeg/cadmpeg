@@ -77,6 +77,7 @@ fn point3_has_negative_zero(point: FinitePoint3) -> bool {
 /// the guarantee and the raw values through [`Self::as_slice`] or deref.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::StructuralOrd)]
 #[serde(transparent)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct KnotVector(Vec<f64>);
 
 impl KnotVector {
@@ -230,6 +231,7 @@ pub(super) fn admit_knots<K: KnotValue>(knots: K, prefix: &str) -> Result<KnotVe
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct WeightedPole3<P = Point3> {
     /// Pole position in model space.
     pub point: P,
@@ -253,6 +255,7 @@ pub struct WeightedPole3<P = Point3> {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum NurbsPoles3<P = Point3> {
     /// A polynomial curve: its poles carry no weight.
     Polynomial {
@@ -536,6 +539,7 @@ impl<P: Copy> NurbsPoles3<P> {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum NurbsPoleGrid<P = Point3> {
     /// A polynomial surface: its poles carry no weight.
     Polynomial {
@@ -723,7 +727,8 @@ impl<P: Copy> NurbsPoleGrid<P> {
 /// The control grid is stored as rows: the outer index is u, the inner index
 /// is v, so the grid states both pole counts. `weights == None` denotes a
 /// non-rational surface.
-#[derive(Clone, cadmpeg_derive::StructuralOrd)]
+#[derive(Clone, cadmpeg_derive::StructuralOrd, cadmpeg_derive::Identities)]
+#[identities(none)]
 pub struct NurbsSurface {
     inner: Arc<NurbsSurfaceInner>,
 }
@@ -836,6 +841,7 @@ impl crate::one_zero::OneZero for NurbsSurface {
 /// Polynomial tensor-product B-spline surface with a rectangular control grid.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[derive(cadmpeg_derive::Identities)]
 pub struct BsplineSurface {
     u_degree: u32,
     v_degree: u32,
@@ -1547,7 +1553,8 @@ pub enum SurfaceParameterAxis {
 }
 
 /// A NURBS curve knot/pole payload.
-#[derive(Clone, cadmpeg_derive::StructuralOrd)]
+#[derive(Clone, cadmpeg_derive::StructuralOrd, cadmpeg_derive::Identities)]
+#[identities(none)]
 pub struct NurbsCurve {
     inner: Arc<NurbsCurveInner>,
 }
@@ -1900,8 +1907,6 @@ fn knots_ordered(knots: &[f64], repeats: bool) -> bool {
 
 #[cfg(test)]
 mod tests;
-
-mod identity_rewrite;
 
 cadmpeg_core::named_optional_field!(
     deserialize_cache_fit_tolerance,

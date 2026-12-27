@@ -16,6 +16,7 @@ use crate::units::{FinitePoint3, FiniteVector3};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct PointCloud {
     /// Stable point cloud identity.
     pub id: PointCloudId,
@@ -60,6 +61,7 @@ pub struct PointCloud {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct PointChannel {
     /// Channel name, unique in its point cloud.
     pub name: NonBlankString,
@@ -70,5 +72,3 @@ pub struct PointChannel {
 cadmpeg_core::named_optional_field!(deserialize_name, NonBlankString, "name");
 cadmpeg_core::named_optional_field!(deserialize_color, Color, "color");
 cadmpeg_core::named_optional_field!(deserialize_visible, bool, "visible");
-
-mod identity_rewrite;

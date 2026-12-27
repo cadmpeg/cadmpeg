@@ -3574,6 +3574,8 @@ impl CadIr {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
 pub struct SourceMeta {
     /// Format identity: classified dialect layers, or a bare known format.
     identity: FormatIdentity<DialectLayers>,

@@ -17,6 +17,7 @@ use cadmpeg_core::text::NonBlankString;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct Appearance {
     /// Stable arena id.
     pub id: AppearanceId,
@@ -130,6 +131,7 @@ impl Appearance {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub enum TextureAssetId {
     /// The source texture asset's GUID.
     Guid(NonBlankString),
@@ -141,6 +143,7 @@ pub enum TextureAssetId {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct TextureRef {
     /// Source texture asset GUID, or the id of its record in the document assets.
     pub asset_guid: TextureAssetId,
@@ -176,6 +179,7 @@ pub struct TextureRef {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct TextureMap2d {
     /// Source mapping channel.
     #[serde(
@@ -291,6 +295,7 @@ pub struct TextureMap2d {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct BumpMap {
     /// Whether the bitmap stores tangent-space normals instead of heights.
     /// Absent when the source does not state which.
@@ -325,6 +330,7 @@ pub struct BumpMap {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum AppearanceTarget {
     /// Whole-body appearance.
     Body(BodyId),
@@ -411,6 +417,7 @@ impl AppearanceTarget {
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[derive(cadmpeg_derive::Identities)]
 pub enum AppearancePrecedence {
     /// The appearance holds over everything the placed definitions state.
     Outer,
@@ -423,6 +430,7 @@ pub enum AppearancePrecedence {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct AppearanceBinding {
     /// Globally unique deterministic assignment identity.
     pub id: AppearanceBindingId,
@@ -532,5 +540,3 @@ cadmpeg_core::named_optional_field!(deserialize_real_world_scale_x, Length, "rea
 cadmpeg_core::named_optional_field!(deserialize_real_world_scale_y, Length, "real_world_scale_y");
 cadmpeg_core::named_optional_field!(deserialize_depth, Length, "depth");
 cadmpeg_core::named_optional_field!(deserialize_normal_scale, FiniteReal, "normal_scale");
-
-mod identity_rewrite;
