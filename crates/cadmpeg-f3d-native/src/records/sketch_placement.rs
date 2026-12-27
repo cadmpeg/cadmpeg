@@ -155,6 +155,17 @@ impl SketchPlacementMatrix {
             .and_then(Transform::orientation)
             .is_some_and(|sign| sign > 0.0)
     }
+    /// Whether `self` and `other` are two stored copies of one placement: they
+    /// differ by no more than the rounding of their entries.
+    pub fn agrees_with(self, other: Self) -> bool {
+        const EPS_ENTRY_REL: f64 = 1.0e-10;
+        Transform::from_matrix(self.rows())
+            .zip(Transform::from_matrix(other.rows()))
+            .is_some_and(|(left, right)| {
+                let size = left.translation().norm().max(1.0);
+                left.agrees_with(right, EPS_ENTRY_REL * size, EPS_ENTRY_REL)
+            })
+    }
     pub fn iter(&self) -> std::slice::Iter<'_, [f64; 4]> {
         self.0.iter()
     }

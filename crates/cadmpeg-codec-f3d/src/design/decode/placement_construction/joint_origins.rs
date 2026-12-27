@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bind solved placement geometry to `JointOrigin` scopes.
 
-use cadmpeg_f3d_native::ids::native_stream;
+use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignJointOriginTransform, DesignParameterScope, DesignScopePayloadMut,
 };
 use cadmpeg_f3d_native::records::placement_construction::DesignPlacementConstruction;
+use cadmpeg_ir::report::loss::LossNote;
 
 const VERSIONS: std::ops::RangeInclusive<u32> = 4..=8;
 
@@ -16,15 +17,7 @@ pub(crate) fn solved_frame(
     if scope.kind() != DesignFeatureKind::JointOrigin {
         return None;
     }
-    let stream = native_stream(&scope.id)?;
-    let mut carriers = placements.iter().filter(|placement| {
-        native_stream(&placement.id) == Some(stream)
-            && scope
-                .reference_members()
-                .values()
-                .any(|index| u64::from(*index) == placement.record_index)
-    });
-    let carrier = carriers.next().filter(|_| carriers.next().is_none())?;
+    let carrier = super::sole_referenced(scope, placements)?;
     if !VERSIONS.contains(&carrier.type_version) || !names_scope(carrier, scope.record_index) {
         return None;
     }
@@ -48,15 +41,26 @@ fn names_scope(carrier: &DesignPlacementConstruction, scope: u32) -> bool {
 pub(crate) fn bind(
     scopes: &mut [DesignParameterScope],
     placements: &[DesignPlacementConstruction],
-) {
+) -> Vec<LossNote> {
+    let mut losses = Vec::new();
     for scope in scopes {
         let Some(frame) = solved_frame(scope, placements) else {
             continue;
         };
+        let assumed = super::sole_referenced(scope, placements)
+            .is_some_and(super::has_inferred_axis)
+            .then(|| {
+                F3dLossCode::JointOriginInferredAxisAssumed.note(format!(
+                    "JointOrigin {} takes the stored frame of a placement construction whose inferred-axis bytes are nonzero (DR-813).",
+                    scope.id
+                ))
+            });
         if let DesignScopePayloadMut::JointOrigin(slot @ None) = scope.payload_mut() {
             *slot = Some(frame);
+            losses.extend(assumed);
         }
     }
+    losses
 }
 
 #[cfg(test)]

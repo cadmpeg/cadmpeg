@@ -74,10 +74,9 @@ fn a_frame_needs_one_carrier_that_the_scope_and_the_carrier_agree_on() {
 
 #[test]
 fn an_inferred_axis_of_the_carrier_is_an_assumption_of_the_frame() {
-    let code = "TMP";
     let mut plain = scope(DesignFeatureKind::JointOrigin, vec![CARRIER]);
     let losses = super::bind(std::slice::from_mut(&mut plain), &[carrier()]);
-    assert!(!format!("{losses:?}").contains("inferred"));
+    assert_eq!(losses, []);
     for axis in ["x", "z"] {
         let mut inferred = carrier();
         match axis {
@@ -87,9 +86,10 @@ fn an_inferred_axis_of_the_carrier_is_an_assumption_of_the_frame() {
         let mut scope = scope(DesignFeatureKind::JointOrigin, vec![CARRIER]);
         let losses = super::bind(std::slice::from_mut(&mut scope), &[inferred]);
         assert!(scope.joint_origin_frame().is_some());
-        assert!(
-            format!("{losses:?}").contains("inferred"),
-            "{axis} {code}: {losses:?}"
+        assert_eq!(
+            losses.iter().map(|loss| &loss.code).collect::<Vec<_>>(),
+            [&crate::loss::F3dLossCode::JointOriginInferredAxisAssumed.kind()],
+            "{axis}"
         );
     }
 }

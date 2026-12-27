@@ -1060,9 +1060,11 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &design.design_record_headers,
         &design.design_placement_constructions,
     )?);
-    crate::design::decode::placement_construction::joint_origins::bind(
-        &mut design.design_parameter_scopes,
-        &design.design_placement_constructions,
+    losses.extend(
+        crate::design::decode::placement_construction::joint_origins::bind(
+            &mut design.design_parameter_scopes,
+            &design.design_placement_constructions,
+        ),
     );
     losses.extend(untyped_placements);
 

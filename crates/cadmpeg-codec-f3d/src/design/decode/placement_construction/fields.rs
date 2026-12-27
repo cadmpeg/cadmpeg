@@ -19,45 +19,43 @@ pub(super) struct ReferenceListSpan<'a> {
 
 type BorrowedFields<'a> = PlacementFields<Located<&'a [u8]>, ReferenceListSpan<'a>>;
 
-fn byte(view: &mut View<'_>) -> Option<Located<u8>> {
+/// Read one member with `read`, and keep its offset.
+fn located<'a, T>(
+    view: &mut View<'a>,
+    read: impl FnOnce(&mut View<'a>) -> Option<T>,
+) -> Option<Located<T>> {
     let offset = u64_from_index(view.position());
     Some(Located {
         offset,
-        value: view.u8()?,
+        value: read(view)?,
     })
+}
+fn byte(view: &mut View<'_>) -> Option<Located<u8>> {
+    located(view, View::u8)
 }
 fn word(view: &mut View<'_>) -> Option<Located<u32>> {
-    let offset = u64_from_index(view.position());
-    Some(Located {
-        offset,
-        value: view.u32_le()?,
-    })
+    located(view, View::u32_le)
+}
+fn finite(view: &mut View<'_>) -> Option<FiniteReal> {
+    FiniteReal::new(view.f64_le()?)
 }
 fn real(view: &mut View<'_>) -> Option<Located<FiniteReal>> {
-    let offset = u64_from_index(view.position());
-    Some(Located {
-        offset,
-        value: FiniteReal::new(view.f64_le()?)?,
-    })
+    located(view, finite)
 }
 fn reals<const N: usize>(view: &mut View<'_>) -> Option<Located<[FiniteReal; N]>> {
-    let offset = u64_from_index(view.position());
-    let mut values = [FiniteReal::ZERO; N];
-    for value in &mut values {
-        *value = FiniteReal::new(view.f64_le()?)?;
-    }
-    Some(Located {
-        offset,
-        value: values,
+    located(view, |view| {
+        let mut values = [FiniteReal::ZERO; N];
+        for value in &mut values {
+            *value = finite(view)?;
+        }
+        Some(values)
     })
 }
 fn reference<'a>(view: &mut View<'a>) -> Option<Located<&'a [u8]>> {
-    let offset = u64_from_index(view.position());
-    let mut cursor = 0;
-    take_reference(view.unread(), &mut cursor)?;
-    Some(Located {
-        offset,
-        value: view.take(cursor)?,
+    located(view, |view| {
+        let mut cursor = 0;
+        take_reference(view.unread(), &mut cursor)?;
+        view.take(cursor)
     })
 }
 fn references<'a>(view: &mut View<'a>) -> Option<ReferenceListSpan<'a>> {
@@ -73,11 +71,7 @@ fn references<'a>(view: &mut View<'a>) -> Option<ReferenceListSpan<'a>> {
     })
 }
 fn matrix(view: &mut View<'_>) -> Option<Located<SketchPlacementMatrix>> {
-    let offset = u64_from_index(view.position());
-    Some(Located {
-        offset,
-        value: take_matrix_rows(view)?.try_into().ok()?,
-    })
+    located(view, |view| take_matrix_rows(view)?.try_into().ok())
 }
 
 pub(super) fn scan(
