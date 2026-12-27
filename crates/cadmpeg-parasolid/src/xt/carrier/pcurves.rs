@@ -142,7 +142,7 @@ pub(crate) struct IntersectionEntityStarts {
     pub(crate) procedural_curves: usize,
 }
 
-type Lookup<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
+type Lookup<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::identity_hash::FastBuildHasher>;
 
 #[derive(Default)]
 pub(crate) struct IntersectionIncidenceIndex {
@@ -506,7 +506,8 @@ pub(crate) fn complete_tolerant_intersection_pcurves_from_serialized_branches_fo
     annotations: &mut AnnotationBuilder,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    type FastMap<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
+    type FastMap<K, V> =
+        std::collections::HashMap<K, V, cadmpeg_ir::identity_hash::FastBuildHasher>;
     if serialized.is_empty() {
         return Ok(());
     }
@@ -5078,7 +5079,7 @@ pub(crate) fn attach_deferred_fin_pcurves_with_budget_and_workers_and_solves(
 ) -> Result<DeferredFinAttachment, cadmpeg_core::CodecError> {
     use crate::xt::carrier::blend::rail_inputs;
     use crate::xt::emitted::replay_solves::{CompactInputKey, KeySink};
-    use cadmpeg_ir::index::FastBuildHasher;
+    use cadmpeg_ir::identity_hash::FastBuildHasher;
     use std::collections::HashMap;
 
     let mut outcome = DeferredFinAttachment::default();
