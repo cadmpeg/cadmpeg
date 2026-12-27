@@ -6,7 +6,7 @@ use crate::loss::SldprtLossCode;
 use crate::records::ArchiveParameterClass;
 use crate::test_support::carchive::{
     compound_parameters, declaration, resolved_features_stream, sldprt_with_archive_parameter,
-    sldprt_with_stopped_archive_walk, sldprt_with_version, Written,
+    sldprt_with_resolved_features, sldprt_with_stopped_archive_walk, sldprt_with_version, Written,
 };
 use crate::test_support::container::{make_block, outer_header, scan};
 use crate::test_support::recursion_depth_policy;
@@ -35,6 +35,24 @@ fn a_reconciled_archive_walk_types_the_lane_scalar() {
     );
     assert_eq!(lanes[0].scalars[0].archive_object_id, Some(1));
     assert_eq!(losses.len(), 0);
+}
+
+#[test]
+fn a_parameter_whose_name_no_scalar_takes_charges_a_loss() {
+    let mut stream = resolved_features_stream();
+    let name = [0xff, 0xfe, 0xff, 1, b'A', 0];
+    let at = stream
+        .windows(name.len())
+        .position(|cells| cells == name)
+        .expect("the parameter name");
+    stream[at + 4] = 1;
+    let (lanes, losses) = lanes_of(&sldprt_with_resolved_features(&stream));
+    assert_eq!(lanes[0].scalars.len(), 0);
+    let codes = losses.iter().map(|loss| loss.code.local_code());
+    assert_eq!(
+        codes.collect::<Vec<_>>(),
+        ["feature.input-parameter-without-scalar"]
+    );
 }
 
 #[test]
