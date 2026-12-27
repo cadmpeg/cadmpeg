@@ -55,11 +55,7 @@ fn deviation(a: Transform, b: Transform, scale: f64) -> f64 {
 /// The smallest largest deviation of a pairing of `first` with `second`. `None`
 /// where a deviation is not finite, or where more than
 /// [`MAX_EXACT_MATCHING_INSTANCES`] placements need the exact search.
-fn min_bottleneck_distance(
-    first: &[Transform],
-    second: &[Transform],
-    scale: f64,
-) -> Option<f64> {
+fn min_bottleneck_distance(first: &[Transform], second: &[Transform], scale: f64) -> Option<f64> {
     let n = first.len();
     if n == 0 {
         return Some(0.0);

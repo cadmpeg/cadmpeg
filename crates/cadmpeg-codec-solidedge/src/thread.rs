@@ -42,7 +42,6 @@ const DEPTH_SLOT: usize = 184;
 const DEPTH_MODE_OFFSET: usize = 88;
 const DEPTH_MODE_BLIND: u32 = 0;
 const DEPTH_MODE_FULL: u32 = 1;
-const ASCII_UNITS: std::ops::RangeInclusive<u16> = 0x20..=0x7e;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ThreadKind {
@@ -86,18 +85,10 @@ fn skip_slot(bytes: &[u8], at: usize) -> Option<usize> {
     None
 }
 
-/// The counted printable ASCII text at `at`, two bytes a character, and the
-/// offset after it.
+/// The counted text at `at` and the offset after it. Text with a control
+/// character is not text of a thread.
 pub(crate) fn read_utf16_counted(bytes: &[u8], at: usize) -> Option<(String, usize)> {
-    let (raw, end) = crate::counted_span(bytes, at, 2)?;
-    let text = raw
-        .chunks_exact(2)
-        .map(|unit| {
-            let unit = View::u16_le_at(unit, 0).filter(|unit| ASCII_UNITS.contains(unit))?;
-            Some(char::from(u8::try_from(unit).ok()?))
-        })
-        .collect::<Option<String>>()?;
-    Some((text, end))
+    crate::counted_utf16(bytes, at).filter(|(text, _)| !text.chars().any(char::is_control))
 }
 
 fn parse_standard_after_designation(
@@ -429,7 +420,11 @@ mod tests {
 
     fn utf16_counted(text: &str) -> Vec<u8> {
         let mut out = Vec::new();
-        out.extend(u32::try_from(text.len()).unwrap().to_le_bytes());
+        out.extend(
+            u32::try_from(text.encode_utf16().count())
+                .unwrap()
+                .to_le_bytes(),
+        );
         for ch in text.encode_utf16() {
             out.extend(ch.to_le_bytes());
         }
@@ -530,6 +525,24 @@ mod tests {
         bytes.extend(list1_slot(start_id));
         bytes.extend(one_slot(depth_id));
         bytes
+    }
+
+    #[test]
+    fn a_designation_keeps_its_characters_outside_ascii() {
+        let read = |designation: &str| {
+            let prop = prop_object(
+                DEPTH_MODE_BLIND,
+                THREAD_EXTERNAL,
+                6.0,
+                4.917,
+                4.773,
+                designation,
+                "ISO Test",
+            );
+            parse_hole_prop_thread(&prop).map(|parsed| parsed.thread.designation)
+        };
+        assert_eq!(read("Ø6 × 1").as_deref(), Some("Ø6 × 1"));
+        assert_eq!(read("M\u{1}6"), None);
     }
 
     #[test]

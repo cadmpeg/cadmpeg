@@ -29,7 +29,7 @@ use cadmpeg_ir::ids::IdentityKey;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
-use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector2, UnitVector3};
+use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector2};
 
 use crate::feature_list::{
     construction_function, feature_id, function_span, Kind, Listed, EXTRUDE_FUNCTION,
@@ -42,6 +42,7 @@ use crate::layout::{
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::PROXY_CLASS;
 use crate::psm::{Cluster, Object, TypeTable};
+use crate::slots::unit_axes;
 use crate::units::MM_PER_M;
 
 pub(crate) mod current_members;
@@ -543,11 +544,7 @@ fn frame_at(bytes: &[u8], at: usize) -> Option<FrameValue> {
     let origin = vector(bytes, at)?;
     let normal = vector(bytes, at.checked_add(profile::NORMAL - profile::ORIGIN)?)?;
     let x_axis = vector(bytes, at.checked_add(profile::X_AXIS - profile::ORIGIN)?)?;
-    let unit = |axis: Vector3| (axis.norm() - 1.0).abs() <= EPS_AXIS_UNIT;
-    if !unit(normal) || !unit(x_axis) || normal.dot(x_axis).abs() > EPS_AXIS_ORTHO {
-        return None;
-    }
-    let normal = UnitVector3::normalized(normal)?;
+    let [normal, x_axis] = unit_axes([normal, x_axis], EPS_AXIS_UNIT, EPS_AXIS_ORTHO)?;
     FrameValue::from_axes(
         FinitePoint3::new(Point3::new(
             origin.x * MM_PER_M,
@@ -555,7 +552,7 @@ fn frame_at(bytes: &[u8], at: usize) -> Option<FrameValue> {
             origin.z * MM_PER_M,
         ))?,
         normal,
-        normal.perpendicular_direction(x_axis)?,
+        x_axis,
     )
 }
 

@@ -195,7 +195,7 @@ impl ScaledExponent {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct ScaledValue {
+pub struct ScaledValue {
     sign: f64,
     mantissa: f64,
     pub(crate) exponent: ScaledExponent,
@@ -236,7 +236,7 @@ impl ScaledValue {
     }
 
     #[inline]
-    pub(crate) fn quotient(self, denominator: Self) -> Result<FiniteReal, f64> {
+    pub fn quotient(self, denominator: Self) -> Result<FiniteReal, f64> {
         let ratio = self.sign * denominator.sign * (self.mantissa / denominator.mantissa);
         super::scale_power_of_two(ratio, self.exponent.difference(denominator.exponent))
             .ok_or(ratio.signum() * f64::INFINITY)

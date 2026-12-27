@@ -2645,3 +2645,38 @@ unknown_kind = "recovered-residual"
 title = "IFC Part 21 exchange with an unrecognized or missing FILE_SCHEMA"
 discriminants = { magic = "ISO-10303-21;", file_schema_identifier = "any other IFC* or absent identifier" }
 witness = "code:crates/cadmpeg-codec-ifc/src/dialect.rs"
+# CATIA Graphical Representation (.cgr)
+# --------------------------------------------------------------------------
+# A standalone CATIA V5 .cgr file opens with the V5_CFV2\0 signature and a
+# CATIA_V5 CB0001\0 outer stream directory cataloguing SceneGraph without Data
+# or MainDataStream. Its SceneGraph logical stream carries a nested V5_CFV2
+# store, an A3 FF BagRep/3DRep scene tree, or an opaque/other payload.
+[format.cgr]
+complete = false
+
+[[dialect]]
+id = "cgr:v5-cfv2"
+title = "CATIA V5 standalone CGR (opaque SceneGraph)"
+discriminants = { magic = "V5_CFV2\\0", outer_streams = "SceneGraph without Data or MainDataStream", scene_graph = "opaque or other payload" }
+witness = "spec:docs/formats/cgr.md"
+
+[[dialect]]
+id = "cgr:v5-cfv2-nested"
+title = "CATIA V5 standalone CGR (nested V5_CFV2 SceneGraph)"
+discriminants = { magic = "V5_CFV2\\0", outer_streams = "SceneGraph without Data or MainDataStream", scene_graph = "nested V5_CFV2\\0 stream store" }
+witness = "spec:docs/formats/cgr.md"
+
+[[dialect]]
+id = "cgr:v5-cfv2-bagrep"
+title = "CATIA V5 standalone CGR (A3 FF BagRep SceneGraph)"
+discriminants = { magic = "V5_CFV2\\0", outer_streams = "SceneGraph without Data or MainDataStream", scene_graph = "A3 FF BagRep/3DRep scene tree" }
+witness = "spec:docs/formats/cgr.md"
+
+[[dialect]]
+# Forced opens on V5_CFV2\0 inputs whose outer directory is unreadable or does
+# not catalogue SceneGraph without Data/MainDataStream recover under cgr:unknown.
+id = "cgr:unknown"
+unknown_kind = "recovered-residual"
+title = "CATIA V5 container with unreadable or non-CGR outer directory"
+discriminants = { magic = "V5_CFV2\\0", outer_streams = "unreadable or non-CGR directory" }
+witness = "code:crates/cadmpeg-codec-cgr/src/container.rs"

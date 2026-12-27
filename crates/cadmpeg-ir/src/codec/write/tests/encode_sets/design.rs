@@ -21,7 +21,7 @@ use crate::design::scope::DesignScope;
 use crate::design::spreadsheet::Spreadsheet;
 use crate::design::units::{Quantity, ValueKind};
 use crate::document::{ArenaHome, ArenaName};
-use crate::validate::design::fixture::{id, parameter, unresolved};
+use crate::test_support::design::{id, parameter, unresolved};
 use crate::CadIr;
 
 const SOLVE: SketchSolve = SketchSolve {

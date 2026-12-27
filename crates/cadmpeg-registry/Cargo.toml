@@ -18,6 +18,7 @@ default = [
   "alibre",
   "catia",
   "catiav4",
+  "cgr",
   "creo",
   "dgn",
   "dwg",
@@ -59,6 +60,7 @@ default = [
 alibre = ["_reader", "dep:cadmpeg-codec-alibre"]
 catia = ["_reader", "dep:cadmpeg-codec-catia"]
 catiav4 = ["_reader", "dep:cadmpeg-codec-catiav4"]
+cgr = ["_reader", "dep:cadmpeg-codec-cgr"]
 creo = ["_reader", "dep:cadmpeg-codec-creo"]
 dgn = ["_reader", "dep:cadmpeg-codec-dgn"]
 dwg = ["_reader", "dep:cadmpeg-codec-dwg"]
@@ -101,6 +103,7 @@ _writer = ["_codec"]
 _binary = ["_writer"]
 
 [dependencies]
+cadmpeg-check.workspace = true
 cadmpeg-core.workspace = true
 cadmpeg-container.workspace = true
 cadmpeg-ir.workspace = true
@@ -111,6 +114,7 @@ cadmpeg-codec-3dxml = { workspace = true, optional = true }
 cadmpeg-codec-alibre = { workspace = true, optional = true }
 cadmpeg-codec-catia = { workspace = true, optional = true }
 cadmpeg-codec-catiav4 = { workspace = true, optional = true }
+cadmpeg-codec-cgr = { workspace = true, optional = true }
 cadmpeg-codec-creo = { workspace = true, optional = true }
 cadmpeg-codec-dgn = { workspace = true, optional = true }
 cadmpeg-codec-dwg = { workspace = true, optional = true }

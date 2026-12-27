@@ -1032,6 +1032,7 @@ def scan_wrapping_arithmetic(path: Path, source: str, code: str) -> list[Finding
 
 
 PORTABLE_MATH_ROOTS = (
+    "crates/cadmpeg-check/src/",
     "crates/cadmpeg-codec-usd/src/",
     "crates/cadmpeg-ir/src/",
     "crates/cadmpeg-tessellate/src/",

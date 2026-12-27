@@ -116,6 +116,25 @@ pub(crate) fn bends_proxy(spec: &BendSpec) -> Vec<u8> {
     proxy
 }
 
+/// A `CLSID_JMTopologyProxy` of 559 bytes that stores straight edges.
+pub(crate) fn edges_proxy(edges: &[EdgeSpec]) -> Vec<u8> {
+    let mut proxy = vec![0_u8; 559 - 8];
+    let count = u32::try_from(edges.len()).unwrap();
+    proxy[104 - 8 - 9..104 - 8 - 5].copy_from_slice(&count.to_le_bytes());
+    for (index, edge) in edges.iter().enumerate() {
+        // The geometry class identifier ends at the byte before the geometry
+        // kind byte of a straight edge (§7.6).
+        let at = 120 + 96 * index;
+        proxy[at - 10 - 8..at - 8]
+            .copy_from_slice(&[0xce, 0x11, 0x9a, 0x5e, 0x08, 0x00, 0x36, 0x9b, 0x41, 0x02]);
+        proxy[at - 8] = 3;
+        put_reals(&mut proxy, at + 1, &edge.start);
+        put_reals(&mut proxy, at + 25, &edge.direction);
+        put_reals(&mut proxy, at + 57, &[edge.length]);
+    }
+    proxy
+}
+
 pub(crate) fn kind_document(
     function: &str,
     operand: &Operand<'_>,
@@ -130,17 +149,7 @@ pub(crate) fn kind_document(
     match operand {
         Operand::None => {}
         Operand::Edge(edge) => {
-            let mut proxy = vec![0_u8; 559 - 8];
-            // The geometry class identifier ends at object offset 119 and
-            // the geometry kind byte of a straight edge is at offset 120
-            // (§7.6).
-            proxy[104 - 8 - 9..104 - 8 - 5].copy_from_slice(&1_u32.to_le_bytes());
-            proxy[110 - 8..120 - 8]
-                .copy_from_slice(&[0xce, 0x11, 0x9a, 0x5e, 0x08, 0x00, 0x36, 0x9b, 0x41, 0x02]);
-            proxy[120 - 8] = 3;
-            put_reals(&mut proxy, 121, &edge.start);
-            put_reals(&mut proxy, 145, &edge.direction);
-            put_reals(&mut proxy, 177, &[edge.length]);
+            let proxy = edges_proxy(std::slice::from_ref(edge));
             extra.push(Object {
                 id: PROXY_OBJECT,
                 form: PROXY_FORM,

@@ -13,6 +13,7 @@
 
 use cadmpeg_core::decode::extend_unique;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, SphereSurface};
+use cadmpeg_ir::geometry::pcurve::image::meridian_poles;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{parallel, SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::ids::{LoopId, SurfaceId};
@@ -158,11 +159,11 @@ pub(super) fn revolved_sphere<'a>(
             .cross(*profile.frame().reference().as_raw())
             .dot(axis);
         let phase = b.portable_atan2(a);
-        let first = ((range[0] - phase) / std::f64::consts::PI).floor() + 1.0;
-        let extremum = phase + first * std::f64::consts::PI;
+        let latitude = std::f64::consts::FRAC_PI_2 - phase;
         if range[1] - range[0] > std::f64::consts::PI + PARAMETER_ROUNDING
-            || (extremum > range[0] + PARAMETER_ROUNDING
-                && extremum < range[1] - PARAMETER_ROUNDING)
+            || meridian_poles(range, latitude, PARAMETER_ROUNDING)
+                .next()
+                .is_some()
         {
             return Err("the profile crosses a pole and states opposite normals");
         }
