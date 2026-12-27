@@ -779,6 +779,7 @@ impl<H: Sync, T: Send> Helices<'_, H, T> {
     }
 }
 
+#[derive(Clone, Copy)]
 pub(super) enum RegionItemKind<'s, 'a> {
     Wire(&'s [ShellId]),
     SurfaceSet(&'s [&'a Face]),
