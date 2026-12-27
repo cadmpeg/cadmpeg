@@ -580,18 +580,10 @@ fn direction(
         .get(&(token, reference.record_ordinal()?))
         .and_then(Option::as_ref)
     {
-        if record.entity_flags != 0
-            || record.parameter.get() != 0.0
-            || record.extension.is_some_and(|value| value != 0)
-        {
+        if !record.is_plain() {
             return None;
         }
-        return cadmpeg_ir::units::UnitVector3::normalized(Vector3::new(
-            record.direction[0].get(),
-            record.direction[1].get(),
-            record.direction[2].get(),
-        ))
-        .map(NonzeroVector3::from);
+        return record.unit().map(NonzeroVector3::from);
     }
     let Operand::Line {
         state,

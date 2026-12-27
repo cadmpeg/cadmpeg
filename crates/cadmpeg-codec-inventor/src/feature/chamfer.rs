@@ -91,10 +91,10 @@ pub(crate) fn operands<'a>(
         _ => return Err(NativeReason::Form),
     };
     let edges = property(slots[0]).ok_or(NativeReason::Edges)?;
-    super::edge_selection::check_items(edges, &property).map_err(|reason| match reason {
-        super::edge_selection::ItemReason::Empty => NativeReason::EmptyItems,
-        super::edge_selection::ItemReason::Unresolved => NativeReason::Edges,
-    })?;
+    let items = super::edge_selection::count_items(edges, &property).ok_or(NativeReason::Edges)?;
+    if items.listed == 0 {
+        return Err(NativeReason::EmptyItems);
+    }
     let distance = length(2)
         .and_then(|value| PositiveLength::new(value.get()))
         .ok_or(NativeReason::Distance)?;

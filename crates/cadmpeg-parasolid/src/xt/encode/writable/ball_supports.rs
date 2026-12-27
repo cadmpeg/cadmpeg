@@ -142,8 +142,6 @@ fn on_copies(ir: &CadIr, curves: &BTreeSet<ProceduralCurveId>) -> CadIr {
 /// and offsets on them.
 struct Balls<'a> {
     index: ChartIndex<'a>,
-    surfaces: BTreeMap<&'a SurfaceId, &'a Surface>,
-    constructions: BTreeMap<&'a ProceduralSurfaceId, &'a ProceduralSurface>,
     /// The copy of each surface asked for. A surface on its own support chain
     /// has none.
     found: BTreeMap<SurfaceId, Option<SurfaceId>>,
@@ -152,19 +150,8 @@ struct Balls<'a> {
 
 impl<'a> Balls<'a> {
     fn new(ir: &'a CadIr) -> Self {
-        let model = &ir.geometry;
         Self {
             index: ChartIndex::new(ir),
-            surfaces: model
-                .surfaces
-                .iter()
-                .map(|surface| (&surface.id, surface))
-                .collect(),
-            constructions: model
-                .procedural_surfaces
-                .iter()
-                .map(|construction| (&construction.id, construction))
-                .collect(),
             found: BTreeMap::new(),
             copies: (Vec::new(), Vec::new()),
         }
@@ -183,7 +170,7 @@ impl<'a> Balls<'a> {
     }
 
     fn copied(&mut self, id: &SurfaceId) -> Option<SurfaceId> {
-        let surface = *self.surfaces.get(id)?;
+        let surface = self.index.records.surfaces(id.as_str())?;
         let SurfaceGeometry::Procedural {
             construction,
             cache,
@@ -191,7 +178,10 @@ impl<'a> Balls<'a> {
         else {
             return None;
         };
-        let construction = *self.constructions.get(construction)?;
+        let construction = self
+            .index
+            .records
+            .procedural_surfaces(construction.as_str())?;
         let mut definition = construction.definition().clone();
         match (
             SurfaceRecord::of(construction.definition()).ok()?,
@@ -232,7 +222,13 @@ impl<'a> Balls<'a> {
         definition.set_cache_fit_tolerance(None).ok()?;
         let id = SurfaceId::mint(format!("{id}/ball")).ok()?;
         let construction = ProceduralSurfaceId::mint(format!("{}/ball", construction.id)).ok()?;
-        if self.surfaces.contains_key(&id) || self.constructions.contains_key(&construction) {
+        if self.index.records.surfaces(id.as_str()).is_some()
+            || self
+                .index
+                .records
+                .procedural_surfaces(construction.as_str())
+                .is_some()
+        {
             return None;
         }
         self.copies.0.push(Surface::new(
