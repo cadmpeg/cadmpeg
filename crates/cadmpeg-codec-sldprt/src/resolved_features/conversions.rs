@@ -4,6 +4,7 @@
 //! follows its bend features, the fixed face, and the bends
 //! (`docs/formats/sldprt.md` §2, sheet metal).
 
+use crate::sole::{sole, unanimous};
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::View;
@@ -15,7 +16,6 @@ use super::sheet_classes::BEND_CLASS;
 use super::terminations::declared_single_face_path;
 use crate::layout::sheet_metal_convert_parameters_head as head;
 use crate::records::{Feature, FeatureHistory, FeatureInputComponentPathEntry, FeatureInputLane};
-use crate::sole::unanimous;
 
 pub(crate) const CONVERT_CLASS: &str = "moSolidToSheetMetal_c";
 const PARAMETERS_DECLARATION: &[u8] = b"\xff\xff\x01\x00\x16\x00moCompSheetmetalFeat_c";
@@ -233,7 +233,5 @@ fn length(value: f64) -> bool {
 }
 
 fn only(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    let mut found = memchr::memmem::find_iter(haystack, needle);
-    let at = found.next()?;
-    found.next().is_none().then_some(at)
+    sole(memchr::memmem::find_iter(haystack, needle))
 }

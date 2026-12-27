@@ -31,6 +31,8 @@ use crate::carchive::reader::{
 };
 use crate::classification::{classify, FeatureClass};
 use crate::records;
+use crate::sole::sole;
+use crate::stored::NATIVE_TO_IR;
 
 impl<'a> Reader<'a> {
     pub(super) fn edges<'e, O: MemberOrder>(
@@ -358,15 +360,14 @@ impl<'a> Reader<'a> {
             y + length * along[1],
             z + length * along[2],
         ])?;
-        let mut lines = self.context.entities.iter().filter(|entity| {
+        let line = sole(self.context.entities.iter().filter(|entity| {
             &entity.sketch == placed.sketch
                 && matches!(
                     &entity.definition,
                     EntityDefinition::Free(PlanarCurve::Line { start: one, end: other })
                         if same_ends([start, end], [one.get(), other.get()])
                 )
-        });
-        let line = lines.next().filter(|_| lines.next().is_none())?;
+        }))?;
         Some(Picked::new(PickTarget::SketchEntity(line.id.clone())))
     }
 
@@ -721,7 +722,6 @@ fn through<K: ConstructionKind>(
 /// The class of a reference to the axis that a feature turns about.
 const TEMPORARY_AXIS_CLASS: &str = "moTempAxisRef_w";
 
-pub(super) const NATIVE_TO_IR: f64 = 1000.0;
 const EPS_SKETCH_POINT: f64 = 1.0e-5;
 
 const VERTEX_FACES: usize = 3;

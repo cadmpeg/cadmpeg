@@ -4,6 +4,7 @@
 use cadmpeg_core::CodecError;
 
 use crate::chunks::FramingError;
+use crate::loss::PartError;
 
 #[derive(Debug)]
 pub(crate) enum GeometryError {
@@ -45,6 +46,12 @@ impl GeometryError {
             Self::Malformed(error) => error.cause(),
             Self::Codec(error) => cadmpeg_ir::unknown::part::Cause::Unreadable.of(error),
         }
+    }
+}
+
+impl PartError for GeometryError {
+    fn is_limit(&self) -> bool {
+        matches!(self, Self::Codec(error) if error.is_limit())
     }
 }
 

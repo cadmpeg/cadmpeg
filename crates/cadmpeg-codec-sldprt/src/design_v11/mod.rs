@@ -76,6 +76,7 @@ use crate::loss::SldprtLossCode;
 use crate::records::{FeatureHistory, FeatureInputLane};
 use crate::resolved_features::assembly::ConfigurationMaps;
 use crate::resolved_features::datums::Datums;
+use crate::resolved_features::stream_votes::StreamVotes;
 use crate::resolved_features::walked_patterns::WalkedPatterns;
 use crate::rollback::{Reading, StoredMarks, Unread};
 use crate::sole::sole;
@@ -417,7 +418,8 @@ pub(crate) fn project(
             entries.owned(feature, name).cloned()
         }),
     );
-    let templates = crate::resolved_features::template_dimensions::read(histories, lanes);
+    let votes = StreamVotes::new(active);
+    let templates = crate::resolved_features::template_dimensions::read(histories, lanes, &votes);
     readings.exact = sheet_metal::exact_lengths(histories, &templates, &timeline, &entries);
     entries.mark_configuration_only(
         configurations.active.as_ref(),
@@ -436,7 +438,7 @@ pub(crate) fn project(
     );
     let part_version = scan.and_then(crate::container::part_version);
     let body_thicknesses =
-        crate::resolved_features::template_dimensions::body_thicknesses(histories, lanes);
+        crate::resolved_features::template_dimensions::body_thicknesses(histories, lanes, &votes);
     let overridden = sheet_metal::overridden_templates(histories, &templates, &body_thicknesses);
     let restated = sheet_metal::restatements(histories, |record| {
         let Some(owner) = timeline.features_by_record.get(record) else {
@@ -490,9 +492,9 @@ pub(crate) fn project(
                         .map_or(&read.nodes[..], Vec::as_slice),
                     histories,
                     lane,
-                    form_padding,
+                    (form_padding, part_version),
                     witnessed,
-                    part_version,
+                    &votes,
                 )?,
                 ir.tolerances,
             ),
@@ -503,9 +505,9 @@ pub(crate) fn project(
         &read.nodes,
         histories,
         lanes,
-        form_padding,
+        (form_padding, part_version),
         witnessed,
-        part_version,
+        &votes,
     )?;
     let current = configurations.active.as_ref();
     if let Some((_, read)) = configured.iter_mut().find(|(id, _)| current == Some(id)) {
@@ -1405,14 +1407,13 @@ fn stated(features: &[Feature], reading: Reading) -> Result<(usize, Option<Unrea
     };
     let index = |name: String| {
         let found = {
-            let mut named = features
-                .iter()
-                .enumerate()
-                .filter(|(_, feature)| feature.name.as_deref() == Some(name.as_str()));
-            match (named.next(), named.next()) {
-                (Some((index, _)), None) => Some(index),
-                _ => None,
-            }
+            sole(
+                features
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, feature)| feature.name.as_deref() == Some(name.as_str())),
+            )
+            .map(|(index, _)| index)
         };
         found.ok_or(Unread::FeatureUnresolved { name })
     };

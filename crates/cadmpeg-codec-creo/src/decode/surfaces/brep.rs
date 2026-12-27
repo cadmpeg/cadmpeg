@@ -4512,14 +4512,7 @@ pub(in super::super) fn transfer_native_brep(
         annotations.exactness(&vertex, Exactness::Derived);
         ctx.charge_entities(1, "admit Creo model vertices")?;
         let vertex_position = ir.geometry.vertices.len();
-        source_carriers.admit_vertex(
-            ir,
-            Vertex {
-                id: vertex,
-                point: point_id,
-                tolerance: None,
-            },
-        )?;
+        source_carriers.admit_vertex(ir, Vertex::new(vertex, point_id))?;
         vertex_ids.admit(
             ir.geometry.vertices[vertex_position].id.as_str(),
             vertex_position,
@@ -4695,17 +4688,19 @@ pub(in super::super) fn transfer_native_brep(
             ctx,
             ir,
             Edge {
-                id,
-                carrier: cadmpeg_ir::topology::EdgeCarrier::new(
-                    Some(crate::identity::copy_checked_id(curve.as_str())?),
-                    param_range,
-                )
-                .map_err(cadmpeg_core::CodecError::malformed)?,
                 ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                     crate::identity::compose_checked(&crate::identity::VISIBGEOM_VERTEX, start)?,
                     crate::identity::compose_checked(&crate::identity::VISIBGEOM_VERTEX, end)?,
                 )),
                 tolerance: stated_paths.get(curve_id).copied(),
+                ..Edge::new(
+                    id,
+                    cadmpeg_ir::topology::EdgeCarrier::new(
+                        Some(crate::identity::copy_checked_id(curve.as_str())?),
+                        param_range,
+                    )
+                    .map_err(cadmpeg_core::CodecError::malformed)?,
+                )
             },
         )?;
         numbered_edges.admit(ir.geometry.edges[edge_position].id.as_str(), edge_position);
@@ -4803,21 +4798,16 @@ pub(in super::super) fn transfer_native_brep(
         ctx.charge_entities(1, "admit Creo model bodies")?;
         source_carriers.admit_body(
             ir,
-            Body {
-                id: crate::identity::copy_checked_id(body_id.as_str())?,
-                kind: if !wire_curves.is_empty() {
+            Body::new(
+                crate::identity::copy_checked_id(body_id.as_str())?,
+                if !wire_curves.is_empty() {
                     BodyKind::General
                 } else if closed {
                     BodyKind::Solid
                 } else {
                     BodyKind::Sheet
                 },
-                transform: None,
-                name: None,
-                color: None,
-                visible: None,
-                unstated: None,
-            },
+            ),
         )?;
         ctx.charge_entities(1, "admit Creo model regions")?;
         ir.geometry.regions.push(Region::new(
@@ -4943,16 +4933,13 @@ pub(in super::super) fn transfer_native_brep(
             );
             source_carriers.admit_face(
                 ir,
-                Face {
-                    id: crate::identity::copy_checked_id(face.as_str())?,
-                    shell: shell_id,
+                Face::new(
+                    crate::identity::copy_checked_id(face.as_str())?,
+                    shell_id,
                     surface,
-                    sense: face_sense,
-                    loops: face_loops,
-                    name: None,
-                    color: None,
-                    tolerance: None,
-                },
+                    face_sense,
+                    face_loops,
+                ),
             )?;
             losses.extend(inferred_owner_loss(scan, *face_id));
             for (native_loop, loop_id) in native_loops.iter().zip(loop_ids) {
@@ -5268,11 +5255,7 @@ pub(in super::super) fn transfer_native_brep(
                                     pcurve_position,
                                 );
                             }
-                            Ok(Some(PcurveUse {
-                                pcurve,
-                                isoparametric: None,
-                                parameter_range: None,
-                            }))
+                            Ok(Some(PcurveUse::new(pcurve)))
                         })
                         .transpose()?
                         .flatten();
@@ -5282,16 +5265,17 @@ pub(in super::super) fn transfer_native_brep(
                         ctx,
                         ir,
                         Coedge {
-                            id,
-                            owner_loop: crate::identity::copy_checked_id(loop_id.as_str())?,
-                            edge: crate::identity::compose_checked(
-                                scan.curves.edge_namespace(half_edge.curve_id),
-                                half_edge.curve_id,
-                            )?,
-                            radial_next,
-                            sense: native_coedge_sense(half_edge.side),
                             pcurves,
-                            use_curve: None,
+                            ..Coedge::new(
+                                id,
+                                crate::identity::copy_checked_id(loop_id.as_str())?,
+                                crate::identity::compose_checked(
+                                    scan.curves.edge_namespace(half_edge.curve_id),
+                                    half_edge.curve_id,
+                                )?,
+                                radial_next,
+                                native_coedge_sense(half_edge.side),
+                            )
                         },
                     )?;
                 }

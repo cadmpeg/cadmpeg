@@ -21,6 +21,8 @@ use super::sizes::{ANGLE, LENGTH};
 use super::Reader;
 use crate::carchive::reader::{WalkedThread, WalkedThreadEnd};
 use crate::resolved_features::helix::axial_sweep;
+use crate::sole::unanimous;
+use crate::stored::NATIVE_TO_IR;
 
 const DIAMETER: &str = "D6";
 const PITCH: &str = "D7";
@@ -109,27 +111,31 @@ fn solid_hand(reader: &Reader<'_>, walked: &WalkedThread) -> Option<Hand> {
     let context = reader.context;
     let (point, along) = (&walked.axis[..3], &walked.axis[3..]);
     let axis = (
-        Point3::new(point[0] * 1000.0, point[1] * 1000.0, point[2] * 1000.0),
+        Point3::new(
+            point[0] * NATIVE_TO_IR,
+            point[1] * NATIVE_TO_IR,
+            point[2] * NATIVE_TO_IR,
+        ),
         Vector3::new(along[0], along[1], along[2]),
     );
-    let mut hands = context
-        .names
-        .identities()
-        .iter()
-        .filter(|identity| identity.values.get(1) == Some(&source))
-        .filter_map(|identity| {
-            let face = context
-                .faces
-                .iter()
-                .find(|face| face.id == identity.target)?;
-            let surface = context.surfaces.iter().find(|row| row.id == face.surface)?;
-            match surface.geometry.solved()? {
-                SolvedSurfaceGeometry::Nurbs(nurbs) => surface_hand(nurbs, axis),
-                _ => None,
-            }
-        });
-    let hand = hands.next()?;
-    hands.all(|other| other == hand).then_some(hand)
+    unanimous(
+        context
+            .names
+            .identities()
+            .iter()
+            .filter(|identity| identity.values.get(1) == Some(&source))
+            .filter_map(|identity| {
+                let face = context
+                    .faces
+                    .iter()
+                    .find(|face| face.id == identity.target)?;
+                let surface = context.surfaces.iter().find(|row| row.id == face.surface)?;
+                match surface.geometry.solved()? {
+                    SolvedSurfaceGeometry::Nurbs(nurbs) => surface_hand(nurbs, axis),
+                    _ => None,
+                }
+            }),
+    )
 }
 
 fn surface_hand(surface: &NurbsSurface, axis: (Point3, Vector3)) -> Option<Hand> {
