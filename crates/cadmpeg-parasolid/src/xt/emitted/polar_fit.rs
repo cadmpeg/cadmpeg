@@ -6,7 +6,7 @@
 //! harmonic or rational function of the same parameter. The point set
 //! `(u, v)` is transcendental: a nonconstant axial lane is a sinusoid of the
 //! angle, or a rational function of its half-angle tangent. No rational
-//! B-curve states it, so the writer fits one on the same parameter `t`, which
+//! B-curve states it, so one is fitted on the same parameter `t`, which
 //! keeps every use interval.
 //!
 //! The fit is a clamped non-rational B-curve of degree [`FIT_DEGREE`] whose
@@ -44,7 +44,7 @@ const MAX_POLAR_FIT_SPANS: u16 = 4096;
 
 const HARMONIC_INITIAL_SPAN: f64 = FRAC_PI_2;
 
-pub(super) fn fitted_polar_pcurve(
+pub(crate) fn fitted_polar_pcurve(
     geometry: &PcurveGeometry,
     interval: [f64; 2],
 ) -> Result<Option<PcurveGeometry>, ResourceLimit> {

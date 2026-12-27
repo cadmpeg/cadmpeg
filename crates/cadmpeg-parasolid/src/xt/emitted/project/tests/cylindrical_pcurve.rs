@@ -262,8 +262,27 @@ fn arc_fixture([from, to]: [f64; 2], range: [f64; 2]) -> ProjectedBrep {
 }
 
 #[test]
-fn an_arc_across_the_half_turn_has_no_polar_pcurve() {
-    assert!(derive_axial(&arc_fixture([3.0, 3.5], [0.0, 1.0])).is_empty());
+fn the_angle_of_an_arc_across_the_half_turn_goes_on_past_it() {
+    let pcurves = derive_axial(&arc_fixture([3.0, 3.5], [0.0, 1.0]));
+    let [pcurve] = pcurves.as_slice() else {
+        panic!("one derived pcurve");
+    };
+    let angle = |parameter| {
+        cadmpeg_ir::eval::decode::pcurve_uv(
+            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+            &pcurve.geometry,
+            parameter,
+        )
+        .expect("the pcurve has a value")
+        .u
+    };
+    for (parameter, expected) in [(0.0, 3.0), (0.5, 3.25), (1.0, 3.5)] {
+        assert!((angle(parameter) - expected).abs() <= 1.0e-9, "{parameter}");
+    }
+    let steps = (0..64).map(|step| f64::from(step) / 64.0);
+    assert!(steps
+        .map(|parameter| angle(parameter + 1.0 / 64.0) - angle(parameter))
+        .all(|turn| turn > 0.0 && turn < 0.1));
 }
 
 #[test]

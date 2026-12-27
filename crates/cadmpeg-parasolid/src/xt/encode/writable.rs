@@ -87,12 +87,12 @@ use crate::xt::carrier::pcurves::{
     ordered_parameter_range, pcurve_endpoint_check_with_index_and_budget, pcurve_parameter_range,
     PcurveEndpointCheck,
 };
+use crate::xt::emitted::polar_fit::fitted_polar_pcurve;
 use crate::xt::project::{canonical_trim_range, polyline_vertex_range, range_points, EdgeEnds};
 use opaque::{curve_supports, without_opaque_carriers};
 pub use opaque::{OmittedFace, OpaqueOmission};
 
 mod ball_supports;
-mod polar_fit;
 
 /// The family of one reduced or omitted carrier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -720,7 +720,7 @@ fn with_fitted_polar_pcurves(
             }) {
                 continue;
             }
-            if let Some(geometry) = polar_fit::fitted_polar_pcurve(&pcurve.geometry, extent)? {
+            if let Some(geometry) = fitted_polar_pcurve(&pcurve.geometry, extent)? {
                 fits.insert(id.clone(), geometry);
                 fitted.extend(records);
             }

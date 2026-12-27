@@ -36,6 +36,7 @@ use crate::xt::carrier::geometry_work::projections::Projections;
 use crate::xt::emitted::carrier::{chart_between, LINEAR_RESOLUTION_MM};
 use crate::xt::emitted::evaluate;
 use crate::xt::emitted::lane_refusal::LaneRefusals;
+use crate::xt::emitted::polar_fit::fitted_polar_pcurve;
 use crate::xt::emitted::replay_solves::{ReplaySolves, SurfaceDigestScope};
 use crate::xt::identity::{XtIdentityKind, XtScopeRole};
 use crate::xt::policy::{EmittedProjectionHost, IdentityCandidate, XtKeySources, XtProjectionSite};
@@ -1005,10 +1006,21 @@ pub(crate) fn derive_cylindrical_pcurves_with_lookup(
                             _ => return Ok(CylindricalOutcome::Skip),
                         }
                     };
-                    if parameter_range.is_none_or(|range| !misses_half_turn(&form, nurbs, range)) {
+                    let Some(range) = parameter_range else {
                         return Ok(CylindricalOutcome::Skip);
+                    };
+                    let clear = misses_half_turn(&form, nurbs, range);
+                    let polar = PcurveGeometry::PolarNurbs { nurbs: polar };
+                    if clear {
+                        polar
+                    } else {
+                        // The angle of the fit goes on past the half turn.
+                        let extent = [range[0].min(range[1]), range[0].max(range[1])];
+                        let Some(fitted) = fitted_polar_pcurve(&polar, extent)? else {
+                            return Ok(CylindricalOutcome::Skip);
+                        };
+                        fitted
                     }
-                    PcurveGeometry::PolarNurbs { nurbs: polar }
                 }
                 _ => return Ok(CylindricalOutcome::Skip),
             };
