@@ -62,7 +62,7 @@ Standard members inside the embedded ZIP archive include:
 
 - `meta/meta.dat`: binary TLV document metadata.
 - `model.dat`: binary TLV model geometry, entity, layer, and scene data.
-- `meta/model_thumbnail.png` and `meta/preview_thumbnail.png`: optional PNG preview images.
+- `meta/model_thumbnail.png` and `meta/preview_thumbnail.png`: optional preview images. The format is identified by the leading image signature (PNG, JPEG, BMP, or WebP), not by the member name.
 - `materials/<name>/material.xml` and optional texture image files: UTF-8 XML material definitions (`http://sketchup.google.com/schemas/sketchup/1.0/material`).
 - `styles/<name>/style.xml`: UTF-8 XML display style definitions (`http://sketchup.google.com/schemas/sketchup/1.0/style`).
 - `thumbnails/<name>.png` and `watermarks/<name>.png`: optional component thumbnails and watermark PNG images.
@@ -88,6 +88,7 @@ Both `meta/meta.dat` and `model.dat` use little-endian tag-length-value (TLV) re
 - `0x0076` (118): `u16` LE schema major version.
 - `0x0077` (119): `u16` LE schema minor version.
 - `0x0078` (120): save history (`0x00C8` -> `0x00C9` -> repeated `0x00CA` records containing `0x00CB` UTF-8 client name, `0x00CC` `u32` LE Unix timestamp, and optional `0x00CD` 8-byte value).
+- `0x0069`, `0x006C`, `0x0071`, `0x0072`, `0x0079`: technical constant flags and empty field carrying no user-facing model data.
 
 `model.dat` opens with root container tag `0x01F4` (500) containing child section TLV records (tags in the `0x01F5..0x020F` range and auxiliary section tags).
 
@@ -127,3 +128,9 @@ Inside each `0x1388` container:
 - `0x1398` / `0x55F0`, `0x1399` / `0x5BCC`, and `0x139A` / `0x5DC0`: texts, linear dimensions (using `0x5208` connection records: `0x520A` point, `0x520B` -> `0x53FC` -> `0x53FD` target id and `0x53FE` length-prefixed instance path), and radial or diameter dimensions (`0x59D8` head, `0x5DC1` target edge id, `0x5DC4` offset, `0x5DC5` diameter flag).
 
 Drawing flags in `0x07D3` use bit `0x01` hidden, `0x02` casts shadows, `0x04` receives shadows, `0x08` smooth, and `0x10` soft.
+
+Purely technical records in `model.dat` that carry no user-facing semantics are skipped without loss:
+
+- Root records: `0x0063` (zero word), `0x01F5` (`0x03E8` -> `0x03E9` next-entity-id counter), `0x020A` (metadata member path `meta/meta.dat`), `0x020F` (zero word), empty containers `0x0201`, `0x0203` (header-only watermark list), `0x0210` (empty environment list), `0x0211` (empty hatch pattern list), `0x0213`, `0x0215`, `0x0218`, and zero-valued `0x0214`.
+- Definition containers (`0x1388`): `0x138E` (length-prefixed entity draw-order id list), `0x139E` (empty container), and empty `0x139B` (`0x639F` -> `0x63A0` empty).
+- Materials, scenes, texts, and connections: `0x32CB` (empty field), `0x32CE` (`0x2134` material thumbnail cache path), `0x7158` (`0x2134` scene thumbnail cache path), empty `0x7159`, `0x715C` (empty container), `0x55FF` (empty field), and `0x520C` when it holds an empty `0x53FC` -> `0x53FE` reference wrapper.

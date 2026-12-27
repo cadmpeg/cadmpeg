@@ -1065,6 +1065,9 @@ pub(crate) struct AttrDict {
     pub(crate) entries: Span,
 }
 
+// resource-cap: MAX_DIAGNOSTICS = 4
+const MAX_DIAGNOSTICS: usize = 4096;
+
 /// Complete decoded `SketchUp` document table model consumed by every neutral
 /// IR conversion slice.
 #[derive(Debug, Clone, PartialEq)]
@@ -1077,10 +1080,12 @@ pub(crate) struct SkpModel {
     pub(crate) layer_folders: Vec<LayerFolder>,
     pub(crate) line_styles: Vec<LineStyle>,
     pub(crate) materials: Vec<Material>,
+    pub(crate) active_material: Option<MaterialIdx>,
     pub(crate) styles: Vec<Style>,
     pub(crate) selected_style: Option<StyleIdx>,
     pub(crate) working_style_xml: Option<String>,
     pub(crate) scenes: Vec<Scene>,
+    pub(crate) active_scene: Option<SceneIdx>,
     pub(crate) fonts: Vec<Font>,
     pub(crate) camera: Option<Camera>,
     pub(crate) axes: Option<Axes>,
@@ -1097,6 +1102,8 @@ pub(crate) struct SkpModel {
     pub(crate) entity_index: HashMap<u64, EntityRef>,
     /// Non-fatal per-record diagnostics collected while populating the model.
     pub(crate) diagnostics: Vec<ModelDiagnostic>,
+    /// Count of diagnostics dropped after [`MAX_DIAGNOSTICS`].
+    pub(crate) dropped_diagnostics: u64,
 }
 
 impl SkpModel {
@@ -1111,10 +1118,12 @@ impl SkpModel {
             layer_folders: Vec::new(),
             line_styles: Vec::new(),
             materials: Vec::new(),
+            active_material: None,
             styles: Vec::new(),
             selected_style: None,
             working_style_xml: None,
             scenes: Vec::new(),
+            active_scene: None,
             fonts: Vec::new(),
             camera: None,
             axes: None,
@@ -1129,6 +1138,7 @@ impl SkpModel {
             model_attr_dicts: Span::EMPTY,
             entity_index: HashMap::new(),
             diagnostics: Vec::new(),
+            dropped_diagnostics: 0,
         }
     }
 
@@ -1159,11 +1169,11 @@ impl SkpModel {
             return;
         }
         if self.entity_index.contains_key(&entity_id) {
-            self.diagnostics.push(ModelDiagnostic {
-                kind: DiagnosticKind::DuplicateEntityId,
-                context: "duplicate source entity id ignored".to_owned(),
-                entity_id: Some(entity_id),
-            });
+            self.push_diagnostic(
+                DiagnosticKind::DuplicateEntityId,
+                "duplicate source entity id ignored",
+                Some(entity_id),
+            );
             return;
         }
         self.entity_index.insert(entity_id, target);
@@ -1189,8 +1199,9 @@ impl SkpModel {
         self.options.iter().find(|provider| provider.name == name)
     }
 
-    /// Appends one attribute dictionary and returns the span covering just it,
-    /// or appends a contiguous batch with [`Self::push_attr_dicts`].
+    /// Appends attribute dictionaries into [`Self::attr_dicts`] and returns
+    /// their contiguous span, or [`Span::EMPTY`] if appending would overflow
+    /// `u32` indices.
     pub(crate) fn push_attr_dicts(
         &mut self,
         dicts: Vec<(String, Vec<(String, AttrValue)>)>,
@@ -1199,7 +1210,19 @@ impl SkpModel {
             return Span::EMPTY;
         }
         let dict_start = self.attr_dicts.len();
-        let mut added = 0usize;
+        let entry_base = self.attr_entries.len();
+        let total_entries = dicts
+            .iter()
+            .try_fold(0usize, |acc, (_, entries)| acc.checked_add(entries.len()));
+        let Some(total_entries) = total_entries else {
+            return Span::EMPTY;
+        };
+        if Span::from_usize(dict_start, dicts.len()).is_none()
+            || Span::from_usize(entry_base, total_entries).is_none()
+        {
+            return Span::EMPTY;
+        }
+        let dict_count = dicts.len();
         for (name, entries) in dicts {
             let entry_start = self.attr_entries.len();
             let entry_count = entries.len();
@@ -1211,26 +1234,23 @@ impl SkpModel {
                 name,
                 entries: entry_span,
             });
-            let Some(next) = added.checked_add(1) else {
-                return Span::EMPTY;
-            };
-            added = next;
         }
-        Span::from_usize(dict_start, added).unwrap_or(Span::EMPTY)
+        Span::from_usize(dict_start, dict_count).unwrap_or(Span::EMPTY)
     }
 
-    /// Appends array items into [`Self::attr_array_items`] and returns their span.
+    /// Appends array items into [`Self::attr_array_items`] and returns their
+    /// span, or [`Span::EMPTY`] if appending would overflow `u32` indices.
     pub(crate) fn push_attr_array(&mut self, items: impl IntoIterator<Item = AttrValue>) -> Span {
-        let start = self.attr_array_items.len();
-        let mut count = 0usize;
-        for item in items {
-            let Some(next) = count.checked_add(1) else {
-                return Span::EMPTY;
-            };
-            self.attr_array_items.push(item);
-            count = next;
+        let items: Vec<AttrValue> = items.into_iter().collect();
+        if items.is_empty() {
+            return Span::EMPTY;
         }
-        Span::from_usize(start, count).unwrap_or(Span::EMPTY)
+        let start = self.attr_array_items.len();
+        let Some(span) = Span::from_usize(start, items.len()) else {
+            return Span::EMPTY;
+        };
+        self.attr_array_items.extend(items);
+        span
     }
 
     /// Charges retained memory and entity count for a newly admitted record batch.
@@ -1249,13 +1269,20 @@ impl SkpModel {
         Ok(())
     }
 
-    /// Records a diagnostic entry without aborting decode.
+    /// Records a diagnostic entry without aborting decode, capped at
+    /// [`MAX_DIAGNOSTICS`] entries.
     pub(crate) fn push_diagnostic(
         &mut self,
         kind: DiagnosticKind,
         context: impl Into<String>,
         entity_id: Option<u64>,
     ) {
+        if self.diagnostics.len() >= MAX_DIAGNOSTICS {
+            if let Some(next) = self.dropped_diagnostics.checked_add(1) {
+                self.dropped_diagnostics = next;
+            }
+            return;
+        }
         self.diagnostics.push(ModelDiagnostic {
             kind,
             context: context.into(),

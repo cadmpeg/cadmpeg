@@ -6,10 +6,9 @@ use std::collections::BTreeMap;
 use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::assets::{Asset, AssetId};
+use cadmpeg_ir::assets::Asset;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::document::SourceMeta;
-use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition};
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
@@ -18,22 +17,9 @@ use cadmpeg_ir::{CadIr, SourceFidelity};
 use crate::classic::{self, ClassicThumbnail};
 use crate::container::{self, format_hex_16, insert_attribute, OpenedKind};
 use crate::dialect;
+use crate::ids::{preview_asset_id, root_definition_id};
 use crate::loss::SkpLossCode;
 use crate::vff;
-
-fn preview_asset_id() -> AssetId {
-    AssetId::compose(
-        &cadmpeg_ir::identity_namespace!("skp", "model", "asset"),
-        cadmpeg_ir::identity_key!("preview-thumbnail"),
-    )
-}
-
-fn root_definition_id() -> ProductDefinitionId {
-    ProductDefinitionId::compose(
-        &cadmpeg_ir::identity_namespace!("skp", "model", "product-definition"),
-        cadmpeg_ir::identity_key!("root"),
-    )
-}
 
 pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
     let opened = container::open(ctx, root)?;
@@ -106,10 +92,11 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                 match scan.thumbnail {
                     ClassicThumbnail::Absent => {}
                     ClassicThumbnail::Png(png_view) => {
-                        embed_preview_png(
+                        embed_preview_image(
                             ctx,
                             "CDib.png",
                             png_view.window(),
+                            "image/png",
                             &mut ir,
                             &mut losses,
                         )?;
@@ -190,10 +177,17 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                 }
 
                 if retain_model {
-                    if let Some((name, png_view)) =
-                        vff::read_preview_thumbnail(ctx, &snapshot, meta.as_ref(), &mut losses)?
+                    if let Some(preview) =
+                        vff::read_preview_thumbnail(ctx, &snapshot, meta.as_ref(), &mut losses)
                     {
-                        embed_preview_png(ctx, &name, png_view.window(), &mut ir, &mut losses)?;
+                        embed_preview_image(
+                            ctx,
+                            &preview.name,
+                            preview.bytes.as_slice(),
+                            preview.mime,
+                            &mut ir,
+                            &mut losses,
+                        )?;
                     }
                 }
 
@@ -295,14 +289,15 @@ fn record_vff_meta(meta: &vff::VffMetaSummary, attributes: &mut BTreeMap<NonBlan
     }
 }
 
-fn embed_preview_png(
+fn embed_preview_image(
     ctx: &DecodeContext<'_>,
     name: &str,
-    png_bytes: &[u8],
+    image_bytes: &[u8],
+    mime: &str,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    if u64_from_index(png_bytes.len()) > ctx.retained_bytes_available() {
+    if u64_from_index(image_bytes.len()) > ctx.retained_bytes_available() {
         losses.push(SkpLossCode::ThumbnailUnreadable.note(format!(
             "`{name}` exceeds remaining retained-byte allowance"
         )));
@@ -314,8 +309,8 @@ fn embed_preview_png(
         "retain SketchUp preview thumbnail",
         preview_asset_id(),
         Some(name),
-        Some("image/png"),
-        png_bytes,
+        Some(mime),
+        image_bytes,
     )? {
         ir.model.assets.push(asset);
         if ir.model.product_definitions.is_empty() {

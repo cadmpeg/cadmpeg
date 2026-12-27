@@ -547,3 +547,474 @@ fn enforces_session_resource_limits() {
         .iter()
         .any(|note| SkpLossCode::ThumbnailUnreadable.matches(note)));
 }
+
+#[test]
+fn sniffs_jpeg_bmp_and_webp_previews_under_png_name() {
+    let jpeg = [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, b'J', b'F', b'I', b'F'];
+    let bmp = [b'B', b'M', 0x36, 0x00, 0x00, 0x00, 0x00, 0x00];
+    let webp = *b"RIFF\x18\x00\x00\x00WEBPVP8 ";
+    let png = minimal_png();
+    let cases: [(&[u8], &str); 4] = [
+        (&png, "image/png"),
+        (&jpeg, "image/jpeg"),
+        (&bmp, "image/bmp"),
+        (&webp, "image/webp"),
+    ];
+    for (payload, expected_mime) in cases {
+        let model = build_model_dat(&[]);
+        let bytes = build_vff_skp(
+            "25.0.0",
+            1,
+            17,
+            &[("meta/model_thumbnail.png", payload), ("model.dat", &model)],
+        );
+        let decoded = SkpCodec
+            .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
+            .expect("preview decodes");
+        assert!(!decoded
+            .report()
+            .losses
+            .iter()
+            .any(|note| SkpLossCode::ThumbnailUnreadable.matches(note)));
+        assert_eq!(decoded.ir().model.assets.len(), 1);
+        assert_eq!(
+            decoded.ir().model.assets[0]
+                .media_type
+                .as_ref()
+                .map(cadmpeg_core::text::NonBlankString::as_str),
+            Some(expected_mime)
+        );
+    }
+}
+
+fn patch_zip_uncompressed_size(zip_bytes: &mut [u8], target_name: &str, fake_size: u32) {
+    let name_bytes = target_name.as_bytes();
+    let mut pos = 0usize;
+    while pos + 30 <= zip_bytes.len() {
+        if &zip_bytes[pos..pos + 4] == b"PK\x03\x04" {
+            let nlen = usize::from(u16::from_le_bytes([
+                zip_bytes[pos + 26],
+                zip_bytes[pos + 27],
+            ]));
+            let elen = usize::from(u16::from_le_bytes([
+                zip_bytes[pos + 28],
+                zip_bytes[pos + 29],
+            ]));
+            if pos + 30 + nlen <= zip_bytes.len()
+                && &zip_bytes[pos + 30..pos + 30 + nlen] == name_bytes
+            {
+                zip_bytes[pos + 22..pos + 26].copy_from_slice(&fake_size.to_le_bytes());
+            }
+            let csz = cadmpeg_core::decode::index_from_u32(u32::from_le_bytes([
+                zip_bytes[pos + 18],
+                zip_bytes[pos + 19],
+                zip_bytes[pos + 20],
+                zip_bytes[pos + 21],
+            ]));
+            pos += 30 + nlen + elen + csz;
+        } else if &zip_bytes[pos..pos + 4] == b"PK\x01\x02" && pos + 46 <= zip_bytes.len() {
+            let nlen = usize::from(u16::from_le_bytes([
+                zip_bytes[pos + 28],
+                zip_bytes[pos + 29],
+            ]));
+            let elen = usize::from(u16::from_le_bytes([
+                zip_bytes[pos + 30],
+                zip_bytes[pos + 31],
+            ]));
+            let clen = usize::from(u16::from_le_bytes([
+                zip_bytes[pos + 32],
+                zip_bytes[pos + 33],
+            ]));
+            if pos + 46 + nlen <= zip_bytes.len()
+                && &zip_bytes[pos + 46..pos + 46 + nlen] == name_bytes
+            {
+                zip_bytes[pos + 24..pos + 28].copy_from_slice(&fake_size.to_le_bytes());
+            }
+            pos += 46 + nlen + elen + clen;
+        } else {
+            pos += 1;
+        }
+    }
+}
+
+#[test]
+fn hostile_inputs_are_bounded_and_keep_rest_of_file_readable() {
+    use crate::vff::{
+        MAX_ID_LIST_ITEMS, MAX_TEXTURE_MEMBERS, MAX_UNKNOWN_TLV_RECORDS, MAX_XML_MEMBERS,
+    };
+
+    let png = minimal_png();
+    let meta = build_meta_dat(
+        "25.0.0",
+        25,
+        0,
+        1,
+        17,
+        "Inches",
+        Some("meta/preview_thumbnail.png"),
+        None,
+    );
+
+    // 1. Deeply nested XML attribute <value type="11"> (depth > 16)
+    let mut nested_xml = String::from(
+        r#"<materialDocument><mat:material xmlns:mat="http://sketchup.google.com/schemas/sketchup/1.0/material" name="Deep" xmlns:n0="http://sketchup.google.com/schemas/1.0/types"><n0:AttributeDictionaries><n0:AttributeDictionary name="D"><n0:Attribute key="k" type="11">"#,
+    );
+    for _ in 0..24 {
+        nested_xml.push_str(r#"<n0:value type="11">"#);
+    }
+    nested_xml.push_str(r#"<n0:value type="4">1</n0:value>"#);
+    for _ in 0..24 {
+        nested_xml.push_str("</n0:value>");
+    }
+    nested_xml.push_str("</n0:Attribute></n0:AttributeDictionary></n0:AttributeDictionaries></mat:material></materialDocument>");
+    let mut mat_sec = Vec::new();
+    let mut mat_item = Vec::new();
+    let mut eb = Vec::new();
+    push_tlv(&mut eb, 0x05DE, &[10]);
+    push_tlv(&mut mat_item, 0x05DC, &eb);
+    push_tlv(&mut mat_item, 0x32CC, b"Deep");
+    let mut mat_list = Vec::new();
+    push_tlv(&mut mat_list, 0x32C8, &mat_item);
+    let mut mat_wrap = Vec::new();
+    push_tlv(&mut mat_wrap, 0x30D5, &mat_list);
+    push_tlv(&mut mat_sec, 0x30D4, &mat_wrap);
+    let deep_xml_skp = build_vff_skp(
+        "25.0.0",
+        1,
+        17,
+        &[
+            ("meta/meta.dat", &meta),
+            ("meta/preview_thumbnail.png", &png),
+            ("materials/Deep/material.xml", nested_xml.as_bytes()),
+            ("model.dat", &build_model_dat(&[(0x01F7, &mat_sec)])),
+        ],
+    );
+    let decoded = SkpCodec
+        .decode(&mut Cursor::new(&deep_xml_skp), &DecodeOptions::default())
+        .expect("deep xml decodes cleanly");
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|n| SkpLossCode::NestingLimit.matches(n)));
+    assert_eq!(decoded.ir().model.assets.len(), 1);
+
+    // 2. Trailing bytes after model.dat root 0x01F4
+    let mut trailing_model = build_model_dat(&[]);
+    trailing_model.extend_from_slice(&[0xDE, 0xAD, 0xBE, 0xEF]);
+    let trailing_skp = build_vff_skp(
+        "25.0.0",
+        1,
+        17,
+        &[
+            ("meta/meta.dat", &meta),
+            ("meta/preview_thumbnail.png", &png),
+            ("model.dat", &trailing_model),
+        ],
+    );
+    let decoded = SkpCodec
+        .decode(&mut Cursor::new(&trailing_skp), &DecodeOptions::default())
+        .expect("trailing model bytes decode cleanly");
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|n| SkpLossCode::RecordMalformed.matches(n)));
+    assert_eq!(decoded.ir().model.assets.len(), 1);
+
+    // 3. Huge unknown TLV count inside 0x1388
+    let mut defc = Vec::new();
+    for _ in 0..(MAX_UNKNOWN_TLV_RECORDS + 32) {
+        push_tlv(&mut defc, 0x7FF0, &[]);
+    }
+    let unknown_skp = build_vff_skp(
+        "25.0.0",
+        1,
+        17,
+        &[
+            ("meta/meta.dat", &meta),
+            ("meta/preview_thumbnail.png", &png),
+            (
+                "model.dat",
+                &build_model_dat(&[(0x01F6, &{
+                    let mut e = Vec::new();
+                    push_tlv(&mut e, 0x1388, &defc);
+                    e
+                })]),
+            ),
+        ],
+    );
+    let decoded = SkpCodec
+        .decode(&mut Cursor::new(&unknown_skp), &DecodeOptions::default())
+        .expect("unknown tlv flood decodes cleanly");
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|n| SkpLossCode::ModelScanCapped.matches(n)));
+    assert_eq!(decoded.ir().model.assets.len(), 1);
+
+    // 4. Huge len-prefixed ID list in scene hidden layers
+    let mut huge_ids = Vec::with_capacity((MAX_ID_LIST_ITEMS + 16) * 2);
+    for _ in 0..(MAX_ID_LIST_ITEMS + 16) {
+        huge_ids.push(1);
+        huge_ids.push(1);
+    }
+    let mut page_body = Vec::new();
+    push_tlv(&mut page_body, 0x7150, &huge_ids);
+    let mut page = Vec::new();
+    push_tlv(&mut page, 0x7148, &page_body);
+    let mut page_items = Vec::new();
+    push_tlv(&mut page_items, 0x6D61, &page);
+    let mut page_list = Vec::new();
+    push_tlv(&mut page_list, 0x6D60, &page_items);
+    let id_skp = build_vff_skp(
+        "25.0.0",
+        1,
+        17,
+        &[
+            ("meta/meta.dat", &meta),
+            ("meta/preview_thumbnail.png", &png),
+            ("model.dat", &build_model_dat(&[(0x0207, &page_list)])),
+        ],
+    );
+    let decoded = SkpCodec
+        .decode(&mut Cursor::new(&id_skp), &DecodeOptions::default())
+        .expect("huge id list decodes cleanly");
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|n| SkpLossCode::ModelScanCapped.matches(n)));
+    assert_eq!(decoded.ir().model.assets.len(), 1);
+
+    // 5. XML member count cap
+    let mut xml_names = Vec::new();
+    for i in 0..=(MAX_XML_MEMBERS + 4) {
+        xml_names.push(format!("materials/m{i}/material.xml"));
+    }
+    let mut xml_entries: Vec<(&str, &[u8])> = vec![
+        ("meta/meta.dat", &meta),
+        ("meta/preview_thumbnail.png", &png),
+    ];
+    let model_empty = build_model_dat(&[]);
+    xml_entries.push(("model.dat", &model_empty));
+    for name in &xml_names {
+        xml_entries.push((name.as_str(), b"<materialDocument/>"));
+    }
+    let xml_cap_skp = build_vff_skp("25.0.0", 1, 17, &xml_entries);
+    let decoded = SkpCodec
+        .decode(&mut Cursor::new(&xml_cap_skp), &DecodeOptions::default())
+        .expect("xml member cap decodes cleanly");
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|n| SkpLossCode::ModelScanCapped.matches(n)));
+    assert_eq!(decoded.ir().model.assets.len(), 1);
+
+    // 6. Texture member count cap (300 materials x 4 PBR textures = 1200 refs)
+    let tex_xml = br#"<materialDocument><mat:material xmlns:mat="http://sketchup.google.com/schemas/sketchup/1.0/material" name="T"><mat:pbrMR><mat:metallic_texture file_name="a.png"/><mat:roughness_texture file_name="b.png"/><mat:normal_texture file_name="c.png"/><mat:occlusion_texture file_name="d.png"/></mat:pbrMR></mat:material></materialDocument>"#;
+    let tex_mat_count = (MAX_TEXTURE_MEMBERS / 4) + 2;
+    let mut tex_names = Vec::new();
+    for i in 0..tex_mat_count {
+        tex_names.push(format!("materials/t{i}/material.xml"));
+    }
+    let mut tex_entries: Vec<(&str, &[u8])> = vec![
+        ("meta/meta.dat", &meta),
+        ("meta/preview_thumbnail.png", &png),
+        ("model.dat", &model_empty),
+    ];
+    for name in &tex_names {
+        tex_entries.push((name.as_str(), tex_xml));
+    }
+    let tex_cap_skp = build_vff_skp("25.0.0", 1, 17, &tex_entries);
+    let decoded = SkpCodec
+        .decode(&mut Cursor::new(&tex_cap_skp), &DecodeOptions::default())
+        .expect("texture cap decodes cleanly");
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|n| SkpLossCode::TextureUnreadable.matches(n)));
+    assert_eq!(decoded.ir().model.assets.len(), 1);
+
+    // 7. False huge size & expanding Deflate member (zip bomb) on optional XML
+    let big_xml = format!(
+        "<materialDocument>{}</materialDocument>",
+        "a".repeat(65_536)
+    );
+    let mut bomb_skp = build_vff_skp(
+        "25.0.0",
+        1,
+        17,
+        &[
+            ("meta/meta.dat", &meta),
+            ("meta/preview_thumbnail.png", &png),
+            ("materials/Bomb/material.xml", big_xml.as_bytes()),
+            ("model.dat", &model_empty),
+        ],
+    );
+    patch_zip_uncompressed_size(&mut bomb_skp, "materials/Bomb/material.xml", 16);
+    let decoded = SkpCodec
+        .decode(&mut Cursor::new(&bomb_skp), &DecodeOptions::default())
+        .expect("expanding optional member is isolated");
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|n| SkpLossCode::MaterialXmlUnreadable.matches(n)));
+    assert_eq!(decoded.ir().model.assets.len(), 1);
+
+    let mut false_big_skp = build_vff_skp(
+        "25.0.0",
+        1,
+        17,
+        &[
+            ("meta/meta.dat", &meta),
+            ("meta/preview_thumbnail.png", &png),
+            ("materials/Huge/material.xml", b"<materialDocument/>"),
+            ("model.dat", &model_empty),
+        ],
+    );
+    patch_zip_uncompressed_size(
+        &mut false_big_skp,
+        "materials/Huge/material.xml",
+        500_000_000,
+    );
+    let decoded = SkpCodec
+        .decode(&mut Cursor::new(&false_big_skp), &DecodeOptions::default())
+        .expect("false huge declared size is isolated");
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|n| SkpLossCode::MaterialXmlUnreadable.matches(n)));
+    assert_eq!(decoded.ir().model.assets.len(), 1);
+
+    // 8. Remaining total decompression budget exceeded by second optional Deflate member
+    let medium_xml_a = format!(
+        "<materialDocument>{}</materialDocument>",
+        "x".repeat(14_000)
+    );
+    let medium_xml_b = format!(
+        "<materialDocument>{}</materialDocument>",
+        "y".repeat(14_000)
+    );
+    let rem_budget_skp = build_vff_skp(
+        "25.0.0",
+        1,
+        17,
+        &[
+            ("meta/meta.dat", &meta),
+            ("meta/preview_thumbnail.png", &png),
+            ("materials/A/material.xml", medium_xml_a.as_bytes()),
+            ("materials/B/material.xml", medium_xml_b.as_bytes()),
+            ("model.dat", &model_empty),
+        ],
+    );
+    let mut tight_decomp = DecodePolicy::service();
+    tight_decomp.limits.max_decompressed_bytes_total = 20_000;
+    let decoded = SkpCodec
+        .decode(
+            &mut Cursor::new(&rem_budget_skp),
+            &DecodeOptions {
+                policy: tight_decomp,
+                ..DecodeOptions::default()
+            },
+        )
+        .expect("remaining decompression budget isolates one optional member");
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|n| SkpLossCode::MaterialXmlUnreadable.matches(n)));
+    assert_eq!(decoded.ir().model.assets.len(), 1);
+
+    // 9. Component definition cycle through public decode path
+    let mut def_a = Vec::new();
+    let mut cont_a = Vec::new();
+    let mut d_hdr_a = Vec::new();
+    let mut eb_a = Vec::new();
+    push_tlv(&mut eb_a, 0x05DE, &[100]);
+    push_tlv(&mut d_hdr_a, 0x05DC, &eb_a);
+    push_tlv(&mut cont_a, 0x07D0, &d_hdr_a);
+    let mut inst_a = Vec::new();
+    let mut i_eb_a = Vec::new();
+    push_tlv(&mut i_eb_a, 0x05DE, &[101]);
+    let mut i_hdr_a = Vec::new();
+    push_tlv(&mut i_hdr_a, 0x05DC, &i_eb_a);
+    push_tlv(&mut inst_a, 0x07D0, &i_hdr_a);
+    push_tlv(&mut inst_a, 0x1967, &[100]);
+    let mut i_rec_a = Vec::new();
+    push_tlv(&mut i_rec_a, 0x1964, &inst_a);
+    push_tlv(&mut cont_a, 0x138C, &i_rec_a);
+    push_tlv(&mut def_a, 0x1388, &cont_a);
+    let mut def_rec = Vec::new();
+    push_tlv(&mut def_rec, 0x157C, &def_a);
+    let mut def_list = Vec::new();
+    push_tlv(&mut def_list, 0x1771, &def_rec);
+    let mut def_sec = Vec::new();
+    push_tlv(&mut def_sec, 0x1770, &def_list);
+    let cycle_skp = build_vff_skp(
+        "25.0.0",
+        1,
+        17,
+        &[
+            ("meta/meta.dat", &meta),
+            ("meta/preview_thumbnail.png", &png),
+            ("model.dat", &build_model_dat(&[(0x01F9, &def_sec)])),
+        ],
+    );
+    let decoded = SkpCodec
+        .decode(&mut Cursor::new(&cycle_skp), &DecodeOptions::default())
+        .expect("cycle decodes cleanly");
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|n| SkpLossCode::DefinitionCycle.matches(n)));
+    assert_eq!(decoded.ir().model.assets.len(), 1);
+
+    // 10. Tight entity budget on line styles and options skips excess cleanly
+    let mut ls_list = Vec::new();
+    for i in 0..40_u8 {
+        let mut ls = Vec::new();
+        let mut eb = Vec::new();
+        push_tlv(&mut eb, 0x05DE, &[10 + i]);
+        push_tlv(&mut ls, 0x05DC, &eb);
+        push_tlv(&mut ls, 0x4077, b"Dash");
+        push_tlv(&mut ls_list, 0x4076, &ls);
+    }
+    let mut ls_wrap = Vec::new();
+    push_tlv(&mut ls_wrap, 0x4075, &ls_list);
+    let mut ls_mgr = Vec::new();
+    push_tlv(&mut ls_mgr, 0x4074, &ls_wrap);
+    let budget_skp = build_vff_skp(
+        "25.0.0",
+        1,
+        17,
+        &[
+            ("meta/meta.dat", &meta),
+            ("meta/preview_thumbnail.png", &png),
+            ("model.dat", &build_model_dat(&[(0x0208, &ls_mgr)])),
+        ],
+    );
+    let mut tight_entities = DecodePolicy::service();
+    tight_entities.limits.max_entities = 10;
+    let decoded = SkpCodec
+        .decode(
+            &mut Cursor::new(&budget_skp),
+            &DecodeOptions {
+                policy: tight_entities,
+                ..DecodeOptions::default()
+            },
+        )
+        .expect("tight entity budget skips excess line styles cleanly");
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|n| SkpLossCode::RecordMalformed.matches(n)));
+    assert_eq!(decoded.ir().model.assets.len(), 1);
+}

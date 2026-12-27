@@ -17,6 +17,7 @@ pub(crate) enum SkpLossCode {
     ModelStreamUnreadable,
     ModelScanCapped,
     RecordMalformed,
+    RecordUnsupported,
     DanglingReference,
     DefinitionCycle,
     NestingLimit,
@@ -51,6 +52,10 @@ impl SkpLossCode {
             }
             Self::ModelScanCapped => ("model.scan-capped", LossTaxonomy::DecodeDiagnostic),
             Self::RecordMalformed => ("model.record-malformed", LossTaxonomy::DecodeDiagnostic),
+            Self::RecordUnsupported => (
+                "model.record-unsupported",
+                LossTaxonomy::ObjectRecordsUntransferred,
+            ),
             Self::DanglingReference => ("model.dangling-reference", LossTaxonomy::DecodeDiagnostic),
             Self::DefinitionCycle => ("model.definition-cycle", LossTaxonomy::DecodeDiagnostic),
             Self::NestingLimit => ("model.nesting-limit", LossTaxonomy::DecodeDiagnostic),
@@ -106,6 +111,7 @@ mod tests {
             (SkpLossCode::ModelStreamUnreadable, "model.unreadable"),
             (SkpLossCode::ModelScanCapped, "model.scan-capped"),
             (SkpLossCode::RecordMalformed, "model.record-malformed"),
+            (SkpLossCode::RecordUnsupported, "model.record-unsupported"),
             (SkpLossCode::DanglingReference, "model.dangling-reference"),
             (SkpLossCode::DefinitionCycle, "model.definition-cycle"),
             (SkpLossCode::NestingLimit, "model.nesting-limit"),
