@@ -765,10 +765,6 @@ enum Precedence {
     Invalid(String),
 }
 
-const SECONDARY_PRECEDENCE: NonZeroU32 = NonZeroU32::MIN.saturating_add(1);
-
-const TERTIARY_PRECEDENCE: NonZeroU32 = NonZeroU32::MIN.saturating_add(2);
-
 fn parse_precedence(node: Node<'_, '_>) -> Precedence {
     let raw = if let Some(v) = node
         .attribute("precedence")
@@ -795,8 +791,14 @@ fn parse_precedence(node: Node<'_, '_>) -> Precedence {
     }
     match trimmed.to_ascii_lowercase().as_str() {
         "primary" | "1st" | "first" => Precedence::Explicit(NonZeroU32::MIN),
-        "secondary" | "2nd" | "second" => Precedence::Explicit(SECONDARY_PRECEDENCE),
-        "tertiary" | "3rd" | "third" => Precedence::Explicit(TERTIARY_PRECEDENCE),
+        "secondary" | "2nd" | "second" => match NonZeroU32::new(2) {
+            Some(nz) => Precedence::Explicit(nz),
+            None => Precedence::Invalid(trimmed.to_owned()),
+        },
+        "tertiary" | "3rd" | "third" => match NonZeroU32::new(3) {
+            Some(nz) => Precedence::Explicit(nz),
+            None => Precedence::Invalid(trimmed.to_owned()),
+        },
         _ => Precedence::Invalid(trimmed.to_owned()),
     }
 }
