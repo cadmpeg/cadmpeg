@@ -55,11 +55,15 @@ pub trait MemberOrder: sealed::Order {
 /// A member list that keeps source order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
 pub struct Ordered;
 
 /// A member list with no order, sorted by its members' identity keys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
 pub struct Unordered;
 
 impl MemberOrder for Ordered {
@@ -210,6 +214,7 @@ impl<T: JsonSchema, O: MemberOrder> JsonSchema for Members<T, O> {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "{O}Selection"))]
 #[serde(deny_unknown_fields, bound = "")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct Selection<O: MemberOrder> {
     /// The state the picks resolve in.
     pub at: Anchor,
@@ -221,6 +226,7 @@ pub struct Selection<O: MemberOrder> {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_native_selections"
     )]
+    #[identities(literal)]
     pub native: Option<NativeSelections>,
 }
 
@@ -301,6 +307,7 @@ pub type SetSelection = Selection<Unordered>;
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub enum Anchor {
     /// The state entering the feature whose definition holds the selection.
     /// It follows edits that insert features before that feature.
@@ -328,6 +335,7 @@ pub enum Anchor {
     deny_unknown_fields,
     bound = ""
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub enum Picks<O: MemberOrder> {
     /// The source holds a selection whose members the decoder did not read.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -422,6 +430,8 @@ pub struct UnresolvedPick {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
 pub enum UnresolvedPickReason {
     /// No entity in the anchored state matched the pick's operand or identity.
     NotFound,
@@ -580,6 +590,7 @@ impl From<PickedWire> for Picked {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub enum PickTarget {
     /// A geometric entity, by its structured name.
     Entity(TopoName),
@@ -681,6 +692,7 @@ pub enum PickTarget {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub enum NativeOwner {
     /// A sketch.
     Sketch(SketchId),
@@ -703,6 +715,7 @@ pub enum NativeOwner {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub enum PickContext {
     /// In the prototype that the path reaches from the owner's definition.
     Occurrence(OccurrencePath),
@@ -735,6 +748,7 @@ pub enum PickContext {
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct DefinitionRef {
     /// The definition.
     pub definition: ProductDefinitionId,
@@ -751,6 +765,7 @@ pub struct DefinitionRef {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(transparent)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct OccurrencePath(pub Vec<PathStep>);
 
 impl OccurrencePath {
@@ -799,6 +814,7 @@ impl FromIterator<OccurrenceId> for OccurrencePath {
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct PathStep {
     /// The occurrence.
     pub occurrence: StepRef,
@@ -824,6 +840,7 @@ pub struct PathStep {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub enum StepRef {
     /// An occurrence of this document.
     Occurrence(OccurrenceId),
@@ -836,6 +853,7 @@ pub enum StepRef {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum PrincipalEntity {
     /// The XY plane.
     XyPlane,
@@ -913,6 +931,9 @@ impl PrincipalEntity {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum DatumPart {
     /// One principal entity of a coordinate-frame datum.
     Principal(PrincipalEntity),
@@ -934,6 +955,7 @@ pub enum DatumPart {
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct Witness {
     /// A point.
     #[serde(
@@ -990,6 +1012,7 @@ pub struct Witness {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub enum PickDomain {
     /// An interval in the parameter of the carrier of an edge or of a spatial-sketch curve.
     EdgeInterval {
@@ -1096,6 +1119,7 @@ impl Ord for PickDomainKey<'_> {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "{O}RuleTerm"))]
 #[serde(deny_unknown_fields, bound = "")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct RuleTerm<O: MemberOrder> {
     /// The rule.
     pub rule: SelectionRule,
@@ -1121,6 +1145,7 @@ pub struct RuleTerm<O: MemberOrder> {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub enum SelectionRule {
     /// The seeds themselves.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -1173,7 +1198,7 @@ pub enum SelectionRule {
     Affected,
     /// A source rule whose meaning is not established, written
     /// `codec:rule`.
-    Native(CodecName),
+    Native(#[identities(literal)] CodecName),
 }
 
 /// How a rule term extends its result.
@@ -1185,6 +1210,7 @@ pub enum SelectionRule {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub enum Propagation {
     /// The source holds propagation off.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -1219,7 +1245,7 @@ pub enum Propagation {
     },
     /// A source propagation whose meaning is not established, written
     /// `codec:propagation`.
-    Native(CodecName),
+    Native(#[identities(literal)] CodecName),
 }
 
 /// The continuity of a connection.
@@ -1231,6 +1257,9 @@ pub enum Propagation {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum Continuity {
     /// Touching.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -1254,6 +1283,7 @@ pub enum Continuity {
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct SketchRegion {
     /// The outer boundary.
     pub outer: Vec<BoundaryUse>,
@@ -1267,6 +1297,7 @@ pub struct SketchRegion {
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct BoundaryUse {
     /// The sketch entity.
     pub entity: SketchEntityId,
@@ -1284,6 +1315,7 @@ pub struct BoundaryUse {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_reversed"
     )]
+    #[identities(literal)]
     pub reversed: Option<bool>,
 }
 
@@ -1303,6 +1335,9 @@ impl BoundaryUse {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Fragment {
     /// The fragment, counted from 0.
     pub index: u32,

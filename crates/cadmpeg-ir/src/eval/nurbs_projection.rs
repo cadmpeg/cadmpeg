@@ -13,7 +13,7 @@ use super::admission::EvaluationAdmission;
 use super::EvaluationFailure;
 use crate::geometry::legacy_cache::FitTolerance;
 use crate::geometry::nurbs::{NurbsPoleGrid, NurbsSurface};
-use crate::index::FastBuildHasher;
+use crate::identity_hash::FastBuildHasher;
 use crate::math::Point3;
 
 // resource-cap: MAX_SURFACE_KEY_WORDS = N

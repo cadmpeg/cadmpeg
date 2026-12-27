@@ -10,7 +10,7 @@ use crate::records::node_type::{
     TRIMMED_CURVE, VERTEX,
 };
 use crate::records::PrimaryRecords;
-use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use std::collections::{HashMap, HashSet};
 
 type Index<T> = HashMap<u32, T, FastBuildHasher>;

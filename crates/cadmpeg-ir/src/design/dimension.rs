@@ -155,6 +155,7 @@ impl<T: JsonSchema, P: JsonSchema> JsonSchema for Dimension<T, P> {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct ParameterRef {
     /// The parameter.
     pub target: RefTarget,
@@ -189,6 +190,7 @@ impl ParameterRef {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub enum RefTarget {
     /// A parameter of this document.
     Parameter(ParameterId),

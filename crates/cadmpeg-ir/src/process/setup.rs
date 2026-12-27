@@ -98,6 +98,8 @@ pub struct Setup {
     pub native_ref: Option<Identity>,
 }
 
+arena_record!(Setup, ProcessSetup, id);
+
 /// A process family.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -314,6 +316,8 @@ pub struct Program {
     )]
     pub native_ref: Option<Identity>,
 }
+
+arena_record!(Program, ProcessProgram, id);
 
 /// A step of a program, in output order.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
