@@ -163,7 +163,7 @@ pub(super) fn write_tsv(out: &mut impl Write, report: &MeshReport) -> io::Result
         let vertices = face.vertices.to_string();
         let deviation = face
             .max_boundary_deviation
-            .map(f64::to_string)
+            .map(|value| value.to_string())
             .unwrap_or_default();
         crate::query::write_tsv_row(
             out,

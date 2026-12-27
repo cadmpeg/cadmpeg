@@ -227,9 +227,19 @@ pub(crate) fn read_bounded(path: &Path, limits: ResourceLimits) -> Result<Vec<u8
 }
 
 pub(crate) fn hash_file(path: &Path) -> Result<Sha256Digest> {
+    use std::io::Read as _;
     let mut file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
     let mut hasher = Sha256::new();
-    io::copy(&mut file, &mut hasher).with_context(|| format!("hashing {}", path.display()))?;
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let read = file
+            .read(&mut buf)
+            .with_context(|| format!("hashing {}", path.display()))?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buf[..read]);
+    }
     Ok(Sha256Digest::from_bytes(hasher.finalize().into()))
 }
 

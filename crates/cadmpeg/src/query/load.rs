@@ -156,8 +156,8 @@ fn classify<'a>(
     let source = inputs
         .resolve_seekable_source(ctx, View::over_retained(&prefix), &mut file, None)
         .map_err(|error| match error {
-            ResolveSourceError::Codec(error) => error.into(),
-            unresolved => unresolved.into(),
+            ResolveSourceError::Codec(error) => anyhow::Error::from(error),
+            unresolved => anyhow::Error::from(unresolved),
         })?;
     Ok(crate::loader::ResolvedFile {
         file,
@@ -179,9 +179,7 @@ pub(super) fn load_cadir(
         }
         QueryInput::Native(document) => {
             let mut ir = document.ir;
-            if !ir.is_finalized() {
-                ir.finalize();
-            }
+            ir.finalize();
             let value = json::to_value(&ir)
                 .with_context(|| format!("serializing decoded {} for query {view}", path.display()))
                 .map_err(ApplicationError::from)?;
