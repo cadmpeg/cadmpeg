@@ -338,7 +338,9 @@ impl PlanarSpans {
 
     /// The direction, as an angle, and the bend with which the curve leaves the
     /// low end of the parameter interval in ascending order, or its high end in
-    /// descending order where `ascending` is false.
+    /// descending order where `ascending` is false. An end a rounding error before
+    /// a knot leaves no length of its span; the next span in the interval then
+    /// gives both. `None` when no span of the interval has a length.
     pub fn departure(
         &self,
         [range_lo, range_hi]: [f64; 2],
@@ -349,24 +351,23 @@ impl PlanarSpans {
             return None;
         }
         let t = if ascending { lo } else { hi };
-        let piece = self.pieces.iter().find(|piece| {
-            let [a, b] = piece.range;
-            if ascending {
-                a <= t && t < b
-            } else {
-                a < t && t <= b
-            }
-        })?;
-        let [a, b] = piece.range;
-        let alpha = ((t - a) / (b - a)).clamp(0.0, 1.0);
+        if t < self.domain[0] || t > self.domain[1] {
+            return None;
+        }
         let oriented = if ascending {
-            let [_, right] = split(&piece.controls, alpha);
-            right
+            self.pieces
+                .iter()
+                .filter(|piece| t < piece.range[1] && piece.range[0] < hi)
+                .map(|piece| piece.rest(t, true))
+                .find(|rest| !is_still(rest))
         } else {
-            let [mut left, _] = split(&piece.controls, alpha);
-            left.reverse();
-            left
-        };
+            self.pieces
+                .iter()
+                .rev()
+                .filter(|piece| piece.range[0] < t && lo < piece.range[1])
+                .map(|piece| piece.rest(t, false))
+                .find(|rest| !is_still(rest))
+        }?;
         let degree = oriented.len().checked_sub(1)?;
         if degree == 0 {
             return None;
@@ -383,12 +384,8 @@ impl PlanarSpans {
         ];
         let v = Point2::new((nw1[0] - p0.u * nw1[2]) / w0, (nw1[1] - p0.v * nw1[2]) / w0);
         let speed = v.u.portable_hypot(v.v);
-        let scale = oriented
-            .iter()
-            .filter_map(|c| projected(*c))
-            .flat_map(|p| [p.u.abs(), p.v.abs()])
-            .fold(1.0_f64, f64::max);
-        if !speed.is_finite() || speed <= MIN_TANGENT_SPEED_FACTOR * scale {
+        let least = least_speed(&oriented);
+        if !speed.is_finite() || speed <= least {
             let points = oriented
                 .iter()
                 .map(|control| projected(*control))
@@ -396,7 +393,7 @@ impl PlanarSpans {
             let mut legs = points
                 .windows(2)
                 .map(|pair| Point2::new(pair[1].u - pair[0].u, pair[1].v - pair[0].v))
-                .filter(|leg| d_f * leg.u.portable_hypot(leg.v) > MIN_TANGENT_SPEED_FACTOR * scale);
+                .filter(|leg| d_f * leg.u.portable_hypot(leg.v) > least);
             let leg = legs.next()?;
             let side = legs
                 .map(|next| leg.u * next.v - leg.v * next.u)
@@ -605,6 +602,20 @@ impl Piece {
             controls = Cow::Owned(left);
         }
         Self::new([from, to], controls.into_owned()).map(Cow::Owned)
+    }
+
+    /// The controls of the part from `parameter` on, or of the part before it in
+    /// descending order where `ascending` is false.
+    fn rest(&self, parameter: f64, ascending: bool) -> Vec<[f64; 3]> {
+        let [first, last] = self.range;
+        let fraction = ((parameter - first) / (last - first)).clamp(0.0, 1.0);
+        let [mut before, after] = split(&self.controls, fraction);
+        if ascending {
+            after
+        } else {
+            before.reverse();
+            before
+        }
     }
 
     fn halves(&self) -> Option<[Self; 2]> {
@@ -826,6 +837,30 @@ fn distinct(
         }
     }
     Some(found)
+}
+
+/// The speed below which the direction of a Bezier polygon is that of the
+/// rounding of its controls.
+fn least_speed(controls: &[[f64; 3]]) -> f64 {
+    let scale = controls
+        .iter()
+        .filter_map(|control| projected(*control))
+        .flat_map(|point| [point.u.abs(), point.v.abs()])
+        .fold(1.0_f64, f64::max);
+    MIN_TANGENT_SPEED_FACTOR * scale
+}
+
+/// Whether no leg of a Bezier polygon has a direction.
+fn is_still(controls: &[[f64; 3]]) -> bool {
+    let least = least_speed(controls);
+    let Some(legs) = controls.len().checked_sub(1).and_then(f64_from_index) else {
+        return false;
+    };
+    controls.windows(2).all(|pair| {
+        projected(pair[0])
+            .zip(projected(pair[1]))
+            .is_some_and(|(from, to)| legs * distance(from, to) <= least)
+    })
 }
 
 fn weighted(point: Point2, weight: f64) -> [f64; 3] {
