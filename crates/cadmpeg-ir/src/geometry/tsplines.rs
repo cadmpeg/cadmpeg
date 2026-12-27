@@ -24,6 +24,8 @@ use serde::{Deserialize, Serialize};
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "i64", into = "i64")]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
 pub struct SubtypeTableIndex(i64);
 
 one_zero_wrapper!(SubtypeTableIndex);
@@ -75,6 +77,7 @@ impl From<SubtypeTableIndex> for i64 {
     rename = "inline",
     try_from = "InlineTSplineSubtransformWire"
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub struct InlineTSplineSubtransform {
     /// Line-oriented topology and geometry program.
     pub program: cadmpeg_core::text::NonBlankString,
@@ -138,6 +141,7 @@ impl InlineTSplineSubtransform {
 #[derive(Debug, Clone, PartialEq, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "TSplineSubtransformWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub enum TSplineSubtransform {
     /// Inline line-oriented T-spline program and companion values.
     Inline(InlineTSplineSubtransform),
@@ -230,6 +234,7 @@ impl TSplineSubtransform {
     try_from = "TSplineSurfaceConstructionWire",
     into = "TSplineSurfaceConstructionWire"
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub struct TSplineSurfaceConstruction {
     /// Ordered U and V native parameter intervals.
     pub(super) parameter_ranges: [crate::topology::ParameterInterval; 2],

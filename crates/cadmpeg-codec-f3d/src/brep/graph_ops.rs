@@ -24,7 +24,7 @@ use ordered::{link_mask, retain_masked, row_mask};
 
 #[derive(Default)]
 struct BrepAdjacency<'a> {
-    nodes: HashMap<Cow<'a, str>, usize, cadmpeg_ir::index::FastBuildHasher>,
+    nodes: HashMap<Cow<'a, str>, usize, cadmpeg_ir::identity_hash::FastBuildHasher>,
     edges: Vec<Vec<usize>>,
 }
 

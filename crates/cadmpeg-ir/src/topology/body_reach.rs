@@ -13,12 +13,12 @@ use crate::geometry::{
     CompositeCurveSegments, Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry,
     Surface,
 };
+use crate::identity_hash::FastBuildHasher;
 use crate::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, RegionId, ShellId,
     SubdId, SurfaceId, VertexId,
 };
 use crate::index::records::TopologyRecords;
-use crate::index::FastBuildHasher;
 use crate::schema::EntitySchema;
 
 /// The identities of the records that a walk met.

@@ -9,9 +9,10 @@ use cadmpeg_core::CodecError;
 
 use crate::document::CadIr;
 use crate::geometry::SurfaceGeometry;
+use crate::identity_hash::FastBuildHasher;
 use crate::ids::BodyId;
 use crate::index::identities::BorrowedIdentities;
-use crate::index::{FastBuildHasher, ModelIndex, StandardIndex};
+use crate::index::{ModelIndex, StandardIndex};
 use crate::report::{
     check::{Check, Finding},
     Severity,

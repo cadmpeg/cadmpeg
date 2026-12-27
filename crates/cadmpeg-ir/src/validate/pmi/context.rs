@@ -15,7 +15,7 @@ use std::collections::HashMap;
 
 use crate::design::selection::{OccurrencePath, StepRef};
 use crate::document::CadIr;
-use crate::index::FastBuildHasher;
+use crate::identity_hash::FastBuildHasher;
 use crate::pmi::{PmiAnnotation, PmiDimension, PmiDimensionKind, PmiTarget};
 use crate::products::ProductDefinition;
 use crate::queries::design::{DesignRecords, MemberKey};

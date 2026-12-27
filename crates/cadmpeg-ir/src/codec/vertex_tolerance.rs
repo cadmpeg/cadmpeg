@@ -59,7 +59,7 @@ use crate::eval::carrier_ends::{
 use crate::eval::decode::{curve_point, surface_point_solved};
 use crate::eval::finite_or_refusal;
 use crate::geometry::{Curve, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
-use crate::index::identities::FastBuildHasher;
+use crate::identity_hash::FastBuildHasher;
 use crate::index::ModelIndex;
 use crate::math::minimum;
 use crate::math::Point3;

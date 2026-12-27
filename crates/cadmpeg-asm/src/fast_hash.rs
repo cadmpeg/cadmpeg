@@ -3,5 +3,5 @@
 
 use std::collections::{HashMap, HashSet};
 
-pub(crate) type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
-pub(crate) type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
+pub(crate) type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::identity_hash::FastBuildHasher>;
+pub(crate) type FastSet<T> = HashSet<T, cadmpeg_ir::identity_hash::FastBuildHasher>;
