@@ -1674,3 +1674,37 @@ fn closed_nonperiodic_nurbs_loop_resolves_its_region() {
         .is_none());
     });
 }
+
+#[test]
+fn certified_piece_arc_clears_point_by_matches_exact_distance_at_large_scales() {
+    let margin = 1.0e-11;
+    let large_radius_arc = super::CertifiedPiece::Exact(PlanarSegment::Arc {
+        center: Point2::new(2.0_f64.powi(-33), 0.0),
+        radius: positive_radius(2.0_f64.powi(20) + 2.0_f64.powi(-32)),
+        start_angle: 0.0,
+        end_angle: 1.0,
+    });
+    let large_first = large_radius_arc.segment().ends().0;
+    let large_near = Point2::new(large_first.u, -1.0e-13);
+    assert!(!large_radius_arc.clears_point_by(large_near, margin));
+    assert_eq!(
+        large_radius_arc.clears_point_by(large_near, margin),
+        large_radius_arc.segment().distance(large_near) > margin
+    );
+    assert!(large_radius_arc.clears_point_by(Point2::new(large_first.u + 1.0, 0.0), margin));
+
+    let off_origin_arc = super::CertifiedPiece::Exact(PlanarSegment::Arc {
+        center: Point2::new(1.0e6, 0.0),
+        radius: positive_radius(8.0e-11),
+        start_angle: 0.0,
+        end_angle: 1.0,
+    });
+    let off_first = off_origin_arc.segment().ends().0;
+    let off_near = Point2::new(off_first.u, -1.0e-12);
+    assert!(!off_origin_arc.clears_point_by(off_near, margin));
+    assert_eq!(
+        off_origin_arc.clears_point_by(off_near, margin),
+        off_origin_arc.segment().distance(off_near) > margin
+    );
+    assert!(off_origin_arc.clears_point_by(Point2::new(off_first.u + 1.0, 0.0), margin));
+}

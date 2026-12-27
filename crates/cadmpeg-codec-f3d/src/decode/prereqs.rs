@@ -508,7 +508,7 @@ fn read(
     let design_new_components =
         crate::design::decode::new_component::decode(ctx, scan, &mut design_record_losses)?;
     let design_derived_contexts = if full_design {
-        crate::design::decode::derived_context::decode(ctx, scan)?
+        crate::design::decode::derived_context::decode(ctx, scan, &mut design_record_losses)?
     } else {
         Vec::new()
     };

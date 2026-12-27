@@ -26,7 +26,7 @@ use crate::transform::Transform;
 
 /// A state of a scope under one configuration: the model at a position, or a
 /// feature's tool body.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -111,11 +111,15 @@ pub enum StateBase {
     Evaluation(EvaluationId),
 }
 
+impl crate::document::records::RecordWeight for RecordRef {
+    const HEAVY: bool = false;
+}
+
 /// A state's difference from its base. The state is the base's records, minus
 /// `removed`, with each record of `records` inserted or replacing the base's
 /// record of the same id; each map sets (`Some`) or removes (`None`) entries
 /// relative to the base's.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -123,9 +127,13 @@ pub struct StateDelta {
     /// The records the state inserts or replaces.
     pub records: Topology,
     /// The base's records the state does not hold.
+    #[serde(serialize_with = "crate::document::records::records")]
     pub removed: Vec<RecordRef>,
     /// The state's name table entries.
-    #[serde(with = "cadmpeg_core::distinct_keys::pairs")]
+    #[serde(
+        serialize_with = "crate::document::records::serialize_pairs",
+        deserialize_with = "cadmpeg_core::distinct_keys::pairs::deserialize"
+    )]
     #[cfg_attr(
         feature = "schema",
         schemars(with = "std::collections::BTreeSet<(EntityRef, Option<NameEntry>)>")
@@ -138,7 +146,10 @@ pub struct StateDelta {
     #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
     pub members: BTreeMap<OccurrenceId, Option<ProductDefinitionId>>,
     /// An instance's bodies, keyed by the instance's path.
-    #[serde(with = "cadmpeg_core::distinct_keys::pairs")]
+    #[serde(
+        serialize_with = "crate::document::records::serialize_pairs",
+        deserialize_with = "cadmpeg_core::distinct_keys::pairs::deserialize"
+    )]
     #[cfg_attr(
         feature = "schema",
         schemars(with = "std::collections::BTreeSet<(OccurrencePath, Option<Vec<BodyId>>)>")
@@ -146,7 +157,10 @@ pub struct StateDelta {
     pub instance_bodies: BTreeMap<OccurrencePath, Option<Vec<BodyId>>>,
     /// A placed instance's placement in the state, only where it differs from
     /// the placement the state's configuration resolves to.
-    #[serde(with = "cadmpeg_core::distinct_keys::pairs")]
+    #[serde(
+        serialize_with = "crate::document::records::serialize_pairs",
+        deserialize_with = "cadmpeg_core::distinct_keys::pairs::deserialize"
+    )]
     #[cfg_attr(
         feature = "schema",
         schemars(with = "std::collections::BTreeSet<(OccurrencePath, Option<Transform>)>")
@@ -155,7 +169,7 @@ pub struct StateDelta {
 }
 
 /// A state held in full: its records and its name table.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, cadmpeg_derive::New)]
 pub struct HeldState {
     /// The state's records, each arena sorted by id.
     pub records: Topology,
@@ -325,7 +339,7 @@ impl HeldChain {
 
 /// A current state of a scope: a position and the bodies of `CadIr.geometry`
 /// that belong to the state there.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]

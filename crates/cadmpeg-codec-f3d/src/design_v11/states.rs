@@ -1730,8 +1730,8 @@ impl Entry<'_> {
 fn linking_items<'t>(
     tails: &Tails<'t>,
     items: &FastSet<(&'t str, u64)>,
-) -> HashMap<(&'t str, u64), u64> {
-    let mut linking = HashMap::new();
+) -> FastMap<(&'t str, u64), u64> {
+    let mut linking = FastMap::default();
     for &(stream, item) in items {
         let linked = tails
             .get(&(stream, item))
@@ -1746,9 +1746,9 @@ fn linking_items<'t>(
     linking
 }
 
-fn part_holder(
+fn part_holder<S: std::hash::BuildHasher>(
     tails: &Tails<'_>,
-    linking: &HashMap<(&str, u64), u64>,
+    linking: &HashMap<(&str, u64), u64, S>,
     histories: &[History<'_>],
     (stream, item): (&str, u64),
     record: u64,
@@ -1789,10 +1789,10 @@ fn part_holder(
 fn part_items<'t>(
     tails: &Tails<'t>,
     items: &FastSet<(&'t str, u64)>,
-    linking: &HashMap<(&'t str, u64), u64>,
+    linking: &FastMap<(&'t str, u64), u64>,
     histories: &[History<'_>],
-) -> HashMap<(&'t str, u64), u64> {
-    let mut parts = HashMap::new();
+) -> FastMap<(&'t str, u64), u64> {
+    let mut parts = FastMap::default();
     for &(stream, item) in items {
         let linked = tails
             .get(&(stream, item))
@@ -1808,11 +1808,11 @@ fn part_items<'t>(
     parts
 }
 
-fn linked(
+fn linked<S: std::hash::BuildHasher>(
     tails: &Tails<'_>,
     entry: &Entry<'_>,
     items: &FastSet<(&str, u64)>,
-    linking: &HashMap<(&str, u64), u64>,
+    linking: &HashMap<(&str, u64), u64, S>,
     histories: &[History<'_>],
 ) -> Result<Vec<(u64, Kind)>, String> {
     if entry.stateless {
@@ -2633,14 +2633,14 @@ fn design_null_keys(
     out
 }
 
-fn history_links(
+fn history_links<S: std::hash::BuildHasher>(
     bindings: &[DesignBodyBinding],
     prefix: &str,
     names: &[&str],
     entries: &[Entry<'_>],
-    parts: &HashMap<(&str, u64), u64>,
+    parts: &HashMap<(&str, u64), u64, S>,
 ) -> Vec<BTreeSet<usize>> {
-    let mut items = HashMap::<_, BTreeSet<usize>>::new();
+    let mut items = FastMap::<_, BTreeSet<usize>>::default();
     for entry in entries {
         let mut parts = entry.kind.parts().map(|part| part.history).peekable();
         let deleted = entry.deleted_in.filter(|_| parts.peek().is_none());
@@ -2831,7 +2831,7 @@ fn unstated(
 }
 
 fn emitted_planned(planned: &[Planned], entries: &[Entry<'_>], out: &[Evaluation]) -> usize {
-    let emitted: HashSet<&FeatureId> = out
+    let emitted: FastSet<&FeatureId> = out
         .iter()
         .filter_map(|evaluation| match &evaluation.of {
             Evaluated::State(Position::After(Member::Feature(feature))) => Some(feature),
@@ -3295,7 +3295,7 @@ fn emitted_planned_deferred(
     entries: &[Entry<'_>],
     items: &[DeferredItem],
 ) -> usize {
-    let mut emitted = HashSet::<&FeatureId>::new();
+    let mut emitted = FastSet::<&FeatureId>::default();
     for item in items {
         match item {
             DeferredItem::Stepped(step) => {
@@ -4640,11 +4640,11 @@ impl<'r> Reader<'r, '_> {
         }))
     }
 
-    fn consumed(
+    fn consumed<S: std::hash::BuildHasher>(
         &self,
         histories: &[History<'_>],
         owners: &[Option<ProductDefinitionId>],
-        parts: &HashMap<(&str, u64), u64>,
+        parts: &HashMap<(&str, u64), u64, S>,
         current_owners: &BTreeMap<BodyId, ProductDefinitionId>,
     ) -> Vec<Consumed> {
         let mut out = histories
@@ -6394,7 +6394,7 @@ impl<'r> Reader<'r, '_> {
         if noted.is_empty() {
             return Ok(());
         }
-        let mut stated_ids = HashSet::<String>::new();
+        let mut stated_ids = FastSet::<String>::default();
         if rewrites.is_empty() {
             for &change_ref in change_refs {
                 if let Some(delta) = arena.delta_ref(change_ref) {
@@ -7333,7 +7333,7 @@ pub(crate) enum HistorySource<'a> {
 pub(crate) struct HistoryBreps<'a> {
     qualified: bool,
     entries: Vec<HistoryBrep<'a>>,
-    state_ids: HashMap<String, BTreeMap<i64, String>>,
+    state_ids: FastMap<String, BTreeMap<i64, String>>,
 }
 
 struct HistoryBrep<'a> {

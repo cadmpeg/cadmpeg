@@ -56,6 +56,7 @@ mod container;
 mod decode;
 mod dialect;
 mod formula;
+mod ids;
 mod inspect;
 /// Byte-offset constants generated from `docs/layouts/nx.toml`.
 mod layout;
@@ -65,6 +66,7 @@ mod om;
 mod om_tokens;
 mod parasolid;
 mod payload_text;
+mod scan;
 mod scan_notes;
 
 const RETAINED_PARASOLID_STREAM_ID_PREFIX: &str = "nx:container:parasolid#";
@@ -131,7 +133,7 @@ impl CodecBackend for NxCodec {
         ctx: &DecodeContext<'_>,
         root: View<'_>,
     ) -> Result<ContainerSummary, CodecError> {
-        let scan = decode::scan(ctx, root)?;
+        let scan = scan::scan(ctx, root)?;
         inspect::summarize(&scan)
     }
 

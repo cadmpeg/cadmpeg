@@ -6,8 +6,9 @@ use cadmpeg_core::target::{TargetCatalog, TargetDescriptor};
 use cadmpeg_ir::codec::FormatId;
 
 use crate::disposition::ReadDisposition;
+use crate::encoders::catalog_of;
 use crate::registry::{
-    canonical_format_name, catalog_of, registries, support, DialectEntry, RegistryLoadError,
+    canonical_format_name, registries, support, DialectEntry, RegistryLoadError,
 };
 use crate::{Format, InputCatalog};
 

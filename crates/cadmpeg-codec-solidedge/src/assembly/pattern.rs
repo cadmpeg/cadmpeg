@@ -31,7 +31,7 @@ use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Unstated;
 
-use crate::features::{charge_legacy_operands, feature_id, holds_assumed_class};
+use crate::feature_list::{charge_legacy_operands, feature_id, holds_assumed_class};
 use crate::layout::{asm_pattern, asm_pattern_occurrence};
 use crate::loss::SolidEdgeLossCode;
 use crate::patterns::sketch_layout;

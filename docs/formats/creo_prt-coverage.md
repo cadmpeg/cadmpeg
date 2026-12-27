@@ -5,6 +5,17 @@ It records implementation coverage and verification gates. Byte semantics
 belong in [creo_prt.md](creo_prt.md); unresolved byte meanings belong in
 [creo_prt-open-items.md](creo_prt-open-items.md).
 
+## Complete positional plane rows
+
+The reader admits complete ten-slot envelopes and twelve-slot rotations through
+one row grammar. It retains canonical envelope references and frame linkage,
+uses the frame origin for point boxes, and keeps the row's stated signs.
+Synthetic tests cover scalar widths, signed DICT values, constants, bounded
+repeats, field boundaries, the positional first-instance wrapper, point-box
+boundary types, and refused rows. Hidden and datum plane charts, fully named
+plane rows, and incomplete envelope forms remain outside this addition.
+SE-09 retains the unresolved envelope and named outline forms.
+
 ## Envelope
 
 The implemented format band is `#UGC:2` PSB part documents using the legacy

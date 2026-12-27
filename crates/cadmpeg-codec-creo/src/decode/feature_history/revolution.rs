@@ -15,7 +15,7 @@ use super::super::sweep::surfaces::{
     revolved_section_surface,
 };
 use super::super::uniqueness::{
-    exactly_one, unique_feature_definition_for_transform, unique_feature_section_transform,
+    unique_feature_definition_for_transform, unique_feature_section_transform,
 };
 use super::axes::revolution_axis_for_transfer;
 use super::draft::feature_allows_linear_extrusion_with;
@@ -32,6 +32,7 @@ use crate::decode::source_carriers::{SourceUnitCarriers, SurfaceRecord};
 use crate::identity::{
     compose_checked, FEATURE_EXTRUSION_VERTEX_ORBIT, FEATURE_REVOLUTION_VERTEX_ORBIT,
 };
+use crate::uniqueness::exactly_one;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{

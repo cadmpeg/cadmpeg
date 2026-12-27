@@ -10,9 +10,9 @@
 
 use std::collections::BTreeMap;
 
-use crate::construction_features::INTERSECTION_FUNCTION;
 use crate::extents::ScalarSlot::Double;
 use crate::extents::{output, FeatureSlots};
+use crate::feature_list::INTERSECTION_FUNCTION;
 use crate::layout::{smooth_edge_proxy, sweep_scale};
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::dimension::Dimension;
@@ -26,7 +26,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 
-use crate::features::{feature_id, project_part_functions, Kind, Listed, ListedIndex};
+use crate::feature_list::{feature_id, project_part_functions, Kind, Listed, ListedIndex};
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::{counted_name_end, curve_path, edge_selection, has_counted_name, PROXY_CLASS};
 use crate::psm::{Cluster, Object, TypeTable};
