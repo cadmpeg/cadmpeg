@@ -7636,6 +7636,7 @@ pub(crate) fn slot(r: &mut Reader<'_>) -> Res<V> {
     r.u32()?;
     let sid = r.u32()?;
     let blk = r.p;
+    r.slots.push(blk);
     let len = SLOT_BLOCKS
         .into_iter()
         .find(|&len| r.tagged_class_at(blk + len).is_some())

@@ -1439,6 +1439,8 @@ pub(crate) struct Reader<'b> {
     pub(crate) entity_reads: Vec<(usize, Option<WalkedEntity>)>,
     pub(crate) projections: Vec<WalkedProjection>,
     pub(crate) sketches: Vec<WalkedSketch>,
+    /// Where the record head of each `sgSlot_c` object stands.
+    pub(crate) slots: Vec<usize>,
     /// The profile features whose sketch object an earlier stream holds, by name, each with the
     /// index of that object in the object map.
     pub(crate) shared_sketches: Vec<(String, u32)>,
@@ -1673,6 +1675,7 @@ snapshot_fields! {
         checkpoints: Vec<Checkpoint>,
     ],
     vec: [
+        slots,
         selections,
         contour_holders,
         contour_boxes,
@@ -1827,6 +1830,7 @@ impl<'b> Reader<'b> {
             entity_reads: Vec::new(),
             projections: Vec::new(),
             sketches: Vec::new(),
+            slots: Vec::new(),
             shared_sketches: Vec::new(),
             sketch_curves: LayeredMap::default(),
             fillet_lists: Vec::new(),
