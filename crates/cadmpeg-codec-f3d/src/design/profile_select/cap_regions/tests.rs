@@ -13,7 +13,7 @@ use cadmpeg_ir::math::planar::encloses;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
 
-use crate::design::geometry::{AtomicSketchRegion, ProfileGeometryWork};
+use crate::design::geometry::{signed_polygon_area, AtomicSketchRegion, ProfileGeometryWork};
 use cadmpeg_f3d_native::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalCurveAxis,
     AsmHistoricalCylinder, AsmHistoricalEdge, AsmHistoricalEdgeSample,
@@ -22,9 +22,8 @@ use cadmpeg_f3d_native::history_records::{
 };
 
 use super::{
-    changed_planes, face_outlines_cover_caps, oriented_loops, polygon_area, sample_regions,
-    trimmed_selection, Agreement, Cap, HistoricalTopologyIndex, NetOutline, PlaneFrame,
-    RemovedScope, Sampled,
+    changed_planes, face_outlines_cover_caps, oriented_loops, sample_regions, trimmed_selection,
+    Agreement, Cap, HistoricalTopologyIndex, NetOutline, PlaneFrame, RemovedScope, Sampled,
 };
 use crate::design::profile_select::ResolvedProfileSelection;
 use crate::design::profiles::SketchProfileRegion;
@@ -167,7 +166,7 @@ fn a_loop_whose_first_edge_is_stored_backwards_keeps_every_corner() {
             cap.loops[0]
         );
     }
-    assert!((polygon_area(&cap.loops[0]).abs() - 1.0).abs() < 1e-12);
+    assert!((signed_polygon_area(&cap.loops[0]).abs() - 1.0).abs() < 1e-12);
 }
 
 #[test]
@@ -256,7 +255,7 @@ fn an_edge_without_a_proven_carrier_is_read_from_its_samples() {
             1
         );
         assert!(matches!(cap.pieces[2], super::PlanarSegment::Line { .. }));
-        assert!((polygon_area(&cap.loops[0]).abs() - 1.0).abs() < 1e-12);
+        assert!((signed_polygon_area(&cap.loops[0]).abs() - 1.0).abs() < 1e-12);
     }
 
     let cap = face_cap_reading(
@@ -330,7 +329,7 @@ fn a_cap_edge_is_straight_when_its_ends_lie_at_its_stored_line() {
     ] {
         let cap = read(origin, rise).unwrap();
         assert!(matches!(cap.pieces[2], super::PlanarSegment::Line { .. }));
-        assert!((polygon_area(&cap.loops[0]).abs() - 1.0).abs() < 1e-12);
+        assert!((signed_polygon_area(&cap.loops[0]).abs() - 1.0).abs() < 1e-12);
     }
     for (origin, rise) in [
         ((1.0, 1.0), 2e-6),
@@ -394,7 +393,7 @@ fn a_closed_edge_is_a_circle_only_on_a_cylinder_about_the_cap_normal() {
     )
     .unwrap();
     let circle = std::f64::consts::PI * 4.0;
-    assert!((polygon_area(&cap.loops[0]).abs() - circle).abs() < 1e-2 * circle);
+    assert!((signed_polygon_area(&cap.loops[0]).abs() - circle).abs() < 1e-2 * circle);
     let [super::PlanarSegment::Arc {
         center,
         radius,

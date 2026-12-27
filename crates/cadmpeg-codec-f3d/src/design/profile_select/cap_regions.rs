@@ -53,7 +53,8 @@ use super::region_outline::without_shared;
 use super::ResolvedProfileSelection;
 use crate::design::geometry::{
     atomic_sketch_regions, boundary_use_carrier, boundary_use_samples,
-    profile_loop_contains_points, AtomicSketchRegion, ProfileGeometryWork, RegionSample,
+    profile_loop_contains_points, signed_polygon_area, AtomicSketchRegion, ProfileGeometryWork,
+    RegionSample,
 };
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::keyed_rows::{sole_owners, KeyedRows, Several};
@@ -1742,7 +1743,10 @@ fn face_cap_reading(
         }
         loops.push(ring);
     }
-    let mut areas: Vec<f64> = loops.iter().map(|ring| polygon_area(ring).abs()).collect();
+    let mut areas: Vec<f64> = loops
+        .iter()
+        .map(|ring| signed_polygon_area(ring).abs())
+        .collect();
     let outer = areas
         .iter()
         .enumerate()
@@ -1959,12 +1963,6 @@ fn arc_through(
     })
 }
 
-fn polygon_area(ring: &[Point2]) -> f64 {
-    cadmpeg_ir::math::planar::polygon_area_twice(ring)
-        .map_or(f64::NAN, cadmpeg_ir::scalar::FiniteReal::get)
-        * 0.5
-}
-
 fn clearance(point: Point2, ring: &[Point2]) -> f64 {
     (0..ring.len())
         .map(|i| point_chord_distance(point, (ring[i], ring[(i + 1) % ring.len()])))
@@ -2085,7 +2083,7 @@ fn build_indexed_segs(ring: &[Point2]) -> IndexedRingSegs {
 fn sample_points(regions: &[AtomicSketchRegion], tolerance: f64) -> Vec<RegionSample> {
     let areas: Vec<f64> = regions
         .iter()
-        .map(|region| polygon_area(&region.polyline).abs())
+        .map(|region| signed_polygon_area(&region.polyline).abs())
         .collect();
     let boxes: Vec<Aabb2> = regions
         .iter()

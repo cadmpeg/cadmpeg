@@ -19,11 +19,10 @@ use cadmpeg_ir::transform::Transform;
 
 use super::{
     distance, edge_piece, face_cap, face_outlines_cover_caps, length, oriented_loops,
-    parallel_plane, polygon_area, push_polyline, HistoricalTopologyIndex, ParallelPlane,
-    PlaneFrame, Step,
+    parallel_plane, push_polyline, HistoricalTopologyIndex, ParallelPlane, PlaneFrame, Step,
 };
 use crate::design::extrude_travel::ExtrudeTravel;
-use crate::design::geometry::ProfileGeometryWork;
+use crate::design::geometry::{signed_polygon_area, ProfileGeometryWork};
 use crate::design::profile_select::ScopedExtrudeProfileResolution;
 use crate::design::profiles::{PlanarProfileRef, SketchProfileBoundaryUse, SketchProfileRegion};
 use crate::design::sketches::{Sketch, SketchFrame};
@@ -203,7 +202,7 @@ fn face_region(
                 resolution.profile_work,
             )?);
         }
-        rings.push((polygon_area(&polygon), uses));
+        rings.push((signed_polygon_area(&polygon), uses));
     }
     let outer = rings
         .iter()

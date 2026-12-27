@@ -5328,7 +5328,7 @@ pub(super) fn curve_overlaps_boundary_use(
     }
 }
 
-fn signed_polygon_area(vertices: &[Point2]) -> f64 {
+pub(super) fn signed_polygon_area(vertices: &[Point2]) -> f64 {
     cadmpeg_ir::math::planar::polygon_area_twice(vertices)
         .map_or(f64::NAN, cadmpeg_ir::scalar::FiniteReal::get)
         * 0.5
