@@ -106,6 +106,9 @@ fn the_version_of_a_joint_record_is_that_of_its_own_stream() {
     assert_eq!(super::joint_record_version(&scope(100), &types), Some(3));
     assert_eq!(super::joint_record_version(&scope(101), &types), None);
     assert_eq!(super::joint_record_version(&scope(100), &types[..2]), None);
+    let [other, untyped, own] = types;
+    let twice = [other, untyped, own, row("Design1", joint, 4)];
+    assert_eq!(super::joint_record_version(&scope(100), &twice), None);
 }
 
 #[test]

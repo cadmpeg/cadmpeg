@@ -369,7 +369,52 @@ fn a_linked_scope_that_repeats_an_item_consumes_as_a_timeline_item() {
                 .collect(),
             "{scope} {linked}"
         );
+        meta.types
+            .push(design_type(UUID, None, 1, "Fusion", vec![40]));
+        let (consumed, _) = consumption(&bytes, &meta);
+        assert_eq!(consumed[&51], BTreeSet::from([40, 41]), "two types");
     }
+}
+
+#[test]
+fn an_extrude_that_two_rows_register_has_no_version_and_consumes_once() {
+    let runs = Runs {
+        prologue: JOIN_PROLOGUE,
+        created: &[],
+        consumed: &[30],
+        typed: false,
+    };
+    let (mut bytes, mut meta) = extrude_source(EXTRUDE_TYPE_VERSION, &runs, false);
+    select(&mut bytes, &mut meta, &[(17, 31, 40)]);
+    let bodies = |meta: &MetaStream| {
+        let mut nodes = consumed_nodes(View::over_retained(&bytes), meta, |_| false)
+            .unwrap()
+            .into_iter()
+            .map(|node| (node.extrude, node.entity))
+            .collect::<Vec<_>>();
+        nodes.sort_unstable();
+        nodes
+    };
+    assert_eq!(bodies(&meta), [(true, 50), (true, 51)]);
+    meta.types
+        .push(design_type(EXTRUDE_TYPE_GUID, None, 7, "Fusion", vec![40]));
+    assert_eq!(bodies(&meta), [(true, 50)]);
+}
+
+#[test]
+fn a_component_record_that_its_row_lists_twice_still_creates_its_component() {
+    let scopes = [(41, COMBINE_TYPE_GUID, &[30][..], 11)];
+    let (bytes, mut meta) = component_source(&scopes, &[11]);
+    let read = consumption(&bytes, &meta);
+    let row = meta
+        .types
+        .iter_mut()
+        .find(|row| row.is_type(super::super::component_items::COMPONENT_RECORD))
+        .unwrap();
+    row.entities =
+        cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![811, 811, 812]);
+    assert_eq!(read.0, HashMap::from([(50, BTreeSet::from([11]))]));
+    assert_eq!(consumption(&bytes, &meta), read);
 }
 
 #[test]

@@ -311,7 +311,21 @@ fn combine_and_plane_cut_charge_only_the_source_fields_read() {
                     .unwrap()
                 };
                 let held = read_with(HashSet::from([scope.id.clone()]));
-                let [loss] = held.losses.as_slice() else {
+                let (fields, sources) = held
+                    .losses
+                    .iter()
+                    .partition::<Vec<_>, _>(|loss| loss.message.contains("specified form"));
+                let stops_at = match (kind, partial) {
+                    ("MeshCombine", true) => Some("combine version word"),
+                    ("MeshCombine", false) => None,
+                    (_, true) => Some("plane cut matrix count"),
+                    (_, false) => Some("plane cut tail word"),
+                };
+                assert_eq!(fields.len(), usize::from(stops_at.is_some()));
+                assert!(fields
+                    .iter()
+                    .all(|loss| loss.message.contains(stops_at.unwrap())));
+                let [loss] = sources.as_slice() else {
                     panic!("one source loss for {kind}")
                 };
                 if kind == "MeshCombine" {
