@@ -11,14 +11,7 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
 pub(super) fn blocks_share_one_store(data_blocks: &[String]) -> bool {
-    fn store(block: &str) -> Option<&str> {
-        block.rsplit_once(":block#").map(|(store, _)| store)
-    }
-    data_blocks
-        .first()
-        .map(String::as_str)
-        .and_then(store)
-        .is_some_and(|first| data_blocks.iter().all(|block| store(block) == Some(first)))
+    crate::container::OffsetBlockId::one_store(data_blocks.iter().map(String::as_str)).is_some()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

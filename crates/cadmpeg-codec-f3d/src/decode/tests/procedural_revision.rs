@@ -183,13 +183,14 @@ fn generated_revision_rot_surface_round_trips() {
     assert_revision_surface_round_trip(smbh, "revolution");
 }
 
-#[test]
-fn generated_revision_t_spline_surface_round_trips() {
-    let smbh = synthetic_revision_surface_smbh("t_spl_sur", |surface| {
+fn revision_t_spline_smbh(bounds: [Option<f64>; 4]) -> Vec<u8> {
+    synthetic_revision_surface_smbh("t_spl_sur", |surface| {
         push_revision_surface_tail(surface);
-        for value in [0.0, 1.0, 0.0, 1.0] {
-            surface.push(0x0a);
-            t_dbl(surface, value);
+        for value in bounds {
+            surface.push(if value.is_some() { 0x0a } else { 0x0b });
+            if let Some(value) = value {
+                t_dbl(surface, value);
+            }
         }
         push_tagged_i64(surface, 0x15, 0);
         surface.push(0x0f);
@@ -202,8 +203,26 @@ fn generated_revision_t_spline_surface_round_trips() {
         t_u16_string(surface, "100verts 1 2\n");
         surface.push(0x10);
         t_long(surface, 2);
-    });
+    })
+}
+
+#[test]
+fn generated_revision_t_spline_surface_round_trips() {
+    let smbh = revision_t_spline_smbh([0.0, 1.0, 0.0, 1.0].map(Some));
     assert_revision_surface_round_trip(smbh, "t_spline");
+}
+
+/// `asm.md` §6.4: the descending pair `(1.0, 0.0)` states no recorded range.
+#[test]
+fn a_revision_t_spline_without_a_recorded_range_keeps_its_construction() {
+    for bounds in [
+        [1.0, 0.0, 0.0, 1.0].map(Some),
+        [1.0, 0.0, 1.0, 0.0].map(Some),
+        [None, Some(-1.0), Some(0.0), Some(1.0)],
+        [None; 4],
+    ] {
+        assert_revision_surface_round_trip(revision_t_spline_smbh(bounds), "t_spline");
+    }
 }
 
 /// A parameterized revision surface round-trips as its kind, states no cache
