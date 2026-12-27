@@ -144,25 +144,39 @@ fn spline_axis(points: &[f64], degree: usize) -> Option<NurbsSurfaceAxis> {
     ))
 }
 
+fn clamp_near_domain(bounds: [f64; 2], knots: &[f64]) -> [f64; 2] {
+    let (Some(&first), Some(&last)) = (knots.first(), knots.last()) else {
+        return bounds;
+    };
+    bounds.map(|value| {
+        let clamped = value.clamp(first, last);
+        if (value - clamped).abs() <= RAIL_TOLERANCE {
+            clamped
+        } else {
+            value
+        }
+    })
+}
+
 pub(in crate::families::freeform) fn offset(
     source: &NurbsSurface,
     distance: f64,
     [u, v]: [[f64; 2]; 2],
 ) -> Option<NurbsSurface> {
+    let u = clamp_near_domain(u, source.u_knots().as_slice());
+    let v = clamp_near_domain(v, source.v_knots().as_slice());
     let tensor = Tensor::new(source);
-    fit(
-        &BICUBIC,
-        &seeds(source.u_knots().iter().copied(), u),
-        &seeds(source.v_knots().iter().copied(), v),
-        &|u| {
-            let row = tensor.as_ref().and_then(|tensor| tensor.row(u));
-            Some(move |v| {
-                row.as_ref()
-                    .and_then(|row| row.offset_point(v, distance))
-                    .or_else(|| offset_point(source, distance, u, v))
-            })
-        },
-    )
+    let u_breaks = seeds(source.u_knots().iter().copied(), u);
+    let v_breaks = seeds(source.v_knots().iter().copied(), v);
+    let row = |u| {
+        let row = tensor.as_ref().and_then(|tensor| tensor.row(u));
+        Some(move |v| {
+            row.as_ref()
+                .and_then(|row| row.offset_point(v, distance))
+                .or_else(|| offset_point(source, distance, u, v))
+        })
+    };
+    fit(&BICUBIC, &u_breaks, &v_breaks, &row).or_else(|| fit(&QUINTIC, &u_breaks, &v_breaks, &row))
 }
 
 struct Tensor<'a> {

@@ -18,6 +18,7 @@ use cadmpeg_ir::{CadIr, SourceObjectAssociation};
 
 use super::ObjectDisplay;
 use crate::loss::RhinoLossCode;
+use crate::presentation::LayerKey;
 use crate::settings::LayerRecord;
 
 pub(super) type ObjectKey = (String, Vec<String>);
@@ -149,30 +150,22 @@ fn presentation_layers(
     mut on_layer: BTreeMap<i32, Vec<PresentationItem>>,
 ) -> Result<Vec<PresentationLayer>, CodecError> {
     let mut index_counts = HashMap::<i32, usize>::new();
-    let mut id_counts = HashMap::new();
     for layer in layers {
         *index_counts.entry(layer.index).or_default() += 1;
-        if let Some(id) = layer.id {
-            *id_counts.entry(id).or_insert(0_usize) += 1;
-        }
     }
-    let unique_id =
-        |layer: &LayerRecord| layer.id.filter(|id| id_counts.get(id).copied() == Some(1));
-    let layer_id = |layer: &LayerRecord| {
+    let keys = crate::presentation::layer_keys(layers);
+    let layer_id = |key: &LayerKey| {
         LayerId::from(cadmpeg_ir::ids::Identity::compose(
             &cadmpeg_ir::identity_namespace!("rhino", "model", "layer"),
-            IdentityKey::encode_key_text(&crate::presentation::layer_record_key(
-                layer,
-                unique_id(layer).is_some(),
-            )),
+            IdentityKey::encode_key_text(&key.key),
         ))
     };
-    let by_uuid = layers
+    let by_uuid = keys
         .iter()
-        .filter_map(|layer| unique_id(layer).map(|id| (id, layer_id(layer))))
+        .filter_map(|key| Some((key.uuid?, layer_id(key))))
         .collect::<HashMap<_, _>>();
     let mut stated = Vec::new();
-    for layer in layers {
+    for (layer, key) in layers.iter().zip(&keys) {
         ctx.charge_entities(1, "rhino_object_presentation")?;
         let items = if index_counts.get(&layer.index).copied() == Some(1) {
             on_layer.remove(&layer.index).unwrap_or_default()
@@ -180,7 +173,7 @@ fn presentation_layers(
             Vec::new()
         };
         stated.push(PresentationLayer {
-            id: layer_id(layer),
+            id: layer_id(key),
             name: layer.name.clone(),
             parent: layer
                 .hierarchy
@@ -190,10 +183,7 @@ fn presentation_layers(
             description: layer.description.clone(),
             visible: Some(layer.visible),
             items: items.into_iter().map(Into::into).collect(),
-            native_ref: cadmpeg_ir::native::native_record_id(format!(
-                "rhino:presentation:layer#{}",
-                crate::presentation::layer_record_key(layer, unique_id(layer).is_some())
-            )),
+            native_ref: cadmpeg_ir::native::native_record_id(key.record_id()),
         });
     }
     Ok(stated)

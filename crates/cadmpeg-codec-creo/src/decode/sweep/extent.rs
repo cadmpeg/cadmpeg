@@ -3,6 +3,9 @@
 
 use super::super::holes::placement::ExtrusionSpan;
 use super::super::holes::sweep::{extrusion_extent_and_direction, extrusion_span};
+use super::super::uniqueness::{
+    unique_feature_definition_for_transform, unique_section_transforms,
+};
 use super::planes::{
     feature_plane_equations, generated_arc_cylinder_extent, generated_cap_plane_extent,
     start_cap_point,
@@ -11,6 +14,7 @@ use crate::container::ContainerScan;
 use crate::decode::analytic::pcurves::NamedSurfaces;
 use crate::decode::analytic::planes::{canonical_plane, placed_planes, reconciled_model_plane};
 use crate::decode::operation::ExtrudeExtent;
+use crate::loss::CreoLossCode;
 use crate::plane::PlaneEquation;
 use crate::uniqueness::{exactly_one, UniqueById};
 use crate::vecmath::dot;
@@ -21,6 +25,7 @@ use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{nurbs::NurbsSurface, parallel, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::NonZeroLength;
 use cadmpeg_ir::units::UnitVector3;
@@ -39,7 +44,8 @@ pub(in super::super) struct ExtrusionCarrierSpan {
 /// A row whose carrier is absent or unknown states neither, except for a plane
 /// that the scan places.
 struct FeatureExtentSurfaces<'a> {
-    has_absent_carrier: bool,
+    /// A row has no carrier, or is a plane that nothing places.
+    has_unplaced_row: bool,
     planes: Vec<(&'a crate::surface::SurfaceRow, PlaneEquation)>,
     carriers: Vec<(&'a crate::surface::SurfaceRow, &'a SolvedSurfaceGeometry)>,
 }
@@ -55,7 +61,7 @@ impl<'a> FeatureExtentSurfaces<'a> {
     ) -> Option<Self> {
         let visible = UniqueById::new(&scan.surfaces.rows, |row| row.id);
         let mut surfaces = Self {
-            has_absent_carrier: false,
+            has_unplaced_row: false,
             planes: Vec::new(),
             carriers: Vec::new(),
         };
@@ -71,7 +77,7 @@ impl<'a> FeatureExtentSurfaces<'a> {
             }
             let solved = match source_carriers.visible_surface(ir, row.id) {
                 None => {
-                    surfaces.has_absent_carrier = true;
+                    surfaces.has_unplaced_row = true;
                     None
                 }
                 Some(NamedSurfaces::Unique(SurfaceGeometry::Solved(
@@ -81,9 +87,10 @@ impl<'a> FeatureExtentSurfaces<'a> {
                 Some(_) => return None,
             };
             match (is_plane, solved) {
-                (true, None) => surfaces
-                    .planes
-                    .extend(local_planes.get(&row.id).map(|plane| (row, *plane))),
+                (true, None) => match local_planes.get(&row.id) {
+                    Some(plane) => surfaces.planes.push((row, *plane)),
+                    None => surfaces.has_unplaced_row = true,
+                },
                 (true, Some(SolvedSurfaceGeometry::Plane(_))) => surfaces.planes.push((
                     row,
                     reconciled_model_plane(local_planes, ir, source_carriers, row.id)?,
@@ -797,7 +804,7 @@ pub(in super::super) fn generated_rectilinear_plane_extent(
         feature_id,
         |_| false,
     )
-    .filter(|surfaces| !surfaces.has_absent_carrier) else {
+    .filter(|surfaces| !surfaces.has_unplaced_row) else {
         return Ok(None);
     };
     let mut planes = Vec::new();
@@ -987,6 +994,20 @@ pub(in super::super) enum GeneratedTravel {
     Direction([f64; 3]),
 }
 
+/// Whether a span along `normal` runs along `direction`, and to its side if the
+/// span starts on the section plane.
+fn span_leaves_along(span: ExtrusionSpan, normal: [f64; 3], direction: [f64; 3]) -> bool {
+    let along = dot(normal, direction);
+    let leaves = if span.lower() == 0.0 {
+        along
+    } else if span.upper() == 0.0 {
+        -along
+    } else {
+        along.abs()
+    };
+    leaves >= 1.0 - EPS_SWEEP_DIRECTION_AGREEMENT
+}
+
 pub(in super::super) fn generated_extrusion_travel(
     scan: &ContainerScan,
     ir: &CadIr,
@@ -1021,7 +1042,9 @@ pub(in super::super) fn generated_extrusion_travel(
             definition.and_then(|_| feature_plane_equations(scan, ir, source_carriers, feature_id));
         if let Some(span) = planes.and_then(|planes| {
             let planes = planes.into_iter().map(|plane| (plane.origin, plane.normal));
-            extrusion_span(transform.origin(), normal, planes)
+            extrusion_span(transform.origin(), normal, planes).filter(|span| {
+                caps.is_none_or(|(_, direction)| span_leaves_along(*span, normal, direction))
+            })
         }) {
             return Ok(Some(GeneratedTravel::Interval { span, normal }));
         }
@@ -1114,6 +1137,44 @@ pub(in super::super) fn resolved_feature_extrusion_span(
         } => directed_blind_extrusion_span(transform.normal(), direction, length.get()),
         GeneratedTravel::Extent { .. } | GeneratedTravel::Direction(_) => None,
     }))
+}
+
+/// Reports each feature whose cylinder frames and cap planes state different
+/// lengths. The frames define the extent.
+pub(in super::super) fn report_extent_conflicts(
+    scan: &ContainerScan,
+    ir: &CadIr,
+    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
+    losses: &mut Vec<LossNote>,
+) -> Result<(), CodecError> {
+    for transform in unique_section_transforms(&scan.features.section_transforms) {
+        let Some(definition) =
+            unique_feature_definition_for_transform(&scan.features.definitions, transform)
+        else {
+            continue;
+        };
+        let Some(feature_id) = feature_id_for_section_transform(definition, transform) else {
+            continue;
+        };
+        let Some((ExtrudeExtent::OneSided(frames), _)) =
+            generated_arc_cylinder_extent(scan, ir, source_carriers, definition, transform)
+        else {
+            continue;
+        };
+        let Some((Some(ExtrudeExtent::OneSided(caps)), _)) =
+            generated_cap_plane_extent(scan, ir, source_carriers, feature_id)?
+        else {
+            continue;
+        };
+        let [frames, caps] = [frames.get().abs(), caps.get().abs()];
+        if (frames - caps).abs() > EPS_SWEEP_EXTENT_GEOMETRY * frames.max(caps).max(1.0) {
+            losses.push(CreoLossCode::FeatureSweepIncomplete.note(format!(
+                "Extrusion feature {feature_id} takes its length {frames} from its cylinders; \
+                 its cap planes are {caps} apart."
+            )));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

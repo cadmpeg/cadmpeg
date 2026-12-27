@@ -26,6 +26,7 @@ use crate::classification::{native_object_class, NativeClassKind};
 use crate::design_read::nodes::Node;
 use crate::history::classify::HistoryMetadata;
 use crate::records::{FeatureInputLane, SketchInputEntity, SketchInputKind, SketchInputLink};
+use crate::stored::NATIVE_TO_IR;
 use cadmpeg_core::decode::index_from_u64;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_ir::report::loss::LossNote;
@@ -562,7 +563,7 @@ fn bind_detached_spatial_relation_objects(
             for (name, expected_mm) in dimensions {
                 if !scalars.iter().any(|(candidate, value_m)| {
                     candidate == name
-                        && (value_m * 1000.0 - expected_mm.get()).abs()
+                        && (value_m * NATIVE_TO_IR - expected_mm.get()).abs()
                             <= expected_mm.get().abs().max(1.0)
                                 * EPS_BINDINGS_BIND_DETACHED_SPATIAL_RELATION_OBJECTS_E9
                 }) {

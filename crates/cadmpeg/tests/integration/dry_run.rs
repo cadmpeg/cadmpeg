@@ -256,14 +256,12 @@ fn convert_dash_output_writes_standard_output_and_no_dash_file() {
 fn fragment_check_refuses_a_report_on_standard_output() {
     let dir = tempdir().expect("temporary directory");
     let document = unit_cube().expect("unit cube fixture is admitted");
-    let finding = cadmpeg_ir::report::check::Finding {
-        check: cadmpeg_ir::report::check::Check::GeometricConsistency,
-        rule: cadmpeg_ir::rule_name!("cadmpeg/test.synthetic-finding-requiring-additional-context"),
-        severity: cadmpeg_ir::report::Severity::Error,
-        message: "synthetic finding requiring additional context".into(),
-        entity: None,
-        related: Vec::new(),
-    };
+    let finding = cadmpeg_ir::report::check::Finding::new(
+        cadmpeg_ir::report::check::Check::GeometricConsistency,
+        cadmpeg_ir::rule_name!("cadmpeg/test.synthetic-finding-requiring-additional-context"),
+        cadmpeg_ir::report::Severity::Error,
+        "synthetic finding requiring additional context".into(),
+    );
     let bundle = cadmpeg_ir::repro::Bundle::incomplete(
         &document,
         &finding,

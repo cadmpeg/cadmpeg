@@ -12,6 +12,7 @@ use crate::design_read::sketches::{
     Sketch, SketchEntity, SketchEntityUse, SketchGeometry, SketchGeometryDefinition,
 };
 use crate::loss::SldprtLossCode;
+use crate::sole::sole;
 use cadmpeg_core::decode::{u64_from_index, ArenaClass};
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
@@ -763,16 +764,14 @@ fn orient_closed_profile_by_topology(profile: &mut [SketchEntityUse], entities: 
         let [start, end] = current.endpoint_refs.as_slice() else {
             return;
         };
-        let mut shared = current
-            .endpoint_refs
-            .iter()
-            .filter(|endpoint| next.endpoint_refs.contains(endpoint));
-        let Some(first) = shared.next() else {
+        let Some(first) = sole(
+            current
+                .endpoint_refs
+                .iter()
+                .filter(|endpoint| next.endpoint_refs.contains(endpoint)),
+        ) else {
             return;
         };
-        if shared.next().is_some() {
-            return;
-        }
         orientations.push(if first == end {
             false
         } else if first == start {

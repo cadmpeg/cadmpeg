@@ -462,8 +462,8 @@ impl Splitter<'_> {
                         .cloned()
                         .unwrap_or_else(|| occ_id.clone());
                     steps.push(cadmpeg_ir::design::selection::PathStep {
-                        occurrence: StepRef::Occurrence(mapped),
                         configuration: step.configuration.clone(),
+                        ..cadmpeg_ir::design::selection::PathStep::new(StepRef::Occurrence(mapped))
                     });
                 }
                 let bodies = ib
@@ -477,8 +477,8 @@ impl Splitter<'_> {
                     })
                     .collect();
                 Some(InstanceBodies {
-                    occurrence: OccurrencePath(steps),
                     bodies,
+                    ..InstanceBodies::new(OccurrencePath(steps))
                 })
             })
             .collect();

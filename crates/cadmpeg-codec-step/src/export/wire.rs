@@ -60,13 +60,14 @@ mod tests {
             .carrier
             .clone();
         let edge = |id: usize, start: usize, end: usize| Edge {
-            id: EdgeId::mint(format!("test:model:edge#{id}")).expect("edge id"),
-            carrier: carrier.clone(),
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                 VertexId::mint(format!("test:model:vertex#{start}")).expect("vertex id"),
                 VertexId::mint(format!("test:model:vertex#{end}")).expect("vertex id"),
             )),
-            tolerance: None,
+            ..Edge::new(
+                EdgeId::mint(format!("test:model:edge#{id}")).expect("edge id"),
+                carrier.clone(),
+            )
         };
         let edges = [
             edge(1, 1, 2),
