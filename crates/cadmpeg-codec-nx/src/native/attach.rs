@@ -70,7 +70,7 @@ use crate::native::om::ARRANGEMENTS_ENTRY;
 use crate::native::operation::{
     ArrangementRecord, Block, BlockSize, BodyOperand, ChamferRecord, Cylinder, Definition,
     DraftRecord, EdgeBlend, Extrude, ExtrudeForm, History, MirrorFeatureRecord, Operation,
-    ParameterUse, PrimitiveMode, ResultMembers, ResultState, Revolve, ShellRecord,
+    ParameterUse, PickedEdge, PrimitiveMode, ResultMembers, ResultState, Revolve, ShellRecord,
     SketchEntityContent, SketchEntityKind, SketchEntityRecord, SketchRecord, Sweep, TubeSection,
     WaveSource,
 };
@@ -1090,6 +1090,32 @@ fn recognition_floor_loss(document: &Tolerances, recognisers_run: bool) -> Optio
     })
 }
 
+/// The edges that an operation picks, where an earlier feature of the history
+/// made each face that they name.
+fn picked_edges(
+    edges: Vec<crate::native::features::FeatureEdgePick>,
+    features: &BTreeMap<&str, FeatureId>,
+    earlier: &[Operation],
+) -> Option<Vec<PickedEdge>> {
+    let face = |(operation, label): (String, u32)| {
+        let feature = features.get(operation.as_str())?;
+        earlier
+            .iter()
+            .any(|operation| operation.id == *feature)
+            .then(|| (feature.clone(), label))
+    };
+    edges
+        .into_iter()
+        .map(|edge| {
+            let [first, second] = edge.faces;
+            Some(PickedEdge {
+                faces: [face(first)?, face(second)?],
+                number: edge.number,
+            })
+        })
+        .collect()
+}
+
 fn attach_feature_operations(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -1099,20 +1125,16 @@ fn attach_feature_operations(
     annotations: &mut AnnotationBuilder,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let has_inch = model
-        .om
-        .expressions
-        .iter()
-        .any(|exp| matches!(exp.unit.property_name().as_str(), "inch" | "in"));
-    let has_mm = model
-        .om
-        .expressions
-        .iter()
-        .any(|exp| matches!(exp.unit.property_name().as_str(), "millimeter" | "mm"));
-    let length_scale = if has_inch && !has_mm { 25.4 } else { 1.0 };
+    let length_scale = match assembly_occurrences::part_length_unit(
+        model.om.expressions.iter().map(|exp| &exp.unit),
+    ) {
+        assembly_occurrences::PartLengthUnit::Inch => 25.4,
+        _ => 1.0,
+    };
     let model_projection =
         model_projection::ModelProjection::build(&scan.container, &ir.tolerances, length_scale);
     let operation_states = crate::native::features::feature_operation_states(&scan.container)?;
+    let mut edge_picks = crate::native::features::feature_operation_edge_picks(&scan.container)?;
     let features = &model.features;
     let mut sketch_ids_by_offset = BTreeMap::<u64, SketchId>::new();
     for label in &features.feature_operation_labels {
@@ -1314,23 +1336,8 @@ fn attach_feature_operations(
             .push(write);
     }
     for record in operation_records {
-        let encoding = if matches!(
-            record.core,
-            Some(crate::om::operation_core::OperationCore::CurveMesh(_))
-        ) {
-            super::parasolid::body_id::BodyIdEncoding::CurveMeshIgnored
-        } else {
-            let Some(owner) = body_id_labels
-                .get(record.operation_label.as_str())
-                .copied()
-                .flatten()
-            else {
-                continue;
-            };
-            if owner.value != "BREP" {
-                continue;
-            }
-            super::parasolid::body_id::BodyIdEncoding::BrepInteger
+        let Some(encoding) = super::parasolid::body_id::encoding(record, &body_id_labels) else {
+            continue;
         };
         if !unique_records.contains(record.id.as_str()) {
             continue;
@@ -1435,6 +1442,7 @@ fn attach_feature_operations(
         const PREFIX: &str = "nx:feature-history:feature#";
 
         if !projects_neutral_feature(&label.value)
+            || features.feature_delete_stand_ins.contains(&label.id)
             || hole_packages.internal_operations.contains(&label.id)
         {
             continue;
@@ -1523,6 +1531,9 @@ fn attach_feature_operations(
             continue;
         };
         let id = source_id.clone();
+        let picked_edges = edge_picks
+            .remove(label.id.as_str())
+            .and_then(|edges| picked_edges(edges, &feature_ids_by_operation, &history.operations));
         let boolean_offset_store_resolution = booleans.get(label.id.as_str()).map(|operation| {
             crate::native::segments::boolean_offset_store_resolution(operation, data_blocks)
         });
@@ -1858,6 +1869,7 @@ fn attach_feature_operations(
                 &body_writer_history,
                 native_primary_body,
                 offset_store_primary_body,
+                &outputs,
                 &output_kinds,
             );
             let construction_profile = extrude_construction_profiles_by_operation
@@ -2031,6 +2043,7 @@ fn attach_feature_operations(
                     .blends
                     .get(&label.source_offset)
                     .map(|b| b.radius_expression.clone()),
+                edges: picked_edges.clone(),
             };
             let fallback_definition = match history_definition {
                 Some(definition) => Some(definition),
@@ -2077,6 +2090,7 @@ fn attach_feature_operations(
                     .unwrap_or_default();
                 let resolved_chamfer = ChamferRecord {
                     size: model_projection.chamfers.get(&label.source_offset).cloned(),
+                    edges: picked_edges,
                 };
                 let resolved_shell = ShellRecord {
                     thickness_expression: model_projection
@@ -2140,11 +2154,6 @@ fn attach_feature_operations(
                             &label.id,
                             native_parameters,
                         )?,
-                        empty_delete_stub: label.objects.values().iter().all(Option::is_none)
-                            && operation_body_writes.is_empty()
-                            && features
-                                .feature_empty_delete_stubs
-                                .contains(label.id.as_str()),
                         skin_class: features
                             .feature_skin_parameter_classes
                             .get(label.id.as_str())
@@ -2388,29 +2397,16 @@ fn native_primary_body_references<'a>(
     inputs: &[crate::native::features::FeatureInputBlock],
     data_blocks: &[crate::native::om::DataBlock],
 ) -> BTreeMap<&'a str, u32> {
-    let unique_references = crate::native::features::unique_feature_body_references(references);
-    let mut offset_store_references = BTreeSet::new();
-    for use_ in data_block_uses {
-        offset_store_references.insert(use_.feature_body_reference.as_str());
-    }
-    let offset_store_operations =
-        crate::native::features::feature_input_store_operations(inputs, data_blocks);
-    let mut bridged_segment_references = BTreeSet::new();
-    for use_ in segment_uses {
-        bridged_segment_references.insert(use_.feature_body_reference.as_str());
-    }
-    let mut output = BTreeMap::new();
-    for (operation, reference) in unique_references {
-        if !bridged_segment_references.contains(reference.id.as_str())
-            && (offset_store_references.contains(reference.id.as_str())
-                || offset_store_operations.contains(reference.operation_label.as_str()))
-        {
-            continue;
-        }
-
-        output.insert(operation, reference.body.value());
-    }
-    output
+    crate::native::features::segment_body_references(
+        references,
+        data_block_uses,
+        segment_uses,
+        inputs,
+        data_blocks,
+    )
+    .into_iter()
+    .map(|(operation, reference)| (operation, reference.body.value()))
+    .collect()
 }
 
 fn sketch_id(
@@ -2983,15 +2979,11 @@ fn extrude_makes_new_body(
     history: &BodyWriterHistory,
     native_primary_body: Option<u32>,
     offset_store_primary_body: Option<&str>,
+    outputs: &[BodyId],
     output_kinds: &[cadmpeg_ir::topology::BodyKind],
 ) -> bool {
-    let has_previous_writer =
-        if native_primary_body.is_some() || offset_store_primary_body.is_some() {
-            history.has_preceding_writer(native_primary_body, offset_store_primary_body, &[])
-        } else {
-            true
-        };
-    !has_previous_writer
+    (native_primary_body.is_some() || offset_store_primary_body.is_some())
+        && history.makes_new(native_primary_body, offset_store_primary_body, outputs)
         && matches!(
             output_kinds,
             [cadmpeg_ir::topology::BodyKind::Solid | cadmpeg_ir::topology::BodyKind::Sheet]
@@ -3120,14 +3112,14 @@ fn operand_blocks_in_store<'a>(
     main_block: &str,
     operands: &[&'a crate::native::features::FeatureOperationBodyOperand],
 ) -> Option<Vec<&'a str>> {
-    let (store, _) = main_block.rsplit_once(":block#")?;
+    let store = crate::container::OffsetBlockId::store(main_block)?;
     let blocks: Vec<&str> = operands
         .iter()
         .map(|operand| {
             let block = operand.operand_data_block.as_deref()?;
-            let (operand_store, _) = block.rsplit_once(":block#")?;
-            (operand.body_object_index == main_object_index && operand_store == store)
-                .then_some(block)
+            (operand.body_object_index == main_object_index
+                && crate::container::OffsetBlockId::store(block) == Some(store))
+            .then_some(block)
         })
         .collect::<Option<_>>()?;
     all_distinct(std::iter::once(main_block).chain(blocks.iter().copied())).then_some(blocks)
