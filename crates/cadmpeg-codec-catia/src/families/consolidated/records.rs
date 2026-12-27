@@ -2022,7 +2022,7 @@ fn support_points_at(
                 .iter()
                 .map(|site| {
                     let [u, v] = site.point.get();
-                    let partials = match nurbs_surface_partials(ctx, surface, u, v) {
+                    let partials = match nurbs_surface_partials(ctx, surface, u, v, None) {
                         Ok(partials) => partials,
                         Err(failure) => return failure.non_finite(),
                     };
@@ -2079,7 +2079,7 @@ fn nurbs_carrier_offset_surface(
     }
     let mut first = None::<FiniteReal>;
     for (&[u, v], &anchor) in parameters.iter().zip(anchors) {
-        let partials = match nurbs_surface_partials(ctx, surface, u, v) {
+        let partials = match nurbs_surface_partials(ctx, surface, u, v, None) {
             Ok(partials) => partials,
             Err(cadmpeg_ir::eval::EvaluationFailure::ResourceLimit(limit)) => return Err(limit),
             Err(_) => return Ok(None),

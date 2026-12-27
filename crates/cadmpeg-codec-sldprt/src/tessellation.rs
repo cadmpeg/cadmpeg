@@ -3946,12 +3946,13 @@ fn surface_measure_with(
             return Ok(None);
         };
         let Some(parameters) =
-            evaluate::nurbs_surface_parameter_near_point(ctx, nurbs, point, None)?
+            evaluate::nurbs_surface_parameter_and_point_near_point(ctx, nurbs, point, None)
+                .map(|found| found.map(|(uv, _)| uv))?
         else {
             return Ok(None);
         };
         let Some(partials) =
-            evaluate::nurbs_surface_partials(ctx, nurbs, parameters.u, parameters.v)?
+            evaluate::nurbs_surface_partials(ctx, nurbs, parameters.u, parameters.v, None)?
         else {
             return Ok(None);
         };

@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::document::Topology;
-use cadmpeg_ir::eval::decode::{pcurve_uv, surface_point_solved};
+use cadmpeg_ir::eval::decode::{pcurve_uv, surface_point};
 use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::geometry::pcurve::{
     LinePcurve, OffsetPcurve, Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs,
@@ -143,7 +143,7 @@ pub(super) fn cube_with_pcurves(covered: bool) -> CadIr {
             panic!("the cube supports are solved planes");
         };
         let at = |u: f64, v: f64| {
-            surface_point_solved(&ctx, plane, u, v)
+            surface_point(&ctx, plane, u, v)
                 .expect("a point on the plane")
                 .get()
         };
@@ -288,7 +288,7 @@ fn traces(geometry: &Topology) -> Vec<Trace> {
             }
         };
         let lift = |uv: Point2| {
-            surface_point_solved(&ctx, support, uv.u, uv.v)
+            surface_point(&ctx, support, uv.u, uv.v)
                 .expect("a point on the support")
                 .get()
         };

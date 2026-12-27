@@ -1006,7 +1006,7 @@ fn measure_curve_residual(
     let mut max_err = 0.0_f64;
     for pair in params.windows(2) {
         let t_mid = pair[0].midpoint(pair[1]);
-        let pt = match cadmpeg_ir::eval::decode::curve_point_solved(admission, &solved, t_mid) {
+        let pt = match cadmpeg_ir::eval::decode::curve_point(admission, &solved, t_mid) {
             Ok(pt) => pt.get(),
             Err(EvaluationFailure::ResourceLimit(limit)) => return Err(limit.into()),
             Err(_) => return Ok(None),
@@ -1055,7 +1055,7 @@ fn verify_candidate(
             Sense::Reversed => &solved_rev,
         };
         let eval_pt = |t: f64| -> Result<Option<Point3>, CodecError> {
-            match cadmpeg_ir::eval::decode::curve_point_solved(admission, solved, t) {
+            match cadmpeg_ir::eval::decode::curve_point(admission, solved, t) {
                 Ok(pt) => Ok(Some(pt.get())),
                 Err(EvaluationFailure::ResourceLimit(limit)) => Err(limit.into()),
                 Err(_) => Ok(None),

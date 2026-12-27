@@ -246,7 +246,7 @@ fn text_plane_pcurves_reach_their_vertices_in_the_stream_unit() {
             };
             for uv in nurbs.control_points() {
                 let uv = uv.get();
-                let point = cadmpeg_ir::eval::decode::surface_point_solved(&ctx, plane, uv.u, uv.v)
+                let point = cadmpeg_ir::eval::decode::surface_point(&ctx, plane, uv.u, uv.v)
                     .expect("finite plane point")
                     .get();
                 let miss = vertices

@@ -1666,7 +1666,7 @@ fn emit_blend_surfaces(
         )?;
         let procedural_index = ir.geometry.procedural_surfaces.len();
 
-        let attached = procedural_admission.add_surface(
+        let attached = procedural_admission.add(
             &mut ir.geometry,
             &surface_id.clone(),
             ProceduralSurface::new(
@@ -2527,7 +2527,7 @@ fn emit_intersections(
         let procedural = ProceduralCurve::new(procedural_id, definition);
 
         let _attached =
-            procedural_admission.add_curve(&mut ir.geometry, &curve_id.clone(), procedural)?;
+            procedural_admission.add(&mut ir.geometry, &curve_id.clone(), procedural)?;
 
         curves_by_xmt.insert(construction.xmt, curve_id);
         counts.intersection_curves += 1;
@@ -2941,7 +2941,7 @@ fn emit_swept_and_spun_surfaces(
                 *swept.direction.as_raw(),
             )
             .map_err(cadmpeg_core::CodecError::malformed)?;
-        let _attached = procedural_admission.add_surface(
+        let _attached = procedural_admission.add(
             &mut ir.geometry,
             &surface_id.clone(),
             ProceduralSurface::new(
@@ -3080,7 +3080,7 @@ fn emit_swept_and_spun_surfaces(
             XtProjectionSite::SpunConstruction,
             &procedural_id,
         )?;
-        let _attached = procedural_admission.add_surface(
+        let _attached = procedural_admission.add(
             &mut ir.geometry,
             &surface_id.clone(),
             ProceduralSurface::new(

@@ -34,7 +34,7 @@ fn point_on_last_record(stream: &[u8], uv: [f64; 2]) -> Point3 {
             .expect("no resource limit")
             .expect("a surface");
         let [u, v] = chart.point(uv);
-        eval::decode::surface_point_solved(EvaluationAdmission::Standard, &surface, u, v)
+        eval::decode::surface_point(EvaluationAdmission::Standard, &surface, u, v)
             .expect("a point")
             .get()
     })

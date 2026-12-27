@@ -3,7 +3,7 @@
 
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::eval::decode::surface_point_solved;
+use cadmpeg_ir::eval::decode::surface_point;
 use cadmpeg_ir::geometry::analytic::{DegenerateCurve, LineCurve};
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs};
@@ -255,7 +255,7 @@ fn plane_pcurve(
         .and_then(|row| row.geometry.solved())
         .expect("face plane");
     let at = |u, v| {
-        surface_point_solved(EvaluationAdmission::Standard, plane, u, v)
+        surface_point(EvaluationAdmission::Standard, plane, u, v)
             .expect("plane point")
             .get()
     };

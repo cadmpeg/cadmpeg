@@ -28,7 +28,7 @@
 //! [`TERM_WORK`] for each term of each sum. A curve sum of at most two terms
 //! reports no terms.
 
-use super::basis::{bspline_span_counting, bspline_span_hinted};
+use super::basis::bspline_span_search;
 use super::decode::INLINE_SUPPORT;
 use crate::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, WeightedPole3};
 use crate::scalar::FiniteReal;
@@ -217,11 +217,14 @@ impl<const N: usize, const LEVELS: usize> AxisBasis<N, LEVELS> {
             return None;
         }
         let mut steps = 0;
-        let span = if charged {
-            bspline_span_counting(knots, degree, count, t, &mut steps)?
-        } else {
-            bspline_span_hinted(knots, degree, count, t, span_hint)?
-        };
+        let span = bspline_span_search(
+            knots,
+            degree,
+            count,
+            t,
+            span_hint,
+            charged.then_some(&mut steps),
+        )?;
         let window = knots.get(span.checked_sub(degree)?..=span.checked_add(degree + 1)?)?;
         if (degree == 2 || degree == 3)
             && self.try_fill_bezier::<ORDER, SAVE_LOWER>(window, span, degree, t, steps)
@@ -396,11 +399,14 @@ impl<const N: usize, const LEVELS: usize> AxisBasis<N, LEVELS> {
             return None;
         }
         let mut steps = 0;
-        let span = if charged {
-            bspline_span_counting(knots, degree, count, t, &mut steps)?
-        } else {
-            bspline_span_hinted(knots, degree, count, t, span_hint)?
-        };
+        let span = bspline_span_search(
+            knots,
+            degree,
+            count,
+            t,
+            span_hint,
+            charged.then_some(&mut steps),
+        )?;
         let window = knots.get(span.checked_sub(degree)?..=span.checked_add(degree + 1)?)?;
         self.fill_from_window::<ORDER, true>(window, span, degree, t, steps)
     }

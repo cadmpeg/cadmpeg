@@ -37,7 +37,7 @@ pub(super) fn offset_point(
     v: f64,
 ) -> Option<Point3> {
     let partials =
-        eval::nurbs_surface_partials(EvaluationAdmission::Standard, surface, u, v).ok()?;
+        eval::nurbs_surface_partials(EvaluationAdmission::Standard, surface, u, v, None).ok()?;
     let normal =
         UnitVector3::normalized_by_largest_component(partials.du.get().cross(partials.dv.get()))?;
     Some(partials.point.get().translated(*normal.as_raw(), distance))

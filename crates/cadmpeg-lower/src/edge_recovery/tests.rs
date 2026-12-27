@@ -618,7 +618,7 @@ fn composed_point(
     let uv = decode::pcurve_uv(EvaluationAdmission::Standard, geometry, parameter)
         .unwrap()
         .get();
-    decode::surface_point_solved(EvaluationAdmission::Standard, surface, uv.u, uv.v)
+    decode::surface_point(EvaluationAdmission::Standard, surface, uv.u, uv.v)
         .unwrap()
         .get()
 }

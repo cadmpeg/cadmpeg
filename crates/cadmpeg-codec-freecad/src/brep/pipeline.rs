@@ -53,11 +53,11 @@ fn transfer(
     let mut ir = CadIr::empty();
     ir.geometry.curves = curves.curves;
     ir.geometry
-        .add_procedural_curves(curves.procedural)?
+        .add_procedural_batch(curves.procedural)?
         .map_err(CodecError::malformed)?;
     ir.geometry.surfaces = surfaces.surfaces;
     ir.geometry
-        .add_procedural_surfaces(surfaces.procedural)?
+        .add_procedural_batch(surfaces.procedural)?
         .map_err(CodecError::malformed)?;
     let lengths = (
         ir.geometry.curves.len(),

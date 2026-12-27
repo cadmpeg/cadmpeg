@@ -1938,10 +1938,7 @@ impl<'a> DecodeContext<'a> {
                 cadmpeg_ir::document::procedural::ProceduralAdmission::new(&ir.geometry);
             for (owner, moved) in kept {
                 let id = moved.id.as_str().to_owned();
-                if admission
-                    .add_surface(&mut ir.geometry, &owner, moved)?
-                    .is_err()
-                {
+                if admission.add(&mut ir.geometry, &owner, moved)?.is_err() {
                     annotations.remove_entity(&id);
                     omitted.insert(id);
                 }
@@ -4934,7 +4931,7 @@ fn stage_brep_procedural_surface(
         key.then(cadmpeg_ir::identity_key!(".slot-")).then(index),
     );
     procedural_admission
-        .add_surface(
+        .add(
             staged.draft.geometry_mut(),
             &surface_id,
             ProceduralSurface::new(procedural_id.clone(), definition, None),

@@ -658,7 +658,7 @@ impl SourceUnitCarriers {
         }
 
         self.procedural_index
-            .add_surface(&mut ir.geometry, owner, procedural)?
+            .add(&mut ir.geometry, owner, procedural)?
             .map_err(CodecError::malformed)
     }
 
@@ -673,7 +673,7 @@ impl SourceUnitCarriers {
         }
 
         self.procedural_index
-            .add_curve(&mut ir.geometry, owner, procedural)?
+            .add(&mut ir.geometry, owner, procedural)?
             .map_err(CodecError::malformed)
     }
 

@@ -68,12 +68,11 @@ pub(crate) fn offset(
     FinitePoint3::new(point.translated(side, distance))
 }
 
-pub(super) fn projection_point(
+fn projection_support_surface<'ir>(
     admission: EvaluationAdmission<'_, '_>,
-    index: &ModelIndex<'_>,
+    index: &ModelIndex<'ir>,
     payload: &ProjectionCurvePayload,
-    parameter: f64,
-) -> Result<FinitePoint3, EvaluationFailure<Point3>> {
+) -> Result<&'ir crate::geometry::SolvedSurfaceGeometry, EvaluationFailure<Point3>> {
     let mut supports = payload
         .context()
         .sides()
@@ -87,17 +86,78 @@ pub(super) fn projection_point(
         .surfaces(support.as_str(), admission)
         .map_err(EvaluationFailure::from)?
         .ok_or(EvaluationFailure::NoValue)?;
+    surface.geometry.solved().ok_or(EvaluationFailure::NoValue)
+}
+
+pub(super) fn projection_point(
+    admission: EvaluationAdmission<'_, '_>,
+    index: &ModelIndex<'_>,
+    payload: &ProjectionCurvePayload,
+    parameter: f64,
+) -> Result<FinitePoint3, EvaluationFailure<Point3>> {
+    let solved = projection_support_surface(admission, index, payload)?;
     let point = model_curve_point_by_id_inner(admission, index, payload.source(), parameter)?;
-    let solved = surface
-        .geometry
-        .solved()
-        .ok_or(EvaluationFailure::NoValue)?;
     if solved.nappe_at(point.get()) == Some(Nappe::Negative) {
         return Err(EvaluationFailure::NoValue);
     }
     solved
         .nearest_point(point.get())
         .ok_or(EvaluationFailure::NoValue)
+}
+
+pub(super) fn projection_differential(
+    admission: EvaluationAdmission<'_, '_>,
+    index: &ModelIndex<'_>,
+    payload: &ProjectionCurvePayload,
+    parameter: f64,
+) -> Result<ModelCurveDifferential, EvaluationFailure<Point3>> {
+    let solved = projection_support_surface(admission, index, payload)?;
+    let source =
+        model_curve_differential_by_id_inner(admission, index, payload.source(), parameter)?;
+    if solved.nappe_at(source.point.get()) == Some(Nappe::Negative) {
+        return Err(EvaluationFailure::NoValue);
+    }
+    let point = solved
+        .nearest_point(source.point.get())
+        .ok_or(EvaluationFailure::NoValue)?;
+    if let crate::geometry::SolvedSurfaceGeometry::Plane(plane) = solved {
+        let normal = *plane.frame().axis().as_raw();
+        let project = |vector: Vector3| vector - normal.scale(vector.dot(normal));
+        return Ok(ModelCurveDifferential {
+            point,
+            tangent: source
+                .tangent
+                .and_then(|tangent| admit_derivative(project(tangent.get()))),
+            acceleration: source
+                .acceleration
+                .and_then(|acceleration| admit_derivative(project(acceleration.get()))),
+        });
+    }
+    let tangent = source.tangent.and_then(|tangent| {
+        let uv = super::analytic_surface_parameters_solved(solved, point.get())
+            .ok_or(EvaluationFailure::NoValue)?;
+        let jet = super::surface_second_partials(admission, solved, uv.u, uv.v)
+            .map_err(|failure| failure.map(|_| ()))?;
+        let d = source.point.get().vector_from(point.get());
+        let (su, sv) = (jet.du.get(), jet.dv.get());
+        let a00 = su.dot(su) - d.dot(jet.duu.get());
+        let a01 = su.dot(sv) - d.dot(jet.duv.get());
+        let a11 = sv.dot(sv) - d.dot(jet.dvv.get());
+        let det = a00 * a11 - a01 * a01;
+        if !det.is_finite() || det.abs() <= 1.0e-18 {
+            return Err(EvaluationFailure::NoValue);
+        }
+        let b0 = tangent.get().dot(su);
+        let b1 = tangent.get().dot(sv);
+        let du = (a11 * b0 - a01 * b1) / det;
+        let dv = (a00 * b1 - a01 * b0) / det;
+        admit_derivative(su.scale(du) + sv.scale(dv))
+    });
+    Ok(ModelCurveDifferential {
+        point,
+        tangent,
+        acceleration: Err(EvaluationFailure::NoValue),
+    })
 }
 
 pub(super) fn offset_point(

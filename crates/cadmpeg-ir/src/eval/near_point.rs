@@ -250,25 +250,11 @@ pub(super) fn nurbs_surface_parameter_and_point_near_point(
         if !point.is_finite() {
             return Ok(None);
         }
-        let Some(u_degree) = usize::try_from(surface.u_degree()).ok() else {
-            return Ok(None);
-        };
-        let Some(v_degree) = usize::try_from(surface.v_degree()).ok() else {
-            return Ok(None);
-        };
-        let u_count = surface.u_count();
-        let v_count = surface.v_count();
-        let Some(u_domain) = surface.u_knots().span(u_degree, u_count) else {
-            return Ok(None);
-        };
-        let Some(v_domain) = surface.v_knots().span(v_degree, v_count) else {
+        let Some([u_domain, v_domain]) = super::nurbs_surface_nonempty_domains(surface) else {
             return Ok(None);
         };
         let [u_start, u_end] = u_domain.endpoints();
         let [v_start, v_end] = v_domain.endpoints();
-        if u_start >= u_end || v_start >= v_end {
-            return Ok(None);
-        }
         let start = match seed.and_then(FinitePoint2::new) {
             Some(seed) => {
                 let [seed_u, seed_v] = seed.coordinates();
@@ -335,25 +321,11 @@ pub(super) fn nurbs_surface_parameter_and_partials_near_point_cached(
         if !point.is_finite() {
             return Ok(None);
         }
-        let Some(u_degree) = usize::try_from(surface.u_degree()).ok() else {
-            return Ok(None);
-        };
-        let Some(v_degree) = usize::try_from(surface.v_degree()).ok() else {
-            return Ok(None);
-        };
-        let u_count = surface.u_count();
-        let v_count = surface.v_count();
-        let Some(u_domain) = surface.u_knots().span(u_degree, u_count) else {
-            return Ok(None);
-        };
-        let Some(v_domain) = surface.v_knots().span(v_degree, v_count) else {
+        let Some([u_domain, v_domain]) = super::nurbs_surface_nonempty_domains(surface) else {
             return Ok(None);
         };
         let [u_start, u_end] = u_domain.endpoints();
         let [v_start, v_end] = v_domain.endpoints();
-        if u_start >= u_end || v_start >= v_end {
-            return Ok(None);
-        }
         let start = match seed.and_then(FinitePoint2::new) {
             Some(seed) => {
                 let [seed_u, seed_v] = seed.coordinates();

@@ -1653,7 +1653,7 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                 };
                 self.procedural_admission
                     .insert(admission)
-                    .add_curve(
+                    .add(
                         &mut ir.geometry,
                         &id,
                         ProceduralCurve::new(
@@ -1731,7 +1731,7 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                 };
                 self.procedural_admission
                     .insert(admission)
-                    .add_surface(
+                    .add(
                         &mut ir.geometry,
                         &id.clone(),
                         ProceduralSurface::new(
