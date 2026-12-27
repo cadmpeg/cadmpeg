@@ -5261,6 +5261,11 @@ fn completed_pcurve_departure(
         let Some(point) = point else {
             return Ok(None);
         };
+        // The foot is no farther than the point it is sought from.
+        let beside = at(t.clamp(lower, upper))?;
+        if beside.is_some_and(|beside| beside.distance(point) <= departure) {
+            continue;
+        }
         let Some(t) = FiniteReal::new(t) else {
             return Ok(None);
         };
