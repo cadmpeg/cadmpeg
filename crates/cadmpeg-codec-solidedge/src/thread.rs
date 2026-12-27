@@ -528,22 +528,6 @@ mod tests {
     }
 
     #[test]
-    fn the_old_reader_refuses_the_designation() {
-        let old = |bytes: &[u8]| -> Option<String> {
-            let (raw, _) = crate::counted_span(bytes, 0, 2)?;
-            raw.chunks_exact(2)
-                .map(|unit| {
-                    let unit =
-                        View::u16_le_at(unit, 0).filter(|unit| (0x20..=0x7e).contains(unit))?;
-                    Some(char::from(u8::try_from(unit).ok()?))
-                })
-                .collect()
-        };
-        assert_eq!(old(&utf16_counted("Ø6 × 1")), None);
-        assert_eq!(old(&utf16_counted("M6")).as_deref(), Some("M6"));
-    }
-
-    #[test]
     fn a_designation_keeps_its_characters_outside_ascii() {
         let read = |designation: &str| {
             let prop = prop_object(

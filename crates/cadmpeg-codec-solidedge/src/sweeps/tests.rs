@@ -85,7 +85,7 @@ fn several_sections_along_a_path_are_a_loft_with_a_spine() {
     };
     let sections = loft.sections.iter().map(|section| match &section.form {
         SectionForm::Profile(profile) => picked_sketch(profile),
-        other => panic!("expected a profile section, found {other:?}"),
+        SectionForm::Placed { .. } => panic!("expected a profile section"),
     });
     assert_eq!(
         sections.collect::<Vec<_>>(),
