@@ -379,37 +379,26 @@ fn project_sketch(
         Vec::new()
     } else {
         vec![ConstructionInput {
-            role: None,
-            reference: Some(InputReference::Picks(Selection {
-                at,
-                picks: Picks::Unread,
-                native: None,
-            })),
-            value: None,
-            reversed: None,
+            reference: Some(InputReference::Picks(Selection::new(at, Picks::Unread))),
+            ..ConstructionInput::new()
         }]
     };
     Sketch {
-        loops: Vec::new(),
-        id: section.id.clone(),
-        owner: owner.clone(),
-        name: None,
-        plane: SketchPlane::Placed(Box::new(Construction::<kinds::Frame> {
-            inputs,
-            resolved,
-            after: Vec::new(),
-            solution: None,
-            mode: None,
-            resolved_in: BTreeMap::new(),
-        })),
-        origin: None,
-        solve: SketchSolve {
-            state: None,
-            status: EvaluationStatus::Current,
-        },
         native_options,
-        source_settings: BTreeMap::new(),
         native_ref: section.native_ref.clone().and_then(native_record_id),
+        ..Sketch::new(
+            section.id.clone(),
+            owner.clone(),
+            SketchPlane::Placed(Box::new(Construction::<kinds::Frame> {
+                inputs,
+                resolved,
+                after: Vec::new(),
+                solution: None,
+                mode: None,
+                resolved_in: BTreeMap::new(),
+            })),
+            SketchSolve::new(EvaluationStatus::Current),
+        )
     }
 }
 
@@ -441,16 +430,9 @@ fn project_entity(
         (None, _) => native_form("curve")?,
     };
     Ok(SketchEntity {
-        id: curve.stored.id.clone(),
-        sketch: section.id.clone(),
-        definition,
-        roles: Vec::new(),
         construction: Some(curve.stored.construction),
-        centerline: None,
-        native: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
         native_ref: record(section, curve.stored.native_ref.as_ref()).and_then(native_record_id),
+        ..SketchEntity::new(curve.stored.id.clone(), section.id.clone(), definition)
     })
 }
 
@@ -562,16 +544,8 @@ impl Points {
         self.minted.insert(
             id.clone(),
             SketchEntity {
-                id,
-                sketch: self.sketch.clone(),
-                definition,
-                roles: Vec::new(),
-                construction: None,
-                centerline: None,
-                native: None,
-                native_options: BTreeMap::new(),
-                source_settings: BTreeMap::new(),
                 native_ref: self.native_ref.clone().and_then(native_record_id),
+                ..SketchEntity::new(id, self.sketch.clone(), definition)
             },
         );
     }
