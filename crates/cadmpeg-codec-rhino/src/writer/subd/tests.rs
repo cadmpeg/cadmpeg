@@ -4,7 +4,7 @@
 use cadmpeg_ir::ids::SubdId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::subd::{
-    SubdCage, SubdEdge, SubdPlaneFrame, SubdScheme, SubdSymmetry, SubdSymmetryKind,
+    SubdCage, SubdEdge, SubdPlaneFrame, SubdScheme, SubdSymmetry, SubdSymmetryKind, SubdVertexTag,
 };
 use cadmpeg_ir::transform::Transform;
 
@@ -22,8 +22,11 @@ fn read_back(cage: &SubdCage, version: RhinoArchiveVersion) -> (SubdCage, Vec<Un
         &written.body,
         0..written.body.len(),
         ArchiveVersion::from_word(version.value()),
-        MillimeterScale::IDENTITY,
-        SubdId::mint("test:rhino:subd#written").expect("identity grammar"),
+        crate::subd::SubdDecodeOptions {
+            writer_version: None,
+            scale: MillimeterScale::IDENTITY,
+            id: SubdId::mint("test:rhino:subd#written").expect("identity grammar"),
+        },
     )
     .expect("the payload decodes")
     .expect("the payload holds a SubDimple");
@@ -75,7 +78,7 @@ fn a_cage_of_no_vertex_reads_back_empty() {
 
 #[test]
 fn a_control_mesh_fans_a_face_of_more_than_four_sides() {
-    use cadmpeg_ir::subd::{SubdEdgeTag, SubdEdgeUse, SubdFace, SubdVertex, SubdVertexTag};
+    use cadmpeg_ir::subd::{SubdEdgeTag, SubdEdgeUse, SubdFace, SubdVertex};
     let corners = [[0.0, 0.0], [2.0, 0.0], [3.0, 1.0], [1.0, 2.0], [-1.0, 1.0]];
     let vertices = corners
         .iter()
@@ -171,27 +174,97 @@ fn a_rigid_placement_moves_the_reflection_plane() {
     );
 }
 
+/// Four unit squares about a vertex of the tag `tag`, with creases on the
+/// first `creases` edges at it. The outer boundary is one crease.
+fn four_square_cage(tag: SubdVertexTag, creases: usize) -> SubdCage {
+    use cadmpeg_ir::subd::{SubdEdgeTag, SubdEdgeUse, SubdFace, SubdVertex};
+    let ring = [
+        [1.0, 0.0],
+        [1.0, 1.0],
+        [0.0, 1.0],
+        [-1.0, 1.0],
+        [-1.0, 0.0],
+        [-1.0, -1.0],
+        [0.0, -1.0],
+        [1.0, -1.0],
+    ];
+    let vertex = |[x, y]: [f64; 2], tag| {
+        SubdVertex::new(Point3::new(x, y, 0.0), tag, None).expect("a finite vertex")
+    };
+    let vertices = std::iter::once(vertex([0.0, 0.0], tag))
+        .chain(ring.map(|at| vertex(at, SubdVertexTag::Crease)))
+        .collect();
+    let edge = |ends, tag| {
+        SubdEdge::new(ends, [0.0; 2], tag, None, None::<[f64; 2]>).expect("a valid edge")
+    };
+    let mut edges = (0..4_u32)
+        .zip(0..)
+        .map(|(spoke, position): (u32, usize)| {
+            let smooth = if tag == SubdVertexTag::Smooth {
+                SubdEdgeTag::Smooth
+            } else {
+                SubdEdgeTag::SmoothX
+            };
+            edge(
+                [0, 2 * spoke + 1],
+                if position < creases {
+                    SubdEdgeTag::Crease
+                } else {
+                    smooth
+                },
+            )
+        })
+        .collect::<Vec<_>>();
+    edges.extend((0..8_u32).map(|side| edge([side + 1, (side + 1) % 8 + 1], SubdEdgeTag::Crease)));
+    let faces = (0..4_u32)
+        .map(|spoke| {
+            let uses = [
+                (spoke, false),
+                (4 + 2 * spoke, false),
+                (5 + 2 * spoke, false),
+                ((spoke + 1) % 4, true),
+            ];
+            SubdFace::from_edge_uses(
+                uses.map(|(edge, reversed)| SubdEdgeUse { edge, reversed })
+                    .to_vec(),
+            )
+            .expect("a valid face")
+        })
+        .collect();
+    SubdCage::new(vertices, edges, faces, Vec::new()).expect("a valid cage")
+}
+
 #[test]
-fn an_unstated_sector_coefficient_writes_the_existing_zero_pair() {
-    let mut cage = two_quad_cage();
-    cage.edit_edges(|edges| {
-        let edge = &mut edges[0];
-        *edge = SubdEdge::from_controls(
-            edge.vertices(),
-            edge.sharpness(),
-            edge.tag,
-            edge.knot_interval(),
-            None,
-        )?;
-        Ok(())
-    })
-    .unwrap();
-    let (written, _) = read_back(&cage, RhinoArchiveVersion::V8);
-    assert_eq!(
-        written.edges()[0]
-            .sector_coefficients()
-            .unwrap()
-            .map(cadmpeg_ir::scalar::FiniteReal::get),
-        [0.0, 0.0]
-    );
+fn an_unstated_sector_coefficient_is_that_of_its_sector() {
+    // The coefficient is 1/2 + cos(angle / faces) / 3 (§5.6). The angle is a
+    // turn at a dart, a half turn at a crease, and the angle between the
+    // creases at a corner, or a half turn where the corner has one crease.
+    // Each outer end has two faces and a half turn.
+    let third_of = |angle: f64| 0.5 + angle.cos() / 3.0;
+    let right = std::f64::consts::FRAC_PI_2;
+    for (tag, creases, expected) in [
+        (SubdVertexTag::Smooth, 0, 0.0),
+        (SubdVertexTag::Dart, 1, 0.5),
+        (SubdVertexTag::Corner, 2, third_of(right / 3.0)),
+        (SubdVertexTag::Corner, 1, third_of(2.0 * right / 4.0)),
+    ] {
+        let (written, _) = read_back(&four_square_cage(tag, creases), RhinoArchiveVersion::V8);
+        for (index, edge) in written.edges().iter().take(4).enumerate() {
+            let values = edge
+                .sector_coefficients()
+                .expect("written coefficients")
+                .map(cadmpeg_ir::scalar::FiniteReal::get);
+            let expected = if index < creases {
+                [0.0, 0.0]
+            } else {
+                [expected, 0.5]
+            };
+            for (value, expected) in values.into_iter().zip(expected) {
+                assert!(
+                    (value - expected).abs() < 1.0e-12,
+                    "{tag:?} edge {index}: {values:?}"
+                );
+            }
+        }
+    }
 }

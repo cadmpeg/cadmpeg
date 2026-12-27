@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Decode the cell table and the removed pieces of a `SurfaceTrim` operation.
 
+use crate::design::decode::scopes::shared_frames::zeros_in;
 use cadmpeg_core::container::ContainerRole;
 
 use crate::container::ContainerScan;
@@ -52,10 +53,7 @@ fn removed_pieces(
 ) -> Option<Vec<DesignSurfaceTrimPiece>> {
     let start = usize::try_from(scope.byte_offset()).ok()?;
     let header = bytes.get(start..)?.get(..scope_header::LEN)?;
-    if header[scope_header::ZERO_RUN..scope_header::PROPERTY_FLAG]
-        .iter()
-        .any(|byte| *byte != 0)
-    {
+    if !zeros_in(header, scope_header::ZERO_RUN..scope_header::PROPERTY_FLAG) {
         return None;
     }
     let mut view = View::over_retained(bytes);
@@ -71,7 +69,7 @@ fn removed_pieces(
         let (primary, paired) = frames.next().filter(|_| frames.next().is_none())?;
         let zeros = primary.checked_add(piece_list::ZERO_RUN)?;
         let count_at = primary.checked_add(piece_list::PIECE_COUNT)?;
-        if bytes.get(zeros..count_at)?.iter().any(|byte| *byte != 0) {
+        if !zeros_in(bytes, zeros..count_at) {
             return None;
         }
         let mut view = View::over_retained(bytes.get(..paired)?);
@@ -173,11 +171,10 @@ fn exact_surface_trim_operation(
     let cell_table_paired_class_tag =
         exact_indexed_header_at(bytes, paired, cell_table.record_index)?;
     let cell_count_offset = primary.checked_add(cell_table::CELL_COUNT)?;
-    if bytes
-        .get(primary.checked_add(cell_table::ZERO_RUN)?..cell_count_offset)?
-        .iter()
-        .any(|byte| *byte != 0)
-    {
+    if !zeros_in(
+        bytes,
+        primary.checked_add(cell_table::ZERO_RUN)?..cell_count_offset,
+    ) {
         return None;
     }
     let cell_count = usize::try_from(View::u32_le_at(bytes, cell_count_offset)?).ok()?;

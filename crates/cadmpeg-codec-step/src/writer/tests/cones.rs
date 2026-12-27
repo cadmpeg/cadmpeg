@@ -191,15 +191,13 @@ fn point_edge_ring_is_written_as_vertex_loop() {
         .points
         .retain(|point| point.id.as_str() != "test:model:point#p1");
     let point_curve = CurveId::mint("test:model:curve#point").expect("identity grammar");
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: point_curve.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(
+    ir.geometry.curves.push(Curve::new(
+        point_curve.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(
             cadmpeg_ir::geometry::analytic::DegenerateCurve::try_new(Point3::new(0.0, 0.0, 0.0))
                 .unwrap(),
         )),
-        source_object: None,
-    });
+    ));
     let edge = &mut ir.geometry.edges[0];
     edge.carrier = cadmpeg_ir::topology::EdgeCarrier::unbounded(Some(point_curve));
     edge.ends.as_mut().unwrap().end = edge.ends.as_ref().unwrap().start.clone();

@@ -8,7 +8,7 @@ use super::extrusion_start::WalkedStartTags;
 use super::feature_sources::FeatureIndex;
 use super::is_class_token;
 use super::parameters::value_only_scalar_offset;
-use super::scalars::{FeatureObjectNames, FeatureObjects};
+use super::scalars::{named_lanes, FeatureObjectNames, FeatureObjects};
 use super::selections::{
     compact_heterogeneous_component_path, compact_mixed_component_at, compact_mixed_component_path,
     component_profile_source_at, component_reference_curve_path_at, component_vector_at,
@@ -24,6 +24,7 @@ use crate::layout::{extrusion_end_spec_header as end_spec, mfc_new_class_header}
 use crate::loss::SldprtLossCode;
 use crate::records::{indexed_features, FeatureInputComponentPathEntry, FeatureInputLane};
 use crate::sole::{sole, unanimous, unanimous_by};
+use crate::stored::{finite_f64, triple, NATIVE_TO_IR};
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::decode::View;
 use std::collections::{HashMap, HashSet};
@@ -513,7 +514,7 @@ fn end_specs(
                 };
                 if crate::history::literals::parse_dimension_display_length(value).is_some_and(
                     |value| {
-                        (value.get() - scalar_value.get() * 1000.0).abs()
+                        (value.get() - scalar_value.get() * NATIVE_TO_IR).abs()
                             <= EPS_TERMINATIONS_ENRICH_HISTORY_EXTRUSION_TERMINATIONS_E9
                     },
                 ) {
@@ -775,11 +776,11 @@ fn end_specs(
                 }
             }
             let mut second = None;
-            let mut ends = walked
+            let ends = walked
                 .ends(&lane.id)
                 .iter()
                 .filter(|walked| (start..end).contains(&walked.kind_at));
-            if let (Some(walked), None) = (ends.next(), ends.next()) {
+            if let Some(walked) = sole(ends) {
                 if candidates.is_empty() {
                     if let Some(read) = walked_end(lane, feature_id, lane_key, lane_index, walked) {
                         candidates.push((read.first, Some(read.anchor), None));
@@ -845,16 +846,14 @@ fn end_specs(
 }
 
 fn common_second(seconds: &[Option<SecondEnd>]) -> Option<SecondEnd> {
-    let (first, rest) = seconds.split_first()?;
-    let agree = |other: &Option<SecondEnd>| match (first, other) {
+    let agree = |first: &&Option<SecondEnd>, other: &&Option<SecondEnd>| match (first, other) {
         (None, None) => true,
         (Some(SecondEnd::Read(first)), Some(SecondEnd::Read(other))) => first.agrees_with(other),
         _ => false,
     };
-    if rest.iter().all(agree) {
-        first.clone()
-    } else {
-        Some(SecondEnd::Unread)
+    match unanimous_by(seconds, agree) {
+        Some(second) => second.clone(),
+        None => (!seconds.is_empty()).then_some(SecondEnd::Unread),
     }
 }
 
@@ -908,18 +907,12 @@ fn start_face(walked: &WalkedStartTags, lane: &str, kind_at: usize) -> Option<Wa
 }
 
 fn common_start_offset(offsets: &[StartOffset]) -> Option<StartOffset> {
-    let (first, rest) = offsets.split_first()?;
-    if rest
-        .iter()
-        .any(|offset| offset.dimension != first.dimension)
-    {
-        return None;
-    }
+    let dimension = unanimous(offsets.iter().map(|offset| &offset.dimension))?;
     let mut spans = offsets.iter().filter_map(|offset| offset.span);
     let span = spans.next();
     let span = span.filter(|span| spans.all(|other| dot(*span, other) > 0.0));
     Some(StartOffset {
-        dimension: first.dimension.clone(),
+        dimension: dimension.clone(),
         span,
     })
 }
@@ -1021,16 +1014,8 @@ fn layout_dimension_points(
             .and_then(|(start, end)| payload.get(start..end));
         bytes.is_some_and(|bytes| bytes.iter().all(|byte| *byte == 0))
     };
-    let triple = |field: usize| -> Option<[f64; 3]> {
-        let start = at(field)?;
-        let mut out = [0.0; 3];
-        for (index, coordinate) in out.iter_mut().enumerate() {
-            let offset = start.checked_add(index * size_of::<f64>())?;
-            *coordinate = View::f64_le_at(payload, offset).filter(|value| value.is_finite())?;
-        }
-        Some(out)
-    };
-    View::f64_le_at(payload, at(layout.value)?).filter(|depth| depth.is_finite())?;
+    let triple = |field: usize| triple(payload, at(field)?);
+    finite_f64(payload, at(layout.value)?)?;
     let framed = zero(layout.trailer_zero_prefix, layout.object_id)
         && zero(layout.zero_before_points, layout.start_point)
         && zero(layout.zero_after_points, layout.direction_marker)
@@ -1122,7 +1107,8 @@ fn insert_missing_depth(
     if names.iter().any(|name| parameters.contains_key(*name)) {
         return Ok(());
     }
-    let Some(depth) = depth_m.and_then(|depth_m| cadmpeg_ir::scalar::Length::new(depth_m * 1000.0))
+    let Some(depth) =
+        depth_m.and_then(|depth_m| cadmpeg_ir::scalar::Length::new(depth_m * NATIVE_TO_IR))
     else {
         return Ok(());
     };
@@ -1341,10 +1327,7 @@ pub(crate) fn enrich_history_sweep_profiles(
     histories: &mut [crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    let named = lanes
-        .iter()
-        .map(|lane| (lane, FeatureObjectNames::new(&lane.names)))
-        .collect::<Vec<_>>();
+    let named = named_lanes(lanes);
     let mut profiles = Vec::new();
     for (key, feature) in indexed_features(histories) {
         if !is_sweep(feature) || feature.properties.contains_key("Profile") {
@@ -1535,24 +1518,25 @@ pub(crate) fn sweep_reference_paths(
         if !is_sweep(feature) {
             continue;
         }
-        let mut votes = read
+        let votes = read
             .iter()
             .filter(|(_, names, _)| names.has_candidate(feature))
             .map(|(lane, names, class)| {
                 let object = section::reference_span(feature, lane, names)?;
                 reference_path(lane, object, class.as_ref()?, feature, histories, &features)
             });
-        let Some(Some(first)) = votes.next() else {
-            continue;
+        let same = |other: &Option<SweepReferencePath>, first: &Option<SweepReferencePath>| {
+            other
+                .as_ref()
+                .zip(first.as_ref())
+                .is_some_and(|(other, first)| {
+                    !first.records.is_empty()
+                        && other.records == first.records
+                        && other.curves == first.curves
+                })
         };
-        if votes.all(|other| {
-            other.is_some_and(|other| {
-                !first.records.is_empty()
-                    && other.records == first.records
-                    && other.curves == first.curves
-            })
-        }) {
-            paths.insert(feature.id.clone(), first);
+        if let Some(Some(path)) = unanimous_by(votes, same) {
+            paths.insert(feature.id.clone(), path);
         }
     }
     paths
@@ -2126,11 +2110,7 @@ fn stored_vertex(payload: &[u8], start: usize, end: usize) -> Option<[f64; 3]> {
     ];
     const LEAD: [u8; 8] = [1, 0, 0, 0, 0, 0, 0, 0];
     let window = payload.get(start..end)?;
-    let mut handles = memchr::memmem::find_iter(window, &HANDLE).map(|at| start + at);
-    let handle = handles.next()?;
-    if handles.next().is_some() {
-        return None;
-    }
+    let handle = sole(memchr::memmem::find_iter(window, &HANDLE).map(|at| start + at))?;
     if payload.get(handle + 12..handle + 16) != Some(&[0; 4]) {
         return None;
     }
@@ -2162,12 +2142,7 @@ fn stored_vertex(payload: &[u8], start: usize, end: usize) -> Option<[f64; 3]> {
     if point_at + POINT_BYTES > end {
         return None;
     }
-    let mut point = [0.0; 3];
-    for (index, value) in point.iter_mut().enumerate() {
-        *value =
-            View::f64_le_at(payload, point_at + 8 * index).filter(|value| value.is_finite())?;
-    }
-    Some(point)
+    triple(payload, point_at)
 }
 
 fn point_reference_vertex(

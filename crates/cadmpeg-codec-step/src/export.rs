@@ -483,18 +483,16 @@ mod tests {
 
         let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
         let id = cadmpeg_ir::ids::CurveId::mint("test:model:curve#input").unwrap();
-        ir.geometry.curves.push(Curve {
-            id: id.clone(),
-            parameter_range: None,
-            source_object: None,
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+        ir.geometry.curves.push(Curve::new(
+            id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(
                 cadmpeg_ir::geometry::analytic::LineCurve::new(
                     cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
                     cadmpeg_ir::units::UnitVector3::normalized(Vector3::new(1.0, 0.0, 0.0))
                         .unwrap(),
                 ),
             )),
-        });
+        ));
         let surface = ir.geometry.faces[0].surface.clone();
         ir.geometry
             .add_procedural_surface(
@@ -6408,8 +6406,10 @@ impl Builder<'_> {
     fn finish(self) -> (StepWriteOutcome, Emitter) {
         let outcome = StepWriteOutcome {
             census: cadmpeg_ir::report::export::EntityCensus {
-                basis: cadmpeg_ir::report::export::CensusBasis::TargetRecords,
                 counts: cadmpeg_ir::CensusKey::count_map(self.emitter.counts()),
+                ..cadmpeg_ir::report::export::EntityCensus::new(
+                    cadmpeg_ir::report::export::CensusBasis::TargetRecords,
+                )
             },
             losses: self.losses,
             notes: Vec::new(),

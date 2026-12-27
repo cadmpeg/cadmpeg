@@ -46,10 +46,10 @@ fn typed_short_sweep(operation: u32, chain: u8, rail: bool, orientation: u32) ->
 /// at `operation`, and with a frame long enough for that body.
 fn sweep_with_body(
     operation: usize,
+    prologue: &[(usize, u8)],
     body: &[u8],
-) -> cadmpeg_f3d_native::records::feature::path_features::DesignSweepConstruction {
+) -> Option<DesignPathFeatureConstruction> {
     const EXTRA: usize = 600;
-    let prologue: &[(usize, u8)] = if operation == 25 { &[(20, 1)] } else { &[] };
     let (mut bytes, _) = six_lane_sweep_bytes(prologue);
     bytes.splice(723..723, [0; EXTRA]);
     let at = 200 + operation;
@@ -65,24 +65,32 @@ fn sweep_with_body(
         })
         .unwrap();
     let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
-    let Some(DesignPathFeatureConstruction::Sweep(sweep)) =
-        exact_path_feature_construction(&bytes, &records, &scope, &[])
-    else {
-        panic!("a six-lane Sweep")
-    };
-    sweep
+    exact_path_feature_construction(&bytes, &records, &scope, &[])
+}
+
+#[test]
+fn a_six_lane_sweep_without_a_known_prologue_states_no_operation() {
+    let body = typed_short_sweep(2, 0, false, 2);
+    assert!(sweep_with_body(25, &[(20, 1)], &body).is_some());
+    for prologue in [&[(20, 1), (11, 7)][..], &[(20, 2)]] {
+        assert_eq!(sweep_with_body(25, prologue, &body), None, "{prologue:?}");
+    }
 }
 
 #[test]
 fn a_short_sweep_with_typed_references_reads_its_controls() {
     use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
     use cadmpeg_f3d_native::records::feature::path_features::DesignSweepProfileScaling;
-    for operation in [21, 25] {
+    for (operation, prologue) in [(21, &[][..]), (25, &[(20, 1)])] {
         for chain in [0, 1] {
             for (rail, orientation, delta) in [(false, 2, 444), (false, 1, 444), (true, 4, 494)] {
                 let body = typed_short_sweep(2, chain, rail, orientation);
                 assert_eq!(body.len(), delta + 8);
-                let sweep = sweep_with_body(operation, &body);
+                let Some(DesignPathFeatureConstruction::Sweep(sweep)) =
+                    sweep_with_body(operation, prologue, &body)
+                else {
+                    panic!("a six-lane Sweep")
+                };
                 let at = 200 + operation;
                 assert_eq!(sweep.operation, DesignExtrudeOperation::Cut);
                 assert_eq!(sweep.operation_offset, u64_from_index(at));

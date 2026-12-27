@@ -4,6 +4,7 @@
 
 use crate::records::Feature;
 use crate::records::{FeatureInputClassRole, FeatureInputRelationFamily};
+use crate::sole::unanimous;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PrincipalPlane {
@@ -448,9 +449,7 @@ pub(crate) fn classify(feature: &Feature) -> Option<FeatureClass> {
         classify_xml_element(&feature.xml_tag),
         classify_type_token(&feature.kind),
     ];
-    let mut classes = evidence.into_iter().flatten();
-    let first = classes.next()?;
-    classes.all(|class| class == first).then_some(first)
+    unanimous(evidence.into_iter().flatten())
 }
 
 pub(crate) fn principal_plane(feature: &Feature) -> Option<PrincipalPlane> {
