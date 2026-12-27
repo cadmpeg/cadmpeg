@@ -336,8 +336,8 @@ fn counterbore_dimensions_ignores_another_hole_sharing_cbore_radius() {
             fid,
             29,
             vec![
-                table_entry(fid * 10 + 1, 200),
-                table_entry(fid * 10 + 2, 200),
+                table_entry(fid * 10 + 1, 200, None),
+                table_entry(fid * 10 + 2, 200, None),
             ],
         )
         .with_surface_ids([fid * 10 + 1, fid * 10 + 2]);
@@ -366,11 +366,11 @@ fn counterbore_dimensions_ignores_another_hole_sharing_cbore_radius() {
     let mut ir = cadmpeg_ir::document::CadIr::empty();
     ir.geometry.surfaces.push(model_surface(
         401,
-        cylinder_geometry([0.0; 3], [0.0, 0.0, 1.0], 10.0),
+        cylinder_geometry([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 10.0),
     ));
     ir.geometry.surfaces.push(model_surface(
         411,
-        cylinder_geometry([0.0; 3], [0.0, 0.0, 1.0], 10.0),
+        cylinder_geometry([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 10.0),
     ));
     let carriers = SourceUnitCarriers::default();
     assert_eq!(

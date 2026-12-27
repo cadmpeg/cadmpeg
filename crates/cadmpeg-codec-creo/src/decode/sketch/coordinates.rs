@@ -1649,11 +1649,12 @@ mod tests {
                         body: Vec::new(),
                         offset: 0,
                     },
-                )],
+                )]
+                .into_iter()
+                .collect(),
                 offset: 0,
             }),
             dimensions: Some(FeatureDimensionTable {
-                rows_end: None,
                 declared_count: 1,
                 entity_ref: None,
                 rows: vec![FeatureDimension {
@@ -1756,11 +1757,12 @@ mod tests {
                         body: Vec::new(),
                         offset: 0,
                     }),
-                ],
+                ]
+                .into_iter()
+                .collect(),
                 offset: 0,
             }),
             dimensions: Some(FeatureDimensionTable {
-                rows_end: None,
                 declared_count: 2,
                 entity_ref: None,
                 rows: vec![

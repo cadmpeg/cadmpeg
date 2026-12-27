@@ -94,7 +94,7 @@ fn surface_geometries_agree(first: &SurfaceGeometry, second: &SurfaceGeometry) -
 pub(super) struct CarrierRecord<'a> {
     pub(super) section: &'a str,
     pub(super) offset: usize,
-    pub(super) tag: &'a str,
+    pub(super) tag: &'static str,
     pub(super) object: std::fmt::Arguments<'a>,
 }
 
@@ -1137,7 +1137,7 @@ mod tests {
         };
         let id = mint::<SurfaceId>("creo:visibgeom:surface#7");
         let mut ir = CadIr::empty();
-        let mut annotations = AnnotationBuilder::default();
+        let mut annotations = cadmpeg_ir::AnnotationBuilder::default();
         let mut carriers = SourceUnitCarriers::default();
         crate::decode::with_service_context(|ctx| {
             assert!(carriers
@@ -1147,7 +1147,7 @@ mod tests {
                     &mut annotations,
                     id.clone(),
                     torus_at(0.0),
-                    CarrierRecord {
+                    super::CarrierRecord {
                         section: "VisibGeom",
                         offset: 0,
                         tag: "first_instance_surface_prototype",
@@ -1162,7 +1162,7 @@ mod tests {
                     &mut annotations,
                     id.clone(),
                     torus_at(5.0),
-                    CarrierRecord {
+                    super::CarrierRecord {
                         section: "VisibGeom",
                         offset: 1,
                         tag: "positional_torus_frame",

@@ -158,10 +158,7 @@ pub(super) fn transfer(
                     entry.insert(Some((element, name)));
                 }
                 std::collections::btree_map::Entry::Occupied(mut entry) => {
-                    if entry
-                        .get()
-                        .is_some_and(|(existing, _)| *existing != element)
-                    {
+                    if entry.get().is_some_and(|(existing, _)| existing != element) {
                         entry.insert(None);
                     }
                 }

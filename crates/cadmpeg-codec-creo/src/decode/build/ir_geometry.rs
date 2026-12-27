@@ -436,10 +436,9 @@ pub(super) fn transfer_and_record_scanned_geometry(
         &ir.geometry.surfaces,
         &ir.geometry.procedural_surfaces,
     )?;
-    let surface_rows_by_id =
-        crate::decode::uniqueness::UniqueById::new(&scan.surfaces.rows, |row| row.id);
+    let surface_rows_by_id = crate::uniqueness::UniqueById::new(&scan.surfaces.rows, |row| row.id);
     let surface_params_by_id =
-        crate::decode::uniqueness::UniqueById::new(&scan.surfaces.parameters, |r| r.surface_id);
+        crate::uniqueness::UniqueById::new(&scan.surfaces.parameters, |r| r.surface_id);
     let decoded_type24_round_edge_envelope_count = scan
         .surfaces
         .parameters

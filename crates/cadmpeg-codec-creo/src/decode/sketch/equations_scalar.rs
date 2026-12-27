@@ -469,7 +469,7 @@ pub(in crate::decode) fn section_equation_function_forty_two_midpoint_coordinate
                         .and_then(|point| point[coordinate.index()]),
                 )
                 .map(|(first, second)| f64::midpoint(first, second));
-            let stored = equation_scalar_value(scalar_equality_values, result)?;
+            let stored = equation_scalar_value(&scalar_equality_values, result)?;
             let value = reconcile_equation_value(stored, solved).ok()?;
             Some(SectionFunctionFortyTwoMidpointCoordinate {
                 first: first.key,

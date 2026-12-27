@@ -99,7 +99,12 @@ fn round_constant_radius_keeps_stated_dimension_when_cylinder_disagrees() {
     let mut ir = cadmpeg_ir::document::CadIr::empty();
     let surface = crate::test_support::model_surface(
         1,
-        crate::test_support::cylinder_geometry([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 3.0),
+        crate::test_support::cylinder_geometry(
+            [0.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 0.0],
+            3.0,
+        ),
     );
     ir.geometry.surfaces.push(surface);
     let carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
