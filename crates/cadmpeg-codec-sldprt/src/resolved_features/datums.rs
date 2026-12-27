@@ -12,7 +12,7 @@ use crate::history::classify::{HistoryMetadata, HistoryRoles, PrincipalPlanes};
 use crate::history::literals::{format_length_mm, parse_dimension_display_length};
 use crate::history::project::{feature_ordinal, neutral_feature_id, source_ordered};
 use crate::records::{Feature, FeatureHistory, FeatureInputLane};
-use cadmpeg_core::decode::{unique_index, DecodeContext};
+use cadmpeg_core::decode::unique_index;
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::units::UnitSymbol;
@@ -185,15 +185,14 @@ impl Datums {
     }
 
     pub(crate) fn read(
-        ctx: &DecodeContext<'_>,
         histories: &[FeatureHistory],
         lanes: &[FeatureInputLane],
         length_unit: Option<UnitSymbol>,
     ) -> Result<Self, CodecError> {
         Ok(Self {
-            planes: reference_planes(ctx, histories, lanes, length_unit)?,
+            planes: reference_planes(histories, lanes, length_unit)?,
             points: reference_points(histories, lanes),
-            frames: coordinate_systems(ctx, histories, lanes)?,
+            frames: coordinate_systems(histories, lanes),
             ..Self::default()
         })
     }
@@ -325,16 +324,31 @@ pub(super) fn parallel_plane_offset(
     Some((signed, normal.perpendicular_part(displacement).norm()))
 }
 
+/// Whether two planes are one plane: parallel, and no farther apart than the
+/// larger of `floor` and `relative` times the largest coordinate of their
+/// points, which counts as at least 1.
+pub(super) fn coplanar(
+    left: (Point3, Vector3),
+    right: (Point3, Vector3),
+    [floor, relative]: [f64; 2],
+) -> bool {
+    let scale = [left.0, right.0]
+        .into_iter()
+        .flat_map(|point| [point.x, point.y, point.z])
+        .fold(1.0_f64, |scale, value| scale.max(value.abs()));
+    parallel_plane_offset(left, right, PARALLEL_NORMAL_SINE)
+        .is_some_and(|(distance, _)| distance.abs() <= floor.max(relative * scale))
+}
+
 pub(crate) fn same_plane(
     (origin, normal, _): PlaneFrame,
     (other, other_normal, _): PlaneFrame,
 ) -> bool {
-    parallel_plane_offset(
+    coplanar(
         (origin, normal),
         (other, other_normal),
-        PARALLEL_NORMAL_SINE,
+        [0.0, OFFSET_FRAME_TOLERANCE],
     )
-    .is_some_and(|(signed, _)| same_scalar(signed, 0.0))
 }
 
 /// What an offset reference plane's stored frame says of the plane the decoder

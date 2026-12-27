@@ -528,7 +528,7 @@ fn body_record(a: &mut Archive, facts: &Facts<'_>, body: &Body, document: &mut O
     unit_component(a, body.id);
     a.object("moFaceRef_c");
     a.u32s(&[1, 0, 1, 0, 0]);
-    a.bytes(&FACE_REF_MARKER);
+    a.bytes(&crate::layout::identity_reference_header::MARKER_VALUE);
     a.u16(0);
     a.object("moSimpleSurfIdRep_c");
     a.u16(0);
@@ -547,11 +547,6 @@ fn body_record(a: &mut Archive, facts: &Facts<'_>, body: &Body, document: &mut O
     a.u32(0);
     index
 }
-
-/// The 16 bytes every face and edge reference header holds (§2.3).
-const FACE_REF_MARKER: [u8; 16] = [
-    0x7d, 0xc3, 0x94, 0x25, 0xad, 0x49, 0xb2, 0x54, 0x7d, 0xc3, 0x94, 0x25, 0xad, 0x49, 0xb2, 0x54,
-];
 
 /// The part's own document as a `moExtObject_c` (§2.3): its path and name,
 /// u16 `2`, a byte, a u32, three empty `CString` values, eighteen bytes,
