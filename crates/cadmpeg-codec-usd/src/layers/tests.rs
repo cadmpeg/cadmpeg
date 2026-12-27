@@ -109,8 +109,9 @@ fn a_companion_usdz_root_layer_named_by_its_sublayer_loads_once() {
         b"#usda 1.0\n(\n    subLayers = [@pkg_root.usda@]\n)\ndef Xform \"PkgSub\" {\n}\n";
     let (pkg_bytes, _) =
         crate::usdz::package(&[("pkg_root.usda", pkg_root), ("sub.usda", pkg_sub)]);
+    let pkg_bytes: &'static [u8] = Box::leak(pkg_bytes.into_boxed_slice());
     let root_text = "#usda 1.0\n(\n    subLayers = [@./pkg.usdz@]\n)\ndef Xform \"Top\" {\n}\n";
-    let files = Files(vec![("pkg.usdz", pkg_bytes.as_slice())]);
+    let files = Files(vec![("pkg.usdz", pkg_bytes)]);
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();
     let (ctx, _) = DecodeContext::from_root_bytes(root_text.as_bytes(), &arena, &policy).unwrap();
@@ -123,12 +124,12 @@ fn a_companion_usdz_root_layer_named_by_its_sublayer_loads_once() {
 }
 
 #[derive(Debug)]
-struct RootedFiles<'a> {
-    root_id: &'a str,
-    files: Files<'a>,
+struct RootedFiles {
+    root_id: &'static str,
+    files: Files,
 }
 
-impl cadmpeg_core::decode::Companions for RootedFiles<'_> {
+impl cadmpeg_core::decode::Companions for RootedFiles {
     fn root_id(&self) -> Option<String> {
         Some(self.root_id.to_owned())
     }
