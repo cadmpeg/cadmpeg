@@ -105,6 +105,7 @@ mod part_properties;
 mod pmi;
 mod representations;
 mod sphere_frame;
+pub(crate) mod spline_pieces;
 pub(crate) mod validation_properties;
 mod wire;
 

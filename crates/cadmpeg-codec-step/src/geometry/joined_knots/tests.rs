@@ -6,10 +6,26 @@ use cadmpeg_ir::eval::{self, admission::EvaluationAdmission};
 use cadmpeg_ir::geometry::{nurbs::NurbsCurve, pcurve::PcurveNurbs};
 use cadmpeg_ir::math::{Point2, Point3};
 
-fn curve_joins(poles: &[(Point3, f64)], knots: &[f64], degree: u32) -> Option<Joined> {
-    joined(knots, degree, false, poles.len(), 1.0e-3, |pole| {
-        std::iter::once(poles[pole])
-    })
+fn direction<'a>(
+    poles: &'a [(Point3, f64)],
+    knots: &'a [f64],
+    degree: usize,
+    periodic: bool,
+    tolerance: f64,
+) -> Direction<'a, impl Fn(usize, usize) -> (Point3, f64) + 'a> {
+    Direction {
+        knots,
+        degree,
+        periodic,
+        rows: poles.len(),
+        across: 1,
+        tolerance,
+        pole: |row, _| poles[row],
+    }
+}
+
+fn curve_joins(poles: &[(Point3, f64)], knots: &[f64], degree: usize) -> Option<Joined> {
+    direction(poles, knots, degree, false, 1.0e-3).joined()
 }
 
 fn quintic_spans() -> (Vec<Point3>, Vec<Ref>, Vec<f64>) {
@@ -272,8 +288,40 @@ fn a_surface_with_an_interior_join_of_different_poles_has_no_record() {
 fn periodic_curve_knots_and_poles_remain_in_their_native_convention() {
     let poles = [1.0, 2.0, 2.0, 3.0].map(|x| (Point3::new(x, 0.0, 0.0), 1.0));
     let knots = [0.0, 0.0, 1.0, 1.0, 2.0, 2.0];
-    let written = joined(&knots, 1, true, 4, 0.0, |pole| std::iter::once(poles[pole]));
+    let written = direction(&poles, &knots, 1, true, 0.0).joined();
     let written = written.expect("a periodic direction");
     assert_eq!(written.multiplicities, [2, 2, 2]);
     assert_eq!(written.poles, [0, 1, 2, 3].map(|pole| (pole, 1.0)));
+}
+
+#[test]
+fn a_surface_join_whose_weights_agree_to_rounding_is_written() {
+    let root = std::f64::consts::FRAC_1_SQRT_2;
+    let joined = |share: f64| {
+        use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
+
+        let u = NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0, 2.0, 2.0], false);
+        let v = NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false);
+        let points = [0.0, 1.0, 1.0, 2.0]
+            .map(|x| vec![Point3::new(x, 0.0, 0.0), Point3::new(x, 1.0, 0.0)])
+            .to_vec();
+        let weights = [1.0, 1.0, 1.0 + share, 1.0]
+            .map(|factor| vec![1.0, root * factor])
+            .to_vec();
+        let lanes = NurbsSurfaceLanes::new(points, Some(weights));
+        let surface = NurbsSurface::from_lanes(u, v, lanes, false).expect("surface");
+        super::super::nurbs_surface(&mut crate::writer::Emitter::new(), &surface).is_some()
+    };
+    for share in [0.0, 1.0e-15, 1.0e-14, 1.0e-12, 1.0e-9] {
+        assert!(joined(share), "{share:e}");
+    }
+    assert!(!joined(0.1));
+}
+
+#[test]
+fn a_spline_has_a_piece_on_each_side_of_a_gap() {
+    let poles = [0.0, 1.0, 1.0, 2.0, 5.0, 6.0].map(|x| (Point3::new(x, 0.0, 0.0), 1.0));
+    let knots = [0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 3.0, 3.0];
+    let pieces = direction(&poles, &knots, 1, false, 1.0e-3).pieces();
+    assert_eq!(pieces, [[0.0, 2.0], [2.0, 3.0]]);
 }
