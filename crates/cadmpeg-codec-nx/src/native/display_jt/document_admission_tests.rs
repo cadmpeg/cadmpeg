@@ -80,14 +80,14 @@ fn display_jt_document_entity_refuses_before_identity_allocation() {
 
 #[test]
 fn display_jt_documents_keeps_valid_document_when_another_header_is_damaged() {
-    let valid_doc = crate::test_support::test_streams::display_jt_document(1, &[0; 24]);
-    let mut bad_doc = crate::test_support::test_streams::display_jt_document(1, &[0; 24]);
+    let full = crate::test_support::test_streams::display_jt_document(1, &[0; 24]);
+    let mut bad_doc = full[28..].to_vec();
     // Corrupt the header reserved/version area of the second document so parse_file_header rejects it.
     for byte in &mut bad_doc[..16] {
         *byte = b'X';
     }
-    let second_offset = u32::try_from(valid_doc.len()).unwrap();
-    let mut data = valid_doc;
+    let second_offset = u32::try_from(full.len()).unwrap();
+    let mut data = full;
     data.extend_from_slice(&bad_doc);
     let data_len = cadmpeg_core::decode::u64_from_index(data.len());
     let container = Container {
@@ -112,7 +112,7 @@ fn display_jt_documents_keeps_valid_document_when_another_header_is_damaged() {
             super::DisplayJtIndexRow {
                 id: "nx:display-jt:index-row#0".into(),
                 ordinal: 0,
-                header_offset: 0,
+                header_offset: 28,
                 value: std::num::NonZeroU64::new(1).unwrap(),
                 source_offset: 0,
             },

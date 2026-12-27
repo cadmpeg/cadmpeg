@@ -182,6 +182,7 @@ fn thread_with(
     designation: &str,
     coords: [(f64, &str); 3],
 ) -> FeatureSymbolicThread {
+    let byte_len = 2 * coords.iter().map(|(_, r)| r.len() / 2).sum::<usize>() + 10;
     json::from_value(cadmpeg_core::json!({
         "id": id, "operation_label": op, "operation_record": "record", "source_offset": 0,
         "text_frames": [
@@ -203,7 +204,7 @@ fn thread_with(
             ],
             "tail_sentinel": true,
             "source_offset": 100,
-            "byte_len": 30
+            "byte_len": byte_len
         }
     })).unwrap()
 }
