@@ -25,6 +25,7 @@ default = [
   # generated: default formats
   "3dxml",
   "alibre",
+  "brep",
   "catia",
   "catiav4",
   "cgr",
@@ -71,6 +72,7 @@ default = [
 # generated: format features
 3dxml = ["cadmpeg-registry/3dxml"]
 alibre = ["cadmpeg-registry/alibre"]
+brep = ["cadmpeg-registry/brep"]
 catia = ["cadmpeg-registry/catia", "dep:cadmpeg-codec-catia"]
 catiav4 = ["cadmpeg-registry/catiav4"]
 cgr = ["cadmpeg-registry/cgr"]

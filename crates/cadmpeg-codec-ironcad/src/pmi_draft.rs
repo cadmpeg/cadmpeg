@@ -4,9 +4,8 @@
 use cadmpeg_container::compound::CompoundSnapshot;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::report::loss::LossNote;
 
-use crate::container;
+use crate::container::{self, Spare};
 
 pub(crate) const PMI_DRAFT_DB: &str = "PMIDraftDb";
 
@@ -41,9 +40,9 @@ impl std::fmt::Display for PmiDraftError {
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     snapshot: &CompoundSnapshot<'_>,
-    losses: &mut Vec<LossNote>,
+    spare: &mut Spare,
 ) -> Result<(), CodecError> {
-    container::spare_stream(ctx, snapshot, PMI_DRAFT_DB, losses, |stream| {
+    container::spare_stream(ctx, snapshot, PMI_DRAFT_DB, spare, |stream| {
         Ok(check(stream).map_err(|error| error.to_string()))
     })?;
     Ok(())

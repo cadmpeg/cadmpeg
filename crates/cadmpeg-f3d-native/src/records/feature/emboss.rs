@@ -185,10 +185,7 @@ impl DesignEmbossConstruction {
                         .any(|prior| prior.value == field.value)
                     && scope.byte_offset().checked_add(u64_from_index(relative))
                         == Some(field.offset)
-                    && scope
-                        .reference_members()
-                        .values()
-                        .any(|value| *value == field.value)
+                    && scope.names_record(field.value)
             })
             || scope.reference_members().offsets().count() != scope.reference_members().len()
         {

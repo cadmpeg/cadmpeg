@@ -93,3 +93,34 @@ fn overflowed_error_allowance_warns_as_unavailable() {
         .expect_err("overflowed centroid allowance");
     assert_eq!(point_gap.code, "declared.aggregate-unavailable");
 }
+
+#[test]
+fn a_definition_with_a_missing_body_reports_target_unresolved() {
+    use cadmpeg_ir::declared_measures::{DeclaredMeasure, DeclaredQuantity, DeclaredTarget};
+    use cadmpeg_ir::ids::{BodyId, DeclaredMeasureId, ProductDefinitionId};
+    use cadmpeg_ir::products::{ProductDefinition, Storage};
+    use cadmpeg_ir::scalar::FiniteReal;
+
+    let ir = cadmpeg_ir::examples::unit_cube().unwrap();
+    let existing = &ir.geometry.bodies[0];
+    let missing = BodyId::mint("test:geometry:body#missing").unwrap();
+    let def_id = ProductDefinitionId::mint("test:model:product#part").unwrap();
+    let mut def = ProductDefinition::new(def_id.clone(), Storage::Embedded);
+    def.bodies.push(existing.id.clone());
+    def.bodies.push(missing);
+
+    let records = cadmpeg_ir::index::records::TopologyRecords::new(&ir.geometry);
+    let definitions_by_id = [(def_id.as_str(), &def)].into_iter().collect();
+    let measure = DeclaredMeasure::new(
+        DeclaredMeasureId::mint("test:model:declared_measure#m1").unwrap(),
+        DeclaredTarget::Definition {
+            definition: def_id.clone(),
+        },
+        DeclaredQuantity::Volume {
+            value: FiniteReal::new(1.0).unwrap(),
+        },
+    );
+    let err = super::member_bodies(&records, &definitions_by_id, &measure)
+        .expect_err("missing body must be unresolved");
+    assert_eq!(err.code, "declared.target-unresolved");
+}
