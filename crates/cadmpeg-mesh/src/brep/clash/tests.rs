@@ -26,6 +26,17 @@ fn a_curve_grazes_the_next_edge_only_away_from_their_corner() {
 }
 
 #[test]
+fn two_curves_that_part_slowly_graze() {
+    for (height, along) in [(0.01, true), (0.5, false)] {
+        let rise: Vec<f64> = (0..=16_u32)
+            .map(|k| height * (f64::from(k) / 16.0).powi(2))
+            .collect();
+        let fall: Vec<f64> = rise.iter().map(|rise| -rise).collect();
+        assert_eq!(grazes(&curve(&rise), &curve(&fall), false), along);
+    }
+}
+
+#[test]
 fn two_edges_with_no_room_between_them_graze() {
     let line = [[1.0, 0.0, 0.0], [0.0, 0.0, 0.0]];
     for (height, along) in [(0.001, true), (0.02, false)] {

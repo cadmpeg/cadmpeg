@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Faces whose edges meet after curves replace straight edges.
 
+use std::collections::BTreeMap;
+
 use cadmpeg_ir::math::array::{add, cross, distance, dot, scale, segment_distance, sub};
 
 use super::curved::FIT_TOLERANCE_MM;
@@ -14,8 +16,11 @@ use super::MeshBrepError;
 /// Least distance between edges of one face that do not meet.
 const CLEARANCE_MM: f64 = 2.0 * FIT_TOLERANCE_MM;
 
-/// Angle between the samples of an arc.
+/// Greatest angle between the samples of an arc.
 const ARC_STEP: f64 = 0.1;
+
+/// Greatest distance from an arc to the line between two of its samples.
+const ARC_SAG_MM: f64 = 0.1 * FIT_TOLERANCE_MM;
 
 /// The samples of each cubic of a spline.
 const CUBIC_STEPS: u32 = 8;
@@ -44,12 +49,13 @@ fn points(curve: &EdgeCurve, from: V3, to: V3) -> Vec<V3> {
             sweep,
         } => {
             let side = cross(*axis, *start);
-            let mut angle = ARC_STEP;
+            let step = (8.0 * ARC_SAG_MM / *radius).sqrt().min(ARC_STEP);
+            let mut angle = step;
             while angle < *sweep {
                 let (sin, cos) = angle.sin_cos();
                 let radial = add(scale(*start, cos), scale(side, sin));
                 points.push(add(*center, scale(radial, *radius)));
-                angle += ARC_STEP;
+                angle += step;
             }
         }
         EdgeCurve::Spline { knots, poles } => {
@@ -104,21 +110,43 @@ fn beside(point: V3, line: &[V3]) -> bool {
         .any(|pair| segment_distance(point, pair[0], pair[1]) < FIT_TOLERANCE_MM)
 }
 
-/// Whether two neighbours in a ring run along each other: a curve that comes
-/// back to a straight edge away from their corners, or two edges with no room
-/// between them.
-fn grazes(one: &[V3], next: &[V3], both_corners: bool) -> bool {
-    if both_corners && one.iter().all(|&p| beside(p, next)) {
+/// Whether two edges with a common corner run along each other: they come
+/// together away from their corners, or have no room between them.
+fn grazes(one: &[V3], other: &[V3], both_corners: bool) -> bool {
+    if one.len() == 2 && other.len() == 2 {
+        return false;
+    }
+    if both_corners && one.iter().all(|&p| beside(p, other)) {
         return true;
     }
-    let (curve, line) = match (one.len(), next.len()) {
-        (2, 3..) => (next, one),
-        (3.., 2) => (one, next),
-        _ => return false,
+    let returns = |curve: &[V3], line: &[V3]| {
+        curve.iter().any(|&p| {
+            let clear = [line.first(), line.last()]
+                .into_iter()
+                .flatten()
+                .all(|&corner| distance(p, corner) > CORNER_MM);
+            clear && beside(p, line)
+        })
     };
-    curve
-        .iter()
-        .any(|&p| line.iter().all(|&corner| distance(p, corner) > CORNER_MM) && beside(p, line))
+    returns(one, other) || returns(other, one)
+}
+
+/// Whether two of `edges`, each between two vertices, graze.
+fn any_grazes(edges: &[([u32; 2], Vec<V3>)]) -> bool {
+    let mut at: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
+    for (index, (ends, _)) in edges.iter().enumerate() {
+        for &end in ends {
+            at.entry(end).or_default().push(index);
+        }
+    }
+    at.values().any(|around| {
+        around.iter().enumerate().any(|(place, &one)| {
+            around[place + 1..].iter().any(|&other| {
+                let ((ends, one), (others, other)) = (&edges[one], &edges[other]);
+                grazes(one, other, ends.iter().all(|end| others.contains(end)))
+            })
+        })
+    })
 }
 
 fn crosses(a: &Piece, b: &Piece, normal: V3) -> bool {
@@ -184,9 +212,8 @@ pub(super) fn clashing(
         let region = regions.list.slot(index)?;
         let mut pieces = Vec::new();
         let mut beside = Vec::new();
-        let (mut curved, mut grazed) = (false, false);
+        let (mut curved, mut edges) = (false, Vec::new());
         for (ring, runs) in rings.iter().enumerate() {
-            let mut edges = Vec::with_capacity(runs.len());
             for (place, &run) in runs.iter().enumerate() {
                 let run_at = to_usize(run)?;
                 let run = run_set.runs.slot(run_at)?;
@@ -206,13 +233,8 @@ pub(super) fn clashing(
                     place,
                     curved: bent,
                 }));
-                edges.push(along);
+                edges.push(([run.start, run.end], along));
             }
-            let pairs = edges.iter().zip(edges.iter().cycle().skip(1));
-            grazed |= edges.len() > 1
-                && pairs
-                    .into_iter()
-                    .any(|(one, next)| grazes(one, next, edges.len() == 2));
         }
         if !curved {
             continue;
@@ -221,7 +243,7 @@ pub(super) fn clashing(
             .carrier()
             .normal(pieces.first().map_or(region.origin, |piece| piece.from))
             .unwrap_or(region.normal);
-        if grazed || clash(&mut pieces, rings, normal) {
+        if any_grazes(&edges) || clash(&mut pieces, rings, normal) {
             beside.push(to_u32(index)?);
             for side in beside {
                 if regions.curved(side) {
