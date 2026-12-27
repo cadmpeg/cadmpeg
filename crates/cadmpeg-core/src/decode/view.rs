@@ -31,6 +31,17 @@ const _: () = assert!(
     "a target whose usize is narrower than 32 bits cannot hold a u32 index"
 );
 
+const fn widen_4_to_8_ne(bytes: [u8; 4]) -> [u8; 8] {
+    #[cfg(target_endian = "little")]
+    {
+        [bytes[0], bytes[1], bytes[2], bytes[3], 0, 0, 0, 0]
+    }
+    #[cfg(target_endian = "big")]
+    {
+        [0, 0, 0, 0, bytes[0], bytes[1], bytes[2], bytes[3]]
+    }
+}
+
 /// Widens a 32-bit count, identifier or index to a `usize` index.
 ///
 /// A `const` assertion beside this function admits only targets whose `usize`
@@ -44,15 +55,7 @@ pub const fn index_from_u32(value: u32) -> usize {
     }
     #[cfg(target_pointer_width = "64")]
     {
-        let bytes = value.to_ne_bytes();
-        #[cfg(target_endian = "little")]
-        {
-            usize::from_ne_bytes([bytes[0], bytes[1], bytes[2], bytes[3], 0, 0, 0, 0])
-        }
-        #[cfg(target_endian = "big")]
-        {
-            usize::from_ne_bytes([0, 0, 0, 0, bytes[0], bytes[1], bytes[2], bytes[3]])
-        }
+        usize::from_ne_bytes(widen_4_to_8_ne(value.to_ne_bytes()))
     }
 }
 
@@ -76,15 +79,7 @@ pub const fn u64_from_index(value: usize) -> u64 {
     }
     #[cfg(target_pointer_width = "32")]
     {
-        let bytes = value.to_ne_bytes();
-        #[cfg(target_endian = "little")]
-        {
-            u64::from_ne_bytes([bytes[0], bytes[1], bytes[2], bytes[3], 0, 0, 0, 0])
-        }
-        #[cfg(target_endian = "big")]
-        {
-            u64::from_ne_bytes([0, 0, 0, 0, bytes[0], bytes[1], bytes[2], bytes[3]])
-        }
+        u64::from_ne_bytes(widen_4_to_8_ne(value.to_ne_bytes()))
     }
 }
 
@@ -357,12 +352,17 @@ impl<'a> View<'a> {
         }
     }
 
+    fn required<T>(
+        &mut self,
+        needed: u64,
+        read: impl FnOnce(&mut Self) -> Option<T>,
+    ) -> Result<T, ParseError> {
+        read(self).ok_or_else(|| self.eof(needed))
+    }
+
     /// Required-read mirror of [`View::take`].
     pub fn req_take(&mut self, count: usize) -> Result<&'a [u8], ParseError> {
-        match self.take(count) {
-            Some(bytes) => Ok(bytes),
-            None => Err(self.eof(u64_from_index(count))),
-        }
+        self.required(u64_from_index(count), |view| view.take(count))
     }
 
     /// Takes `count` bytes as a bounded child window, or states the truncation.
@@ -373,18 +373,12 @@ impl<'a> View<'a> {
     /// the same located truncation as [`View::req_take`] for the same count,
     /// and leaves the view unmoved when it does.
     pub fn req_take_child(&mut self, count: usize) -> Result<View<'a>, ParseError> {
-        match self.take_child(count) {
-            Some(view) => Ok(view),
-            None => Err(self.eof(u64_from_index(count))),
-        }
+        self.required(u64_from_index(count), |view| view.take_child(count))
     }
 
     /// Required-read mirror of [`View::u8`].
     pub fn req_u8(&mut self) -> Result<u8, ParseError> {
-        match self.u8() {
-            Some(value) => Ok(value),
-            None => Err(self.eof(1)),
-        }
+        self.required(1, View::u8)
     }
 }
 
@@ -420,10 +414,7 @@ macro_rules! view_readers {
                 $(
                 #[doc = concat!("Required-read mirror of [`View::", stringify!($probe), "`].")]
                 pub fn $req(&mut self) -> Result<$ty, ParseError> {
-                    match self.array::<$size>() {
-                        Some(bytes) => Ok($decode(bytes)),
-                        None => Err(self.eof($size)),
-                    }
+                    self.required($size, |view| view.array::<$size>().map($decode))
                 }
                 )?
 
