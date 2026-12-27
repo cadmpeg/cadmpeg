@@ -34,7 +34,9 @@ use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, AsmHistory};
 use cadmpeg_f3d_native::records::feature::extrude::cap_profile::{
     DesignExtrudeCapCurve, DesignExtrudeCapProfile, DesignExtrudeCapRegion,
 };
-use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::feature::extrude::{
+    DesignExtrudeOperation, DesignExtrudePrologue,
+};
 use cadmpeg_f3d_native::records::feature::scope::{
     DesignParameterScope, DesignScopePayload, DesignScopePayloadMut,
 };
@@ -512,7 +514,7 @@ fn is_solid_from_the_profile(extrusion: &Extrusion<'_>) -> bool {
         && extrusion
             .scope
             .extrude_prologue()
-            .is_some_and(|prologue| prologue.solid_operation())
+            .is_some_and(DesignExtrudePrologue::solid_operation)
 }
 
 /// The stored distance along the profile normal, where one side ends at an
