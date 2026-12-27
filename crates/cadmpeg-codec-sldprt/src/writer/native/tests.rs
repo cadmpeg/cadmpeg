@@ -54,7 +54,7 @@ fn object_streams_walk_to_their_end_with_a_reconciled_class_map() {
             .expect("the Config-0 map reaches the ResolvedFeatures count");
         assert_eq!(map.get(&2).map(String::as_str), Some("moPart_c"));
         assert_eq!(map.get(&4).map(String::as_str), Some("moNodeName_c"));
-        let version = crate::carchive::walk_version(None, config, None);
+        let version = crate::container::stated_walk_version(None, config, None);
         assert_eq!(version, Some(super::VERSION));
         let walk = crate::carchive::walk_configuration(&ctx, &map, resolved, version, &[])
             .expect("walk")
@@ -102,7 +102,7 @@ fn the_default_tree_takes_the_native_identifiers_and_user_objects_follow_it() {
         ("Comments", 8),
         ("Solid Bodies", 9),
         ("Surface Bodies", 10),
-        (super::MATERIAL_NAME, 11),
+        (super::nodes::MATERIAL.name, 11),
         ("Ambient", 12),
         ("Directional1", 13),
         ("Directional2", 14),
@@ -336,7 +336,7 @@ fn a_sheet_body_takes_the_surface_body_class() {
     let arena = DecodeArena::new();
     let (ctx, _) =
         DecodeContext::from_root_bytes(config, &arena, &DecodePolicy::desktop()).expect("context");
-    let version = crate::carchive::walk_version(None, config, None);
+    let version = crate::container::stated_walk_version(None, config, None);
     let count = crate::archive::resolved_count(resolved).expect("map count");
     let map = crate::archive::class_index_map(config, count, resolved, &ctx)
         .expect("class map")
@@ -357,4 +357,36 @@ fn cstring_at(bytes: &[u8], text: &str) -> usize {
 
 fn u32_at(bytes: &[u8], at: usize) -> u32 {
     u32::from_le_bytes(bytes[at..at + 4].try_into().expect("four bytes"))
+}
+
+#[test]
+fn the_right_plane_keeps_the_signs_of_its_zeros() {
+    let streams = streams(0);
+    let resolved = stream(&streams, "Contents/Config-0-ResolvedFeatures");
+    let rotation = [-0.0, 0.0, 1.0, -0.0, 1.0, 0.0, -1.0, 0.0, 0.0]
+        .map(f64::to_le_bytes)
+        .concat();
+    assert!(resolved
+        .windows(rotation.len())
+        .any(|window| window == rotation));
+}
+
+#[test]
+fn the_keywords_of_a_sketch_state_its_dimensions() {
+    let (streams, _) = extruded_top_sketch_streams();
+    let keywords = stream(&streams, "swXmlContents/KeyWords");
+    let text = std::str::from_utf8(&keywords[1..]).expect("UTF-8");
+    let document = roxmltree::Document::parse(text).expect("XML");
+    let sketch = document
+        .descendants()
+        .find(|node| node.attribute("Name") == Some("Sketch1"))
+        .expect("the sketch");
+    let dimensions = sketch
+        .children()
+        .map(|node| (node.attribute("Name"), node.text()))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        dimensions,
+        [(Some("d1"), Some("<MOD-DIAM>10")), (Some("d2"), Some("10"))]
+    );
 }

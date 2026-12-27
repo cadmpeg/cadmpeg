@@ -25,6 +25,7 @@ pub(crate) enum FreecadLossCode {
     TemplateNotTransferred,
     WriterRecordOmitted,
     WriterHistoryOmitted,
+    WriterHistoryFrozen,
     WriterIntervalAssumed,
     WriterFeatureNotTransferred,
     WriterEdgeReferencesUnresolved,
@@ -145,6 +146,7 @@ impl FreecadLossCode {
             Self::DrawingViewAxisNotTransferred => "drawing.view-axis-not-transferred",
             Self::WriterRecordOmitted => "writer.record-omitted",
             Self::WriterHistoryOmitted => "writer.history-omitted",
+            Self::WriterHistoryFrozen => "writer.history-frozen",
             Self::WriterIntervalAssumed => "writer.interval-assumed",
             Self::WriterFeatureNotTransferred => "writer.feature-not-transferred",
             Self::WriterEdgeReferencesUnresolved => "writer.edge-references-unresolved",
@@ -305,6 +307,7 @@ impl FreecadLossCode {
             | Self::TopologyLocationIdentityBounded => Severity::Blocking,
             Self::WriterRecordOmitted
             | Self::WriterHistoryOmitted
+            | Self::WriterHistoryFrozen
             | Self::WriterIntervalAssumed
             | Self::WriterFeatureNotTransferred
             | Self::WriterEdgeReferencesUnresolved
@@ -415,7 +418,9 @@ impl FreecadLossCode {
             | Self::WriterDesignReadingAssumed
             | Self::WriterParameterExpressionNotTransferred => LossTaxonomy::RecordNotTyped,
             Self::WriterPlaneAssumed => LossTaxonomy::CarrierAxisInferred,
-            Self::WriterHistoryOmitted => LossTaxonomy::ParametricRecordOmitted,
+            Self::WriterHistoryOmitted | Self::WriterHistoryFrozen => {
+                LossTaxonomy::ParametricRecordOmitted
+            }
             Self::WriterLineLengthAssumed => LossTaxonomy::RecordNotTyped,
             Self::DrawingViewAxisNotTransferred
             | Self::TemplateNotTransferred
@@ -564,6 +569,7 @@ mod tests {
                 "drawing.template-not-transferred",
                 "writer.record-omitted",
                 "writer.history-omitted",
+                "writer.history-frozen",
                 "writer.interval-assumed",
                 "writer.feature-not-transferred",
                 "writer.edge-references-unresolved",

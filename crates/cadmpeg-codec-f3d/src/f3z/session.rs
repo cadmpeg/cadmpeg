@@ -644,15 +644,9 @@ impl<'a> F3zSession<'a> {
                         self.token,
                         scan,
                         &self.archive.layers,
+                        id,
                         design,
                         native_compact,
-                    )?;
-                    crate::cam::project::scope(
-                        local,
-                        self.token,
-                        &mut decoded.ir,
-                        id,
-                        &mut decoded.body.losses,
                     )?;
                     let mut identity_changed = false;
                     for definition in &mut decoded.ir.model.product_definitions {

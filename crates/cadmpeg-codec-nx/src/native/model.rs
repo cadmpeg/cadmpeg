@@ -71,9 +71,9 @@ use super::display_jt::{
     DisplayJtPartitionNode, DisplayJtPolygonMesh, DisplayJtRangeLodNode, DisplayJtShapeLodBinding,
     DisplayJtStringPropertyAtom, DisplayJtTextureCoordinateInputs, DisplayJtTopologyArrays,
     DisplayJtTopologyPacketSequence, DisplayJtTriStripLodHeader, DisplayJtTriStripShapeNode,
-    DisplayJtVertexColors, DisplayJtVertexCoordinateArrayHeader, DisplayJtVertexCoordinates,
-    DisplayJtVertexFlagInputs, DisplayJtVertexFlags, DisplayJtVertexNormals,
-    DisplayJtVertexTextureCoordinates,
+    DisplayJtUnreadReasons, DisplayJtVertexColors, DisplayJtVertexCoordinateArrayHeader,
+    DisplayJtVertexCoordinates, DisplayJtVertexFlagInputs, DisplayJtVertexFlags,
+    DisplayJtVertexNormals, DisplayJtVertexTextureCoordinates,
 };
 use super::features::construction_records::{
     data_block_object_frames, feature_block_construction_payloads,
@@ -305,6 +305,7 @@ pub(in crate::native) struct DisplayJtRecords {
     pub(super) range_lod_nodes: Vec<DisplayJtRangeLodNode>,
     pub(super) tri_strip_shape_nodes: Vec<DisplayJtTriStripShapeNode>,
     pub(super) arithmetic_lane_work_bounded: bool,
+    pub(super) unread_documents: DisplayJtUnreadReasons,
 }
 
 pub(in crate::native) struct ParasolidRecords {
@@ -984,10 +985,17 @@ impl NativeModel {
         let feature_input_block_identity_groups =
             feature_input_block_identity_groups(&feature_input_blocks);
         let display_jt_indices = display_jt_indices(ctx, container)?;
-        let display_jt_documents = display_jt_documents(ctx, container, &display_jt_indices)?;
+        let mut display_jt_unread = DisplayJtUnreadReasons::default();
+        let display_jt_documents =
+            display_jt_documents(ctx, container, &display_jt_indices, &mut display_jt_unread)?;
         let mut jt_inflations = super::display_jt::DisplayJtInflations::default();
-        let display_jt_segments =
-            display_jt_segments(&mut jt_inflations, ctx, container, &display_jt_documents)?;
+        let display_jt_segments = display_jt_segments(
+            &mut jt_inflations,
+            ctx,
+            container,
+            &display_jt_documents,
+            &mut display_jt_unread,
+        )?;
         let display_jt_shape_lod_elements =
             display_jt_shape_lod_elements(ctx, container, &display_jt_segments)?;
         let display_jt_tri_strip_lod_headers =
@@ -1552,6 +1560,7 @@ impl NativeModel {
                 range_lod_nodes: display_jt_range_lod_nodes,
                 tri_strip_shape_nodes: display_jt_tri_strip_shape_nodes,
                 arithmetic_lane_work_bounded: jt_work_bound.reached(),
+                unread_documents: display_jt_unread,
             },
             main_lines,
             parasolid: ParasolidRecords {

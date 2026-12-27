@@ -11,7 +11,7 @@ use cadmpeg_ir::transform::Transform;
 
 use crate::layout::{shape_object_header as header, shape_object_item as item, sweep_ends as ends};
 use crate::legacy::AccessNode;
-use crate::parameter_table::ParameterTable;
+use crate::parameter_table::{frame, ParameterTable, ANCHOR_TABLE, FRAME_PREFIX, PLACEMENT_TABLE};
 use crate::placement::{name_at, NAME_MARKER};
 use crate::sweep::{apart, Curve, End, Extent, Loop, Profile, Segment, Swept};
 
@@ -23,18 +23,17 @@ const PART_ITEM: u16 = 12;
 const EDGE_TREATMENT_ITEM: u16 = 13;
 const SWEEP_ITEM: u16 = 14;
 const MATRIX_ITEM: u16 = 20;
+const LOFT_ITEM: u16 = 30;
+const SHELL_ITEM: u16 = 32;
 
 const CURVE_TABLE: u32 = 4;
-const ANCHOR_TABLE: u32 = 5;
-/// The table of a placement item.
-pub(crate) const PLACEMENT_TABLE: u32 = 6;
 const SWEEP_TABLE: u32 = 13;
+const LOFT_TABLE: u32 = 14;
 const EDGE_TREATMENT_TABLE: u32 = 17;
 const MATRIX_TABLE: u32 = 19;
+const SHELL_TABLE: u32 = 50;
 
 const CURVE_PREFIX: usize = 8;
-/// The bytes before the table of an anchor or a placement item.
-pub(crate) const FRAME_PREFIX: usize = 4;
 const MATRIX_WORDS: usize = 16;
 
 /// The item of an object whose data lie in `Shape Data`.
@@ -45,7 +44,6 @@ const LEGACY_ITEM_LEN: usize = 24;
 const MAX_ITEMS: usize = 256;
 
 const M_TO_MM: f64 = 1000.0;
-const EPS_AXIS: f64 = 1.0e-12;
 
 /// An object of `Shape Contents` with the `Shape Data` spans of its items.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -100,6 +98,17 @@ pub(crate) enum RecordKey {
     Start(usize),
 }
 
+/// Special sweep variants whose full parametric extent or cavity construction
+/// is not represented directly as a neutral extrusion or revolution, but whose
+/// stored boolean sense and kernel record(s) can still be verified.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum SpecialSweep {
+    /// Extrusion with at least one end stopping at a face (`end_kind == 2`).
+    UpToFace { removes: bool },
+    /// Two-stream hollow sweep with wall thickness in millimetres (slot `14`).
+    Hollow { removes: bool, thickness: f64 },
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Shape {
     Sweep {
@@ -107,12 +116,24 @@ pub(crate) enum Shape {
         revolved: bool,
         /// `None` where a stored value has no established meaning.
         swept: Option<Swept>,
+        /// Verified-solid metadata for up-to-face or two-stream hollow sweeps.
+        special: Option<SpecialSweep>,
     },
     EdgeTreatment {
         /// `None` where the shape stores no kind.
         kind: Option<i32>,
         /// `None` where the shape stores no such size.
         sizes: [Option<f64>; 2],
+    },
+    /// A loft joining multiple profile sections.
+    Loft {
+        /// `None` where the loft stores no recognized boolean sense.
+        removes: Option<bool>,
+    },
+    /// A shell hollowing its part to a wall thickness.
+    Shell {
+        /// Wall thickness in millimetres, or `None` where not stated.
+        thickness: Option<f64>,
     },
     /// A part in the part. Its record holds the solid that its own shapes make.
     Part,
@@ -429,8 +450,10 @@ fn feature(
 ) -> FeatureObject {
     let sweep = object.all(SWEEP_ITEM, data).next();
     let part = object.all(PART_ITEM, data).next();
+    let loft = object.all(LOFT_ITEM, data).next();
+    let shell = object.all(SHELL_ITEM, data).next();
     let record = if legacy {
-        sweep.or(part).and_then(|bytes| {
+        sweep.or(part).or(loft).or(shell).and_then(|bytes| {
             let words = [View::u32_le_at(bytes, 0)?, View::u32_le_at(bytes, 4)?];
             (words == [1, 1])
                 .then(|| View::u32_le_at(bytes, 8))
@@ -445,6 +468,10 @@ fn feature(
         sweep_shape(bytes, profile, data, legacy)
     } else if object.has(EDGE_TREATMENT_ITEM) {
         edge_treatment(object, data)
+    } else if let Some(bytes) = loft {
+        Some(loft_shape(bytes))
+    } else if let Some(bytes) = shell {
+        Some(shell_shape(bytes))
     } else {
         part.map(|_| Shape::Part)
     };
@@ -468,19 +495,55 @@ fn edge_treatment(object: &ObjectItems, data: &[u8]) -> Option<Shape> {
 }
 
 const REMOVES: u32 = 1;
+const HOLLOW_MODE: u32 = 13;
+const HOLLOW_THICKNESS: u32 = 14;
 const TURN: u32 = 37;
 /// The angle from the profile normal to the sides, negative where the sides
 /// lean to the material.
 const DRAFT: u32 = 47;
 const AHEAD: u32 = 55;
 const BEHIND: u32 = 56;
+const SHELL_THICKNESS: u32 = 57;
 
 /// Slots of the sweep table whose meaning is not known, with the one value
 /// that the swept shapes of this section hold.
 const CONSTANT: [(u32, i32); 3] = [(62, 3), (75, 1), (78, 2)];
 
+/// The kind of an end at a stored distance.
+const AT_DISTANCE: u32 = 0;
 /// The kind of an end that goes through the part.
 const THROUGH_ALL: u32 = 1;
+/// The kind of an end that stops at a face of the part.
+const UP_TO_FACE: u32 = 2;
+
+fn loft_shape(bytes: &[u8]) -> Shape {
+    let Some((table, _)) = find_table(bytes, LOFT_TABLE) else {
+        return Shape::Loft { removes: None };
+    };
+    let removes = if !table.is_set(REMOVES) {
+        Some(false)
+    } else if table.integer(REMOVES) == Some(1) {
+        Some(true)
+    } else {
+        None
+    };
+    Shape::Loft { removes }
+}
+
+fn shell_shape(bytes: &[u8]) -> Shape {
+    let Some((table, _)) = find_table(bytes, SHELL_TABLE) else {
+        return Shape::Shell { thickness: None };
+    };
+    let thickness = (table.integer(REMOVES) == Some(1))
+        .then(|| {
+            table
+                .real(SHELL_THICKNESS)
+                .filter(|value| table.is_set(SHELL_THICKNESS) && *value > 0.0)
+                .map(|value| value * M_TO_MM)
+        })
+        .flatten();
+    Shape::Shell { thickness }
+}
 
 fn sweep_shape(
     bytes: &[u8],
@@ -488,35 +551,53 @@ fn sweep_shape(
     data: &[u8],
     legacy: bool,
 ) -> Option<Shape> {
-    let (table, rest) = sweep_table(bytes)?;
+    let (table, rest) = find_table(bytes, SWEEP_TABLE)?;
     let revolved = match (table.is_set(TURN), table.is_set(AHEAD)) {
         (true, false) => true,
         (false, true) => false,
         _ => return None,
     };
-    let swept = || {
-        let known = table.set().all(|index| {
-            [REMOVES, TURN, DRAFT, AHEAD, BEHIND].contains(&index)
-                || CONSTANT
-                    .iter()
-                    .any(|&(slot, value)| slot == index && table.integer(slot) == Some(value))
-        });
-        let removes = match table.integer(REMOVES) {
-            None => false,
-            Some(1) => true,
-            Some(_) => return None,
-        };
+    let removes = match table.integer(REMOVES) {
+        None => Some(false),
+        Some(1) => Some(true),
+        Some(_) => None,
+    };
+    let known = table.set().all(|index| {
+        [REMOVES, TURN, DRAFT, AHEAD, BEHIND].contains(&index)
+            || CONSTANT
+                .iter()
+                .any(|&(slot, value)| slot == index && table.integer(slot) == Some(value))
+    });
+    let end_kinds = (!revolved)
+        .then(|| {
+            Some([
+                View::u32_le_at(rest, ends::BEHIND)?,
+                View::u32_le_at(rest, ends::AHEAD)?,
+            ])
+        })
+        .flatten();
+    let has_up_to_face = end_kinds.is_some_and(|[behind, ahead]| {
+        [behind, ahead].iter().all(|kind| *kind <= UP_TO_FACE)
+            && [behind, ahead].contains(&UP_TO_FACE)
+    });
+    let swept = (|| {
+        let removes = removes?;
         let extent = if revolved {
             let turn = table.real(TURN).filter(|_| !table.is_set(BEHIND))?;
             (!table.is_set(DRAFT)).then_some(Extent::Turn(turn))?
         } else {
-            let end = |kind: usize, slot: u32| match View::u32_le_at(rest, kind)? {
+            let [behind, ahead] = end_kinds?;
+            if has_up_to_face {
+                return None;
+            }
+            let end = |kind: u32, slot: u32| match kind {
+                AT_DISTANCE => Some(End::At(table.real(slot)? * M_TO_MM)),
                 THROUGH_ALL => Some(End::ThroughAll),
-                _ => Some(End::At(table.real(slot)? * M_TO_MM)),
+                _ => None,
             };
             Extent::Length {
-                behind: end(ends::BEHIND, BEHIND)?,
-                ahead: end(ends::AHEAD, AHEAD)?,
+                behind: end(behind, BEHIND)?,
+                ahead: end(ahead, AHEAD)?,
             }
         };
         known.then_some(Swept {
@@ -525,17 +606,33 @@ fn sweep_shape(
             draft: -table.real(DRAFT).unwrap_or(0.0),
             removes,
         })
+    })();
+    let special = if swept.is_some() {
+        None
+    } else if let (true, true, Some(removes)) = (known, has_up_to_face, removes) {
+        Some(SpecialSweep::UpToFace { removes })
+    } else if let (Some(removes), Some(1..=3)) = (removes, table.integer(HOLLOW_MODE)) {
+        table
+            .real(HOLLOW_THICKNESS)
+            .filter(|value| table.is_set(HOLLOW_THICKNESS) && value.is_finite() && *value > 0.0)
+            .map(|value| SpecialSweep::Hollow {
+                removes,
+                thickness: value * M_TO_MM,
+            })
+    } else {
+        None
     };
     Some(Shape::Sweep {
         revolved,
-        swept: swept(),
+        swept,
+        special,
     })
 }
 
-/// The sweep table of an item, and the bytes after it. A topology block of no
-/// stored length precedes it, so the table is the first position that reads as
-/// one.
-fn sweep_table(bytes: &[u8]) -> Option<(ParameterTable, &[u8])> {
+/// The first parameter table of `wanted_kind` in an item, and the bytes
+/// after it. A topology block of no stored length precedes it, so the table is
+/// the first position that reads as one.
+fn find_table(bytes: &[u8], wanted_kind: u32) -> Option<(ParameterTable, &[u8])> {
     let mut at = 0;
     while let Some(found) = find_from(bytes, &[0xff, 0xff, 0xff], at) {
         at = found + 1;
@@ -543,7 +640,7 @@ fn sweep_table(bytes: &[u8]) -> Option<(ParameterTable, &[u8])> {
             let (table, end) = ParameterTable::read(&bytes[start..])?;
             Some((table, &bytes[start + end..]))
         });
-        if let Some(read) = read.filter(|(table, _)| table.kind == SWEEP_TABLE) {
+        if let Some(read) = read.filter(|(table, _)| table.kind == wanted_kind) {
             return Some(read);
         }
     }
@@ -751,48 +848,6 @@ fn matrix(bytes: &[u8]) -> Option<Transform> {
 
 fn table_frame(table: &ParameterTable) -> Option<Transform> {
     frame(table, M_TO_MM)
-}
-
-/// The rigid map of a placement or anchor table: a rotation about an axis
-/// through the origin, then a translation. A slot without a value is `0`.
-pub(crate) fn frame(table: &ParameterTable, scale: f64) -> Option<Transform> {
-    if ![ANCHOR_TABLE, PLACEMENT_TABLE].contains(&table.kind) {
-        return None;
-    }
-    let value = |slot: u32| table.real(slot).unwrap_or(0.0);
-    let turn = rotation([value(4), value(5), value(6)], value(7));
-    Transform::affine([0, 1, 2].map(|row| {
-        let [x, y, z] = turn[row];
-        [x, y, z, value([1, 2, 3][row]) * scale]
-    }))
-}
-
-/// The rotation by `angle` about `axis`, the identity where either is zero.
-fn rotation(axis: [f64; 3], angle: f64) -> [[f64; 3]; 3] {
-    let norm = (axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]).sqrt();
-    if norm < EPS_AXIS || angle.abs() < EPS_AXIS {
-        return [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
-    }
-    let [ax, ay, az] = [axis[0] / norm, axis[1] / norm, axis[2] / norm];
-    let (sin_a, cos_a) = angle.sin_cos();
-    let one_minus_cos = 1.0 - cos_a;
-    [
-        [
-            one_minus_cos * ax * ax + cos_a,
-            one_minus_cos * ax * ay - sin_a * az,
-            one_minus_cos * ax * az + sin_a * ay,
-        ],
-        [
-            one_minus_cos * ax * ay + sin_a * az,
-            one_minus_cos * ay * ay + cos_a,
-            one_minus_cos * ay * az - sin_a * ax,
-        ],
-        [
-            one_minus_cos * ax * az - sin_a * ay,
-            one_minus_cos * ay * az + sin_a * ax,
-            one_minus_cos * az * az + cos_a,
-        ],
-    ]
 }
 
 #[cfg(test)]

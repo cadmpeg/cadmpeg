@@ -94,36 +94,33 @@ fn parameter_owner_field_uses_blank_column_65_and_right_aligned_seven_digits() {
 }
 
 pub(super) fn integer_parameter_record(sequence: u32, values: &[i64]) -> ParameterRecord {
-    ParameterRecord {
-        directory_sequence: sequence,
-        line_range: 1..2,
-        bytes: Vec::new(),
-        tokens: values
+    ParameterRecord::from_test_tokens(
+        sequence,
+        1..2,
+        Vec::new(),
+        values.len(),
+        values
             .iter()
             .copied()
-            .map(|value| Token {
-                value: TokenValue::Integer(value),
-                span: 0..0,
-            })
+            .map(|value| Token::from_test(TokenValue::Integer(value), 0..0))
             .collect(),
-        parameter_end: values.len(),
-        comment: Vec::new(),
-    }
+        Vec::new(),
+    )
 }
 
 fn token_parameter_record(sequence: u32, values: Vec<TokenValue>) -> ParameterRecord {
     let parameter_end = values.len();
-    ParameterRecord {
-        directory_sequence: sequence,
-        line_range: 1..2,
-        bytes: Vec::new(),
-        tokens: values
-            .into_iter()
-            .map(|value| Token { value, span: 0..0 })
-            .collect(),
+    ParameterRecord::from_test_tokens(
+        sequence,
+        1..2,
+        Vec::new(),
         parameter_end,
-        comment: Vec::new(),
-    }
+        values
+            .into_iter()
+            .map(|value| Token::from_test(value, 0..0))
+            .collect(),
+        Vec::new(),
+    )
 }
 
 fn boundary_case(record: &ParameterRecord, directory: &BTreeMap<u32, &DirectoryEntry>) -> String {
@@ -182,7 +179,7 @@ fn assert_candidate_counts(
 fn assert_no_groups(record: &ParameterRecord, directory: &BTreeMap<u32, &DirectoryEntry>) {
     let analysis = analyzed_boundaries(record, directory, 0);
     assert!(
-        analysis.groups().is_none(),
+        analysis.pointer_groups().is_none(),
         "{}",
         boundary_case(record, directory)
     );
@@ -196,7 +193,7 @@ fn assert_sole_groups(
     associations: &[u32],
     properties: &[u32],
 ) -> TrailingPointerGroups {
-    let Some(groups) = analyzed_boundaries(record, directory, 1).groups() else {
+    let Some(groups) = analyzed_boundaries(record, directory, 1).pointer_groups() else {
         panic!("no groups: {}", boundary_case(record, directory));
     };
     assert_eq!(

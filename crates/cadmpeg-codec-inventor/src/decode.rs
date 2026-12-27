@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! High-level Inventor structural decode.
 
+pub(crate) mod design_records;
 mod presentation_native_projection;
 mod rse_native_projection;
 
@@ -10,7 +11,7 @@ use cadmpeg_ir::native::{native_record_id, NativeToken};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_asm::brep::annotations::annotate;
-use cadmpeg_asm::brep::loss::{retain_records, AsmLoss};
+use cadmpeg_asm::brep::loss::{retain_records, settle_losses, AsmLoss, RetainedKind};
 use cadmpeg_asm::brep::transfer::{transfer_into_ir, AsmTransferRemainder};
 use cadmpeg_asm::brep::AsmBrep;
 use cadmpeg_container::property_set::value::Value;
@@ -93,7 +94,7 @@ fn decode_container<'a>(
     )?;
     assembly_inventory.issues.extend(constraint_issues);
     let mut presentation_inventory = crate::presentation::inventory(ctx, &container.rse)?;
-    let mut design_inventory = crate::design::inventory(ctx, &container.rse)?;
+    let (mut design_inventory, assembly_design) = design_records::inventory(ctx, &container.rse)?;
     let mut sketch_inventory = crate::sketch::inventory(ctx, &container.rse)?;
     let mut spatial_inventory = crate::sketch::spatial::inventory(ctx, &container.rse)?;
     sketch_inventory
@@ -108,7 +109,7 @@ fn decode_container<'a>(
         &mut feature_inventory.issues,
     ]
     .into_iter()
-    .map(|issues| crate::pmdc::class_offsets::take_derived_issues(&container.rse, issues))
+    .map(|issues| crate::rse::take_derived_issues(&container.rse, issues))
     .sum::<usize>();
     let mut ir = CadIr::empty();
     let delivered = if ctx.container_only() {
@@ -295,7 +296,7 @@ fn decode_container<'a>(
     let protein_parts = protein.give_ups(ctx)?;
     let protein_members_unread = !protein_parts.is_empty();
     let protein_instances = protein.members;
-    let material_catalog =
+    let mut material_catalog =
         crate::materials::project_catalog(ctx, &protein_instances, &mut admitted_entities)?;
     let ProteinNativeRecords {
         assets: protein_assets,
@@ -303,7 +304,7 @@ fn decode_container<'a>(
         rejected: protein_rejected,
     } = project_protein_records(ctx, protein_instances)?;
     let mut ufrx_rejected = Rejections::default();
-    ir.model.appearances = material_catalog.appearances;
+    ir.model.appearances = std::mem::take(&mut material_catalog.appearances);
     let protein_appearance_count = ir.model.appearances.len();
     let ufrx = project_ufrx_state(ctx, &container.ufrx, &mut ufrx_rejected)?;
     let protein_issue_records = protein_rejected.records;
@@ -614,29 +615,17 @@ fn decode_container<'a>(
             .collect::<Result<Vec<_>, CodecError>>()?;
         namespace.set_arena(ctx, "am_dc_constraints", &records)?;
     }
-    if !design_inventory.assembly.feature_items.is_empty() {
-        namespace.set_arena(
-            ctx,
-            "am_dc_feature_items",
-            &design_inventory.assembly.feature_items,
-        )?;
+    if !assembly_design.feature_items.is_empty() {
+        namespace.set_arena(ctx, "am_dc_feature_items", &assembly_design.feature_items)?;
     }
-    if !design_inventory.assembly.work_planes.is_empty() {
-        namespace.set_arena(
-            ctx,
-            "am_dc_work_planes",
-            &design_inventory.assembly.work_planes,
-        )?;
+    if !assembly_design.work_planes.is_empty() {
+        namespace.set_arena(ctx, "am_dc_work_planes", &assembly_design.work_planes)?;
     }
-    if !design_inventory.assembly.work_axes.is_empty() {
-        namespace.set_arena(ctx, "am_dc_work_axes", &design_inventory.assembly.work_axes)?;
+    if !assembly_design.work_axes.is_empty() {
+        namespace.set_arena(ctx, "am_dc_work_axes", &assembly_design.work_axes)?;
     }
-    if !design_inventory.assembly.work_points.is_empty() {
-        namespace.set_arena(
-            ctx,
-            "am_dc_work_points",
-            &design_inventory.assembly.work_points,
-        )?;
+    if !assembly_design.work_points.is_empty() {
+        namespace.set_arena(ctx, "am_dc_work_points", &assembly_design.work_points)?;
     }
     namespace.set_arena(ctx, "assembly_record_issues", &assembly_inventory.issues)?;
     namespace.set_arena(ctx, "pm_app_default_styles", &pm_app_default_styles)?;
@@ -898,11 +887,11 @@ fn decode_container<'a>(
         .filter_map(|record| record.asm_face_key.map(|key| (record.face.clone(), key)))
         .collect::<HashMap<_, _>>();
     let (_, remainder) = transfer_into_ir(ctx, &mut ir, token, kernel_brep)?;
-    let kernel_losses = remainder
-        .losses()
-        .iter()
-        .filter_map(kernel_loss)
-        .collect::<Vec<_>>();
+    let kernel_losses = settle_losses(
+        remainder.losses(),
+        &ir.geometry.procedural_curves,
+        kernel_loss,
+    );
     let AsmTransferRemainder {
         unknowns: mut kernel_unknowns,
         stats: kernel_stats,
@@ -935,7 +924,10 @@ fn decode_container<'a>(
             ctx,
             &ir,
             &container.rse,
-            &design_inventory,
+            &DesignInventories {
+                design: &design_inventory,
+                assembly: &assembly_design,
+            },
             &SketchInventories {
                 sketch: &sketch_inventory,
                 spatial: &spatial_inventory,
@@ -994,7 +986,7 @@ fn decode_container<'a>(
     if document_kind == DocumentKind::Assembly && delivered >= DecodeDepth::Design {
         history_nodes.extend(crate::assembly::work_geometry::nodes(
             ctx,
-            &design_inventory,
+            &assembly_design,
         )?);
     }
     let mut stored_body_losses = Vec::new();
@@ -1282,6 +1274,7 @@ fn decode_container<'a>(
         && !ctx.container_only()
         && delivered >= DecodeDepth::Geometry
     {
+        let curves_before = ir.geometry.procedural_curves.len();
         if let Some(remainder) = crate::assembly::changed_solids::emit(
             ctx,
             token,
@@ -1291,7 +1284,11 @@ fn decode_container<'a>(
             &mut given_up,
         )? {
             geometry_transferred = true;
-            losses.extend(remainder.losses().iter().filter_map(kernel_loss));
+            losses.extend(settle_losses(
+                remainder.losses(),
+                &ir.geometry.procedural_curves[curves_before..],
+                kernel_loss,
+            ));
             kernel_unknowns.extend(remainder.unknowns);
             kernel_annotations.extend(remainder.annotation_records);
             changed_solid_stats = Some(remainder.stats);
@@ -1339,7 +1336,7 @@ fn decode_container<'a>(
         {
             for (offset, record) in &kernel_withheld {
                 given_up.push(ctx.give_up_part(
-                    withheld_part(carrier, *offset, record),
+                    crate::rse::withheld_part(carrier, *offset, record),
                     record.cause,
                     record.error(),
                 )?);
@@ -1579,7 +1576,10 @@ fn decode_container<'a>(
             &projected_operations,
             &feature_inventory,
         ));
-        losses.extend(crate::feature::sheet_metal::retained_control_losses(read));
+        losses.extend(crate::feature::sheet_metal::retained_control_losses(
+            read,
+            &unresolved.whole_edge_joints,
+        ));
         losses.extend(crate::feature::sheet_metal::relief_form_losses(
             &feature_inventory,
             read,
@@ -1832,10 +1832,15 @@ fn decode_container<'a>(
                 }
                 if !material_catalog.ambiguous_textures.is_empty() {
                     losses.push(InventorLossCode::ProteinGuidAmbiguous.note(format!(
-                        "The Protein catalog contains {} GUID(s) that name different textures; their texture joins were refused.",
+                        "The Protein catalog contains {} GUID(s) that name different textures; the first texture of each was used.",
                         material_catalog.ambiguous_textures.len()
                     )));
                 }
+                losses.extend(
+                    material_catalog
+                        .unresolved_texture_messages()
+                        .map(|message| InventorLossCode::MaterialTextureUnresolved.note(message)),
+                );
                 if !material_catalog.invalid_transparencies.is_empty() {
                     losses.push(InventorLossCode::MaterialTransparencyInvalid.note(format!(
                         "{} Protein appearance(s) state a transparency outside [0, 1]; their base colors keep the opacity of the color member.",
@@ -2326,7 +2331,7 @@ fn decode_container<'a>(
                 crate::design_v11::body_producers::project(ir, &results)?;
                 crate::design_v11::outputs::project(ir, &results, &joined);
                 crate::design_v11::omissions::charge(
-                    token,
+                    (&ctx.policy().limits, token),
                     ir,
                     reads,
                     (&results, &joined),
@@ -2428,7 +2433,7 @@ fn decode_container<'a>(
                     )
                 },
             )?;
-            let joins = crate::assembly::features::joins(ctx, &container.rse, &design_inventory);
+            let joins = crate::assembly::features::joins(ctx, &container.rse, &assembly_design);
             let feature_counts = project_layer(
                 ctx,
                 &cadmpeg_ir::codec_id!("inventor"),
@@ -2549,6 +2554,7 @@ struct UnresolvedDesign {
     edge_treatment_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     loft_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     refused_surface_lofts: std::collections::HashSet<String>,
+    whole_edge_joints: std::collections::HashSet<cadmpeg_ir::design::ids::FeatureId>,
     split_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     thicken_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     bend_part_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
@@ -2573,19 +2579,26 @@ struct SketchInventories<'a> {
     spatial: &'a crate::sketch::spatial::Inventory,
 }
 
+struct DesignInventories<'a> {
+    design: &'a crate::design::DesignInventory,
+    assembly: &'a crate::assembly::AssemblyDesignRecords,
+}
+
 fn project_design(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
     rse: &crate::rse::RseInventory<'_>,
-    design: &crate::design::DesignInventory,
+    designs: &DesignInventories<'_>,
     sketches: &SketchInventories<'_>,
     feature: &crate::feature::FeatureInventory,
     result_states: Option<&dyn crate::feature::history_views::ResultStates>,
 ) -> Result<ProjectedDesign, CodecError> {
+    let design = designs.design;
     let sketch = sketches.sketch;
     let spatial = sketches.spatial;
     let mut admitted_entities = 0_u64;
-    let scopes = crate::design::parameter_scopes(design)?;
+    let scopes =
+        crate::design::parameter_scopes(design, &designs.assembly.roots, &designs.assembly.tables)?;
     let parameters = crate::design::project_parameters(
         ctx,
         design,
@@ -2595,7 +2608,7 @@ fn project_design(
         &mut admitted_entities,
     )?;
     let mut sketches = crate::sketch::project(ctx, sketch, &parameters.reads)?;
-    crate::sketch::exclude_face_placed(&mut sketches, sketch, &design.assembly.face_placements)?;
+    crate::sketch::exclude_face_placed(&mut sketches, sketch, &designs.assembly.face_placements)?;
     crate::sketch::block::attach_folders(&mut sketches, sketch, &feature.labels);
     let profile_bodies = crate::feature::profile::decode_profile_bodies(ctx, rse)?;
     let features = crate::feature::project(
@@ -2622,7 +2635,7 @@ fn project_design(
         .max()
         .map_or(Some(0), |ordinal| ordinal.checked_add(1))
         .ok_or_else(|| CodecError::malformed("Inventor feature ordinal overflows"))?;
-    let model_nodes = crate::design::scope::project_model_nodes(
+    let model_nodes = crate::feature::node::project_model_nodes(
         ctx,
         &design.model_roots,
         &design.brep_segments,
@@ -2665,6 +2678,7 @@ fn project_design(
             edge_treatment_losses: features.edge_treatment_losses,
             loft_losses: features.loft_losses,
             refused_surface_lofts: features.refused_surface_lofts,
+            whole_edge_joints: features.whole_edge_joints,
             split_losses: features.split_losses,
             thicken_losses: features.thicken_losses,
             bend_part_losses: features.bend_part_losses,
@@ -2748,13 +2762,15 @@ fn project_document_properties(
     ir.model
         .attributes
         .extend(named.into_iter().map(|property| SourceAttribute {
-            id: AttributeId::compose(
-                &cadmpeg_ir::identity_namespace!("inventor", "property", "attribute"),
-                property.key,
-            ),
-            target: target.clone().into(),
-            name: property.name,
             values: vec![Some(property.value)],
+            ..SourceAttribute::new(
+                AttributeId::compose(
+                    &cadmpeg_ir::identity_namespace!("inventor", "property", "attribute"),
+                    property.key,
+                ),
+                target.clone().into(),
+                property.name,
+            )
         }));
     Ok(())
 }
@@ -2887,22 +2903,6 @@ fn carrier_part<'a>(carrier: &crate::kernel::ActiveCarrier<'a>) -> (Part<'a>, (S
             carrier.record_ordinal,
         ),
     )
-}
-
-pub(crate) fn withheld_part<'r>(
-    carrier: &crate::kernel::ActiveCarrier<'_>,
-    offset: u64,
-    record: &'r cadmpeg_asm::brep::given_up::WithheldRecord,
-) -> Part<'r> {
-    crate::rse::bulk_record_part(
-        record.kind,
-        (&carrier.segment_token, carrier.record_ordinal),
-        offset,
-        &record.bytes,
-        ArenaClass::Model,
-    )
-    .dropping(record.dropped.iter().cloned())
-    .marking(record.marked.iter().cloned())
 }
 
 fn carrier_unknown_id(carrier: &crate::kernel::ActiveCarrier<'_>) -> UnknownId {
@@ -3487,6 +3487,7 @@ fn apply_kernel_header(
     header: &cadmpeg_asm::kernel_header::KernelHeader,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
+    header.state_tolerances(&mut ir.tolerances);
     for field in header.unreadable_product_fields() {
         losses.push(
             InventorLossCode::KernelHeaderMetadataUnresolved.note(format!(
@@ -3494,7 +3495,7 @@ fn apply_kernel_header(
             )),
         );
     }
-    for (name, value) in header.state_tolerances(&mut ir.tolerances) {
+    for (name, value) in header.refused_tolerances() {
         losses.push(InventorLossCode::KernelHeaderToleranceUnresolved.note(format!(
             "kernel {name} tolerance {value} cannot supply a positive finite tolerance; keeping the default"
         )));
@@ -4005,23 +4006,21 @@ fn state_helix_losses(
         })
 }
 
-fn kernel_loss(loss: &AsmLoss<'_>) -> Option<LossNote> {
+fn kernel_loss(loss: &AsmLoss<'_>) -> LossNote {
     let code = match loss {
         AsmLoss::FaceBoundaryUnstated(_) => {
-            return Some(InventorLossCode::TopologyFaceBoundaryUnstated.note(format!("ASM {loss}.")))
+            return InventorLossCode::TopologyFaceBoundaryUnstated.note(format!("ASM {loss}."))
         }
         AsmLoss::SurfaceUndecoded { faces } => {
-            return Some(
-                InventorLossCode::GeometryProceduralSurfaceNotTransferred.note(format!(
-                    "{} face(s) use procedural surfaces without a decoded carrier.",
-                    faces.values().sum::<usize>()
-                )),
-            )
+            return InventorLossCode::GeometryProceduralSurfaceNotTransferred.note(format!(
+                "{} face(s) use procedural surfaces without a decoded carrier.",
+                faces.values().sum::<usize>()
+            ))
         }
         AsmLoss::HelixAxisAssumed { curves } => {
-            return Some(InventorLossCode::GeometryHelixAxisAssumed.note(format!(
+            return InventorLossCode::GeometryHelixAxisAssumed.note(format!(
                 "{curves} helix curve record(s) store the zero vector as the axis; each curve keeps its stored center, major, minor and pitch vectors, apex factor and interval, and its axis is stated as the unit vector of the stored major x minor."
-            )))
+            ))
         }
         AsmLoss::FacesWithoutSurface { .. } => InventorLossCode::TopologyFacesNotEmitted,
         AsmLoss::SurfaceDelegatedToMesh { .. } => {
@@ -4039,15 +4038,27 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> Option<LossNote> {
         AsmLoss::TolerantCoedgeExtensionTailUnread { .. } => {
             InventorLossCode::GeometryTolerantCoedgeExtensionTailUnread
         }
-        AsmLoss::RecordRetained(_) => return None,
         AsmLoss::SurfaceCacheUntyped { .. } => InventorLossCode::GeometryProceduralSurfaceUntyped,
         AsmLoss::SurfaceFieldsUnprojected { .. } => {
             InventorLossCode::GeometryProceduralSurfaceFieldsUnprojected
         }
         AsmLoss::BlendSupportPartial { .. } => InventorLossCode::GeometryBlendSupportPartial,
-        AsmLoss::RecordsUnread { .. } => InventorLossCode::KernelRecordsUnread,
+        AsmLoss::RecordRetained(RetainedKind::Vertex) => {
+            InventorLossCode::GeometryVertexToleranceUnresolved
+        }
+        AsmLoss::RecordRetained(RetainedKind::Edge) => {
+            InventorLossCode::GeometryEdgeToleranceUnresolved
+        }
+        AsmLoss::RecordRetained(RetainedKind::Shell) => InventorLossCode::TopologyShellUnprojected,
+        AsmLoss::RecordRetained(RetainedKind::Unnamed) => {
+            InventorLossCode::KernelRecordNameUnresolved
+        }
+        AsmLoss::RecordsUnread(_) => InventorLossCode::KernelRecordsUnread,
+        AsmLoss::UnmappedSupportChart { .. } | AsmLoss::SupportPcurveDropped { .. } => {
+            return InventorLossCode::GeometrySupportChartUnresolved.note(loss.to_string())
+        }
     };
-    Some(code.note(format!("{loss}.")))
+    code.note(format!("{loss}."))
 }
 
 #[cfg(test)]

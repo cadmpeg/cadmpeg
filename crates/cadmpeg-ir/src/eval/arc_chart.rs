@@ -9,7 +9,7 @@
 //! surface before it is put on the spline, or it leaves the edge that it bounds.
 
 use super::{admission::EvaluationAdmission, decode::pcurve_uv, finite_or_refusal};
-use crate::codec::write::approximation::follow_spans;
+use crate::eval::approximation::follow_spans;
 use crate::geometry::nurbs::arc::RationalArc;
 use crate::geometry::nurbs::NurbsSurface;
 use crate::geometry::pcurve::{LinePcurve, PcurveGeometry, PcurveNurbs, PcurveNurbsPoles};
@@ -190,14 +190,15 @@ impl ArcChart {
         }
     }
 
-    pub(crate) fn linear(intervals: [[[f64; 2]; 2]; 2]) -> Self {
+    pub fn linear(intervals: [[[f64; 2]; 2]; 2]) -> Self {
         Self {
             rescaled: intervals.map(|interval| (interval[0] != interval[1]).then_some(interval)),
             ..Self::default()
         }
     }
 
-    pub(crate) fn over_part(self, intervals: [[[f64; 2]; 2]; 2]) -> Self {
+    #[must_use]
+    pub fn over_part(self, intervals: [[[f64; 2]; 2]; 2]) -> Self {
         let [[runs_u, states_u], [runs_v, states_v]] = intervals;
         let [start, end] = [0, 1].map(|at| self.rescale(Point2::new(states_u[at], states_v[at])));
         let part = Self::linear([[runs_u, [start.u, end.u]], [runs_v, [start.v, end.v]]]);
@@ -208,7 +209,7 @@ impl ArcChart {
     }
 
     #[must_use]
-    pub(crate) fn of_solved_form<'a>(
+    pub fn of_solved_form<'a>(
         surface: &SurfaceGeometry,
         construction: &ProceduralSurface,
         curve: impl Fn(&CurveId) -> Option<&'a CurveGeometry>,
@@ -371,7 +372,7 @@ impl ArcChart {
         })
     }
 
-    pub(crate) fn redraw(
+    pub fn redraw(
         &self,
         admission: EvaluationAdmission<'_, '_>,
         source: &PcurveGeometry,

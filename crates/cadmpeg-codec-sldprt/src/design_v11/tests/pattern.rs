@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::carchive::walk_of;
 use crate::test_support::design;
 use crate::test_support::history::{authored_temporary_axis, component_face};
 use cadmpeg_ir::design::construction::{
@@ -36,6 +37,7 @@ use crate::resolved_features::walked_patterns::WalkedPatterns;
 mod axis_reference;
 mod body_list;
 mod direction_reference;
+mod fill;
 mod removed_ends;
 mod sketch;
 mod sketch_lines;
@@ -154,7 +156,7 @@ fn pattern(
         name: "Pattern1".into(),
         plane: plane.clone(),
     });
-    exact.insert_mirrors(&lane.id, mirrors.collect());
+    walk_of(&mut exact, &lane.id).mirrors = mirrors.collect();
     objects.witnessed.exact_profiles = &exact;
     let record = &native.feature_histories[0].features[1];
     let mut operands = stored.operands;
@@ -871,9 +873,9 @@ fn copied_about(
         let turn = std::f64::consts::TAU * f64::from(instance) / 4.0;
         let surface = SurfaceId::mint(format!("sldprt:test:surface#hole{instance}")).unwrap();
         let face = FaceId::mint(format!("sldprt:test:face#hole{instance}")).unwrap();
-        ir.geometry.surfaces.push(Surface {
-            id: surface.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+        ir.geometry.surfaces.push(Surface::new(
+            surface.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
                 CylinderSurface::try_new(
                     Point3::new(
                         centre[0] + 10.0 * turn.cos(),
@@ -886,18 +888,14 @@ fn copied_about(
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        });
-        ir.geometry.faces.push(Face {
-            id: face.clone(),
-            shell: mint::<ShellId>("sldprt:test:shell#0"),
+        ));
+        ir.geometry.faces.push(Face::new(
+            face.clone(),
+            mint::<ShellId>("sldprt:test:shell#0"),
             surface,
-            sense: Sense::Reversed,
-            loops: FaceLoops::unspecified(Vec::new()),
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+            Sense::Reversed,
+            FaceLoops::unspecified(Vec::new()),
+        ));
         let mut values = Vec::new();
         if instance > 0 {
             values.extend([52, 30, 200, 0, instance]);
@@ -931,7 +929,7 @@ fn copied_about(
     objects.witnessed.patterns = &walked;
     let datums = crate::resolved_features::datums::Datums::default();
     let read = crate::design_read::DesignRead {
-        nodes: crate::design_read::nodes::read(
+        nodes: crate::node_read::read(
             &native.feature_histories,
             &datums,
             &native.feature_input_lanes,
@@ -1427,7 +1425,7 @@ fn face_roster(
     };
     let datums = crate::resolved_features::datums::Datums::default();
     let read = crate::design_read::DesignRead {
-        nodes: crate::design_read::nodes::read(
+        nodes: crate::node_read::read(
             &native.feature_histories,
             &datums,
             &native.feature_input_lanes,

@@ -11,7 +11,12 @@
 pub(crate) mod pcurve;
 pub(crate) mod piece;
 
+use crate::bbox::CurveBox;
+use crate::failure::Missing;
+use crate::failure::Outcome;
+use crate::length::Length;
 use crate::FastMap;
+use cadmpeg_ir::topology::Edge;
 use std::sync::Arc;
 
 use cadmpeg_ir::geometry::periods::{joint, pole_travel};
@@ -19,13 +24,11 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::loop_order::LoopOrderError;
 use cadmpeg_ir::topology::{Coedge, Face, Loop, LoopBoundary, Sense};
 
+use crate::cached_values::Placement;
 use crate::canonical::curve::{CurveChart, CurveShape};
-use crate::canonical::placement::Placement;
 use crate::canonical::surface::Chart;
 use crate::context::Eval;
-use crate::edges::EdgeGeometry;
 use crate::failure::{Measure, MeasureFailure};
-use crate::orientation::declared_normal;
 use crate::owners::Owners;
 use crate::reason::UnavailableReason;
 use crate::report::{DeclaredRole, ListedOrder, NormalReading, UvSource};
@@ -838,4 +841,32 @@ fn close_through_singular_line(pieces: &mut [Piece<'_>], net_shift: &mut [i32; 2
         }
     }
     net_shift[0] = 0;
+}
+
+pub(crate) fn declared_normal(face: &Face, chart: Option<&Chart<'_>>) -> NormalReading {
+    let reversed = matches!(face.sense, Sense::Reversed)
+        != match chart {
+            Some(Chart::Nurbs(nurbs)) => nurbs.surface.normal_reversed(),
+            Some(Chart::Canal(canal)) => canal.normal_reversed,
+            _ => false,
+        };
+    if reversed {
+        NormalReading::Reversed
+    } else {
+        NormalReading::Surface
+    }
+}
+
+pub(crate) struct EdgeGeometry<'ir> {
+    pub(crate) edge: &'ir Edge,
+    pub(crate) tau: f64,
+    pub(crate) curve: Outcome<Arc<CurveChart<'ir>>>,
+    pub(crate) interval: Outcome<[f64; 2]>,
+    pub(crate) length: Outcome<Length>,
+    pub(crate) bbox: Outcome<CurveBox>,
+    pub(crate) start: Option<Point3>,
+    pub(crate) end: Option<Point3>,
+    pub(crate) degenerate: bool,
+    pub(crate) placed: bool,
+    pub(crate) unplaced: Option<Missing>,
 }

@@ -87,7 +87,7 @@ fn decode(bytes: Vec<u8>) -> EditableDecodeResult {
 fn assert_valid(result: &EditableDecodeResult) {
     let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
-    let native = crate::resolved_features::validate::validate_native(
+    let native = crate::validate::validate_native(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         cadmpeg_ir::codec::Codec::native_token(&crate::SldprtCodec),
         result.ir(),
@@ -154,7 +154,6 @@ fn parasolid_pipeline_composes_closed_open_analytic_freeform_and_degenerate_topo
         &cadmpeg_ir::examples::unit_cube().unwrap(),
         &crate::writer::emitter_profile(
             cadmpeg_parasolid::xt::encode::SchemaDiscriminant::SchSw33103,
-            0.001,
         ),
     )
     .unwrap();

@@ -6,7 +6,7 @@
 //! parent. A trailing tie has no field once a side is stored, so it is dropped.
 //! A name that is not one of these forms is left unread.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -19,6 +19,25 @@ use serde_json::Value;
 use super::make;
 use super::sketch;
 
+/// The names of the start face and the end face of an extrude that is reversed,
+/// is symmetric, has a start offset, and has two sides.
+pub(crate) fn extrude_caps(
+    (reversed, symmetric, start_offset, two_sided): (bool, bool, bool, bool),
+) -> [&'static str; 2] {
+    match (start_offset, reversed) {
+        (true, true) => ["cap:high", "cap:low"],
+        (true, false) => ["cap:low", "cap:high"],
+        (false, _) => {
+            let start = match (symmetric, two_sided, reversed) {
+                (true, _, _) | (_, true, false) => "bottom",
+                (false, true, true) => "top",
+                (false, false, _) => "start",
+            };
+            [start, if reversed { "bottom" } else { "top" }]
+        }
+    }
+}
+
 pub(super) struct ExtrudeFace {
     start: &'static str,
     end: &'static str,
@@ -27,35 +46,7 @@ pub(super) struct ExtrudeFace {
 
 impl ExtrudeFace {
     fn new(flags: (bool, bool, bool, bool), sketch: u64) -> Self {
-        let (reversed, symmetric, start_offset, two_sided) = flags;
-        let start = if start_offset {
-            if reversed {
-                "cap:high"
-            } else {
-                "cap:low"
-            }
-        } else if symmetric {
-            "bottom"
-        } else if two_sided {
-            if reversed {
-                "top"
-            } else {
-                "bottom"
-            }
-        } else {
-            "start"
-        };
-        let end = if start_offset {
-            if reversed {
-                "cap:low"
-            } else {
-                "cap:high"
-            }
-        } else if reversed {
-            "bottom"
-        } else {
-            "top"
-        };
+        let [start, end] = extrude_caps(flags);
         Self { start, end, sketch }
     }
 
@@ -101,6 +92,20 @@ pub(super) fn extrude_face(record: &Value, operation: &FeatureOperation) -> Opti
 pub(super) struct FaceCatalog<'a> {
     pub(super) faces: &'a BTreeMap<u64, ExtrudeFace>,
     pub(super) order: &'a BTreeMap<u64, usize>,
+}
+
+/// How a stored name of one kind of element reads.
+pub(super) type Parse = fn(&str, FaceCatalog<'_>) -> Option<TopoName>;
+
+/// The edge between the two faces that `name` lists.
+pub(super) fn parse_edge(name: &str, catalog: FaceCatalog<'_>) -> Option<TopoName> {
+    let (first, second) = name.split_once('|')?;
+    let faces = BTreeSet::from([parse_face(first, catalog)?, parse_face(second, catalog)?]);
+    (faces.len() == 2).then_some(TopoName::Bounded {
+        faces,
+        ends: BTreeSet::new(),
+        index: None,
+    })
 }
 
 pub(super) fn parse_face(name: &str, catalog: FaceCatalog<'_>) -> Option<TopoName> {
@@ -152,10 +157,13 @@ pub(super) fn face_selection(
     make::selection(vec![pick])
 }
 
-pub(super) fn face_picks<O: MemberOrder>(
+/// The picks at `points`, each of the element that its name in `names` states.
+/// Each pick keeps its name, whose trailing tie the parsed name does not hold.
+pub(super) fn picks<O: MemberOrder>(
     names: &Value,
     points: &Value,
     catalog: FaceCatalog<'_>,
+    parse: Parse,
 ) -> Option<Selection<O>> {
     let names = names.as_array()?;
     let points = points.as_array()?;
@@ -164,9 +172,11 @@ pub(super) fn face_picks<O: MemberOrder>(
     }
     let mut picks = Vec::new();
     for (name, point) in names.iter().zip(points) {
-        let mut pick = Picked::new(cadmpeg_ir::design::selection::PickTarget::Entity(
-            parse_face(name.as_str()?, catalog)?,
-        ));
+        let name = name.as_str()?;
+        let mut pick = Picked::new(cadmpeg_ir::design::selection::PickTarget::Entity(parse(
+            name, catalog,
+        )?));
+        pick.native = make::native_name(name);
         let at = sketch::numbers3(Some(point))?;
         pick.witness = Some(Witness {
             point: Some(make::point3(at)?),
@@ -250,7 +260,9 @@ pub(crate) fn trailing_tie(name: &str) -> (&str, Option<&str>) {
     }
 }
 
-fn peel_qualifiers(name: &str) -> Option<(&str, Vec<&str>)> {
+/// The parent of a split piece and its qualifiers. `None` where `name` has no
+/// qualifier or its brackets do not match.
+pub(crate) fn peel_qualifiers(name: &str) -> Option<(&str, Vec<&str>)> {
     let name = trailing_tie(name).0;
     if !name.ends_with(']') {
         return None;
@@ -264,12 +276,14 @@ fn peel_qualifiers(name: &str) -> Option<(&str, Vec<&str>)> {
 
 fn split_items(inner: &str) -> Option<Vec<&str>> {
     let mut items = Vec::new();
-    let (mut depth, mut start) = (0_usize, 0_usize);
+    let (mut depth, mut parens, mut start) = (0_usize, 0_usize, 0_usize);
     for (index, byte) in inner.bytes().enumerate() {
         match byte {
             b'[' => depth = depth.checked_add(1)?,
             b']' => depth = depth.checked_sub(1)?,
-            b',' if depth == 0 => {
+            b'(' => parens = parens.checked_add(1)?,
+            b')' => parens = parens.checked_sub(1)?,
+            b',' if depth == 0 && parens == 0 => {
                 let item = inner.get(start..index).filter(|item| !item.is_empty())?;
                 items.push(item);
                 start = index.checked_add(1)?;
@@ -277,7 +291,7 @@ fn split_items(inner: &str) -> Option<Vec<&str>> {
             _ => {}
         }
     }
-    if depth != 0 {
+    if depth != 0 || parens != 0 {
         return None;
     }
     let item = inner.get(start..).filter(|item| !item.is_empty())?;

@@ -17,6 +17,7 @@ use crate::design::selection::OccurrencePath;
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "{E}InstanceTarget"))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct InstanceTarget<E> {
     /// The targeted entity.
     pub entity: E,
@@ -51,6 +52,13 @@ impl<E> InstanceTarget<E> {
             state: None,
         }
     }
+
+    /// The entity, where the target names neither a placed instance nor a
+    /// state, and so is the entity as the document holds it.
+    #[must_use]
+    pub fn current(&self) -> Option<&E> {
+        (self.path.is_none() && self.state.is_none()).then_some(&self.entity)
+    }
 }
 
 impl<E> InstanceTarget<E> {
@@ -78,5 +86,3 @@ cadmpeg_core::named_optional_field!(deserialize_state, StateRef, "state");
 
 #[cfg(test)]
 mod tests;
-
-mod identity_rewrite;

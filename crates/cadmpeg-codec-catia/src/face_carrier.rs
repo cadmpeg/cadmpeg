@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_ir::eval::decode::nurbs_surface_point;
-use cadmpeg_ir::eval::foot::{surface_foot, FootAxis, FootJet, FootSearch};
+use cadmpeg_ir::eval::foot::{nearest_starts, surface_foot, FootAxis, FootJet, FootSearch};
 use cadmpeg_ir::eval::pole_box::PoleBox;
 use cadmpeg_ir::eval::{
     finite_or_refusal, nurbs_surface_parameter_and_point_near_point,
@@ -23,7 +23,7 @@ use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector3};
 
 use crate::display_mesh::TopologyIndex;
 use crate::nurbs::nurbs_surface_parameter_domain;
-use crate::surface_distance::on_nurbs_surface;
+use crate::surface_distance::{on_nurbs_surface, vertex_rounding};
 use crate::swept_distance::SweptCarrier;
 
 const SAMPLE_STATIONS: usize = 128;
@@ -321,9 +321,7 @@ impl Sample {
                 }
             }
         }
-        minima.sort_by(|(left, _), (right, _)| left.total_cmp(right));
-        minima.truncate(SAMPLE_STARTS);
-        minima.into_iter().map(|(_, at)| at).collect()
+        nearest_starts(minima, SAMPLE_STARTS)
     }
 }
 
@@ -390,7 +388,7 @@ fn offset_search(
         trials: OFFSET_SEARCH_TRIALS,
         reach: allowance,
     };
-    let foot = surface_foot(&search, point, start.coordinates(), |[u, v]| {
+    let foot = surface_foot(&search, point, start.coordinates(), |[u, v], _| {
         let partials = finite_or_refusal(nurbs_surface_partials(ctx, support, u.get(), v.get()))?;
         Ok::<_, ResourceLimit>(partials.and_then(|partials| {
             let normal = UnitVector3::normalized_by_largest_component(
@@ -398,8 +396,8 @@ fn offset_search(
             )?;
             let on = partials.point.get().translated(*normal.as_raw(), offset);
             Some(FootJet {
-                point: FinitePoint3::new(on)?,
                 partials: Some([partials.du, partials.dv]),
+                ..FootJet::new(FinitePoint3::new(on)?)
             })
         }))
     })?;
@@ -407,6 +405,22 @@ fn offset_search(
         let [u, v] = foot.parameters.map(FiniteReal::get);
         (Point2::new(u, v), foot.distance)
     }))
+}
+
+pub(crate) fn points_on_carrier(
+    ctx: &DecodeContext<'_>,
+    carrier: &FaceCarrier<'_>,
+    points: impl IntoIterator<Item = Point3>,
+    sag: f64,
+) -> Result<bool, ResourceLimit> {
+    let mut parameters = None;
+    for point in points {
+        let allowance = sag + vertex_rounding(point);
+        if !carrier.holds(ctx, point, allowance, &mut parameters)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 #[cfg(test)]

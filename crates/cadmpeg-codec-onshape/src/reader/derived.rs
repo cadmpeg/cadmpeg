@@ -260,7 +260,7 @@ fn part_query<'a>(parameter: &'a Value, selected: &mut BTreeSet<&'a str>) -> Map
                 .as_str()
                 .filter(|id| !id.trim().is_empty())
                 .ok_or("a selected derived part identity is missing")?;
-            if !selected.insert(native) || selected.len() > super::ROWS {
+            if !selected.insert(native) || selected.len() > crate::archive::ROWS {
                 return Err("derived part identities repeat or exceed the row limit".into());
             }
         }
@@ -333,7 +333,7 @@ pub(super) fn map(
     {
         return Err("custom FeatureScript derived features are not supported yet".into());
     }
-    if depth >= super::MAX_REFERENCE_DEPTH {
+    if depth >= crate::archive::MAX_REFERENCE_DEPTH {
         return Err("derived Part Studios exceed the reference depth limit".into());
     }
     let bundle = session.bundle;
@@ -422,7 +422,7 @@ pub(super) fn map(
         return Err("the referenced Part Studio is marked inconsistent: its files do not reflect one microversion; fetch a new bundle".into());
     }
     for key in ["sourceMicroversion", "microversionId"] {
-        super::microversion(manifest, key, text(document, "microversion")?)?;
+        crate::archive::microversion(manifest, key, text(document, "microversion")?)?;
     }
     let selected = selected_parts(feature)?;
     let (before, after) = inputs.solid_parts_across(ordinal)?;

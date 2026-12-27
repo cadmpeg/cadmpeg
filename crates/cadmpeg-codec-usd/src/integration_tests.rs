@@ -314,7 +314,9 @@ mod sphere_caps;
 mod subsets;
 mod textures;
 mod torus_bands;
+mod unread_values;
 mod usdc;
+mod written_records;
 
 #[test]
 fn a_refused_encode_session_refuses_the_meshed_write() {

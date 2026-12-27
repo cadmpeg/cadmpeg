@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::hash::Hash;
 
-use crate::index::FastBuildHasher;
+use crate::identity_hash::FastBuildHasher;
 
 /// The root of `node`, pointing each node on the path directly at it.
 pub fn root(parents: &mut [usize], node: usize) -> usize {
@@ -35,6 +35,13 @@ pub fn union_to_least(parents: &mut [usize], first: usize, second: usize) {
     let first = root(parents, first);
     let second = root(parents, second);
     parents[first.max(second)] = first.min(second);
+}
+
+/// The root of each node.
+pub fn roots(mut parents: Vec<usize>) -> Vec<usize> {
+    (0..parents.len())
+        .map(|node| root(&mut parents, node))
+        .collect()
 }
 
 /// The group of each of `count` items, where `uses` lists the keys that each
@@ -79,7 +86,7 @@ pub fn groups(labels: &[usize]) -> Vec<Vec<usize>> {
 
 /// Which of a number of items to flip, from pairs that must flip together or
 /// apart.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, cadmpeg_derive::New)]
 pub struct Flips {
     /// Whether each item flips.
     pub flipped: Vec<bool>,

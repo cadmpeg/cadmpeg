@@ -9,8 +9,8 @@ use cadmpeg_core::graph::keyed_cycles;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
-use cadmpeg_ir::design::edit::{cache_value, evaluate, EvalError, Value};
 use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, Neutral};
+use cadmpeg_ir::design::expr_eval::{cache_value, evaluate, EvalError, Value};
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
@@ -19,17 +19,17 @@ use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::Tolerances;
 
-use crate::design_v11::history::member_feature_id;
 use crate::legacy_entity::design_records;
 use crate::native::display::stated_text;
 use crate::native::entity_record::CatiaEntityRecord;
+use crate::native::member_feature_id;
 use crate::native::named_records::{graph_catalogs, NamedRecords};
 use crate::native::named_value::{named_value, NamedValue, StoredValue};
 use crate::native::properties::Properties;
 use crate::native::{
-    relation_symbol_input, CatiaCatalog, CatiaEntityReference, CatiaFormulaRelation,
+    formula_input_index, CatiaCatalog, CatiaEntityReference, CatiaFormulaRelation,
     CatiaLegacyEntityRun, CatiaLegacyTypedValue, CatiaLegacyValue, CatiaNative,
-    CatiaRelationExpression, CatiaRelationParameterDependency,
+    CatiaRelationExpression, CatiaRelationParameterDependency, CatiaRelationTypeSignature,
 };
 use crate::product::structure::Structure;
 use expression::{Operand, Reading};
@@ -54,7 +54,7 @@ pub(crate) fn transfer_parameters<'a>(
     ctx: &DecodeContext<'_>,
     named: &NamedRecords<'a>,
     native: &'a CatiaNative,
-    graph_scope: &crate::decode::ModelingGraphScope,
+    graph_scope: &crate::object_graph::ModelingGraphScope,
     product: Option<&Structure>,
 ) -> Result<FormulaTransfer, CodecError> {
     let mut candidates = Candidates::default();
@@ -94,7 +94,7 @@ pub(crate) fn transfer_parameters<'a>(
     let mut readings = Readings::default();
     let mut drivers = Drivers {
         definitions: BTreeMap::new(),
-        output_counts: HashMap::new(),
+        outputs: HashMap::new(),
         relations: HashSet::new(),
     };
     for (relation_entity, relation) in native
@@ -116,7 +116,11 @@ pub(crate) fn transfer_parameters<'a>(
             .iter()
             .flat_map(|signature| &signature.inputs)
             .filter_map(|input| {
-                let index = relation_symbol_input(&input.parameter)?;
+                let index = formula_input_index(
+                    &input.parameter,
+                    signature.as_ref(),
+                    relation.inputs.len(),
+                )?;
                 Some((index, input.input_type.as_str()))
             })
             .collect::<HashMap<_, _>>();
@@ -150,7 +154,7 @@ pub(crate) fn transfer_parameters<'a>(
             continue;
         }
         if let Some(entity) = output_entity {
-            *drivers.output_counts.entry(entity.id.as_str()).or_default() += 1;
+            drivers.drive(entity);
         }
         let mut operands = relation.inputs.iter().chain([&relation.output_entity]);
         if operands.any(|operand| operand.reference.is_null()) {
@@ -158,7 +162,8 @@ pub(crate) fn transfer_parameters<'a>(
             transfer.external_formula_count += 1;
             continue;
         }
-        let (Some(expression_entity), Some(text), Some(_)) = (expression_entity, text, signature)
+        let (Some(expression_entity), Some(text), Some(sig)) =
+            (expression_entity, text, signature.as_ref())
         else {
             continue;
         };
@@ -169,7 +174,7 @@ pub(crate) fn transfer_parameters<'a>(
             continue;
         };
         let reading = readings.of(expression_entity, relation, || {
-            read_relation(text, relation, &inputs, &kind, &candidates)
+            read_relation(text, Some(sig), relation, &inputs, &kind, &candidates)
         });
         let Some(reading) = reading else {
             continue;
@@ -198,8 +203,8 @@ pub(crate) fn transfer_parameters<'a>(
             .0
             .get(output)
             .and_then(|candidate| candidate.parameter.native_ref.as_deref())
-            .and_then(|entity| drivers.output_counts.get(entity))
-            == Some(&1)
+            .and_then(|entity| drivers.outputs.get(entity))
+            == Some(&Some(()))
     });
     let cycles = keyed_cycles(
         drivers
@@ -238,7 +243,7 @@ pub(crate) fn transfer_parameters<'a>(
     }
     for rule in rules {
         consumed.extend(rule.records.map(|entity| (entity.id.as_str(), entity)));
-        rule.assign(&drivers.output_counts, &mut candidates, &mut transfer);
+        rule.assign(&drivers.outputs, &mut candidates, &mut transfer);
     }
     knowledge.tables(&mut candidates, &drivers, &mut transfer)?;
     let object_records = native
@@ -452,10 +457,7 @@ impl Candidates {
     ) -> Result<Option<Operand>, CodecError> {
         let declared = declared.and_then(ValueType::of_name);
         let id = neutral_parameter_id(&entity.id)?;
-        let reference = ParameterRef {
-            target: RefTarget::Parameter(id.clone()),
-            through: None,
-        };
+        let reference = ParameterRef::new(RefTarget::Parameter(id.clone()));
         if let Some(kind @ ValueKind::Native(_)) = self.0.get(&id).map(|it| &it.parameter.kind) {
             return Ok(Some(Operand::Parameter(reference, kind.clone())));
         }
@@ -489,7 +491,7 @@ fn admit_restated_values(
     ctx: &DecodeContext<'_>,
     native: &CatiaNative,
     catalogs: &HashMap<&str, &CatiaCatalog>,
-    graph_scope: &crate::decode::ModelingGraphScope,
+    graph_scope: &crate::object_graph::ModelingGraphScope,
     candidates: &mut Candidates,
 ) -> Result<(), CodecError> {
     let graphs = native
@@ -603,6 +605,7 @@ impl<'a> Readings<'a> {
 
 fn read_relation(
     text: &CatiaRelationExpression,
+    signature: Option<&CatiaRelationTypeSignature>,
     relation: &CatiaFormulaRelation,
     inputs: &[Option<Operand>],
     result: &ValueKind,
@@ -612,7 +615,7 @@ fn read_relation(
     let symbols = dependencies
         .iter()
         .map(|dependency| {
-            let index = relation_symbol_input(&dependency.symbol)?;
+            let index = formula_input_index(&dependency.symbol, signature, inputs.len())?;
             let operand = inputs.get(index)?.as_ref()?;
             Some((dependency.symbol.as_str(), operand))
         })
@@ -724,7 +727,7 @@ enum LegacyModelingScope<'a> {
 }
 
 impl<'a> LegacyModelingScope<'a> {
-    fn of(native: &'a CatiaNative, graph_scope: &crate::decode::ModelingGraphScope) -> Self {
+    fn of(native: &'a CatiaNative, graph_scope: &crate::object_graph::ModelingGraphScope) -> Self {
         if graph_scope.is_unscoped() {
             return Self::Unbounded;
         }
@@ -888,7 +891,7 @@ fn collect_legacy_parameters(
     ctx: &DecodeContext<'_>,
     native: &CatiaNative,
     candidates: &mut Candidates,
-    graph_scope: &crate::decode::ModelingGraphScope,
+    graph_scope: &crate::object_graph::ModelingGraphScope,
 ) -> Result<LegacyParameterTransfer, CodecError> {
     let modeling_scope = LegacyModelingScope::of(native, graph_scope);
     let mut transfer = LegacyParameterTransfer::default();

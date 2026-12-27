@@ -5,7 +5,7 @@ use cadmpeg_ir::geometry::{pcurve::Pcurve, Curve, Surface};
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::schema::EntitySchema;
-use cadmpeg_ir::topology::{Body, Coedge, Edge, Face, Loop, Point, Region, Shell, Vertex};
+use cadmpeg_ir::topology::{Body, Coedge, Edge, Face, Loop, Point, Shell, Vertex};
 use cadmpeg_ir::CadIr;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -42,7 +42,6 @@ pub(super) struct TopologyIndex<'ir> {
     pub(super) ir: &'ir CadIr,
     pub(super) model: ModelIndex<'ir>,
     pub(super) bodies: BTreeMap<&'ir str, &'ir Body>,
-    pub(super) regions: BTreeMap<&'ir str, &'ir Region>,
     pub(super) shells: BTreeMap<&'ir str, &'ir Shell>,
     pub(super) faces: BTreeMap<&'ir str, &'ir Face>,
     pub(super) loops: BTreeMap<&'ir str, &'ir Loop>,
@@ -59,8 +58,8 @@ pub(super) struct TopologyIndex<'ir> {
 impl<'ir> TopologyIndex<'ir> {
     pub(super) fn new(ir: &'ir CadIr) -> Self {
         let geometry = &ir.geometry;
-        let loops = first_by_id(&geometry.loops);
-        let coedges = first_by_id(&geometry.coedges);
+        let loops = by_id(&geometry.loops);
+        let coedges = by_id(&geometry.coedges);
         let mut pcurve_supports = BTreeMap::<_, BTreeSet<_>>::new();
         for face in &geometry.faces {
             for loop_ in face
@@ -85,18 +84,17 @@ impl<'ir> TopologyIndex<'ir> {
         Self {
             ir,
             model: ModelIndex::new_model_only(ir),
-            bodies: first_by_id(&geometry.bodies),
-            regions: first_by_id(&geometry.regions),
-            shells: first_by_id(&geometry.shells),
-            faces: first_by_id(&geometry.faces),
+            bodies: by_id(&geometry.bodies),
+            shells: by_id(&geometry.shells),
+            faces: by_id(&geometry.faces),
             loops,
             coedges,
-            edges: first_by_id(&geometry.edges),
-            vertices: first_by_id(&geometry.vertices),
-            points: first_by_id(&geometry.points),
-            curves: first_by_id(&geometry.curves),
-            surfaces: first_by_id(&geometry.surfaces),
-            pcurves: first_by_id(&geometry.pcurves),
+            edges: by_id(&geometry.edges),
+            vertices: by_id(&geometry.vertices),
+            points: by_id(&geometry.points),
+            curves: by_id(&geometry.curves),
+            surfaces: by_id(&geometry.surfaces),
+            pcurves: by_id(&geometry.pcurves),
             pcurve_supports,
         }
     }
@@ -127,10 +125,7 @@ impl ModelRecords for TopologyIndex<'_> {
     }
 }
 
-fn first_by_id<T: EntitySchema>(records: &[T]) -> BTreeMap<&str, &T> {
-    let mut first = BTreeMap::new();
-    for record in records {
-        first.entry(record.identity()).or_insert(record);
-    }
-    first
+fn by_id<T: EntitySchema>(records: &[T]) -> BTreeMap<&str, &T> {
+    let records = records.iter();
+    records.map(|record| (record.identity(), record)).collect()
 }

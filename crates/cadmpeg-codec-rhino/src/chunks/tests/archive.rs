@@ -356,14 +356,11 @@ fn required_mesh_channel_failure_is_atomic_and_optional_crc_is_recoverable() {
         "{:?}",
         result.report()
     );
-    assert!(result.ir().model.tessellations[0]
-        .vertex_normals()
-        .is_empty());
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.severity == Severity::Error && loss.message.contains("normals")));
+    assert_eq!(result.ir().model.tessellations[0].vertex_normals().len(), 4);
+    assert!(result.report().losses.iter().any(|loss| {
+        loss.code == crate::loss::RhinoLossCode::IntegrityFailure.kind()
+            && loss.message.contains("normals")
+    }));
 }
 
 #[test]

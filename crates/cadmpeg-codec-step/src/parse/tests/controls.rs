@@ -9,9 +9,10 @@ fn parser_allows_print_controls_only_outside_anchor_and_reference_sections() {
     crate::test_support::with_service_context(source, crate::parse::parse_inner)
         .expect("print controls outside restricted sections");
 
-    for section in [
-        b"ANCHOR;\\N\\<a>=1;ENDSEC;".as_slice(),
-        b"REFERENCE;\\N\\#1=<a>;ENDSEC;".as_slice(),
+    for (section, references) in [
+        (b"ANCHOR;\\N\\<a>=1;ENDSEC;".as_slice(), 0),
+        // An entry that states its own number starts a statement of its own.
+        (b"REFERENCE;\\N\\#1=<a>;ENDSEC;".as_slice(), 1),
     ] {
         let source = [
             b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'4;2');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;".as_slice(),
@@ -19,8 +20,18 @@ fn parser_allows_print_controls_only_outside_anchor_and_reference_sections() {
             b"END-ISO-10303-21;".as_slice(),
         ]
         .concat();
-        let error = crate::test_support::with_service_context(&source, crate::parse::parse_inner)
-            .expect_err("restricted print control");
-        assert!(error.to_string().contains("print control directive"));
+        let (exchange, _) =
+            crate::test_support::with_service_context(&source, crate::parse::parse_inner)
+                .expect("a restricted print control costs its statement");
+        assert!(exchange.anchors().is_empty());
+        assert_eq!(exchange.references().len(), references);
+        let [statement] = exchange.given_up() else {
+            panic!("one given-up entry");
+        };
+        assert!(matches!(
+            &statement.cause,
+            crate::parse::GiveUpCause::Syntax(message)
+                if message.contains("print control directive")
+        ));
     }
 }

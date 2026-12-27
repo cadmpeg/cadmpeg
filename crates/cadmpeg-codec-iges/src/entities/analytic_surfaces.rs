@@ -758,8 +758,6 @@ pub(super) fn project(
 
         ctx.charge_entities(1, "iges_geometry_analytic_surfaces")?;
         ir.geometry.surfaces.push(Surface {
-            id: crate::ids::surface(&crate::ids::Stem::directory(entry.sequence)),
-            geometry: result,
             source_object: Some(match source_object(entry) {
                 Ok(source) => source,
                 Err(error) => {
@@ -773,6 +771,10 @@ pub(super) fn project(
                     continue;
                 }
             }),
+            ..Surface::new(
+                crate::ids::surface(&crate::ids::Stem::directory(entry.sequence)),
+                result,
+            )
         });
         decoded.insert(entry.sequence);
     }

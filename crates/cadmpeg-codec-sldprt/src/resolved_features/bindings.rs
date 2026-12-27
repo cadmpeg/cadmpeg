@@ -1,7 +1,6 @@
 //! Pattern, sweep and scalar operand lane binding.
 
 use super::assembly::is_supplemental_config_lane;
-use super::component_paths::is_dissected_profile_feature;
 use super::endpoints::{
     alternate_current_indexed_curve_endpoint_indices, compact_indexed_curve_endpoint_indices,
     compact_legacy_curve_endpoint_indices, extended_compact_indexed_curve_endpoint_indices,
@@ -12,6 +11,7 @@ use super::markers::{
 };
 use super::operands::resolve_scalar_operand_markers;
 use super::relation_records::{feature_intervals, relation_instances};
+use super::relation_table::LaneHandles;
 use super::scalars::{FeatureObjectNames, FeatureObjects};
 use super::selections::{
     compact_body_selections, compact_edge_selections, compact_surface_selections,
@@ -24,7 +24,9 @@ use super::typed_relations::{
 use crate::classification::{native_object_class, NativeClassKind};
 use crate::design_read::nodes::Node;
 use crate::history::classify::HistoryMetadata;
+use crate::records::is_dissected_profile_feature;
 use crate::records::{FeatureInputLane, SketchInputEntity, SketchInputKind, SketchInputLink};
+use crate::stored::NATIVE_TO_IR;
 use cadmpeg_core::decode::index_from_u64;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_ir::report::loss::LossNote;
@@ -149,13 +151,12 @@ pub(crate) fn bind_scalar_operands_beside(
                 scalar.feature_ref = Some((*parent_id).to_owned());
             }
         }
-        notes.extend(finalize_lane_bindings(ctx, histories, lane, linear)?);
+        notes.extend(finalize_lane_bindings(histories, lane, linear)?);
     }
     Ok(notes)
 }
 
 pub(crate) fn finalize_lane_bindings(
-    ctx: &DecodeContext<'_>,
     histories: &[crate::records::FeatureHistory],
     lane: &mut FeatureInputLane,
     linear: PositiveLength,
@@ -217,6 +218,7 @@ pub(crate) fn finalize_lane_bindings(
             entities.push(entity);
         }
     }
+    let handles = LaneHandles::new(&lane.native_payload);
     for scalar in &mut lane.scalars {
         let Some(entities) = scalar
             .feature_ref
@@ -225,7 +227,8 @@ pub(crate) fn finalize_lane_bindings(
         else {
             continue;
         };
-        let resolved = resolve_scalar_operand_markers(entities.iter().copied(), &scalar.operands);
+        let resolved =
+            resolve_scalar_operand_markers(entities.iter().copied(), &scalar.operands, &handles);
         for (operand, resolved) in scalar.operands.iter_mut().zip(resolved) {
             operand.entity_ref = resolved.map(|entity| entity.id().to_owned());
         }
@@ -244,12 +247,13 @@ pub(crate) fn finalize_lane_bindings(
     let intervals = feature_intervals(histories, lane);
     lane.relation_bindings = relation_bindings(&lane.id, &lane.classes, &lane.scalars, &intervals)?;
     let relations = relation_instances(histories, lane, linear)?;
+    let mut notes = relations.notes;
     lane.relation_instances = relations.instances;
     lane.body_selections = compact_body_selections(histories, lane)?;
-    lane.edge_selections = compact_edge_selections(ctx, histories, lane)?;
-    lane.surface_selections = compact_surface_selections(ctx, histories, lane)?;
+    lane.edge_selections = compact_edge_selections(histories, lane, &mut notes)?;
+    lane.surface_selections = compact_surface_selections(histories, lane, &mut notes)?;
     lane.generated_surface_identities = generated_surface_identities(lane)?;
-    Ok(relations.notes)
+    Ok(notes)
 }
 
 fn represented_sketch_features(
@@ -313,7 +317,7 @@ pub(crate) fn bind_unresolved_detached_sketch_objects(
         .filter(|lane| is_supplemental_config_lane(lane))
     {
         bind_detached_legacy_sketch_objects(ctx, histories, &represented, lane)?;
-        notes.extend(finalize_lane_bindings(ctx, histories, lane, linear)?);
+        notes.extend(finalize_lane_bindings(histories, lane, linear)?);
     }
     Ok(notes)
 }
@@ -559,7 +563,7 @@ fn bind_detached_spatial_relation_objects(
             for (name, expected_mm) in dimensions {
                 if !scalars.iter().any(|(candidate, value_m)| {
                     candidate == name
-                        && (value_m * 1000.0 - expected_mm.get()).abs()
+                        && (value_m * NATIVE_TO_IR - expected_mm.get()).abs()
                             <= expected_mm.get().abs().max(1.0)
                                 * EPS_BINDINGS_BIND_DETACHED_SPATIAL_RELATION_OBJECTS_E9
                 }) {
@@ -706,13 +710,14 @@ pub(super) fn normalize_indexed_curve_entities(lane: &mut FeatureInputLane) {
 }
 
 fn bind_resolved_curve_vertices(lane: &mut FeatureInputLane) {
+    let lists = super::sketch_lists::SketchRecordLists::new(&lane.native_payload);
     let selected_axis_endpoints = {
         let mut markers_by_id = HashMap::new();
         for marker in &lane.sketch_entities {
             markers_by_id.insert(marker.id(), marker);
         }
         let markers = lane.sketch_entities.iter().collect::<Vec<_>>();
-        let markers = super::endpoints::coordinate_rosters::CoordinateRosters::new(markers);
+        let markers = super::endpoints::coordinate_rosters::CoordinateRosters::new(markers, &lists);
         let referrers = marker_referrers(&markers_by_id);
         let mut selected = HashSet::new();
         for curve in markers.iter().copied().filter(|curve| {
@@ -746,7 +751,7 @@ fn bind_resolved_curve_vertices(lane: &mut FeatureInputLane) {
             markers_by_id.insert(marker.id(), marker);
         }
         let markers = lane.sketch_entities.iter().collect::<Vec<_>>();
-        let markers = super::endpoints::coordinate_rosters::CoordinateRosters::new(markers);
+        let markers = super::endpoints::coordinate_rosters::CoordinateRosters::new(markers, &lists);
         let referrers = marker_referrers(&markers_by_id);
         let mut resolved_curves = HashSet::new();
         let mut resolved_endpoints = HashSet::new();

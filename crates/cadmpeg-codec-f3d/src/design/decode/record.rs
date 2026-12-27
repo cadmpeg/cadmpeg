@@ -2,7 +2,7 @@
 //! Contain errors at a bounded Design record.
 
 use crate::container::ContainerScan;
-use crate::loss::F3dLossCode;
+use crate::loss::{named_records::NamedRecords, F3dLossCode};
 use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
@@ -180,7 +180,36 @@ pub(crate) fn recover_partial<T>(
     })
 }
 
-fn contain<T>(
+/// Read each named record. One loss names the records that do not read, with
+/// the first cause, and the others stay.
+pub(crate) fn recover_each<K: std::fmt::Display, R, T>(
+    records: impl IntoIterator<Item = (K, R)>,
+    losses: &mut Vec<LossNote>,
+    code: F3dLossCode,
+    kind: &str,
+    mut read: impl FnMut(R) -> Result<Option<T>, CodecError>,
+) -> Result<Vec<T>, CodecError> {
+    let mut out = Vec::new();
+    let mut unread = NamedRecords::default();
+    let mut cause = None;
+    for (name, record) in records {
+        let record = contain(read(record), |error| {
+            unread.push(&name.to_string());
+            cause.get_or_insert_with(|| error.to_string());
+            Ok(())
+        })?;
+        out.extend(record.flatten());
+    }
+    if let Some(cause) = cause {
+        losses.push(code.note_records(
+            &unread,
+            &format!("{kind} record(s) do not read and stay in the source archive: {cause}."),
+        ));
+    }
+    Ok(out)
+}
+
+pub(crate) fn contain<T>(
     result: Result<T, CodecError>,
     give_up: impl FnOnce(&CodecError) -> Result<(), CodecError>,
 ) -> Result<Option<T>, CodecError> {

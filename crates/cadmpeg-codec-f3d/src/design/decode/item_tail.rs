@@ -7,52 +7,28 @@ use std::collections::HashMap;
 use cadmpeg_core::decode::View;
 
 use crate::design::decode::parameters::PARAMETER_OWNER_TYPE_GUID;
-use crate::design::decode::scopes::parameter_scope::tail_label;
 use crate::layout::named_parameter_scope_tail as tail;
 use crate::metastream::{primary_record_frames, MetaStream};
-use cadmpeg_f3d_native::bytes::{lp_utf16_bounded_view_no_control, take_reference, Reference};
+use cadmpeg_f3d_native::bytes::{lp_utf16_bounded_view_no_control, take_reference};
 use cadmpeg_f3d_native::records::body_ownership::roster::OWNER_GUID;
 use cadmpeg_f3d_native::records::entity_header::{DesignFeatureTimeline, DesignTimelineItemTail};
 use cadmpeg_f3d_native::records::feature::derived_base::CONTEXT_TYPE_GUID;
 use cadmpeg_f3d_native::records::feature::scope::DesignScopeTailFlags;
 
+mod closing;
 mod paste;
 mod pin;
+
+use closing::TailReference;
+pub(in crate::design::decode) use closing::{associated_count_at, reference, ClosingForm};
 
 const RESULTS_TYPE_GUID: &str = "B7F34D7B-DAC4-41A5-B67D-D672537C3BFA";
 const COMPANION_TYPE_GUID: &str = "5FBE538E-139B-46D4-BCAF-CC796D1E1F78";
 const TIMESTAMPS_TYPE_GUID: &str = "6CCF41D5-40BE-48ED-A834-18F3EAED6C57";
 const LOCAL_REFERENCE_LEN: usize = 11;
-const ONE_EPOCH: usize = 4 + 4 + 8;
 const STATE_LEN: usize = 4;
 const CONTEXT_KIND: &str = "DerivedContext";
 const KIND_UNITS: usize = 256;
-const TWO_EPOCHS: usize = ONE_EPOCH + 4;
-
-#[derive(Clone, Copy)]
-struct ResultsForm {
-    slot: usize,
-    preceding_to_companion: usize,
-}
-
-const RESULTS_FORMS: [ResultsForm; 4] = [
-    ResultsForm {
-        slot: 1,
-        preceding_to_companion: TWO_EPOCHS,
-    },
-    ResultsForm {
-        slot: LOCAL_REFERENCE_LEN,
-        preceding_to_companion: TWO_EPOCHS,
-    },
-    ResultsForm {
-        slot: 0,
-        preceding_to_companion: TWO_EPOCHS,
-    },
-    ResultsForm {
-        slot: 0,
-        preceding_to_companion: ONE_EPOCH,
-    },
-];
 
 pub(super) struct ItemTails<'a> {
     bytes: &'a [u8],
@@ -114,17 +90,9 @@ impl<'a> ItemTails<'a> {
                     lp_utf16_bounded_view_no_control(self.bytes, kind, 1..=KIND_UNITS)
                 })
                 .any(|(kind, kind_end)| {
-                    kind.chars().eq(CONTEXT_KIND.chars()) && self.count_at(kind_end) == Some(count)
+                    kind.chars().eq(CONTEXT_KIND.chars())
+                        && associated_count_at(self.bytes, kind_end) == Some(count)
                 })
-    }
-
-    fn count_at(&self, kind_end: usize) -> Option<usize> {
-        if let Some((_, label_end)) = tail_label(self.bytes, kind_end) {
-            return kind_end.checked_add(label_end);
-        }
-        let word = |field: usize| View::u32_le_at(self.bytes, kind_end.checked_add(field)?);
-        (word(0)? != 0 && word(tail::ZERO_WORD)? == 0 && word(tail::LABEL_LENGTH)? == 0)
-            .then(|| kind_end.checked_add(tail::ASSOCIATED_COUNT))?
     }
 
     fn parameter_owners(&self, item: u64) -> Vec<u64> {
@@ -152,66 +120,35 @@ impl<'a> ItemTails<'a> {
 
     fn flags(&self, item: u64) -> Option<(DesignScopeTailFlags, usize)> {
         let (start, end) = *self.frames.get(&item)?;
-        let mut state = None;
-        for slot in [1, LOCAL_REFERENCE_LEN] {
-            let Some(lanes) = self.lanes(item, end, slot) else {
-                continue;
-            };
-            let Some(companion) = self.companion(lanes) else {
-                continue;
-            };
-            for form in RESULTS_FORMS {
-                let Some(fitting) = self.state(start, lanes, companion, form) else {
-                    continue;
-                };
-                if state.replace(fitting).is_some() {
-                    return None;
-                }
-            }
-        }
-        state
+        let bytes = self.bytes.get(..end)?;
+        let mut fits = ClosingForm::all()
+            .flat_map(|form| [1, LOCAL_REFERENCE_LEN].map(|own| (form, form.length() + own + 1)))
+            .filter_map(|(form, length)| {
+                let slot = end.checked_sub(length)?;
+                let closing = form.read(bytes, slot)?;
+                let own = closing.own(bytes).ok()?;
+                (self.refers(closing.timestamps, TIMESTAMPS_TYPE_GUID)
+                    && self.refers(closing.companion, COMPANION_TYPE_GUID)
+                    && closing
+                        .middle
+                        .is_none_or(|middle| self.refers(middle, OWNER_GUID))
+                    && own.is_none_or(|own| u64::from(own.record.value) == item))
+                .then_some(())?;
+                let results = slot.checked_sub(LOCAL_REFERENCE_LEN)?;
+                self.names(results, RESULTS_TYPE_GUID)?;
+                let state = results.checked_sub(3).filter(|state| *state > start)?;
+                let flags = DesignScopeTailFlags::read(bytes, state, closing.flags)?;
+                Some((flags, closing.preceding))
+            });
+        fits.next().filter(|_| fits.next().is_none())
     }
 
-    fn lanes(&self, item: u64, end: usize, slot: usize) -> Option<usize> {
-        let timestamps = end.checked_sub(1 + slot + LOCAL_REFERENCE_LEN)?;
-        self.names(timestamps, TIMESTAMPS_TYPE_GUID)?;
-        let mut at = timestamps + LOCAL_REFERENCE_LEN;
-        let own = match take_reference(self.bytes, &mut at)? {
-            Reference::Null => true,
-            reference => reference.into_local()?.0 == item,
-        };
-        (own && at + 1 == end && self.bytes.get(at) == Some(&0)).then_some(())?;
-        timestamps.checked_sub(2)
-    }
-
-    fn companion(&self, lanes: usize) -> Option<usize> {
-        [1, 0].into_iter().find_map(|one| {
-            let companion = lanes.checked_sub(one + LOCAL_REFERENCE_LEN)?;
-            (one == 0 || self.bytes.get(lanes - 1) == Some(&1)).then_some(())?;
-            self.names(companion, COMPANION_TYPE_GUID)?;
-            Some(companion)
-        })
-    }
-
-    fn state(
-        &self,
-        start: usize,
-        lanes: usize,
-        companion: usize,
-        form: ResultsForm,
-    ) -> Option<(DesignScopeTailFlags, usize)> {
-        let preceding = companion.checked_sub(form.preceding_to_companion)?;
-        let slot = preceding.checked_sub(form.slot)?;
-        match form.slot {
-            0 => {}
-            1 => (self.bytes.get(slot) == Some(&0)).then_some(())?,
-            _ => self.names(slot, OWNER_GUID)?,
-        }
-        let results = slot.checked_sub(LOCAL_REFERENCE_LEN)?;
-        self.names(results, RESULTS_TYPE_GUID)?;
-        let state = results.checked_sub(3).filter(|state| *state > start)?;
-        let flags = DesignScopeTailFlags::read(self.bytes, state, lanes)?;
-        Some((flags, preceding))
+    fn refers(&self, reference: TailReference<'_>, type_guid: &str) -> bool {
+        let target = u64::from(reference.record.value);
+        self.registers(target, type_guid)
+            && reference
+                .inline_type
+                .is_none_or(|guid| self.registers(target, guid))
     }
 
     /// Whether an eleven-byte local reference at `at` names a record of type

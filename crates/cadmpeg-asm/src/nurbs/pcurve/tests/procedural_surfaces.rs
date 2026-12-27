@@ -163,10 +163,7 @@ fn a_reversed_intersection_context_patches_on_the_subtype_parameter() {
             len: 0,
         };
         let edits = crate::edit::AsmEditSet::from_framed(vec![curve.clone(), edge], int_width);
-        let unsupported = || IntcurveSupportSide {
-            surface: None,
-            pcurve: None,
-        };
+        let unsupported = || IntcurveSupportSide::new();
         let reversed_once = record_reversed != edge_reversed;
         let context = if reversed_once {
             IntcurveSupportContext::try_new(
@@ -184,9 +181,7 @@ fn a_reversed_intersection_context_patches_on_the_subtype_parameter() {
         .expect("valid support context");
         let definition = ProceduralCurveDefinition::Intersection {
             context,
-            asm: Some(IntersectionAsm {
-                discontinuity_flag: false,
-            }),
+            asm: Some(IntersectionAsm::DiscontinuityFlag(false)),
             cache: None,
         };
         edits
@@ -194,12 +189,12 @@ fn a_reversed_intersection_context_patches_on_the_subtype_parameter() {
             .expect("patch the intersection context");
 
         let tokens = tokens(&bytes, int_width);
-        let layout = crate::nurbs::proc_curve::intersection_fields(&tokens)
-            .expect("fields")
-            .context;
+        let layout = crate::nurbs::proc_curve::intersection_fields(&tokens).expect("fields");
         let read = |position: usize| number_at(&tokens, position);
         assert_eq!(
-            layout.parameter_range.map(read),
+            layout
+                .parameter_range
+                .map(|end| read(end.expect("a stated end"))),
             [-2.0, 3.0],
             "record {record_reversed}, edge {edge_reversed}"
         );

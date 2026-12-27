@@ -8,8 +8,8 @@ use super::{
     DECLARED_FILE_SCHEMA_IDENTIFIER, DECLARED_FILE_SCHEMA_IDENTIFIERS,
     DECLARED_IMPLEMENTATION_LEVEL, DECLARED_LONG_FORM_ARCS, NEAREST_STRATEGY,
 };
+use crate::dialect::StepSchema;
 use crate::loss::StepLossCode;
-use crate::options::StepSchema;
 use cadmpeg_core::dialect::Admission;
 
 #[test]
@@ -47,11 +47,11 @@ struct Case {
 
 /// Declarations spanning every Part 21 row and the totality row.
 ///
-/// Ids come from `crates/cadmpeg-registry/docs/dialects.toml`. Four rows share the AP242 schema name
+/// Ids come from `crates/cadmpeg-registry/docs/dialects.toml`. Five rows share the AP242 schema name
 /// and separate on the object identifier, which Part 21 makes optional: absent
-/// is `step:ap242`, each declared edition has its own row, and an edition claim
-/// naming no declared edition satisfies no row. The three single-row names
-/// carry only the name, so a bare name satisfies theirs.
+/// is `step:ap242`, each declared edition has its own row (Edition 4 read-only),
+/// and an edition claim naming no declared edition satisfies no row. The three
+/// single-row names carry only the name, so a bare name satisfies theirs.
 const CASES: &[Case] = &[
     Case {
         identifiers: &["CONFIG_CONTROL_DESIGN"],
@@ -110,14 +110,36 @@ const CASES: &[Case] = &[
         arcs: Some(" iso 0 10303 442 4 1 4 "),
     },
     Case {
+        identifiers: &["AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 7 1 4 }"],
+        id: "step:ap242-e4",
+        arcs: Some(" 1 0 10303 442 7 1 4 "),
+    },
+    Case {
+        identifiers: &[
+            "AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { iso 0 10303 442 7 1 4 }",
+        ],
+        id: "step:ap242-e4",
+        arcs: Some(" iso 0 10303 442 7 1 4 "),
+    },
+    Case {
         identifiers: &["AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF"],
         id: "step:ap242",
         arcs: None,
     },
     Case {
+        identifiers: &["AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 8 1 4 }"],
+        id: "step:unknown",
+        arcs: Some(" 1 0 10303 442 8 1 4 "),
+    },
+    Case {
         identifiers: &["AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 9 1 4 }"],
         id: "step:unknown",
         arcs: Some(" 1 0 10303 442 9 1 4 "),
+    },
+    Case {
+        identifiers: &["AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 99 1 4 }"],
+        id: "step:unknown",
+        arcs: Some(" 1 0 10303 442 99 1 4 "),
     },
     Case {
         identifiers: &["AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 x 442 }"],

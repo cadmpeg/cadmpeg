@@ -19,10 +19,12 @@ base64.workspace = true
 cadmpeg-container.workspace = true
 cadmpeg-core.workspace = true
 cadmpeg-ir = { workspace = true }
+cadmpeg-lower.workspace = true
 thiserror = { workspace = true }
 itoa = "1"
 zmij = "1"
 hashbrown = { version = "0.17.1", default-features = false }
+roxmltree.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
@@ -32,7 +34,6 @@ cadmpeg-measure = { workspace = true, features = ["test-support"] }
 cadmpeg-tessellate.workspace = true
 cadmpeg-test-support = { workspace = true }
 serde_json.workspace = true
-roxmltree.workspace = true
 hdf5-reader.workspace = true
 zip.workspace = true
 

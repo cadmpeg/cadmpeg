@@ -823,7 +823,7 @@ fn work_point_with(
         },
     );
     point.identity.type_id =
-        crate::record_identity::RecordTypeId::from_bytes(crate::feature::WORK_POINT_TYPE);
+        crate::record_identity::RecordTypeId::from_bytes(crate::sketch::spatial::WORK_POINT_TYPE);
     point
 }
 

@@ -19,11 +19,11 @@ use super::{
     charge_text, is_false, native_text, parameter_target, placed_references, read_text, Candidates,
     Definition, FormulaTransfer,
 };
-use crate::decode::ModelingGraphScope;
 use crate::native::entity_record::CatiaEntityRecord;
 use crate::native::named_records::{NamedRecord, NamedRecords};
 use crate::native::named_value::StoredValue;
 use crate::native::{relation_symbols, CatiaRelationExpression, CatiaRelationTypeInput};
+use crate::object_graph::ModelingGraphScope;
 
 const PARAMETER_SET: &str = "ParameterSet";
 const EXTERNAL_SET: &str = "ExternalParameterSet";
@@ -41,8 +41,14 @@ pub(super) const OPTION_TEXT_OPERATION: &str = "retain CATIA parameter option te
 
 pub(super) struct Drivers<'a> {
     pub(super) definitions: BTreeMap<ParameterId, Definition<'a>>,
-    pub(super) output_counts: HashMap<&'a str, usize>,
+    pub(super) outputs: HashMap<&'a str, Option<()>>,
     pub(super) relations: HashSet<&'a str>,
+}
+
+impl<'a> Drivers<'a> {
+    pub(super) fn drive(&mut self, output: &'a CatiaEntityRecord) {
+        cadmpeg_core::decode::insert_unique(&mut self.outputs, output.id.as_str(), ());
+    }
 }
 
 pub(super) struct Rule<'a> {
@@ -190,10 +196,7 @@ impl<'n, 'a> Knowledge<'_, '_, 'n, 'a> {
         transfer.external_formula_count += external;
         transfer.untransferred_formula_count += outputs.len() - external;
         for output in outputs.into_iter().flatten() {
-            *drivers
-                .output_counts
-                .entry(output.entity.id.as_str())
-                .or_default() += 1;
+            drivers.drive(output.entity);
             let operand = candidates.operand(self.ctx, output.entity, output.catalog, None)?;
             let (
                 Some(Operand::Parameter(value, value_kind)),
@@ -290,10 +293,7 @@ impl<'n, 'a> Knowledge<'_, '_, 'n, 'a> {
             }
         }
         transfer.check_count += 1;
-        *drivers
-            .output_counts
-            .entry(result.entity.id.as_str())
-            .or_default() += 1;
+        drivers.drive(result.entity);
         drivers.relations.insert(record.entity.id.as_str());
         drivers.definitions.insert(
             output.clone(),
@@ -316,10 +316,7 @@ impl<'n, 'a> Knowledge<'_, '_, 'n, 'a> {
     ) -> Result<Option<Rule<'a>>, CodecError> {
         let targets = self.members(record, "paramout")?;
         for target in targets.iter().flatten() {
-            *drivers
-                .output_counts
-                .entry(target.entity.id.as_str())
-                .or_default() += 1;
+            drivers.drive(target.entity);
         }
         let Some((expression, text)) = self.text(record) else {
             return Ok(None);
@@ -438,7 +435,7 @@ impl<'n, 'a> Knowledge<'_, '_, 'n, 'a> {
 impl Rule<'_> {
     pub(super) fn assign(
         self,
-        output_counts: &HashMap<&str, usize>,
+        driven: &HashMap<&str, Option<()>>,
         candidates: &mut Candidates,
         transfer: &mut FormulaTransfer,
     ) {
@@ -453,7 +450,7 @@ impl Rule<'_> {
         } = self;
         let assigned = outputs
             .iter()
-            .filter(|(_, entity)| output_counts.get(entity) == Some(&1))
+            .filter(|(_, entity)| driven.get(entity) == Some(&Some(())))
             .map(|(id, _)| id)
             .collect::<Vec<_>>();
         if !closed || assigned.len() != outputs.len() || outputs.is_empty() {

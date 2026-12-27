@@ -189,6 +189,7 @@ fn descriptor_crc_equal_to_optional_signature_keeps_unsigned_layout() {
         name: "empty".to_owned(),
         compression: ZipCompression::Stored,
         encrypted: false,
+        flags: 0,
         crc32: u32::from_le_bytes(signature),
         compressed_size: 0,
         uncompressed_size: 0,
@@ -509,6 +510,35 @@ fn the_evidence_of_a_member_is_its_stored_bytes_or_its_declaration() {
         start + usize::try_from(central).expect("offset")
     );
     assert!(declaration.window().starts_with(b"PK\x01\x02"));
+}
+
+#[test]
+fn same_member_as_checks_metadata_flags_and_stored_bytes() {
+    use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
+
+    let bytes = archive(&[
+        RawEntry::stored("dup", b"same"),
+        RawEntry::stored("dup", b"same"),
+        RawEntry::stored("dup", b"diff"),
+        RawEntry::stored("dup", b"same").with_flags(0x0800),
+    ]);
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).expect("root");
+    let snapshot = ArchiveSnapshot::with_repeated_names(&ctx, root).expect("snapshot");
+    let entries = snapshot.entries();
+    assert!(entries[0].same_member_as(&entries[0], root));
+    assert!(entries[0].same_member_as(&entries[1], root));
+    assert!(!entries[0].same_member_as(&entries[2], root));
+    assert!(!entries[0].same_member_as(&entries[3], root));
+
+    let mut bad_crc = entries[1].clone();
+    bad_crc.crc32 ^= 1;
+    assert!(!entries[0].same_member_as(&bad_crc, root));
+
+    let mut bad_size = entries[1].clone();
+    bad_size.uncompressed_size += 1;
+    assert!(!entries[0].same_member_as(&bad_size, root));
 }
 
 #[test]

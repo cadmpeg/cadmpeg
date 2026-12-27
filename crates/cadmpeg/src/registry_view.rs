@@ -9,34 +9,30 @@
 
 use std::collections::BTreeSet;
 
+use cadmpeg_core::target::TargetCatalog;
 use cadmpeg_ir::codec::write::EditSupport;
 use cadmpeg_registry::{
-    build_encoder, dialect_provenance, dialect_table, format_rows, DialectProvenance,
-    DialectTableError, Format, FormatDialects, InputCatalog, RegistryLoadError,
+    build_encoder, dialect_table, format_rows, DialectTableError, Format, FormatDialects,
+    InputCatalog,
 };
 use serde::Serialize;
 
-use crate::commands::reporting::{command_report_json, ReportBody};
+use crate::reporting::{command_report_json, ReportBody};
 
 pub(crate) fn print_formats(inputs: &InputCatalog, json: bool) -> anyhow::Result<()> {
+    let report = formats_report(inputs)?;
     if json {
-        println!(
-            "{}",
-            command_report_json("formats", &formats_report(inputs)?)?
-        );
+        println!("{}", command_report_json("formats", &report)?);
         return Ok(());
     }
     println!("FORMAT     READ   WRITE  EDIT                EXTENSIONS");
-    for row in format_rows(inputs) {
-        let edit = Format::from_name(row.id.as_str())?.map_or("no", |format| {
-            edit_support_name(build_encoder(format).edit_support())
-        });
+    for row in report.formats.iter().filter(|row| row.compiled_reader) {
         println!(
             "{:<10} {:<6} {:<6} {:<19} {}",
-            row.id.as_str(),
+            row.format,
             "yes",
-            yes_no(row.write()?),
-            edit,
+            if row.compiled_writer { "yes" } else { "no" },
+            row.edit_support.unwrap_or("no"),
             row.extensions.join(", ")
         );
     }
@@ -45,57 +41,44 @@ pub(crate) fn print_formats(inputs: &InputCatalog, json: bool) -> anyhow::Result
     Ok(())
 }
 
-const fn yes_no(value: bool) -> &'static str {
-    if value {
-        "yes"
-    } else {
-        "no"
-    }
-}
-
 pub(crate) fn print_dialects(
     inputs: &InputCatalog,
     format: Option<&str>,
     json: bool,
 ) -> anyhow::Result<()> {
+    let report = dialects_report(inputs, format)?;
     if json {
-        println!(
-            "{}",
-            command_report_json("dialects", &dialects_report(inputs, format)?)?
-        );
+        println!("{}", command_report_json("dialects", &report)?);
         return Ok(());
     }
-    for (index, section) in dialect_table(format)?.iter().enumerate() {
+    for (index, section) in report.formats.iter().enumerate() {
         if index > 0 {
             println!();
         }
         let name = &section.format;
-        match section.catalog {
-            Some(catalog) if !catalog.is_empty() => {
-                let default = catalog
-                    .default()
-                    .map_or("none", |(_, target)| target.id.as_str());
-                println!("{name}  (write targets in this build; default {default})");
-            }
-            Some(_) => println!("{name}  (this build writes it, with no dialect catalog)"),
-            None => println!("{name}  (no encoder in this build)"),
+        let WriteTargets { ids, default } = &section.targets;
+        if !section.compiled_writer {
+            println!("{name}  (no encoder in this build)");
+        } else if ids.is_empty() {
+            println!("{name}  (this build writes it, with no dialect catalog)");
+        } else {
+            let default = default.as_deref().unwrap_or("none");
+            println!("{name}  (write targets in this build; default {default})");
         }
         println!(
             "  DIALECT                            READ                     WRITE                    TITLE"
         );
-        for row in &section.rows {
-            let is_target = section
-                .catalog
-                .is_some_and(|catalog| catalog.iter().any(|target| target.id == row.id));
+        for row in &section.dialects {
+            let target = if row.compiled_write_target {
+                " (target)"
+            } else {
+                ""
+            };
             println!(
                 "  {:<34} {:<24} {:<24} {}",
-                row.id.as_str(),
-                row.disposition.read.to_string(),
-                if is_target {
-                    format!("{} (target)", row.disposition.write)
-                } else {
-                    row.disposition.write.to_string()
-                },
+                row.id,
+                row.declared_read,
+                format!("{}{target}", row.declared_write),
                 row.title
             );
         }
@@ -103,13 +86,34 @@ pub(crate) fn print_dialects(
     Ok(())
 }
 
-const NO_EXTENSIONS: &[&str] = &[];
-
 const fn edit_support_name(support: EditSupport) -> &'static str {
     match support {
         EditSupport::VerifiedHistory => "verified_history",
         EditSupport::UnverifiedHistory => "unverified_history",
         EditSupport::EvaluatedOnly => "evaluated_only",
+    }
+}
+
+/// The dialects this build writes for one format.
+#[derive(Debug, Default, Serialize)]
+struct WriteTargets {
+    #[serde(rename = "write_targets")]
+    ids: Vec<String>,
+    #[serde(rename = "default_write_target")]
+    default: Option<String>,
+}
+
+impl WriteTargets {
+    fn of(catalog: TargetCatalog) -> Self {
+        Self {
+            ids: catalog
+                .iter()
+                .map(|target| target.id.as_str().to_owned())
+                .collect(),
+            default: catalog
+                .default()
+                .map(|(_, target)| target.id.as_str().to_owned()),
+        }
     }
 }
 
@@ -127,8 +131,8 @@ struct FormatEntry {
     compiled_writer: bool,
     edit_support: Option<&'static str>,
     extensions: &'static [&'static str],
-    write_targets: Vec<String>,
-    default_write_target: Option<String>,
+    #[serde(flatten)]
+    targets: WriteTargets,
     declared_dialect_count: usize,
 }
 
@@ -139,25 +143,7 @@ fn formats_report(inputs: &InputCatalog) -> Result<FormatsPayload, DialectTableE
     for row in format_rows(inputs) {
         let id = row.id.as_str().to_owned();
         seen.insert(id.clone());
-        let writable = Format::from_name(&id)?;
-        let compiled_writer = writable.is_some();
-        let (edit_support, write_targets, default_write_target) = writable.map_or_else(
-            || (None, Vec::new(), None),
-            |format| {
-                let encoder = build_encoder(format);
-                let catalog = encoder.targets();
-                (
-                    Some(edit_support_name(encoder.edit_support())),
-                    catalog
-                        .iter()
-                        .map(|target| target.id.as_str().to_owned())
-                        .collect(),
-                    catalog
-                        .default()
-                        .map(|(_, target)| target.id.as_str().to_owned()),
-                )
-            },
-        );
+        let encoder = Format::from_name(&id)?.map(build_encoder);
         formats.push(FormatEntry {
             declared_dialect_count: declared
                 .iter()
@@ -165,11 +151,14 @@ fn formats_report(inputs: &InputCatalog) -> Result<FormatsPayload, DialectTableE
                 .map_or(0, |section| section.rows.len()),
             format: id,
             compiled_reader: true,
-            compiled_writer,
-            edit_support,
+            compiled_writer: encoder.is_some(),
+            edit_support: encoder
+                .as_ref()
+                .map(|encoder| edit_support_name(encoder.edit_support())),
             extensions: row.extensions,
-            write_targets,
-            default_write_target,
+            targets: encoder.map_or_else(WriteTargets::default, |encoder| {
+                WriteTargets::of(encoder.targets())
+            }),
         });
     }
     for section in declared {
@@ -182,9 +171,8 @@ fn formats_report(inputs: &InputCatalog) -> Result<FormatsPayload, DialectTableE
             compiled_reader: false,
             compiled_writer: false,
             edit_support: None,
-            extensions: NO_EXTENSIONS,
-            write_targets: Vec::new(),
-            default_write_target: None,
+            extensions: &[],
+            targets: WriteTargets::default(),
         });
     }
     Ok(FormatsPayload { formats })
@@ -202,8 +190,8 @@ struct DialectSectionEntry {
     format: String,
     compiled_reader: bool,
     compiled_writer: bool,
-    default_write_target: Option<String>,
-    write_targets: Vec<String>,
+    #[serde(flatten)]
+    targets: WriteTargets,
     dialects: Vec<DialectRowEntry>,
 }
 
@@ -229,22 +217,11 @@ fn dialects_report(
 }
 
 fn dialect_section(inputs: &InputCatalog, section: &FormatDialects) -> DialectSectionEntry {
-    let write_targets = section.catalog.map_or_else(Vec::new, |catalog| {
-        catalog
-            .iter()
-            .map(|target| target.id.as_str().to_owned())
-            .collect()
-    });
     DialectSectionEntry {
         compiled_reader: inputs
             .descriptors()
             .any(|descriptor| descriptor.format_id().as_str() == section.format),
         compiled_writer: section.catalog.is_some(),
-        default_write_target: section.catalog.and_then(|catalog| {
-            catalog
-                .default()
-                .map(|(_, target)| target.id.as_str().to_owned())
-        }),
         dialects: section
             .rows
             .iter()
@@ -259,64 +236,15 @@ fn dialect_section(inputs: &InputCatalog, section: &FormatDialects) -> DialectSe
             })
             .collect(),
         format: section.format.clone(),
-        write_targets,
+        targets: section
+            .catalog
+            .map_or_else(WriteTargets::default, WriteTargets::of),
     }
-}
-
-pub(crate) fn dialect_lines(
-    dialects: Option<&cadmpeg_core::dialect::DialectLayers>,
-) -> Result<Vec<String>, RegistryLoadError> {
-    let Some(dialects) = dialects else {
-        return Ok(Vec::new());
-    };
-    let DialectProvenance {
-        id,
-        read,
-        write_targets,
-        ..
-    } = dialect_provenance(dialects)?;
-    let id = id.as_str().to_owned();
-
-    let mut clauses = Vec::new();
-    if let Some(read) = read {
-        clauses.push(format!("read {read}"));
-    }
-    if !write_targets.is_empty() {
-        let targets = write_targets
-            .iter()
-            .map(|target| suffix(target.id.as_str()))
-            .collect::<Vec<_>>()
-            .join(", ");
-        clauses.push(format!("write targets {targets}"));
-    }
-    let primary = if clauses.is_empty() {
-        format!("dialect: {id}")
-    } else {
-        format!("dialect: {id} — {}", clauses.join(", "))
-    };
-    let mut carried: Vec<(&str, usize)> = Vec::new();
-    for layer in dialects.iter().skip(1) {
-        let dialect = layer.dialect().as_str();
-        match carried.iter_mut().find(|(seen, _)| *seen == dialect) {
-            Some((_, count)) => *count += 1,
-            None => carried.push((dialect, 1)),
-        }
-    }
-    Ok(std::iter::once(primary)
-        .chain(carried.into_iter().map(|(dialect, count)| match count {
-            1 => format!("dialect: {dialect}"),
-            count => format!("dialect: {dialect} ({count} instances)"),
-        }))
-        .collect())
-}
-
-fn suffix(id: &str) -> &str {
-    id.split_once(':').map_or(id, |(_, rest)| rest)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::dialect_lines;
+    use crate::reporting::dialect_lines;
 
     #[test]
     fn every_classified_layer_gets_a_human_line() {

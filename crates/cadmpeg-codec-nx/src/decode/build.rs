@@ -7,9 +7,10 @@
 
 use super::report::build_geometry_report;
 use super::xt_host::NxXtHost;
-use super::{report::GeometryReportFacts, report_untransferred_streams, Scan};
+use super::{report::GeometryReportFacts, report_untransferred_streams};
 use crate::loss::{project_issue_loss, xt_loss};
 use crate::native::operation::History;
+use crate::scan::Scan;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::dialect::DialectLayers;
 use cadmpeg_core::CodecError;

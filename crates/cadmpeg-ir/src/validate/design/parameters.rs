@@ -3,15 +3,15 @@
 //! the references its expression reads.
 
 use super::expressions::measures;
-use super::records::DesignRecords;
 use crate::design::configuration::{
     DesignConfiguration, ParameterCaches, ParameterOverride, Stated,
 };
 use crate::design::dimension::RefTarget;
-use crate::design::edit::{cache_value, evaluate, Value};
 use crate::design::expr::{Expression, Neutral};
+use crate::design::expr_eval::{cache_value, evaluate, Value};
 use crate::design::ids::ParameterId;
 use crate::design::parameter::{ParameterDefinition, ParameterValue};
+use crate::queries::design::DesignRecords;
 
 pub(super) fn boolean_in<'a>(
     index: &DesignRecords<'a>,

@@ -4,8 +4,9 @@
 use std::ops::Range;
 
 use cadmpeg_core::text::number_length;
-use cadmpeg_ir::design::edit::{self, EvalError};
 use cadmpeg_ir::design::expr::{CanonicalText, Node};
+use cadmpeg_ir::design::expr_eval;
+use cadmpeg_ir::design::expr_eval::EvalError;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
 use cadmpeg_ir::scalar::FiniteReal;
@@ -141,6 +142,16 @@ pub(super) fn stored(parameter: &Value, dimension: Dimension) -> Option<f64> {
     value.is_finite().then_some(value)
 }
 
+/// The value that the expression of `parameter` gives with `history`, or else its stored number.
+pub(super) fn value(parameter: &Value, dimension: Dimension, history: &History) -> Option<f64> {
+    parameter
+        .get("expression")
+        .and_then(Value::as_str)
+        .and_then(|source| evaluate(source, dimension, history).ok())
+        .map(|evaluated| evaluated.value)
+        .or_else(|| stored(parameter, dimension))
+}
+
 pub(super) fn literal(source: &str) -> bool {
     let mut words = source.split_whitespace();
     match (words.next(), words.next(), words.next()) {
@@ -195,7 +206,7 @@ pub(super) fn parse<R: Clone>(
             continue;
         }
         operands += 1;
-        if operands > super::ROWS {
+        if operands > crate::archive::ROWS {
             return Err("the variable expression exceeds the row limit".into());
         }
         if first == '#' {
@@ -251,8 +262,8 @@ pub(super) fn evaluate(
     history: &History,
 ) -> Reading<Evaluated> {
     let tree = parse(source, |name| valued(name, history))?;
-    let value = edit::evaluate(&tree, &mut |parameter: &&Parameter| {
-        Some(edit::Value::Number {
+    let value = expr_eval::evaluate(&tree, &mut |parameter: &&Parameter| {
+        Some(expr_eval::Value::Number {
             value: FiniteReal::new(parameter.value?)?,
             quantity: parameter.dimension.quantity(),
         })
@@ -264,7 +275,7 @@ pub(super) fn evaluate(
         _ => refused(),
     })?;
     let value = match value {
-        edit::Value::Number { value, quantity } if quantity == dimension.quantity() => value.get(),
+        expr_eval::Value::Number { value, quantity } if quantity == dimension.quantity() => value.get(),
         _ => return Err(Refusal::form("the variable expression has unresolved or mismatched units; this expression is not supported yet")),
     };
     let mut dependencies = Vec::new();

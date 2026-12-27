@@ -10,6 +10,7 @@ use crate::design::assembly::{
 };
 use crate::design::decode::joint_motion::JOINT_TYPE_GUID;
 use crate::design::decode::meta::StreamTypes;
+use crate::design::decode::scopes::shared_frames::zeros;
 use crate::layout::assembly_version_five_scope as five;
 use crate::layout::assembly_version_four_connector_prefix as four_connector;
 use crate::layout::assembly_version_four_guid_scope as four_guid;
@@ -400,11 +401,7 @@ struct Fields<'a, 't> {
 
 impl Fields<'_, '_> {
     fn zero(&mut self, count: usize) -> Option<()> {
-        self.view
-            .take(count)?
-            .iter()
-            .all(|byte| *byte == 0)
-            .then_some(())
+        zeros(&mut self.view, count)
     }
 
     fn reference(&mut self) -> Option<u32> {
@@ -522,10 +519,7 @@ fn parse_with_layout(
     if view.take(2)? != [0; 2] {
         return None;
     }
-    view.take(layout.prologue_zeros)?
-        .iter()
-        .all(|byte| *byte == 0)
-        .then_some(())?;
+    zeros(&mut view, layout.prologue_zeros)?;
     let stride = if View::u32_le_at(bytes, view.position().checked_add(9)?) == Some(36) {
         cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN
     } else {

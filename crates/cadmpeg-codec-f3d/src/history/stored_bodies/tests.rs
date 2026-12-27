@@ -5,15 +5,7 @@ use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::topology::{Body, BodyKind};
 
 fn body(id: &str) -> Body {
-    Body {
-        id: BodyId::mint(id).unwrap(),
-        kind: BodyKind::Wire,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    }
+    Body::new(BodyId::mint(id).unwrap(), BodyKind::Wire)
 }
 
 fn solid(id: &str) -> Body {

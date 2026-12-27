@@ -54,6 +54,7 @@ pub(super) struct Out<'a> {
     losses: &'a mut Vec<LossNote>,
     sheet: Sheet,
     expressions: BTreeMap<String, Vec<(String, String)>>,
+    /// Names that an object holds or that the caller gives to a later one.
     names: BTreeSet<String>,
     bodies: Vec<Body>,
     held: BTreeSet<String>,
@@ -120,7 +121,7 @@ impl Out<'_> {
         let base = object_name(base);
         let mut name = base.clone();
         let mut counter = 1;
-        while self.names.contains(&name) {
+        while self.names.contains(&name) || self.builder.has_object(&name) {
             name = format!("{base}{counter:03}");
             counter += 1;
         }
@@ -425,11 +426,13 @@ pub(super) fn exceeds_parametric(ir: &CadIr) -> bool {
             .any(|feature| features::exceeds_parametric(&feature.definition.operation))
 }
 
-/// Write the design history of `ir`, when it has solid features.
+/// Write the design history of `ir`, when it has solid features. No object
+/// takes a name in `reserved`.
 pub(super) fn write(
     ir: &CadIr,
     builder: &mut FcstdDocumentBuilder,
     losses: &mut Vec<LossNote>,
+    reserved: BTreeSet<String>,
 ) -> Result<Option<Written>, CodecError> {
     if !applies(ir) {
         return Ok(None);
@@ -440,7 +443,7 @@ pub(super) fn write(
         losses,
         sheet: Sheet::default(),
         expressions: BTreeMap::new(),
-        names: BTreeSet::new(),
+        names: reserved,
         bodies: Vec::new(),
         held: BTreeSet::new(),
     };

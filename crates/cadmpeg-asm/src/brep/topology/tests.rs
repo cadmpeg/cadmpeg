@@ -5,7 +5,8 @@ use crate::brep::dense::{
     DenseEmit, IdCache, ReachableBits, RecordTableView, VisitedMarks, R_COEDGE, R_FACE,
 };
 use crate::brep::records::WireMembers;
-use crate::brep::{AsmBrep, Carriers, DecodePurpose, FastMap, FastSet, Reachable};
+use crate::brep::{AsmBrep, Carriers, DecodePurpose, Reachable};
+use crate::fast_hash::{FastMap, FastSet};
 use crate::kernel_header::RefWidth;
 use crate::nurbs;
 use crate::nurbs::proc_surface::DecodedProceduralSurfaceDefinition;
@@ -1533,11 +1534,25 @@ fn a_fit_without_a_surface_pair_states_its_distance_from_the_parameter_curve() {
         Token::True,
         Token::Double(turn),
         Token::Enum(1),
-        Token::Ident("plane".into()),
-        Token::Position([0.0, 0.0, 0.0]),
-        Token::Vector3([0.0, 0.0, 1.0]),
-        Token::Vector3([1.0, 0.0, 0.0]),
-        Token::False,
+        Token::Ident("spline".into()),
+        Token::Ident("nubs".into()),
+        Token::Long(1),
+        Token::Long(1),
+        Token::Enum(0),
+        Token::Enum(0),
+        Token::Enum(0),
+        Token::Enum(0),
+        Token::Long(2),
+        Token::Long(2),
+    ];
+    // A flat patch whose parameters are its own x and y.
+    for bound in [-20.0, 20.0, -20.0, 20.0] {
+        tokens.extend([Token::Double(bound), Token::Long(1)]);
+    }
+    for (y, x) in [(-20.0, -20.0), (-20.0, 20.0), (20.0, -20.0), (20.0, 20.0)] {
+        tokens.extend([x, y, 0.0].map(Token::Double));
+    }
+    tokens.extend([
         Token::False,
         Token::False,
         Token::False,
@@ -1547,7 +1562,7 @@ fn a_fit_without_a_surface_pair_states_its_distance_from_the_parameter_curve() {
         Token::Long(1),
         Token::Enum(0),
         Token::Long(i64::from(SEGMENTS) + 1),
-    ];
+    ]);
     let angles: Vec<f64> = (0..=SEGMENTS)
         .map(|index| turn * f64::from(index) / f64::from(SEGMENTS))
         .collect();

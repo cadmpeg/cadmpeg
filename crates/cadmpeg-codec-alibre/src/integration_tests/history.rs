@@ -809,10 +809,9 @@ fn a_sheet_metal_radius_is_an_equation_of_the_thickness() {
     };
     assert_eq!(
         **first,
-        Node::Reference(ParameterRef {
-            target: RefTarget::Parameter(thickness.id.clone()),
-            through: None
-        })
+        Node::Reference(ParameterRef::new(RefTarget::Parameter(
+            thickness.id.clone()
+        )))
     );
     assert!(matches!(
         rest.as_slice(),
@@ -874,10 +873,10 @@ pub(super) mod synthetic {
     use cadmpeg_ir::ids::ProductDefinitionId;
 
     use super::*;
-    use crate::history::{
-        Curve, End, Feature, Frame, History, Operation, Parameter, ParameterKind, Primitive,
-        Sketch, Support,
-    };
+    use crate::frame::Frame;
+    use crate::history::{End, Feature, History, Operation, Parameter};
+    use crate::sketch::{Curve, Primitive, Sketch, Support};
+    use crate::units::ParameterKind;
 
     fn frame() -> Frame {
         Frame {

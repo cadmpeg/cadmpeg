@@ -15,6 +15,7 @@ pub(crate) mod shading;
 pub(crate) mod texture;
 pub(crate) mod xform;
 
+use crate::color::ColorSpace;
 use std::collections::BTreeSet;
 
 use cadmpeg_ir::unknown::part::Cause;
@@ -76,17 +77,26 @@ fn read_attribute<T>(
     taken
 }
 
+/// The one value of `value`, which is no array.
+pub(crate) fn one<T: Clone>(value: &Typed, components: fn(&Typed) -> Option<&[T]>) -> Option<T> {
+    match components(value) {
+        Some([one]) if !value.array => Some(one.clone()),
+        _ => None,
+    }
+}
+
+fn scalar<T: Clone>(
+    prim: &Prim<'_>,
+    name: &str,
+    issues: &mut Issues,
+    expected: &str,
+    components: fn(&Typed) -> Option<&[T]>,
+) -> Option<T> {
+    read_attribute(prim, name, issues, expected, |value| one(value, components))
+}
+
 pub(crate) fn token(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Option<String> {
-    read_attribute(
-        prim,
-        name,
-        issues,
-        "expected one token",
-        |value| match value.texts() {
-            Some([text]) if !value.array => Some(text.clone()),
-            _ => None,
-        },
-    )
+    scalar(prim, name, issues, "expected one token", Typed::texts)
 }
 
 pub(crate) fn tokens(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Option<Vec<String>> {
@@ -96,16 +106,7 @@ pub(crate) fn tokens(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Option
 }
 
 pub(crate) fn integer(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Option<i128> {
-    read_attribute(
-        prim,
-        name,
-        issues,
-        "expected one integer",
-        |value| match value.integers() {
-            Some([number]) if !value.array => Some(*number),
-            _ => None,
-        },
-    )
+    scalar(prim, name, issues, "expected one integer", Typed::integers)
 }
 
 pub(crate) fn integers(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Option<Vec<i128>> {
@@ -133,16 +134,11 @@ pub(crate) fn integer_tuples(
 }
 
 pub(crate) fn boolean(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Option<bool> {
-    read_attribute(
-        prim,
-        name,
-        issues,
-        "expected one bool",
-        |value| match value.bools() {
-            Some([flag]) if !value.array => Some(*flag),
-            _ => None,
-        },
-    )
+    scalar(prim, name, issues, "expected one bool", Typed::bools)
+}
+
+pub(crate) fn real(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Option<f64> {
+    scalar(prim, name, issues, "expected one real", Typed::reals)
 }
 
 pub(crate) fn reals(
@@ -187,6 +183,48 @@ pub(crate) fn vectors3(prim: &Prim<'_>, name: &str, issues: &mut Issues) -> Opti
 
 pub(crate) fn index(value: i128) -> Option<usize> {
     usize::try_from(value).ok()
+}
+
+pub(crate) fn color_space(
+    stage: &crate::stage::Stage<'_>,
+    prim: &crate::stage::Prim<'_>,
+    attribute: &str,
+    issues: &mut crate::schema::Issues,
+) -> ColorSpace {
+    let authored = if prim.attribute_metadata(attribute, "colorSpace").is_some() {
+        prim.attribute_metadata_text(attribute, "colorSpace")
+            .map(str::to_owned)
+            .or_else(|| Some("unknown".to_owned()))
+    } else {
+        None
+    };
+    let space = authored.or_else(|| {
+        let mut current = Some(prim);
+        while let Some(owner) = current {
+            if owner.api_schemas().contains("ColorSpaceAPI") {
+                if let Some(name) = crate::schema::token(owner, "colorSpace:name", issues)
+                    .filter(|name| !name.is_empty())
+                {
+                    return Some(name);
+                }
+            }
+            current = owner.parent.and_then(|parent| stage.prims.get(parent));
+        }
+        None
+    });
+    let space = match space.as_deref().unwrap_or("") {
+        "" | "lin_rec709_scene" | "lin_rec709" | "lin_srgb" | "raw" | "data" | "identity" => {
+            ColorSpace::Linear
+        }
+        "srgb_rec709_scene" | "srgb_rec709_display" | "srgb_texture" | "sRGB" => ColorSpace::Srgb,
+        _ => ColorSpace::Unsupported,
+    };
+    if space == ColorSpace::Unsupported {
+        issues
+            .color_spaces
+            .insert(format!("{}.{attribute}", prim.path));
+    }
+    space
 }
 
 #[cfg(test)]

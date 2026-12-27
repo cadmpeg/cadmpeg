@@ -3,15 +3,12 @@
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::dressup::{Offset, OffsetResult, OffsetSet};
 use cadmpeg_ir::design::ops::surface::{Extend, ExtendLimit, ExtendMethod};
-use cadmpeg_ir::design::options::{
-    Boolean, BooleanOp, NativeOptions, SheetOutput, Solidify, Targets,
-};
+use cadmpeg_ir::design::options::{Boolean, BooleanOp, SheetOutput, Solidify, Targets};
 use cadmpeg_ir::design::selection::Anchor;
 use cadmpeg_ir::scalar::Length;
 
 use super::{bound, picks, signed, targets, Context, Fallback, Source};
 use crate::loss::OnshapeLossCode;
-use crate::reader::features;
 use crate::reader::refusal::Reading;
 
 pub(super) fn boolean(source: &Source<'_>, word: Option<&str>) -> Reading<Boolean> {
@@ -38,11 +35,12 @@ fn output(boolean: Boolean) -> SheetOutput {
     SheetOutput {
         solid: Some(Solidify::Sheet),
         boolean: Some(boolean),
+        ..SheetOutput::new()
     }
 }
 
 pub(super) fn offset(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {
-    let reversed = flag(source, "oppositeDirection")?;
+    let reversed = source.required_flag("oppositeDirection")?;
     let distance = signed(
         source,
         "offset",
@@ -56,23 +54,19 @@ pub(super) fn offset(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<
     )?;
     Ok(FeatureOperation::Offset(Box::new(Offset {
         sets: vec![OffsetSet {
-            faces: picks::selected_in(
+            distance: Some(distance),
+            ..OffsetSet::new(picks::selected_in(
                 source,
                 "surfacesAndFaces",
                 context.state(source).as_deref(),
-            )?,
-            distance: Some(distance),
+            )?)
         }],
-        result: OffsetResult::Copy(output(Boolean::NewBody)),
-        join: None,
-        face_meeting: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..Offset::new(OffsetResult::Copy(output(Boolean::NewBody)))
     })))
 }
 
 pub(super) fn extend(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {
-    if flag(source, "oppositeDirection")? || flag(source, "maintainCurvature")? {
+    if source.required_flag("oppositeDirection")? || source.required_flag("maintainCurvature")? {
         return Err(
             "extension reversal or curvature continuation has no admitted sheet extension form"
                 .into(),
@@ -93,11 +87,10 @@ pub(super) fn extend(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<
     if distance.get() <= 0.0 {
         return Err("extendDistance must be positive".into());
     }
-    let tangent = flag(source, "tangentPropagation")?;
+    let tangent = source.required_flag("tangentPropagation")?;
     let ids = picks::references(source, "entities")?;
     let seeds = picks::edge_picks(source, "entities", &ids, None)?;
     Ok(FeatureOperation::Extend(Box::new(Extend {
-        edges: picks::blend(seeds, tangent, Vec::new())?,
         limit: Some(ExtendLimit::Distance(bound(
             context.owned(source, "ExtendDistance"),
             distance,
@@ -107,15 +100,8 @@ pub(super) fn extend(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<
             op: BooleanOp::Sew,
             targets: Some(Targets::unread(Anchor::Input)),
         })),
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..Extend::new(picks::blend(seeds, tangent, Vec::new())?)
     })))
-}
-
-fn flag(source: &Source<'_>, key: &'static str) -> Reading<bool> {
-    let value = features::required_boolean(source.record, key)?;
-    source.usage.account(&[key]);
-    Ok(value)
 }
 
 pub(super) fn native(source: &Source<'_>) -> Fallback {

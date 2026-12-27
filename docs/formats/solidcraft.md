@@ -42,7 +42,8 @@ carries no meaning.
 | `{"format":"solvecraft-container/1"}` | A design container, version 1, with the draft marker. |
 | `{"format":"solidcraft-container/1","content":"drawing"}` | A drawing container, version 1. |
 
-Any other marker comes from a later container version.
+Any other marker comes from a later container version. A marker whose data does
+not expand leaves the version unknown; the decoder still reads the other members.
 
 ### 2.2 Blobs
 
@@ -150,7 +151,7 @@ changes after format `N` that the writing build applied.
 | `name` | The design name. |
 | `units` | The length unit, `mm` by default. |
 | `params` | The parameter table: records with `name`, `expr`, `unit`, and `model`. |
-| `features` | The feature timeline, in order. Each record has `id`, `name`, `suppressed`, and a `type` tag. |
+| `features` | The feature timeline, in order. Each record has `id`, `name`, `suppressed`, and a `type` tag. CADIR decision: the first record with an `id` keeps it, and `solidcraft/history.features-undecoded` names each later record that repeats it. |
 | `next_id` | An identifier counter. Readers compute it from the records. |
 | `next_component_color_index` | A color-index counter for new components. Readers compute it from the component records. |
 | `timeline_groups` | Display groupings of timeline feature ids; contiguous unparented non-crossing groups decode as timeline folders. |
@@ -173,7 +174,8 @@ separator. `%` is the remainder, and two operands side by side multiply
 (`2 width`). A leading `=` marks a formula and is not part of it, and a
 definition `name = expression` is worth its expression. A parameter's value
 is its `expr` in its `unit`; a `model` parameter was made by a dimension or a
-feature.
+feature. CADIR decision: a compound expression over parameters in a field of
+a feature is a parameter that the feature owns.
 
 ### 3.4 Sketches
 
@@ -197,14 +199,18 @@ vanishes at both ends, and each span is a cubic Bézier piece. With
 `pts`. A line marked `infinite` has no ends: it passes through its two
 points, and the decoder keeps such a point only where another curve or a
 constraint refers to it. A curve marked `construction`, `centerline`, or
-`infinite` bounds no profile.
+`infinite` bounds no profile. The distance from `c` to `a` is the radius of an
+`arc`. CADIR decision: an arc whose `b` is more than 1e-5 mm off that circle has
+no sketch entity.
 
 ### 3.5 Operations
 
 An `extrude` sweeps the profiles of its `sketch` along the sketch normal.
 Its `extent` has a `distance`, a `direction` (`positive`, `negative`, or
 `symmetric`), and optionally `distance2` (the other side), `start_offset`,
-`through_all`, `to`, and `from`. A symmetric distance is the travel to each
+`through_all`, `through_all2` (the other side), `to`, and `from`.
+An extent with `to2`, `to_offset2`, or `symmetric_offset` stays a native
+operation. A symmetric distance is the travel to each
 side under the `legacy_per_side` convention, and the total travel under
 `total_distance`. A negative distance reverses the side. The `start_offset`
 is along the sketch normal, whatever the `direction`. A `taper` slopes the
@@ -223,20 +229,28 @@ normal: the rotation axis is the axis or its reverse, whichever turns the
 profile's centre toward the normal. Only the curves that bound the chosen
 profiles count for this centre. The decoder keeps the axis where the centre
 lies on it. A negative `angle` without `angle2` turns the profile against the
-normal.
+normal. CADIR decision: an angle within 1e-9 rad of a full turn is a full turn.
 
 A `box` has a `corner`, a `length`, a `width`, and a `height` along x, y,
 and z, centred on the corner when `centred`. A `cylinder` and a `cone`
 stand on `base` along `axis` with a `radius` (and a `top_radius`) and a
 `height`. A `sphere` has a `center` and a `radius`, and a `torus` a
 `center`, a `major`, and a `minor` radius about +Z. The `operation` of each
-is `new_body`, `join`, `cut`, or `intersect`.
+is `new_body`, `join`, `cut`, or `intersect`. `targets`, or the older
+`participants`, names the bodies on which an operation other than `new_body`
+acts, and `["*"]` names none. CADIR decision: a list with a name that no earlier
+feature makes keeps its names as native text, and
+`solidcraft/history.selection-unread` counts it.
 
 A pick is a model point that snaps to the nearest edge or face on each
 evaluation. A `fillet` rounds the `edges` it picks by `radius` (a chord
 width when its `style` is `chord`); a `chamfer` cuts them by `distance`
 and `distance2` or `angle`. `edge_names` and `face_names` hold the
-persistent names of the picked topology. A `shell` opens the `faces` it
+persistent names of the picked topology, one for each pick. CADIR decision:
+a pick whose name reads is the named face, or the edge between the two faces
+of its name. An operand with a name that does not read keeps its picks and
+names as native text, and `solidcraft/history.selection-unread` counts it.
+A `shell` opens the `faces` it
 picks and leaves a wall of `thickness` `inside`, `outside`, or `both`. An
 `offset_face` moves the picked faces along their normals by `distance`.
 
@@ -246,14 +260,30 @@ about `rotate_axis` through `origin`, or copies them when `copy`. A
 `tools` into its `target`. A `scale` scales its `bodies` about `origin` by
 `factor`, or by `factors` per axis.
 
+A `hole` cuts a bore of `diameter` and `depth` at `position` along
+`direction`. The `hole` record gives its `type`: `simple`, `drilled`,
+`counterbore` (`cb_diameter`, `cb_depth`), or `countersink` (`cs_diameter`,
+`cs_angle`). A `tip_angle` adds a drill point below the bore of each type.
+`face_names` names the face on which the hole starts, and `body` the body
+that it cuts. A `body` that does not read stays as native text. A hole does not
+keep a face name that does not read: it then states no start face.
+`solidcraft/history.selection-unread` counts both. A thread `designation` of `M`
+and a size is metric. A hole with another field stays
+a native operation.
+
 A `pattern` repeats its `features`, or its `bodies`: `rectangular` along
 `dir1` and `dir2` by `count` and `spacing`, `circular` about `axis` through
 `origin` over a total `angle` (a full turn spreads the copies evenly), or
-along a sketch `path`. An `alignment` of `right` places the copies along
+along a sketch `path`. The `spacing` is the step between two copies. In a
+rectangular pattern whose `distance1` or `distance2` is `count_extent`, the
+`extent1` or `extent2` is the length of the whole run instead, and the
+`spacing` of a path pattern with a true `extent` is also the whole length. An
+`alignment` of `right` places the copies along
 the direction, `left` against it, and `center` alternately on both sides;
-`reversed` turns the direction round. A `mirror` reflects its `features`
-or `bodies` in its `plane`. A `sweep` moves a profile of its `sketch`
-along the `path` curves of `path_sketch`; a `loft` blends the profiles of
+`reversed` turns the direction round. With `center`, the decoder reads the count
+of a rectangular run as the copies on each side, and the count of a circular
+pattern as all copies. A `mirror` reflects its `features` or `bodies` in its
+`plane`. A `sweep` moves a profile of its `sketch` along the `path` curves of `path_sketch`; a `loft` blends the profiles of
 its `sections`. A `coil` sweeps a `circular` or `square` section of
 `section_size` along a helix of `diameter`, `pitch`, and `turns` about
 `axis` from `base`, right-handed unless `clockwise`. A `construction_axis` of
@@ -277,7 +307,9 @@ millimetres or radians and, when it drives one, the `param` that holds it:
 `line_angle` (from sketch +X), `angle` (counterclockwise from `a` to `b`,
 plus a half turn when `flip`), `radius`, `diameter`, and the circle, slot,
 arc, and offset dimensions. A `driven` dimension measures and does not
-constrain. Two curves that index one point share it, and two points at one
+constrain. The decoder reads a positive `distance_x` or `distance_y` from the
+lower point to the upper one, and a negative one as the difference from `p` to
+`q`. Two curves that index one point share it, and two points at one
 place are not joined: only a `coincident` constraint keeps them together.
 
 ### 3.7 Components and joints
@@ -320,8 +352,10 @@ CADIR decision: the offset of a joint is `offset_xy`, `offset` and `angle` as
 stored, with or without `flip`. A CADIR limit is measured from where the two
 frames meet, so it is the stored range plus `offset` for a distance and plus
 `angle` for an angle. The values are the native options `angle` and `distance`,
-as stored. A limit with one side has no record, so a joint with one is not
-written. A joint that states no sense is written in the sense in which the
+as stored. A limit with one side has no record, and neither has a limit of a
+motion that the joint does not leave. The writer states the joint without such
+a limit, and reports a joint option or limit without a record with
+`solidcraft/writer.joint-option-omitted`. A joint that states no sense is written in the sense in which the
 placed frames lie.
 
 CADIR decision: a joint names an occurrence and not its copy, so a joint on an
@@ -347,8 +381,15 @@ face's persistent `name`, and the `look`. The model cache's `names` records
 list each body's face names in face order.
 
 `opacity` is in `[0, 1]`. CADIR decision: a look whose `opacity` is outside
-that interval keeps its colour and is read as opaque, and
-`solidcraft/appearance.opacity-unread` names it.
+that interval or is not a number keeps its colour and is read as opaque, and
+`solidcraft/appearance.opacity-unread` names it. Each numeric field of `pbr`
+is a property of the appearance. Another field stays in the retained section,
+and `solidcraft/appearance.parameter-unread` names it. A look whose body or
+face the decode does not hold, or whose `color` does not read, also stays there, and
+`solidcraft/appearance.look-unplaced` names it. The writer states the look of
+a face by the persistent name of the face. It omits the look of a body or face
+that no written feature names, and reports
+`solidcraft/writer.look-omitted`.
 
 ### 3.9 Presentation and application data
 
@@ -376,6 +417,8 @@ member `image_blob` of a container or the base64 `data` of plain JSON, and
 little-endian words, then x, y, z per point as f32 and, when flagged, r, g, b
 per point as bytes. The points are millimetres from the cloud's `origin`,
 and its `transform`, a 4 by 4 row-major matrix, moves them into the design.
+A cloud whose `transform` is not affine is not decoded. Colours that are not
+three bytes for each point are left out.
 
 ### 3.10 Earlier formats
 

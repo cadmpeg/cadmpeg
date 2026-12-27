@@ -2,6 +2,7 @@ use crate::assemble::circle_parameter_range_from_surface_branch;
 use crate::assemble::ordered_range;
 use crate::assemble::rational_pcurve_arc;
 use crate::families::b2::records::B2OwnerReferenceEncoding;
+use crate::families::owner_numeric_tail::CatiaOwnerNumericTail;
 use crate::families::standard::decode::associate_standard_freeform_e5_surfaces;
 use crate::families::standard::decode::edge_geometry::build_standard_edge_curve;
 use crate::families::standard::decode::edge_geometry::standard_analytic_curve_parameter_range;
@@ -23,7 +24,6 @@ use crate::families::standard::records::StandardCurveSupport;
 use crate::families::standard::records::StandardFaceBounds;
 use crate::families::standard::records::StandardSurfaceRecord;
 use crate::families::standard::topology::StandardTopology;
-use crate::native::owner_numeric_tail::CatiaOwnerNumericTail;
 use crate::test_support::test_b5::point;
 use crate::test_support::test_e5::{append_e5_record, e5_d8_rolling_ball_stream, e5_torus_stream};
 use crate::test_support::test_geometry::{circle_curve, xy_plane};
@@ -449,21 +449,17 @@ fn standard_emission_reverses_face_pcurve_range() {
                 None,
             ),
         ]);
-        ir.geometry.surfaces.push(Surface {
-            id: SurfaceId::mint("catia:test:surface#surface-0").expect("identity grammar"),
-            geometry: xy_plane(Point3::new(0.0, 0.0, 0.0)),
-            source_object: None,
-        });
-        ir.geometry.faces.push(Face {
-            id: FaceId::mint("catia:standard:face#0").expect("identity grammar"),
-            shell: ShellId::mint("catia:test:shell#shell-0").expect("identity grammar"),
-            surface: SurfaceId::mint("catia:test:surface#surface-0").expect("identity grammar"),
-            sense: Sense::Forward,
-            loops: cadmpeg_ir::topology::FaceLoops::unspecified(Vec::new()),
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+        ir.geometry.surfaces.push(Surface::new(
+            SurfaceId::mint("catia:test:surface#surface-0").expect("identity grammar"),
+            xy_plane(Point3::new(0.0, 0.0, 0.0)),
+        ));
+        ir.geometry.faces.push(Face::new(
+            FaceId::mint("catia:standard:face#0").expect("identity grammar"),
+            ShellId::mint("catia:test:shell#shell-0").expect("identity grammar"),
+            SurfaceId::mint("catia:test:surface#surface-0").expect("identity grammar"),
+            Sense::Forward,
+            cadmpeg_ir::topology::FaceLoops::unspecified(Vec::new()),
+        ));
         let bindings = [(
             SurfaceId::mint("catia:test:surface#surface-0").expect("identity grammar"),
             false,
@@ -484,7 +480,7 @@ fn standard_emission_reverses_face_pcurve_range() {
         .expect("closed topology");
         let mut annotations = AnnotationBuilder::new();
         crate::test_support::with_service_context(|ctx| {
-            let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
+            let mut admission = crate::admission::FamilyEntityAdmission::new(ctx);
             emit_standard_topology(
                 ctx,
                 crate::families::standard::decode::EmitStandardTopologyInputs {
@@ -546,30 +542,21 @@ fn standard_planar_solid_emission_preserves_native_face_sense() {
         ));
     }
     let surface_id = SurfaceId::mint("catia:test:surface#0").expect("fixture surface id");
-    ir.geometry.surfaces.push(Surface {
-        id: surface_id.clone(),
-        geometry: xy_plane(Point3::new(0.0, 0.0, 0.0)),
-        source_object: None,
-    });
-    ir.geometry.bodies.push(Body {
-        id: BodyId::mint("catia:test:body#0").expect("fixture body id"),
-        kind: BodyKind::Solid,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
-    ir.geometry.faces.push(Face {
-        id: FaceId::mint("catia:standard:face#0").expect("fixture face id"),
-        shell: ShellId::mint("catia:test:shell#0").expect("fixture shell id"),
-        surface: surface_id.clone(),
-        sense: Sense::Reversed,
-        loops: cadmpeg_ir::topology::FaceLoops::unspecified(Vec::new()),
-        name: None,
-        color: None,
-        tolerance: None,
-    });
+    ir.geometry.surfaces.push(Surface::new(
+        surface_id.clone(),
+        xy_plane(Point3::new(0.0, 0.0, 0.0)),
+    ));
+    ir.geometry.bodies.push(Body::new(
+        BodyId::mint("catia:test:body#0").expect("fixture body id"),
+        BodyKind::Solid,
+    ));
+    ir.geometry.faces.push(Face::new(
+        FaceId::mint("catia:standard:face#0").expect("fixture face id"),
+        ShellId::mint("catia:test:shell#0").expect("fixture shell id"),
+        surface_id.clone(),
+        Sense::Reversed,
+        cadmpeg_ir::topology::FaceLoops::unspecified(Vec::new()),
+    ));
     let supports = [1, 2, 3].map(|tag| StandardCurveSupport {
         pos: 0,
         tag,
@@ -599,7 +586,7 @@ fn standard_planar_solid_emission_preserves_native_face_sense() {
                 limit_curve_bindings: &[None; 3],
                 limit_curves: &[],
                 refusal: &mut crate::nurbs::LaneRefusals::new(),
-                admission: &mut crate::families::FamilyEntityAdmission::new(ctx),
+                admission: &mut crate::admission::FamilyEntityAdmission::new(ctx),
             },
         )
     })

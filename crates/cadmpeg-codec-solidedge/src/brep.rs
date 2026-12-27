@@ -11,31 +11,42 @@ use cadmpeg_ir::eval::degree_one::DegreeOneSpline;
 use cadmpeg_ir::eval::edge_range::{
     closure, directed_range, model_curve_period, vertex_parameters,
 };
-use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata};
+use cadmpeg_ir::geometry::procedural_curves::{DirectedParameterRange, ProceduralCurveDefinition};
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::ids::{
-    BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PointId, ProceduralCurveId, RegionId,
-    ShellId, SurfaceId, VertexId,
+    BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, ProceduralCurveId,
+    RegionId, ShellId, SurfaceId, VertexId,
 };
 use cadmpeg_ir::index::StandardIndex;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::scalar::{Magnification, PositiveLength};
+use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary,
-    LoopRing, Point, Region, RegionUnstated, Sense, Shell, Unstated, Vertex,
+    LoopRing, PcurveUse, Point, Region, RegionUnstated, Sense, Shell, Unstated, Vertex,
 };
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::{CadIr, SourceProvenance, StreamName};
 use cadmpeg_parasolid::precision;
 use cadmpeg_parasolid::records::primary::Node;
 use cadmpeg_parasolid::records::{node_type as kind, PrimaryRecords};
-use cadmpeg_parasolid::xt::project::ends_along_curve;
+use cadmpeg_parasolid::xt::carrier::geometry_work::{
+    GeometryWorkBudget, MAX_FIN_PCURVE_CHECK_GEOMETRY_WORK,
+};
+use cadmpeg_parasolid::xt::carrier::pcurves::pcurve_matches_edge_range_with_index_and_budget;
+use cadmpeg_parasolid::xt::driver::stored_body_kind;
+use cadmpeg_parasolid::xt::project::{
+    classify_body_kinds, ends_along_curve, snap_pcurve_use_range, traverses_closed_curve_once,
+};
 
-use crate::geometry::{self, Nodes};
+use crate::carrier;
+use crate::carrier::Nodes;
+use crate::geometry;
 use crate::loss::SolidEdgeLossCode;
+use crate::units::MM_PER_M;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::{dropped_with, Cause, GivenUpRecord};
 
@@ -43,8 +54,6 @@ mod surface_carriers;
 use surface_carriers::{
     construction_surface, drop_unused_surfaces, spun_lineage, spun_surface, CarrierSource,
 };
-
-const MM_PER_METRE: f64 = Magnification::MILLIMETERS_PER_METER.get();
 
 const UNSAMPLED: &str =
     "a tolerant edge's parameter-space curve does not sample to a model-space carrier";
@@ -60,7 +69,7 @@ macro_rules! ids {
 ids! { body_id: BodyId, "body"; region_id: RegionId, "region"; shell_id: ShellId, "shell";
 face_id: FaceId, "face"; loop_id: LoopId, "loop"; coedge_id: CoedgeId, "coedge";
 edge_id: EdgeId, "edge"; vertex_id: VertexId, "vertex"; point_id: PointId, "point";
-curve_id: CurveId, "curve"; construction_id: ProceduralCurveId, "curve-construction"; surface_id: SurfaceId, "surface"; }
+curve_id: CurveId, "curve"; pcurve_id: PcurveId, "pcurve"; construction_id: ProceduralCurveId, "curve-construction"; surface_id: SurfaceId, "surface"; }
 
 fn resolved_surface(nodes: &Nodes<'_>, stream: u32, mut index: u32) -> SurfaceId {
     if nodes
@@ -90,6 +99,23 @@ struct Emitted {
     surfaces: BTreeMap<SurfaceId, usize>,
     surface_count: usize,
     points: BTreeSet<PointId>,
+    /// The vertices and the tolerance of the first edge on each intersection
+    /// curve.
+    ends: BTreeMap<u32, (Option<[Point3; 2]>, f64)>,
+    fit_tolerances: BTreeMap<CurveId, f64>,
+    departures: BTreeMap<CurveId, f64>,
+    /// The refined charts of the edge curves that have a support without a
+    /// solved carrier, keyed by curve node.
+    model_charts: BTreeMap<u32, crate::trace::Traced>,
+    constructions: Vec<ChartConstruction>,
+}
+
+/// The construction of an emitted chart curve. It is admitted when the
+/// surfaces of its supports are stated.
+struct ChartConstruction {
+    curve: CurveId,
+    supports: [u32; 2],
+    construction: cadmpeg_ir::geometry::ProceduralCurve,
 }
 
 impl Emitted {
@@ -107,11 +133,11 @@ impl Emitted {
         ir.geometry.surfaces.get(*self.surfaces.get(id)?)
     }
 
-    fn push_curve(&mut self, ir: &mut CadIr, curve: Curve) {
-        self.curves
-            .insert(curve.id.clone(), ir.geometry.curves.len());
-        ir.geometry.curves.push(curve);
+    fn push_curve(&mut self, ir: &mut CadIr, id: CurveId, geometry: CurveGeometry) {
+        self.curves.insert(id.clone(), ir.geometry.curves.len());
+        ir.geometry.curves.push(Curve::new(id, geometry));
     }
+
     fn curve<'ir>(&self, ir: &'ir CadIr, id: &CurveId) -> Option<&'ir Curve> {
         ir.geometry.curves.get(*self.curves.get(id)?)
     }
@@ -310,7 +336,7 @@ fn tolerance(node: Node<'_>, losses: &mut Vec<LossNote>) -> Option<PositiveLengt
     if raw == Some(0.0) {
         return None;
     }
-    let value = raw.and_then(|value| PositiveLength::new(value * MM_PER_METRE));
+    let value = raw.and_then(|value| PositiveLength::new(value * MM_PER_M));
     if value.is_none() {
         losses.push(
             SolidEdgeLossCode::TopologyToleranceInvalid
@@ -339,11 +365,7 @@ fn vertex_position(nodes: &Nodes<'_>, vertex: u32) -> Option<Point3> {
 fn vertex_point(nodes: &Nodes<'_>, vertex: u32) -> Option<FinitePoint3> {
     let point = nodes.get(&ptr(*nodes.get(&vertex)?, "point")?)?;
     let [x, y, z] = point.vector("pvec")?;
-    FinitePoint3::new(Point3::new(
-        x * MM_PER_METRE,
-        y * MM_PER_METRE,
-        z * MM_PER_METRE,
-    ))
+    FinitePoint3::new(Point3::new(x * MM_PER_M, y * MM_PER_M, z * MM_PER_M))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -424,6 +446,9 @@ struct EdgeRead {
     fin: u32,
     curve: Option<u32>,
     curve_unresolved: bool,
+    /// The limits, in ascending order, of the trim that bounds a vertexless
+    /// edge.
+    ring: Option<[f64; 2]>,
 }
 
 type EdgeReads = BTreeMap<u32, Result<EdgeRead, Unread>>;
@@ -536,12 +561,37 @@ fn read_edge(nodes: &Nodes<'_>, edge: u32) -> Result<EdgeRead, Unread> {
             }
         });
     }
+    let ring = match curve.and_then(|index| nodes.get(&index)) {
+        Some(curve) if endpoints.is_none() => ring_limits(nodes, *curve)?,
+        _ => None,
+    };
     Ok(EdgeRead {
+        ring,
         fin: first.index(),
         endpoints,
         curve,
         curve_unresolved: named.is_some() && curve.is_none(),
     })
+}
+
+fn ring_limits<'a>(nodes: &Nodes<'a>, curve: Node<'a>) -> Result<Option<[f64; 2]>, Unread> {
+    let Some(limits) = geometry::trim_limits(curve) else {
+        return Ok(None);
+    };
+    let basis = geometry::trim_basis(nodes, curve);
+    if !matches!(basis.kind(), kind::CIRCLE | kind::ELLIPSE | kind::B_CURVE) {
+        return Ok(None);
+    }
+    let once = geometry::curve(nodes, basis)
+        .as_ref()
+        .and_then(CurveGeometry::solved)
+        .and_then(|solved| traverses_closed_curve_once(solved, limits));
+    if once == Some(false) {
+        return Err(broken(
+            "vertexless edge has a range that does not traverse its closed curve once",
+        ));
+    }
+    Ok(once.map(|_| crate::sp_curve::ascending(limits)))
 }
 
 struct RingFin {
@@ -649,6 +699,7 @@ pub(crate) fn project(
     let mut ir = CadIr::empty();
     let mut selected_shells = BTreeMap::new();
     let mut stored_resolutions = BTreeMap::new();
+    let mut stated_kinds = Vec::new();
     let mut keys = BTreeMap::new();
     let mut design_bodies = Vec::new();
     let mut design = 0_usize;
@@ -677,19 +728,8 @@ pub(crate) fn project(
     {
         let current_body_id = body_id(stream, body.index());
         stored_resolutions.insert(current_body_id.clone(), body.real("res_linear"));
-        let body_kind = match body.byte("body_type") {
-            Some(1) => BodyKind::Solid,
-            Some(2) => BodyKind::Wire,
-            Some(3) => BodyKind::Sheet,
-            Some(6) => BodyKind::General,
-            _ => {
-                losses.push(
-                    SolidEdgeLossCode::BodyKindAssumed
-                        .note("unknown body kind uses general topology"),
-                );
-                BodyKind::General
-            }
-        };
+        let body_kind = body.byte("body_type").and_then(stored_body_kind);
+        stated_kinds.push(body_kind);
         if ptr(body, "ref_instance").is_some() {
             losses.push(SolidEdgeLossCode::BodyPlacementUnread.note(
                 "a body names an instance whose transform is not read; the body keeps the coordinates of its partition",
@@ -763,13 +803,9 @@ pub(crate) fn project(
             )));
         }
         ir.geometry.bodies.push(Body {
-            id: current_body_id,
-            kind: body_kind,
-            transform: None,
             name,
-            color: None,
             visible: entry.map(|entry| entry.displayed),
-            unstated: None,
+            ..Body::new(current_body_id, body_kind.unwrap_or(BodyKind::General))
         });
         let mut candidates = Vec::new();
         for region in body_regions.remove(&body.index()).unwrap_or_default() {
@@ -896,6 +932,11 @@ pub(crate) fn project(
             if let Some(&existing) = face_shells.get(&face) {
                 if existing != shell_index {
                     face_shell_collision = true;
+                    partial_shells.insert(shell_id(stream, shell_index));
+                    losses.push(SolidEdgeLossCode::RegionFacesUntransferred.note(format!(
+                        "partition {stream} FACE {face} is listed by shell {existing} and shell \
+                         {shell_index}; shell {shell_index} omits the shared face"
+                    )));
                 }
             } else {
                 face_shells.insert(face, shell_index);
@@ -920,8 +961,6 @@ pub(crate) fn project(
         }
     }
     let mut edges = BTreeSet::new();
-    let mut fit_tolerances: BTreeMap<CurveId, f64> = BTreeMap::new();
-    let mut departures: BTreeMap<CurveId, f64> = BTreeMap::new();
     ir.tolerances = precision::part_tolerances(
         stored_resolutions
             .values()
@@ -1085,24 +1124,56 @@ pub(crate) fn project(
         }
     }
     for edge in &edges {
-        if let Some(source) = nodes
-            .get(edge)
-            .and_then(|edge| ptr(*edge, "curve"))
-            .and_then(|curve| nodes.get(&curve))
-            .copied()
-            .map(|curve| geometry::trim_basis(nodes, curve))
-            .filter(|curve| curve.kind() == kind::INTERSECTION)
-        {
-            if let Some(pair) = source.pointer_array::<2>("surface") {
-                supports.extend(
-                    pair.into_iter()
-                        .filter(|index| *index > 1 && nodes.contains_key(index)),
-                );
-            }
+        let (Some(node), Some(Ok(read))) = (nodes.get(edge).copied(), edge_reads.get(edge)) else {
+            continue;
+        };
+        let Some((index, curve)) = read
+            .curve
+            .zip(read.curve.and_then(|curve| nodes.get(&curve)))
+        else {
+            continue;
+        };
+        let source = geometry::trim_basis(nodes, *curve);
+        if source.kind() != kind::INTERSECTION {
+            continue;
         }
+        if let Some(pair) = source.pointer_array::<2>("surface") {
+            supports.extend(
+                pair.into_iter()
+                    .filter(|index| *index > 1 && nodes.contains_key(index)),
+            );
+        }
+        let ends = read.endpoints.and_then(|[start, end]| {
+            Some([vertex_position(nodes, start)?, vertex_position(nodes, end)?])
+        });
+        let ends = if geometry::runs_against_carrier(nodes, *curve) {
+            ends.map(|[start, end]| [end, start])
+        } else {
+            ends
+        };
+        let tolerance = read
+            .endpoints
+            .into_iter()
+            .flatten()
+            .filter_map(|id| nodes.get(&id))
+            .chain(std::iter::once(&node))
+            .filter_map(|node| node.real("tolerance"))
+            .filter(|value| value.is_finite() && *value > 0.0)
+            .map(|value| value * MM_PER_M)
+            .fold(document_linear, f64::max);
+        emitted.ends.entry(index).or_insert((ends, tolerance));
     }
     surfaces.extend(&supports);
-    for surface in surfaces {
+    let mut stated = 0;
+    loop {
+        for construction in &emitted.constructions[stated..] {
+            surfaces.extend(construction.supports);
+            supports.extend(construction.supports);
+        }
+        stated = emitted.constructions.len();
+        let Some(surface) = surfaces.pop_first() else {
+            break;
+        };
         if emitted
             .surface(&ir, &resolved_surface(nodes, stream, surface))
             .is_some()
@@ -1115,11 +1186,10 @@ pub(crate) fn project(
                     "a face names a surface node that does not resolve; its carrier is unknown",
                 ),
             );
-            ir.geometry.surfaces.push(Surface {
-                id: resolved_surface(nodes, stream, surface),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
-                source_object: None,
-            });
+            ir.geometry.surfaces.push(Surface::new(
+                resolved_surface(nodes, stream, surface),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
+            ));
             continue;
         };
         if matches!(
@@ -1138,6 +1208,7 @@ pub(crate) fn project(
         }
         if node.kind() == kind::SPUN_SURF {
             spun_surface(
+                ctx,
                 CarrierSource { nodes, stream },
                 &mut ir,
                 &mut emitted,
@@ -1149,6 +1220,7 @@ pub(crate) fn project(
         }
         if node.kind() == kind::SWEPT_SURF {
             swept_surface(
+                ctx,
                 CarrierSource { nodes, stream },
                 &mut ir,
                 &mut emitted,
@@ -1158,7 +1230,7 @@ pub(crate) fn project(
             )?;
             continue;
         }
-        let geometry = geometry::surface(nodes, node).unwrap_or_else(|| {
+        let geometry = carrier::surface(nodes, node).unwrap_or_else(|| {
             let kind_at = |index: Option<u32>| {
                 index.and_then(|index| nodes.get(&index)).map_or(0, Node::kind)
             };
@@ -1174,22 +1246,20 @@ pub(crate) fn project(
             )));
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None })
         });
-        ir.geometry.surfaces.push(Surface {
-            id: resolved_surface(nodes, stream, surface),
+        ir.geometry.surfaces.push(Surface::new(
+            resolved_surface(nodes, stream, surface),
             geometry,
-            source_object: None,
-        });
+        ));
     }
     for face in &surfaceless {
         losses.push(
             SolidEdgeLossCode::SurfaceUnresolved
                 .note("a face names no surface; its carrier is unknown"),
         );
-        ir.geometry.surfaces.push(Surface {
-            id: surface_id(stream, *face),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
-            source_object: None,
-        });
+        ir.geometry.surfaces.push(Surface::new(
+            surface_id(stream, *face),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
+        ));
     }
     for vertex in vertices {
         let Some(position) = vertex_point(nodes, vertex) else {
@@ -1207,9 +1277,8 @@ pub(crate) fn project(
                 .push(Point::new(point_id(stream, point), position, None));
         }
         ir.geometry.vertices.push(Vertex {
-            id: vertex_id(stream, vertex),
-            point: point_id(stream, point),
             tolerance: tolerance(node, losses),
+            ..Vertex::new(vertex_id(stream, vertex), point_id(stream, point))
         });
     }
     let mut dropped_edges = BTreeSet::new();
@@ -1221,7 +1290,8 @@ pub(crate) fn project(
         &edges,
         &edge_reads,
     )?;
-    let mut admission = cadmpeg_ir::document::procedural::ProceduralAdmission::new(&ir.geometry);
+    emitted.model_charts =
+        refine_model_charts(ctx, &ir, CarrierSource { nodes, stream }, &emitted)?;
     for edge in edges {
         let (Some(node), Some(Ok(read))) = (nodes.get(&edge).copied(), edge_reads.get(&edge))
         else {
@@ -1244,216 +1314,45 @@ pub(crate) fn project(
             if geometry::runs_against_carrier(nodes, source) {
                 endpoints = endpoints.map(|[start, end]| [end, start]);
             }
-            if !emitted.curves.contains_key(&curve_id(stream, curve_index)) {
-                let mut definition = None;
-                let mut reason = "carrier fields are unsupported";
-                let mut projected = geometry::curve(nodes, source);
-                let mut interior_isoline = false;
-                let construction = geometry::trim_basis(nodes, source);
-                if construction.kind() == kind::SP_CURVE {
-                    if let Some(EdgeSample { owner, sampled, .. }) = sampled_edges.remove(&edge) {
-                        fit_tolerances.insert(owner.clone(), sampled.fit_tolerance);
-                        if sampled.departure > document_linear {
-                            departures.insert(owner, sampled.departure);
-                            losses.push(SolidEdgeLossCode::EdgeToleranceWidened.note(
-                                "a sampled edge carrier departs from its support surface by more than the document tolerance; the edge states that departure as its tolerance",
-                            ));
-                        }
-                        projected = Some(CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
-                            sampled.curve,
-                        )));
-                        losses.push(SolidEdgeLossCode::EdgeCarrierSampled.note(
-                            "an edge states its curve in the parameter space of its support surface; the model-space carrier is that curve sampled through the support",
-                        ));
-                    }
-                }
-                let intersection_ends = endpoints.and_then(|ends| {
-                    Some([
-                        vertex_position(nodes, ends[0])?,
-                        vertex_position(nodes, ends[1])?,
-                    ])
-                });
-                let intersection_tolerance = endpoints
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|id| nodes.get(&id))
-                    .chain(std::iter::once(&node))
-                    .filter_map(|node| node.real("tolerance"))
-                    .filter(|value| value.is_finite() && *value > 0.0)
-                    .map(|value| value * MM_PER_METRE)
-                    .fold(document_linear, f64::max);
-                let mut refused = None;
-                let mut refused_isoline = false;
-                if construction.kind() == kind::INTERSECTION {
-                    if let Some(candidate) = &projected {
-                        if !crate::intersection::reaches_vertices(
-                            ctx,
-                            candidate,
-                            intersection_ends,
-                            intersection_tolerance,
-                        )? {
-                            refused = projected.take();
-                        }
-                    }
-                }
-                if projected.is_none() && construction.kind() == kind::INTERSECTION {
-                    projected = crate::intersection::nurbs_isoline(ctx, nodes, construction)?;
-                    if let Some(candidate) = &projected {
-                        if !crate::intersection::reaches_vertices(
-                            ctx,
-                            candidate,
-                            intersection_ends,
-                            intersection_tolerance,
-                        )? {
-                            if refused.is_none() {
-                                refused_isoline = true;
-                                refused = projected.take();
-                            } else {
-                                projected = None;
-                            }
-                        }
-                    }
-                    interior_isoline = projected.is_some();
-                    if interior_isoline {
-                        losses.push(SolidEdgeLossCode::IntersectionNurbsIsolineAssumed.note(
-                            "the unique NURBS isoline contained in the support plane and containing both chart witnesses supplies the intersection branch",
-                        ));
-                    }
-                }
-                if projected.is_none() && construction.kind() == kind::INTERSECTION {
-                    match crate::chart::project(ctx, nodes, construction) {
-                        Ok(mut chart)
-                            if chart.supports.iter().all(|index| nodes.contains_key(index)) =>
-                        {
-                            let owner = curve_id(stream, curve_index);
-                            if let Some(fit) = &chart.fit {
-                                fit_tolerances.insert(owner.clone(), fit.fit_tolerance().get());
-                            }
-                            if let Some((departure, moved)) = crate::trace::conform(
-                                ctx,
-                                nodes,
-                                &mut chart,
-                                endpoints.and_then(|[start, end]| {
-                                    Some([
-                                        vertex_position(nodes, start)?,
-                                        vertex_position(nodes, end)?,
-                                    ])
-                                }),
-                                document_linear,
-                            )? {
-                                if moved {
-                                    fit_tolerances.insert(owner.clone(), departure);
-                                }
-                                if departure > document_linear {
-                                    departures.insert(owner, departure);
-                                    losses.push(SolidEdgeLossCode::EdgeToleranceWidened.note(
-                                        "an intersection carrier departs from its support surfaces by more than the document tolerance; the edge states that departure as its tolerance",
-                                    ));
-                                }
-                            }
-                            match cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::without_discontinuities(chart.supports.map(|support| {
-                                    cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide {
-                                        surface: Some(resolved_surface(nodes, stream, support)),
-                                        pcurve: None,
-                                    }
-                                }), chart.range) {
-                                Ok(context) => {
-                                    definition = Some(cadmpeg_ir::geometry::ProceduralCurve::new(
-                                        construction_id(stream, curve_index),
-                                        ProceduralCurveDefinition::Intersection {
-                                            context,
-                                            asm: None,
-                                            cache: chart.fit,
-                                        },
-                                    ));
-                                    projected = Some(CurveGeometry::Solved(
-                                        SolvedCurveGeometry::Nurbs(chart.curve),
-                                    ));
-                                    losses.push(SolidEdgeLossCode::IntersectionChartReduced.note(
-                                        "surface-intersection construction and chart cache are retained, the chart cache moved onto its support surfaces; angular and parameter error fields remain unmapped",
-                                    ));
-                                }
-                                Err(_) => {
-                                    reason = "intersection support context is invalid";
-                                }
-                            }
-                        }
-                        Ok(_) => reason = "intersection support references do not resolve",
-                        Err(crate::chart::ChartError::Data(message)) => reason = message,
-                        Err(crate::chart::ChartError::Refusal(error)) => return Err(error),
-                    }
-                } else if source.kind() == kind::INTERSECTION {
-                    charge_intersection_assumptions(nodes, source, interior_isoline, losses);
-                }
-                if projected.is_none() && refused.is_some() && source.kind() == kind::INTERSECTION {
-                    interior_isoline = refused_isoline;
-                    if refused_isoline {
-                        losses.push(SolidEdgeLossCode::IntersectionNurbsIsolineAssumed.note(
-                            "the unique NURBS isoline contained in the support plane and containing both chart witnesses supplies the intersection branch",
-                        ));
-                    }
-                    charge_intersection_assumptions(nodes, source, interior_isoline, losses);
-                }
-                let geometry = projected.or(refused).unwrap_or_else(|| {
+            let owner = curve_id(stream, curve_index);
+            let basis = geometry::trim_basis(nodes, source);
+            if !emitted.curves.contains_key(&owner) {
+                let sample = (basis.kind() == kind::SP_CURVE)
+                    .then(|| sampled_edges.remove(&edge))
+                    .flatten();
+                if let Some(sample) = sample {
+                    emit_sample(&mut ir, &mut emitted, sample, losses);
+                } else if let Err(reason) = emit_curve(
+                    ctx,
+                    CarrierSource { nodes, stream },
+                    &mut ir,
+                    &mut emitted,
+                    curve_index,
+                    losses,
+                )? {
                     losses.push(SolidEdgeLossCode::CurveUnsupported.note(format!(
                         "curve node type {} has an unsupported carrier with support types {:?}: {reason}",
-                        source.kind(), crate::intersection::support_kinds(nodes, construction),
+                        source.kind(),
+                        crate::intersection::support_kinds(nodes, basis),
                     )));
-                    CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None })
-                });
-                let owner = curve_id(stream, curve_index);
-                emitted.push_curve(
-                    &mut ir,
-                    Curve {
-                        id: owner.clone(),
-                        geometry,
-                        parameter_range: None,
-                        source_object: None,
-                    },
-                );
-                if let Some(definition) = definition {
-                    if let Err(error) = admission.add_curve(&mut ir.geometry, &owner, definition)? {
-                        losses.push(SolidEdgeLossCode::CurveConstructionDropped.note(format!(
-                            "the surface-intersection construction is not admitted: {error}"
-                        )));
-                    }
+                    emitted.push_curve(
+                        &mut ir,
+                        owner.clone(),
+                        CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
+                    );
                 }
             }
-            carrier = EdgeCarrier::Curve(curve_id(stream, curve_index));
+            carrier = EdgeCarrier::Curve(owner);
         } else if first.is_some_and(|first| crate::sp_curve::locate(nodes, first).is_some()) {
-            if let Some(EdgeSample {
-                owner,
-                sampled,
-                blend_parameter_assumed,
-            }) = sampled_edges.remove(&edge)
-            {
-                if blend_parameter_assumed {
+            if let Some(sample) = sampled_edges.remove(&edge) {
+                let owner = sample.owner.clone();
+                if sample.blend_parameter_assumed {
                     losses.push(SolidEdgeLossCode::EdgeBlendParameterAssumed.note(
                         "a tolerant edge states its curve on a blend by a spine parameter that departs from the parameter of the spine chart; the departure is assumed to vary linearly between the edge vertices",
                     ));
                 }
                 if !emitted.curves.contains_key(&owner) {
-                    fit_tolerances.insert(owner.clone(), sampled.fit_tolerance);
-                    if sampled.departure > document_linear {
-                        departures.insert(owner.clone(), sampled.departure);
-                        losses.push(SolidEdgeLossCode::EdgeToleranceWidened.note(
-                            "a sampled tolerant-edge carrier departs from its curve by more than the document tolerance; the edge states that departure as its tolerance",
-                        ));
-                    }
-                    emitted.push_curve(
-                        &mut ir,
-                        Curve {
-                            id: owner.clone(),
-                            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
-                                sampled.curve,
-                            )),
-                            parameter_range: None,
-                            source_object: None,
-                        },
-                    );
-                    losses.push(SolidEdgeLossCode::EdgeCarrierSampled.note(
-                        "a tolerant edge states its curve in the parameter space of its support surface; the model-space carrier is that curve sampled through the support",
-                    ));
+                    emit_sample(&mut ir, &mut emitted, sample, losses);
                 }
                 carrier = EdgeCarrier::Curve(owner);
             } else {
@@ -1471,6 +1370,7 @@ pub(crate) fn project(
                 &mut emitted,
                 (stream, edge),
                 &carrier,
+                read.ring,
                 document_linear,
             )?,
         };
@@ -1496,13 +1396,22 @@ pub(crate) fn project(
         let stated = tolerance(node, losses);
         let departure = carrier
             .curve()
-            .and_then(|curve| departures.get(curve).copied());
+            .and_then(|curve| emitted.departures.get(curve).copied());
         ir.geometry.edges.push(Edge {
-            id: edge_id(stream, edge),
-            carrier,
             ends,
             tolerance: widened(stated, departure, document_linear),
+            ..Edge::new(edge_id(stream, edge), carrier)
         });
+    }
+    let mut admission = cadmpeg_ir::document::procedural::ProceduralAdmission::new(&ir.geometry);
+    for stated in std::mem::take(&mut emitted.constructions) {
+        if let Err(error) =
+            admission.add_curve(&mut ir.geometry, &stated.curve, stated.construction)?
+        {
+            losses.push(SolidEdgeLossCode::CurveConstructionDropped.note(format!(
+                "the surface-intersection construction is not admitted: {error}"
+            )));
+        }
     }
     let mut fins = BTreeMap::new();
     let mut dropped_faces = Vec::new();
@@ -1624,14 +1533,8 @@ pub(crate) fn project(
             )));
         }
         ir.geometry.faces.push(Face {
-            id,
-            shell: shell_id(stream, face.shell),
-            surface,
-            sense: face_sense,
-            loops,
-            name: None,
-            color: None,
             tolerance: tolerance(face_node, losses),
+            ..Face::new(id, shell_id(stream, face.shell), surface, face_sense, loops)
         });
     }
     drop_unused_surfaces(
@@ -1731,17 +1634,28 @@ pub(crate) fn project(
             }
             walker = nodes.get(&other).and_then(|node| ptr(*node, "other"));
         }
-        ir.geometry.coedges.push(Coedge {
-            id: coedge_id(stream, *fin),
-            owner_loop: loop_id(stream, *loop_index),
-            edge: edge_id(stream, *edge),
-            radial_next: coedge_id(stream, radial),
-            sense: use_sense,
-            pcurves: Vec::new(),
-            use_curve: None,
-        });
+        ir.geometry.coedges.push(Coedge::new(
+            coedge_id(stream, *fin),
+            loop_id(stream, *loop_index),
+            edge_id(stream, *edge),
+            coedge_id(stream, radial),
+            use_sense,
+        ));
     }
-    trim_edges(ctx, &mut ir, &fit_tolerances, document_linear, losses)?;
+    if stated_kinds.contains(&None) {
+        classify_body_kinds(&mut ir);
+        for (body, stated) in ir.geometry.bodies.iter_mut().zip(stated_kinds) {
+            body.kind = stated.unwrap_or(body.kind);
+        }
+    }
+    trim_edges(
+        ctx,
+        &mut ir,
+        &emitted.fit_tolerances,
+        document_linear,
+        losses,
+    )?;
+    attach_fin_pcurves(ctx, CarrierSource { nodes, stream }, &mut ir, &fins, losses)?;
     cadmpeg_parasolid::xt::carrier::blend::state_blend_supports_in_rail_order(
         ctx,
         &mut ir,
@@ -1771,7 +1685,176 @@ pub(crate) fn project(
     })
 }
 
+const ISOLINE_ASSUMED: &str = "the unique NURBS isoline contained in the support plane and containing both chart witnesses supplies the intersection branch";
+
+/// States the curve node `curve_index` once, whichever surface or edge names
+/// it first. The inner error is the reason why it has no carrier; the model
+/// and the losses are then unchanged.
+fn emit_curve(
+    ctx: &DecodeContext<'_>,
+    source: CarrierSource<'_, '_>,
+    ir: &mut CadIr,
+    emitted: &mut Emitted,
+    curve_index: u32,
+    losses: &mut Vec<LossNote>,
+) -> Result<Result<(), &'static str>, CodecError> {
+    let CarrierSource { nodes, stream } = source;
+    let owner = curve_id(stream, curve_index);
+    if let Some(stated) = emitted.curve(ir, &owner) {
+        return Ok(match stated.geometry.solved() {
+            Some(SolvedCurveGeometry::Unknown { .. }) => Err("the stated carrier is unknown"),
+            _ => Ok(()),
+        });
+    }
+    let Some(node) = nodes.get(&curve_index).copied() else {
+        return Ok(Err("curve node is absent"));
+    };
+    let construction = geometry::trim_basis(nodes, node);
+    let mut projected = geometry::curve(nodes, node);
+    if construction.kind() == kind::INTERSECTION {
+        let (ends, tolerance) = emitted
+            .ends
+            .get(&curve_index)
+            .copied()
+            .unwrap_or((None, ir.tolerances.linear.get()));
+        let reaches = |candidate: &CurveGeometry| {
+            crate::intersection::reaches_vertices(ctx, candidate, ends, tolerance)
+        };
+        let mut isoline = false;
+        let mut reached = match &projected {
+            Some(candidate) => reaches(candidate)?,
+            None => false,
+        };
+        if !reached {
+            if let Some(candidate) = crate::intersection::nurbs_isoline(ctx, nodes, construction)? {
+                reached = reaches(&candidate)?;
+                if reached || projected.is_none() {
+                    isoline = true;
+                    projected = Some(candidate);
+                }
+            }
+        }
+        if !reached {
+            match emit_chart(
+                ctx,
+                source,
+                ir,
+                emitted,
+                (curve_index, construction, ends),
+                losses,
+            )? {
+                Err(reason) if projected.is_none() => return Ok(Err(reason)),
+                Err(_) => {}
+                stated => return Ok(stated),
+            }
+        }
+        if isoline {
+            losses.push(SolidEdgeLossCode::IntersectionNurbsIsolineAssumed.note(ISOLINE_ASSUMED));
+        }
+        charge_intersection_assumptions(nodes, construction, isoline, losses);
+    }
+    let Some(geometry) = projected else {
+        return Ok(Err("carrier fields are unsupported"));
+    };
+    emitted.push_curve(ir, owner, geometry);
+    Ok(Ok(()))
+}
+
+/// States the chart of the intersection `construction` as the carrier of the
+/// curve node `curve_index`, moved onto its supports.
+fn emit_chart(
+    ctx: &DecodeContext<'_>,
+    source: CarrierSource<'_, '_>,
+    ir: &mut CadIr,
+    emitted: &mut Emitted,
+    (curve_index, construction, ends): (u32, Node<'_>, Option<[Point3; 2]>),
+    losses: &mut Vec<LossNote>,
+) -> Result<Result<(), &'static str>, CodecError> {
+    use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
+    let CarrierSource { nodes, stream } = source;
+    let mut chart = match crate::chart::project(ctx, nodes, construction) {
+        Ok(chart) if chart.supports.iter().all(|index| nodes.contains_key(index)) => chart,
+        Ok(_) => return Ok(Err("intersection support references do not resolve")),
+        Err(crate::chart::ChartError::Data(message)) => return Ok(Err(message)),
+        Err(crate::chart::ChartError::Refusal(error)) => return Err(error),
+    };
+    let document_linear = ir.tolerances.linear.get();
+    let on_model = emitted.model_charts.remove(&curve_index);
+    let departure = crate::trace::conform(ctx, nodes, &mut chart, ends, document_linear, on_model)?;
+    let sides = chart.supports.map(|support| IntcurveSupportSide {
+        surface: Some(resolved_surface(nodes, stream, support)),
+        ..IntcurveSupportSide::new()
+    });
+    let Ok(context) = IntcurveSupportContext::without_discontinuities(sides, chart.range) else {
+        return Ok(Err("intersection support context is invalid"));
+    };
+    let owner = curve_id(stream, curve_index);
+    emitted
+        .fit_tolerances
+        .insert(owner.clone(), chart.fit.fit_tolerance().get());
+    if departure > document_linear {
+        emitted.departures.insert(owner.clone(), departure);
+        losses.push(SolidEdgeLossCode::EdgeToleranceWidened.note(
+            "an intersection carrier departs from its support surfaces by more than the document tolerance; the edge states that departure as its tolerance",
+        ));
+    }
+    if chart.rows_past_count {
+        losses.push(SolidEdgeLossCode::IntersectionChartCountAssumed.note(
+            "an intersection chart stores more rows than its chart_count; the first chart_count rows are read as the chart",
+        ));
+    }
+    losses.push(SolidEdgeLossCode::IntersectionChartReduced.note(
+        "surface-intersection construction and chart cache are retained, the chart cache moved onto its support surfaces; angular and parameter error fields remain unmapped",
+    ));
+    emitted.constructions.push(ChartConstruction {
+        curve: owner.clone(),
+        supports: chart.supports,
+        construction: cadmpeg_ir::geometry::ProceduralCurve::new(
+            construction_id(stream, curve_index),
+            ProceduralCurveDefinition::Intersection {
+                context,
+                asm: None,
+                cache: Some(chart.fit),
+            },
+        ),
+    });
+    emitted.push_curve(
+        ir,
+        owner,
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(chart.curve)),
+    );
+    Ok(Ok(()))
+}
+
+/// States the curve that an edge gives in the parameter space of its support
+/// surface, sampled through that surface.
+fn emit_sample(
+    ir: &mut CadIr,
+    emitted: &mut Emitted,
+    EdgeSample { owner, sampled, .. }: EdgeSample,
+    losses: &mut Vec<LossNote>,
+) {
+    emitted
+        .fit_tolerances
+        .insert(owner.clone(), sampled.fit_tolerance);
+    if sampled.departure > ir.tolerances.linear.get() {
+        emitted.departures.insert(owner.clone(), sampled.departure);
+        losses.push(SolidEdgeLossCode::EdgeToleranceWidened.note(
+            "a sampled edge carrier departs from its curve on the support surface by more than the document tolerance; the edge states that departure as its tolerance",
+        ));
+    }
+    losses.push(SolidEdgeLossCode::EdgeCarrierSampled.note(
+        "an edge states its curve in the parameter space of its support surface; the model-space carrier is that curve sampled through the support",
+    ));
+    emitted.push_curve(
+        ir,
+        owner,
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(sampled.curve)),
+    );
+}
+
 fn swept_surface(
+    ctx: &DecodeContext<'_>,
     source: CarrierSource<'_, '_>,
     ir: &mut CadIr,
     emitted: &mut Emitted,
@@ -1783,11 +1866,10 @@ fn swept_surface(
     let owner = resolved_surface(nodes, stream, index);
     let push_unknown = |ir: &mut CadIr, losses: &mut Vec<LossNote>, note: LossNote| {
         losses.push(note);
-        ir.geometry.surfaces.push(Surface {
-            id: owner.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
-            source_object: None,
-        });
+        ir.geometry.surfaces.push(Surface::new(
+            owner.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
+        ));
     };
 
     let stated_scale = match (node.is_null("scale"), node.real("scale")) {
@@ -1855,46 +1937,9 @@ fn swept_surface(
         return Ok(());
     };
 
-    let curve = curve_id(stream, section);
-    let pending_curve = if let Some(existing) = emitted.curve(ir, &curve) {
-        if matches!(
-            existing.geometry.solved(),
-            Some(SolvedCurveGeometry::Unknown { .. })
-        ) {
-            push_unknown(
-                ir,
-                losses,
-                SolidEdgeLossCode::SurfaceSweptSectionUnsupported.note(format!(
-                    "SWEPT_SURF surface node {index} section curve node type {} has an unsupported carrier",
-                    section_node.kind()
-                )),
-            );
-            return Ok(());
-        }
-        None
-    } else {
-        let Some(geometry) = geometry::curve(nodes, section_node) else {
-            push_unknown(
-                ir,
-                losses,
-                SolidEdgeLossCode::SurfaceSweptSectionUnsupported.note(format!(
-                    "SWEPT_SURF surface node {index} section curve node type {} has an unsupported carrier",
-                    section_node.kind()
-                )),
-            );
-            return Ok(());
-        };
-        Some(Curve {
-            id: curve.clone(),
-            geometry,
-            parameter_range: None,
-            source_object: None,
-        })
-    };
-
     let Ok(definition) =
         cadmpeg_ir::geometry::surface_payloads::LinearSweepSurfaceConstruction::try_new(
-            curve.clone(),
+            curve_id(stream, section),
             *unit_sweep.as_raw(),
         )
     else {
@@ -1907,43 +1952,29 @@ fn swept_surface(
         );
         return Ok(());
     };
-
-    let pushed_curve = pending_curve.is_some();
-    if let Some(pending) = pending_curve {
-        emitted.push_curve(ir, pending);
+    let before = surface_carriers::Checkpoint::of(ir, emitted, losses);
+    if emit_curve(ctx, source, ir, emitted, section, losses)?.is_err() {
+        push_unknown(
+            ir,
+            losses,
+            SolidEdgeLossCode::SurfaceSweptSectionUnsupported.note(format!(
+                "SWEPT_SURF surface node {index} section curve node type {} has an unsupported carrier",
+                section_node.kind()
+            )),
+        );
+        return Ok(());
     }
-
-    let construction = cadmpeg_ir::ids::ProceduralSurfaceId::compose(
-        &cadmpeg_ir::identity_namespace!("solidedge", "brep", "surface-construction"),
-        (u64::from(stream) << 32) | u64::from(index),
-    );
-    let carrier = Surface {
-        id: owner.clone(),
-        geometry: SurfaceGeometry::Procedural {
-            construction: construction.clone(),
-            cache: None,
-        },
-        source_object: None,
-    };
-    ir.geometry.surfaces.push(carrier);
-    let admitted = cadmpeg_ir::document::procedural::ProceduralAdmission::new(&ir.geometry)
-        .add_surface(
-            &mut ir.geometry,
-            &owner,
-            cadmpeg_ir::geometry::ProceduralSurface::new(
-                construction,
-                cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::LinearSweep(
-                    definition,
-                ),
-                None,
-            ),
-        )?;
+    let (_, admitted) = surface_carriers::admit_procedural_surface(
+        ir,
+        stream,
+        index,
+        &owner,
+        cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::LinearSweep(
+            definition,
+        ),
+    )?;
     if let Err(error) = admitted {
-        ir.geometry.surfaces.pop();
-        if pushed_curve {
-            ir.geometry.curves.pop();
-            emitted.curves.remove(&curve);
-        }
+        before.restore(ir, emitted, losses);
         push_unknown(
             ir,
             losses,
@@ -2081,12 +2112,76 @@ fn sample_edges(
     Ok(samples)
 }
 
+/// The refined charts of the edge curves that have a support without a solved
+/// carrier, keyed by curve node. One model index serves the whole pass.
+fn refine_model_charts(
+    ctx: &DecodeContext<'_>,
+    ir: &CadIr,
+    source: CarrierSource<'_, '_>,
+    emitted: &Emitted,
+) -> Result<BTreeMap<u32, crate::trace::Traced>, CodecError> {
+    let CarrierSource { nodes, stream } = source;
+    let model = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+    let work = cadmpeg_core::decode::WorkBudget::new(crate::trace::MAX_MODEL_CHART_WORK);
+    let mut charts = BTreeMap::new();
+    for (&curve_index, &(ends, _)) in &emitted.ends {
+        let Some(curve) = nodes.get(&curve_index).copied() else {
+            continue;
+        };
+        let construction = geometry::trim_basis(nodes, curve);
+        if construction.kind() != kind::INTERSECTION
+            || emitted.curves.contains_key(&curve_id(stream, curve_index))
+            || !construction
+                .pointer_array::<2>("surface")
+                .is_some_and(|pair| pair.iter().any(|index| lacks_solved_carrier(nodes, *index)))
+        {
+            continue;
+        }
+        let chart = match crate::chart::project(ctx, nodes, construction) {
+            Ok(chart) => chart,
+            Err(crate::chart::ChartError::Data(_)) => continue,
+            Err(crate::chart::ChartError::Refusal(error)) => return Err(error),
+        };
+        let supports = chart
+            .supports
+            .map(|support| resolved_surface(nodes, stream, support));
+        if let Some(traced) = crate::trace::refine_on_model(
+            ctx,
+            &model,
+            &supports,
+            &chart,
+            ends,
+            ir.tolerances.linear.get(),
+            &work,
+        )? {
+            charts.insert(curve_index, traced);
+        }
+    }
+    Ok(charts)
+}
+
+/// Whether the surface node is of a kind that the reader states as a
+/// construction.
+fn lacks_solved_carrier(nodes: &Nodes<'_>, index: u32) -> bool {
+    nodes.get(&index).is_some_and(|node| {
+        matches!(
+            node.kind(),
+            kind::BLEND_SURF
+                | kind::BLEND_BOUND
+                | kind::OFFSET_SURF
+                | kind::SWEPT_SURF
+                | kind::SPUN_SURF
+        )
+    })
+}
+
 fn ring_vertex(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     emitted: &mut Emitted,
     (stream, edge): (u32, u32),
     carrier: &EdgeCarrier,
+    limits: Option<[f64; 2]>,
     document_linear: f64,
 ) -> Result<Option<EdgeEnds>, CodecError> {
     let Some(curve) = carrier.curve() else {
@@ -2101,8 +2196,9 @@ fn ring_vertex(
     let Some(traversal) = geometry.closed_traversal_range() else {
         return Ok(None);
     };
+    let traversed = limits.unwrap_or_else(|| traversal.endpoints());
     let Some((position, _)) =
-        closure(ctx, geometry, traversal.endpoints())?.filter(|(_, gap)| *gap <= document_linear)
+        closure(ctx, geometry, traversed)?.filter(|(_, gap)| *gap <= document_linear)
     else {
         return Ok(None);
     };
@@ -2112,11 +2208,9 @@ fn ring_vertex(
     ir.geometry
         .points
         .push(Point::new(point.clone(), position, None));
-    ir.geometry.vertices.push(Vertex {
-        id: vertex.clone(),
-        point,
-        tolerance: None,
-    });
+    ir.geometry
+        .vertices
+        .push(Vertex::new(vertex.clone(), point));
     Ok(Some(EdgeEnds::new(vertex.clone(), vertex)))
 }
 
@@ -2162,7 +2256,7 @@ fn sampled_reaches_vertices(
     let stated = |node: Node<'_>| {
         node.real("tolerance")
             .filter(|value| value.is_finite() && *value > 0.0)
-            .map_or(0.0, |value| value * MM_PER_METRE)
+            .map_or(0.0, |value| value * MM_PER_M)
     };
     let allowances = ends.map(|id| {
         nodes
@@ -2227,24 +2321,19 @@ fn trim_edges(
                     .max(fit)
                     .max(document_linear)
             });
-            let projected = index
+            let open_polyline = index
                 .curves(curve.as_str(), StandardIndex)
                 .and_then(|curve| match curve.geometry.solved()? {
                     SolvedCurveGeometry::Nurbs(nurbs) => DegreeOneSpline::of(nurbs),
                     _ => None,
                 })
-                .filter(|polyline| !polyline.is_closed())
-                .and_then(|polyline| {
-                    let place = |position, admitted| {
-                        Some(polyline.only_foot(position, |_| admitted)?.parameter)
-                    };
-                    Some([
-                        place(positions[0], start_admitted)?,
-                        place(positions[1], end_admitted)?,
-                    ])
-                });
-            if projected.is_some() {
-                projected
+                .filter(|polyline| !polyline.is_closed());
+            if let Some(polyline) = open_polyline {
+                let place = |position, admitted| {
+                    Some(polyline.only_foot(position, |_| admitted)?.parameter)
+                };
+                place(positions[0], start_admitted)
+                    .and_then(|start| Some([start, place(positions[1], end_admitted)?]))
             } else {
                 vertex_parameters(
                     ctx,
@@ -2300,12 +2389,114 @@ fn trim_edges(
     Ok(())
 }
 
+/// States the parameter curve of each fin whose curve lies on the surface of
+/// its face and reaches the ends of its edge.
+fn attach_fin_pcurves(
+    ctx: &DecodeContext<'_>,
+    CarrierSource { nodes, stream }: CarrierSource<'_, '_>,
+    ir: &mut CadIr,
+    fins: &BTreeMap<u32, (u32, u32)>,
+    losses: &mut Vec<LossNote>,
+) -> Result<(), CodecError> {
+    let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+    let checks = GeometryWorkBudget::from_context(ctx, MAX_FIN_PCURVE_CHECK_GEOMETRY_WORK);
+    let fit = Some(ir.tolerances.linear.get());
+    let mut pcurves = BTreeMap::new();
+    let mut uses = BTreeMap::new();
+    let mut unattached = 0_usize;
+    let mut unchecked = 0_usize;
+    for (fin, (loop_index, edge)) in fins {
+        let Some(stated) = nodes
+            .get(fin)
+            .and_then(|fin| nodes.get(&ptr(*fin, "curve")?).copied())
+        else {
+            continue;
+        };
+        let sp = geometry::trim_basis(nodes, stated);
+        if sp.kind() != kind::SP_CURVE {
+            continue;
+        }
+        let face_surface = index
+            .loops(loop_id(stream, *loop_index).as_str(), StandardIndex)
+            .and_then(|owner| index.faces(owner.face.as_str(), StandardIndex))
+            .map(|face| &face.surface);
+        let pcurve = face_surface
+            .filter(|surface| {
+                ptr(sp, "surface")
+                    .is_some_and(|support| resolved_surface(nodes, stream, support) == **surface)
+            })
+            .and_then(|surface| {
+                let nurbs = crate::sp_curve::model_pcurve(nodes, sp, &index, surface)?;
+                let geometry = PcurveGeometry::Nurbs { nurbs };
+                let range = if stated.kind() == kind::TRIMMED_CURVE {
+                    let limits = geometry::trim_limits(stated)?;
+                    Some(snap_pcurve_use_range(&geometry, limits)?)
+                } else {
+                    None
+                };
+                let parameter_range = range.map(DirectedParameterRange::new).transpose().ok()?;
+                Some((surface, geometry, range, parameter_range))
+            });
+        let check = checks.phase(MAX_FIN_PCURVE_CHECK_GEOMETRY_WORK);
+        let attached = match &pcurve {
+            Some((surface, geometry, range, _)) => pcurve_matches_edge_range_with_index_and_budget(
+                &index,
+                &edge_id(stream, *edge),
+                surface,
+                geometry,
+                range.map(crate::sp_curve::ascending),
+                fit,
+                &check,
+            )?,
+            None => false,
+        };
+        let Some((_, geometry, _, parameter_range)) = pcurve.filter(|_| attached) else {
+            if check.exhausted() {
+                unchecked += 1;
+            } else {
+                unattached += 1;
+            }
+            continue;
+        };
+        let id = pcurve_id(stream, stated.index());
+        pcurves.entry(id.clone()).or_insert(geometry);
+        uses.insert(
+            coedge_id(stream, *fin),
+            PcurveUse {
+                parameter_range,
+                ..PcurveUse::new(id)
+            },
+        );
+    }
+    for (id, geometry) in pcurves {
+        ir.geometry.pcurves.push(Pcurve {
+            id,
+            geometry,
+            metadata: PcurveMetadata::default(),
+        });
+    }
+    for coedge in &mut ir.geometry.coedges {
+        coedge.pcurves.extend(uses.remove(&coedge.id));
+    }
+    if unattached > 0 {
+        losses.push(SolidEdgeLossCode::EdgePcurveUnattached.note(format!(
+            "partition {stream} has {unattached} fins whose parameter curve is not stated: it lies on another surface than their face, its surface has no parameter map, or its ends miss the edge"
+        )));
+    }
+    if unchecked > 0 {
+        losses.push(SolidEdgeLossCode::EdgePcurveUnchecked.note(format!(
+            "partition {stream} has {unchecked} fins whose parameter curve is not stated: the surface of their face costs more to evaluate than one check admits"
+        )));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
         curve_id, edge_id, point_id, swept_surface, trim_edges, vertex_id, CarrierSource, Emitted,
     };
-    use crate::geometry::Nodes;
+    use crate::carrier::Nodes;
     use crate::loss::SolidEdgeLossCode;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
     use cadmpeg_ir::geometry::analytic::LineCurve;
@@ -2319,6 +2510,50 @@ mod tests {
     use cadmpeg_parasolid::records::{node_type as kind, PrimaryRecords};
     use std::collections::BTreeMap;
     use std::ops::Range;
+
+    #[test]
+    fn a_costly_fin_check_takes_no_work_from_the_next_fin() {
+        const DEGREE: u16 = 1500;
+        let mut poles = Vec::new();
+        for column in 0..=DEGREE {
+            let x = f64::from(column) / f64::from(DEGREE);
+            poles.extend([[x, 0.0, 0.0], [x, 1.0, 0.0]]);
+        }
+        let ends: [f64; 2] = [0.0, 1.0];
+        let mut nodes = cadmpeg_parasolid::test_support::xt_nodes::XtNodes::new();
+        nodes
+            .nurbs_surface(
+                120,
+                130,
+                ([DEGREE, 1], [u32::from(DEGREE) + 1, 2]),
+                &poles,
+                [&ends, &ends],
+                [&[DEGREE + 1; 2], &[2, 2]],
+            )
+            .planar_nurbs_curve(101, 110, 1, &[[0.25, 0.0], [0.75, 0.0]], &ends, &[2, 2])
+            .sp_curve(100, 120, 101)
+            .planar_nurbs_curve(141, 150, 1, &[[0.0, 0.0], [0.002, 0.0]], &ends, &[2, 2])
+            .sp_curve(140, 11, 141);
+        let (ir, losses) = crate::test_support::project_partition(&crate::test_support::relinked(
+            crate::test_support::cube_partition(),
+            &[(4, "surface", 120), (62, "curve", 100), (66, "curve", 140)],
+            &nodes,
+        ));
+        let attached: Vec<_> = ir
+            .geometry
+            .coedges
+            .iter()
+            .filter(|coedge| !coedge.pcurves.is_empty())
+            .map(|coedge| coedge.id.clone())
+            .collect();
+        assert_eq!(attached, [super::coedge_id(0, 66)]);
+        let charged = |code: SolidEdgeLossCode| {
+            let code = code.note("").code;
+            losses.iter().filter(|loss| loss.code == code).count()
+        };
+        assert_eq!(charged(SolidEdgeLossCode::EdgePcurveUnchecked), 1);
+        assert_eq!(charged(SolidEdgeLossCode::EdgePcurveUnattached), 0);
+    }
 
     fn synthetic_polyline(points: &[[f64; 3]]) -> CurveGeometry {
         use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
@@ -2355,23 +2590,18 @@ mod tests {
                 None,
             ));
             ir.geometry.vertices.push(Vertex {
-                id: vertex_id(0, id),
-                point: point_id(0, id),
                 tolerance: tolerance.and_then(PositiveLength::new),
+                ..Vertex::new(vertex_id(0, id), point_id(0, id))
             });
         }
-        ir.geometry.curves.push(Curve {
-            id: curve_id(0, 1),
-            geometry,
-            parameter_range: None,
-            source_object: None,
-        });
+        ir.geometry
+            .curves
+            .push(Curve::new(curve_id(0, 1), geometry));
         let last = u32::try_from(vertices.len()).expect("few vertices");
         ir.geometry.edges.push(Edge {
-            id: edge_id(0, 1),
-            carrier: EdgeCarrier::Curve(curve_id(0, 1)),
             ends: Some(EdgeEnds::new(vertex_id(0, 1), vertex_id(0, last))),
             tolerance: tolerance.and_then(PositiveLength::new),
+            ..Edge::new(edge_id(0, 1), EdgeCarrier::Curve(curve_id(0, 1)))
         });
         ir
     }
@@ -2533,21 +2763,13 @@ mod tests {
             let mut emitted = Emitted::default();
             emitted.push_curve(
                 &mut ir,
-                Curve {
-                    id: curve_id(0, 1),
-                    geometry: synthetic_polyline(&[
-                        [2.0, 3.0, 0.0],
-                        [1.0, 0.0, 0.0],
-                        [0.0, 1.0, 0.0],
-                        last,
-                    ]),
-                    parameter_range: None,
-                    source_object: None,
-                },
+                curve_id(0, 1),
+                synthetic_polyline(&[[2.0, 3.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], last]),
             );
             let carrier = EdgeCarrier::Curve(curve_id(0, 1));
-            let ends = super::ring_vertex(&ctx, &mut ir, &mut emitted, (0, 7), &carrier, 1.0e-6)
-                .expect("no resource limit");
+            let ends =
+                super::ring_vertex(&ctx, &mut ir, &mut emitted, (0, 7), &carrier, None, 1.0e-6)
+                    .expect("no resource limit");
             ctx.finish_session().expect("session");
             assert_eq!(
                 ends,
@@ -2592,10 +2814,14 @@ mod tests {
             .expect("partition");
         let nodes: Nodes<'_> = records.nodes().map(|node| (node.index(), node)).collect();
         let node = nodes[&5];
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let (ctx, _) = DecodeContext::from_root_bytes(&partition, &arena, &policy).expect("ctx");
         let mut ir = CadIr::empty();
         let mut emitted = Emitted::default();
         let mut losses = Vec::new();
         swept_surface(
+            &ctx,
             CarrierSource {
                 nodes: &nodes,
                 stream: 0,
@@ -2677,5 +2903,92 @@ mod tests {
                     .code
             );
         }
+    }
+
+    #[test]
+    fn self_crossing_open_degree_one_spline_refuses_ambiguous_vertex_trim() {
+        let (ir, losses) = trimmed(one_edge_document(
+            &[
+                (Point3::new(0.0, 0.0, 0.0), None),
+                (Point3::new(10.0, 0.0, 0.0), None),
+            ],
+            synthetic_polyline(&[
+                [0.0, 0.0, 0.0],
+                [10.0, 0.0, 0.0],
+                [10.0, 10.0, 0.0],
+                [10.0, 0.0, 0.0],
+                [20.0, 0.0, 0.0],
+            ]),
+            Some(0.02),
+        ));
+        assert!(
+            ir.geometry.edges[0].param_range().is_none(),
+            "ambiguous self-crossing degree-1 spline must not silently pick a crossing"
+        );
+        assert!(losses
+            .iter()
+            .any(|loss| loss.code == SolidEdgeLossCode::EdgeTrimUnresolved.note("").code));
+    }
+
+    #[test]
+    fn shared_face_between_two_shells_marks_second_shell_partial_with_loss() {
+        use cadmpeg_ir::topology::Unstated;
+        use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
+        let mut builder = XtNodes::new();
+        builder
+            .body(2, 1, 1, 3)
+            .region(3, 2, 4, (1, 1), b'S')
+            .shell(4, 2, 3, 6)
+            .shell(5, 2, 3, 6)
+            .plane(8, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0])
+            .plane(9, [0.0, 0.0, 1.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0])
+            .face(6, 4, 1, 8, true, (7, 1), 1)
+            .face(7, 5, 1, 9, true, (1, 6), 1);
+        // Link shell 4's next_shell to shell 5 so the region lists both shells.
+        let mut bytes = crate::test_support::carrier_partition(builder.stream_body());
+        let next_shell_range = {
+            let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
+            let range = records
+                .nodes()
+                .find(|node| node.index() == 4)
+                .unwrap()
+                .field_range("next")
+                .unwrap();
+            range
+        };
+        bytes[next_shell_range].copy_from_slice(&5_u16.to_be_bytes());
+        let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
+        let nodes: Nodes<'_> = records.nodes().map(|node| (node.index(), node)).collect();
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+        let mut losses = Vec::new();
+        let projected = super::project(
+            &ctx,
+            super::Partition {
+                nodes: &nodes,
+                terminated: records.is_terminated(),
+            },
+            0,
+            &super::Origin::new(cadmpeg_ir::stream_name!("solidedge:test"), 0),
+            &std::collections::BTreeMap::new(),
+            false,
+            &mut losses,
+        )
+        .unwrap();
+        let second_shell = projected
+            .ir
+            .geometry
+            .shells
+            .iter()
+            .find(|shell| shell.id == super::shell_id(0, 5))
+            .expect("second shell");
+        assert_eq!(second_shell.unstated, Some(Unstated::Members));
+        assert!(
+            losses
+                .iter()
+                .any(|loss| loss.code == SolidEdgeLossCode::RegionFacesUntransferred.note("").code),
+            "expected a loss note for face-shell collision, got: {losses:?}"
+        );
     }
 }

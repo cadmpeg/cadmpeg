@@ -9,14 +9,15 @@ use cadmpeg_core::convert::f32_from_f64;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
-    lowering::lowering_report, output_empty, stale_current_geometry, without_faces_and_bodies,
-    without_partial_topology, ArenaCoverage, ArenaDisposition, ArenaDispositions, EncodeInput,
-    ExportBody, NativeDispositions,
+    output_empty, stale_current_geometry, without_faces_and_bodies, without_partial_topology,
+    ArenaCoverage, ArenaDisposition, ArenaDispositions, EncodeInput, ExportBody,
+    NativeDispositions,
 };
 use cadmpeg_ir::products::{Absence, Occurrence, Presence};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::ProperRigidTransform;
+use cadmpeg_lower::lowering::lowering_report;
 
 use crate::builder::{FcstdDocumentBuilder, FcstdPropertyValue};
 use crate::loss::FreecadLossCode;
@@ -79,6 +80,73 @@ pub(super) fn group(
                 .iter()
                 .map(|name| FcstdPropertyValue::attribute("Link", "value", name))
                 .collect(),
+        )],
+    )?;
+    Ok(())
+}
+
+/// The name of the object `index` of its kind, as `FreeCAD` counts them.
+pub(super) fn numbered(prefix: &str, index: usize) -> String {
+    if index == 0 {
+        prefix.to_owned()
+    } else {
+        format!("{prefix}{index:03}")
+    }
+}
+
+/// The coordinate system of the container `owner`. `FreeCAD` cannot recompute
+/// a Body or a Part without one.
+pub(super) fn origin(
+    builder: &mut FcstdDocumentBuilder,
+    owner: &str,
+    index: usize,
+) -> Result<(), CodecError> {
+    let origin = numbered("Origin", index);
+    builder
+        .add_object(&origin, "App::Origin")?
+        .add_dependency(owner, &origin)?
+        .add_property(
+            owner,
+            "Origin",
+            "App::PropertyLink",
+            vec![FcstdPropertyValue::attribute("Link", "value", &origin)],
+        )?;
+    let x = [1.0, 0.0, 0.0, 0.0];
+    let y = [0.0, 1.0, 0.0, 0.0];
+    let z = [0.0, 0.0, 1.0, 0.0];
+    let neg_z = [0.0, 0.0, -1.0, 0.0];
+    let mut links = Vec::new();
+    for (role, kind, rows) in [
+        ("X_Axis", "App::Line", [x, y, z]),
+        ("Y_Axis", "App::Line", [z, x, y]),
+        ("Z_Axis", "App::Line", [[0.0, -1.0, 0.0, 0.0], neg_z, x]),
+        ("XY_Plane", "App::Plane", [x, y, z]),
+        ("XZ_Plane", "App::Plane", [x, neg_z, y]),
+        ("YZ_Plane", "App::Plane", [z, x, y]),
+    ] {
+        let name = numbered(role, index);
+        builder
+            .add_object(&name, kind)?
+            .add_dependency(&origin, &name)?
+            .add_property(
+                &name,
+                "Role",
+                "App::PropertyString",
+                vec![FcstdPropertyValue::attribute("String", "value", role)],
+            )?;
+        let frame = Transform::affine(rows)
+            .ok_or_else(|| CodecError::Malformed("invalid origin frame".into()))?;
+        placement(builder, &name, "Placement", frame)?;
+        links.push(FcstdPropertyValue::attribute("Link", "value", name));
+    }
+    builder.add_property(
+        &origin,
+        "OriginFeatures",
+        "App::PropertyLinkList",
+        vec![value(
+            "LinkList",
+            &[("count", links.len().to_string())],
+            links,
         )],
     )?;
     Ok(())
@@ -155,52 +223,11 @@ pub(super) fn quaternion_placement(rotation: [f64; 4]) -> FcstdPropertyValue {
     )
 }
 
-/// The `App::Origin` that `FreeCAD` requires of an `App::Part`.
-fn part_origin(builder: &mut FcstdDocumentBuilder, part: &str) -> Result<(), CodecError> {
-    let origin = format!("{part}_Origin");
-    builder.add_object(&origin, "App::Origin")?;
-    let mut features = Vec::new();
-    for (type_name, role, rotation) in ORIGIN {
-        let feature = format!("{part}_{type_name}_{role}").replace("::", "_");
-        builder.add_object(&feature, type_name)?;
-        builder.add_property(
-            &feature,
-            "Role",
-            "App::PropertyString",
-            vec![FcstdPropertyValue::attribute("String", "value", role)],
-        )?;
-        builder.add_property(
-            &feature,
-            "Placement",
-            "App::PropertyPlacement",
-            vec![quaternion_placement(rotation)],
-        )?;
-        features.push(FcstdPropertyValue::attribute("Link", "value", &feature));
-    }
-    builder.add_property(
-        &origin,
-        "OriginFeatures",
-        "App::PropertyLinkList",
-        vec![value(
-            "LinkList",
-            &[("count", features.len().to_string())],
-            features,
-        )],
-    )?;
-    builder.add_property(
-        part,
-        "Origin",
-        "App::PropertyLink",
-        vec![FcstdPropertyValue::attribute("Link", "value", &origin)],
-    )?;
-    Ok(())
-}
-
 pub(super) fn plan(
     ctx: &DecodeContext<'_>,
     input: EncodeInput<'_>,
 ) -> Result<ExportBody, CodecError> {
-    synthesize(ctx, input).map(|written| written.body)
+    synthesize(ctx, input, false).map(|written| written.body)
 }
 
 /// Writes a document of which `FreeCAD` can hold each body with all its faces.
@@ -208,7 +235,7 @@ pub(super) fn plan_every_body(
     ctx: &DecodeContext<'_>,
     input: EncodeInput<'_>,
 ) -> Result<ExportBody, CodecError> {
-    let written = synthesize(ctx, input)?;
+    let written = synthesize(ctx, input, false)?;
     match written.first_refused {
         Some(refused) => Err(CodecError::NotImplemented(refused)),
         None => Ok(written.body),
@@ -222,7 +249,7 @@ pub(super) fn plan_with_design(
     input: EncodeInput<'_>,
     reason: &str,
 ) -> Result<ExportBody, CodecError> {
-    let mut body = plan(ctx, input)?;
+    let mut body = synthesize(ctx, input, true)?.body;
     let mut losses: Vec<_> = stale_current_geometry(input.ir, "FCStd")
         .into_iter()
         .collect();
@@ -265,7 +292,12 @@ struct Synthesis {
 
 const OUT_OF_PRODUCT: &str = "every component that places it is out of the product";
 
-fn synthesize(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<Synthesis, CodecError> {
+/// Constructs the document, with the design history where `history` states it.
+fn synthesize(
+    ctx: &DecodeContext<'_>,
+    input: EncodeInput<'_>,
+    history: bool,
+) -> Result<Synthesis, CodecError> {
     let ir = input.ir;
     let display = cadmpeg_ir::display::DisplayIndex::of(ir);
     let presence = Presence::new(ir);
@@ -296,7 +328,6 @@ fn synthesize(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<Synthes
     let mut held = BTreeSet::new();
     let mut bodies = BTreeMap::new();
     let mut gui = String::new();
-    let history = super::design::applies(ir);
     let topology = super::topology::index(&complete);
     for id in &absent.bodies {
         dropped(&mut losses, id.as_str(), OUT_OF_PRODUCT);
@@ -368,14 +399,13 @@ fn synthesize(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<Synthes
         write!(gui, "<ViewProvider name=\"{name}\"><Properties Count=\"3\"><Property name=\"ShapeColor\" type=\"App::PropertyColor\"><PropertyColor value=\"{packed}\"/></Property><Property name=\"Transparency\" type=\"App::PropertyPercent\"><Integer value=\"{}\"/></Property><Property name=\"Visibility\" type=\"App::PropertyBool\"><Bool value=\"{}\"/></Property></Properties></ViewProvider>",transparency,display.is_shown(&body.id) && !history).map_err(|error| CodecError::Malformed(error.to_string()))?;
         bodies.insert(body.id.clone(), name);
     }
-    let design = super::design::write(ir, &mut builder, &mut losses)?;
     let definitions = ir
         .model
         .product_definitions
         .iter()
         .enumerate()
         .filter(|(_, definition)| !absent.definitions.contains(&definition.id))
-        .map(|(index, definition)| (definition.id.clone(), format!("Product{index}")))
+        .map(|(index, definition)| (definition.id.clone(), (index, format!("Product{index}"))))
         .collect::<BTreeMap<_, _>>();
     let refusal = |occurrence: &Occurrence| {
         if absent.occurrences.contains(&occurrence.id) {
@@ -402,21 +432,26 @@ fn synthesize(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<Synthes
         .filter(|(_, occurrence)| refusal(occurrence).is_none())
         .map(|(index, occurrence)| (occurrence.id.clone(), format!("Occurrence{index}")))
         .collect::<BTreeMap<_, _>>();
+    // The parts take their names before the design history, whose names come
+    // from the labels of the source.
     for definition in &ir.model.product_definitions {
-        let Some(name) = definitions.get(&definition.id) else {
+        if let Some((index, name)) = definitions.get(&definition.id) {
+            builder.add_object(name, "App::Part")?;
+            origin(&mut builder, name, *index)?;
+        }
+    }
+    let design = if history {
+        let reserved = occurrences.values().cloned().collect();
+        super::design::write(ir, &mut builder, &mut losses, reserved)?
+    } else {
+        None
+    };
+    for definition in &ir.model.product_definitions {
+        let Some((_, name)) = definitions.get(&definition.id) else {
             dropped(&mut losses, definition.id.as_str(), OUT_OF_PRODUCT);
             continue;
         };
-        builder.add_object(name, "App::Part")?;
-        label(
-            &mut builder,
-            name,
-            definition
-                .label
-                .as_deref()
-                .or(definition.source_name.as_deref())
-                .unwrap_or(name),
-        )?;
+        label(&mut builder, name, definition.name().unwrap_or(name))?;
         let owns_history = definition.bodies.iter().any(|id| bodies.contains_key(id))
             || ir.model.product_definitions.len() == 1;
         let children = definition
@@ -437,7 +472,6 @@ fn synthesize(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<Synthes
             )
             .collect::<Vec<_>>();
         group(&mut builder, name, &children)?;
-        part_origin(&mut builder, name)?;
         dropped(
             &mut losses,
             definition.id.as_str(),
@@ -450,7 +484,7 @@ fn synthesize(ctx: &DecodeContext<'_>, input: EncodeInput<'_>) -> Result<Synthes
             continue;
         }
         let name = &occurrences[&occurrence.id];
-        let Some(prototype) = definitions.get(&occurrence.prototype) else {
+        let Some((_, prototype)) = definitions.get(&occurrence.prototype) else {
             return Err(CodecError::Malformed(
                 "occurrence prototype is absent".to_owned(),
             ));

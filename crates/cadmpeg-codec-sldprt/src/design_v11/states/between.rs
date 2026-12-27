@@ -48,8 +48,9 @@ use cadmpeg_parasolid::records::PrimaryRecords;
 use cadmpeg_parasolid::xt::emitted::replay_solves::{ReplaySolves, StateBaseline};
 
 use super::{resolved_stateless, state_records, take_state, topology_ids, topology_len, Scope};
+use crate::ascii_case::contains_ascii_case_insensitive;
 use crate::brep::attrib::NativeIdentity;
-use crate::container::{contains_ascii_case_insensitive, ContainerScan, Section};
+use crate::container::{ContainerScan, Section};
 use crate::design_v11::break_corner::{carriers, prove, Carrier, JoinedCorners};
 use crate::design_v11::edge_flange::length_of;
 use crate::design_v11::names::{Names, Persistent};
@@ -57,6 +58,7 @@ use crate::loss::SldprtLossCode;
 use crate::records::{FeatureHistory, FeatureInputLane};
 use crate::resolved_features::hops::face_list_prefix;
 use crate::rollback::{StoredMarks, StoredSite};
+use crate::sole::sole;
 
 use self::hole_start::CurrentFaces;
 use self::join::{FeatureIndex, Joined, Prefix};
@@ -550,7 +552,7 @@ pub(in crate::design_v11) fn states(
         }
         if let Some(feature) = joined.tip.take() {
             evaluation.of = Evaluated::State(Position::After(Member::Feature(feature)));
-        } else if let Evaluated::State(Position::After(Member::Feature(feature))) = &evaluation.of {
+        } else if let Some(feature) = evaluation.of.state().and_then(Position::feature) {
             joined.states.retain(|_, earlier| {
                 if earlier == feature {
                     joined.unread.feature(
@@ -641,7 +643,7 @@ fn configuration_site<'a>(
             ))
         })
     };
-    let mut matches = partitions().filter(|(section, indexed)| {
+    let matches = partitions().filter(|(section, indexed)| {
         if records.bodies.is_empty() {
             *indexed
         } else {
@@ -652,10 +654,7 @@ fn configuration_site<'a>(
                 .all(|body| body.id.as_str().ends_with(&tail))
         }
     });
-    let site = matches
-        .next()
-        .filter(|_| matches.next().is_none())
-        .map(|(section, _)| section);
+    let site = sole(matches).map(|(section, _)| section);
     let has_unjoined_history = site.is_none()
         && partitions().any(|(section, indexed)| {
             let key = section.site_key();
@@ -994,14 +993,9 @@ impl Reader<'_, '_> {
                 output,
             )
         };
-        if available > 0 {
-            let pool_workers = requested.min(available);
-            return cadmpeg_core::parallelism::join_pool(pool_workers, &worker_task, || {
-                run_driver(scout)
-            });
-        }
+        // Tests that run side by side share the pool, so it can be empty.
         #[cfg(test)]
-        if cadmpeg_core::parallelism() == 1 {
+        if available < requested {
             return std::thread::scope(|scope| {
                 for _ in 0..requested {
                     if std::thread::Builder::new()
@@ -1012,6 +1006,12 @@ impl Reader<'_, '_> {
                         break;
                     }
                 }
+                run_driver(scout)
+            });
+        }
+        if available > 0 {
+            let pool_workers = requested.min(available);
+            return cadmpeg_core::parallelism::join_pool(pool_workers, &worker_task, || {
                 run_driver(scout)
             });
         }
@@ -1187,7 +1187,8 @@ impl Reader<'_, '_> {
                     .extend(found.hole_start_carriers);
                 output.between.corner_solids.extend(found.corner_solids);
             }
-            let mut held = HashSet::with_hasher(cadmpeg_ir::index::FastBuildHasher::default());
+            let mut held =
+                HashSet::with_hasher(cadmpeg_ir::identity_hash::FastBuildHasher::default());
             topology_ids(&content.delta.records, |record| {
                 held.insert(record.as_str());
             });
@@ -1201,13 +1202,14 @@ impl Reader<'_, '_> {
                 "admit SLDPRT stored state records",
             )?;
             output.between.evaluations.push(Evaluation {
-                id,
-                scope: self.definition.clone(),
                 configuration: end.configuration.cloned(),
-                of: Evaluated::State(Position::After(Member::Feature(feature))),
-                status: end.status,
                 content: Some(content),
-                native_ref: None,
+                ..Evaluation::new(
+                    id,
+                    self.definition.clone(),
+                    Evaluated::State(Position::After(Member::Feature(feature))),
+                    end.status,
+                )
             });
         }
         joined.refuse("the replay does not reach their mark");
@@ -1432,18 +1434,18 @@ fn read_state_written(
     mark: u32,
     prefix: &Prefix,
 ) -> Result<ReadResult, TransmitError> {
-    let decoded = match crate::decode::replayed_states::decode_written_state(
+    let decoded = match crate::design_v11::replayed_states::decode_written_state(
         ctx,
         site.section,
         site.qualifier.as_deref(),
         written,
         solves,
     ) {
-        Ok(crate::decode::replayed_states::WrittenState::State(Ok(decoded))) => *decoded,
-        Ok(crate::decode::replayed_states::WrittenState::State(Err(reason))) => {
+        Ok(crate::design_v11::replayed_states::WrittenState::State(Ok(decoded))) => *decoded,
+        Ok(crate::design_v11::replayed_states::WrittenState::State(Err(reason))) => {
             return Ok(Ok(Err(reason)))
         }
-        Ok(crate::decode::replayed_states::WrittenState::Reframe) => {
+        Ok(crate::design_v11::replayed_states::WrittenState::Reframe) => {
             return Err(TransmitError::Reframe)
         }
         Err(error) => return Ok(Err(error)),
@@ -1463,7 +1465,10 @@ fn read_state_written(
         |id| prefix.includes(mark, id),
     );
     Ok(Ok(Ok(Read {
-        held: HeldState { records, names },
+        held: HeldState {
+            names,
+            ..HeldState::new(records)
+        },
         faces: decoded.faces,
         annotations: decoded.annotations,
         losses: decoded.losses,

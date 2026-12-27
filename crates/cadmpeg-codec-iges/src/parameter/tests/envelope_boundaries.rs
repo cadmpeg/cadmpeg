@@ -90,7 +90,7 @@ fn fixed_envelope_entity_forms_have_registered_primary_boundaries() {
         sequence,
         vec![
             322_i64.into(),
-            TokenValue::String(b"ATTR".to_vec().into()),
+            TokenValue::string(b"ATTR".to_vec()),
             1_i64.into(),
             1_i64.into(),
             10_i64.into(),
@@ -270,25 +270,22 @@ fn trailing_pointer_boundary_search_stays_linear_for_ambiguous_suffixes() {
         &BTreeMap::new(),
         crate::global::GlobalTable::V5Later,
     );
-    assert!(analysis.groups().is_none());
+    assert!(analysis.pointer_groups().is_none());
 }
 
 #[test]
 fn field_defaults_do_not_cross_the_selected_parameter_boundary() {
-    let record = ParameterRecord {
-        directory_sequence: 1,
-        line_range: 1..2,
-        bytes: Vec::new(),
-        tokens: [106, 1, 2, 1, 9, 0]
+    let record = ParameterRecord::from_test_tokens(
+        1,
+        1..2,
+        Vec::new(),
+        4,
+        [106, 1, 2, 1, 9, 0]
             .into_iter()
-            .map(|value| Token {
-                value: TokenValue::Integer(value),
-                span: 0..0,
-            })
+            .map(|value| Token::from_test(TokenValue::Integer(value), 0..0))
             .collect(),
-        parameter_end: 4,
-        comment: Vec::new(),
-    };
+        Vec::new(),
+    );
 
     assert_eq!(record.integer_or(3, 7), Some(1));
     assert_eq!(record.integer_or(4, 7), None);
@@ -310,7 +307,7 @@ fn unique_invalid_trailing_pointer_group_remains_visible() {
         analysis.candidate_count(&record, entity_primary_end(&record, &BTreeMap::new())),
         1
     );
-    let groups = analysis.groups().expect("unique structural group");
+    let groups = analysis.pointer_groups().expect("unique structural group");
     assert!(groups.clone().fully_valid().is_none());
     assert_eq!(groups.association_pointers[0].raw_pointer, 99);
     assert!(groups
