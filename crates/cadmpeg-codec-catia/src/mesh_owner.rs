@@ -16,9 +16,9 @@ use cadmpeg_ir::Annotations;
 use crate::display_mesh::TopologyIndex;
 use crate::face_carrier::points_on_carrier;
 use crate::face_carrier::{Carriers, FaceCarrier};
+use crate::mesh_index::{corner_reach, MeshIndex, INCIDENCE_MM, INDEX_CELL_MM};
 use crate::surface_distance::point_box;
 use crate::surfacic_mesh::group_vertices;
-use crate::surfacic_mesh::{corner_reach, MeshIndex, INCIDENCE_MM, INDEX_CELL_MM};
 
 const SEARCH_SAMPLES: [usize; 2] = [4, 16];
 

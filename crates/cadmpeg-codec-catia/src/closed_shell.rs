@@ -6,7 +6,7 @@ use std::borrow::Cow;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::shell_volume::{turn_about, ShellVolume};
 
-use crate::surfacic_mesh::corner_reach;
+use crate::mesh_index::corner_reach;
 
 pub(crate) type Triangle = [[f64; 3]; 3];
 

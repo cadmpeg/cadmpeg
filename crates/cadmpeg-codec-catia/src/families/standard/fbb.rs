@@ -10,6 +10,7 @@ use cadmpeg_ir::units::FiniteVector;
 use crate::families::standard::topology::EdgeRow;
 use crate::layout::fbb_face_row as fbb_row;
 use crate::layout::standard_edge_table_delimiter as edge_delimiter;
+use crate::mesh_boundary::boundary_cycles;
 use crate::trim_packet::TrimRecord;
 use crate::trim_packet::{chain_budget, read_handle, trim_record, trim_record_layout, TRIM_KINDS};
 use crate::wire::bytes::parse_count;
@@ -921,130 +922,6 @@ fn parse_trim_chain_with_length_encoding(
         .map(|[solution]| solution)
 }
 
-pub(crate) fn boundary_cycles(triangles: &[[u32; 3]]) -> Option<Vec<Vec<u32>>> {
-    type FastBuildHasher = cadmpeg_ir::identity_hash::FastBuildHasher;
-    let mut edge_directions = HashMap::<(u32, u32), u8, _>::with_capacity_and_hasher(
-        triangles
-            .len()
-            .checked_mul(3)
-            .map_or(triangles.len(), |edges| edges / 2 + 1),
-        FastBuildHasher::default(),
-    );
-    let mut half_edge_opp = HashMap::<(u32, u32), u32, _>::with_capacity_and_hasher(
-        triangles
-            .len()
-            .checked_mul(3)
-            .map_or(triangles.len(), |edges| edges),
-        FastBuildHasher::default(),
-    );
-    for &[a, b, c] in triangles {
-        for (start, end, opp) in [(a, b, c), (b, c, a), (c, a, b)] {
-            if start == end {
-                return None;
-            }
-            let (edge, direction) = if start < end {
-                ((start, end), 1)
-            } else {
-                ((end, start), 2)
-            };
-            if let Some(directions) = edge_directions.get_mut(&edge) {
-                if *directions & direction != 0 {
-                    return None;
-                }
-                *directions |= direction;
-            } else {
-                edge_directions.insert(edge, direction);
-            }
-            half_edge_opp.insert((start, end), opp);
-        }
-    }
-    let mut boundary_edges = HashSet::<(u32, u32), _>::with_capacity_and_hasher(
-        edge_directions.len(),
-        FastBuildHasher::default(),
-    );
-    let mut out_map = HashMap::<u32, Vec<u32>, _>::with_capacity_and_hasher(
-        edge_directions.len(),
-        FastBuildHasher::default(),
-    );
-    for (&(low, high), &directions) in &edge_directions {
-        let boundary = match directions {
-            1 => Some((low, high)),
-            2 => Some((high, low)),
-            3 => None,
-            _ => return None,
-        };
-        if let Some((start, end)) = boundary {
-            boundary_edges.insert((start, end));
-            out_map.entry(start).or_default().push(end);
-        }
-    }
-    let mut next_edge = HashMap::<(u32, u32), (u32, u32), _>::with_capacity_and_hasher(
-        boundary_edges.len(),
-        FastBuildHasher::default(),
-    );
-    let mut used_out = HashSet::<(u32, u32), _>::with_capacity_and_hasher(
-        boundary_edges.len(),
-        FastBuildHasher::default(),
-    );
-    for &(prev, v) in &boundary_edges {
-        let outs = out_map.get(&v)?;
-        let next = if outs.len() == 1 {
-            outs[0]
-        } else {
-            let mut cur_other = *half_edge_opp.get(&(prev, v))?;
-            let mut steps = 0usize;
-            loop {
-                if boundary_edges.contains(&(v, cur_other)) {
-                    break cur_other;
-                }
-                steps += 1;
-                if steps > triangles.len() {
-                    return None;
-                }
-                cur_other = *half_edge_opp.get(&(cur_other, v))?;
-            }
-        };
-        if !used_out.insert((v, next)) {
-            return None;
-        }
-        next_edge.insert((prev, v), (v, next));
-    }
-    let mut seen = HashSet::<(u32, u32), _>::with_capacity_and_hasher(
-        boundary_edges.len(),
-        FastBuildHasher::default(),
-    );
-    let mut sorted_edges: Vec<(u32, u32)> = boundary_edges.into_iter().collect();
-    sorted_edges.sort_unstable();
-    let mut cycles = Vec::new();
-    for start_edge in sorted_edges {
-        if !seen.insert(start_edge) {
-            continue;
-        }
-        let mut cycle = Vec::new();
-        let mut current = start_edge;
-        loop {
-            cycle.push(current.0);
-            let &following = next_edge.get(&current)?;
-            if following == start_edge {
-                break;
-            }
-            if !seen.insert(following) {
-                return None;
-            }
-            current = following;
-        }
-        let minimum = cycle
-            .iter()
-            .enumerate()
-            .min_by_key(|(_, handle)| *handle)
-            .map(|(index, _)| index)?;
-        cycle.rotate_left(minimum);
-        cycles.push(cycle);
-    }
-    cycles.sort_by(Ord::cmp);
-    (!cycles.is_empty()).then_some(cycles)
-}
-
 struct BoundaryRowIndex {
     by_handle: HashMap<u32, Vec<usize>>,
 }
@@ -1218,25 +1095,6 @@ mod cycle_cover_tests {
         assert!(!covers(std::slice::from_ref(&flanked)));
         assert!(!covers(&[flanked, vec![4, 7], vec![4, 5]]));
         assert!(!covers(&[]));
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::boundary_cycles;
-
-    #[test]
-    fn boundary_cycles_reject_duplicate_directed_edges() {
-        let triangles = [[0, 1, 2], [0, 1, 3]];
-        assert_eq!(boundary_cycles(&triangles), None);
-    }
-
-    #[test]
-    fn boundary_cycles_decompose_pinch_vertex_fan_into_disjoint_loops() {
-        let triangles = [[0, 1, 2], [0, 3, 4]];
-        let mut cycles = boundary_cycles(&triangles).expect("pinch vertex loops decompose cleanly");
-        cycles.sort();
-        assert_eq!(cycles, vec![vec![0, 1, 2], vec![0, 3, 4]]);
     }
 }
 

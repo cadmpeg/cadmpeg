@@ -20,9 +20,9 @@ use crate::layout::{
     compact_face_mesh_prefix as mesh_prefix, compact_face_record_header as record_header,
 };
 use crate::loss::CatiaLossCode;
+use crate::mesh_index::{corner_reach, MeshIndex};
 use crate::surface_distance::{box_holds, point_box, vertex_rounding};
 use crate::surfacic_mesh::vertex_boxes;
-use crate::surfacic_mesh::{corner_reach, MeshIndex};
 use crate::visualization_table::{
     compressed_rows, coordinate, raw_rows, row_control, REPEATED_ROW,
 };

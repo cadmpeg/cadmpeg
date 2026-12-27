@@ -896,10 +896,10 @@ pub(crate) fn consolidated_record_sources(scan: &ContainerScan<'_>) -> Vec<Vec<S
             .collect::<Vec<_>>();
         // An extent list that repeats stored bytes can state a stream far
         // longer than the file.
-        let len = source.iter().fold(0usize, |len, extent| {
-            len.saturating_add(extent.range().len())
-        });
-        if len > scan.data.len() {
+        let len = source
+            .iter()
+            .try_fold(0usize, |len, extent| len.checked_add(extent.range().len()));
+        if len.is_none_or(|len| len > scan.data.len()) {
             continue;
         }
         if !source.is_empty() && distinct.insert(source.clone()) {
