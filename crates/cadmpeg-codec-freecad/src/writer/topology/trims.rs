@@ -407,7 +407,7 @@ impl Shapes<'_, '_, '_, '_> {
             // The tolerance of an edge can cover a gap to the surface, which is no
             // room for its image.
             let gap = ir.tolerances.linear.get() / 2.0;
-            let image = traced(*admission, form, solved, range, gap)?;
+            let image = traced(*admission, form, solved, range, [gap, tolerance])?;
             Ok(image.and_then(|image| Trim::stated(&image, range, range)))
         };
         let Some(CurveImage {

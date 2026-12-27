@@ -6,7 +6,7 @@ use std::f64::consts::{FRAC_PI_2, PI};
 use cadmpeg_ir::eval::admission::EvaluationAdmission::Standard;
 use cadmpeg_ir::eval::decode::{curve_point_solved, pcurve_uv};
 use cadmpeg_ir::geometry::analytic::{
-    CircleCurve, ConeSurface, CylinderSurface, EllipseCurve, SphereSurface, TorusSurface,
+    CircleCurve, ConeSurface, CylinderSurface, EllipseCurve, LineCurve, SphereSurface, TorusSurface,
 };
 use cadmpeg_ir::geometry::revolved::RevolvedForm;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
@@ -92,7 +92,7 @@ fn an_oblique_arc_has_an_image_that_follows_it() {
         ("torus", (&torus).into(), villarceau, [0.4, 5.5]),
     ];
     for (name, form, curve, range) in cases {
-        let image = traced(Standard, form, &curve, range, GAP)
+        let image = traced(Standard, form, &curve, range, [GAP, GAP])
             .expect("no limit")
             .unwrap_or_else(|| panic!("the {name} has an image"));
         for step in 0..=97 {
@@ -112,9 +112,12 @@ fn a_curve_beside_the_surface_or_through_its_pole_has_no_image() {
     let beside = circle(ORIGIN, Z, X, RADIUS + 0.1);
     let through = circle(ORIGIN, X, Vector3::new(0.0, 1.0, 0.0), RADIUS);
     for (curve, range) in [(&beside, [0.0, 1.0]), (&through, [0.0, PI])] {
-        assert_eq!(traced(Standard, sphere(), curve, range, GAP), Ok(None));
+        assert_eq!(
+            traced(Standard, sphere(), curve, range, [GAP, GAP]),
+            Ok(None)
+        );
     }
-    let to_pole = traced(Standard, sphere(), &through, [0.0, FRAC_PI_2], GAP);
+    let to_pole = traced(Standard, sphere(), &through, [0.0, FRAC_PI_2], [GAP, GAP]);
     assert!(to_pole.expect("no limit").is_some());
 }
 
@@ -124,7 +127,7 @@ fn a_curve_beside_a_cone_is_traced_at_its_nearest_points() {
     let cone = ConeSurface::try_new(ORIGIN, Z, X, RADIUS, 1.0, PI / 4.0).expect("a cone");
     let form = RevolvedForm::from(&cone);
     let curve = circle(ORIGIN, Z, X, RADIUS + BESIDE);
-    let image = traced(Standard, form, &curve, [0.0, 1.0], GAP)
+    let image = traced(Standard, form, &curve, [0.0, 1.0], [GAP, GAP])
         .expect("no limit")
         .expect("an image");
     let uv = pcurve_uv(Standard, &image, 0.5).expect("a point").get();
@@ -133,4 +136,31 @@ fn a_curve_beside_a_cone_is_traced_at_its_nearest_points() {
         .get();
     let gap = place(&form, uv).distance(on_curve);
     assert!((gap - BESIDE * 0.5_f64.sqrt()).abs() <= GAP, "{gap}");
+}
+
+#[test]
+fn an_edge_that_ends_beside_the_tip_of_a_cone_keeps_its_angle() {
+    const BESIDE: f64 = 2e-4;
+    let cone = ConeSurface::try_new(ORIGIN, Z, X, RADIUS, 1.0, PI / 4.0).expect("a cone");
+    let tip = Point3::new(0.0, BESIDE, -RADIUS);
+    let half = 0.5_f64.sqrt();
+    let along = Vector3::new(half, 0.0, half);
+    let line = LineCurve::try_new(tip, along).expect("a line");
+    let line = SolvedCurveGeometry::Line(line);
+    let form = RevolvedForm::from(&cone);
+    let image = traced(Standard, form, &line, [0.0, RADIUS], [GAP, 2.0 * BESIDE])
+        .expect("no limit")
+        .expect("an image");
+    for part in 0..=64 {
+        let t = RADIUS * f64::from(part) / 64.0;
+        let uv = pcurve_uv(Standard, &image, t).expect("a point").get();
+        let on_curve = curve_point_solved(Standard, &line, t)
+            .expect("a point")
+            .get();
+        let gap = place(&form, uv).distance(on_curve);
+        assert!(
+            gap <= 2.0 * BESIDE && uv.u.abs() <= 0.01,
+            "{t}: {gap}, {uv:?}"
+        );
+    }
 }

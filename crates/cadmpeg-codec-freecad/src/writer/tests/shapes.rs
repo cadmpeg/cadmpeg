@@ -29,6 +29,17 @@ pub(super) fn archive_of(ir: &CadIr) -> Vec<u8> {
     bytes
 }
 
+fn shape_text(ir: &CadIr) -> String {
+    let mut archive = zip::ZipArchive::new(Cursor::new(archive_of(ir))).expect("an archive");
+    let mut text = String::new();
+    archive
+        .by_name("Body0.brp")
+        .expect("the shape")
+        .read_to_string(&mut text)
+        .expect("text");
+    text
+}
+
 pub(super) fn read_back(ir: &CadIr) -> Topology {
     let decoded = FcstdCodec
         .decode(&mut Cursor::new(archive_of(ir)), &DecodeOptions::default())
@@ -369,9 +380,11 @@ fn a_small_gap_at_a_corner_becomes_its_tolerance() {
         beside.x += gap;
         let beside = FinitePoint3::new(beside).expect("a finite point");
         *point = Point::new(point.id.clone(), beside, None);
-        let widest = (read_back(&ir).vertices.iter())
-            .filter_map(|vertex| vertex.tolerance)
-            .fold(0.0_f64, |widest, tolerance| widest.max(tolerance.get()));
+        // A vertex is `Ve`, then a line that starts with its tolerance.
+        let text = shape_text(&ir);
+        let widest = (text.split("Ve\n").skip(1))
+            .filter_map(|vertex| vertex.split_whitespace().next()?.parse::<f64>().ok())
+            .fold(0.0, f64::max);
         assert_eq!(widest >= gap, covered, "{gap}: {widest}");
         assert!(widest <= 2.0 * gap, "{gap}: {widest}");
     }
@@ -386,13 +399,7 @@ fn a_small_number_is_written_with_an_exponent() {
         let near = FinitePoint3::new(near).expect("a finite point");
         *point = Point::new(point.id.clone(), near, None);
     }
-    let mut archive = zip::ZipArchive::new(Cursor::new(archive_of(&ir))).expect("an archive");
-    let mut text = String::new();
-    archive
-        .by_name("Body0.brp")
-        .expect("the shape")
-        .read_to_string(&mut text)
-        .expect("text");
+    let text = shape_text(&ir);
     assert!(text.contains("e-17"), "{text}");
     let longest = text.split_whitespace().map(str::len).max();
     assert!(longest <= Some(24), "{longest:?}");

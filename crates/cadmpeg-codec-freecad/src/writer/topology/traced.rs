@@ -17,7 +17,7 @@ use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::math::period::nearest_turn;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
-use crate::writer::reached::MAX_GAP_MM;
+use crate::writer::reached::{poles, MAX_GAP_MM};
 
 /// The spans that a trace starts from.
 const SPANS: u32 = 8;
@@ -30,7 +30,13 @@ struct OnForm<'a, 'ctx, 'arena> {
     admission: EvaluationAdmission<'ctx, 'arena>,
     form: RevolvedForm,
     curve: &'a SolvedCurveGeometry,
+    /// The distance from a pole within which an edge ends there.
+    reach: f64,
 }
+
+/// The first places of a trace, and the widest distance from a pole to an end
+/// that lies there.
+type FirstNodes = (Vec<TraceNode>, f64);
 
 fn place(form: &RevolvedForm, uv: Point2) -> Point3 {
     let ratio = match form.profile {
@@ -135,7 +141,8 @@ impl OnForm<'_, '_, '_> {
     /// The first places of a trace. An end at a pole takes the angle of its
     /// neighbour. `None` where the edge passes a pole between its ends or leaves the
     /// surface.
-    fn first_nodes(&self, [start, end]: [f64; 2]) -> Result<Option<Vec<TraceNode>>, ResourceLimit> {
+    fn first_nodes(&self, [start, end]: [f64; 2]) -> Result<Option<FirstNodes>, ResourceLimit> {
+        let mut beside_pole: f64 = 0.0;
         let mut places: Vec<(f64, Option<f64>, f64)> = Vec::new();
         let mut near = None;
         for part in 0..=SPANS {
@@ -147,7 +154,16 @@ impl OnForm<'_, '_, '_> {
             let Some(point) = self.point(t)? else {
                 return Ok(None);
             };
-            let (u, v) = parameters(&self.form, point, near);
+            let (mut u, mut v) = parameters(&self.form, point, near);
+            if part == 0 || part == SPANS {
+                let pole = poles(&self.form)
+                    .map(|(height, pole)| (height, pole.distance(point)))
+                    .find(|(_, gap)| *gap <= self.reach);
+                if let Some((height, gap)) = pole {
+                    (u, v) = (None, height);
+                    beside_pole = beside_pole.max(gap);
+                }
+            }
             if u.is_none() && part != 0 && part != SPANS {
                 return Ok(None);
             }
@@ -172,29 +188,31 @@ impl OnForm<'_, '_, '_> {
             }
             nodes.push(self.node(t, uv)?);
         }
-        Ok(Some(nodes))
+        Ok(Some((nodes, beside_pole)))
     }
 }
 
 /// The image of `curve` over `range` on `form`, within `gap` of the curve where
-/// the curve is that near to the surface. `None` for a curve off the surface.
+/// the curve is that near to the surface. An end within `reach` of a pole is at
+/// the pole. `None` for a curve off the surface.
 pub(super) fn traced(
     admission: EvaluationAdmission<'_, '_>,
     form: RevolvedForm,
     curve: &SolvedCurveGeometry,
     range: [f64; 2],
-    gap: f64,
+    [gap, reach]: [f64; 2],
 ) -> Result<Option<PcurveGeometry>, ResourceLimit> {
     let edge = OnForm {
         admission,
         form,
         curve,
+        reach,
     };
-    let Some(nodes) = edge.first_nodes(range)? else {
+    let Some((nodes, beside_pole)) = edge.first_nodes(range)? else {
         return Ok(None);
     };
     let limits = TraceLimits {
-        gap,
+        gap: gap.max(beside_pole),
         depth: DEPTH,
         nodes: MAX_NODES,
     };
