@@ -45,9 +45,9 @@ fn arc_wire(gap: f64, closed: bool) -> CadIr {
     }
     ir.geometry.points = points;
     ir.geometry.vertices = vertices;
-    ir.geometry.curves = vec![Curve {
-        id: curve_id,
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+    ir.geometry.curves = vec![Curve::new(
+        curve_id,
+        CurveGeometry::Solved(SolvedCurveGeometry::Circle(
             CircleCurve::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
@@ -56,9 +56,7 @@ fn arc_wire(gap: f64, closed: bool) -> CadIr {
             )
             .expect("circle"),
         )),
-        parameter_range: None,
-        source_object: None,
-    }];
+    )];
     ir.geometry.shells = vec![Shell::with_wire_edge(
         ir.geometry.shells[0].id.clone(),
         ir.geometry.regions[0].id.clone(),

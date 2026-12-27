@@ -615,14 +615,7 @@ impl<'a> Reader<'a> {
                 continue;
             }
             if let Some(view) = self.view_id(item) {
-                placed.push((
-                    item,
-                    Placed {
-                        drawing: view,
-                        position: None,
-                        rotation: None,
-                    },
-                ));
+                placed.push((item, Placed::new(view)));
                 continue;
             }
             match self.placed_view(item, unit, corner)? {
@@ -658,14 +651,7 @@ impl<'a> Reader<'a> {
                 self.claims.insert(related.id);
             }
             if listed.insert(drawing.clone()) {
-                placed.push((
-                    related.id,
-                    Placed {
-                        drawing,
-                        position: None,
-                        rotation: None,
-                    },
-                ));
+                placed.push((related.id, Placed::new(drawing)));
             }
         }
         placed.sort_by(|(left_item, left), (right_item, right)| {
@@ -740,9 +726,9 @@ impl<'a> Reader<'a> {
             None => (None, None),
         };
         Ok(Some(Placed {
-            drawing,
             rotation: rotation.filter(|_| position.is_some()),
             position,
+            ..Placed::new(drawing)
         }))
     }
 
@@ -850,8 +836,8 @@ impl<'a> Reader<'a> {
                     continue;
                 }
                 set.sheets.push(SetSheet {
-                    sheet: drawing_id(sheet, "DRAWING_SHEET_REVISION"),
                     number: self.text(usage, number, "drawing sheet number"),
+                    ..SetSheet::new(drawing_id(sheet, "DRAWING_SHEET_REVISION"))
                 });
                 self.claims.insert(usage);
             }
