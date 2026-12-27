@@ -262,8 +262,10 @@ fn finish(
         let mut body = ExportBody::new(
             bytes,
             cadmpeg_ir::report::export::EntityCensus {
-                basis: cadmpeg_ir::report::export::CensusBasis::IrArenas,
                 counts: cageless.as_ref().unwrap_or(input.ir).census(),
+                ..cadmpeg_ir::report::export::EntityCensus::new(
+                    cadmpeg_ir::report::export::CensusBasis::IrArenas,
+                )
             },
             write_path,
             written.coverage(),

@@ -51,10 +51,7 @@ pub(super) fn append_hands(
             {
                 return None;
             }
-            let reference = ParameterRef {
-                target: RefTarget::Parameter(flag.id.clone()),
-                through: None,
-            };
+            let reference = ParameterRef::new(RefTarget::Parameter(flag.id.clone()));
             let tree = expr::parse("if($0, \"left\", \"right\")", &[reference], &[]).ok()?;
             Some(DesignParameter {
                 id: hand(&flag.id)?,

@@ -1577,19 +1577,17 @@ fn plane_face_draft(
         let coedge_id = crate::ids::coedge(&stem.slot(boundary_index));
 
         ctx.charge_entities(1, "iges_geometry_structure")?;
-        candidate.geometry_mut().coedges.push(Coedge {
-            id: coedge_id.clone(),
-            owner_loop: loop_id.clone(),
-            edge: edge_id,
-            radial_next: coedge_id.clone(),
-            sense: if winding == BoundaryWinding::Reversed {
+        candidate.geometry_mut().coedges.push(Coedge::new(
+            coedge_id.clone(),
+            loop_id.clone(),
+            edge_id,
+            coedge_id.clone(),
+            if winding == BoundaryWinding::Reversed {
                 Sense::Reversed
             } else {
                 Sense::Forward
             },
-            pcurves: Vec::new(),
-            use_curve: None,
-        });
+        ));
         let ring_coedges = vec![coedge_id];
         let Ok(ring) = cadmpeg_ir::topology::LoopRing::new(ring_coedges, Vec::new()) else {
             return Err("legacy plane loop ring is invalid".into());
@@ -1612,14 +1610,14 @@ fn plane_face_draft(
 
     ctx.charge_entities(1, "iges_geometry_structure")?;
     candidate.geometry_mut().faces.push(Face {
-        id: face_id.clone(),
-        shell: shell_id.clone(),
-        surface: crate::ids::surface(&crate::ids::Stem::directory(surface_sequence)),
-        sense: Sense::Forward,
-        loops: face_loops,
-        name: None,
-        color: None,
         tolerance,
+        ..Face::new(
+            face_id.clone(),
+            shell_id.clone(),
+            crate::ids::surface(&crate::ids::Stem::directory(surface_sequence)),
+            Sense::Forward,
+            face_loops,
+        )
     });
     let shell = Shell::new(shell_id.clone(), region_id.clone());
 
@@ -1635,15 +1633,10 @@ fn plane_face_draft(
     ));
 
     ctx.charge_entities(1, "iges_geometry_structure")?;
-    candidate.geometry_mut().bodies.push(Body {
-        id: body_id,
-        kind: BodyKind::Sheet,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
+    candidate
+        .geometry_mut()
+        .bodies
+        .push(Body::new(body_id, BodyKind::Sheet));
     candidate.model_mut().finalize();
     Ok(candidate)
 }

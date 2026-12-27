@@ -195,11 +195,10 @@ impl Derivation<'_, '_, '_, '_, '_> {
 
     fn node(&self, t: f64, uv: Uv) -> Result<TraceNode, Refusal> {
         Ok(TraceNode {
-            t,
-            uv: Point2::new(uv[0], uv[1]),
             tangent: self
                 .tangent(t, uv)?
                 .map(|tangent| Point2::new(tangent[0], tangent[1])),
+            ..TraceNode::new(t, Point2::new(uv[0], uv[1]))
         })
     }
 
@@ -244,11 +243,10 @@ fn unit_spline(nodes: &[TraceNode]) -> Option<DerivedPcurve> {
     let nodes: Vec<TraceNode> = nodes
         .iter()
         .map(|node| TraceNode {
-            t: (node.t - first.t) / span,
-            uv: node.uv,
             tangent: node
                 .tangent
                 .map(|tangent| Point2::new(tangent.u * span, tangent.v * span)),
+            ..TraceNode::new((node.t - first.t) / span, node.uv)
         })
         .collect();
     let curve = spline(&nodes)?;

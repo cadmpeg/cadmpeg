@@ -1971,10 +1971,7 @@ mod tests {
         let edits = AsmEditSet::from_framed(vec![record.clone()], width);
         let patched = |range| {
             let context = IntcurveSupportContext::try_new(
-                std::array::from_fn(|_| IntcurveSupportSide {
-                    surface: None,
-                    pcurve: None,
-                }),
+                std::array::from_fn(|_| IntcurveSupportSide::new()),
                 range,
                 std::array::from_fn(|_| Vec::new()),
             )
@@ -2259,10 +2256,7 @@ mod tests {
             IntcurveSupportContext, IntcurveSupportSide,
         };
         IntcurveSupportContext::try_new(
-            std::array::from_fn(|_| IntcurveSupportSide {
-                surface: None,
-                pcurve: None,
-            }),
+            std::array::from_fn(|_| IntcurveSupportSide::new()),
             [4.0, 5.0],
             discontinuities,
         )

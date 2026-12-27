@@ -35,39 +35,37 @@ macro_rules! id {
 
 fn blend_between_planes(spine_direction: Vector3) -> CadIr {
     let mut ir = CadIr::empty();
-    let plane = |name: &str, normal: Vector3| Surface {
-        id: id!(SurfaceId, name),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                normal,
-                Vector3::new(0.0, 0.0, 1.0),
-            )
-            .unwrap(),
-        )),
-        source_object: None,
+    let plane = |name: &str, normal: Vector3| {
+        Surface::new(
+            id!(SurfaceId, name),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                PlaneSurface::try_new(
+                    Point3::new(0.0, 0.0, 0.0),
+                    normal,
+                    Vector3::new(0.0, 0.0, 1.0),
+                )
+                .unwrap(),
+            )),
+        )
     };
     ir.geometry.surfaces.extend([
         plane("first-plane", Vector3::new(1.0, 0.0, 0.0)),
         plane("second-plane", Vector3::new(0.0, 1.0, 0.0)),
     ]);
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: id!(CurveId, "spine"),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+    ir.geometry.curves.push(Curve::new(
+        id!(CurveId, "spine"),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
             LineCurve::try_new(Point3::new(RADIUS, RADIUS, 0.0), spine_direction).unwrap(),
         )),
-        source_object: None,
-    });
+    ));
     let construction = id!(ProceduralSurfaceId, "blend-construction");
-    ir.geometry.surfaces.push(Surface {
-        id: id!(SurfaceId, "blend"),
-        geometry: SurfaceGeometry::Procedural {
+    ir.geometry.surfaces.push(Surface::new(
+        id!(SurfaceId, "blend"),
+        SurfaceGeometry::Procedural {
             construction: construction.clone(),
             cache: None,
         },
-        source_object: None,
-    });
+    ));
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
         construction,
         ProceduralSurfaceDefinition::Blend(
@@ -100,30 +98,24 @@ fn blend_between_planes(spine_direction: Vector3) -> CadIr {
             FinitePoint3::new(position).unwrap(),
             None,
         ));
-        ir.geometry.vertices.push(Vertex {
-            id: id!(VertexId, name),
-            point: id!(PointId, name),
-            tolerance: None,
-        });
+        ir.geometry
+            .vertices
+            .push(Vertex::new(id!(VertexId, name), id!(PointId, name)));
     }
     ir.geometry.edges.push(Edge {
-        id: id!(EdgeId, "section"),
-        carrier: EdgeCarrier::unbounded(None),
         ends: Some(EdgeEnds::new(
             id!(VertexId, "first-contact"),
             id!(VertexId, "second-contact"),
         )),
-        tolerance: None,
+        ..Edge::new(id!(EdgeId, "section"), EdgeCarrier::unbounded(None))
     });
-    ir.geometry.coedges.push(Coedge {
-        id: id!(CoedgeId, "section-use"),
-        owner_loop: id!(LoopId, "loop"),
-        edge: id!(EdgeId, "section"),
-        radial_next: id!(CoedgeId, "section-use"),
-        sense: Sense::Forward,
-        pcurves: Vec::new(),
-        use_curve: None,
-    });
+    ir.geometry.coedges.push(Coedge::new(
+        id!(CoedgeId, "section-use"),
+        id!(LoopId, "loop"),
+        id!(EdgeId, "section"),
+        id!(CoedgeId, "section-use"),
+        Sense::Forward,
+    ));
     ir.geometry.loops.push(Loop {
         id: id!(LoopId, "loop"),
         face: id!(FaceId, "face"),
@@ -131,16 +123,13 @@ fn blend_between_planes(spine_direction: Vector3) -> CadIr {
             LoopRing::new(vec![id!(CoedgeId, "section-use")], Vec::new()).unwrap(),
         ),
     });
-    ir.geometry.faces.push(Face {
-        id: id!(FaceId, "face"),
-        shell: id!(ShellId, "shell"),
-        surface: id!(SurfaceId, "blend"),
-        sense: Sense::Forward,
-        loops: FaceLoops::unspecified(vec![id!(LoopId, "loop")]),
-        name: None,
-        color: None,
-        tolerance: None,
-    });
+    ir.geometry.faces.push(Face::new(
+        id!(FaceId, "face"),
+        id!(ShellId, "shell"),
+        id!(SurfaceId, "blend"),
+        Sense::Forward,
+        FaceLoops::unspecified(vec![id!(LoopId, "loop")]),
+    ));
     ir
 }
 
@@ -222,12 +211,13 @@ fn every_lane_of_a_blend_takes_its_settled_rail_order() {
 
 fn blend_on_a_support_pair() -> CadIr {
     let mut ir = CadIr::empty();
-    let plane = |name: &str, origin: Point3, normal: Vector3| Surface {
-        id: id!(SurfaceId, name),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            PlaneSurface::try_new(origin, normal, Vector3::new(0.0, 0.0, 1.0)).unwrap(),
-        )),
-        source_object: None,
+    let plane = |name: &str, origin: Point3, normal: Vector3| {
+        Surface::new(
+            id!(SurfaceId, name),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                PlaneSurface::try_new(origin, normal, Vector3::new(0.0, 0.0, 1.0)).unwrap(),
+            )),
+        )
     };
     ir.geometry.surfaces.extend([
         plane(
@@ -246,13 +236,13 @@ fn blend_on_a_support_pair() -> CadIr {
             Vector3::new(1.0, 0.0, 0.0),
         ),
     ]);
-    let line = |name: &str, origin: Point3| Curve {
-        parameter_range: None,
-        id: id!(CurveId, name),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
-            LineCurve::try_new(origin, Vector3::new(0.0, 0.0, 1.0)).unwrap(),
-        )),
-        source_object: None,
+    let line = |name: &str, origin: Point3| {
+        Curve::new(
+            id!(CurveId, name),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(
+                LineCurve::try_new(origin, Vector3::new(0.0, 0.0, 1.0)).unwrap(),
+            )),
+        )
     };
     ir.geometry.curves.extend([
         line("spine", Point3::new(RADIUS, RADIUS, 0.0)),
@@ -261,14 +251,13 @@ fn blend_on_a_support_pair() -> CadIr {
     let blend = |name: &str, supports: [&str; 2], spine: &str, radius: f64| {
         let construction = id!(ProceduralSurfaceId, format!("{name}-construction"));
         (
-            Surface {
-                id: id!(SurfaceId, name),
-                geometry: SurfaceGeometry::Procedural {
+            Surface::new(
+                id!(SurfaceId, name),
+                SurfaceGeometry::Procedural {
                     construction: construction.clone(),
                     cache: None,
                 },
-                source_object: None,
-            },
+            ),
             ProceduralSurface::new(
                 construction,
                 ProceduralSurfaceDefinition::Blend(
@@ -342,7 +331,7 @@ fn a_ball_off_its_support_pair_edge_by_its_spine_fit_has_no_section() {
         ));
         let side = |name: &str| IntcurveSupportSide {
             surface: Some(id!(SurfaceId, name)),
-            pcurve: None,
+            ..IntcurveSupportSide::new()
         };
         ir.geometry
             .add_procedural_curve(
@@ -400,14 +389,12 @@ fn rail_pcurve(s: f64) -> cadmpeg_ir::geometry::pcurve::PcurveGeometry {
 fn blend_with_a_completed_lane(s: f64) -> CadIr {
     let mut ir = blend_between_planes(Vector3::new(0.0, 0.0, 1.0));
     let rail = id!(CurveId, "first-rail");
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: rail.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+    ir.geometry.curves.push(Curve::new(
+        rail.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
             LineCurve::try_new(Point3::new(0.0, RADIUS, 0.0), Vector3::new(0.0, 0.0, 1.0)).unwrap(),
         )),
-        source_object: None,
-    });
+    ));
     ir.geometry
         .add_procedural_curve(
             &rail,
@@ -418,11 +405,12 @@ fn blend_with_a_completed_lane(s: f64) -> CadIr {
                         [
                             IntcurveSupportSide {
                                 surface: Some(id!(SurfaceId, "first-plane")),
-                                pcurve: None,
+                                ..IntcurveSupportSide::new()
                             },
                             IntcurveSupportSide {
                                 surface: Some(id!(SurfaceId, "blend")),
                                 pcurve: Some(rail_pcurve(s).into()),
+                                ..IntcurveSupportSide::new()
                             },
                         ],
                         [0.0, 1.0],
@@ -444,11 +432,10 @@ fn blend_with_a_completed_lane(s: f64) -> CadIr {
         });
     ir.geometry.coedges[0]
         .pcurves
-        .push(cadmpeg_ir::topology::PcurveUse {
-            pcurve: id!(cadmpeg_ir::ids::PcurveId, "section-pcurve"),
-            isoparametric: None,
-            parameter_range: None,
-        });
+        .push(cadmpeg_ir::topology::PcurveUse::new(id!(
+            cadmpeg_ir::ids::PcurveId,
+            "section-pcurve"
+        )));
     ir
 }
 

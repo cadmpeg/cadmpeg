@@ -8,7 +8,6 @@ use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{self as expr, Expression, ExpressionDialect, ExpressionToken};
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
-use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
@@ -311,22 +310,14 @@ fn id(name: &str) -> ParameterId {
 
 fn global(name: &str, kind: ValueKind) -> DesignParameter {
     DesignParameter {
-        id: id(name),
-        scope: super::super::root_definition(),
-        owner: None,
-        position: None,
         name: cadmpeg_core::text::NonBlankString::new(name.to_owned()),
         kind: Some(kind),
-        unit: None,
-        definition: ParameterDefinition::Driven,
         value: Some(ParameterValue::Number(FiniteReal::new(1.0).unwrap())),
-        display: None,
-        tolerance: None,
-        decimals: None,
-        comment: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-        native_ref: None,
+        ..DesignParameter::new(
+            id(name),
+            super::super::root_definition(),
+            ParameterDefinition::Driven,
+        )
     }
 }
 
@@ -455,10 +446,7 @@ fn decode_keywords(keywords: &[u8], streams: &[(&str, Vec<u8>)]) -> (CadIr, Vec<
 }
 
 fn reference_to(parameter: &DesignParameter) -> ParameterRef {
-    ParameterRef {
-        target: RefTarget::Parameter(parameter.id.clone()),
-        through: None,
-    }
+    ParameterRef::new(RefTarget::Parameter(parameter.id.clone()))
 }
 
 fn neutral_text(parameter: &DesignParameter) -> (String, Vec<ParameterRef>) {

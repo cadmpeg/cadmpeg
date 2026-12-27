@@ -587,6 +587,14 @@ pub(crate) enum SldprtLossCode {
     DesignDatumPlaneAxisAngled,
     DesignDatumSupportAssumed,
     DesignBlendEdgeGeometryUnavailable,
+    /// 2D drawing views, projections, geometry, dimensions, annotations, and
+    /// tables in a `.slddrw` document are not transferred.
+    DrawingViewsNotTransferred,
+    /// Part or assembly documents referenced by a `.slddrw` drawing are
+    /// external and not decoded.
+    DrawingModelsExternal,
+    /// A `.slddrw` drawing sheet states no readable width and height.
+    DrawingSheetSizeUnread,
 }
 }
 
@@ -1061,6 +1069,9 @@ impl SldprtLossCode {
             Self::DesignSketchTextOffPlane => "design.sketch-text-off-plane",
             Self::DesignSketchTextStyleUnread => "design.sketch-text-style-unread",
             Self::DesignSketchDimensionUnbound => "design.sketch-dimension-unbound",
+            Self::DrawingViewsNotTransferred => "drawing.views-not-transferred",
+            Self::DrawingModelsExternal => "drawing.models-external",
+            Self::DrawingSheetSizeUnread => "drawing.sheet-size-unread",
         }
     }
 
@@ -1463,10 +1474,13 @@ impl SldprtLossCode {
             | Self::DesignDatumPlaneAxisAngled
             | Self::DesignDatumSupportAssumed
             | Self::DesignBlendEdgeGeometryUnavailable
+            | Self::DrawingViewsNotTransferred
+            | Self::DrawingSheetSizeUnread
             | Self::AssemblyFlexiblePlacementsNotTransferred => Severity::Warning,
             Self::AssemblyStructureNotTransferred => Severity::Blocking,
             Self::AssemblyPlacementUnresolved => Severity::Error,
             Self::AssemblyComponentsExternal
+            | Self::DrawingModelsExternal
             | Self::AssemblyConfigurationsNotTransferred
             | Self::AssemblyDocumentLinkNative
             | Self::DesignFlatPatternFolderSplit
@@ -1572,6 +1586,7 @@ impl SldprtLossCode {
             | Self::MetadataDefaultValueUnsupported => LossTaxonomy::AttributesNotTransferred,
             Self::MetadataMassPropertiesNotCompared => LossTaxonomy::AttributesNotTransferred,
             Self::AssemblyComponentsExternal
+            | Self::DrawingModelsExternal
             | Self::AssemblyVirtualComponentsNotTransferred
             | Self::AssemblyEmbeddedDocumentsNotTransferred
             | Self::AssemblyDocumentLinkNative
@@ -1791,6 +1806,9 @@ impl SldprtLossCode {
             | Self::HistoryApplicationNestingCut
             | Self::HistoryXmlNormalised
             | Self::HistorySummaryIgnored => LossTaxonomy::MetadataNotTransferred,
+            Self::DrawingViewsNotTransferred | Self::DrawingSheetSizeUnread => {
+                LossTaxonomy::DecodeDiagnostic
+            }
             Self::ConfigActiveIdentityUnresolved
             | Self::ConfigActivePartitionMismatch
             | Self::ConfigActivePartitionUnread
@@ -2409,6 +2427,9 @@ mod tests {
                 "design.datum-plane-axis-angled",
                 "design.datum-support-assumed",
                 "design.blend-edge-geometry-unavailable",
+                "drawing.views-not-transferred",
+                "drawing.models-external",
+                "drawing.sheet-size-unread",
             ]
         );
     }

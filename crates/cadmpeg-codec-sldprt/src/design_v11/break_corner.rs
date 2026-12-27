@@ -14,7 +14,6 @@ use cadmpeg_ir::design::evaluation::HeldState;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ops::sheet_metal::{CornerBreak, SheetMetal, SheetMetalKind};
-use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::SetSelection;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -35,16 +34,11 @@ pub(super) fn operation(
     corners: SetSelection,
     size: Dimension<PositiveLength>,
 ) -> FeatureOperation {
-    FeatureOperation::SheetMetal(Box::new(SheetMetal {
-        kind: SheetMetalKind::BreakCorner {
-            corners,
-            size: Some(size),
-            shape: CornerBreak::Native(cadmpeg_core::nonblank_literal!("sldprt:break_corner")),
-        },
-        allowance: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    }))
+    FeatureOperation::SheetMetal(Box::new(SheetMetal::new(SheetMetalKind::BreakCorner {
+        corners,
+        size: Some(size),
+        shape: CornerBreak::Native(cadmpeg_core::nonblank_literal!("sldprt:break_corner")),
+    })))
 }
 
 #[derive(Debug, Clone, PartialEq)]

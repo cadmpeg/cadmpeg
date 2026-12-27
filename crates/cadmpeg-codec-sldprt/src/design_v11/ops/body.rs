@@ -162,12 +162,8 @@ pub(super) fn combine(mut reader: Reader<'_>) -> FeatureOperation {
     }
     FeatureOperation::Combine(Box::new(Combine {
         target,
-        tools,
         op,
-        tools_after: None,
-        new_component: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..Combine::new(tools)
     }))
 }
 
@@ -392,9 +388,8 @@ pub(super) fn split(mut reader: Reader<'_>) -> FeatureOperation {
         }
     };
     FeatureOperation::Split(Box::new(Split {
-        mode,
         native_options,
-        source_settings: NativeOptions::new(),
+        ..Split::new(mode)
     }))
 }
 
@@ -419,10 +414,8 @@ pub(super) fn delete_bodies(mut reader: Reader<'_>) -> FeatureOperation {
         }
     };
     FeatureOperation::DeleteBodies(Box::new(DeleteBodies {
-        bodies,
         retain,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..DeleteBodies::new(bodies)
     }))
 }
 
@@ -440,21 +433,14 @@ fn deleted_faces(reader: &mut Reader<'_>) -> SetSelection {
 
 pub(super) fn delete_faces(mut reader: Reader<'_>) -> FeatureOperation {
     reader.unread("how a face deletion closes the gap");
-    FeatureOperation::DeleteFaces(Box::new(DeleteFaces {
-        faces: deleted_faces(&mut reader),
-        heal: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    }))
+    FeatureOperation::DeleteFaces(Box::new(DeleteFaces::new(deleted_faces(&mut reader))))
 }
 
 pub(super) fn replace_faces(mut reader: Reader<'_>) -> FeatureOperation {
-    FeatureOperation::ReplaceFaces(Box::new(ReplaceFaces {
-        faces: reader.unread_picks("the replaced faces"),
-        replacement: reader.unread_picks("the replacing faces"),
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    }))
+    FeatureOperation::ReplaceFaces(Box::new(ReplaceFaces::new(
+        reader.unread_picks("the replaced faces"),
+        reader.unread_picks("the replacing faces"),
+    )))
 }
 
 pub(super) fn move_faces(mut reader: Reader<'_>) -> FeatureOperation {
@@ -481,15 +467,13 @@ pub(super) fn move_faces(mut reader: Reader<'_>) -> FeatureOperation {
             TransformStep::Native(cadmpeg_core::nonblank_literal!("sldprt:move-face"))
         }
     };
-    FeatureOperation::MoveFaces(Box::new(MoveFaces {
-        faces: reader.stored_faces("the moved faces"),
-        transformation: Transformation {
+    FeatureOperation::MoveFaces(Box::new(MoveFaces::new(
+        reader.stored_faces("the moved faces"),
+        Transformation {
             steps: vec![step],
-            resolved: None,
+            ..Transformation::new()
         },
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    }))
+    )))
 }
 
 fn resolved(value: Option<UnitVector3>, reader: &mut Reader<'_>) -> Construction<kinds::Direction> {
@@ -539,11 +523,8 @@ pub(super) fn transform(mut reader: Reader<'_>) -> FeatureOperation {
             reader.configuration_conflict();
         }
         return FeatureOperation::TransformBodies(Box::new(TransformBodies {
-            bodies: reader.bodies(stored.as_ref()),
-            transformation,
             mode: Some(mode),
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
+            ..TransformBodies::new(reader.bodies(stored.as_ref()), transformation)
         }));
     }
     let mode = match body_copies(reader.record) {
@@ -594,25 +575,23 @@ pub(super) fn transform(mut reader: Reader<'_>) -> FeatureOperation {
         }
     };
     FeatureOperation::TransformBodies(Box::new(TransformBodies {
-        bodies: reader.bodies(stored.as_ref()),
-        transformation: Transformation {
-            steps: vec![step],
-            resolved: None,
-        },
         mode,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..TransformBodies::new(
+            reader.bodies(stored.as_ref()),
+            Transformation {
+                steps: vec![step],
+                ..Transformation::new()
+            },
+        )
     }))
 }
 
 pub(super) fn flex(mut reader: Reader<'_>) -> FeatureOperation {
     reader.unread("the deformation and the trim planes of a flex");
-    FeatureOperation::Flex(Box::new(Flex {
-        bodies: reader.unread_picks("the bodies of a flex"),
-        frame: reader.unread_construction("the frame of a flex"),
-        trims: [None, None],
-        kind: FlexKind::Native(cadmpeg_core::nonblank_literal!("sldprt:flex")),
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    }))
+    FeatureOperation::Flex(Box::new(Flex::new(
+        reader.unread_picks("the bodies of a flex"),
+        reader.unread_construction("the frame of a flex"),
+        [None, None],
+        FlexKind::Native(cadmpeg_core::nonblank_literal!("sldprt:flex")),
+    )))
 }
