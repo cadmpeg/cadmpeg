@@ -376,16 +376,23 @@ fn sample_polyline(
         parameters[step] = parameter;
         points[step] = point;
     }
-    let Some(halved) = halve(&parameters, &points, target, MAX_DEPTH, |span| {
-        if !span.divides() {
-            return Ok(Middle::Keep);
-        }
-        Ok(match point_at(span.middle())? {
-            Some(point) => Middle::At(point),
-            None if through_construction => Middle::Refuse,
-            None => Middle::Keep,
-        })
-    })?
+    let Some(halved) = halve(
+        &parameters,
+        &points,
+        |_| 0.0,
+        target,
+        MAX_DEPTH,
+        |span| {
+            if !span.divides() {
+                return Ok(Middle::Keep);
+            }
+            Ok(match point_at(span.middle())? {
+                Some(point) => Middle::At(point),
+                None if through_construction => Middle::Refuse,
+                None => Middle::Keep,
+            })
+        },
+    )?
     else {
         return Ok(None);
     };

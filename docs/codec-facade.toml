@@ -236,3 +236,9 @@ id = "pln"
 names = ["PlnCodec"]
 fuzz = "absent"
 fuzz_reason = "the codec target calls PlnCodec directly"
+
+[[crate]]
+id = "slvs"
+names = ["SlvsCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls SlvsCodec directly"

@@ -111,10 +111,12 @@ fn a_copy_joins_the_occurrence_of_its_relation_alone() {
     let copied = Some(vec![occurrence.id.clone()]);
     let occurrences = std::slice::from_ref(&occurrence);
     let scope = copy_scope(translated(6.0));
-    assert_eq!(
-        joined(scope.clone(), &[], &carriers, occurrences),
-        (copied.clone(), false)
-    );
+    for stated in [scope.clone(), copy_scope(translated(6.0_f64.next_up()))] {
+        assert_eq!(
+            joined(stated, &[], &carriers, occurrences),
+            (copied.clone(), false)
+        );
+    }
 
     assert_eq!(
         joined(copy_scope(translated(1.0)), &[], &carriers, occurrences),
