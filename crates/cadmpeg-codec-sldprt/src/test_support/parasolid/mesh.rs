@@ -206,7 +206,7 @@ pub(crate) fn decoded_mesh_tetrahedron_stream() -> Vec<u8> {
     ir.model.tessellations.push(tessellation);
     write_transmit_stream(
         &ir,
-        &crate::writer::emitter_profile(SchemaDiscriminant::SchSw33103, 0.001),
+        &crate::writer::emitter_profile(SchemaDiscriminant::SchSw33103),
     )
     .expect("encode mesh transmit stream")
 }

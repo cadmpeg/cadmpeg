@@ -302,11 +302,10 @@ fn create_boundary_vertices_recording(
         ));
         ctx.charge_entities(1, "iges_geometry_trimming")?;
         candidate.geometry_mut().vertices.push(Vertex {
-            id: vertex_id.clone(),
-            point: point_id,
             tolerance: Some(
                 cadmpeg_ir::scalar::PositiveLength::from_assigned_positive_real(tolerance),
             ),
+            ..Vertex::new(vertex_id.clone(), point_id)
         });
         let mut derivation_endpoints = Vec::new();
         for member in &cluster.members {
@@ -1573,43 +1572,64 @@ fn admitted_parameter_limits(
     ])
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HullRefinement {
+    /// Stop refining a span once all of its control points lie strictly beyond
+    /// one side of the parameter limits (the convex hull proves it is outside).
+    StopWhenOutside,
+    /// Refine any span that leaves the parameter limits down to the depth cap
+    /// so every remaining control point closely bounds the curve itself.
+    RefineToDepth,
+}
+
+fn project_pcurve_control(&[u, v, _, weight]: &[f64; 4]) -> Option<[f64; 2]> {
+    (weight.is_finite() && weight > 0.0)
+        .then(|| [u / weight, v / weight])
+        .filter(|pair| pair.iter().all(|value| value.is_finite()))
+}
+
 /// The parameter pairs of the control hull of `nurbs` over `range`, subdividing
-/// interior-bulging Bézier spans up to a bounded depth so exact curve bounds
+/// Bézier spans that leave `limits` up to a bounded depth so exact curve bounds
 /// are separated from coarse control-polygon overshoot.
 fn refined_pcurve_hull(
     nurbs: &PcurveNurbs,
     range: [f64; 2],
     limits: [[f64; 2]; 2],
+    mode: HullRefinement,
 ) -> Option<Vec<[f64; 2]>> {
     // resource-cap: MAX_SUBDIV_DEPTH = 4
     const MAX_SUBDIV_DEPTH: u8 = 10;
     // resource-cap: MAX_SUBDIV_SPANS = 4
     const MAX_SUBDIV_SPANS: usize = 1024;
 
-    let project = |&[u, v, _, weight]: &[f64; 4]| {
-        (weight.is_finite() && weight > 0.0)
-            .then(|| [u / weight, v / weight])
-            .filter(|pair| pair.iter().all(|value| value.is_finite()))
-    };
     let spans = restricted_pcurve_spans(nurbs, range)?;
     let mut stack: Vec<(Vec<[f64; 4]>, u8)> =
         spans.into_iter().map(|span| (span.controls, 0)).collect();
     let mut hull = Vec::new();
     let mut subdivisions = 0_usize;
     while let Some((controls, depth)) = stack.pop() {
-        let points: Vec<[f64; 2]> = controls.iter().map(project).collect::<Option<Vec<_>>>()?;
+        let points: Vec<[f64; 2]> = controls
+            .iter()
+            .map(project_pcurve_control)
+            .collect::<Option<Vec<_>>>()?;
         let all_within = points.iter().all(|&pair| pair == clamped(pair, limits));
         if all_within {
             hull.extend(points);
             continue;
         }
-        let endpoints_within = points
-            .first()
-            .zip(points.last())
-            .is_some_and(|(&first, &last)| {
-                first == clamped(first, limits) && last == clamped(last, limits)
-            });
-        if endpoints_within
+        let all_beyond_one_side = (0..2).any(|axis| {
+            points.iter().all(|pair| pair[axis] < limits[axis][0])
+                || points.iter().all(|pair| pair[axis] > limits[axis][1])
+        });
+        let endpoints_within = mode != HullRefinement::StopWhenOutside
+            || points
+                .first()
+                .zip(points.last())
+                .is_some_and(|(&first, &last)| {
+                    first == clamped(first, limits) && last == clamped(last, limits)
+                });
+        if !all_beyond_one_side
+            && endpoints_within
             && controls.len() >= 3
             && depth < MAX_SUBDIV_DEPTH
             && subdivisions < MAX_SUBDIV_SPANS
@@ -1634,7 +1654,7 @@ fn pcurve_within_intervals(
     let Some(limits) = admitted_parameter_limits(bounds, periodic) else {
         return false;
     };
-    refined_pcurve_hull(nurbs, range, limits)
+    refined_pcurve_hull(nurbs, range, limits, HullRefinement::StopWhenOutside)
         .is_some_and(|hull| hull.into_iter().all(|pair| pair == clamped(pair, limits)))
 }
 
@@ -1691,7 +1711,27 @@ fn pcurve_excess_is_coincident(
     ) else {
         return Ok(false);
     };
-    let Some(hull) = refined_pcurve_hull(nurbs, range, limits) else {
+    let Some(spans) = restricted_pcurve_spans(nurbs, range) else {
+        return Ok(false);
+    };
+    // Reject immediately if any span endpoint itself leaves the support
+    // boundary by at least the resolution, without spending subdivision work.
+    for span in &spans {
+        for endpoint in [span.controls.first(), span.controls.last()]
+            .into_iter()
+            .flatten()
+        {
+            let Some(pair) = project_pcurve_control(endpoint) else {
+                return Ok(false);
+            };
+            if !pcurve_point_excess_is_coincident(index, surface_id, pair, limits, resolution, ctx)?
+            {
+                return Ok(false);
+            }
+        }
+    }
+    let Some(hull) = refined_pcurve_hull(nurbs, range, limits, HullRefinement::RefineToDepth)
+    else {
         return Ok(false);
     };
     for pair in hull {
@@ -2017,10 +2057,9 @@ pub(super) fn clone_boundary_edge(edge: &Edge) -> Edge {
         }
     };
     Edge {
-        id: edge.id.clone(),
-        carrier,
         ends: edge.ends.clone(),
         tolerance: edge.tolerance,
+        ..Edge::new(edge.id.clone(), carrier)
     }
 }
 
@@ -2068,12 +2107,7 @@ fn synthesize_bounded_edge_for_curve(
         return Ok(None);
     };
     Ok(Some((
-        Edge {
-            id: crate::ids::edge(stem),
-            carrier,
-            ends: None,
-            tolerance: None,
-        },
+        Edge::new(crate::ids::edge(stem), carrier),
         start,
         end,
     )))
@@ -3436,12 +3470,10 @@ fn stage_trimmed_entry_reading<'entry>(
             } else if let Some((start, end)) = composed {
                 model_curve = None;
                 (
-                    Edge {
-                        id: crate::ids::edge(&stem.slot(boundary_index).slot(resolved_index)),
-                        carrier: cadmpeg_ir::topology::EdgeCarrier::Free,
-                        ends: None,
-                        tolerance: None,
-                    },
+                    Edge::new(
+                        crate::ids::edge(&stem.slot(boundary_index).slot(resolved_index)),
+                        cadmpeg_ir::topology::EdgeCarrier::Free,
+                    ),
                     start,
                     end,
                     PcurveDirection::Traversal,
@@ -3746,8 +3778,6 @@ fn stage_trimmed_entry_reading<'entry>(
             };
             ctx.charge_entities(1, "iges_geometry_trimming")?;
             candidate.geometry_mut().edges.push(Edge {
-                id: edge_id.clone(),
-                carrier,
                 ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                     start_vertex,
                     end_vertex,
@@ -3757,6 +3787,7 @@ fn stage_trimmed_entry_reading<'entry>(
                         checked_sewing_tolerance,
                     ),
                 ),
+                ..Edge::new(edge_id.clone(), carrier)
             });
             if item
                 .pcurves
@@ -3800,9 +3831,8 @@ fn stage_trimmed_entry_reading<'entry>(
                     ),
                 });
                 pcurve_uses.push(PcurveUse {
-                    pcurve: id,
-                    isoparametric: None,
                     parameter_range: use_range,
+                    ..PcurveUse::new(id)
                 });
             }
             if uses_run_backward {
@@ -3811,16 +3841,17 @@ fn stage_trimmed_entry_reading<'entry>(
             let coedge_id = coedge_ids[segment_index].clone();
             ctx.charge_entities(1, "iges_geometry_trimming")?;
             candidate.geometry_mut().coedges.push(Coedge {
-                id: coedge_id.clone(),
-                owner_loop: loop_id.clone(),
-                edge: edge_id,
-                radial_next: coedge_id,
-                sense: match (item.sense, runs_backward) {
-                    (Sense::Forward, false) | (Sense::Reversed, true) => Sense::Forward,
-                    (Sense::Forward, true) | (Sense::Reversed, false) => Sense::Reversed,
-                },
                 pcurves: pcurve_uses,
-                use_curve: None,
+                ..Coedge::new(
+                    coedge_id.clone(),
+                    loop_id.clone(),
+                    edge_id,
+                    coedge_id,
+                    match (item.sense, runs_backward) {
+                        (Sense::Forward, false) | (Sense::Reversed, true) => Sense::Forward,
+                        (Sense::Forward, true) | (Sense::Reversed, false) => Sense::Reversed,
+                    },
+                )
             });
         }
         if runs_backward {
@@ -3938,14 +3969,6 @@ fn stage_trimmed_entry_reading<'entry>(
         recorded_surface = Some((derived_surface_id.clone(), entry.sequence));
         ctx.charge_entities(1, "iges_geometry_trimming")?;
         candidate.geometry_mut().surfaces.push(Surface {
-            id: derived_surface_id.clone(),
-            geometry: match support_geometry {
-                SurfaceGeometry::Procedural { cache: None, .. } => SurfaceGeometry::Procedural {
-                    construction: derived_construction.clone(),
-                    cache: None,
-                },
-                solved => solved,
-            },
             source_object: Some(match source_object(entry) {
                 Ok(source) => source,
                 Err(error) => {
@@ -3964,6 +3987,18 @@ fn stage_trimmed_entry_reading<'entry>(
                     });
                 }
             }),
+            ..Surface::new(
+                derived_surface_id.clone(),
+                match support_geometry {
+                    SurfaceGeometry::Procedural { cache: None, .. } => {
+                        SurfaceGeometry::Procedural {
+                            construction: derived_construction.clone(),
+                            cache: None,
+                        }
+                    }
+                    solved => solved,
+                },
+            )
         });
         let record_bounds = match support_parameter_bounds
             .map(RecordBounds::try_new)
@@ -4052,14 +4087,14 @@ fn stage_trimmed_entry_reading<'entry>(
     };
     ctx.charge_entities(1, "iges_geometry_trimming")?;
     candidate.geometry_mut().faces.push(Face {
-        id: face_id.clone(),
-        shell: shell_id.clone(),
-        surface: face_surface_id,
-        sense: Sense::Forward,
-        loops: face_loops,
-        name: None,
-        color: None,
         tolerance: checked_face_tolerance,
+        ..Face::new(
+            face_id.clone(),
+            shell_id.clone(),
+            face_surface_id,
+            Sense::Forward,
+            face_loops,
+        )
     });
     ctx.charge_entities(1, "iges_geometry_trimming")?;
     let shell = Shell::new(shell_id.clone(), region_id.clone());
@@ -4072,15 +4107,10 @@ fn stage_trimmed_entry_reading<'entry>(
         region_shells,
     ));
     ctx.charge_entities(1, "iges_geometry_trimming")?;
-    candidate.geometry_mut().bodies.push(Body {
-        id: body_id.clone(),
-        kind: BodyKind::Sheet,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
+    candidate
+        .geometry_mut()
+        .bodies
+        .push(Body::new(body_id.clone(), BodyKind::Sheet));
     candidate.model_mut().finalize();
 
     Ok(TrimmedEntryOutcome {

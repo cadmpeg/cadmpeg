@@ -686,9 +686,8 @@ impl EdgeSplit {
             ws.vertices.insert(
                 vertex.clone(),
                 Vertex {
-                    id: vertex.clone(),
-                    point,
                     tolerance,
+                    ..Vertex::new(vertex.clone(), point)
                 },
             );
             break_vertices.push(vertex);
@@ -725,22 +724,22 @@ impl EdgeSplit {
             ws.edges.insert(
                 edge_id.clone(),
                 Edge {
-                    id: edge_id.clone(),
-                    carrier,
                     ends: Some(EdgeEnds::new(vertices[0].clone(), vertices[1].clone())),
                     tolerance,
+                    ..Edge::new(edge_id.clone(), carrier)
                 },
             );
             ws.coedges.insert(
                 coedge_id.clone(),
                 Coedge {
-                    id: coedge_id.clone(),
-                    owner_loop: coedge.owner_loop.clone(),
-                    edge: edge_id.clone(),
-                    radial_next: coedge_id.clone(),
-                    sense: coedge.sense,
                     pcurves: slices.next().unwrap_or_default(),
-                    use_curve: None,
+                    ..Coedge::new(
+                        coedge_id.clone(),
+                        coedge.owner_loop.clone(),
+                        edge_id.clone(),
+                        coedge_id.clone(),
+                        coedge.sense,
+                    )
                 },
             );
             ws.coedge_by_edge.insert(edge_id, coedge_id.clone());
@@ -949,9 +948,9 @@ fn pcurves_between(
         }
         if let Ok(range) = DirectedParameterRange::new([start, end]) {
             uses.push(PcurveUse {
-                pcurve: segment.pcurve_use.pcurve.clone(),
                 isoparametric: segment.pcurve_use.isoparametric,
                 parameter_range: Some(range),
+                ..PcurveUse::new(segment.pcurve_use.pcurve.clone())
             });
         }
     }
@@ -1719,11 +1718,7 @@ fn component_signed_volume(
             return Ok(None);
         }
     }
-    Ok(if volume.is_flat() {
-        None
-    } else {
-        volume.signed()
-    })
+    Ok(volume.signed())
 }
 
 fn inside_curved_face(
@@ -1850,15 +1845,7 @@ fn assemble_component_draft(
         .regions
         .push(Region::new(region_id, body_id.clone(), vec![shell_id]));
     ctx.charge_entities(1, "iges_geometry_trimming")?;
-    draft.geometry_mut().bodies.push(Body {
-        id: body_id,
-        kind,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
+    draft.geometry_mut().bodies.push(Body::new(body_id, kind));
     draft.model_mut().finalize();
     Ok(draft)
 }

@@ -630,11 +630,8 @@ impl SketchPlaces<Planar> for Points {
             return Operand::Entity(entity.clone());
         }
         StoredOperand {
-            kind: &nonblank_literal!("creo:section_entity"),
-            field: None,
-            role: None,
-            index: None,
             record: Some(entity.as_str()),
+            ..StoredOperand::new(&nonblank_literal!("creo:section_entity"))
         }
         .unresolved(codec_id!("creo"), &self.at)
     }

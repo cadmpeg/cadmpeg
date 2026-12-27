@@ -1135,7 +1135,7 @@ pub(super) fn simple_hole_operations(
     groups: &[crate::native::features::holes::FeatureSimpleHoleConstructionGroup],
     operation_positions: &BTreeMap<&str, usize>,
 ) -> Option<Vec<String>> {
-    let templates_per_operation = hole_templates_per_operation(templates);
+    let single_templates = single_template_operations(templates);
     let mut ordered_templates = Vec::new();
     for template in templates {
         if template.form != crate::native::features::holes::SimpleHoleForm::Simple
@@ -1144,7 +1144,7 @@ pub(super) fn simple_hole_operations(
             continue;
         }
 
-        if templates_per_operation.get(template.operation_label.as_str()) != Some(&1)
+        if !single_templates.contains(template.operation_label.as_str())
             || !operation_positions.contains_key(template.operation_label.as_str())
         {
             return None;
@@ -1204,14 +1204,14 @@ pub(super) fn selected_hole_operations(
     operation_positions: &BTreeMap<&str, usize>,
     accepts: impl Fn(&crate::native::features::holes::FeatureSimpleHoleTemplate) -> bool,
 ) -> Option<Vec<String>> {
-    let templates_per_operation = hole_templates_per_operation(templates);
+    let single_templates = single_template_operations(templates);
     let mut operations = Vec::new();
     for template in templates {
         if !accepts(template) {
             continue;
         }
 
-        if templates_per_operation.get(template.operation_label.as_str()) == Some(&1) {
+        if single_templates.contains(template.operation_label.as_str()) {
             operations.push(template.operation_label.clone());
         }
     }
@@ -1310,16 +1310,12 @@ pub(super) fn hole_package_projection(
         diameters,
         chamfers,
     } = sources;
-    let mut uses_per_operation = BTreeMap::<&str, usize>::new();
-    let mut uses_per_group = BTreeMap::<&str, usize>::new();
-    for use_ in uses {
-        *uses_per_operation
-            .entry(use_.operation_label.as_str())
-            .or_default() += 1;
-        *uses_per_group
-            .entry(use_.simple_hole_construction_group.as_str())
-            .or_default() += 1;
-    }
+    let single_use_operations =
+        cadmpeg_core::decode::unique_keys(uses.iter().map(|use_| use_.operation_label.as_str()));
+    let single_use_groups = cadmpeg_core::decode::unique_keys(
+        uses.iter()
+            .map(|use_| use_.simple_hole_construction_group.as_str()),
+    );
     let mut groups_by_id = BTreeMap::new();
     for group in groups {
         groups_by_id.entry(group.id.as_str()).or_insert(group);
@@ -1335,8 +1331,8 @@ pub(super) fn hole_package_projection(
     let mut axis_placements = BTreeMap::<&BodyId, Vec<HolePosition>>::new();
     let mut projection = HolePackageProjection::default();
     for use_ in uses {
-        if uses_per_operation.get(use_.operation_label.as_str()) != Some(&1)
-            || uses_per_group.get(use_.simple_hole_construction_group.as_str()) != Some(&1)
+        if !single_use_operations.contains(use_.operation_label.as_str())
+            || !single_use_groups.contains(use_.simple_hole_construction_group.as_str())
         {
             continue;
         }
@@ -1490,14 +1486,14 @@ impl HoleBodyProjection {
     }
 }
 
-fn hole_templates_per_operation(
+fn single_template_operations(
     templates: &[crate::native::features::holes::FeatureSimpleHoleTemplate],
-) -> BTreeMap<&str, usize> {
-    let mut counts = BTreeMap::new();
-    for template in templates {
-        *counts.entry(template.operation_label.as_str()).or_default() += 1;
-    }
-    counts
+) -> std::collections::HashSet<&str> {
+    cadmpeg_core::decode::unique_keys(
+        templates
+            .iter()
+            .map(|template| template.operation_label.as_str()),
+    )
 }
 
 pub(super) fn hole_operations_are_unique(operations: &[String]) -> bool {
@@ -2239,7 +2235,7 @@ pub(super) fn simple_hole_chamfers(
     outputs: &BTreeMap<String, Vec<BodyId>>,
 ) -> Result<BTreeMap<String, ChamferSize>, CodecError> {
     let ir = geometry.ir;
-    let templates_per_operation = hole_templates_per_operation(templates);
+    let single_templates = single_template_operations(templates);
     let mut operations = Vec::new();
     for template in templates {
         if !(template.form == crate::native::features::holes::SimpleHoleForm::Simple
@@ -2252,7 +2248,7 @@ pub(super) fn simple_hole_chamfers(
             continue;
         }
 
-        if templates_per_operation.get(template.operation_label.as_str()) != Some(&1) {
+        if !single_templates.contains(template.operation_label.as_str()) {
             continue;
         }
         operations.push(template.operation_label.clone());

@@ -4,6 +4,8 @@
 //! Segment vocabulary, separators, ordering, escaping, and `#{len}:{key}`
 //! length-prefixes. Callers build IDs through the named functions below.
 
+use cadmpeg_core::text::{percent_decoded, percent_decodes_to};
+
 pub const SCHEME_PREFIX: &str = "f3d:";
 
 pub const ID_FORMAT: cadmpeg_asm::ids::IdFormat = cadmpeg_asm::asm_format!("f3d");
@@ -126,7 +128,7 @@ pub fn same_native_occurrence(left: &str, right: &str) -> bool {
 pub fn design_segment(id: &str) -> Option<&str> {
     let stream = native_stream(id)?;
     let (segment, entry) = rsplit_once_ascii(stream, b'/')?;
-    matches!(entry, "MetaStream.dat" | "BulkStream.dat").then_some(segment)
+    matches!(entry, META_STREAM | BULK_STREAM).then_some(segment)
 }
 
 pub const FILE_SOURCE_IMAGE_ID: &str = "f3d:file:source-image#0";
@@ -247,7 +249,7 @@ pub fn face_appearance_binding_id(
 }
 
 pub fn document_prefix(stream: &str) -> &str {
-    let local = stream.strip_prefix("f3d:").unwrap_or(stream);
+    let local = stream.strip_prefix(SCHEME_PREFIX).unwrap_or(stream);
     let scope = local.split_once(':').map_or(local, |(scope, _)| scope);
     scope
         .split_once('@')
@@ -264,7 +266,7 @@ pub fn history_prefix(definition: &str) -> String {
 pub const FLAT_PATTERN_FOLDER: &str = "FlatPatternAssetSubType/";
 
 pub fn is_flat_pattern_stream(stream: &str) -> bool {
-    let local = stream.strip_prefix("f3d:").unwrap_or(stream);
+    let local = stream.strip_prefix(SCHEME_PREFIX).unwrap_or(stream);
     local
         .strip_prefix(document_prefix(stream))
         .is_some_and(|scope| scope.starts_with(FLAT_PATTERN_FOLDER))
@@ -665,43 +667,47 @@ pub fn native_scope(name: &str) -> String {
     format!("f3d:{}", identity_key_component(name))
 }
 
-pub fn encoded_identity_key_component_matches(encoded: &str, source: &str) -> bool {
-    const HEX: &[u8; 16] = b"0123456789ABCDEF";
-    let mut actual = encoded.as_bytes().iter().peekable();
-    for character in source.chars() {
-        if character == '@' && actual.next_if_eq(&&b'@').is_some() {
-            continue;
-        }
-        let mut buffer = [0; 4];
-        let bytes = character.encode_utf8(&mut buffer).as_bytes();
-        if cadmpeg_ir::ids::IdentityKeyTail::escapes(character) {
-            for &byte in bytes {
-                for expected in [
-                    b'%',
-                    HEX[usize::from(byte >> 4)],
-                    HEX[usize::from(byte & 0x0f)],
-                ] {
-                    if actual.next() != Some(&expected) {
-                        return false;
-                    }
-                }
-            }
-        } else {
-            for byte in bytes {
-                if actual.next() != Some(byte) {
-                    return false;
-                }
-            }
-        }
-    }
-    actual.next().is_none()
+/// The archive entry name that a native stream states, behind the key of its
+/// member where it has one. The inverse of [`native_scope`].
+pub fn stream_entry_name(stream: &str) -> Option<String> {
+    percent_decoded(stream.strip_prefix(SCHEME_PREFIX)?)
+}
+
+const META_STREAM: &str = "MetaStream.dat";
+const BULK_STREAM: &str = "BulkStream.dat";
+
+/// Whether an entry name or a native stream is that of a `MetaStream.dat`.
+pub fn is_meta_stream(name: &str) -> bool {
+    name.ends_with(META_STREAM)
+}
+
+/// The name or native stream of the `MetaStream.dat` beside a `BulkStream.dat`.
+pub fn meta_stream_name(bulk: &str) -> Option<String> {
+    Some(format!("{}{META_STREAM}", bulk.strip_suffix(BULK_STREAM)?))
+}
+
+/// Whether two names, or two native streams, are the `MetaStream.dat` and the
+/// `BulkStream.dat` of one segment.
+pub fn are_paired_streams(meta: &str, bulk: &str) -> bool {
+    meta.strip_suffix(META_STREAM)
+        .is_some_and(|prefix| bulk.strip_prefix(prefix) == Some(BULK_STREAM))
+}
+
+/// Whether `stream` is the native stream of the `MetaStream.dat` beside the
+/// `BulkStream.dat` that [`stream_entry_name`] gives as `bulk`.
+pub fn meta_stream_pairs_entry(stream: &str, bulk: &str) -> bool {
+    stream
+        .strip_prefix(SCHEME_PREFIX)
+        .and_then(|scope| scope.strip_suffix(META_STREAM))
+        .zip(bulk.strip_suffix(BULK_STREAM))
+        .is_some_and(|(encoded, prefix)| percent_decodes_to(encoded, prefix))
 }
 
 pub fn native_scope_matches(stream: &str, entry: &str) -> bool {
     stream
         .strip_prefix(SCHEME_PREFIX)
         .map(|local| local.split_once('@').map_or(local, |(_, scope)| scope))
-        .is_some_and(|scope| encoded_identity_key_component_matches(scope, entry))
+        .is_some_and(|scope| percent_decodes_to(scope, entry))
 }
 
 pub fn native_scoped_id(scope: &str, kind: &str, key: impl std::fmt::Display) -> String {

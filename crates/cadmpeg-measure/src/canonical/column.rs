@@ -11,9 +11,9 @@ use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
-use super::placement::Placement;
-use super::surface::canal::CanalColumn;
 use super::surface::{Chart, Partials, SecondPartials};
+use crate::cached_values::CanalColumn;
+use crate::cached_values::Placement;
 use crate::context::Eval;
 use crate::failure::{Measure, MeasureFailure};
 use crate::reason::UnavailableReason;
@@ -7154,7 +7154,7 @@ mod tests {
 
     use super::Column;
     use crate::budget::{PassAllowance, WorkProfile};
-    use crate::canonical::placement::Placement;
+    use crate::cached_values::Placement;
     use crate::canonical::surface::{Chart, NurbsChart};
     use crate::context::Eval;
     use crate::test_support::builders::{service_context, Builder};

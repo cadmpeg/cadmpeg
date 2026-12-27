@@ -11,7 +11,6 @@ use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::products::ProductDefinition;
-use cadmpeg_ir::topology::owners::loop_bodies;
 use cadmpeg_ir::up_axis::UpAxis;
 use sha2::{Digest, Sha256};
 
@@ -142,8 +141,6 @@ fn unit_system(length: Option<UnitSymbol>) -> Option<u32> {
 
 fn body_boxes(target: &CadIr) -> Vec<Option<BodyBox>> {
     let geometry = &target.geometry;
-    let faces = geometry.body_owners().of_faces(&geometry.faces);
-    let body_of_loop = loop_bodies(&faces, &geometry.loops);
     let ordinals = (geometry.bodies.iter().enumerate())
         .map(|(ordinal, body)| (&body.id, ordinal))
         .collect::<HashMap<_, _>>();
@@ -163,14 +160,11 @@ fn body_boxes(target: &CadIr) -> Vec<Option<BodyBox>> {
         .map(|point| (&point.id, point.position().get()))
         .collect::<HashMap<_, _>>();
     let mut boxes: Vec<Option<BodyBox>> = vec![None; geometry.bodies.len()];
-    for coedge in &geometry.coedges {
-        let Some(&body) = body_of_loop
-            .get(&coedge.owner_loop)
-            .and_then(|body| ordinals.get(*body))
-        else {
+    for (body, edge) in geometry.body_edges() {
+        let Some(&body) = ordinals.get(body) else {
             continue;
         };
-        let Some(ends) = edges.get(&coedge.edge).and_then(|edge| edge.ends.as_ref()) else {
+        let Some(ends) = edges.get(edge).and_then(|edge| edge.ends.as_ref()) else {
             continue;
         };
         for vertex in [&ends.start, &ends.end] {

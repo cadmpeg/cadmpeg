@@ -35,7 +35,7 @@ fn edge_curve_in(
         .enumerate()
         .map(|(index, surface)| (surface.id.clone(), index))
         .collect();
-    let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
+    let mut admission = crate::admission::FamilyEntityAdmission::new(ctx);
     build_standard_edge_curve(
         ctx,
         BuildStandardEdgeCurveInputs {
@@ -100,7 +100,8 @@ fn assert_entity_refusal<T>(result: &Result<T, cadmpeg_core::CodecError>, limit:
         refusal.dimension,
         cadmpeg_core::decode::ResourceDimension::Entities
     );
-    assert_eq!(refusal.used, limit);
+    assert_eq!(refusal.limit, limit);
+    assert!(refusal.used <= limit && refusal.used + refusal.additional > limit);
     assert_eq!(refusal.operation, "admit CATIA family model entity");
 }
 
