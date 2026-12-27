@@ -11,7 +11,6 @@ pub(crate) mod project;
 
 use self::classify::classless_builtin_node;
 use cadmpeg_core::graph::follow;
-use std::collections::HashSet;
 use std::ops::ControlFlow;
 
 use crate::classification::are_variants;
