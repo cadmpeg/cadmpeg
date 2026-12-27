@@ -36,6 +36,7 @@ pub(crate) fn run(
         let literal = view.u8()?;
         let value = angle(literal).or(match literal {
             0x04 => Some(f64::from_bits(0x3fef_ffff_ffff_ffff)),
+            0x0d => Some(0.25),
             0x0e => Some(0.5),
             0x0f => Some(1.0),
             0x10 => Some(-1.0),
