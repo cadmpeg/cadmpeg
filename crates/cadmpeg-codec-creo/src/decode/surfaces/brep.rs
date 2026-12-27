@@ -33,6 +33,7 @@ use super::super::native::annotate;
 use super::super::records::CreoFaceAdmissionRejectionRecord;
 use super::super::sweep::profiles::line_pcurve;
 use super::super::sweep::surfaces::{sampled_sweep_circle_range, SampledCircleRange};
+use crate::curve::ChartPaths;
 use crate::decode::analytic::carriers::{
     enclosing_loop, geometry_section_record, native_face_orientations, ordered_face_loops,
     ordered_parameter_face_loops, periodic_twin_partners, place_on_containing_turn,
@@ -1548,6 +1549,7 @@ struct PlanarLoopCircleIndex<'a> {
     model_curves: &'a NumberedIdentityPositions,
     surface_positions: &'a crate::decode::analytic::pcurves::ModelSurfacePositions,
     native_pcurves: &'a NativePcurveCandidates,
+    chart_paths: &'a ChartPaths<'a>,
     refused_revolution_ranges: &'a BTreeSet<u32>,
     existing_ranges: &'a BTreeMap<u32, cadmpeg_ir::topology::IncreasingParameterInterval>,
     solved_vertices: &'a BTreeMap<u32, [f64; 3]>,
@@ -1648,9 +1650,8 @@ fn resolve_planar_loop_circle_ranges(
             range =
                 crate::decode::analytic::pcurves::sampled_pcurve_periodic_conic_parameter_range(
                     ctx,
-                    scan,
+                    index.chart_paths.of(curve_id),
                     &mut geometry,
-                    (curve_id, faces),
                     &ir.geometry.surfaces,
                     points,
                     source_carriers,
@@ -1751,24 +1752,6 @@ struct FaceBoundary<'a> {
     native_pcurves: &'a NativePcurveCandidates,
     chart_paths: &'a ChartPaths<'a>,
     curves: NativeCurveEvidence<'a>,
-}
-
-/// The stored two-chart sample records of each curve, in stored order.
-#[derive(Default)]
-struct ChartPaths<'a>(BTreeMap<u32, Vec<&'a crate::curve::TwoChartPcurveSamples>>);
-
-impl<'a> ChartPaths<'a> {
-    fn new(records: &'a [crate::curve::TwoChartPcurveSamples]) -> Self {
-        let mut paths = BTreeMap::<_, Vec<_>>::new();
-        for record in records {
-            paths.entry(record.curve_id).or_default().push(record);
-        }
-        Self(paths)
-    }
-
-    fn of(&self, curve_id: u32) -> &[&'a crate::curve::TwoChartPcurveSamples] {
-        self.0.get(&curve_id).map_or(&[], Vec::as_slice)
-    }
 }
 
 /// The corners of a loop on the plane of its face, and the ends of its edges.
@@ -4144,6 +4127,7 @@ pub(in super::super) fn transfer_native_brep(
             model_curves: &model_curves,
             surface_positions: &surface_positions,
             native_pcurves: &native_pcurves,
+            chart_paths: &chart_paths,
             refused_revolution_ranges: &refused_revolution_ranges,
             existing_ranges: &revolution_ranges,
             solved_vertices,
@@ -4589,7 +4573,7 @@ pub(in super::super) fn transfer_native_brep(
                             ctx,
                             scan,
                             &mut geometry,
-                            (*curve_id, faces),
+                            (chart_paths.of(*curve_id), faces),
                             &ir.geometry.surfaces,
                             points,
                             source_carriers,
@@ -4616,9 +4600,8 @@ pub(in super::super) fn transfer_native_brep(
                             if range.is_none() {
                                 range = crate::decode::analytic::pcurves::sampled_pcurve_periodic_conic_parameter_range(
                                     ctx,
-                                    scan,
+                                    chart_paths.of(*curve_id),
                                     &mut geometry,
-                                    (*curve_id, faces),
                                     &ir.geometry.surfaces,
                                     points,
                                     source_carriers,
@@ -4628,7 +4611,7 @@ pub(in super::super) fn transfer_native_brep(
                                 ctx,
                                 scan,
                                 &mut geometry,
-                                (*curve_id, faces),
+                                (chart_paths.of(*curve_id), faces),
                                 &ir.geometry.surfaces,
                                 points,
                                 source_carriers,

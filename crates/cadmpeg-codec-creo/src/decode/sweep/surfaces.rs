@@ -23,7 +23,7 @@ use super::nurbs::{
     translated_nurbs_curve,
 };
 use crate::container::ContainerScan;
-use crate::curve::TwoChartPcurveSamples;
+use crate::curve::{ChartPaths, TwoChartPcurveSamples};
 use crate::decode::analytic::equations::CarrierEquation;
 use crate::decode::analytic::pcurves::{
     linear_pcurve_carrier, unresolved_plane_chart_ids, ModelSurfaceIndex,
@@ -1388,6 +1388,7 @@ pub(in crate::decode) fn transfer_sampled_sweep_circles(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
     source_carriers: &mut SourceUnitCarriers,
 ) -> Result<usize, CodecError> {
+    let chart_paths = ChartPaths::new(&scan.curves.two_chart_pcurves);
     let mut transferred = 0;
     for record in &scan.curves.two_chart_pcurves {
         if !scan
@@ -1406,14 +1407,7 @@ pub(in crate::decode) fn transfer_sampled_sweep_circles(
         {
             continue;
         }
-        if scan
-            .curves
-            .two_chart_pcurves
-            .iter()
-            .filter(|candidate| candidate.curve_id == record.curve_id)
-            .count()
-            != 1
-        {
+        if chart_paths.of(record.curve_id).len() != 1 {
             losses.push(CreoLossCode::SampledPcurveCarrierUnresolved.note(format!("Curve {} at byte {} has multiple complete sweep sample paths; its circular construction remains native",record.curve_id,record.offset)));
             continue;
         }
@@ -1472,16 +1466,19 @@ pub(in crate::decode) fn sampled_sweep_circle_range(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
     geometry: &mut CurveGeometry,
-    incidence: (u32, [u32; 2]),
+    (records, faces): (&[&TwoChartPcurveSamples], [u32; 2]),
     surfaces: &[Surface],
     endpoints: [[f64; 3]; 2],
     source_carriers: &SourceUnitCarriers,
 ) -> Result<SampledCircleRange, CodecError> {
+    let Some(record) = records.iter().find(|record| record.samples.len() > 2) else {
+        return Ok(SampledCircleRange::Unrelated);
+    };
     if !scan
         .curves
         .angular_two_chart_curve_ids
-        .contains(&incidence.0)
-        || !owner_is_protrusion(scan, incidence.0)
+        .contains(&record.curve_id)
+        || !owner_is_protrusion(scan, record.curve_id)
         || !matches!(
             geometry,
             CurveGeometry::Solved(SolvedCurveGeometry::Circle(_))
@@ -1489,30 +1486,23 @@ pub(in crate::decode) fn sampled_sweep_circle_range(
     {
         return Ok(SampledCircleRange::Unrelated);
     }
-    let Some(record) = scan
-        .curves
-        .two_chart_pcurves
-        .iter()
-        .find(|record| record.curve_id == incidence.0 && record.samples.len() >= 3)
-    else {
-        return Ok(SampledCircleRange::Unrelated);
-    };
     if !admit_angular_constraints(ctx, scan, record, surfaces, source_carriers, None)? {
         return Ok(SampledCircleRange::Unrelated);
     }
     if sampled_carrier(ctx, record, surfaces, source_carriers)?.is_none() {
         return Ok(SampledCircleRange::Unrelated);
     }
-    match sampled_sweep_circle_range_impl(
-        ctx,
-        scan,
-        geometry,
-        incidence,
-        surfaces,
-        endpoints,
-        source_carriers,
-    )? {
-        Some(range) => Ok(SampledCircleRange::Admitted(range)),
+    let points =
+        if records.len() == 1 && (record.faces == faces || record.faces == [faces[1], faces[0]]) {
+            paired_points(ctx, record, surfaces, source_carriers)?
+        } else {
+            None
+        };
+    match points.and_then(|points| orient_sampled_circle(geometry, &points, endpoints)) {
+        Some((oriented, range)) => {
+            *geometry = oriented;
+            Ok(SampledCircleRange::Admitted(range))
+        }
         None => Ok(SampledCircleRange::Refused(Box::new(CreoLossCode::SampledPcurveCarrierUnresolved.note(format!(
                 "Curve {} at byte {} has no unique ordered circular sweep interval; its interval remains native",
                 record.curve_id, record.offset
@@ -1524,16 +1514,19 @@ pub(in crate::decode) fn sampled_hole_circle_range(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
     geometry: &mut CurveGeometry,
-    incidence: (u32, [u32; 2]),
+    (records, faces): (&[&TwoChartPcurveSamples], [u32; 2]),
     surfaces: &[Surface],
     endpoints: [[f64; 3]; 2],
     source_carriers: &SourceUnitCarriers,
 ) -> Result<SampledCircleRange, CodecError> {
+    let Some(record) = records.first() else {
+        return Ok(SampledCircleRange::Unrelated);
+    };
     let mut rows = scan
         .curves
         .topology_rows
         .iter()
-        .filter(|row| row.id == incidence.0);
+        .filter(|row| row.id == record.curve_id);
     let (Some(row), None) = (rows.next(), rows.next()) else {
         return Ok(SampledCircleRange::Unrelated);
     };
@@ -1544,21 +1537,13 @@ pub(in crate::decode) fn sampled_hole_circle_range(
     {
         return Ok(SampledCircleRange::Unrelated);
     }
-    let mut records = scan
-        .curves
-        .two_chart_pcurves
-        .iter()
-        .filter(|record| record.curve_id == row.id);
-    let Some(record) = records.next() else {
-        return Ok(SampledCircleRange::Unrelated);
-    };
     let candidate = (|| -> Result<Option<(CurveGeometry, [f64; 2])>, CodecError> {
         let row_faces = row.faces.map(|face| face.map(std::num::NonZeroU32::get));
-        let face_pair = incidence.1.map(Some);
-        if records.next().is_some()
+        let face_pair = faces.map(Some);
+        if records.len() > 1
             || (row_faces != face_pair && row_faces != [face_pair[1], face_pair[0]])
             || record.samples.len() < 3
-            || (record.faces != incidence.1 && record.faces != [incidence.1[1], incidence.1[0]])
+            || (record.faces != faces && record.faces != [faces[1], faces[0]])
         {
             return Ok(None);
         }
@@ -1633,72 +1618,6 @@ pub(in crate::decode) fn sampled_hole_circle_range(
         None => Ok(SampledCircleRange::Refused(Box::new(CreoLossCode::HoleCircleIntervalUnresolved.note(
             format!("Hole curve {} at byte {} retains an unresolved owned plane/cylinder sample pair or ordered circle interval", record.curve_id, record.offset)
         )))),
-    }
-}
-
-fn sampled_sweep_circle_range_impl(
-    ctx: &DecodeContext<'_>,
-    scan: &ContainerScan,
-    geometry: &mut CurveGeometry,
-    incidence: (u32, [u32; 2]),
-    surfaces: &[Surface],
-    endpoints: [[f64; 3]; 2],
-    source_carriers: &SourceUnitCarriers,
-) -> Result<Option<[f64; 2]>, CodecError> {
-    if !owner_is_protrusion(scan, incidence.0)
-        || !matches!(
-            geometry,
-            CurveGeometry::Solved(SolvedCurveGeometry::Circle(_))
-        )
-    {
-        return Ok(None);
-    }
-    if scan
-        .curves
-        .two_chart_pcurves
-        .iter()
-        .filter(|record| record.curve_id == incidence.0)
-        .count()
-        != 1
-    {
-        return Ok(None);
-    }
-    let mut selected: Option<(CurveGeometry, [f64; 2])> = None;
-    for record in scan
-        .curves
-        .two_chart_pcurves
-        .iter()
-        .filter(|record| record.curve_id == incidence.0)
-    {
-        if record.faces != incidence.1 && record.faces != [incidence.1[1], incidence.1[0]] {
-            return Ok(None);
-        }
-        if sampled_carrier(ctx, record, surfaces, source_carriers)?.is_none() {
-            return Ok(None);
-        }
-        let Some(points) = paired_points(ctx, record, surfaces, source_carriers)? else {
-            return Ok(None);
-        };
-        let Some(candidate) = orient_sampled_circle(geometry, &points, endpoints) else {
-            return Ok(None);
-        };
-        if selected.as_ref().is_some_and(|previous| {
-            !circle_agrees(&previous.0, &candidate.0)
-                || previous
-                    .1
-                    .into_iter()
-                    .zip(candidate.1)
-                    .any(|(a, b)| (a - b).abs() > EPS_SAMPLE_ANGLE)
-        }) {
-            return Ok(None);
-        }
-        selected = Some(candidate);
-    }
-    if let Some((candidate, range)) = selected {
-        *geometry = candidate;
-        Ok(Some(range))
-    } else {
-        Ok(None)
     }
 }
 

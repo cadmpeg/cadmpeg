@@ -466,12 +466,6 @@ impl CurveScan {
         }
     }
 
-    pub(crate) fn stores_interior_samples(&self, curve_id: u32) -> bool {
-        self.two_chart_pcurves
-            .iter()
-            .any(|path| path.curve_id == curve_id && path.samples.len() > 2)
-    }
-
     pub(crate) fn legacy_two_chart_paths(&self) -> impl Iterator<Item = &TwoChartPcurveSamples> {
         self.two_chart_pcurves
             .iter()

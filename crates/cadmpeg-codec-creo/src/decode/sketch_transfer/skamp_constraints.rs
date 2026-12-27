@@ -328,17 +328,13 @@ pub(in super::super) fn section_skamp_constraints_for_geometry(
                             },
                         }
                     }
-                    (kind @ (12 | 13), [item])
+                    (12 | 13, [item])
                         if item.sense == 0 && section_skamp_is_arc(definition, item) =>
                     {
                         let entity = sketch_entity_id(sketch, item.entity_id)?;
                         let first = SketchLocus::Start(entity.clone());
                         let second = SketchLocus::End(entity);
-                        let axis = if kind == 12 {
-                            SectionAxis::V
-                        } else {
-                            SectionAxis::U
-                        };
+                        let axis = section_skamp_same_coordinate_axis(skamp)?;
                         SectionRelationKind::SameCoordinate {
                             relation: SameCoordinate::try_new(first, second, axis).ok()?,
                         }

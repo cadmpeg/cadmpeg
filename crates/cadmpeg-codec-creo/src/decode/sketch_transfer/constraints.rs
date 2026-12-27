@@ -166,29 +166,6 @@ pub(in super::super) fn reconcile_constraint_parameter_reference(
         .is_none_or(|parameter| emitted.contains(parameter))
 }
 
-pub(in super::super) fn joined_relation_incidence(
-    definition: &crate::feature::definitions::FeatureDefinition,
-    relation_id: u32,
-) -> Option<&crate::feature::definitions::FeatureSkamp> {
-    let relations = definition
-        .relations
-        .as_ref()
-        .filter(|table| incidence_joins_complete(table))?;
-    let incidence_id = crate::uniqueness::exactly_one(
-        relations
-            .triples()
-            .iter()
-            .filter(|triple| triple.relation_id == Some(relation_id))
-            .filter_map(|triple| triple.skamp_id),
-    )?;
-    crate::uniqueness::exactly_one(
-        relations
-            .skamps()
-            .iter()
-            .filter(|skamp| skamp.id == incidence_id),
-    )
-}
-
 fn incidence_joins_complete(relations: &crate::feature::definitions::FeatureRelationTable) -> bool {
     relations
         .triples
@@ -200,32 +177,39 @@ fn incidence_joins_complete(relations: &crate::feature::definitions::FeatureRela
             .is_none_or(SolverSubtable::is_complete)
 }
 
-/// The activity that `triples_ptr` joins give to relations or equations by
-/// their identifiers.
+/// The incidence rows that `triples_ptr` joins give to relations or equations
+/// by their identifiers.
 #[derive(Default)]
-pub(in super::super) struct JoinedActivity(BTreeMap<u32, bool>);
+pub(in super::super) struct JoinedIncidences<'a>(
+    BTreeMap<u32, &'a crate::feature::definitions::FeatureSkamp>,
+);
 
-impl JoinedActivity {
-    /// `None` where no single incidence states the activity of `id`: the join
-    /// is absent or doubled, or a joined table is incomplete.
-    pub(in super::super) fn of(&self, id: u32) -> Option<bool> {
+impl<'a> JoinedIncidences<'a> {
+    /// `None` where no single incidence belongs to `id`: the join is absent or
+    /// doubled, or a joined table is incomplete.
+    fn of(&self, id: u32) -> Option<&'a crate::feature::definitions::FeatureSkamp> {
         self.0.get(&id).copied()
     }
 
+    pub(in super::super) fn activity(&self, id: u32) -> Option<bool> {
+        self.of(id)
+            .map(|incidence| section_skamp_active(incidence.status))
+    }
+
     pub(in super::super) fn disabled(&self, id: u32) -> bool {
-        self.of(id) == Some(false)
+        self.activity(id) == Some(false)
     }
 
     fn joined(
-        relations: &crate::feature::definitions::FeatureRelationTable,
+        relations: &'a crate::feature::definitions::FeatureRelationTable,
         key: impl Fn(&crate::feature::definitions::FeatureRelationTriple) -> Option<u32>,
     ) -> Self {
         if !incidence_joins_complete(relations) {
             return Self::default();
         }
-        let mut statuses = BTreeMap::new();
+        let mut incidences = BTreeMap::new();
         for row in relations.skamps() {
-            cadmpeg_core::decode::insert_unique(&mut statuses, row.id, row.status);
+            cadmpeg_core::decode::insert_unique(&mut incidences, row.id, row);
         }
         let mut joins = BTreeMap::new();
         for triple in relations.triples() {
@@ -236,92 +220,51 @@ impl JoinedActivity {
         Self(
             joins
                 .into_iter()
-                .filter_map(|(id, skamp)| {
-                    Some((id, section_skamp_active((*statuses.get(&skamp?)?)?)))
-                })
+                .filter_map(|(id, skamp)| Some((id, (*incidences.get(&skamp?)?)?)))
                 .collect(),
         )
     }
 }
 
-pub(in super::super) fn relation_activity(
+pub(in super::super) fn relation_incidences(
     definition: &crate::feature::definitions::FeatureDefinition,
-) -> JoinedActivity {
+) -> JoinedIncidences<'_> {
     let Some(relations) = definition
         .relations
         .as_ref()
         .filter(|relations| feature_relation_table_complete(relations))
     else {
-        return JoinedActivity::default();
+        return JoinedIncidences::default();
     };
-    let mut activity = JoinedActivity::joined(relations, |triple| triple.relation_id);
+    let mut incidences = JoinedIncidences::joined(relations, |triple| triple.relation_id);
     let mut seen = BTreeSet::new();
     for row in &relations.rows {
         if !seen.insert(row.relation_id) {
-            activity.0.remove(&row.relation_id);
+            incidences.0.remove(&row.relation_id);
         }
     }
-    activity
+    incidences
 }
 
-pub(in super::super) fn equation_activity(
+pub(in super::super) fn equation_incidences(
     definition: &crate::feature::definitions::FeatureDefinition,
-) -> JoinedActivity {
+) -> JoinedIncidences<'_> {
     definition
         .relations
         .as_ref()
-        .map(|relations| JoinedActivity::joined(relations, |triple| triple.equation_id))
+        .map(|relations| JoinedIncidences::joined(relations, |triple| triple.equation_id))
         .unwrap_or_default()
-}
-
-pub(in super::super) fn relation_incidence(
-    definition: &crate::feature::definitions::FeatureDefinition,
-    relation_id: u32,
-) -> Option<&crate::feature::definitions::FeatureSkamp> {
-    let incidence = joined_relation_incidence(definition, relation_id)?;
-    section_skamp_active(incidence.status).then_some(incidence)
-}
-
-pub(in super::super) fn relation_incidence_entities(
-    definition: &crate::feature::definitions::FeatureDefinition,
-    sketch: &SketchId,
-    relation_id: u32,
-) -> Vec<SketchEntityId> {
-    incidence_entities(sketch, relation_incidence(definition, relation_id))
-}
-
-pub(in super::super) fn joined_relation_incidence_entities(
-    definition: &crate::feature::definitions::FeatureDefinition,
-    sketch: &SketchId,
-    relation_id: u32,
-) -> Vec<SketchEntityId> {
-    incidence_entities(sketch, joined_relation_incidence(definition, relation_id))
 }
 
 fn incidence_entities(
     sketch: &SketchId,
-    incidence: Option<&crate::feature::definitions::FeatureSkamp>,
+    incidence: &crate::feature::definitions::FeatureSkamp,
 ) -> Vec<SketchEntityId> {
     incidence
-        .into_iter()
-        .flat_map(|incidence| &incidence.items)
+        .items
+        .iter()
         .filter_map(|item| sketch_entity_id(sketch, item.entity_id))
         .collect()
-}
-
-fn relation_incidence_loci(
-    definition: &crate::feature::definitions::FeatureDefinition,
-    sketch: &SketchId,
-    relation_id: u32,
-) -> Option<[SketchLocus; 2]> {
-    let incidence = relation_incidence(definition, relation_id)?;
-    let [first, second] = incidence.items.as_slice() else {
-        return None;
-    };
-    Some([
-        section_skamp_locus(definition, sketch, first)?,
-        section_skamp_locus(definition, sketch, second)?,
-    ])
 }
 
 fn section_angular_entities(
@@ -970,7 +913,7 @@ pub(in super::super) fn section_equation_native_constraints(
     else {
         return Ok(Vec::new());
     };
-    let activity = equation_activity(definition);
+    let incidences = equation_incidences(definition);
     let mut constraints = Vec::new();
     for equation in table.rows {
         if typed_offsets.contains(&equation.offset) {
@@ -992,7 +935,7 @@ pub(in super::super) fn section_equation_native_constraints(
                 parameter: None,
                 indexed: true,
             },
-            activity.of(equation.equation_id),
+            incidences.activity(equation.equation_id),
         ) else {
             continue;
         };
@@ -1226,6 +1169,7 @@ fn native_section_dimension_constraint_definition(
     definition: &crate::feature::definitions::FeatureDefinition,
     sketch: &SketchId,
     relation: &crate::feature::definitions::FeatureRelation,
+    incidences: &JoinedIncidences<'_>,
 ) -> Result<Option<SectionRelationKind>, cadmpeg_core::CodecError> {
     let native_kind = format!("creo:relation:{}", relation.relation_type);
     let native_kind = cadmpeg_core::text::NonBlankString::new(native_kind).ok_or_else(|| {
@@ -1257,11 +1201,9 @@ fn native_section_dimension_constraint_definition(
         }
         None => None,
     };
-    let entities = if unique_relation_id {
-        joined_relation_incidence_entities(definition, sketch, relation.relation_id)
-    } else {
-        Vec::new()
-    };
+    let entities = incidences
+        .of(relation.relation_id)
+        .map_or_else(Vec::new, |incidence| incidence_entities(sketch, incidence));
     Ok(Some(SectionRelationKind::Native {
         native_kind,
         entities,
@@ -1275,11 +1217,12 @@ pub(super) fn reconcile_section_dimension_constraint(
     definition: &crate::feature::definitions::FeatureDefinition,
     sketch: &SketchId,
     relation: &crate::feature::definitions::FeatureRelation,
+    incidences: &JoinedIncidences<'_>,
     emitted: &BTreeSet<SketchEntityId>,
     available_parameters: &BTreeSet<ParameterId>,
 ) -> Result<bool, cadmpeg_core::CodecError> {
     reconcile_constraint_or_native(constraint_definition, emitted, available_parameters, || {
-        native_section_dimension_constraint_definition(definition, sketch, relation)
+        native_section_dimension_constraint_definition(definition, sketch, relation, incidences)
     })
 }
 
@@ -1610,6 +1553,7 @@ pub(super) fn section_dimension_constraints_with_losses_resolved(
     let ambiguous_point_ids = complete_ambiguous_point_ids(definition);
     let saved_coordinate_witnesses =
         saved_section_coordinate_witnesses(definition, &ambiguous_point_ids);
+    let incidences = relation_incidences(definition);
     let mut constraints = Vec::new();
     for (relation_index, relation) in relations.rows.iter().enumerate() {
         let mut coordinate_refusal = None;
@@ -1634,9 +1578,7 @@ pub(super) fn section_dimension_constraints_with_losses_resolved(
                     None => None,
                 };
                 let parameter = dimension.as_ref().map(|(_, parameter)| parameter.clone());
-                let joined_incidence = unique_relation_id
-                    .then(|| joined_relation_incidence(definition, relation.relation_id))
-                    .flatten();
+                let joined_incidence = incidences.of(relation.relation_id);
                 let typed = (|| {
                     unique_relation_id.then_some(())?;
                     let (dimension, _) = dimension.as_ref()?;
@@ -1814,59 +1756,26 @@ pub(super) fn section_dimension_constraints_with_losses_resolved(
                             }
                         }
                     }
-                    if let Some([first, second]) =
-                        relation_incidence_loci(definition, sketch, relation.relation_id)
-                    {
-                        return Some(SectionRelationKind::DistanceLoci {
-                            first,
-                            second,
-                            parameter,
-                        });
-                    }
-                    if let Some(incidence) =
-                        joined_incidence.filter(|incidence| !section_skamp_active(incidence.status))
-                    {
-                        if let [first, second] = incidence.items.as_slice() {
-                            if let (Some(first), Some(second)) = (
-                                section_skamp_locus(definition, sketch, first),
-                                section_skamp_locus(definition, sketch, second),
-                            ) {
-                                return Some(SectionRelationKind::DistanceLoci {
-                                    first,
-                                    second,
-                                    parameter,
-                                });
-                            }
-                        }
-                        if !incidence.items.is_empty() {
-                            return Some(SectionRelationKind::Distance {
-                                entities: crate::capture_refusal(
-                                    &mut coordinate_refusal,
-                                    Ok(joined_relation_incidence_entities(
-                                        definition,
-                                        sketch,
-                                        relation.relation_id,
-                                    )),
-                                )?,
+                    let incidence = joined_incidence?;
+                    if let [first, second] = incidence.items.as_slice() {
+                        if let (Some(first), Some(second)) = (
+                            section_skamp_locus(definition, sketch, first),
+                            section_skamp_locus(definition, sketch, second),
+                        ) {
+                            return Some(SectionRelationKind::DistanceLoci {
+                                first,
+                                second,
                                 parameter,
                             });
                         }
                     }
-                    let entities = crate::capture_refusal(
-                        &mut coordinate_refusal,
-                        Ok(relation_incidence_entities(
-                            definition,
-                            sketch,
-                            relation.relation_id,
-                        )),
-                    )?;
+                    let entities = incidence_entities(sketch, incidence);
                     (!entities.is_empty()).then_some(SectionRelationKind::Distance {
                         entities,
                         parameter,
                     })
                 })();
-                let active =
-                    joined_incidence.map(|incidence| section_skamp_active(incidence.status));
+                let active = incidences.activity(relation.relation_id);
                 if coordinate_refusal.is_some() {
                     return None;
                 }
@@ -1940,7 +1849,10 @@ pub(super) fn section_dimension_constraints_with_losses_resolved(
                     None => crate::capture_refusal(
                         &mut coordinate_refusal,
                         native_section_dimension_constraint_definition(
-                            definition, sketch, relation,
+                            definition,
+                            sketch,
+                            relation,
+                            &incidences,
                         ),
                     )??,
                 };
@@ -2349,6 +2261,7 @@ mod tests {
             &definition,
             &sketch,
             &relation,
+            &super::JoinedIncidences::default(),
             &BTreeSet::new(),
             &BTreeSet::new()
         )
@@ -2372,6 +2285,7 @@ mod tests {
             &definition,
             &sketch,
             &relation,
+            &super::JoinedIncidences::default(),
             &BTreeSet::from([emitted_entity]),
             &BTreeSet::new()
         )

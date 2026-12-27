@@ -34,7 +34,7 @@ use crate::decode::section::{Section, SectionCurve, SectionEntity, SectionFrame,
 use crate::decode::sketch_transfer::constraints::{
     constraint_entities_are_emitted, native_section_segment_verhor_definition,
     reconcile_constraint_parameter_reference, reconcile_section_dimension_constraint,
-    section_dimension_constraints_with_losses_resolved,
+    relation_incidences, section_dimension_constraints_with_losses_resolved,
     section_equation_axis_distance_constraints_resolved,
     section_equation_equal_distance_constraints,
     section_equation_function_five_scalar_equality_constraints,
@@ -685,6 +685,7 @@ pub(in super::super) fn transfer_sketches(
                 segment.offset,
             )?;
         }
+        let incidences = relation_incidences(definition);
         for (mut constraint, offset, relation_index) in
             section_dimension_constraints_with_losses_resolved(
                 &variable_points,
@@ -705,6 +706,7 @@ pub(in super::super) fn transfer_sketches(
                 definition,
                 &sketch_id,
                 relation,
+                &incidences,
                 &emitted_entity_ids,
                 &available_parameter_ids,
             )? && constraint.kind.is_stated();

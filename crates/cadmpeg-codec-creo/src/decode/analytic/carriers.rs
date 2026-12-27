@@ -37,6 +37,7 @@ use super::planes::{
     placed_planes, topology_bound_plane,
 };
 use super::vertices::{solved_topological_vertices, VisibleModelCurves};
+use crate::curve::ChartPaths;
 use crate::plane::PlaneEquation;
 use crate::uniqueness::{exactly_one, UniqueById};
 
@@ -239,6 +240,7 @@ pub(in crate::decode) fn transfer_topology_bound_cylinders(
         .collect();
     let edge_vertices =
         crate::topology::edge_start_vertex_pairs(&scan.topology.half_edge_vertex_incidence);
+    let chart_paths = ChartPaths::new(&scan.curves.two_chart_pcurves);
     let mut transferred = 0;
     for (face_id, loops) in face_loops {
         let existing_indices = existing_visible
@@ -317,7 +319,7 @@ pub(in crate::decode) fn transfer_topology_bound_cylinders(
                 face_id,
                 &loops,
                 &geometry,
-                scan,
+                &chart_paths,
                 &boundary,
                 &solved_vertices,
                 &incidence,
@@ -545,7 +547,7 @@ fn topology_bound_cylinder_reversed(
     face_id: u32,
     loops: &[&crate::topology::Loop],
     geometry: &SurfaceGeometry,
-    scan: &ContainerScan,
+    chart_paths: &ChartPaths<'_>,
     boundary: &BTreeMap<u32, &CurveGeometry>,
     solved_vertices: &BTreeMap<u32, [f64; 3]>,
     incidence: &BTreeMap<HalfEdgeId, &crate::topology::HalfEdgeVertexIncidence>,
@@ -558,13 +560,13 @@ fn topology_bound_cylinder_reversed(
             let [start, end] = incidence.get(half_edge)?.ends(solved_vertices)?;
             let start_uv = surface_uv(geometry, start)?;
             let end_uv = surface_uv(geometry, end)?;
-            let paths: Vec<_> = scan
-                .curves
-                .two_chart_pcurves
-                .iter()
-                .filter(|path| path.curve_id == half_edge.curve_id && path.faces.contains(&face_id))
-                .collect();
-            let points = if let [path] = paths.as_slice() {
+            let path = exactly_one(
+                chart_paths
+                    .of(half_edge.curve_id)
+                    .iter()
+                    .filter(|path| path.faces.contains(&face_id)),
+            );
+            let points = if let Some(path) = path {
                 let side = path.faces.iter().position(|face| *face == face_id)?;
                 let samples: Vec<[f64; 2]> =
                     path.samples.iter().map(|sample| sample[side]).collect();
@@ -1348,14 +1350,9 @@ pub(in crate::decode) fn periodic_twin_partners(scan: &ContainerScan) -> BTreeMa
     if missing.is_empty() {
         return BTreeMap::new();
     }
+    let chart_paths = ChartPaths::new(&scan.curves.two_chart_pcurves);
     let constant_first = |curve_id: u32, face_id: u32| -> Option<bool> {
-        let charts: Vec<_> = scan
-            .curves
-            .two_chart_pcurves
-            .iter()
-            .filter(|path| path.curve_id == curve_id)
-            .collect();
-        if let [path] = charts.as_slice() {
+        if let [path] = chart_paths.of(curve_id) {
             let side = path.faces.iter().position(|face| *face == face_id)?;
             let values = path.samples.iter().map(|sample| sample[side][0]);
             let mut low = f64::INFINITY;

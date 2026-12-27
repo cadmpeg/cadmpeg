@@ -29,7 +29,7 @@ fn disjoint_native_parameter_regions_service<'a>(
                 incidence,
                 vertices: solved_vertices,
                 native_pcurves,
-                chart_paths: &crate::decode::surfaces::brep::ChartPaths::default(),
+                chart_paths: &crate::curve::ChartPaths::default(),
                 curves: curve_evidence,
             },
         )
@@ -349,7 +349,7 @@ fn disjoint_planar_loop_regions_follow_stored_two_chart_samples() {
         incidence: &incidence,
         vertices: &vertices,
         native_pcurves: &NativePcurveCandidates::new(),
-        chart_paths: &crate::decode::surfaces::brep::ChartPaths::default(),
+        chart_paths: &crate::curve::ChartPaths::default(),
         curves: NativeCurveEvidence {
             model_curves: &[],
             curve_positions: &crate::uniqueness::NumberedIdentityPositions::new(
@@ -371,7 +371,7 @@ fn disjoint_planar_loop_regions_follow_stored_two_chart_samples() {
         .expect("region operation")
     };
     assert!(regions(super::super::FaceBoundary {
-        chart_paths: &crate::decode::surfaces::brep::ChartPaths::default(),
+        chart_paths: &crate::curve::ChartPaths::default(),
         ..boundary
     })
     .is_none());
@@ -380,7 +380,7 @@ fn disjoint_planar_loop_regions_follow_stored_two_chart_samples() {
         chord_samples.into_iter().rev().collect(),
     ] {
         let groups = regions(super::super::FaceBoundary {
-            chart_paths: &crate::decode::surfaces::brep::ChartPaths::new(&[make_record(samples)]),
+            chart_paths: &crate::curve::ChartPaths::new(&[make_record(samples)]),
             ..boundary
         })
         .expect("sampled curved loop separates from the lower loop");

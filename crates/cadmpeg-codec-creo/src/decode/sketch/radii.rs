@@ -30,7 +30,7 @@ use super::geometry::{
 use super::skamp::{
     section_line_entity_fixed_coordinate_with_unique_rows, unique_decoded_section_segment,
 };
-use crate::decode::sketch_transfer::constraints::relation_activity;
+use crate::decode::sketch_transfer::constraints::relation_incidences;
 use crate::decode::sketch_transfer::identity::saved_section_entity_fallback_allowed;
 use crate::decode::sketch_transfer::loci::{
     active_complete_section_skamps, section_degenerate_axis_line, section_saved_entity,
@@ -120,14 +120,14 @@ pub(in crate::decode) fn section_radii_with_coordinates(
     {
         append_radius_candidate(&mut candidates, constraint.radius, constraint.value.get());
     }
-    let activity = relation_activity(definition);
+    let incidences = relation_incidences(definition);
     for relation in definition
         .relations
         .iter()
         .filter(|table| feature_relation_table_complete(table))
         .flat_map(|table| &table.rows)
     {
-        if activity.disabled(relation.relation_id) {
+        if incidences.disabled(relation.relation_id) {
             continue;
         }
         if matches!(relation.relation_type, 5 | 6) && relation.sign == 1 {
