@@ -5,10 +5,10 @@
 //! parameter curves and surfaces (CADIR §3.4).
 
 use super::degrade::{face_users, naming, Unwritten};
-use super::records::use_allowance;
 use super::{
     curve_reference_span, edge_span, flatten_curve, is_decoder_free_geometry_body, rigid_placement,
-    solved_curve, spline_pcurve, PcurveOrientationContext, TopologyIndex, UseDirection,
+    solved_curve, spline_pcurve, topology_edge_explicit_tolerance, PcurveOrientationContext,
+    TopologyIndex, UseDirection,
 };
 use crate::loss::IgesLossCode;
 use cadmpeg_core::decode::DecodeContext;
@@ -536,7 +536,7 @@ fn against_edge_chains<'a>(
                     natural_start: span.start,
                     natural_end: span.end,
                     direction: UseDirection::traversed(coedge.sense),
-                    tolerance: use_allowance(index, coedge, edge),
+                    tolerance: topology_edge_explicit_tolerance(index, edge),
                     owner: coedge.id.as_str(),
                     coedge: Some(coedge),
                 }

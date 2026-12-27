@@ -4,10 +4,8 @@
 use cadmpeg_ir::geometry::{pcurve::Pcurve, Curve, Surface};
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::index::ModelIndex;
-use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::schema::EntitySchema;
 use cadmpeg_ir::topology::{Body, Coedge, Edge, Face, Loop, Point, Region, Shell, Vertex};
-use cadmpeg_ir::units::binding_allowance;
 use cadmpeg_ir::CadIr;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -38,40 +36,6 @@ impl ModelRecords for CadIr {
             .iter()
             .find(|point| point.id.as_str() == id)
     }
-}
-
-/// The distance within which `edge`, on `face` where one is given, meets its
-/// vertices and its parameter curves.
-pub(super) fn edge_allowance(records: &impl ModelRecords, face: Option<&Face>, edge: &Edge) -> f64 {
-    let vertices = edge.vertices().filter_map(|id| records.vertex(id.as_str()));
-    let stated = vertices.filter_map(|vertex| vertex.tolerance);
-    let vertices = stated.map(PositiveLength::get).reduce(f64::max);
-    allowance(
-        records.ir(),
-        face,
-        &[edge.tolerance.map(PositiveLength::get), vertices],
-    )
-}
-
-/// As [`edge_allowance`], for the use `coedge` of `edge` on its own face.
-pub(super) fn use_allowance(index: &TopologyIndex<'_>, coedge: &Coedge, edge: &Edge) -> f64 {
-    let loop_ = index.loops.get(coedge.owner_loop.as_str());
-    let face = loop_.and_then(|loop_| index.faces.get(loop_.face.as_str()));
-    edge_allowance(index, face.copied(), edge)
-}
-
-/// As [`edge_allowance`], for a use of `vertex` alone.
-pub(super) fn vertex_allowance(index: &TopologyIndex<'_>, face: &Face, vertex: &Vertex) -> f64 {
-    allowance(
-        index.ir,
-        Some(face),
-        &[vertex.tolerance.map(PositiveLength::get)],
-    )
-}
-
-fn allowance(ir: &CadIr, face: Option<&Face>, stated: &[Option<f64>]) -> f64 {
-    let face = face.and_then(|face| face.tolerance);
-    binding_allowance(ir.tolerances.linear, stated).max(face.map_or(0.0, PositiveLength::get))
 }
 
 pub(super) struct TopologyIndex<'ir> {
