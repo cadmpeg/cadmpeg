@@ -1625,7 +1625,7 @@ fn a_member_extrude_can_pick_a_synthesized_sketch_owner() {
         members: BTreeSet::from([owner]),
     });
     detached.design.scopes[0].roots.push(group);
-    let report = cadmpeg_ir::validate::validate_neutral(&detached).unwrap();
+    let report = cadmpeg_check::validate::validate_neutral(&detached).unwrap();
     assert!(
         report.findings.iter().any(|finding| finding
             .message
@@ -1633,7 +1633,7 @@ fn a_member_extrude_can_pick_a_synthesized_sketch_owner() {
         "{:?}",
         report.findings
     );
-    let report = cadmpeg_ir::validate::validate_neutral(&ir).unwrap();
+    let report = cadmpeg_check::validate::validate_neutral(&ir).unwrap();
     assert!(
         !report.findings.iter().any(|finding| finding
             .message

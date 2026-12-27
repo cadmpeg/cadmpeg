@@ -23,12 +23,10 @@ use cadmpeg_ir::units::FinitePoint3;
 use crate::carrier;
 use crate::carrier::Nodes;
 use crate::chart::Chart;
+use crate::polyline::{halve, midpoint, Middle};
 
 // resource-cap: MAX_SNAP_ITERATIONS = 4
 const MAX_SNAP_ITERATIONS: usize = 64;
-
-// resource-cap: MAX_TRACE_POINTS = 4
-const MAX_TRACE_POINTS: usize = 16_384;
 
 // resource-cap: MAX_TRACE_DEPTH = 4
 const MAX_TRACE_DEPTH: u32 = 16;
@@ -168,14 +166,6 @@ fn points_and_parameters(curve: &NurbsCurve) -> Option<(Vec<Point3>, Vec<f64>)> 
 fn rebuild(points: Vec<Point3>, parameters: &[f64]) -> Option<NurbsCurve> {
     let knots = linear_knots(parameters.iter().copied());
     NurbsCurve::from_lanes(1, knots, points, None, false).ok()
-}
-
-fn midpoint(from: Point3, to: Point3) -> Point3 {
-    Point3::new(
-        0.5 * (from.x + to.x),
-        0.5 * (from.y + to.y),
-        0.5 * (from.z + to.z),
-    )
 }
 
 /// The chart moved onto both supports, or `None` where the solve fails or the
@@ -328,56 +318,43 @@ pub(crate) fn refine<'s, 'ctx, 'arena: 'ctx>(
             }
         }
     }
-    let mut refined_points = vec![snapped[0]];
-    let mut refined_parameters = vec![working_parameters[0]];
-    let mut departure = 0.0_f64;
-    for index in 1..snapped.len() {
-        let mut pending = vec![(
-            (working_parameters[index - 1], snapped[index - 1]),
-            (working_parameters[index], snapped[index]),
-            [gaps[index - 1], gaps[index]],
-            0_u32,
-        )];
-        while let Some(((start, from), (end, to), [from_gap, to_gap], depth)) = pending.pop() {
-            let chord = midpoint(from, to);
-            let middle = 0.5 * (start + end);
+    let Some(mut halved) = halve(
+        &working_parameters,
+        &snapped,
+        |index| gaps[index],
+        target,
+        MAX_TRACE_DEPTH,
+        |span| {
+            let chord = span.chord_middle();
             let Some(moved) = snap(ctx, &mut supports, chord, reach)? else {
-                return Ok(None);
+                return Ok(Middle::Refuse);
             };
-            let span = to.vector_from(from);
-            let along = moved.vector_from(from).dot(span);
-            let inside = along > 0.0 && along < span.dot(span) && middle > start && middle < end;
-            let distance = moved.distance(chord);
-            if distance <= target.max(from_gap).max(to_gap) {
-                departure = departure.max(distance);
-            } else if !inside {
-                return Ok(None);
-            } else if depth >= MAX_TRACE_DEPTH
-                || refined_points.len() + pending.len() + (snapped.len() - 1 - index) + 2
-                    >= MAX_TRACE_POINTS
-            {
-                departure = departure.max(distance);
+            let line = span.to.vector_from(span.from);
+            let along = moved.vector_from(span.from).dot(line);
+            let inside = along > 0.0 && along < line.dot(line) && span.divides();
+            Ok(if inside || moved.distance(chord) <= span.limit(target) {
+                Middle::At(moved)
             } else {
-                pending.push(((middle, moved), (end, to), [0.0, to_gap], depth + 1));
-                pending.push(((start, from), (middle, moved), [from_gap, 0.0], depth + 1));
-                continue;
-            }
-            refined_points.push(to);
-            refined_parameters.push(end);
-        }
-    }
-    let range = [
-        refined_parameters[0],
-        refined_parameters[refined_parameters.len() - 1],
-    ];
-    if stated.is_none() {
-        refined_points[0] = restore[0];
-        let last = refined_points.len() - 1;
-        refined_points[last] = restore[1];
-    }
-    let Some(curve) = rebuild(refined_points, &refined_parameters) else {
+                Middle::Refuse
+            })
+        },
+    )?
+    else {
         return Ok(None);
     };
+    let range = [
+        halved.parameters[0],
+        halved.parameters[halved.parameters.len() - 1],
+    ];
+    if stated.is_none() {
+        halved.points[0] = restore[0];
+        let last = halved.points.len() - 1;
+        halved.points[last] = restore[1];
+    }
+    let Some(curve) = rebuild(halved.points, &halved.parameters) else {
+        return Ok(None);
+    };
+    let departure = halved.departure;
     let departure = match supports {
         Supports::Solved(surfaces, _) => {
             self::departure(ctx, surfaces, &curve)?.unwrap_or(departure)

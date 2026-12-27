@@ -2,7 +2,7 @@
 //! The operation frame of a `Rip` scope.
 
 use super::fold::{scope_prefix, SELECTION_GUID};
-use super::point_data::{exact_point_data_construction, POINT_DATA_TYPE_GUID};
+use super::point_data::exact_point_data_construction;
 use super::shared_frames::{bind_typed_scope, zeros};
 use super::sheet_metal_rule::local;
 use crate::design::decode::meta::StreamTypes;
@@ -15,6 +15,7 @@ use cadmpeg_f3d_native::records::feature::scope::{
 use cadmpeg_f3d_native::records::feature::sheet_metal::seam::{
     DesignRipCut, DesignRipOperation, DesignRipPoint,
 };
+use cadmpeg_f3d_native::records::feature::work_geometry::POINT_DATA_TYPE_GUID;
 use cadmpeg_f3d_native::records::identity::Located;
 
 const RIP_GUID: &str = "DF92E94F-7F86-495F-814D-B3DD2D139C5E";
@@ -39,10 +40,7 @@ pub(super) fn slot(
         return Some(Slot(None));
     }
     let reference = local(view, types, Some(guid))?;
-    let named = scope
-        .reference_members()
-        .values()
-        .any(|member| *member == reference.value);
+    let named = scope.names_record(reference.value);
     named.then_some(Slot(Some(reference)))
 }
 
@@ -136,7 +134,7 @@ pub(super) fn bind(
     bind_typed_scope(
         scopes,
         types,
-        (DesignFeatureKind::Rip, RIP_GUID),
+        (DesignFeatureKind::Rip, RIP_GUID, 1),
         |scope| operation(bytes, records, scope, types),
         |payload| match payload {
             DesignScopePayloadMut::Rip(slot) => Some(slot),

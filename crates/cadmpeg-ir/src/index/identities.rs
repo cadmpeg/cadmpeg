@@ -231,7 +231,7 @@ impl<'a, V> FlatStrMap<'a, V> {
     }
 }
 
-pub(crate) trait IdentitySet {
+pub trait IdentitySet {
     fn contains(&self, id: &str) -> bool;
 }
 
@@ -259,7 +259,7 @@ impl IdentitySet for HashSet<&str, FastBuildHasher> {
     }
 }
 
-pub(crate) struct BorrowedIdentities<'ir, T = ()> {
+pub struct BorrowedIdentities<'ir, T = ()> {
     slots: HashMap<&'ir str, Slots<T>, FastBuildHasher>,
     len: usize,
 }
@@ -290,15 +290,21 @@ impl<T> Slots<T> {
     }
 }
 
+impl<T> Default for BorrowedIdentities<'_, T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl<'ir, T> BorrowedIdentities<'ir, T> {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             slots: HashMap::with_hasher(FastBuildHasher::default()),
             len: 0,
         }
     }
 
-    pub(crate) fn build(visit: impl FnOnce(&mut dyn FnMut(&'ir str, T))) -> Self {
+    pub fn build(visit: impl FnOnce(&mut dyn FnMut(&'ir str, T))) -> Self {
         let mut index = Self::new();
         visit(&mut |id, value| {
             match index.slots.entry(id) {
@@ -312,22 +318,22 @@ impl<'ir, T> BorrowedIdentities<'ir, T> {
         index
     }
 
-    pub(crate) fn contains(&self, id: &str) -> bool {
+    pub fn contains(&self, id: &str) -> bool {
         self.slots.contains_key(id)
     }
 
-    pub(crate) fn get(&self, id: &str) -> Option<&T> {
+    pub fn get(&self, id: &str) -> Option<&T> {
         self.slots.get(id).map(Slots::last)
     }
 
-    pub(crate) fn get_unique(&self, id: &str) -> Option<&T> {
+    pub fn get_unique(&self, id: &str) -> Option<&T> {
         self.slots
             .get(id)
             .filter(|slots| slots.later.is_empty())
             .map(|slots| &slots.first)
     }
 
-    pub(crate) fn insert_unique(&mut self, id: &'ir str, value: T) -> bool {
+    pub fn insert_unique(&mut self, id: &'ir str, value: T) -> bool {
         match self.slots.entry(id) {
             Entry::Occupied(_) => false,
             Entry::Vacant(entry) => {
@@ -338,7 +344,7 @@ impl<'ir, T> BorrowedIdentities<'ir, T> {
         }
     }
 
-    pub(crate) fn insert(&mut self, id: &'ir str, value: T) -> Option<T> {
+    pub fn insert(&mut self, id: &'ir str, value: T) -> Option<T> {
         match self.slots.entry(id) {
             Entry::Occupied(mut entry) => {
                 Some(std::mem::replace(entry.get_mut().last_mut(), value))
@@ -351,16 +357,20 @@ impl<'ir, T> BorrowedIdentities<'ir, T> {
         }
     }
 
-    pub(crate) fn get_mut(&mut self, id: &str) -> Option<&mut T> {
+    pub fn get_mut(&mut self, id: &str) -> Option<&mut T> {
         self.slots.get_mut(id).map(Slots::last_mut)
     }
 
-    pub(crate) fn match_count(&self, id: &str) -> usize {
+    pub fn match_count(&self, id: &str) -> usize {
         self.slots.get(id).map_or(0, Slots::count)
     }
 
-    pub(crate) fn len(&self) -> usize {
+    pub fn len(&self) -> usize {
         self.len
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
     }
 }
 

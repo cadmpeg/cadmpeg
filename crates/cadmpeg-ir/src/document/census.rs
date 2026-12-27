@@ -9,7 +9,7 @@ use crate::native::view::NativeView;
 
 macro_rules! define_census {
     ($( $field:ident: $element:ty, $class:ident, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?; )*) => {
-        pub(crate) fn count(view: NativeView<'_>) -> BTreeMap<CensusKey, usize> {
+        pub fn count(view: NativeView<'_>) -> BTreeMap<CensusKey, usize> {
             let mut counts = BTreeMap::new();
             $(
                 counts.insert(

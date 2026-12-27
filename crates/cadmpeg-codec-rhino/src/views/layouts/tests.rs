@@ -692,7 +692,7 @@ fn an_arrow_in_model_space_is_a_leader_that_draws_its_line() {
         .losses
         .iter()
         .any(|loss| loss.code == RhinoLossCode::ObjectFamilyNotTransferred.kind()));
-    assert!(cadmpeg_ir::validate_neutral(result.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .is_ok());
 }

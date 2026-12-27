@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use crate::design::datum::axis::solved_line;
 use crate::design::datum::entity_scopes::EntityScopes;
 use crate::design::decode::meta::is_construction_axis_entity;
-use crate::design::profiles::PlanarProfileRef;
+use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::design::sketches::SketchEntity;
 use cadmpeg_f3d_native::records::entity_header::SegmentType;
 use cadmpeg_ir::design::construction::AxisValue;
@@ -35,7 +35,7 @@ pub(crate) struct Revolution<'a> {
     pub(crate) scope: &'a DesignParameterScope,
     pub(crate) stored: &'a DesignRevolveConstruction,
     pub(crate) group: String,
-    pub(crate) profile: Option<PlanarProfileRef>,
+    pub(crate) profile: Option<ProfileRef>,
     pub(crate) inferred: bool,
     /// Whether `axis` is the line that the selection stores and that its entity
     /// does not state.
@@ -189,11 +189,11 @@ pub(crate) fn bind_face_profiles(
             continue;
         };
         revolution.profile =
-            crate::design::face_resolve::group_faces(revolution.scope, group, faces).and_then(
-                |(state, slots)| {
+            crate::design::face_resolve::group_faces(revolution.scope, group, faces)
+                .and_then(|(state, slots)| {
                     PlanarProfileRef::historical_faces(state, slots, vec![group.id.clone()]).ok()
-                },
-            );
+                })
+                .map(ProfileRef::Planar);
     }
 }
 
@@ -214,14 +214,19 @@ pub(crate) fn orient(
         let against = revolution
             .profile
             .as_ref()
+            .and_then(ProfileRef::planar)
             .and_then(|profile| {
                 let sketch = profile.sketch()?;
                 runs_against(
                     axis.origin.get(),
                     *axis.direction.as_raw(),
-                    resolution.sketches.iter().find(|held| held.id == *sketch)?,
+                    resolution
+                        .paths
+                        .sketches
+                        .iter()
+                        .find(|held| held.id == *sketch)?,
                     profile,
-                    resolution.sketch_entities,
+                    resolution.paths.sketch_entities,
                     stored.reversed,
                     tolerances,
                 )
@@ -255,14 +260,22 @@ fn assumed_sense(
     let held = revolution
         .profile
         .as_ref()
+        .and_then(ProfileRef::planar)
         .and_then(PlanarProfileRef::sketch);
     let held = held.or(named.as_ref().map(|(sketch, _)| sketch));
-    let sketch = held.and_then(|id| resolution.sketches.iter().find(|sketch| sketch.id == *id));
+    let sketch = held.and_then(|id| {
+        resolution
+            .paths
+            .sketches
+            .iter()
+            .find(|sketch| sketch.id == *id)
+    });
     let Some(sketch) = sketch else {
         return (false, DesignAxisSense::SelectedLine);
     };
     let leans = |admits: &dyn Fn(&SketchEntity) -> bool| {
         let curves = resolution
+            .paths
             .sketch_entities
             .iter()
             .filter(|entity| entity.sketch == sketch.id && admits(entity));

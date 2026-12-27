@@ -9,10 +9,9 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 fn fixture() -> (crate::CadIr, crate::ids::SurfaceId, PcurveGeometry) {
     let id: crate::ids::SurfaceId = "test:model:surface#inverse-admission".try_into().unwrap();
     let mut ir = crate::CadIr::empty();
-    ir.geometry.surfaces.push(Surface {
-        id: id.clone(),
-        source_object: None,
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+    ir.geometry.surfaces.push(Surface::new(
+        id.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
             crate::geometry::analytic::PlaneSurface::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
@@ -20,7 +19,7 @@ fn fixture() -> (crate::CadIr, crate::ids::SurfaceId, PcurveGeometry) {
             )
             .unwrap(),
         )),
-    });
+    ));
     (
         ir,
         id,

@@ -1,11 +1,12 @@
 //! Relation definition and profile locus resolution.
 
+use super::curve_cells::{marker_locus, Locus};
+use super::endpoints::sorted_markers;
 use super::grid::{native_cell, quantize, GridPoint, QUANTUM};
-use super::markers::marker_is_geometry_locus;
 use super::measure;
 use super::relation_geometry::{
-    collect_handle_markers, relation_operand_geometry_ref_matches,
-    relation_uses_solver_line_operand, solver_line_geometry_ref_matches,
+    relation_operand_geometry_ref_matches, relation_uses_solver_line_operand,
+    solver_line_geometry_ref_matches,
 };
 use super::relation_records::{relation_uses_dynamic_operands, relation_uses_solver_points};
 use super::roster::{
@@ -30,7 +31,7 @@ use crate::records::{
     FeatureInputLane, FeatureInputOperandKind, FeatureInputRelationInstance, SketchInputEntity,
     SketchInputKind,
 };
-use crate::sole::{only_match, only_pair, sole, unanimous};
+use crate::sole::{only_match, only_pair, same_ends, sole, unanimous};
 use crate::stored::NATIVE_TO_IR;
 use cadmpeg_core::decode::{index_from_u64, DecodeContext};
 use cadmpeg_core::CodecError;
@@ -624,7 +625,7 @@ impl<'a> DimensionRecord<'a, '_> {
         }
         let stated = self.profile.entities().find(|entity| {
             entity.geometry_ref.as_deref() == Some(self.relation.id.as_str())
-                && circular(entity).is_some()
+                && entity.geometry.circular().is_some()
         });
         let named = match (stated, self.marker(0)) {
             (Some(entity), _) => Some(entity.id().clone()),
@@ -656,7 +657,7 @@ impl<'a> DimensionRecord<'a, '_> {
         if !sketch_entities.is_empty()
             && (parameter.length().is_none()
                 || find_profile_entity(sketch_entities, &entity)
-                    .and_then(circular)
+                    .and_then(|entity| entity.geometry.circular())
                     .is_none())
         {
             return Ok(None);
@@ -900,16 +901,6 @@ fn point_dimension(
     }
 }
 
-fn circular(entity: &SketchEntity) -> Option<(Point2, f64)> {
-    match entity.geometry.definition() {
-        SketchGeometryDefinition::Circle { center, radius }
-        | SketchGeometryDefinition::Arc { center, radius, .. } => {
-            Some((center.get(), radius.get()))
-        }
-        _ => None,
-    }
-}
-
 fn solver_line_entity(
     relation: &FeatureInputRelationInstance,
     index: usize,
@@ -995,7 +986,10 @@ fn repeated_dimensioned_circular_entities(
         {
             return false;
         }
-        circular(entity).is_some_and(|(_, radius)| same_dimension_length(radius, expected_radius))
+        entity
+            .geometry
+            .circular()
+            .is_some_and(|(_, radius)| same_dimension_length(radius, expected_radius))
     };
     let mut count = 0usize;
     for entity in sketch_entities {
@@ -1352,9 +1346,9 @@ pub(super) fn relation_operand_marker<'a>(
 ) -> Option<&'a str> {
     let operand = relation.operands.get(index)?;
     if is_compact_sketch(sketch) && operand.kind == FeatureInputOperandKind::D6 {
-        let mut coordinate_handles = collect_handle_markers(
+        let coordinate_handles = sorted_markers(
             markers_by_id.values().copied(),
-            &relation.feature_ref,
+            Some(&relation.feature_ref),
             |marker| {
                 marker.coordinates_m.is_some()
                     && matches!(
@@ -1363,7 +1357,6 @@ pub(super) fn relation_operand_marker<'a>(
                     )
             },
         );
-        coordinate_handles.sort_unstable_by_key(|left| left.offset());
         return coordinate_handles
             .get(usize::from(operand.entity_index))
             .map(|marker| marker.id());
@@ -1425,9 +1418,9 @@ fn dynamic_relation_marker<'a>(
             || (point_role && matches!(marker.kind(), SketchInputKind::Arc))
             || matches!(marker.kind(), SketchInputKind::Relation(_))
     };
-    let by_object = collect_handle_markers(
+    let by_object = sorted_markers(
         markers_by_id.values().copied(),
-        &relation.feature_ref,
+        Some(&relation.feature_ref),
         |marker| marker.object_index() == Some(address) && address_kind(marker),
     );
     if !by_object.is_empty() {
@@ -1443,9 +1436,9 @@ fn dynamic_relation_marker<'a>(
         }
         return unique_dynamic_marker(by_object.into_iter(), |_| true);
     }
-    let by_local = collect_handle_markers(
+    let by_local = sorted_markers(
         markers_by_id.values().copied(),
-        &relation.feature_ref,
+        Some(&relation.feature_ref),
         |marker| marker.local_id() == Some(address) && address_kind(marker),
     );
     if !by_local.is_empty() {
@@ -1461,17 +1454,11 @@ fn dynamic_relation_marker<'a>(
         }
         return unique_dynamic_marker(by_local.into_iter(), |_| true);
     }
-    let mut ordinal = collect_handle_markers(
+    let ordinal = sorted_markers(
         markers_by_id.values().copied(),
-        &relation.feature_ref,
+        Some(&relation.feature_ref),
         direct_kind,
     );
-    ordinal.sort_unstable_by(|left, right| {
-        left.offset()
-            .cmp(&right.offset())
-            .then_with(|| left.ordinal().cmp(&right.ordinal()))
-            .then_with(|| left.id().cmp(right.id()))
-    });
     ordinal
         .get(usize::from(operand.entity_index))
         .map(|marker| marker.id())
@@ -1527,7 +1514,7 @@ fn relation_line_point_marker<'a>(
 
 /// Whether a circle or an arc has this center and this radius.
 pub(super) fn is_circular_at(entity: &SketchEntity, center: GridPoint, radius: f64) -> bool {
-    circular(entity).is_some_and(|(at, own)| {
+    entity.geometry.circular().is_some_and(|(at, own)| {
         center.touches(quantize(at, QUANTUM)) && same_dimension_length(own, radius)
     })
 }
@@ -1567,7 +1554,10 @@ fn unique_dimensioned_circle_entity(
         sketch_entities,
     };
     let dimensioned = sole(profile.entities().filter(|entity| {
-        circular(entity).is_some_and(|(_, radius)| same_dimension_length(radius, expected))
+        entity
+            .geometry
+            .circular()
+            .is_some_and(|(_, radius)| same_dimension_length(radius, expected))
     }))?;
     Some(dimensioned.id().clone())
 }
@@ -2228,9 +2218,10 @@ pub(super) fn profile_loci_by_marker(
                 else {
                     continue;
                 };
-                let primary_geometry_locus = usize::try_from(marker.offset())
-                    .ok()
-                    .is_some_and(|offset| marker_is_geometry_locus(&lane.native_payload, offset));
+                let primary_geometry_locus =
+                    usize::try_from(marker.offset()).ok().is_some_and(|offset| {
+                        marker_locus(&lane.native_payload, offset) == Some(Locus::Geometry)
+                    });
                 let point = native_cell([u, v]);
                 let translated_points = transforms
                     .iter()
@@ -2360,9 +2351,9 @@ pub(super) fn profile_loci_by_marker(
                 };
                 let candidate_start = quantize(candidate_start.get(), QUANTUM);
                 let candidate_end = quantize(candidate_end.get(), QUANTUM);
-                if (candidate_start == start && candidate_end == end)
-                    || (candidate_start == end && candidate_end == start)
-                {
+                if same_ends([candidate_start, candidate_end], [start, end], |a, b| {
+                    a == b
+                }) {
                     if candidate.is_some() {
                         complete = false;
                         break;
@@ -2690,7 +2681,7 @@ pub(super) fn marker_transform_candidates_by_feature<'a>(
                     };
                     if primary_only
                         && index_from_u64(marker.offset()).is_none_or(|offset| {
-                            !marker_is_geometry_locus(&lane.native_payload, offset)
+                            marker_locus(&lane.native_payload, offset) != Some(Locus::Geometry)
                         })
                     {
                         continue;

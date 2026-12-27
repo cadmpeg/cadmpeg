@@ -16,8 +16,9 @@ use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use crate::feature_list::feature_id;
 use crate::test_support::decode;
 use crate::test_support::{
-    mirror_document, mirror_document_listing, mirror_of_mirror_document, older_pattern_document,
-    pattern_document, Member2d, MirrorSpec, PatternSpec, ProfileFrame, FIRST_COPY, SECOND_MIRROR,
+    mirror_copy_list_body, mirror_document, mirror_document_listing, mirror_of_mirror_document,
+    older_pattern_document, pattern_document, Member2d, MirrorSpec, PatternSpec, ProfileFrame,
+    FIRST_COPY, SECOND_MIRROR,
 };
 
 const EPS_VALUE: f64 = 1e-9;
@@ -307,7 +308,9 @@ fn fast_mirror_decodes_with_an_assumption() {
     let result = decode(crate::test_support::fast_mirror_document(10, 1, 0));
     let mut ir = result.ir().clone();
     ir.source = None;
-    assert!(cadmpeg_ir::validate::validate_neutral(&ir).unwrap().is_ok());
+    assert!(cadmpeg_check::validate::validate_neutral(&ir)
+        .unwrap()
+        .is_ok());
     assert!(matches!(pattern(&result).layout, PatternLayout::Mirror(_)));
     assert!(codes(&result).contains(&"feature.mirror-layout-assumed".to_owned()));
     assert!(!codes(&result).contains(&"feature.pattern-unread".to_owned()));
@@ -344,7 +347,8 @@ fn a_folder_seed_stands_for_its_members_and_all_copies_for_their_group() {
         prior,
     };
     assert_eq!(seeds.resolve(9, vec![32, 2, 4, 31, 2]).unwrap(), [3, 2, 1]);
-    assert!(seeds.resolve(9, vec![1, 5]).is_err());
+    assert_eq!(seeds.resolve(9, vec![1, 5]).unwrap(), [1]);
+    assert!(seeds.selection(9, vec![5]).is_err());
     assert!(seeds
         .resolve(9, vec![31, 4])
         .unwrap_err()
@@ -436,7 +440,9 @@ fn a_seed_that_is_the_copy_of_an_earlier_mirror_is_that_mirror() {
     assert!(!codes(&result).contains(&"feature.pattern-unread".to_owned()));
     let mut ir = result.ir().clone();
     ir.source = None;
-    assert!(cadmpeg_ir::validate::validate_neutral(&ir).unwrap().is_ok());
+    assert!(cadmpeg_check::validate::validate_neutral(&ir)
+        .unwrap()
+        .is_ok());
 }
 
 fn counted(body: &mut Vec<u8>, bytes: &[u8]) {
@@ -596,32 +602,6 @@ fn smart_group_body(
     counted(&mut object, b"JMSmartPatternFunction\0");
     object.extend_from_slice(&[0; 68]);
     object.extend_from_slice(&driver.to_le_bytes());
-    object
-}
-
-fn smart_result_group_body(parts: &[u32]) -> Vec<u8> {
-    let mut object = vec![0_u8; 48];
-    object[32..36].copy_from_slice(&u32::try_from(parts.len()).unwrap().to_le_bytes());
-    for word in [36, 40, 44] {
-        object[word..word + 4].copy_from_slice(&1_u32.to_le_bytes());
-    }
-    for index in 0..parts.len() {
-        counted(&mut object, format!("OccFor{index}\0").as_bytes());
-        if index + 1 < parts.len() {
-            object.extend_from_slice(&1_u32.to_le_bytes());
-            object.extend_from_slice(&1_u32.to_le_bytes());
-        } else {
-            object.extend_from_slice(&1_u32.to_le_bytes());
-        }
-    }
-    object.push(3);
-    object.extend_from_slice(&u32::try_from(parts.len()).unwrap().to_le_bytes());
-    object.resize(object.len() + parts.len().div_ceil(8), 0);
-    for &part in parts {
-        object.extend_from_slice(&part.to_le_bytes());
-        object.push(4);
-        object.push(0);
-    }
     object
 }
 
@@ -822,13 +802,13 @@ fn smart_pattern_reads_profile_driver_and_rejects_mismatch_or_curve_driver() {
         id: 30,
         form: 2,
         flags: 0,
-        body: smart_result_group_body(&[40]),
+        body: mirror_copy_list_body(&[(0, 40)]),
     });
     ok_extra.push(Object {
         id: 31,
         form: 2,
         flags: 0,
-        body: smart_result_group_body(&[41]),
+        body: mirror_copy_list_body(&[(0, 41)]),
     });
     let ok = build(
         &["R0", "R1", "R2"],
@@ -956,13 +936,13 @@ fn mirror_collapses_all_copies_of_an_earlier_smart_pattern() {
                 id: 30,
                 form: 2,
                 flags: 0,
-                body: smart_result_group_body(&[40]),
+                body: mirror_copy_list_body(&[(0, 40)]),
             },
             Object {
                 id: 31,
                 form: 2,
                 flags: 0,
-                body: smart_result_group_body(&[41]),
+                body: mirror_copy_list_body(&[(0, 41)]),
             },
             Object {
                 id: 40,

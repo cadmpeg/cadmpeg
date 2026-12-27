@@ -54,12 +54,7 @@ pub(super) fn decode(
         .find_map(|(operation_at, marker_at, references_at, frame_at)| {
             let operation = extrude_operation_at(data, operation_at)?;
             let reference = |at: usize| {
-                marked_record_reference(data, at).filter(|target| {
-                    scope
-                        .reference_members()
-                        .values()
-                        .any(|member| member == target)
-                })
+                marked_record_reference(data, at).filter(|target| scope.names_record(*target))
             };
             let [major, placement, minor, result] = references_at;
             let targets = [

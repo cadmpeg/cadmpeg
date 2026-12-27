@@ -242,10 +242,7 @@ fn base_feature_without_result_body_binding_keeps_its_reference() {
             .find(|scope| scope.source_kind_name() == source_kind)
             .unwrap();
         assert_eq!(scope.kind_name(), "Base Feature");
-        assert!(scope
-            .reference_members()
-            .values()
-            .any(|reference| *reference == 985));
+        assert!(scope.names_record(985));
         let feature = decoded
             .ir()
             .design

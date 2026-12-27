@@ -129,11 +129,11 @@ pub(crate) fn neutral_model_is_admissible(
     pending_unknowns: &[UnknownRecord],
 ) -> Result<bool, cadmpeg_core::CodecError> {
     ir.finalize();
-    cadmpeg_ir::admits_with_additional_native_identities(
+    cadmpeg_check::validate::admit::admits_with_additional_native_identities(
         ctx,
         ir,
         pending_unknowns.iter().map(|record| record.id().as_str()),
-        cadmpeg_ir::DRAFT_CORE,
+        cadmpeg_check::validate::admit::DRAFT_CORE,
     )
 }
 
@@ -143,12 +143,12 @@ pub(crate) fn inadmissible_faces(
     pending_unknowns: &[UnknownRecord],
 ) -> Result<Option<BTreeSet<FaceId>>, cadmpeg_core::CodecError> {
     ir.finalize();
-    let report = cadmpeg_ir::validate::admit::admit_with_native_unknowns(
+    let report = cadmpeg_check::validate::admit::admit_with_native_unknowns(
         ctx,
         ir,
         ("catia", pending_unknowns),
         None,
-        cadmpeg_ir::DRAFT_CORE,
+        cadmpeg_check::validate::admit::DRAFT_CORE,
     )??;
     if report.is_ok() {
         return Ok(None);
@@ -1293,7 +1293,7 @@ mod route_tests {
                 ),
             ));
         }
-        let unsorted = cadmpeg_ir::validate::validate_neutral_with_additional_native_identities(
+        let unsorted = cadmpeg_check::validate::validate_neutral_with_additional_native_identities(
             &ir,
             std::iter::empty(),
         )
@@ -1313,7 +1313,7 @@ mod route_tests {
                 .collect::<Vec<_>>(),
             ["catia:test:curve#10", "catia:test:curve#9"]
         );
-        let sorted = cadmpeg_ir::validate::validate_neutral_with_additional_native_identities(
+        let sorted = cadmpeg_check::validate::validate_neutral_with_additional_native_identities(
             &ir,
             std::iter::empty(),
         )

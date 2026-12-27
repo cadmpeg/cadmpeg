@@ -9,9 +9,9 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::identity_hash::FastBuildHasher;
 
 use super::GuiSources;
-use crate::brep::topology_transfer::TopologyOccurrence;
 use crate::brep::ShapePayloadMeta;
 use crate::native::PropertyRecord;
+use cadmpeg_brep::topology_transfer::TopologyOccurrence;
 
 pub(super) fn unbound_topology(
     ctx: &DecodeContext<'_>,
@@ -45,22 +45,22 @@ pub(super) fn unbound_topology(
         return Ok(counts);
     }
     let payload = crate::brep::parse_shape_payload(&name, view.window())?;
-    let Some(tables) = crate::brep::Tables::from_shape(&payload) else {
+    let Some(tables) = cadmpeg_brep::Tables::from_shape(&payload) else {
         return Ok(counts);
     };
     match placed_counts(ctx, tables) {
         Ok(counts) => Ok(counts),
-        Err(crate::brep::location_identity::LocationIdentityError::Decode(error)) => Err(error),
-        Err(crate::brep::location_identity::LocationIdentityError::Bounded) => Ok(counts),
+        Err(cadmpeg_brep::location_identity::LocationIdentityError::Decode(error)) => Err(error),
+        Err(cadmpeg_brep::location_identity::LocationIdentityError::Bounded) => Ok(counts),
     }
 }
 
 fn placed_counts(
     ctx: &DecodeContext<'_>,
-    tables: crate::brep::Tables<'_>,
-) -> Result<HashMap<&'static str, usize>, crate::brep::location_identity::LocationIdentityError> {
-    use crate::brep::location_identity::LocationIdentity;
-    use crate::brep::TextShapeKind;
+    tables: cadmpeg_brep::Tables<'_>,
+) -> Result<HashMap<&'static str, usize>, cadmpeg_brep::location_identity::LocationIdentityError> {
+    use cadmpeg_brep::location_identity::LocationIdentity;
+    use cadmpeg_brep::TextShapeKind;
     use std::rc::Rc;
 
     let locations = tables.location_identities(ctx)?;
@@ -126,23 +126,17 @@ impl<'s> ShapeIndex<'s> {
         occurrences: &'s [TopologyOccurrence],
     ) -> Self {
         let mut index = Self {
-            shape_properties: HashMap::new(),
+            shape_properties: crate::native::properties_by_owner(
+                properties
+                    .iter()
+                    .filter(|property| property.name == "Shape"),
+            ),
             payloads: HashMap::new(),
             occurrences: HashMap::with_capacity_and_hasher(
                 occurrences.len(),
                 FastBuildHasher::default(),
             ),
         };
-        for property in properties
-            .iter()
-            .filter(|property| property.name == "Shape")
-        {
-            index
-                .shape_properties
-                .entry(property.owner.as_str())
-                .or_default()
-                .push(property);
-        }
         for payload in payloads {
             index
                 .payloads
@@ -355,7 +349,7 @@ mod tests {
     fn topology_color_indices_ignore_transfer_order_and_require_complete_prefix() {
         let property = shape_property("property");
         let payload = shape_payload("payload", "property");
-        let occurrence = |index, id: &str| crate::brep::topology_transfer::TopologyOccurrence {
+        let occurrence = |index, id: &str| cadmpeg_brep::topology_transfer::TopologyOccurrence {
             property: "property".into(),
             indexed_name: "Face",
             source_index: index,
