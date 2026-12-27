@@ -346,9 +346,11 @@ impl ExtrusionSurfaceConstruction {
                     )
                 })
                 .transpose()?,
-            direction: FiniteVector3::new(direction).ok_or(ProceduralGeometryError::Payload(
-                "Extrusion.direction is not finite",
-            ))?,
+            direction: *admit_sweep_direction(
+                direction,
+                "Extrusion.direction must be finite and nonzero",
+            )?
+            .finite(),
             native_position: native_position
                 .map(|point| {
                     FinitePoint3::new(point).ok_or(ProceduralGeometryError::Payload(
@@ -1163,15 +1165,20 @@ struct LinearSweepSurfaceConstructionWire {
     direction: Vector3,
 }
 
+fn admit_sweep_direction(
+    direction: Vector3,
+    message: &'static str,
+) -> Result<DirectionAboveEpsilon, ProceduralGeometryError> {
+    DirectionAboveEpsilon::new(direction).ok_or(ProceduralGeometryError::Payload(message))
+}
+
 impl LinearSweepSurfaceConstruction {
     /// Admit the construction parameters.
     pub fn try_new(
         directrix: CurveId,
         direction: Vector3,
     ) -> Result<Self, ProceduralGeometryError> {
-        let direction = DirectionAboveEpsilon::new(direction).ok_or(
-            ProceduralGeometryError::Payload("invalid linear-sweep direction"),
-        )?;
+        let direction = admit_sweep_direction(direction, "invalid linear-sweep direction")?;
         Ok(Self {
             directrix,
             direction,
@@ -1553,6 +1560,11 @@ impl CompoundSurfacePayload {
         components: Vec<CompoundComponent<SurfaceId>>,
         cache: Option<LegacyCache>,
     ) -> Result<Self, ProceduralGeometryError> {
+        if components.is_empty() {
+            return Err(ProceduralGeometryError::Payload(
+                "compound surface components must not be empty",
+            ));
+        }
         let components = components
             .into_iter()
             .map(CompoundComponent::admit)

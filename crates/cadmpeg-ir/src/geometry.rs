@@ -722,38 +722,23 @@ pub(crate) enum SurfaceLeafMut<'a> {
     Polygonal(&'a mut PolygonalSurface),
 }
 
-impl SolvedCurveGeometry {
-    pub(crate) fn leaf_mut(&mut self) -> Option<CurveLeafMut<'_>> {
-        Some(match self {
-            Self::Line(c) => CurveLeafMut::Line(c),
-            Self::Circle(c) => CurveLeafMut::Circle(c),
-            Self::Ellipse(c) => CurveLeafMut::Ellipse(c),
-            Self::Parabola(c) => CurveLeafMut::Parabola(c),
-            Self::Hyperbola(c) => CurveLeafMut::Hyperbola(c),
-            Self::Nurbs(c) => CurveLeafMut::Nurbs(c),
-            Self::Polyline(c) => CurveLeafMut::Polyline(c),
-            Self::Degenerate(_)
-            | Self::Composite { .. }
-            | Self::Transformed(_)
-            | Self::Unknown { .. } => return None,
-        })
-    }
+macro_rules! impl_leaf_mut {
+    ($enum:ident -> $leaf:ident { $($variant:ident),* $(,)? }) => {
+        impl $enum {
+            pub(crate) fn leaf_mut(&mut self) -> Option<$leaf<'_>> {
+                Some(match self {
+                    $(Self::$variant(value) => $leaf::$variant(value),)*
+                    _ => return None,
+                })
+            }
+        }
+    };
 }
 
-impl InlineCurve {
-    pub(crate) fn leaf_mut(&mut self) -> Option<CurveLeafMut<'_>> {
-        Some(match self {
-            Self::Line(c) => CurveLeafMut::Line(c),
-            Self::Circle(c) => CurveLeafMut::Circle(c),
-            Self::Ellipse(c) => CurveLeafMut::Ellipse(c),
-            Self::Parabola(c) => CurveLeafMut::Parabola(c),
-            Self::Hyperbola(c) => CurveLeafMut::Hyperbola(c),
-            Self::Nurbs(c) => CurveLeafMut::Nurbs(c),
-            Self::Polyline(c) => CurveLeafMut::Polyline(c),
-            Self::Transformed { .. } => return None,
-        })
-    }
+impl_leaf_mut!(SolvedCurveGeometry -> CurveLeafMut { Line, Circle, Ellipse, Parabola, Hyperbola, Nurbs, Polyline });
+impl_leaf_mut!(InlineCurve -> CurveLeafMut { Line, Circle, Ellipse, Parabola, Hyperbola, Nurbs, Polyline });
 
+impl InlineCurve {
     /// The inline form of a solved curve. A degenerate, composite or unknown
     /// curve has none.
     #[must_use]
@@ -815,35 +800,10 @@ pub enum InlineSurface {
     },
 }
 
-impl SolvedSurfaceGeometry {
-    pub(crate) fn leaf_mut(&mut self) -> Option<SurfaceLeafMut<'_>> {
-        Some(match self {
-            Self::Plane(s) => SurfaceLeafMut::Plane(s),
-            Self::Cylinder(s) => SurfaceLeafMut::Cylinder(s),
-            Self::Cone(s) => SurfaceLeafMut::Cone(s),
-            Self::Sphere(s) => SurfaceLeafMut::Sphere(s),
-            Self::Torus(s) => SurfaceLeafMut::Torus(s),
-            Self::Nurbs(s) => SurfaceLeafMut::Nurbs(s),
-            Self::Polygonal(s) => SurfaceLeafMut::Polygonal(s),
-            Self::Transformed(_) | Self::Unknown { .. } => return None,
-        })
-    }
-}
+impl_leaf_mut!(SolvedSurfaceGeometry -> SurfaceLeafMut { Plane, Cylinder, Cone, Sphere, Torus, Nurbs, Polygonal });
+impl_leaf_mut!(InlineSurface -> SurfaceLeafMut { Plane, Cylinder, Cone, Sphere, Torus, Nurbs, Polygonal });
 
 impl InlineSurface {
-    pub(crate) fn leaf_mut(&mut self) -> Option<SurfaceLeafMut<'_>> {
-        Some(match self {
-            Self::Plane(s) => SurfaceLeafMut::Plane(s),
-            Self::Cylinder(s) => SurfaceLeafMut::Cylinder(s),
-            Self::Cone(s) => SurfaceLeafMut::Cone(s),
-            Self::Sphere(s) => SurfaceLeafMut::Sphere(s),
-            Self::Torus(s) => SurfaceLeafMut::Torus(s),
-            Self::Nurbs(s) => SurfaceLeafMut::Nurbs(s),
-            Self::Polygonal(s) => SurfaceLeafMut::Polygonal(s),
-            Self::Transformed { .. } => return None,
-        })
-    }
-
     /// The inline form of a solved surface. An unknown surface has none.
     #[must_use]
     pub fn from_solved(surface: &SolvedSurfaceGeometry) -> Option<Self> {

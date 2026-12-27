@@ -691,12 +691,16 @@ impl<'a> ProceduralLookups<'a> {
         let mut surfaces_by_id =
             BorrowedIdentityIndex::with_capacity(ir.geometry.procedural_surfaces.len());
         for procedural in &ir.geometry.procedural_surfaces {
-            surfaces_by_id.entry(procedural.id.as_str(), || procedural);
+            surfaces_by_id
+                .slots
+                .insert(procedural.id.as_str(), procedural);
         }
         let mut curves_by_id =
             BorrowedIdentityIndex::with_capacity(ir.geometry.procedural_curves.len());
         for procedural in &ir.geometry.procedural_curves {
-            curves_by_id.entry(procedural.id.as_str(), || procedural);
+            curves_by_id
+                .slots
+                .insert(procedural.id.as_str(), procedural);
         }
         for carrier in &ir.geometry.surfaces {
             if let Some(construction) = carrier.geometry.procedural_construction() {

@@ -29,26 +29,13 @@ macro_rules! rewrite_scalar {
         rewrite_scalar!([] $type);
     };
     ([$(const $c:ident : $ct:ty),* $(,)?] $type:ty) => {
-        impl<$(const $c: $ct),*> crate::schema::rewrite::typed::RewriteIdentities for $type {
-            const HAS_IDENTITY_FIELDS: bool = false;
-            fn visit_identity_references(
-                &self,
-                _ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-                _visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>,
-            ) -> Result<(), cadmpeg_core::CodecError> {
-                Ok(())
-            }
-            fn rewrite_identities(
-                self,
-                _rewrite_context: &cadmpeg_core::decode::DecodeContext<'_>,
-                _identity_map: &mut crate::schema::rewrite::typed::IdentityMap<'_>,
-            ) -> Result<Self, cadmpeg_core::CodecError> {
-                Ok(self)
-            }
-        }
+        rewrite_scalar!(@impl [$(const $c: $ct),*] $type);
     };
     ([$($generic:ident $(: $bound:path)?),* $(,)?] $type:ty) => {
-        impl<$($generic $(: $bound)?),*> crate::schema::rewrite::typed::RewriteIdentities for $type {
+        rewrite_scalar!(@impl [$($generic $(: $bound)?),*] $type);
+    };
+    (@impl [$($params:tt)*] $type:ty) => {
+        impl<$($params)*> crate::schema::rewrite::typed::RewriteIdentities for $type {
             const HAS_IDENTITY_FIELDS: bool = false;
             fn visit_identity_references(
                 &self,

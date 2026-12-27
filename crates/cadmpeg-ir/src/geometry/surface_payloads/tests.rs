@@ -322,7 +322,7 @@ fn exact_and_compound_payloads_reject_nonfinite_nested_parameters() {
     let mut invalid = wire;
     invalid["parameter_ranges"][0] = cadmpeg_core::json!([2.0, 1.0]);
     assert!(json::from_value::<ProceduralSurfaceDefinition>(invalid).is_err());
-    assert!(CompoundSurfacePayload::try_new(Vec::new(), None).is_ok());
+    assert!(CompoundSurfacePayload::try_new(Vec::new(), None).is_err());
     for parameter in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         assert!(CompoundSurfacePayload::try_new(
             vec![CompoundComponent {

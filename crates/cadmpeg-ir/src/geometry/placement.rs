@@ -69,31 +69,24 @@ fn carrier_flattened<T: PlacedCarrier + Clone>(geometry: &T) -> Option<Cow<'_, T
     .map(Cow::Owned)
 }
 
-impl PlacedCarrier for SolvedCurveGeometry {
-    fn split_placed(&self) -> Option<(&Self, &Transform)> {
-        match self {
-            Self::Transformed(placed) => Some((placed.basis(), placed.transform())),
-            _ => None,
+macro_rules! impl_placed_carrier {
+    ($ty:ty, $apply:ident) => {
+        impl PlacedCarrier for $ty {
+            fn split_placed(&self) -> Option<(&Self, &Transform)> {
+                match self {
+                    Self::Transformed(placed) => Some((placed.basis(), placed.transform())),
+                    _ => None,
+                }
+            }
+            fn apply_placement(transform: Transform, basis: &Self) -> Option<Self> {
+                $apply(transform, basis)
+            }
         }
-    }
-
-    fn apply_placement(transform: Transform, basis: &Self) -> Option<Self> {
-        placed_curve(transform, basis)
-    }
+    };
 }
 
-impl PlacedCarrier for SolvedSurfaceGeometry {
-    fn split_placed(&self) -> Option<(&Self, &Transform)> {
-        match self {
-            Self::Transformed(placed) => Some((placed.basis(), placed.transform())),
-            _ => None,
-        }
-    }
-
-    fn apply_placement(transform: Transform, basis: &Self) -> Option<Self> {
-        placed_surface(transform, basis)
-    }
-}
+impl_placed_carrier!(SolvedCurveGeometry, placed_curve);
+impl_placed_carrier!(SolvedSurfaceGeometry, placed_surface);
 
 impl SolvedCurveGeometry {
     /// The placements over this carrier, outermost first.

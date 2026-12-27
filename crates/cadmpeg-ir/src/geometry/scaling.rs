@@ -81,29 +81,19 @@ pub(crate) fn scale_finite_points<'a, E>(
     Ok(())
 }
 
-mod sealed {
-    pub trait ScalableLength {}
-}
-
-trait ScalableLength: sealed::ScalableLength + Copy {
+trait ScalableLength: Copy {
     fn scale_checked(self, scale: PositiveReal) -> Option<Self>;
 }
-
-impl sealed::ScalableLength for PositiveLength {}
 impl ScalableLength for PositiveLength {
     fn scale_checked(self, scale: PositiveReal) -> Option<Self> {
         Self::new(self.get() * scale.get())
     }
 }
-
-impl sealed::ScalableLength for NonZeroLength {}
 impl ScalableLength for NonZeroLength {
     fn scale_checked(self, scale: PositiveReal) -> Option<Self> {
         Self::new(self.get() * scale.get())
     }
 }
-
-impl sealed::ScalableLength for NonNegativeLength {}
 impl ScalableLength for NonNegativeLength {
     fn scale_checked(self, scale: PositiveReal) -> Option<Self> {
         self.scaled(scale)
@@ -125,12 +115,14 @@ fn scale_framed_one<L: ScalableLength, T>(
     frame: crate::units::OrthonormalFrame3,
     length: L,
     scale: PositiveReal,
-    [origin_err, length_err]: [&'static str; 2],
+    errs: [&'static str; 2],
     build: impl FnOnce(FinitePoint3, crate::units::OrthonormalFrame3, L) -> T,
 ) -> Result<T, ScaleRefusal> {
-    let origin = scaled_point(origin, scale, origin_err)?;
-    let length = scaled_length(length, scale, length_err)?;
-    Ok(build(origin, frame, length))
+    Ok(build(
+        scaled_point(origin, scale, errs[0])?,
+        frame,
+        scaled_length(length, scale, errs[1])?,
+    ))
 }
 
 fn scale_framed_two<L1: ScalableLength, L2: ScalableLength, T>(
@@ -139,13 +131,15 @@ fn scale_framed_two<L1: ScalableLength, L2: ScalableLength, T>(
     major: L1,
     minor: L2,
     scale: PositiveReal,
-    [origin_err, major_err, minor_err]: [&'static str; 3],
+    errs: [&'static str; 3],
     build: impl FnOnce(FinitePoint3, crate::units::OrthonormalFrame3, L1, L2) -> T,
 ) -> Result<T, ScaleRefusal> {
-    let origin = scaled_point(origin, scale, origin_err)?;
-    let major = scaled_length(major, scale, major_err)?;
-    let minor = scaled_length(minor, scale, minor_err)?;
-    Ok(build(origin, frame, major, minor))
+    Ok(build(
+        scaled_point(origin, scale, errs[0])?,
+        frame,
+        scaled_length(major, scale, errs[1])?,
+        scaled_length(minor, scale, errs[2])?,
+    ))
 }
 
 trait ScalableCarrier: Sized {
@@ -328,28 +322,42 @@ fn scale_surface_leaf(leaf: SurfaceLeafMut<'_>, scale: PositiveReal) -> Result<(
     Ok(())
 }
 
-impl ScalableCarrier for SolvedCurveGeometry {
-    fn split_placed_mut(&mut self) -> Option<(&mut Self, &mut Transform)> {
-        match self {
-            Self::Transformed(placed) => Some((placed.basis.as_mut(), &mut placed.transform)),
-            _ => None,
+macro_rules! impl_scalable_carrier {
+    ($ty:ty, |$s:ident, $scale:ident| $leaf:expr) => {
+        impl ScalableCarrier for $ty {
+            fn split_placed_mut(&mut self) -> Option<(&mut Self, &mut Transform)> {
+                match self {
+                    Self::Transformed(placed) => Some((placed.basis.as_mut(), &mut placed.transform)),
+                    _ => None,
+                }
+            }
+            fn scale_leaf(&mut $s, $scale: PositiveReal) -> Result<(), ScaleRefusal> {
+                $leaf
+            }
         }
-    }
-
-    fn scale_leaf(&mut self, scale: PositiveReal) -> Result<(), ScaleRefusal> {
-        if let Some(leaf) = self.leaf_mut() {
-            return scale_curve_leaf(leaf, scale);
-        }
-        if let Self::Degenerate(degenerate) = self {
-            *degenerate = DegenerateCurve::new(scaled_point(
-                degenerate.point(),
-                scale,
-                "DegenerateCurve.point must be finite",
-            )?);
-        }
-        Ok(())
-    }
+    };
 }
+
+impl_scalable_carrier!(SolvedCurveGeometry, |self, scale| {
+    if let Some(leaf) = self.leaf_mut() {
+        return scale_curve_leaf(leaf, scale);
+    }
+    if let Self::Degenerate(degenerate) = self {
+        *degenerate = DegenerateCurve::new(scaled_point(
+            degenerate.point(),
+            scale,
+            "DegenerateCurve.point must be finite",
+        )?);
+    }
+    Ok(())
+});
+
+impl_scalable_carrier!(SolvedSurfaceGeometry, |self, scale| {
+    if let Some(leaf) = self.leaf_mut() {
+        scale_surface_leaf(leaf, scale)?;
+    }
+    Ok(())
+});
 
 impl ScalableCarrier for InlineCurve {
     fn split_placed_mut(&mut self) -> Option<(&mut Self, &mut Transform)> {
@@ -358,26 +366,9 @@ impl ScalableCarrier for InlineCurve {
             _ => None,
         }
     }
-
     fn scale_leaf(&mut self, scale: PositiveReal) -> Result<(), ScaleRefusal> {
         if let Some(leaf) = self.leaf_mut() {
             scale_curve_leaf(leaf, scale)?;
-        }
-        Ok(())
-    }
-}
-
-impl ScalableCarrier for SolvedSurfaceGeometry {
-    fn split_placed_mut(&mut self) -> Option<(&mut Self, &mut Transform)> {
-        match self {
-            Self::Transformed(placed) => Some((placed.basis.as_mut(), &mut placed.transform)),
-            _ => None,
-        }
-    }
-
-    fn scale_leaf(&mut self, scale: PositiveReal) -> Result<(), ScaleRefusal> {
-        if let Some(leaf) = self.leaf_mut() {
-            scale_surface_leaf(leaf, scale)?;
         }
         Ok(())
     }
@@ -390,7 +381,6 @@ impl ScalableCarrier for InlineSurface {
             _ => None,
         }
     }
-
     fn scale_leaf(&mut self, scale: PositiveReal) -> Result<(), ScaleRefusal> {
         if let Some(leaf) = self.leaf_mut() {
             scale_surface_leaf(leaf, scale)?;
