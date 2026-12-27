@@ -276,9 +276,16 @@ fn pattern_expansion_over_doubling_paths_stays_linear() {
         .features
         .references
         .push(reference("a0", "GdtPattern"));
-    let targets = crate::swift::targets(&ctx, &annotation, &index, None)
-        .unwrap()
-        .unwrap();
+    let targets = crate::swift::target_walk(
+        &ctx,
+        &annotation,
+        &index,
+        None,
+        crate::swift::TargetWalkMode::Standard,
+    )
+    .unwrap()
+    .unwrap()
+    .targets;
     let expected = [format!("a{DEEP_LAYERS}"), format!("b{DEEP_LAYERS}")]
         .map(|id| crate::swift::shape_aspect_target(&id).unwrap());
     assert_eq!(targets, expected);

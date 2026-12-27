@@ -128,14 +128,11 @@ pub(super) fn parse(archive: &[u8]) -> Archive {
     else {
         return Archive::unframed();
     };
-    let mut starts = vec![gtol];
-    starts.extend(gtol_tags(archive, gtol));
+    let (starts, named, names, texts) = scan_archive(archive, gtol);
     if starts.len() != usize::from(count) {
         return Archive::unframed();
     }
-    let (named, names) = named_objects(archive);
     let paths = feature_paths(archive, &names);
-    let texts = texts(archive);
     let references = faces::identity_references(archive);
     let mut ends: Vec<Option<usize>> = starts.iter().skip(1).copied().map(Some).collect();
     let last = starts.last().copied().unwrap_or(gtol);
@@ -316,48 +313,62 @@ fn head_declares_only(archive: &[u8], end: usize) -> bool {
         .eq(HEAD_CLASSES)
 }
 
-fn gtol_tags(archive: &[u8], declaration: usize) -> Vec<usize> {
-    (declaration..archive.len())
-        .filter(|&offset| {
-            View::u16_le_at(archive, offset) == Some(gtol_head::DISPLAY_TAG_VALUE)
-                && offset
-                    .checked_add(gtol_head::BODY_WORD)
-                    .and_then(|at| View::u32_le_at(archive, at))
-                    == Some(gtol_head::BODY_WORD_VALUE)
-                && offset
-                    .checked_add(gtol_head::COMPOUND_TAG)
-                    .and_then(|at| View::u16_le_at(archive, at))
-                    == Some(gtol_head::COMPOUND_TAG_VALUE)
-        })
-        .collect()
-}
-
-fn named_objects(archive: &[u8]) -> (Vec<NamedObject>, HashMap<u32, Option<String>>) {
+fn scan_archive(
+    archive: &[u8],
+    gtol: usize,
+) -> (
+    Vec<usize>,
+    Vec<NamedObject>,
+    HashMap<u32, Option<String>>,
+    Vec<Text>,
+) {
+    let mut starts = vec![gtol];
     let mut objects = Vec::new();
     let mut names: HashMap<u32, Option<String>> = HashMap::new();
+    let mut texts = Vec::new();
+    let mut next_text = 0;
     for offset in 0..archive.len() {
-        if View::u16_le_at(archive, offset) != Some(NAME_TAG) {
-            continue;
+        if offset >= gtol
+            && View::u16_le_at(archive, offset) == Some(gtol_head::DISPLAY_TAG_VALUE)
+            && offset
+                .checked_add(gtol_head::BODY_WORD)
+                .and_then(|at| View::u32_le_at(archive, at))
+                == Some(gtol_head::BODY_WORD_VALUE)
+            && offset
+                .checked_add(gtol_head::COMPOUND_TAG)
+                .and_then(|at| View::u16_le_at(archive, at))
+                == Some(gtol_head::COMPOUND_TAG_VALUE)
+        {
+            starts.push(offset);
         }
-        let Some(text) = offset
-            .checked_add(2)
-            .and_then(|at| framed_text(archive, at))
-        else {
-            continue;
-        };
-        let id = text
-            .end
-            .checked_add(named_header::OBJECT_ID)
-            .and_then(|at| View::u32_le_at(archive, at));
-        if let Some(id) = id.filter(|id| *id != NO_OBJECT_ID) {
-            cadmpeg_core::decode::insert_unique_with(&mut names, id, || Some(text.value.clone()));
+        if View::u16_le_at(archive, offset) == Some(NAME_TAG) {
+            if let Some(text) = offset
+                .checked_add(2)
+                .and_then(|at| framed_text(archive, at))
+            {
+                let id = text
+                    .end
+                    .checked_add(named_header::OBJECT_ID)
+                    .and_then(|at| View::u32_le_at(archive, at));
+                if let Some(id) = id.filter(|id| *id != NO_OBJECT_ID) {
+                    cadmpeg_core::decode::insert_unique_with(&mut names, id, || {
+                        Some(text.value.clone())
+                    });
+                }
+                objects.push(NamedObject {
+                    offset,
+                    name: text.value,
+                });
+            }
         }
-        objects.push(NamedObject {
-            offset,
-            name: text.value,
-        });
+        if offset >= next_text {
+            if let Some(text) = framed_text(archive, offset) {
+                next_text = text.end;
+                texts.push(text);
+            }
+        }
     }
-    (objects, names)
+    (starts, objects, names, texts)
 }
 
 fn feature_paths(archive: &[u8], names: &HashMap<u32, Option<String>>) -> Vec<Path> {
@@ -462,22 +473,6 @@ impl PathReader<'_> {
         }
         Some((cursor, features))
     }
-}
-
-/// Framed UTF-16 strings in stream order.
-fn texts(archive: &[u8]) -> Vec<Text> {
-    let mut texts = Vec::new();
-    let mut next = 0;
-    for offset in 0..archive.len() {
-        if offset < next {
-            continue;
-        }
-        if let Some(text) = framed_text(archive, offset) {
-            next = text.end;
-            texts.push(text);
-        }
-    }
-    texts
 }
 
 fn framed_text(archive: &[u8], offset: usize) -> Option<Text> {

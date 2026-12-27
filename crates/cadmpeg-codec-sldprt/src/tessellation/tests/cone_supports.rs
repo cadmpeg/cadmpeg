@@ -2,7 +2,7 @@
 //! Conical display support and trim bounds.
 
 use super::{add_face, model_with_body, set_shell_faces};
-use crate::tessellation::{ConicalTrim, MeshSamples};
+use crate::tessellation::{MeshSamples, RuledRevolvedTrim};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -134,7 +134,7 @@ fn cone_chordal_display_list_uses_analytic_normal_for_ownership() {
 
 #[test]
 fn conical_trim_uses_scaled_angular_coordinate() {
-    let trim = ConicalTrim {
+    let trim = RuledRevolvedTrim {
         origin: Point3::new(0.0, 0.0, 0.0),
         frame: cadmpeg_ir::units::OrthonormalFrame3::new(
             Vector3::new(0.0, 0.0, 1.0),
@@ -215,6 +215,27 @@ fn conical_face_with_generator_line_retains_trim() {
             Point3::new(0.0, -3.0, 0.0),
         ],
     );
+    for prefix in ["cone-gen-a", "cone-gen-b"] {
+        for (edge_idx, z, radius) in [(1, 2.0, r_top), (3, 0.0, 3.0)] {
+            let curve_id = format!("synthetic:test:curve#curve-{prefix}-{edge_idx}");
+            ir.geometry
+                .curves
+                .iter_mut()
+                .find(|c| c.id.as_str() == curve_id)
+                .unwrap()
+                .geometry = cadmpeg_ir::geometry::CurveGeometry::Solved(
+                cadmpeg_ir::geometry::SolvedCurveGeometry::Circle(
+                    cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+                        Point3::new(0.0, 0.0, z),
+                        Vector3::new(0.0, 0.0, 1.0),
+                        Vector3::new(1.0, 0.0, 0.0),
+                        radius,
+                    )
+                    .unwrap(),
+                ),
+            );
+        }
+    }
     set_shell_faces(&mut ir, &[first.clone(), second]);
     let r_mid = 3.0 + 1.0 * half_angle.tan();
     let c = std::f64::consts::FRAC_PI_4.cos();

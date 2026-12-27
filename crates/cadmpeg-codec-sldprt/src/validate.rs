@@ -178,12 +178,20 @@ pub(crate) fn validate_native(
         &native.feature_histories,
         &history_lanes,
     );
-    for (feature, expected_class) in native
+    let features = native
         .feature_histories
         .iter()
         .flat_map(|history| &history.features)
-        .zip(expected_classes.classes)
-    {
+        .collect::<Vec<_>>();
+    if features.len() != expected_classes.classes.len() {
+        findings.push(Finding::new(
+            Check::NativeLinks,
+            cadmpeg_ir::rule_name!("sldprt/validate.solidworks-history-feature-class-does-not"),
+            Severity::Error,
+            "SolidWorks history feature count does not match its feature-input index".into(),
+        ));
+    }
+    for (feature, expected_class) in features.into_iter().zip(expected_classes.classes) {
         if feature.input_class.as_deref() != expected_class {
             findings.push(Finding {
                 entity: Some(feature.id.clone()),
@@ -202,6 +210,20 @@ pub(crate) fn validate_native(
     for (lane, expected_lane) in
         crate::native::lanes::expected_lanes(ctx, &native, ir.tolerances.linear)?
     {
+        if lane.sketch_entities.len() != expected_lane.sketch_entities.len() {
+            findings.push(Finding {
+                entity: Some(lane.id.clone()),
+                ..Finding::new(
+                    Check::NativeLinks,
+                    cadmpeg_ir::rule_name!(
+                        "sldprt/validate.solidworks-sketch-input-marker-inconsistent-feature"
+                    ),
+                    Severity::Error,
+                    "SolidWorks sketch-input marker count does not match its feature-input lane"
+                        .into(),
+                )
+            });
+        }
         for (entity, expected_entity) in lane
             .sketch_entities
             .iter()

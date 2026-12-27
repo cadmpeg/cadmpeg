@@ -176,6 +176,7 @@ impl TopologyIdentityIndex {
         let Some(suffix) = id.rsplit_once('#').map(|(_, suffix)| suffix) else {
             return;
         };
+        let suffix = suffix.split_once('@').map_or(suffix, |(attr, _)| attr);
         let Ok(suffix) = suffix.parse::<u64>() else {
             return;
         };
@@ -451,15 +452,21 @@ pub(crate) fn annotations(
     histories: &[FeatureHistory],
     losses: &mut Vec<LossNote>,
 ) -> Result<Vec<PmiAnnotation>, CodecError> {
-    let Some(ScannedRoot {
+    let ScannedRoot {
         stream,
         root,
         rendered_dimensions,
         spherical_diameter_displays,
         presentation,
-    }) = scan_root(ctx, scan)?
-    else {
-        return Ok(Vec::new());
+    } = match scan_root(ctx, scan)? {
+        RootScan::Found(root) => root,
+        RootScan::Ambiguous => {
+            let mut classes = BTreeMap::new();
+            classes.insert("GdtAnalysisGraphUnresolved".to_owned(), 1);
+            append_unsupported_classes_loss(&classes, losses);
+            return Ok(Vec::new());
+        }
+        RootScan::Absent => return Ok(Vec::new()),
     };
     let projection = project_with_spherical_diameter_displays(
         ctx,
@@ -470,6 +477,19 @@ pub(crate) fn annotations(
         histories,
     )?;
     projection.append_losses(losses);
+    let unsupported = if root.annotations.references.len() != root.annotations.entities.len() {
+        let mut classes = BTreeMap::new();
+        classes.insert(
+            "GdtAnalysisIncompleteAnnotationRoster".to_owned(),
+            root.annotations
+                .references
+                .len()
+                .abs_diff(root.annotations.entities.len()),
+        );
+        classes
+    } else {
+        projection.unsupported
+    };
     let mut projected = projection.annotations;
     let (presentations, unresolved_displays) = presentation::annotations(
         &presentation,
@@ -534,7 +554,26 @@ pub(crate) fn annotations(
             )?;
         }
     }
+    append_unsupported_classes_loss(&unsupported, losses);
     Ok(projected)
+}
+
+pub(crate) fn append_unsupported_classes_loss(
+    unsupported: &BTreeMap<String, usize>,
+    losses: &mut Vec<LossNote>,
+) {
+    if unsupported.is_empty() {
+        return;
+    }
+    let count = unsupported.values().sum::<usize>();
+    let classes = unsupported
+        .iter()
+        .map(|(class, class_count)| format!("{class} ({class_count})"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let message =
+        format!("{count} SWIFT semantic annotation(s) have no neutral PMI definition: {classes}.");
+    losses.push(crate::loss::SldprtLossCode::PmiSwiftAnnotationUnsupported.note(message));
 }
 
 fn positions_by_id_prefix<'a>(ids: impl Iterator<Item = &'a str>) -> HashMap<&'a str, Vec<usize>> {
@@ -550,6 +589,12 @@ fn positions_by_id_prefix<'a>(ids: impl Iterator<Item = &'a str>) -> HashMap<&'a
     positions
 }
 
+enum RootScan {
+    Absent,
+    Ambiguous,
+    Found(ScannedRoot),
+}
+
 pub(crate) fn unsupported_annotation_classes(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
@@ -558,13 +603,17 @@ pub(crate) fn unsupported_annotation_classes(
         root,
         rendered_dimensions,
         ..
-    }) = scan_root(ctx, scan)?
-    else {
-        let mut classes = BTreeMap::new();
-        if has_root_marker(scan) {
+    }) = (match scan_root(ctx, scan)? {
+        RootScan::Found(root) => Some(root),
+        RootScan::Ambiguous => {
+            let mut classes = BTreeMap::new();
             classes.insert("GdtAnalysisGraphUnresolved".to_owned(), 1);
+            return Ok(classes);
         }
-        return Ok(classes);
+        RootScan::Absent => return Ok(BTreeMap::new()),
+    })
+    else {
+        return Ok(BTreeMap::new());
     };
     let mut classes = BTreeMap::new();
     if root.annotations.references.len() != root.annotations.entities.len() {
@@ -580,29 +629,19 @@ pub(crate) fn unsupported_annotation_classes(
     Ok(project_with_topology(ctx, &root, None, &rendered_dimensions)?.unsupported)
 }
 
-fn has_root_marker(scan: &ContainerScan<'_>) -> bool {
-    scan.sections().any(|section| {
-        section
-            .name()
-            .is_some_and(|name| name.starts_with("SWIFT/") && name.contains("Schema"))
-            && section
-                .payload()
-                .windows(ROOT_CLASS.len())
-                .any(|window| window == ROOT_CLASS.as_bytes())
-    })
-}
-
-fn scan_root(
-    ctx: &DecodeContext<'_>,
-    scan: &ContainerScan<'_>,
-) -> Result<Option<ScannedRoot>, CodecError> {
+fn scan_root(ctx: &DecodeContext<'_>, scan: &ContainerScan<'_>) -> Result<RootScan, CodecError> {
     let mut root = None;
+    let mut saw_marker = false;
     for section in scan.sections().filter(|section| {
         section
             .name()
             .is_some_and(|name| name.starts_with("SWIFT/") && name.contains("Schema"))
     }) {
         let Some(entity) = parse_unique_root(ctx, section.payload())? else {
+            if !saw_marker {
+                saw_marker =
+                    memchr::memmem::find(section.payload(), ROOT_CLASS.as_bytes()).is_some();
+            }
             continue;
         };
         let source_name = section.source_stream().as_str().to_owned();
@@ -620,10 +659,14 @@ fn scan_root(
             presentation,
         };
         if root.replace(scanned).is_some() {
-            return Ok(None);
+            return Ok(RootScan::Ambiguous);
         }
     }
-    Ok(root)
+    Ok(match root {
+        Some(root) => RootScan::Found(root),
+        None if saw_marker => RootScan::Ambiguous,
+        None => RootScan::Absent,
+    })
 }
 
 fn parse_unique_root(
@@ -1113,10 +1156,23 @@ fn project_with_feature_index_and_displays(
         let mut unresolved_position_target = false;
         let disposition = if let Some(tolerance) = project_tolerance(entity, &datum_ids)? {
             let target_selection = if short_class(&entity.class) == "GdtPosition" {
-                position_targets(ctx, entity, feature_index, topology)?
-                    .map(|selection| (selection.targets, selection.unresolved))
+                target_walk(
+                    ctx,
+                    entity,
+                    feature_index,
+                    topology,
+                    TargetWalkMode::Position,
+                )?
+                .map(|selection| (selection.targets, selection.unresolved))
             } else {
-                targets(ctx, entity, feature_index, topology)?.map(|targets| (targets, false))
+                target_walk(
+                    ctx,
+                    entity,
+                    feature_index,
+                    topology,
+                    TargetWalkMode::Standard,
+                )?
+                .map(|selection| (selection.targets, false))
             };
             let Some((targets, unresolved)) = target_selection else {
                 record_projection(&mut unsupported, entity, AnnotationDisposition::Unsupported)?;
@@ -1298,7 +1354,14 @@ fn project_datum(
         .strings
         .get("DatumIdentifier")
         .and_then(|value| cadmpeg_core::text::NonBlankString::new(value.clone()));
-    let Some(targets) = targets(ctx, entity, feature_index, topology)? else {
+    let Some(targets) = target_walk(
+        ctx,
+        entity,
+        feature_index,
+        topology,
+        TargetWalkMode::Standard,
+    )?
+    .map(|selection| selection.targets) else {
         return Ok(None);
     };
     let Some(id) = pmi_id(&reference.id) else {
@@ -1370,7 +1433,14 @@ fn project_lower_profile_tier(
     let Some(id) = pmi_id(&reference.id) else {
         return Ok(None);
     };
-    let Some(targets) = targets(ctx, entity, feature_index, topology)? else {
+    let Some(targets) = target_walk(
+        ctx,
+        entity,
+        feature_index,
+        topology,
+        TargetWalkMode::Standard,
+    )?
+    .map(|selection| selection.targets) else {
         return Ok(None);
     };
     let upper = id.clone();
@@ -1641,7 +1711,14 @@ fn resolved_sphere_face_targets(
     }
     let mut entity = Entity::default();
     entity.features.references.push(reference.clone());
-    let Some(targets) = targets(ctx, &entity, feature_index, Some(topology))? else {
+    let Some(targets) = target_walk(
+        ctx,
+        &entity,
+        feature_index,
+        Some(topology),
+        TargetWalkMode::Standard,
+    )?
+    .map(|selection| selection.targets) else {
         return Ok(None);
     };
     if concrete_face_target_keys(&targets).is_some() {
@@ -1806,15 +1883,15 @@ fn implicit_dimension_nominal(
         "GdtDiameter" => diameter_nominal(ctx, counterbores, entity, feature_index)?,
         "GdtDepth" => depth_nominal(ctx, counterbores, entity, feature_index)?,
         "GdtWidth" => measurement_from_applied_geometry(entity, |id| {
-            width_for_feature(ctx, id, feature_index)
+            feature_measurement(ctx, id, feature_index, FeatureMeasurementKind::Width)
         })?
         .map(ImplicitNominal::Exact),
         "GdtRadius" => measurement_from_applied_geometry(entity, |id| {
-            radius_for_feature(ctx, id, feature_index)
+            feature_measurement(ctx, id, feature_index, FeatureMeasurementKind::Radius)
         })?
         .map(ImplicitNominal::Exact),
         "GdtLength" => measurement_from_applied_geometry(entity, |id| {
-            length_for_feature(ctx, id, feature_index)
+            feature_measurement(ctx, id, feature_index, FeatureMeasurementKind::Length)
         })?
         .map(ImplicitNominal::Exact),
         "GdtDistanceBetween" => {
@@ -2090,10 +2167,20 @@ fn location_projection(
     };
     Ok(match short_class(&feature.class) {
         "GdtPlane" | "GdtIntersectPlane" | "GdtBestfitPlane" => {
-            plane_projection(feature, direction)
+            feature_projection(feature, "NomPlane", direction, DirectionAlignment::Parallel)
         }
-        "GdtCylinder" => axis_projection(feature, "NomCylinder", direction),
-        "GdtCone" => axis_projection(feature, "NomCone", direction),
+        "GdtCylinder" => feature_projection(
+            feature,
+            "NomCylinder",
+            direction,
+            DirectionAlignment::Perpendicular,
+        ),
+        "GdtCone" => feature_projection(
+            feature,
+            "NomCone",
+            direction,
+            DirectionAlignment::Perpendicular,
+        ),
         "GdtCompoundHole" => {
             let Walk::Done(projections) =
                 collect_rotational_projections(ctx, id, feature_index, direction)?
@@ -2106,33 +2193,28 @@ fn location_projection(
     })
 }
 
-fn plane_projection(feature: &Entity, direction: [f64; 3]) -> Option<FiniteReal> {
-    let plane = &unique_related(feature, "NomPlane")?.entity;
-    let [normal_i, normal_j, normal_k] = vector(plane, ["I", "J", "K"])?.get();
-    let [point_x, point_y, point_z] = vector(plane, ["X", "Y", "Z"])?.get();
-    let [direction_i, direction_j, direction_k] = direction;
-    if !approximately_equal(normal_i.hypot(normal_j).hypot(normal_k), 1.0)
-        || !approximately_equal(
-            (normal_i * direction_i + normal_j * direction_j + normal_k * direction_k).abs(),
-            1.0,
-        )
-    {
-        return None;
-    }
-    FiniteReal::new(point_x * direction_i + point_y * direction_j + point_z * direction_k)
+#[derive(Clone, Copy)]
+enum DirectionAlignment {
+    Parallel,
+    Perpendicular,
 }
 
-fn axis_projection(feature: &Entity, geometry: &str, direction: [f64; 3]) -> Option<FiniteReal> {
-    let axis = &unique_related(feature, geometry)?.entity;
-    let [axis_i, axis_j, axis_k] = vector(axis, ["I", "J", "K"])?.get();
-    let [point_x, point_y, point_z] = vector(axis, ["X", "Y", "Z"])?.get();
+fn feature_projection(
+    feature: &Entity,
+    geometry: &str,
+    direction: [f64; 3],
+    alignment: DirectionAlignment,
+) -> Option<FiniteReal> {
+    let related = &unique_related(feature, geometry)?.entity;
+    let [axis_i, axis_j, axis_k] = vector(related, ["I", "J", "K"])?.get();
+    let [point_x, point_y, point_z] = vector(related, ["X", "Y", "Z"])?.get();
     let [direction_i, direction_j, direction_k] = direction;
-    if !approximately_equal(axis_i.hypot(axis_j).hypot(axis_k), 1.0)
-        || !approximately_equal(
-            axis_i * direction_i + axis_j * direction_j + axis_k * direction_k,
-            0.0,
-        )
-    {
+    let dot = axis_i * direction_i + axis_j * direction_j + axis_k * direction_k;
+    let aligned = match alignment {
+        DirectionAlignment::Parallel => approximately_equal(dot.abs(), 1.0),
+        DirectionAlignment::Perpendicular => approximately_equal(dot, 0.0),
+    };
+    if !approximately_equal(axis_i.hypot(axis_j).hypot(axis_k), 1.0) || !aligned {
         return None;
     }
     FiniteReal::new(point_x * direction_i + point_y * direction_j + point_z * direction_k)
@@ -2150,8 +2232,18 @@ fn collect_rotational_projections(
         feature_index,
         "scan SWIFT rotational features",
         |feature| match short_class(&feature.class) {
-            "GdtCylinder" => axis_projection(feature, "NomCylinder", direction),
-            "GdtCone" => axis_projection(feature, "NomCone", direction),
+            "GdtCylinder" => feature_projection(
+                feature,
+                "NomCylinder",
+                direction,
+                DirectionAlignment::Perpendicular,
+            ),
+            "GdtCone" => feature_projection(
+                feature,
+                "NomCone",
+                direction,
+                DirectionAlignment::Perpendicular,
+            ),
             _ => None,
         },
     )
@@ -2341,7 +2433,7 @@ fn depth_nominal(
         }));
     }
     Ok(measurement_from_applied_geometry(annotation, |id| {
-        depth_for_feature(ctx, id, feature_index)
+        feature_measurement(ctx, id, feature_index, FeatureMeasurementKind::Depth)
     })?
     .map(|geometry| ImplicitNominal::Rendered {
         kind: RenderedDimensionKind::Depth,
@@ -2522,23 +2614,14 @@ fn measurement_from_applied_geometry(
     annotation: &Entity,
     mut measurement: impl FnMut(&str) -> Result<Walk<Option<PositiveReal>>, CodecError>,
 ) -> Result<Option<PositiveReal>, CodecError> {
-    let mut first: Option<PositiveReal> = None;
+    let mut values = Vec::new();
     for reference in &annotation.features.references {
         let Walk::Done(value) = measurement(&reference.id)? else {
             return Ok(None);
         };
-        let Some(value) = value else {
-            continue;
-        };
-        if let Some(prior) = first {
-            if !approximately_equal(value.get(), prior.get()) {
-                return Ok(None);
-            }
-        } else {
-            first = Some(value);
-        }
+        values.extend(value);
     }
-    Ok(first)
+    Ok(unique_measurement(values))
 }
 
 fn measurement_from_direct_features(
@@ -2565,8 +2648,7 @@ fn rendered_nominal(
 ) -> Option<FiniteReal> {
     let exponent = i32::try_from(decimal_places).ok()?;
     let precision = 10.0_f64.powi(exponent);
-    let mut candidate: Option<FiniteReal> = None;
-    let mut ambiguous = false;
+    let mut candidates = Vec::new();
     for scale in SWIFT_RENDERED_LENGTH_SCALES_MM {
         let rendered = (raw_mm.get() / scale * precision).round() / precision;
         for value in rendered_dimensions
@@ -2574,20 +2656,11 @@ fn rendered_nominal(
             .filter(|value| value.kind == kind && value.decimal_places == decimal_places)
         {
             if approximately_equal(value.value.get(), rendered) {
-                let measured = FiniteReal::new(value.value.get() * scale)?;
-                if let Some(first) = candidate {
-                    ambiguous |= !approximately_equal(measured.get(), first.get());
-                } else {
-                    candidate = Some(measured);
-                }
+                candidates.push(FiniteReal::new(value.value.get() * scale)?);
             }
         }
     }
-    if ambiguous {
-        None
-    } else {
-        candidate
-    }
+    unique_measurement(candidates)
 }
 
 const RENDERED_BYTES: std::ops::RangeInclusive<usize> = 2..=256;
@@ -2625,54 +2698,19 @@ fn history_spherical_diameter_displays(
 }
 
 fn spherical_diameter_display_literals(text: &str) -> Vec<SphericalDiameterDisplay> {
-    const TOKENS: &[&str] = &["<MOD-SPHDIA>", "&lt;MOD-SPHDIA&gt;"];
-    let mut displays = Vec::new();
-    for token in TOKENS {
-        let mut start = 0;
-        while let Some(relative) = text.get(start..).and_then(|tail| tail.find(token)) {
-            let Some(token_start) = start.checked_add(relative) else {
-                break;
-            };
-            let Some(token_end) = token_start.checked_add(token.len()) else {
-                break;
-            };
-            let Some(tail) = text.get(token_end..) else {
-                break;
-            };
-            let literal = tail.trim_start();
-            let literal_end = literal
-                .bytes()
-                .position(|byte| !byte.is_ascii_digit() && byte != b'.')
-                .unwrap_or(literal.len());
-            let value_text = literal.get(..literal_end).unwrap_or_default();
-            let parsed = parse_spherical_diameter_nominal(value_text);
+    use crate::history::literals::Mark;
+    Mark::marked_decimals(text, &[Mark::SphericalDiameter], false)
+        .map(|(_, token_start, parsed)| {
             let (value, decimal_places) =
                 parsed.map_or((None, None), |(value, places)| (Some(value), Some(places)));
             let multiplicity = text.get(..token_start).and_then(rendered_multiplicity);
-            displays.push(SphericalDiameterDisplay {
+            SphericalDiameterDisplay {
                 multiplicity,
                 value,
                 decimal_places,
-            });
-            start = token_end;
-        }
-    }
-    displays
-}
-
-fn parse_spherical_diameter_nominal(text: &str) -> Option<(PositiveReal, u32)> {
-    let (whole, fractional) = text.split_once('.')?;
-    if whole.is_empty()
-        || fractional.is_empty()
-        || !whole.bytes().all(|byte| byte.is_ascii_digit())
-        || !fractional.bytes().all(|byte| byte.is_ascii_digit())
-    {
-        return None;
-    }
-    Some((
-        PositiveReal::new(text.parse::<f64>().ok()?)?,
-        u32::try_from(fractional.len()).ok()?,
-    ))
+            }
+        })
+        .collect()
 }
 
 fn rendered_multiplicity(prefix: &str) -> Option<u32> {
@@ -2703,109 +2741,66 @@ fn display_value_normalizes_to(
 }
 
 fn rendered_dimension_literals(text: &str) -> Vec<RenderedDimension> {
-    const TOKENS: &[(&str, RenderedDimensionKind)] = &[
-        ("<MOD-DIAM>", RenderedDimensionKind::Diameter),
-        ("&lt;MOD-DIAM&gt;", RenderedDimensionKind::Diameter),
-        ("<HOLE-DEPTH>", RenderedDimensionKind::Depth),
-        ("&lt;HOLE-DEPTH&gt;", RenderedDimensionKind::Depth),
-    ];
-    let mut values = Vec::new();
-    for (token, kind) in TOKENS {
-        let mut remainder = text;
-        while let Some((_, tail)) = remainder.split_once(token) {
-            let literal = tail.trim_start();
-            let end = literal
-                .bytes()
-                .position(|byte| !byte.is_ascii_digit() && !matches!(byte, b'.' | b'+' | b'-'))
-                .unwrap_or(literal.len());
-            let literal = literal.get(..end).unwrap_or_default();
-            if let Some((_, fractional)) = literal.split_once('.') {
-                let parsed = literal.parse::<f64>().ok();
-                let places = u32::try_from(fractional.len()).ok();
-                if !fractional.is_empty() && fractional.bytes().all(|byte| byte.is_ascii_digit()) {
-                    if let (Some(value), Some(decimal_places)) = (parsed, places) {
-                        if let Some(value) = PositiveReal::new(value) {
-                            values.push(RenderedDimension {
-                                kind: *kind,
-                                value,
-                                decimal_places,
-                            });
-                        }
-                    }
-                }
+    use crate::history::literals::Mark;
+    Mark::marked_decimals(text, &[Mark::Diameter, Mark::Depth], true)
+        .filter_map(|(mark, _, parsed)| {
+            let (value, decimal_places) = parsed?;
+            let kind = match mark {
+                Mark::Diameter => RenderedDimensionKind::Diameter,
+                Mark::Depth => RenderedDimensionKind::Depth,
+                _ => return None,
+            };
+            Some(RenderedDimension {
+                kind,
+                value,
+                decimal_places,
+            })
+        })
+        .collect()
+}
+
+#[derive(Clone, Copy)]
+enum FeatureMeasurementKind {
+    Depth,
+    Width,
+    Radius,
+    Length,
+}
+
+impl FeatureMeasurementKind {
+    fn measure(self, feature: &Entity) -> Option<PositiveReal> {
+        let class = short_class(&feature.class);
+        match (self, class) {
+            (Self::Depth, "GdtCylinder") => nominal_cylinder_depth(feature),
+            (Self::Width, "GdtCompoundWidth") => {
+                nominal_measurement(feature, "NomCompoundWidth", "Width")
             }
-            remainder = tail;
-        }
-    }
-    values
-}
-
-fn depth_for_feature(
-    ctx: &DecodeContext<'_>,
-    id: &str,
-    feature_index: &FeatureIndex<'_>,
-) -> Result<Walk<Option<PositiveReal>>, CodecError> {
-    measurement_for_feature(ctx, id, feature_index, |feature| {
-        (short_class(&feature.class) == "GdtCylinder")
-            .then(|| nominal_cylinder_depth(feature))
-            .flatten()
-    })
-}
-
-fn width_for_feature(
-    ctx: &DecodeContext<'_>,
-    id: &str,
-    feature_index: &FeatureIndex<'_>,
-) -> Result<Walk<Option<PositiveReal>>, CodecError> {
-    measurement_for_feature(ctx, id, feature_index, |feature| {
-        match short_class(&feature.class) {
-            "GdtCompoundWidth" => nominal_measurement(feature, "NomCompoundWidth", "Width"),
-            "GdtCompoundClosedSlot3D" => nominal_measurement(feature, "NomClosedSlot", "Width"),
-            _ => None,
-        }
-    })
-}
-
-fn radius_for_feature(
-    ctx: &DecodeContext<'_>,
-    id: &str,
-    feature_index: &FeatureIndex<'_>,
-) -> Result<Walk<Option<PositiveReal>>, CodecError> {
-    measurement_for_feature(ctx, id, feature_index, |feature| {
-        match short_class(&feature.class) {
-            "GdtFillet" => feature
+            (Self::Width, "GdtCompoundClosedSlot3D") => {
+                nominal_measurement(feature, "NomClosedSlot", "Width")
+            }
+            (Self::Radius, "GdtFillet") => feature
                 .doubles
                 .get("Radius")
                 .copied()
                 .and_then(PositiveReal::new),
-            "GdtCylinder" => nominal_radius(feature, "NomCylinder"),
-            "GdtSphere" => nominal_radius(feature, "NomSphere"),
+            (Self::Radius, "GdtCylinder") => nominal_radius(feature, "NomCylinder"),
+            (Self::Radius, "GdtSphere") => nominal_radius(feature, "NomSphere"),
+            (Self::Length, "GdtCompoundClosedSlot3D") => {
+                nominal_measurement(feature, "NomClosedSlot", "Length")
+            }
             _ => None,
         }
-    })
+    }
 }
 
-fn length_for_feature(
+fn feature_measurement(
     ctx: &DecodeContext<'_>,
     id: &str,
     feature_index: &FeatureIndex<'_>,
-) -> Result<Walk<Option<PositiveReal>>, CodecError> {
-    measurement_for_feature(ctx, id, feature_index, |feature| {
-        match short_class(&feature.class) {
-            "GdtCompoundClosedSlot3D" => nominal_measurement(feature, "NomClosedSlot", "Length"),
-            _ => None,
-        }
-    })
-}
-
-fn measurement_for_feature(
-    ctx: &DecodeContext<'_>,
-    id: &str,
-    feature_index: &FeatureIndex<'_>,
-    direct_measurement: impl Copy + Fn(&Entity) -> Option<PositiveReal>,
+    kind: FeatureMeasurementKind,
 ) -> Result<Walk<Option<PositiveReal>>, CodecError> {
     let mut walk = MeasureWalk::default();
-    let measured = measure_feature(ctx, id, feature_index, &mut walk, 0, direct_measurement)?;
+    let measured = measure_feature(ctx, id, feature_index, &mut walk, 0, kind)?;
     if measured == Walk::Capped {
         return Ok(feature_index.capped());
     }
@@ -2814,6 +2809,7 @@ fn measurement_for_feature(
 
 #[derive(Default)]
 struct MeasureWalk<'a> {
+    depths: WalkDepths<'a>,
     path: BTreeSet<&'a str>,
     known: BTreeMap<(&'a str, usize), Option<PositiveReal>>,
 }
@@ -2824,7 +2820,7 @@ fn measure_feature<'a>(
     feature_index: &FeatureIndex<'a>,
     walk: &mut MeasureWalk<'a>,
     depth: usize,
-    direct_measurement: impl Copy + Fn(&Entity) -> Option<PositiveReal>,
+    kind: FeatureMeasurementKind,
 ) -> Result<Walk<Option<PositiveReal>>, CodecError> {
     if !feature_index.work.charge() {
         return Ok(Walk::Capped);
@@ -2835,25 +2831,22 @@ fn measure_feature<'a>(
     if walk.path.contains(id) {
         return Ok(Walk::Done(None));
     }
-    let Some(child_depth) = swift_child_depth(depth) else {
-        return Ok(Walk::Capped);
-    };
     if let Some(known) = walk.known.get(&(id, depth)) {
         return Ok(Walk::Done(*known));
     }
+    let Some(child_depth) = walk.depths.enter(id, depth) else {
+        return if walk.depths.truncated() {
+            Ok(Walk::Capped)
+        } else {
+            Ok(Walk::Done(None))
+        };
+    };
     let _depth = ctx.enter_nested("measure SWIFT feature geometry")?;
-    if let Some(measurement) = direct_measurement(feature) {
+    if let Some(measurement) = kind.measure(feature) {
         return Ok(Walk::Done(Some(measurement)));
     }
     walk.path.insert(id);
-    let measured = measure_children(
-        ctx,
-        feature,
-        feature_index,
-        walk,
-        child_depth,
-        direct_measurement,
-    );
+    let measured = measure_children(ctx, feature, feature_index, walk, child_depth, kind);
     walk.path.remove(id);
     let measured = measured?;
     if let Walk::Done(value) = measured {
@@ -2870,33 +2863,18 @@ fn measure_children<'a>(
     feature_index: &FeatureIndex<'a>,
     walk: &mut MeasureWalk<'a>,
     child_depth: usize,
-    direct_measurement: impl Copy + Fn(&Entity) -> Option<PositiveReal>,
+    kind: FeatureMeasurementKind,
 ) -> Result<Walk<Option<PositiveReal>>, CodecError> {
-    let mut first: Option<PositiveReal> = None;
+    let mut values = Vec::new();
     for child in child_feature_ids(feature) {
-        let Walk::Done(value) = measure_feature(
-            ctx,
-            child,
-            feature_index,
-            walk,
-            child_depth,
-            direct_measurement,
-        )?
+        let Walk::Done(value) =
+            measure_feature(ctx, child, feature_index, walk, child_depth, kind)?
         else {
             return Ok(Walk::Capped);
         };
-        let Some(value) = value else {
-            continue;
-        };
-        if let Some(prior) = first {
-            if !approximately_equal(value.get(), prior.get()) {
-                return Ok(Walk::Done(None));
-            }
-        } else {
-            first = Some(value);
-        }
+        values.extend(value);
     }
-    Ok(Walk::Done(first))
+    Ok(Walk::Done(unique_measurement(values)))
 }
 
 fn child_feature_ids(feature: &Entity) -> impl Iterator<Item = &str> {
@@ -2906,7 +2884,7 @@ fn child_feature_ids(feature: &Entity) -> impl Iterator<Item = &str> {
         .iter()
         .map(|reference| reference.id.as_str())
         .chain(
-            direct_subfeature_references(feature)
+            direct_subfeature_references(feature, None)
                 .into_iter()
                 .flatten()
                 .map(|reference| reference.id.as_str()),
@@ -3262,25 +3240,10 @@ fn native_value_key(value: &cadmpeg_ir::design::names::NativeNameValue) -> Strin
     }
 }
 
-fn targets(
-    ctx: &DecodeContext<'_>,
-    entity: &Entity,
-    feature_index: &FeatureIndex<'_>,
-    topology: Option<&TopologyIdentityIndex>,
-) -> Result<Option<Vec<PmiTarget>>, CodecError> {
-    Ok(
-        target_walk(ctx, entity, feature_index, topology, false)?
-            .map(|selection| selection.targets),
-    )
-}
-
-fn position_targets(
-    ctx: &DecodeContext<'_>,
-    entity: &Entity,
-    feature_index: &FeatureIndex<'_>,
-    topology: Option<&TopologyIdentityIndex>,
-) -> Result<Option<PositionTargetSelection>, CodecError> {
-    target_walk(ctx, entity, feature_index, topology, true)
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TargetWalkMode {
+    Standard,
+    Position,
 }
 
 fn target_walk(
@@ -3288,8 +3251,9 @@ fn target_walk(
     entity: &Entity,
     feature_index: &FeatureIndex<'_>,
     topology: Option<&TopologyIdentityIndex>,
-    position_mode: bool,
+    mode: TargetWalkMode,
 ) -> Result<Option<PositionTargetSelection>, CodecError> {
+    let position_mode = mode == TargetWalkMode::Position;
     let mut seen = SeenFeatures::default();
     let mut depths = WalkDepths::default();
     let mut targets = Vec::new();
@@ -3648,6 +3612,14 @@ fn compound_hole_position_targets(
     }))
 }
 
+fn cad_ref_identifier(entity: &Entity) -> Option<&str> {
+    entity
+        .strings
+        .get("CadIdentifier")
+        .map(String::as_str)
+        .filter(|identifier| !identifier.trim().is_empty())
+}
+
 fn cad_identifiers(
     ctx: &DecodeContext<'_>,
     feature: &Entity,
@@ -3684,13 +3656,8 @@ fn cad_identifiers(
         if !related_class_matches(cad_ref, "CadRef") || !names.insert(cad_ref.name.as_str()) {
             return Ok(None);
         }
-        if let Some(identifier) = cad_ref
-            .entity
-            .strings
-            .get("CadIdentifier")
-            .filter(|identifier| !identifier.trim().is_empty())
-        {
-            identifiers.push(identifier.clone());
+        if let Some(identifier) = cad_ref_identifier(&cad_ref.entity) {
+            identifiers.push(identifier.to_owned());
         }
     }
     Ok(Some(identifiers))
@@ -3720,7 +3687,7 @@ fn visit_cad_identifiers(
 ) -> Result<(), CodecError> {
     let _depth = ctx.enter_nested("scan SWIFT CAD identifiers")?;
     if short_class(&entity.class) == "CadRef" {
-        if let Some(identifier) = entity.strings.get("CadIdentifier") {
+        if let Some(identifier) = cad_ref_identifier(entity) {
             visit(identifier)?;
         }
     }
@@ -3764,12 +3731,9 @@ fn visit_expanded_feature_ids<'a>(
     if short_class(&feature.class) != "GdtPattern" {
         return visit(reference, false).map(Some);
     }
-    let subfeatures = if position_mode {
-        direct_subfeature_references_bounded(feature, feature_index)
-    } else {
-        direct_subfeature_references(feature).map(Iterator::collect::<Vec<_>>)
-    };
-    let Some(subfeatures) = subfeatures else {
+    let Some(subfeatures) =
+        direct_subfeature_references(feature, position_mode.then_some(feature_index))
+    else {
         if position_mode && feature_index.work.exhausted() {
             return Ok(None);
         }
@@ -3795,60 +3759,45 @@ fn visit_expanded_feature_ids<'a>(
     Ok(Some(true))
 }
 
-fn direct_subfeature_references_bounded<'a>(
+fn direct_subfeature_references<'a>(
     feature: &'a Entity,
-    feature_index: &FeatureIndex<'a>,
+    strict_index: Option<&FeatureIndex<'a>>,
 ) -> Option<Vec<&'a Reference>> {
-    let collection = unique_related_bounded(feature, "SubFeatures", feature_index)?;
-    if !related_class_matches(collection, "GdtAppliedFeatureCollection") {
+    let collection = match strict_index {
+        Some(index) => unique_related_bounded(feature, "SubFeatures", index)?,
+        None => unique_related(feature, "SubFeatures")?,
+    };
+    if strict_index.is_some() && !related_class_matches(collection, "GdtAppliedFeatureCollection") {
         return None;
     }
     if collection.entity.related.is_empty() {
         return None;
     }
-    let mut ids = Vec::new();
+    let mut ids = Vec::with_capacity(collection.entity.related.len());
     let mut names = BTreeSet::new();
     for applied in &collection.entity.related {
-        if !feature_index.work.charge() {
-            return None;
-        }
-        if !related_class_matches(applied, "GdtAppliedFeature")
-            || !names.insert(applied.name.as_str())
-        {
+        if let Some(index) = strict_index {
+            if !index.work.charge()
+                || !related_class_matches(applied, "GdtAppliedFeature")
+                || !names.insert(applied.name.as_str())
+            {
+                return None;
+            }
+        } else if !applied.class.ends_with(".GdtAppliedFeature") {
             return None;
         }
         let [reference] = applied.entity.features.references.as_slice() else {
             return None;
         };
-        let child = feature_index.get(&reference.id)?;
-        if !reference_matches_entity(reference, child) {
-            return None;
+        if let Some(index) = strict_index {
+            let child = index.get(&reference.id)?;
+            if !reference_matches_entity(reference, child) {
+                return None;
+            }
         }
         ids.push(reference);
     }
     Some(ids)
-}
-
-fn direct_subfeature_references(feature: &Entity) -> Option<impl Iterator<Item = &Reference>> {
-    let collection = unique_related(feature, "SubFeatures")?;
-    if collection.entity.related.is_empty() {
-        return None;
-    }
-    for applied in &collection.entity.related {
-        if !applied.class.ends_with(".GdtAppliedFeature") {
-            return None;
-        }
-        let [_] = applied.entity.features.references.as_slice() else {
-            return None;
-        };
-    }
-    Some(
-        collection
-            .entity
-            .related
-            .iter()
-            .filter_map(|applied| applied.entity.features.references.first()),
-    )
 }
 
 fn tolerance_modifiers(

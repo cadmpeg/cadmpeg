@@ -167,7 +167,15 @@ fn swift_pattern_depth_cap_drops_the_targets() {
         .references
         .push(reference("F0", "GdtPattern"));
     assert_eq!(
-        crate::swift::targets(&ctx, &annotation, &index, None).unwrap(),
+        crate::swift::target_walk(
+            &ctx,
+            &annotation,
+            &index,
+            None,
+            crate::swift::TargetWalkMode::Standard,
+        )
+        .unwrap()
+        .map(|selection| selection.targets),
         None
     );
     assert_eq!(index.caps(), DEPTH_CAPPED);

@@ -201,12 +201,24 @@ fn surface_residual_is_the_measured_residual() {
                 for z in steps {
                     let point = Point3::new(x, y, z);
                     for tolerance in [1.0e-3, 0.5, 4.0] {
-                        let measured = surface_measure(&ctx, surface, point, Some(tolerance))
-                            .expect("measure within the test budget")
-                            .map(|measure| measure.residual.to_bits());
-                        let residual = surface_residual(&ctx, surface, point, tolerance)
-                            .expect("residual within the test budget")
-                            .map(f64::to_bits);
+                        let measured = super::super::surface_measure_with(
+                            &ctx,
+                            surface,
+                            point,
+                            Some(tolerance),
+                            super::super::SurfaceMeasureMode::WithNormal,
+                        )
+                        .expect("measure within the test budget")
+                        .map(|measure| measure.residual.to_bits());
+                        let residual = super::super::surface_measure_with(
+                            &ctx,
+                            surface,
+                            point,
+                            Some(tolerance),
+                            super::super::SurfaceMeasureMode::ResidualOnly,
+                        )
+                        .expect("residual within the test budget")
+                        .map(|measure| measure.residual.to_bits());
                         assert_eq!(residual, measured, "{surface:?} {point:?} {tolerance}");
                     }
                 }
