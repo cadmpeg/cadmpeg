@@ -6,7 +6,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::regions::linear_form::{LinearForm, Side};
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_ir::scalar::{Angle, PositiveAngle};
 use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
@@ -28,6 +28,7 @@ use crate::reader::Cursor;
 use crate::record_identity::{Located, RecordPayload};
 use crate::sketch::read::{ReadEntity, ReadSketch};
 use crate::sketch::spatial::WORK_AXIS_TYPE;
+use crate::units::point_mm;
 
 pub(super) const CONTROL_TYPE: [u8; 16] = [
     0xc2, 0x6a, 0xa0, 0xc7, 0x28, 0x41, 0x23, 0x12, 0xab, 0xf0, 0x72, 0x8f, 0x9d, 0x59, 0x8b, 0xc9,
@@ -334,12 +335,7 @@ pub(crate) fn operands<'a>(
         cadmpeg_ir::units::UnitVector3::normalized(Vector3::new(span[0], span[1], span[2]))
             .ok_or(NativeReason::Axis)?;
     let mut axis = Axis {
-        origin: FinitePoint3::new(Point3::new(
-            origin[0] * 10.0,
-            origin[1] * 10.0,
-            origin[2] * 10.0,
-        ))
-        .ok_or(NativeReason::Axis)?,
+        origin: FinitePoint3::new(point_mm(&origin)).ok_or(NativeReason::Axis)?,
         direction: NonzeroVector3::from(direction_vector),
     };
     let extent_type = super::extent_type_value(source.save_version_major);

@@ -164,6 +164,14 @@ fn power(base: f64, exponent: f64) -> Result<f64, EvalError> {
     }
 }
 
+/// The quantity of a `^` over a base of the quantity `base`.
+pub fn power_quantity<R>(base: Quantity, exponent: &Node<R>) -> Option<Quantity> {
+    if base == DIMENSIONLESS {
+        return Some(base);
+    }
+    raised_quantity(base, literal_exponent(exponent)?).ok()
+}
+
 fn raised_quantity(quantity: Quantity, exponent: f64) -> Result<Quantity, EvalError> {
     let scale = |base: i8| -> Result<i8, EvalError> {
         let product = f64::from(base) * exponent;

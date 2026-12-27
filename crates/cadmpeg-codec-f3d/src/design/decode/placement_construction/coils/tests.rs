@@ -468,3 +468,21 @@ fn supported_long_frame_cancels_large_translations_without_overflow() {
     );
     assert!((rows[1][3] + 2.6e307).abs() < 1.0e294, "got {}", rows[1][3]);
 }
+
+#[test]
+fn a_long_coil_in_a_reflected_support_frame_has_no_placement() {
+    let (_, scope, _, _) = fixture();
+    let placement = version_sixteen_placement();
+    let references = vec![300, 301, 100, 41, 302, 303, 304, 305, 306, 307];
+    let mut long = version_twelve(scope, 578, references);
+    if let DesignScopePayloadMut::CoilPrimitive(slot) = long.payload_mut() {
+        slot.get_or_insert_with(Default::default).transform = Some(DesignCoilTransform {
+            transform: SketchPlacementMatrix::IDENTITY,
+            transform_offset: 77,
+        });
+    }
+    assert!(supported_long_frame(&long, std::slice::from_ref(&placement)).is_some());
+    let reflected = crate::test_support::placement_construction::reflected(placement);
+    let placed = supported_long_frame(&long, std::slice::from_ref(&reflected));
+    assert_eq!(placed.map(|(frame, _)| frame), None);
+}

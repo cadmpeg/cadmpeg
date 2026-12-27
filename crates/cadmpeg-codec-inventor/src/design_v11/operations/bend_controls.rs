@@ -12,8 +12,6 @@ use crate::feature::{PmDcFeature, PmDcFeatureProperty};
 use crate::pmdc::PmDcReference;
 
 const RADIUS_SLOT: usize = 1;
-const RELIEF_SLOT: usize = 4;
-const TRANSITION_SLOT: usize = 7;
 
 pub(super) fn bind<'a>(
     operation: &mut FeatureOperation,
@@ -40,7 +38,7 @@ pub(super) fn bind<'a>(
         minimum_remnant,
         seam_gap,
         ..
-    }) = control(RELIEF_SLOT)
+    }) = control(operands::BEND_RELIEF_SLOT)
     {
         let [width, depth, minimum_remnant, seam_gap] =
             [*width, *depth, *minimum_remnant, *seam_gap].map(&parameter);
@@ -60,7 +58,9 @@ pub(super) fn bind<'a>(
             (cadmpeg_ir::codec_name!("inventor:seam_gap"), seam_gap),
         ]);
     }
-    if let Some(SheetMetalProperty::Transition { radius, .. }) = control(TRANSITION_SLOT) {
+    if let Some(SheetMetalProperty::Transition { radius, .. }) =
+        control(operands::BEND_TRANSITION_SLOT)
+    {
         let radius = parameter(*radius);
         if let SheetMetalKind::AttachedBend {
             transition_radius, ..

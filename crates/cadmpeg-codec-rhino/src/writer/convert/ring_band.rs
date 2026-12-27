@@ -67,7 +67,8 @@ pub(super) fn ring_band(
         {
             return RingBand::NotRings;
         }
-        let above = directed.then_some((travel > 0.0) == (sense == Sense::Forward));
+        let above =
+            directed.then(|| periods::band_above(0, travel > 0.0, sense == Sense::Reversed));
         rings.push((index, coedge.as_str(), start[1], above));
     }
     let [ring_a, ring_b] = rings.as_slice() else {

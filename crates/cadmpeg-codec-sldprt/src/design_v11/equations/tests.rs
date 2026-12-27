@@ -384,6 +384,51 @@ fn a_bare_number_or_global_takes_the_quantity_of_its_sum_or_parameter() {
 }
 
 #[test]
+fn powers_comparisons_and_functions_have_neutral_trees() {
+    let mm = Some(UnitSymbol::Mm);
+    let (length, real) = (Quantity::LENGTH, Quantity::REAL);
+    for (text, target, tree) in [
+        ("2 ^ 3", real, "2^3"),
+        ("-\"W\" ^ 2", real, "-$0^2"),
+        ("(\"L\" / \"B\") ^ 0.5", real, "($0 / $1)^0.5"),
+        ("sqr(\"L\" ^ 2 + \"B\" ^ 2)", length, "sqrt($0^2 + $1^2)"),
+        (
+            "iif(\"L\" > 5, 10, \"B\")",
+            length,
+            "if($0 > 5[mm], 10[mm], $1)",
+        ),
+        (
+            "iif(\"W\" <> 1, \"W\", 2 * pi)",
+            real,
+            "if($0 != 1, $0, 2 * pi)",
+        ),
+        ("abs(\"L\" - 3)", length, "abs($0 - 3[mm])"),
+        ("exp(1) + log(\"W\")", real, "exp(1) + ln($0)"),
+        ("int(\"W\") * sgn(\"L\")", real, "trunc($0) * sign($1)"),
+    ] {
+        assert_eq!(
+            translated(text, target, mm).as_deref(),
+            Some(tree),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn an_active_configuration_without_a_source_index_takes_its_identifier() {
+    let mut configuration = crate::test_support::history::history(Vec::new());
+    configuration.configurations =
+        vec![
+            cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+                "id": "sldprt:history:configuration#0:0", "parent": "history", "ordinal": 0,
+                "name": "Default", "properties": {"id": "3"}
+            }))
+            .unwrap(),
+        ];
+    assert_eq!(super::active_slot(&[configuration], None), Some(3));
+}
+
+#[test]
 fn an_expression_outside_the_grammar_or_its_kind_has_no_tree() {
     let mm = Some(UnitSymbol::Mm);
     let length = Quantity::LENGTH;
