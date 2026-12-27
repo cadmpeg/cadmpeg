@@ -115,6 +115,17 @@ fn om_numeric_expression_parser_handles_deep_nesting_without_recursion() {
 }
 
 #[test]
+fn om_numeric_expression_evaluates_deep_operator_nesting_past_document_depth() {
+    const DEPTH: usize = 65;
+    let formula = format!("{}1{}", "1-(".repeat(DEPTH), ")".repeat(DEPTH));
+    // 1 - (1 - (1 - ... 1)) with 65 nested subtractions evaluates to 0.0.
+    assert_eq!(
+        evaluate_constant_expression_for_test(&formula).map(cadmpeg_ir::scalar::FiniteReal::get),
+        Some(0.0)
+    );
+}
+
+#[test]
 fn om_numeric_expression_table_is_independent_of_entity_indexing() {
     let bytes = b"hostglobalvariables\x99\x04P(Number [degrees]) p8_CircularPattern_pattern_Circular_Dir_offset_angle: 120; \x00";
     let expressions = numeric_expressions(bytes);

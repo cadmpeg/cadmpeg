@@ -924,4 +924,45 @@ fn inert_common_frame_distinguishes_zeroed_state_fields() {
     assert!(!is_inert_common_frame(&make([1, 1, 1, 0, 2, 0, 0, 0])));
 }
 
+#[test]
+fn nx_block_placement_groups_opposite_normals_across_sign_flip() {
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
+    let y_normals = [
+        Vector3::new(-0.9e-12, 1.0, 0.0),
+        Vector3::new(-1.1e-12, 1.0, 0.0),
+    ];
+    let mut y_idx = 0usize;
+    for surface in &mut ir.geometry.surfaces {
+        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)) =
+            &mut surface.geometry
+        else {
+            continue;
+        };
+        let n = *plane_surface.frame().axis().as_raw();
+        if n.y.abs() > 0.5 {
+            let candidate = y_normals[y_idx];
+            y_idx += 1;
+            let u = *plane_surface.frame().reference().as_raw();
+            *surface = cadmpeg_ir::geometry::Surface::new(
+                surface.id.clone(),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                    cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                        *plane_surface.origin(),
+                        candidate,
+                        u,
+                    )
+                    .unwrap(),
+                )),
+            );
+        }
+    }
+    assert_eq!(y_idx, 2);
+    let output = ir.geometry.bodies[0].id.clone();
+    let index = FeatureProjectionIndex::new(ProjectionArenas::of(&ir));
+    assert!(
+        block_placement(&index, &ir.tolerances, [1.0, 1.0, 1.0], &[output]).is_some(),
+        "opposite normals straddling the canonical sign flip must merge into 3 bands"
+    );
+}
+
 mod hole_geometry;
