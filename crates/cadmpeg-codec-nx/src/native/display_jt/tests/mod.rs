@@ -1854,7 +1854,7 @@ fn jt9_topology_packets_skip_single_bad_element_and_keep_valid_sibling() {
     let mut data = vec![0; 64 + 25];
     data.extend_from_slice(&good_body);
     let bad_offset = cadmpeg_core::decode::u64_from_index(data.len() - 25);
-    data.extend_from_slice(&vec![0; 25]);
+    data.extend_from_slice(&[0; 25]);
     data.extend_from_slice(&bad_body);
     let data_len = cadmpeg_core::decode::u64_from_index(data.len());
     let container = crate::container::Container {

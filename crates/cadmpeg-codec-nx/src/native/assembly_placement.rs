@@ -198,7 +198,7 @@ fn object_index(view: &mut View<'_>) -> Option<u32> {
 
 enum FrameOutcome<'a> {
     Admitted(ParsedFrame<'a>),
-    Refused(u64),
+    Refused,
 }
 
 fn parse_frame_outcome(mut view: View<'_>) -> Option<FrameOutcome<'_>> {
@@ -225,7 +225,7 @@ fn parse_frame_outcome(mut view: View<'_>) -> Option<FrameOutcome<'_>> {
     let identity = text_frame(&mut view).filter(|identity| !identity.is_empty())?;
     let length = view.position().checked_sub(start)?;
     if !valid_transform {
-        return Some(FrameOutcome::Refused(u64_from_index(start)));
+        return Some(FrameOutcome::Refused);
     }
     Some(FrameOutcome::Admitted(ParsedFrame {
         length,
@@ -240,7 +240,7 @@ fn parse_frame_outcome(mut view: View<'_>) -> Option<FrameOutcome<'_>> {
 fn parse_frame(view: View<'_>) -> Option<ParsedFrame<'_>> {
     match parse_frame_outcome(view)? {
         FrameOutcome::Admitted(frame) => Some(frame),
-        FrameOutcome::Refused(_) => None,
+        FrameOutcome::Refused => None,
     }
 }
 
@@ -287,7 +287,7 @@ pub(in crate::native) fn assembly_placements(
         };
         let frame = match parse_frame_outcome(candidate) {
             Some(FrameOutcome::Admitted(frame)) => frame,
-            Some(FrameOutcome::Refused(_)) => {
+            Some(FrameOutcome::Refused) => {
                 if let Some(source_offset) = offset.checked_add(u64_from_index(relative)) {
                     refused.push(source_offset);
                 }

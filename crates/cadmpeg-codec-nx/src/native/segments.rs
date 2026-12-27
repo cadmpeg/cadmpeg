@@ -1208,8 +1208,6 @@ mod tests {
 
     #[test]
     fn feature_body_lineage_excludes_offset_store_reference_collisions() {
-        use crate::native::features::FeatureBodyDataBlockUse;
-
         let labels = [operation_label("operation#delete", "DELETE")];
         let references = [body_reference("operation#delete", 11, 0)];
         let data_block_uses = [crate::native::features::FeatureBodyDataBlockUse {

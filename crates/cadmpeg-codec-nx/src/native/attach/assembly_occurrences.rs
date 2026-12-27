@@ -210,7 +210,7 @@ pub(super) fn attach(
     if !refused.is_empty() {
         let offsets = refused
             .iter()
-            .map(|offset| offset.to_string())
+            .map(ToString::to_string)
             .collect::<Vec<_>>()
             .join(", ");
         losses.push(NxLossCode::AssemblyPlacementFrameUnresolved.note(format!(

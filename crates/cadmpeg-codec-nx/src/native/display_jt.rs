@@ -2506,10 +2506,7 @@ pub(super) fn display_jt_topology_packet_sequences(
     let mut sequences = Vec::new();
     let mut headers = Vec::new();
     let mut coordinate_headers = Vec::new();
-    'elements: for (lod_index, lod) in jt9_tri_strip_lods(container, elements)
-        .into_iter()
-        .enumerate()
-    {
+    'elements: for (lod_index, lod) in jt9_tri_strip_lods(container, elements).enumerate() {
         let skip_element = |unread: &mut DisplayJtUnreadReasons, element_id: &str, why: &str| {
             unread.note(element_id, format!("topology element skipped: {why}"));
         };

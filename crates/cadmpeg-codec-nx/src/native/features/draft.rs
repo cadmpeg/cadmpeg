@@ -781,7 +781,7 @@ pub(in crate::native) fn feature_draft_construction_graph_payloads(
         let Some(store) = tokens
             .indices()
             .next()
-            .and_then(|row| crate::container::OffsetBlockId::store(&row.target))
+            .and_then(|row| crate::container::OffsetBlockId::store(row.target))
         else {
             continue;
         };
