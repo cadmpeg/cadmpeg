@@ -1960,7 +1960,7 @@ enum PrototypeRow {
 fn segment_table_body(
     payload: &[u8],
     table: usize,
-    mut cursor: usize,
+    cursor: usize,
     end: usize,
     prototype_row: PrototypeRow,
 ) -> Option<FeatureSegmentTable> {

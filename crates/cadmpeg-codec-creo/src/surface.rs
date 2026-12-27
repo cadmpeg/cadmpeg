@@ -3460,7 +3460,7 @@ fn parsed_named_surface_value(
                 }
             }
         }
-        let (count, cursor) = compact_int(body, 1);
+        let (count, mut cursor) = compact_int(body, 1);
         if cursor > 1 {
             let values_start = cursor;
             if matches!(name, "u_params" | "v_params") {
