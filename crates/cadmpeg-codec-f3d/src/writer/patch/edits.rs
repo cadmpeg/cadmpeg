@@ -2680,8 +2680,14 @@ pub(super) fn validate_procedural_curve_edits(
         |curve| (curve.id.as_str(), curve),
         "F3D procedural-curve regeneration requires the unchanged construction-id set",
     )? {
-        let before_definition = definition_without_legacy_cache(before.definition());
+        let mut before_definition = definition_without_legacy_cache(before.definition());
         let after_definition = definition_without_legacy_cache(after.definition());
+        if let (true, Some(tolerance)) = (
+            before_definition.owns_revision_cache(),
+            after_definition.cache_fit_tolerance(),
+        ) {
+            before_definition.set_cache_fit_tolerance(Some(tolerance))?;
+        }
         let definition = match (&before_definition, &after_definition) {
             (
                 cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Helix(_),

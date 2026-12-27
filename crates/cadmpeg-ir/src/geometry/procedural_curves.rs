@@ -16,7 +16,9 @@ use super::legacy_cache::{
 };
 use super::pcurve::PcurveGeometry;
 use super::revision_forms::RevisionCacheForm;
-use super::surface_curves::{CacheFirstCurveParameterization, SurfaceCurveFamily};
+use super::surface_curves::{
+    CacheFirstCurveForm, CacheFirstCurveParameterization, SurfaceCurveFamily,
+};
 use crate::ids::{CurveId, SurfaceId, UnknownId};
 use crate::math::{Point3, Vector3};
 use crate::scalar::FiniteReal;
@@ -181,6 +183,10 @@ impl ProceduralCurveDefinition {
             Self::SpatialOffset(payload) => Some(payload.legacy_cache_slot_mut()),
             Self::Spring(payload) => payload.legacy_cache_slot_mut(),
             Self::SurfaceOffset(payload) => payload.legacy_cache_slot_mut(),
+            Self::Intersection {
+                asm: Some(IntersectionAsm::CacheFirst { .. }),
+                ..
+            } => None,
             Self::Exact { cache }
             | Self::Law { cache, .. }
             | Self::Intersection { cache, .. }
@@ -564,18 +570,42 @@ pub enum DeformableCurveSource {
     },
 }
 
-/// ASM intersection record: the boolean that follows the discontinuity arrays.
+/// Fields that an ASM intersection record states after its support context.
 ///
-/// An intersection states it only where the source did. A stated `false`
+/// An intersection states them only where the source did. A stated `false`
 /// stays `false`.
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd,
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    cadmpeg_derive::DeserializeTagged,
+    cadmpeg_derive::StructuralOrd,
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
-pub struct IntersectionAsm {
-    /// Native boolean following the discontinuity arrays.
-    pub discontinuity_flag: bool,
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum IntersectionAsm {
+    /// Layout whose support context precedes the solved cache.
+    ContextFirst {
+        /// Native boolean following the discontinuity arrays.
+        discontinuity_flag: bool,
+    },
+    /// Layout whose solved cache precedes the support context.
+    CacheFirst {
+        /// Cache-first serializer fields, with the solved-cache tolerance.
+        form: Box<CacheFirstCurveForm<FiniteReal>>,
+    },
+}
+
+impl IntersectionAsm {
+    /// The cache-first record of an intersection. `None` when a value is not
+    /// finite.
+    #[must_use]
+    pub fn cache_first(form: CacheFirstCurveForm) -> Option<Self> {
+        form.admit().map(|form| Self::CacheFirst {
+            form: Box::new(form),
+        })
+    }
 }
 
 /// Neutral semantics for a procedural curve.
@@ -616,7 +646,8 @@ pub enum ProceduralCurveDefinition {
     Intersection {
         /// Shared surfaces, UV curves, interval, and discontinuity metadata.
         context: IntcurveSupportContext,
-        /// ASM intersection record, absent when the source states none.
+        /// ASM record fields, absent when the source states none. A cache-first
+        /// form excludes `cache`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         asm: Option<IntersectionAsm>,
         /// Solved-cache fit contract this construction states itself.
@@ -822,18 +853,22 @@ pub(super) enum ProceduralCurveDefinitionWire {
 impl<'de> Deserialize<'de> for ProceduralCurveDefinition {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let value = ProceduralCurveDefinitionWire::deserialize(deserializer)?;
-        if let Self::SurfaceCurve {
-            family,
-            fit_tolerance: Some(_),
-        } = &value
-        {
-            if family.has_cache_first_tail() {
-                return Err(serde::de::Error::custom(
-                    "a surface curve states a fit tolerance and a cache-first tail",
-                ));
+        match &value {
+            Self::SurfaceCurve {
+                family,
+                fit_tolerance: Some(_),
+            } if family.has_cache_first_tail() => {
+                Err(serde::de::Error::custom(SURFACE_CURVE_ONE_FIT_HOME))
             }
+            Self::Intersection {
+                asm: Some(IntersectionAsm::CacheFirst { .. }),
+                cache: Some(_),
+                ..
+            } => Err(serde::de::Error::custom(
+                "an intersection states a cache contract and a cache-first form",
+            )),
+            _ => Ok(value),
         }
-        Ok(value)
     }
 }
 
@@ -855,6 +890,10 @@ impl ProceduralCurveDefinition {
         &self,
     ) -> Option<&RevisionCacheForm<CacheFirstCurveParameterization<FiniteReal>>> {
         match self {
+            Self::Intersection {
+                asm: Some(IntersectionAsm::CacheFirst { form }),
+                ..
+            } => Some(&form.cache),
             Self::SurfaceCurve { family, .. } => family.revision_cache(),
             Self::SurfaceOffset(payload) => payload.cache_first().as_ref().map(|form| &form.cache),
             Self::Spring(definition_payload) => {
@@ -874,6 +913,10 @@ impl ProceduralCurveDefinition {
         write: ToleranceWrite,
     ) -> RevisionCacheWrite {
         match self {
+            Self::Intersection {
+                asm: Some(IntersectionAsm::CacheFirst { form }),
+                ..
+            } => form.cache.write_fit_tolerance(write),
             Self::SurfaceCurve { family, .. } => family.write_revision_fit_tolerance(write),
             Self::SurfaceOffset(payload) => payload.write_revision_fit_tolerance(write),
             Self::Spring(payload) => payload.write_revision_fit_tolerance(write),

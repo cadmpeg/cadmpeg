@@ -1590,7 +1590,7 @@ fn generated_analytic_offset_supports_decode_and_write_source_less() {
 
 #[test]
 fn generated_surface_intersection_decodes_and_writes_source_less() {
-    use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+    use cadmpeg_ir::geometry::procedural_curves::{IntersectionAsm, ProceduralCurveDefinition};
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 
     let result = EditableDecodeResult::from(
@@ -1608,7 +1608,12 @@ fn generated_surface_intersection_decodes_and_writes_source_less() {
     else {
         panic!("expected surface intersection")
     };
-    assert!(asm.is_some_and(|form| form.discontinuity_flag));
+    assert!(matches!(
+        asm,
+        Some(IntersectionAsm::ContextFirst {
+            discontinuity_flag: true
+        })
+    ));
     let expected_geometries = context.sides().each_ref().map(|side| {
         result
             .ir()
@@ -1647,7 +1652,7 @@ fn generated_surface_intersection_decodes_and_writes_source_less() {
                 let context_parameter_range: &mut [f64; 2] = &mut range;
 
                 (*context_parameter_range) = [-1.0, 2.0];
-                *asm = Some(cadmpeg_ir::geometry::procedural_curves::IntersectionAsm {
+                *asm = Some(IntersectionAsm::ContextFirst {
                     discontinuity_flag: false,
                 });
             };
@@ -1669,7 +1674,7 @@ fn generated_surface_intersection_decodes_and_writes_source_less() {
         regenerated.ir().geometry.procedural_curves[0].definition(),
         ProceduralCurveDefinition::Intersection {
             ref context,
-            asm: Some(cadmpeg_ir::geometry::procedural_curves::IntersectionAsm {
+            asm: Some(IntersectionAsm::ContextFirst {
                 discontinuity_flag: false,
             }),
         ..
@@ -1698,7 +1703,12 @@ fn generated_surface_intersection_decodes_and_writes_source_less() {
     else {
         panic!("expected round-trip surface intersection")
     };
-    assert!(asm.is_some_and(|form| form.discontinuity_flag));
+    assert!(matches!(
+        asm,
+        Some(IntersectionAsm::ContextFirst {
+            discontinuity_flag: true
+        })
+    ));
     for (side, expected) in context.sides().iter().zip(expected_geometries) {
         let actual = round_trip
             .ir()

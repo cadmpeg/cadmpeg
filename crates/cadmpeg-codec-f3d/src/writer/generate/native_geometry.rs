@@ -10,6 +10,7 @@ use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsS
 use cadmpeg_ir::geometry::pcurve::{
     PcurveGeometry, PcurveInlineForm, PcurveNurbs, PcurveNurbsPoles,
 };
+use cadmpeg_ir::geometry::procedural_curves::IntersectionAsm;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
     CurveGeometry, ProceduralCurve, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry,
@@ -4740,8 +4741,17 @@ pub(crate) fn native_procedural_curve(
         native_intcurve_base(bytes, reversed)?;
         bytes.push(0x0f);
         native_ident(bytes, "int_int_cur")?;
-        let discontinuity_flag = asm.is_some_and(|form| form.discontinuity_flag);
-        if has_helix_support(target, context) {
+        let (discontinuity_flag, stored_form) = match asm {
+            Some(IntersectionAsm::ContextFirst { discontinuity_flag }) => {
+                (*discontinuity_flag, None)
+            }
+            Some(IntersectionAsm::CacheFirst { form }) => (false, Some(form.to_raw())),
+            None => (false, None),
+        };
+        if let Some(form) = stored_form {
+            refuse_support_pcurve_intervals(context)?;
+            native_cache_first_curve_context(bytes, target, context, &form, Some(solved_cache))?;
+        } else if has_helix_support(target, context) {
             refuse_support_pcurve_intervals(context)?;
             let fit_tolerance = procedural.cache_fit_tolerance().ok_or_else(|| {
                 CodecError::NotImplemented(
@@ -4807,21 +4817,7 @@ pub(crate) fn native_procedural_curve(
         bytes.push(0x0f);
         native_ident(bytes, name)?;
         let cache_first = match tail {
-            Some((tail, flag, second_flag)) => Some((
-                cadmpeg_ir::geometry::surface_curves::CacheFirstCurveForm {
-                    revision: tail.revision(),
-                    cache: tail.cache().to_raw(),
-                    support_bounds: tail
-                        .support_bounds()
-                        .map(cadmpeg_ir::geometry::RecordBounds::get),
-                    solved_range: tail
-                        .solved_range()
-                        .map(|value| value.map(cadmpeg_ir::scalar::FiniteReal::get)),
-                    extension: tail.extension(),
-                },
-                flag,
-                second_flag,
-            )),
+            Some((tail, flag, second_flag)) => Some((tail.to_raw(), flag, second_flag)),
             None if context
                 .sides()
                 .iter()
@@ -6246,26 +6242,13 @@ fn native_cache_first_curve_context(
                         "cache-first intcurve references missing support {surface_id}"
                     ))
                 })?;
-            let spline = if let Some(construction) = helix_support(target, surface) {
+            if let Some(construction) = helix_support(target, surface) {
                 native_helix_support_field(bytes, construction)?;
-                true
-            } else {
-                native_embedded_surface(bytes, &surface.geometry)?;
-                matches!(
-                    surface.geometry,
-                    SurfaceGeometry::Solved(
-                        SolvedSurfaceGeometry::Nurbs(_) | SolvedSurfaceGeometry::Plane(_)
-                    )
-                )
-            };
-            if spline {
                 for bound in bounds {
                     native_optional_f64(bytes, *bound);
                 }
-            } else if bounds.iter().any(Option::is_some) {
-                return Err(CodecError::Malformed(
-                    "cache-first support bounds require a spline or plane support".into(),
-                ));
+            } else {
+                native_embedded_surface_with_bounds(bytes, &surface.geometry, bounds)?;
             }
         } else {
             native_ident(bytes, "null_surface")?;

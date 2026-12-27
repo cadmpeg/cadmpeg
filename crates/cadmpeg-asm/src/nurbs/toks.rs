@@ -67,6 +67,9 @@ const INTCURVE_ALIASES: &[(&str, &str)] = &[
     ("subset_int_cur", "subsetintcur"),
 ];
 
+/// The bounds of an interval and the token positions of the present ones.
+pub(super) type OptionalRange = ([Option<f64>; 2], [Option<usize>; 2]);
+
 /// A cursor over one record's payload tokens.
 ///
 /// `take_*` methods consume one token or counted group and return its value.
@@ -164,6 +167,14 @@ impl<'a> Cur<'a> {
         })
     }
 
+    /// Consume the identifier `name` when it comes next.
+    pub(super) fn take_word(&mut self, name: &str) -> bool {
+        let found =
+            matches!(self.peek(), Some(Token::Ident(word) | Token::SubIdent(word)) if word == name);
+        self.pos += usize::from(found);
+        found
+    }
+
     /// Consume one `0x13` position triple.
     pub(super) fn take_position(&mut self) -> Option<[f64; 3]> {
         self.take_if(|token| match token {
@@ -247,10 +258,21 @@ impl<'a> Cur<'a> {
 
     /// Consume the two bounds of one interval, each absent or present.
     pub(super) fn take_optional_range(&mut self) -> Option<[Option<f64>; 2]> {
-        Some([
-            self.take_optional_range_value()?.value(),
-            self.take_optional_range_value()?.value(),
-        ])
+        self.take_optional_range_fields().map(|(bounds, _)| bounds)
+    }
+
+    /// Consume one optional interval. Gives the bounds and the positions of the
+    /// present ones.
+    pub(super) fn take_optional_range_fields(&mut self) -> Option<OptionalRange> {
+        let low = self.take_optional_range_value()?.value();
+        let low_position = low.map(|_| self.pos - 1);
+        let high = self.take_optional_range_value()?.value();
+        Some(([low, high], [low_position, high.map(|_| self.pos - 1)]))
+    }
+
+    /// Whether the next token is the revision integer of a cache-first record.
+    pub(super) fn at_revision(&self) -> bool {
+        matches!(self.peek(), Some(Token::Long(_)))
     }
 
     /// Consume the U and then the V bounds of a surface.

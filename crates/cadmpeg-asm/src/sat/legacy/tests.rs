@@ -338,7 +338,7 @@ End-of-ACIS-data\n";
         .unwrap();
         assert!(matches!(
             decoded.construction,
-            crate::nurbs::proc_curve::ProceduralCurveConstruction::Intersection(_, false)
+            crate::nurbs::proc_curve::ProceduralCurveConstruction::Intersection(_, None)
         ));
         let (pcurve, _) = crate::nurbs::proc_curve::pcurve_for_selector_with_construction(
             ctx,

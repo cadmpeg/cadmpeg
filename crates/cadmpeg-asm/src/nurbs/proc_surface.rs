@@ -7,10 +7,10 @@ use crate::nurbs::blend::{
 };
 use crate::nurbs::core::{curve_block, surface_block};
 use crate::nurbs::proc_curve::{
-    bounded_base_nurbs, embedded_cacheless_helix, embedded_support, embedded_surface,
-    optional_embedded_surface_with_bounds, optional_helix_revision, take_base_curve,
-    take_bounded_base_curve, take_bounded_support, take_support_pcurve, BaseCurve, EmbeddedSupport,
-    StoredSupport, SupportSlot,
+    at_named_base_curve, bounded_base_nurbs, embedded_cacheless_helix, embedded_support,
+    embedded_surface, optional_embedded_surface_with_bounds, optional_helix_revision,
+    take_base_curve, take_bounded_base_curve, take_bounded_support, take_support_pcurve, BaseCurve,
+    EmbeddedSupport, StoredSupport, SupportSlot,
 };
 use crate::nurbs::reader::{millimetres, normalized, Nullable, LEN_TO_MM};
 use crate::nurbs::toks::{self, Cur, SubtypeTable};
@@ -701,13 +701,10 @@ pub struct EmbeddedG2Blend {
 }
 
 pub(super) fn nullable_embedded_pcurve(cur: &mut Cur<'_>) -> Option<Nullable<PcurveNurbs>> {
-    let saved = cur.pos();
-    if cur.take_ident() == Some("nullbs") {
+    if cur.take_word("nullbs") {
         return Some(Nullable::Null);
     }
-    cur.set_pos(saved);
-    let pcurve = cur.take_pcurve_block()?;
-    Some(Nullable::Value(pcurve))
+    cur.take_pcurve_block().map(Nullable::Value)
 }
 
 pub(super) fn g2_side(cur: &mut Cur<'_>) -> Option<EmbeddedG2Side> {
@@ -756,7 +753,7 @@ fn g2_blend_spl_sur(
     let (_, name, scope) = toks::find_owned_subtype_scope(toks, &names)?;
     let span = scope.tokens();
     let mut cur = Cur::at(span, 2);
-    if matches!(cur.peek(), Some(Token::Long(_))) {
+    if cur.at_revision() {
         (name == "g2_blend_spl_sur").then_some(())?;
         let revision = PositiveI64::new(cur.take_long()?)?;
         let leading_parameters = [cur.take_f64()?, cur.take_f64()?];
@@ -818,11 +815,9 @@ fn g2_blend_spl_sur(
     let first = g2_side(&mut cur)?;
     let singularity = cur.take_enum()?;
     let first_shape = if cur.peek().is_some_and(Token::is_payload_ident) {
-        let saved = cur.pos();
-        if cur.take_ident() == Some("nullbs") {
+        if cur.take_word("nullbs") {
             EmbeddedG2FirstShape::Full(None)
         } else {
-            cur.set_pos(saved);
             let surface = cur.take_surface_block()?;
             EmbeddedG2FirstShape::Full(Some((
                 surface,
@@ -2112,7 +2107,7 @@ fn loft_spl_sur(
     let (_, name, scope) = toks::find_owned_subtype_scope(toks, &names)?;
     let span = scope.tokens();
     let mut cur = Cur::at(span, 2);
-    if matches!(cur.peek(), Some(Token::Long(_))) && name == "loft_spl_sur" {
+    if cur.at_revision() && name == "loft_spl_sur" {
         if let Some(decoded) = revision_loft(ctx, span, cur.pos(), resolver) {
             return Some(decoded);
         }
@@ -2191,11 +2186,9 @@ fn revision_cl_scale(
         };
         profile.push(EmbeddedLoftProfileMember { curve, data });
     }
-    let saved = cur.pos();
-    let path_curve = if cur.take_ident() == Some("null_curve") {
+    let path_curve = if cur.take_word("null_curve") {
         None
     } else {
-        cur.set_pos(saved);
         let (curve, endpoints) = bounded_base_nurbs(cur, table)?;
         Some(EmbeddedRevisionLoftPathCurve {
             geometry: curve,
@@ -2329,7 +2322,7 @@ fn compound_loft_spl_sur(
     let (_, _, scope) = toks::find_owned_subtype_scope(toks, &["cl_loft_spl_sur"])?;
     let span = scope.tokens();
     let mut cur = Cur::at(span, 2);
-    if matches!(cur.peek(), Some(Token::Long(_))) {
+    if cur.at_revision() {
         return revision_compound_loft(ctx, span, resolver);
     }
     cur.take_surface_block()?;
@@ -2340,7 +2333,7 @@ fn compound_loft_spl_sur(
         compound_loft_scale(&mut cur)?.value(),
         compound_loft_scale(&mut cur)?.value(),
     ]);
-    let fifth_scale = if matches!(cur.peek(), Some(Token::Long(_))) {
+    let fifth_scale = if cur.at_revision() {
         compound_loft_scale(&mut cur)?.value().map(Box::new)
     } else {
         None
@@ -2755,11 +2748,9 @@ fn revision_skin_entry(
     for _ in 0..member_count {
         members.push(revision_skin_member(cur, table, asm_extension_present)?);
     }
-    let saved = cur.pos();
-    let (path, path_endpoints) = if cur.take_ident() == Some("null_curve") {
+    let (path, path_endpoints) = if cur.take_word("null_curve") {
         (None, [None, None])
     } else {
-        cur.set_pos(saved);
         let (curve, endpoints) = bounded_base_nurbs(cur, table)?;
         (Some(curve), endpoints)
     };
@@ -2869,7 +2860,7 @@ fn skin_spl_sur(
         )));
     }
     let mut cur = Cur::at(span, 2);
-    if matches!(cur.peek(), Some(Token::Long(_))) {
+    if cur.at_revision() {
         let table = resolver?;
         return revision_skin_spl_sur(ctx, &mut cur, table);
     }
@@ -3123,7 +3114,7 @@ fn sweep_spl_sur(
     let (_, name, scope) = toks::find_owned_subtype_scope(toks, &names)?;
     let span = scope.tokens();
     let mut cur = Cur::at(span, 2);
-    if matches!(cur.peek(), Some(Token::Long(_))) {
+    if cur.at_revision() {
         (name == "sweep_sur").then_some(())?;
         return revision_sweep_sur(ctx, span, cur.pos(), resolver?);
     }
@@ -3181,7 +3172,7 @@ fn sweep_spl_sur(
             point[2] * LEN_TO_MM,
         );
         let directions: [_; 3] = take_vectors(&mut cur)?;
-        if matches!(cur.peek(), Some(Token::Long(_))) {
+        if cur.at_revision() {
             let branch = cur.take_long()?;
             let trajectory_flag = cur.take_bool()?;
             let path = cur.take_curve_block()?;
@@ -3494,7 +3485,7 @@ fn taper_spl_sur(
         .find_map(|(candidate, kind)| (*candidate == name).then_some(*kind))?;
     let span = scope.tokens();
     let mut cur = Cur::at(span, 2);
-    if matches!(cur.peek(), Some(Token::Long(_))) {
+    if cur.at_revision() {
         (name == "ortho_spl_sur").then_some(())?;
         let table = resolver?;
         let revision = PositiveI64::new(cur.take_long()?)?;
@@ -3716,7 +3707,7 @@ fn off_spl_sur(
     let modern = name == "off_spl_sur";
     let span = scope.tokens();
     let mut cur = Cur::at(span, 2);
-    if matches!(cur.peek(), Some(Token::Long(_))) {
+    if cur.at_revision() {
         modern.then_some(())?;
         let table = resolver?;
         let revision = PositiveI64::new(cur.take_long()?)?;
@@ -3830,7 +3821,7 @@ fn rot_spl_sur(
     let (_, name, scope) = toks::find_owned_subtype_scope(toks, &names)?;
     let span = scope.tokens();
     let mut cur = Cur::at(span, 2);
-    if matches!(cur.peek(), Some(Token::Long(_))) {
+    if cur.at_revision() {
         (name == "rot_spl_sur").then_some(())?;
         let revision = PositiveI64::new(cur.take_long()?)?;
         let table = resolver?;
@@ -3885,14 +3876,7 @@ fn rot_spl_sur(
             },
         ));
     }
-    if matches!(
-        cur.peek(),
-        Some(Token::Ident(kind))
-            if matches!(
-                kind.as_str(),
-                "straight" | "ellipse" | "intcurve" | "degenerate_curve"
-            )
-    ) {
+    if at_named_base_curve(&cur) {
         let table = resolver?;
         let (profile, profile_endpoints) = take_bounded_base_curve(&mut cur)?;
         let profile = profile.geometry(profile_endpoints, table)?;
@@ -3971,7 +3955,7 @@ fn sum_spl_sur(
     let (_, name, scope) = toks::find_owned_subtype_scope(toks, &names)?;
     let span = scope.tokens();
     let mut cur = Cur::at(span, 2);
-    if matches!(cur.peek(), Some(Token::Long(_))) {
+    if cur.at_revision() {
         (name == "sum_spl_sur").then_some(())?;
         let revision = PositiveI64::new(cur.take_long()?)?;
         let table = resolver?;
@@ -4009,14 +3993,7 @@ fn sum_spl_sur(
             },
         ));
     }
-    if matches!(
-        cur.peek(),
-        Some(Token::Ident(kind))
-            if matches!(
-                kind.as_str(),
-                "straight" | "ellipse" | "intcurve" | "degenerate_curve"
-            )
-    ) {
+    if at_named_base_curve(&cur) {
         let table = resolver?;
         let first = take_bounded_base_curve(&mut cur)?;
         let second = take_bounded_base_curve(&mut cur)?;
@@ -4111,7 +4088,7 @@ fn exact_spl_sur(toks: &[Token]) -> Option<DecodedProceduralSurface> {
     let (_, name, scope) = toks::find_owned_subtype_scope(toks, &names)?;
     let span = scope.tokens();
     let mut cur = Cur::at(span, 2);
-    if matches!(cur.peek(), Some(Token::Long(_))) {
+    if cur.at_revision() {
         (name == "exact_spl_sur").then_some(())?;
         let revision = PositiveI64::new(cur.take_long()?)?;
         let RevisionSurfaceTail {
@@ -4232,7 +4209,7 @@ fn t_spl_sur(
     let span = scope.tokens();
     let mut cur = Cur::at(span, 2);
     let (layout, type_code);
-    if matches!(cur.peek(), Some(Token::Long(_))) {
+    if cur.at_revision() {
         let revision = PositiveI64::new(cur.take_long()?)?;
         let RevisionSurfaceTail {
             cache,
@@ -4452,7 +4429,7 @@ fn defm_spl_sur(toks: &[Token]) -> Option<DecodedProceduralSurface> {
     let (_, _, scope) = toks::find_owned_subtype_scope(toks, &names)?;
     let span = scope.tokens();
     let mut cur = Cur::at(span, 2);
-    let (support, revision_form_head) = if matches!(cur.peek(), Some(Token::Long(_))) {
+    let (support, revision_form_head) = if cur.at_revision() {
         let revision = PositiveI64::new(cur.take_long()?)?;
         let (StoredSupport::Carrier(support), support_bounds) = take_bounded_support(&mut cur)?
         else {
@@ -4523,9 +4500,7 @@ fn defm_spl_sur(toks: &[Token]) -> Option<DecodedProceduralSurface> {
             let native_id = cur.take_long()?;
             let flag = cur.take_bool()?;
             let first_parameter = cur.take_f64()?;
-            let version_value = matches!(cur.peek(), Some(Token::Long(_)))
-                .then(|| cur.take_long())
-                .flatten();
+            let version_value = cur.at_revision().then(|| cur.take_long()).flatten();
             let second_parameter = cur.take_f64()?;
             let curve = cur.take_curve_block()?;
             let frames = Box::new([

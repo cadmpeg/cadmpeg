@@ -223,7 +223,7 @@ fn an_intersection_without_an_asm_record_omits_that_record() {
     assert!(wire["context"].get("discontinuities").is_none());
     let stated = ProceduralCurveDefinition::Intersection {
         context,
-        asm: Some(IntersectionAsm {
+        asm: Some(IntersectionAsm::ContextFirst {
             discontinuity_flag: false,
         }),
         cache: None,
@@ -235,6 +235,70 @@ fn an_intersection_without_an_asm_record_omits_that_record() {
         .unwrap_err()
         .to_string();
     assert!(error.contains("asm"), "{error}");
+}
+
+#[test]
+fn a_cache_first_intersection_states_its_tolerance_once_and_reverses_its_bounds() {
+    use crate::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
+    use crate::geometry::legacy_cache::{FitTolerance, LegacyCache};
+    use crate::geometry::procedural_curves::IntersectionAsm;
+    use crate::geometry::revision_forms::RevisionCacheForm;
+    use crate::geometry::surface_curves::CacheFirstCurveForm;
+    use crate::scalar::PositiveI64;
+
+    let form = CacheFirstCurveForm {
+        revision: PositiveI64::new(3).unwrap(),
+        cache: RevisionCacheForm::SolvedCache {
+            fit_tolerance: FitTolerance::try_new(0.5).unwrap(),
+        },
+        support_bounds: [[None; 4]; 2],
+        solved_range: [Some(0.25), None],
+        extension: 2,
+    };
+    let mut definition = ProceduralCurveDefinition::Intersection {
+        context: IntcurveSupportContext::try_new(
+            std::array::from_fn(|_| IntcurveSupportSide {
+                surface: None,
+                pcurve: None,
+            }),
+            [0.25, 1.0],
+            std::array::from_fn(|_| Vec::new()),
+        )
+        .unwrap(),
+        asm: IntersectionAsm::cache_first(form),
+        cache: None,
+    };
+    assert_eq!(definition.cache_fit_tolerance().unwrap().get(), 0.5);
+    assert!(definition
+        .set_legacy_cache(LegacyCache::try_new(0.75).unwrap())
+        .is_err());
+    definition
+        .set_cache_fit_tolerance(Some(FitTolerance::try_new(0.75).unwrap()))
+        .unwrap();
+    assert!(definition.legacy_cache().is_none());
+
+    let mut wire = json::to_value(&definition).unwrap();
+    assert_eq!(
+        json::from_value::<ProceduralCurveDefinition>(wire.clone()).unwrap(),
+        definition
+    );
+    wire["cache"] = cadmpeg_core::json!({"fit_tolerance": 0.75});
+    let error = json::from_value::<ProceduralCurveDefinition>(wire)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("cache-first form"), "{error}");
+
+    definition.reverse_support_contexts().unwrap();
+    let ProceduralCurveDefinition::Intersection {
+        context,
+        asm: Some(IntersectionAsm::CacheFirst { form }),
+        ..
+    } = definition
+    else {
+        panic!("a cache-first intersection")
+    };
+    assert_eq!(context.parameter_range().endpoints(), [-1.0, -0.25]);
+    assert_eq!(form.to_raw().solved_range, [None, Some(-0.25)]);
 }
 
 #[test]

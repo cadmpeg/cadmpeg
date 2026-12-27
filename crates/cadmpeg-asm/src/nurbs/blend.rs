@@ -52,7 +52,7 @@ pub(super) fn cyl_spl_sur(
     // and ends with the shared revision-gated surface tail, so its cache is
     // located by parsing that tail. The compact layout has no tail: its optional
     // final surface cache is the last surface block in the scope.
-    if matches!(cur.peek(), Some(Token::Long(_))) {
+    if cur.at_revision() {
         let revision = PositiveI64::new(cur.take_long()?)?;
         let table = resolver?;
         // The stored sense belongs to the surface form, so the directrix keeps
@@ -65,11 +65,9 @@ pub(super) fn cyl_spl_sur(
             return None;
         };
         let directrix = owned_curve_cache_resolving_refs(directrix, table)?;
-        let start = cur.take_optional_range_value()?.value();
-        let end = cur.take_optional_range_value()?.value();
-        let interval = match (start, end) {
-            (Some(start), Some(end)) => [start, end],
-            (None, None) => {
+        let interval = match cur.take_optional_range()? {
+            [Some(start), Some(end)] => [start, end],
+            [None, None] => {
                 let [low, high] = nurbs_curve_parameter_domain(&directrix)?;
                 if directrix_sense {
                     [-high, -low]
@@ -239,11 +237,9 @@ fn read_rolling_ball_side(
         SupportRead::Null => (Some(Nullable::Null), None),
         SupportRead::Uncached => (None, None),
     };
-    let saved = cur.pos();
-    let curve = if cur.take_ident() == Some("null_curve") {
+    let curve = if cur.take_word("null_curve") {
         Some(None)
     } else {
-        cur.set_pos(saved);
         propagate_resource!(read_rolling_ball_curve(cur, caches)?).map(Some)
     };
     let pcurve = take_support_pcurve(cur, chart)?.value();
@@ -436,12 +432,7 @@ pub(super) fn rolling_ball_third_side(cur: &mut Cur<'_>) -> Option<EmbeddedRolli
 }
 
 fn blend_value_name<'a>(cur: &mut Cur<'a>) -> Option<&'a str> {
-    let saved = cur.pos();
-    if let Some(value) = cur.take_str() {
-        return Some(value);
-    }
-    cur.set_pos(saved);
-    cur.take_ident()
+    cur.take_str().or_else(|| cur.take_ident())
 }
 
 fn radius_function_geometry(
@@ -476,7 +467,7 @@ fn variable_blend_value(
         return None;
     }
     let name = blend_value_name(cur)?;
-    let discriminator = if matches!(cur.peek(), Some(Token::Long(_))) {
+    let discriminator = if cur.at_revision() {
         cur.take_long()?
     } else {
         1
@@ -702,11 +693,9 @@ pub(super) fn var_blend_spl_sur(
         tail_flag,
     } = revision_surface_tail(&mut cur)?;
     let tail_extensions = [cur.take_long()?, cur.take_long()?, cur.take_long()?];
-    let saved = cur.pos();
-    let secondary_curve = if cur.take_ident() == Some("null_curve") {
+    let secondary_curve = if cur.take_word("null_curve") {
         Some(None)
     } else {
-        cur.set_pos(saved);
         propagate_resource!(read_rolling_ball_curve(&mut cur, caches)?).map(Some)
     };
     let convexity = if cur.take_bool()? {
@@ -721,13 +710,10 @@ pub(super) fn var_blend_spl_sur(
     };
     let post_range = cur.take_optional_range()?;
     let post_pcurve = nullable_embedded_pcurve(&mut cur)?.value();
-    let saved = cur.pos();
-    let post_curve = if cur.take_ident() == Some("nullbs") {
+    let post_curve = if cur.take_word("nullbs") {
         None
     } else {
-        cur.set_pos(saved);
-        let post = cur.take_curve_block()?;
-        Some(post)
+        Some(cur.take_curve_block()?)
     };
     cur.at_scope_end().then_some(())?;
     let cache = match cache.into_form()? {

@@ -179,3 +179,32 @@ pub(crate) fn tokens(text: &str) -> Vec<Token> {
         })
         .collect()
 }
+
+/// The payload bytes that store `tokens`.
+#[cfg(test)]
+pub(crate) fn token_bytes(tokens: &[Token], width: RefWidth) -> Vec<u8> {
+    use super::carrier::put_int;
+
+    let mut bytes = Vec::new();
+    for token in tokens {
+        let mut put = |tag: u8, payload: &[u8]| {
+            bytes.push(tag);
+            bytes.extend_from_slice(payload);
+        };
+        match token {
+            Token::True => put(0x0a, &[]),
+            Token::False => put(0x0b, &[]),
+            Token::SubtypeOpen => put(0x0f, &[]),
+            Token::SubtypeClose => put(0x10, &[]),
+            Token::Double(value) => put(0x06, &value.to_le_bytes()),
+            Token::Ident(name) => {
+                put(0x0d, &[u8::try_from(name.len()).expect("a short name")]);
+                bytes.extend_from_slice(name.as_bytes());
+            }
+            Token::Long(value) => put_int(&mut bytes, width, 0x04, *value),
+            Token::Enum(value) => put_int(&mut bytes, width, 0x15, *value),
+            other => panic!("no byte form for {other:?}"),
+        }
+    }
+    bytes
+}
