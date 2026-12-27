@@ -12,7 +12,7 @@ use super::super::intersection::{coordinate_roundoff, ROUNDOFF};
 use super::super::selection::{Picked, Profile as Selected};
 use super::super::sketch::{self, SolvedEntity, SolvedGeometry, SolvedSketch};
 use super::super::{features, rows, text, Mapping};
-use super::{cross, sub, unit, vector, State};
+use super::{cross, dot, sub, unit, vector, State};
 
 const WORK_LIMIT: usize = 1_000_000;
 
@@ -29,10 +29,6 @@ fn charge(work: &mut usize, cost: Option<usize>) -> Mapping<()> {
 
 fn profile_cost(corners: usize) -> Option<usize> {
     corners.checked_mul(corners)?.checked_mul(2)
-}
-
-fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
-    a.into_iter().zip(b).map(|(a, b)| a * b).sum()
 }
 
 fn along([x, y, z]: [f64; 3], amount: f64, [dx, dy, dz]: [f64; 3]) -> [f64; 3] {
