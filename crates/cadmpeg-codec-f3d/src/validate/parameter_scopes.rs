@@ -740,62 +740,21 @@ pub(super) fn validate_parameter_scopes(
                 let generation = design::assembly::AssemblyScopeGeneration::for_scope(scope);
                 let operand_frame_variant = generation.operand_frame_variant();
                 let compact_as_built = design::assembly::compact_placement_as_built_scope(scope);
-                let variable_reference = !compact_as_built
-                    && !design::assembly::rigid_as_built_scope(scope)
-                    && design::assembly::variable_reference_assembly_generation(
-                        scope.class_tag.as_str(),
-                        scope.paired_class_tag.as_str(),
-                    );
-                let compact_frames = matches!(
-                    operand_frame_variant,
-                    Some(design::assembly::AssemblyOperandFrameVariant::Compact)
-                );
-                let axial_frames = matches!(
-                    operand_frame_variant,
-                    Some(design::assembly::AssemblyOperandFrameVariant::Axial)
-                );
-                let wide_frames = matches!(
-                    operand_frame_variant,
-                    Some(design::assembly::AssemblyOperandFrameVariant::Wide)
-                );
-                let compact_wide_frames = matches!(
-                    operand_frame_variant,
-                    Some(design::assembly::AssemblyOperandFrameVariant::CompactWide)
-                );
+                let variable_reference = operand_frame_variant
+                    == Some(design::assembly::AssemblyOperandFrameVariant::VariableReference);
+                let axial_frames = operand_frame_variant
+                    == Some(design::assembly::AssemblyOperandFrameVariant::Axial);
+                let wide_family = operand_frame_variant
+                    .is_some_and(design::assembly::AssemblyOperandFrameVariant::is_wide_family);
                 let wide_as_built = design::assembly::wide_as_built_scope(scope);
                 let rigid_as_built = design::assembly::rigid_as_built_scope(scope);
                 let as_built_frames = scope.kind()
                     == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::AsBuilt
                     && (scope.frame_length() == 399 || wide_as_built || compact_as_built);
-                let as_built_421_generation = design::assembly::legacy_as_built_421_generation(
-                    scope.frame_length(),
-                    scope.class_tag.as_str(),
-                    scope.paired_class_tag.as_str(),
-                );
+                let as_built_421_generation =
+                    design::assembly::LegacyAsBuilt421Generation::for_scope(scope);
                 let as_built_421 = as_built_421_generation.is_some();
                 let operand_paths = alignment.operand_path_refs();
-                let wide_family_offsets = operand_frame_variant
-                    .and_then(crate::design::decode::scopes::wide_family_frame_offsets);
-                let frame_reference_offsets =
-                    if let Some([first, _, second, _]) = wide_family_offsets {
-                        [u64_from_index(first + 1), u64_from_index(second + 1)]
-                    } else if axial_frames {
-                        [29, 168]
-                    } else if compact_frames {
-                        [25, 165]
-                    } else {
-                        [29, 169]
-                    };
-                let frame_transform_offsets =
-                    if let Some([_, first, _, second]) = wide_family_offsets {
-                        [u64_from_index(first), u64_from_index(second)]
-                    } else if axial_frames {
-                        [39, 178]
-                    } else if compact_frames {
-                        [36, 176]
-                    } else {
-                        [40, 180]
-                    };
                 let assembly_owner_count = scope_owners
                     .clone()
                     .filter(|owner| {
@@ -845,14 +804,15 @@ pub(super) fn validate_parameter_scopes(
                                         )
                                     })
                                 } else {
-                                    Some(frame.reference_offset)
-                                        == scope
-                                            .byte_offset()
-                                            .checked_add(frame_reference_offsets[ordinal])
-                                        && Some(frame.transform_offset)
-                                            == scope
-                                                .byte_offset()
-                                                .checked_add(frame_transform_offsets[ordinal])
+                                    operand_frame_variant.is_some_and(|variant| {
+                                        let offsets = variant.frame_offsets();
+                                        frame.reference_offset.checked_sub(scope.byte_offset())
+                                            == Some(u64_from_index(offsets[2 * ordinal] + 1))
+                                            && frame
+                                                .transform_offset
+                                                .checked_sub(scope.byte_offset())
+                                                == Some(u64_from_index(offsets[2 * ordinal + 1]))
+                                    })
                                 };
                                 let reference_exists = if as_built_frames {
                                     frame.reference_record_index != 0
@@ -915,9 +875,7 @@ pub(super) fn validate_parameter_scopes(
                                 let first_start = paths[0].link().locator_byte_offset;
                                 let second_start = paths[1].link().locator_byte_offset;
                                 let counted_wrapper = variable_reference || wide_as_built || compact_as_built
-                                    || operand_frame_variant.is_some_and(
-                                        design::assembly::AssemblyOperandFrameVariant::is_wide_family,
-                                    );
+                                    || wide_family;
                                 let envelope_ends = paths.each_ref().map(|path| {
                                     let link = path.link();
                                     let skipped_index = design::assembly::path_has_wrapper_gap(
@@ -1141,7 +1099,7 @@ pub(super) fn validate_parameter_scopes(
                                 .take(2)
                                 .eq(limit_reference_indices.iter())
                     })
-                } else if wide_frames || compact_wide_frames {
+                } else if wide_family {
                     scope
                         .reference_members()
                         .values()

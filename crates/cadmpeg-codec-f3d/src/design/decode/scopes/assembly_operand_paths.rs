@@ -291,16 +291,13 @@ fn exact_assembly_operand_path_envelope(
     let position = super::position::registered(scope, stream_types);
     let compact_as_built = crate::design::assembly::compact_placement_as_built_scope(scope);
     let rigid_as_built = crate::design::assembly::rigid_as_built_scope(scope);
+    let operand_frame_variant =
+        crate::design::assembly::AssemblyScopeGeneration::for_scope(scope).operand_frame_variant();
     let variable_reference = position.is_none()
-        && !compact_as_built
         && !super::assembly_v3::registered(scope, stream_types)
-        && !rigid_as_built
-        && crate::design::assembly::variable_reference_assembly_generation(
-            scope.class_tag.as_str(),
-            scope.paired_class_tag.as_str(),
-        );
-    let wide_family = crate::design::assembly::AssemblyScopeGeneration::for_scope(scope)
-        .operand_frame_variant()
+        && operand_frame_variant
+            == Some(crate::design::assembly::AssemblyOperandFrameVariant::VariableReference);
+    let wide_family = operand_frame_variant
         .is_some_and(crate::design::assembly::AssemblyOperandFrameVariant::is_wide_family)
         || crate::design::assembly::wide_as_built_scope(scope);
     let registered_locator = stream_types

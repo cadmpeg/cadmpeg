@@ -9,7 +9,7 @@ use super::assembly_alignment::{
 use super::assembly_operand_paths::exact_assembly_operand_paths;
 use super::shared_frames::{exact_indexed_header_at, rigid_transform_at};
 use crate::design::assembly::{
-    path_has_wrapper_gap, variable_reference_assembly_generation, AssemblyScopeGeneration,
+    path_has_wrapper_gap, AssemblyOperandFrameVariant, AssemblyScopeGeneration,
 };
 use crate::design::decode::joint_motion::JOINT_TYPE_GUID;
 use crate::design::decode::meta::StreamTypes;
@@ -165,7 +165,7 @@ pub(super) fn fixed_layout_losses(
     motion.into_iter().chain(paths).collect()
 }
 
-/// Whether the fixed layout of a 627-, 633-, 637-, 692- or 732-byte version-3
+/// Whether the fixed standard or compact layout of a version-3
 /// `scope` also reads it, with the same `alignment_owners` and the operand
 /// `paths` at `locators`. A path whose wrapper skips an index has no fixed
 /// layout.
@@ -179,10 +179,9 @@ fn fixed_layout_reads(
 ) -> bool {
     let layout = AssemblyScopeGeneration::for_scope(scope);
     version(scope, types) == Some(3)
-        && matches!(scope.frame_length(), 627 | 633 | 637 | 692 | 732)
-        && !variable_reference_assembly_generation(
-            scope.class_tag.as_str(),
-            scope.paired_class_tag.as_str(),
+        && matches!(
+            layout.operand_frame_variant(),
+            Some(AssemblyOperandFrameVariant::Standard | AssemblyOperandFrameVariant::Compact)
         )
         && layout.operand_path_locator_offsets() == Some(locators)
         && contiguous_scope_owners(scope, owners).is_some_and(|lanes| {

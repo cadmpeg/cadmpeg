@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact legacy class 383, 388 and 412 assembly operand paths.
 
-use cadmpeg_core::decode::{index_from_u32, u64_from_index};
+use cadmpeg_core::decode::index_from_u32;
 
 use super::assembly_operand_paths::{
     envelope_search_start, path_locator_body, separate_envelopes, unique_envelope,
@@ -36,11 +36,7 @@ pub(super) fn exact_legacy_class_388_scope(
     bytes: &[u8],
     scope: &DesignParameterScope,
 ) -> Option<()> {
-    if scope.class_tag.as_str() != "388"
-        || scope.paired_class_tag.as_str() != "266"
-        || scope.frame_length() != u64_from_index(class_388_assemble::LEN)
-        || scope.reference_members().len()
-            != index_from_u32(class_388_assemble::REFERENCE_COUNT_VALUE)
+    if scope.reference_members().len() != index_from_u32(class_388_assemble::REFERENCE_COUNT_VALUE)
     {
         return None;
     }
@@ -197,12 +193,7 @@ pub(super) fn exact_legacy_class_383_operand_paths(
     scope: &DesignParameterScope,
     frames: &[DesignAssemblyOperandFrame; 2],
 ) -> Option<[DesignAssemblyOperandPath; 2]> {
-    if !crate::design::assembly::legacy_class_383_258_scope(
-        scope.frame_length(),
-        scope.class_tag.as_str(),
-        scope.paired_class_tag.as_str(),
-    ) || scope.reference_members().len() != 38
-    {
+    if scope.reference_members().len() != 38 {
         return None;
     }
     let [first, second] = CLASS_383_OPERAND_SPECS;
@@ -488,16 +479,7 @@ pub(super) fn exact_legacy_class_388_operand_paths(
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
 ) -> Option<[DesignAssemblyOperandPath; 2]> {
-    if !matches!(
-        crate::design::assembly::AssemblyScopeGeneration::new(
-            scope.frame_length(),
-            scope.class_tag.as_str(),
-            scope.paired_class_tag.as_str()
-        )
-        .operand_frame_variant(),
-        Some(crate::design::assembly::AssemblyOperandFrameVariant::LegacyClass388)
-    ) || scope.reference_members().len()
-        != index_from_u32(class_388_assemble::REFERENCE_COUNT_VALUE)
+    if scope.reference_members().len() != index_from_u32(class_388_assemble::REFERENCE_COUNT_VALUE)
     {
         return None;
     }

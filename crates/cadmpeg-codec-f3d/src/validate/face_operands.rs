@@ -541,13 +541,7 @@ pub(super) fn validate_face_operands<'a>(
                                 records::recipes::ConstructionRecipeKind::Face
                                 | records::recipes::ConstructionRecipeKind::BoundedFace),
                             Some(design::DesignFeatureFamily::Assemble)
-                                if scope.kind()
-                                    == cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::AsBuilt
-                                    && design::assembly::legacy_as_built_421_generation(
-                                        scope.frame_length(),
-                                        scope.class_tag.as_str(),
-                                        scope.paired_class_tag.as_str(),
-                                    )
+                                if design::assembly::LegacyAsBuilt421Generation::for_scope(scope)
                                     .is_some() =>
                             {
                                 matches!(
