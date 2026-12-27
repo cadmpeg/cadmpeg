@@ -573,8 +573,8 @@ fn an_unread_second_direction_keeps_the_first_and_charges() {
         ),
     ] {
         let result = decoded(&Parts {
-            slots,
             surface_slots,
+            slots,
             ..Parts::default()
         });
         assert_eq!(surface_extrusion(&result).1, expected);
