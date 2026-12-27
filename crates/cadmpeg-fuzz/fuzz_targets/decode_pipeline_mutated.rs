@@ -45,6 +45,8 @@ use cadmpeg_codec_nx::NxCodec;
 use cadmpeg_codec_onshape::OnshapeCodec;
 #[cfg(feature = "plasticity")]
 use cadmpeg_codec_plasticity::PlasticityCodec;
+#[cfg(feature = "pln")]
+use cadmpeg_codec_pln::PlnCodec;
 #[cfg(feature = "prc")]
 use cadmpeg_codec_prc::PrcCodec;
 #[cfg(feature = "pvz")]
@@ -185,6 +187,8 @@ fuzz_target!(|data: &[u8]| {
         Box::new(ScdocCodec),
         #[cfg(feature = "dxf")]
         Box::new(DxfCodec),
+        #[cfg(feature = "pln")]
+        Box::new(PlnCodec),
         #[cfg(feature = "xt")]
         Box::new(XtCodec),
         #[cfg(feature = "jt")]
