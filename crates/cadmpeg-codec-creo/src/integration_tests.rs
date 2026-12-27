@@ -698,13 +698,28 @@ fn floating_cylinder_instances_share_bounded_frame_admission() {
 
 #[test]
 fn a_complete_rotation_frame_wins_over_a_coordinate_axis_frame() {
-    let half = [0x41, 0xe0, 0, 0, 0, 0, 0, 0];
+    use crate::surface::cylinder_frame_readers::{
+        bounded_rotation_cylinder_frame, bounded_rotation_envelope,
+    };
+    let mut envelope = vec![0x18, 0x41, 0xe0, 0, 0, 0, 0, 0, 0, 0x12, 0x2f, 0x10, 0];
+    // The outline is 2^-13 off the patch, so the row has no complete-row reading.
+    envelope.extend([0x41, 0x20, 0, 0, 0, 0, 0, 0, 0x18]);
+    envelope.extend([0x41, 0xe0, 0, 0, 0, 0, 0, 0]);
+    envelope.extend([0x2f, 0, 0, 0x2f, 0, 0, 0x2f, 0x10, 0]);
+    let (bounds, corners, _) =
+        bounded_rotation_envelope(&envelope, &crate::scalar::ScalarCache::default())
+            .expect("coordinate-axis envelope");
+    let identity = cadmpeg_ir::units::FiniteVector::new([
+        1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0,
+    ])
+    .expect("finite frame");
+    let coordinate_axis = bounded_rotation_cylinder_frame(bounds, corners, identity, 2.0)
+        .expect("coordinate-axis frame");
+    assert_eq!(coordinate_axis.length().expect("bounded frame").get(), 4.5);
+
     let mut payload = b"srf_array\0\xf8\x01".to_vec();
-    payload.extend([9, 0x24, 4, 0xf6, 0, 0, 0x18]);
-    payload.extend(half);
-    payload.extend([0x12, 0x2f, 0x10, 0, 0x18, 0x18]);
-    payload.extend(half);
-    payload.extend([0x2f, 0, 0, 0x2f, 0, 0, 0x2f, 0x10, 0]);
+    payload.extend([9, 0x24, 4, 0xf6, 0, 0]);
+    payload.extend(envelope);
     payload.extend(b"\xe0\x00srf_prim_ptr(cylinder)\0\xe3\xe0\x02local_sys\0\xf9\x04\x03");
     payload.extend([0x0f, 0x18, 0x19, 0x80, 0, 0, 0, 0, 0, 0]);
     payload.extend([0x18, 0x0f, 0x18]);
