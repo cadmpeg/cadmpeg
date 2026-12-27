@@ -632,13 +632,19 @@ fn patch_asm_geometry(
                 let (ratio_offset, old_ratio) =
                     asm_edits.required_payload_double(bytes, record, field_indices[3])?;
                 let major = major_radius / LEN_TO_MM;
+                // A negative ratio stores the opposite of the carrier normal.
+                let turn = if old_ratio.is_sign_negative() {
+                    -1.0
+                } else {
+                    1.0
+                };
                 for (offset, values) in fields.iter().zip([
                     [
                         center.x / LEN_TO_MM,
                         center.y / LEN_TO_MM,
                         center.z / LEN_TO_MM,
                     ],
-                    [axis.x, axis.y, axis.z],
+                    [axis.x, axis.y, axis.z].map(|component| component * turn),
                     [
                         direction.x * major,
                         direction.y * major,
@@ -650,13 +656,8 @@ fn patch_asm_geometry(
                         AsmEditSet::patch_f64_payload(bytes, at, value)?;
                     }
                 }
-                let ratio = minor_radius / major_radius;
-                let signed_ratio = if old_ratio.is_sign_negative() {
-                    -ratio
-                } else {
-                    ratio
-                };
-                AsmEditSet::patch_f64_payload(bytes, ratio_offset + 1, signed_ratio)?;
+                let ratio = turn * minor_radius / major_radius;
+                AsmEditSet::patch_f64_payload(bytes, ratio_offset + 1, ratio)?;
             }
         } else if record.head() == "plane" {
             if let Some((origin, normal, u_axis)) = planes.get(&id) {

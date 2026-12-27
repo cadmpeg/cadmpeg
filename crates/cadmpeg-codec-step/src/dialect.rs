@@ -503,6 +503,12 @@ impl StepSchema {
         !matches!(self, Self::Ap203Edition1)
     }
 
+    /// Whether the schema defines `context_dependent_over_riding_styled_item`
+    /// for occurrence-scoped style overrides.
+    pub(crate) const fn supports_occurrence_style_overrides(self) -> bool {
+        !matches!(self, Self::Ap203Edition1)
+    }
+
     /// Whether the schema holds `document_file` and the assignments that link
     /// an external file to product data.
     pub(crate) const fn supports_external_files(self) -> bool {

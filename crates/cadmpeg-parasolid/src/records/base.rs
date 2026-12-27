@@ -2,6 +2,7 @@
 
 use super::{AssumedFieldLists, BaseVersion, BorrowedField, DataType, SchemaPlan};
 
+mod pre11004;
 mod v16100;
 mod v26105;
 mod v30000;
@@ -12,6 +13,10 @@ pub(super) fn assumed_fields(
     kind: u16,
 ) -> Option<&'static [BorrowedField<'static>]> {
     match lists {
+        AssumedFieldLists::V7007 => pre11004::fields_7007(kind),
+        AssumedFieldLists::V9003 => pre11004::fields_9003(kind),
+        AssumedFieldLists::V9008 => pre11004::fields_9008(kind),
+        AssumedFieldLists::V10004 => pre11004::fields_10004(kind),
         AssumedFieldLists::V11004 => fields(BaseVersion::V11004, kind),
         AssumedFieldLists::V16100 => v16100::fields(kind),
         AssumedFieldLists::V26105 => v26105::fields(kind),
@@ -22,6 +27,11 @@ pub(super) fn assumed_fields(
 
 pub(super) fn assumes_any(lists: AssumedFieldLists, mut kinds: impl Iterator<Item = u16>) -> bool {
     match lists {
+        AssumedFieldLists::V7007 | AssumedFieldLists::V9003 => {
+            kinds.any(pre11004::assumes_9003_or_7007)
+        }
+        AssumedFieldLists::V9008 => kinds.any(pre11004::assumes_9008),
+        AssumedFieldLists::V10004 => kinds.any(pre11004::assumes_10004),
         AssumedFieldLists::V11004 | AssumedFieldLists::V16100 | AssumedFieldLists::V30100 => true,
         AssumedFieldLists::V26105 => kinds.any(v26105::assumes),
         AssumedFieldLists::V30000 => kinds.any(v30000::assumes),
@@ -30,7 +40,11 @@ pub(super) fn assumes_any(lists: AssumedFieldLists, mut kinds: impl Iterator<Ite
 
 pub(super) fn assumed_maximum(lists: AssumedFieldLists) -> u16 {
     match lists {
-        AssumedFieldLists::V11004 => maximum(BaseVersion::V11004),
+        AssumedFieldLists::V7007
+        | AssumedFieldLists::V9003
+        | AssumedFieldLists::V9008
+        | AssumedFieldLists::V10004
+        | AssumedFieldLists::V11004 => maximum(BaseVersion::V11004),
         AssumedFieldLists::V16100 => maximum(BaseVersion::V13006),
         AssumedFieldLists::V26105 => v26105::MAXIMUM,
         AssumedFieldLists::V30000 => v30000::MAXIMUM,
@@ -38,17 +52,31 @@ pub(super) fn assumed_maximum(lists: AssumedFieldLists) -> u16 {
     }
 }
 
+pub(super) fn matches_fields(expected: &[BorrowedField<'static>], plan: &SchemaPlan) -> bool {
+    plan.fields.len() == expected.len()
+        && plan.fields.iter().zip(expected).all(|(actual, base)| {
+            actual.name.as_str() == base.name
+                && actual.data_type == base.data_type
+                && actual.pointer_class == base.pointer_class
+                && actual.n_elements == base.n_elements
+                && actual.transmit == base.transmit
+        })
+}
+
+pub(super) fn has_pre11004_layout(plan: &SchemaPlan) -> bool {
+    let expected: &[BorrowedField<'static>] = match plan.kind {
+        12 if plan.fields.len() == pre11004::BODY_9008.len() => &pre11004::BODY_9008,
+        12 if plan.fields.len() == pre11004::BODY_7007.len() => &pre11004::BODY_7007,
+        17 => &pre11004::FIN,
+        70 => &pre11004::LIST_9003,
+        80 => &pre11004::ATTRIB_DEF,
+        _ => return false,
+    };
+    matches_fields(expected, plan)
+}
+
 pub(super) fn matches_base(version: BaseVersion, plan: &SchemaPlan) -> bool {
-    fields(version, plan.kind).is_some_and(|expected| {
-        plan.fields.len() == expected.len()
-            && plan.fields.iter().zip(expected).all(|(actual, base)| {
-                actual.name.as_str() == base.name
-                    && actual.data_type == base.data_type
-                    && actual.pointer_class == base.pointer_class
-                    && actual.n_elements == base.n_elements
-                    && actual.transmit == base.transmit
-            })
-    })
+    fields(version, plan.kind).is_some_and(|expected| matches_fields(expected, plan))
 }
 
 pub(super) fn fields(version: BaseVersion, kind: u16) -> Option<&'static [BorrowedField<'static>]> {
