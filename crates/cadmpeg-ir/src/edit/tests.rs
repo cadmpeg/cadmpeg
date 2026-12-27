@@ -1682,15 +1682,7 @@ fn removal_strips_the_names_that_mention_a_deleted_feature() {
 #[test]
 fn removal_keeps_a_pick_whose_name_mentions_the_deleted_feature() {
     let mut document = timeline();
-    let picked = Picked {
-        target: PickTarget::Entity(generated_by(2)),
-        context: None,
-        native: None,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
-    };
+    let picked = Picked::new(PickTarget::Entity(generated_by(2)));
     let lost = Measure {
         kind: MeasureKind::Length,
         of: MeasureTarget::Selection(Selection {

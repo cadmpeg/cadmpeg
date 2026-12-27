@@ -59,6 +59,8 @@ pub(super) struct Out {
     split_pieces: Vec<FeatureId>,
     /// The body moves whose stored rotation is not that of their angles.
     body_move_angles: Vec<FeatureId>,
+    /// The body moves whose mates do not tell the connector on a moved body.
+    body_mate_sides: Vec<FeatureId>,
     thin_corners: Vec<FeatureId>,
     /// The split lines whose projection is taken to run both ways.
     split_line_ways: Vec<FeatureId>,
@@ -362,6 +364,15 @@ impl Out {
                 "the angles that {} body moves store do not make the transform that they store, \
                  which the design states in place of turns: {}",
                 self.body_move_angles.len(),
+                NamedCount::of(features)
+            )));
+        }
+        if !self.body_mate_sides.is_empty() {
+            let features = self.body_mate_sides.iter();
+            notes.push(SldprtLossCode::DesignBodyMateSideAssumed.note(format!(
+                "{} body moves have a mate of which not exactly one entity is known to be on a \
+                 moved body. Assumed: the first entity of such a mate is on a moved body: {}",
+                self.body_mate_sides.len(),
                 NamedCount::of(features)
             )));
         }

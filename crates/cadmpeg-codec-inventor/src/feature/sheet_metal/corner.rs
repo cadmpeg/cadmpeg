@@ -10,6 +10,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Length, NonNegativeLength, PositiveLength};
 
 use super::{operands, projection, SheetMetalProperty};
+use crate::feature::edge_selection::historical::EdgeKey;
 use crate::{
     feature::{
         length_reference,
@@ -36,7 +37,7 @@ pub(crate) struct Operands {
     pub(crate) secondary_form: (i16, u16),
     pub(crate) corner_form: (i16, u16),
     pub(crate) raw_value: u32,
-    pub(crate) selection_sources: Vec<u32>,
+    pub(crate) selection_sources: Vec<EdgeKey>,
 }
 
 fn boolean(property: &PmDcFeatureProperty) -> Option<bool> {
@@ -363,7 +364,7 @@ pub(in crate::feature) fn project(
                 values
                     .selection_sources
                     .iter()
-                    .map(u32::to_string)
+                    .map(|key| key.source.to_string())
                     .collect::<Vec<_>>()
                     .join(","),
             ),
