@@ -3625,6 +3625,18 @@ pub(crate) fn historical_extrude_to_distance(
             })
         })
         .collect();
+    let axis_align = |direction: Vector3| {
+        let norm = direction.norm();
+        if norm > 0.0 {
+            (direction.x * sketch_normal.x
+                + direction.y * sketch_normal.y
+                + direction.z * sketch_normal.z)
+                .abs()
+                / norm
+        } else {
+            0.0
+        }
+    };
     for step in &step_indexes {
         for &pt_id in &step.transition.topology.points.inserted {
             if !end_points.contains(pt_id) {
@@ -3639,10 +3651,7 @@ pub(crate) fn historical_extrude_to_distance(
                 continue;
             }
             if let Some(ca) = step.curve_axes.first(curve_id) {
-                let align = ca.direction.x * sketch_normal.x
-                    + ca.direction.y * sketch_normal.y
-                    + ca.direction.z * sketch_normal.z;
-                if align.abs() > 0.98 {
+                if axis_align(ca.direction) > 0.98 {
                     update_best(&mut best, signed_dist(ca.origin));
                 }
             }
@@ -3652,10 +3661,7 @@ pub(crate) fn historical_extrude_to_distance(
                 continue;
             }
             if let Some(sp) = step.surface_planes.first(surf_id) {
-                let align = sp.normal.x * sketch_normal.x
-                    + sp.normal.y * sketch_normal.y
-                    + sp.normal.z * sketch_normal.z;
-                if align.abs() > 0.98 {
+                if axis_align(sp.normal) > 0.98 {
                     update_best(&mut best, signed_dist(sp.origin));
                 }
             }
@@ -3677,13 +3683,11 @@ pub(crate) fn historical_extrude_to_distance(
                     continue;
                 }
                 if let Some(ca) = step.curve_axes.first(curve_id) {
-                    let align = ca.direction.x * sketch_normal.x
-                        + ca.direction.y * sketch_normal.y
-                        + ca.direction.z * sketch_normal.z;
-                    if align.abs() > 0.35 {
+                    let align = axis_align(ca.direction);
+                    if align > 0.35 {
                         let d = signed_dist(ca.origin);
                         if d.abs() > 0.1 {
-                            let tan_theta = (1.0 - align * align).max(0.0).sqrt() / align.abs();
+                            let tan_theta = (1.0 - align * align).max(0.0).sqrt() / align;
                             let d_adj = d + d.signum() * max_cyl_r * tan_theta;
                             update_best(&mut best, d_adj);
                         }

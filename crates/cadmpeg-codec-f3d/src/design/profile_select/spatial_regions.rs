@@ -254,7 +254,7 @@ fn boundary_profile(frame: &SpatialFrame<'_>, named: &[&SpatialSketchEntity]) ->
         && boundary
             .iter()
             .all(|curve| named.iter().any(|member| traces(member, curve)));
-    exact.then(|| u32::try_from(index).ok()).flatten()
+    exact.then_some(index)
 }
 
 pub(super) fn distinct_profiles(frame: &SpatialFrame<'_>, candidates: &[u32]) -> Option<Vec<u32>> {

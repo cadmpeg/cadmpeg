@@ -1633,9 +1633,10 @@ fn transition_inserted_circle_exterior_holds_rectangular_hole() {
             ],
         ],
     );
-    let rect_sides: [(i64, &[(f64, f64, f64)]); 4] = [
+    type RectSide<'a> = (i64, &'a [(f64, f64, f64)]);
+    let rect_sides: [RectSide<'_>; 4] = [
         (
-            10,
+            1000,
             &[
                 (-2.0, -2.0, 0.0),
                 (2.0, -2.0, 0.0),
@@ -1644,7 +1645,7 @@ fn transition_inserted_circle_exterior_holds_rectangular_hole() {
             ],
         ),
         (
-            20,
+            1100,
             &[
                 (2.0, -2.0, 0.0),
                 (2.0, 2.0, 0.0),
@@ -1653,7 +1654,7 @@ fn transition_inserted_circle_exterior_holds_rectangular_hole() {
             ],
         ),
         (
-            30,
+            1200,
             &[
                 (2.0, 2.0, 0.0),
                 (-2.0, 2.0, 0.0),
@@ -1662,7 +1663,7 @@ fn transition_inserted_circle_exterior_holds_rectangular_hole() {
             ],
         ),
         (
-            40,
+            1300,
             &[
                 (-2.0, 2.0, 0.0),
                 (-2.0, -2.0, 0.0),
@@ -1672,11 +1673,10 @@ fn transition_inserted_circle_exterior_holds_rectangular_hole() {
         ),
     ];
     let mut inserted = AsmHistoricalTopology::default();
-    let mut next_id = 1000i64;
+    append_cylinder_face(&mut inserted, 500, 10.0, 0.0);
     for (face_id, pts) in rect_sides {
         inserted.faces.push(face_id);
-        let loop_id = next_id;
-        next_id += 1;
+        let loop_id = face_id + 1;
         inserted.loops.push(loop_id);
         inserted.face_loops.push(AsmHistoricalRelation {
             owner_ref: face_id,
@@ -1685,10 +1685,11 @@ fn transition_inserted_circle_exterior_holds_rectangular_hole() {
         let mut coedges = Vec::new();
         let verts: Vec<i64> = pts
             .iter()
-            .map(|&(x, y, z)| {
-                let v = next_id;
-                let p = next_id + 1;
-                next_id += 2;
+            .enumerate()
+            .map(|(idx, &(x, y, z))| {
+                let offset = i64::try_from(idx).unwrap();
+                let v = face_id + 2 + offset;
+                let p = face_id + 10 + offset;
                 inserted.vertices.push(v);
                 inserted.points.push(p);
                 inserted.vertex_points.push(AsmHistoricalCarrierBinding {
@@ -1703,9 +1704,12 @@ fn transition_inserted_circle_exterior_holds_rectangular_hole() {
             })
             .collect();
         for i in 0..verts.len() {
-            let c = next_id;
-            let e = next_id + 1;
-            next_id += 2;
+            let offset = i64::try_from(i).unwrap();
+            let c = face_id + 20 + offset;
+            let e = face_id + 30 + offset;
+            let next = face_id + 20 + i64::try_from((i + 1) % verts.len()).unwrap();
+            let previous =
+                face_id + 20 + i64::try_from((i + verts.len() - 1) % verts.len()).unwrap();
             inserted.coedges.push(c);
             inserted.edges.push(e);
             coedges.push(c);
@@ -1713,8 +1717,8 @@ fn transition_inserted_circle_exterior_holds_rectangular_hole() {
                 coedge: c,
                 owner_loop: loop_id,
                 edge: e,
-                next: c,
-                previous: c,
+                next,
+                previous,
                 radial_next: c,
             });
             inserted.edge_vertices.push(AsmHistoricalEdge {
@@ -1728,7 +1732,6 @@ fn transition_inserted_circle_exterior_holds_rectangular_hole() {
             member_refs: coedges,
         });
     }
-    append_cylinder_face(&mut inserted, 500, 10.0, 0.0);
     let history = history_with_topologies(&[AsmHistoricalTopology::default(), inserted]);
     let got = walk_selection(&sketch, &entities, &history, 1, 0);
     assert_eq!(
