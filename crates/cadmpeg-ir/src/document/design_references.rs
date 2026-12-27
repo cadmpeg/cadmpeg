@@ -7,6 +7,7 @@ use crate::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use crate::declared_measures::DeclaredTarget;
 use crate::physics::solver::{SolverTarget, SolverValue};
 use crate::pmi::{PmiDefinition, PmiDimensionKind, PmiTarget};
+use crate::presentation::PresentationLayer;
 use crate::products::RepresentationContent;
 use crate::references::InstanceTarget;
 use crate::schema::ArenaRecord;
@@ -71,7 +72,7 @@ macro_rules! check_mode {
         $r.targets.iter().any(pmi_target_reads_design)
             || pmi_definition_reads_design(&$r.definition)
     };
-    (@layer $r:expr) => { $r.items.iter().any(InstanceTarget::reads_design) };
+    (@layer $r:expr) => { layer_reads_design($r) };
     (@solver $r:expr) => {
         solver_target_reads_design(&$r.target)
             || $r.values.values().any(|value| {
@@ -225,6 +226,10 @@ fn attribute_reads_design(attribute: &SourceAttribute) -> bool {
             .iter()
             .flatten()
             .any(|value| matches!(value, AttributeValue::Parameter(_)))
+}
+
+fn layer_reads_design(layer: &PresentationLayer) -> bool {
+    layer.items.iter().any(InstanceTarget::reads_design)
 }
 
 fn pmi_target_reads_design(target: &InstanceTarget<PmiTarget>) -> bool {
