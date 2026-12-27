@@ -5119,6 +5119,8 @@ pub(crate) mod sketch_relation_head_10000 {
     pub(crate) const FLAG: usize = 14;
     /// Offset of `relation_type` (`u32`, little-endian). Spec §Sketch objects.
     pub(crate) const RELATION_TYPE: usize = 16;
+    /// Offset of `row_flag` (`u16`, little-endian). Spec §Sketch objects.
+    pub(crate) const ROW_FLAG: usize = 22;
 }
 
 /// Byte offsets for the `sketch_pattern_member_relation` record.
@@ -5141,6 +5143,18 @@ pub(crate) mod sketch_pattern_member_relation {
     pub(crate) const OPERAND_FF: usize = 74;
     /// Offset of `tail_zeros` (`bytes[24]`). Spec §Sketch objects.
     pub(crate) const TAIL_ZEROS: usize = 82;
+}
+
+/// Byte offsets for the `sketch_group_member` record.
+///
+/// Spec §Sketch objects. Record length 20 B.
+pub(crate) mod sketch_group_member {
+    /// Offset of `entry` (`u16`, little-endian). Spec §Sketch objects.
+    pub(crate) const ENTRY: usize = 0;
+    /// Offset of `first_steps` (`u16`, little-endian). Spec §Sketch objects.
+    pub(crate) const FIRST_STEPS: usize = 12;
+    /// Offset of `second_steps` (`u16`, little-endian). Spec §Sketch objects.
+    pub(crate) const SECOND_STEPS: usize = 16;
 }
 
 /// Byte offsets for the `compact_mirror_plane_tail` record.

@@ -1258,16 +1258,26 @@ fn unprojected_sketch_relation_records(
             })
             .map(SketchInputEntity::offset)
             .collect::<HashSet<_>>();
-        let table_rows = relation_table::lane_tables(&lane.native_payload)
-            .iter()
-            .filter(|sketch| {
-                let mut points = sketch.points.iter().copied().map(u64_from_index);
-                !points.any(|point| of_another_object.contains(&point))
-            })
-            .flat_map(|sketch| &sketch.rows)
-            .map(|row| relation_table::row_id(lane_key, row.offset))
-            .filter(|id| !constraint_ids.contains(id.as_str()))
-            .count();
+        let unowned = |row: &&crate::design_read::relations::UnownedRow| {
+            let of_sketch = row.feature.as_deref();
+            of_sketch.is_none_or(|feature| sketch_feature_refs.contains(feature))
+                && !constraint_ids.contains(row.id.as_str())
+        };
+        let walked = read.row_relations.unowned.get(&lane.id);
+        let walked = walked.map(|rows| rows.iter().filter(unowned).count());
+        let scanned = || {
+            relation_table::lane_tables(&lane.native_payload)
+                .iter()
+                .filter(|sketch| {
+                    let mut points = sketch.points.iter().copied().map(u64_from_index);
+                    !points.any(|point| of_another_object.contains(&point))
+                })
+                .flat_map(|sketch| &sketch.rows)
+                .map(|row| relation_table::row_id(lane_key, row.offset))
+                .filter(|id| !constraint_ids.contains(id.as_str()))
+                .count()
+        };
+        let table_rows = walked.unwrap_or_else(scanned);
         total += instances + bindings + markers + table_rows;
     }
     total

@@ -144,8 +144,8 @@ pub(super) struct Sketches {
     pub(super) rows: Vec<super::ops::outside::Row>,
     /// The entities that are projections of model geometry.
     pub(super) derived: Vec<(SketchEntityId, Derivation)>,
-    /// The rows that the definition of a derived entity states.
-    pub(super) projection_rows: Vec<SketchConstraintId>,
+    /// The rows that the definition of a derived entity or a pattern states.
+    pub(super) stated_rows: Vec<SketchConstraintId>,
     /// The rows with an operand outside their sketch that has no name in the design.
     pub(super) unnamed_references: Vec<SketchConstraintId>,
     pub(super) native_relations: Vec<SketchConstraintId>,
@@ -978,6 +978,7 @@ fn restate(
                     owner: owner.clone(),
                     code: row.code,
                     operands,
+                    size: row.size.clone(),
                 });
             }
         }
@@ -1168,8 +1169,8 @@ impl Sketches {
     /// native ones, and leave out the rows that state a projection.
     pub(super) fn state_rows(&mut self, stated: super::ops::outside::Stated) {
         let mut relations = stated.relations.into_iter().collect::<HashMap<_, _>>();
-        let projected = stated.derived.iter();
-        let projected = projected.map(|(row, ..)| row).collect::<HashSet<_>>();
+        let projected = stated.derived.iter().map(|(row, ..)| row);
+        let projected = projected.chain(&stated.members).collect::<HashSet<_>>();
         self.native_relations
             .retain(|row| !relations.contains_key(row) && !projected.contains(row));
         let constraints = std::mem::take(&mut self.constraints);
@@ -1189,7 +1190,7 @@ impl Sketches {
         }
         self.unnamed_references = stated.unnamed;
         let rows = stated.derived.iter().map(|(row, ..)| row.clone());
-        self.projection_rows = rows.collect();
+        self.stated_rows = rows.chain(stated.members).collect();
         self.derived = stated
             .derived
             .into_iter()

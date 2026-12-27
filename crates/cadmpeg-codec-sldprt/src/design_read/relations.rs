@@ -11,7 +11,7 @@ use cadmpeg_ir::design::ops::sketch::{DistanceAxis, Planar, RadialMeasure};
 use cadmpeg_ir::design::stated_relation::{Place, SketchLocus, StatedRelation, StoredOperand};
 use cadmpeg_ir::scalar::PositiveAngle;
 
-use crate::carchive::reader::WalkedProjection;
+use crate::carchive::reader::{WalkedGroup, WalkedProjection};
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SketchConstraint {
@@ -405,6 +405,9 @@ pub(crate) enum ArrayKind {
     Point,
     Line,
     Arc,
+    Ellipse,
+    Spline,
+    Parabola,
 }
 
 /// An operand of a relation-table row: a place of the sketch, or what the record of an entity
@@ -420,6 +423,19 @@ pub(crate) enum RowPlace {
 pub(crate) struct RowRelation {
     pub(crate) code: u32,
     pub(crate) operands: Vec<(ArrayKind, RowPlace)>,
+    /// The name of the dimension that sizes the relation.
+    pub(crate) size: Option<String>,
+}
+
+/// The polygons and the patterns of one relation group of `sketch`.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct RowGroup {
+    pub(crate) sketch: SketchId,
+    /// The key of the lane whose offsets the members have.
+    pub(crate) lane: String,
+    /// The center of each entry of the group.
+    pub(crate) centers: Vec<Option<RowPlace>>,
+    pub(crate) group: WalkedGroup,
 }
 
 /// The rows of the relation tables that name entities outside their sketch, and the records that
@@ -428,6 +444,18 @@ pub(crate) struct RowRelation {
 pub(crate) struct RowRelations {
     pub(crate) rows: HashMap<SketchConstraintId, RowRelation>,
     pub(crate) slots: HashMap<(SketchId, ArrayKind, u16), SketchEntityId>,
+    pub(crate) groups: Vec<RowGroup>,
+    /// The lanes whose rows are those that the walk of the archive read, by lane id, each with the
+    /// rows that belong to no known sketch.
+    pub(crate) unowned: HashMap<String, Vec<UnownedRow>>,
+}
+
+/// A row that belongs to no known sketch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct UnownedRow {
+    pub(crate) id: String,
+    /// The feature that owns most records of the block of the row.
+    pub(crate) feature: Option<String>,
 }
 
 impl RowRelations {
@@ -435,6 +463,12 @@ impl RowRelations {
         self.rows.extend(read.rows);
         for (slot, entity) in read.slots {
             self.slots.entry(slot).or_insert(entity);
+        }
+        self.unowned.extend(read.unowned);
+        for group in read.groups {
+            if !self.groups.contains(&group) {
+                self.groups.push(group);
+            }
         }
     }
 }

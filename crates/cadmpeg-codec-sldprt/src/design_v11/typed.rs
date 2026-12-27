@@ -250,12 +250,19 @@ pub(super) fn project<'a>(
         .map(|(parameter, quantity)| (parameter, ValueKind::Quantity(quantity)));
     operations.bound.extend(walls);
     let corner_breaks = ops::break_corners(&timeline.features, &context, &mut operations);
-    let rows = ops::outside::rows(
+    let mut rows = ops::outside::rows(
         &timeline.features,
         &context,
         (&sketches.rows, &stated.row_relations),
         &sketches.constraints,
         &mut operations,
+    );
+    ops::relation_groups::state(
+        &timeline.features,
+        &context,
+        &stated.row_relations,
+        &mut operations,
+        &mut rows,
     );
     let mut named = context.named.take();
     let mut configured = Vec::new();
