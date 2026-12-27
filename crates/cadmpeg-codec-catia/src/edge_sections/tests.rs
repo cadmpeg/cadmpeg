@@ -221,13 +221,13 @@ fn assert_image_stays_in_the_ranges(surface: &SurfaceGeometry, image: &PcurveGeo
     }
 }
 
-fn assert_every_coedge_has_the_image_of_the_edge(ir: &CadIr, limit: f64) {
+fn assert_every_coedge_has_the_image_of_the_edge(ir: &CadIr, limit: f64, end_limit: f64) {
     let (_, range) = curve(ir);
     let curve_points = points(ir);
     let sides = ir.geometry.coedges.len();
     assert_eq!(ir.geometry.pcurves.len(), sides);
     assert_eq!(
-        test_geometry::assert_pcurve_uses_follow_their_coedges(&ir.geometry, 1.0e-6),
+        test_geometry::assert_pcurve_uses_follow_their_coedges(&ir.geometry, end_limit),
         sides
     );
     for (side, pcurve) in ir.geometry.pcurves.iter().enumerate() {
@@ -672,7 +672,7 @@ fn unequal_cylinders_state_the_measured_distance_of_a_fit() {
     }
     assert_eq!(curve_points[0], samples[0]);
     assert_eq!(curve_points[41], samples[4]);
-    assert_every_coedge_has_the_image_of_the_edge(&ir, 1.0e-2);
+    assert_every_coedge_has_the_image_of_the_edge(&ir, 1.0e-2, 1.0e-6);
 }
 
 #[test]
@@ -976,7 +976,7 @@ fn an_edge_on_a_parameter_line_gives_each_coedge_its_parameter_curve() {
             let mut ir = edge_between(touching, &samples.map(grazed), true);
             assert!(complete(&mut ir).is_empty());
             assert!(matches!(curve(&ir).0, SolvedCurveGeometry::Nurbs(_)));
-            assert_every_coedge_has_the_image_of_the_edge(&ir, 1.0e-4);
+            assert_every_coedge_has_the_image_of_the_edge(&ir, 1.0e-4, 1.0e-6);
         }
     }
 }
@@ -1015,7 +1015,7 @@ fn an_edge_on_a_displayed_border_gives_each_coedge_its_parameter_curve() {
         [0.0, 2.5, 5.0, 7.5, 10.0].map(|x: f64| Point3::new(x, 0.04 * x * (10.0 - x), 0.0));
     let mut ir = edge_between([cornered(0.0), plane(ORIGIN, Z, X)], &samples, true);
     assert!(complete(&mut ir).is_empty());
-    assert_every_coedge_has_the_image_of_the_edge(&ir, 1.0e-4);
+    assert_every_coedge_has_the_image_of_the_edge(&ir, 1.0e-4, 1.0e-6);
 }
 
 #[test]
@@ -1034,7 +1034,7 @@ fn a_parameter_line_that_ends_beside_zero_gives_each_coedge_its_parameter_curve(
     let mut ir = edge_between([SolvedSurfaceGeometry::Nurbs(swept), cut], &samples, true);
     assert!(complete(&mut ir).is_empty());
     assert_eq!(curve(&ir).1, [low, high]);
-    assert_every_coedge_has_the_image_of_the_edge(&ir, 1.0e-4);
+    assert_every_coedge_has_the_image_of_the_edge(&ir, 1.0e-4, 1.0e-6);
 }
 
 #[test]
@@ -1846,7 +1846,7 @@ fn a_foot_crosses_the_seam_of_a_closed_spline() {
 #[test]
 fn an_edge_that_ends_just_past_a_seam_keeps_its_parameter_curve_on_one_side() {
     // The last point passes the seam at the angle zero by less than the limit of
-    // a parameter curve.
+    // a parameter curve. The image ends at the seam, so it misses that point by as much.
     let samples = [2.0_f64, 1.5, 1.0, 0.5, -1.0e-4].map(|angle| {
         let (sine, cosine) = angle.sin_cos();
         Point3::new(cosine, sine, 0.5)
@@ -1862,7 +1862,7 @@ fn an_edge_that_ends_just_past_a_seam_keeps_its_parameter_curve_on_one_side() {
         ];
         let mut ir = edge_between(surfaces, &samples, true);
         assert!(complete(&mut ir).is_empty());
-        assert_every_coedge_has_the_image_of_the_edge(&ir, 1.0e-3);
+        assert_every_coedge_has_the_image_of_the_edge(&ir, 1.0e-3, 1.1e-4);
     }
 }
 
