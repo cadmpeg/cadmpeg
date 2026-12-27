@@ -3250,12 +3250,10 @@ pub(crate) fn scan_bytes<'a>(
     let surface_merge_replay_affected_ids =
         feature::rows::surface_merge_replay_affected_ids(&feature_rows, &feature_affected_ids)?;
     let feature_loop_restore_directions = feature::rows::loop_restore_directions(&feature_rows);
-    let mut nonvisible_plane_frames = collect_section_records_result(
-        nonvisible_geometry_sections.iter(),
-        |bytes| Ok(datum::plane_frames::scan(bytes, &mut local_work_cap_losses)),
-        |plane, base| plane.row.offset += base,
-        |plane| plane.row.offset,
-    )?;
+    let mut nonvisible_plane_frames =
+        collect_section_records(nonvisible_geometry_sections.iter(), |bytes| {
+            datum::plane_frames::scan(bytes, &mut local_work_cap_losses)
+        });
     let nonvisible_plane_envelopes = plane_envelopes_for_section_rows(
         ctx,
         nonvisible_geometry_sections.iter(),
@@ -3617,6 +3615,15 @@ relocatable!(
     PlaneLocalSystem => offset, row_offset;
     CurveParameterRecord => offset, body_offset, suffix_offset;
 );
+
+impl RelocatableRecord for crate::datum::plane_frames::StoredPlane {
+    fn offset(&self) -> usize {
+        self.row.offset
+    }
+    fn relocate(&mut self, base: usize) {
+        self.row.offset += base;
+    }
+}
 
 impl RelocatableRecord for crate::datum::boundary_planes::BoundaryPlane {
     fn offset(&self) -> usize {
