@@ -213,7 +213,7 @@ fn project_column_rows<R, F, T>(
             let row_number = u32::try_from(ordinal)
                 .map_err(|_| CodecError::malformed("NX column row ordinal overflows u32"))?;
             let opening = (
-                format!("nx:om-data-blocks-{section_ordinal}:block#{block_ordinal}"),
+                crate::container::OffsetBlockId::mint(section_ordinal, block_ordinal),
                 block_offset,
             );
             let source_entry = entry.name.clone();

@@ -152,19 +152,19 @@ fn record(ctx: &DecodeContext<'_>, bytes: &[u8], at: usize) -> Option<(Property,
 }
 
 fn nul_padded_utf16(
-    ctx: &DecodeContext<'_>,
+    _ctx: &DecodeContext<'_>,
     bytes: &[u8],
     start: usize,
     length: usize,
     allow_empty: bool,
-    label: &'static str,
+    _label: &'static str,
 ) -> Option<String> {
     let raw = bytes.get(start..start.checked_add(length)?)?;
     let units = raw.chunks_exact(2).position(|unit| unit == [0, 0])?;
     if raw[units * 2..].iter().any(|byte| *byte != 0) {
         return None;
     }
-    let text = ctx.utf16le_text(raw, units, false, label).ok()?;
+    let text = cadmpeg_core::decode::utf16le_text(raw, units, false).ok()?;
     if (!allow_empty && text.is_empty()) || text.chars().any(char::is_control) {
         return None;
     }

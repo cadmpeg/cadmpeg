@@ -2074,22 +2074,28 @@ pub(super) fn display_jt_documents(
     let mut documents = Vec::new();
     let mut rows = index.rows.iter().peekable();
     while let Some(row) = rows.next() {
-        let Ok(document_start) = usize::try_from(row.header_offset) else {
-            return Ok(Vec::new());
-        };
-        let document_end = rows.peek().map_or(stream.len(), |next| {
-            cadmpeg_core::decode::index_from_u32(next.header_offset)
-        });
-        let Some(document) = stream.get(document_start..document_end) else {
-            return Ok(Vec::new());
-        };
         let document_key = row
             .id
             .rsplit_once('#')
             .map_or(row.id.as_str(), |(_, key)| key);
         let document_id = format!("nx:display-jt:document#{document_key}");
+        let Ok(document_start) = usize::try_from(row.header_offset) else {
+            unread.note(&document_id, "document offset overflows usize".to_owned());
+            continue;
+        };
+        let document_end = rows.peek().map_or(stream.len(), |next| {
+            cadmpeg_core::decode::index_from_u32(next.header_offset)
+        });
+        let Some(document) = stream.get(document_start..document_end) else {
+            unread.note(
+                &document_id,
+                "document span outside DisplayJT stream".to_owned(),
+            );
+            continue;
+        };
         let Some(header) = parse_file_header(document) else {
-            return Ok(Vec::new());
+            unread.note(&document_id, "invalid JT file header".to_owned());
+            continue;
         };
         if header.version.major() != 9 {
             unread.note(
@@ -2112,39 +2118,54 @@ pub(super) fn display_jt_documents(
             continue;
         }
         let Ok(toc_offset) = u32::try_from(header.toc_offset) else {
-            return Ok(Vec::new());
+            unread.note(&document_id, "TOC offset exceeds u32".to_owned());
+            continue;
         };
         let version = header.version;
         let lsg_segment_id = header.lsg_segment_id;
         let Ok(toc_start) = usize::try_from(toc_offset) else {
-            return Ok(Vec::new());
+            unread.note(&document_id, "TOC offset overflows usize".to_owned());
+            continue;
         };
         let Some(toc_count) = View::u32_le_at(document, toc_start) else {
-            return Ok(Vec::new());
+            unread.note(&document_id, "truncated JT table of contents".to_owned());
+            continue;
         };
         let Ok(toc_count_usize) = usize::try_from(toc_count) else {
-            return Ok(Vec::new());
+            unread.note(&document_id, "TOC entry count overflows usize".to_owned());
+            continue;
         };
         if toc_count_usize == 0 {
-            return Ok(Vec::new());
+            unread.note(&document_id, "empty JT table of contents".to_owned());
+            continue;
         }
         let Some(toc_end) = toc_start.checked_add(4).and_then(|start| {
             start.checked_add(toc_count_usize.checked_mul(TOC_ENTRY_LEN_PRE_V10)?)
         }) else {
-            return Ok(Vec::new());
+            unread.note(
+                &document_id,
+                "JT table of contents span overflow".to_owned(),
+            );
+            continue;
         };
         if toc_end > document.len() {
-            return Ok(Vec::new());
+            unread.note(
+                &document_id,
+                "JT table of contents outside document".to_owned(),
+            );
+            continue;
         }
 
         let mut toc_entries = Vec::new();
+        let mut bad_toc = false;
         for ordinal in 0..toc_count_usize {
             let offset = toc_start + 4 + ordinal * TOC_ENTRY_LEN_PRE_V10;
             let Some(bytes) =
                 View::over_retained(&document[offset..offset + TOC_ENTRY_LEN_PRE_V10])
                     .array::<{ TOC_ENTRY_LEN_PRE_V10 }>()
             else {
-                return Ok(Vec::new());
+                bad_toc = true;
+                break;
             };
             let [segment_id @ .., o0, o1, o2, o3, l0, l1, l2, l3, a0, a1, a2, a3] = bytes;
             let segment_offset = assemble_u32_le([o0, o1, o2, o3]);
@@ -2153,13 +2174,15 @@ pub(super) fn display_jt_documents(
             let Some(segment_end) = usize::try_from(segment_offset).ok().and_then(|start| {
                 start.checked_add(cadmpeg_core::decode::index_from_u32(segment_byte_len))
             }) else {
-                return Ok(Vec::new());
+                bad_toc = true;
+                break;
             };
             if segment_byte_len == 0
                 || (cadmpeg_core::decode::index_from_u32(segment_offset)) < toc_end
                 || segment_end > document.len()
             {
-                return Ok(Vec::new());
+                bad_toc = true;
+                break;
             }
             ctx.charge_entities(1, "admit DisplayJT toc entry")?;
             toc_entries.push(DisplayJtTocEntry {
@@ -2175,6 +2198,13 @@ pub(super) fn display_jt_documents(
                     + cadmpeg_core::decode::u64_from_index(document_start)
                     + cadmpeg_core::decode::u64_from_index(offset),
             });
+        }
+        if bad_toc {
+            unread.note(
+                &document_id,
+                "invalid JT table of contents entry".to_owned(),
+            );
+            continue;
         }
         ctx.charge_entities(1, "admit DisplayJT document entity")?;
         documents.push(DisplayJtDocument {
@@ -2470,21 +2500,30 @@ pub(super) fn display_jt_topology_packet_sequences(
     container: &Container,
     elements: &[DisplayJtShapeLodElement],
     initial_degrees: &[DisplayJtInitialFaceDegreeSymbols],
+    unread: &mut DisplayJtUnreadReasons,
 ) -> Result<DisplayJtTopologyArrays, CodecError> {
     let initial_degrees = first_by_key(initial_degrees, |initial| initial.element.as_str());
     let mut sequences = Vec::new();
     let mut headers = Vec::new();
     let mut coordinate_headers = Vec::new();
-    for lod in jt9_tri_strip_lods(container, elements) {
+    'elements: for (lod_index, lod) in jt9_tri_strip_lods(container, elements).enumerate() {
+        let skip_element = |unread: &mut DisplayJtUnreadReasons, element_id: &str, why: &str| {
+            unread.note(element_id, format!("topology element skipped: {why}"));
+        };
         let Some((element, header)) = lod else {
-            return Ok(DisplayJtTopologyArrays::default());
+            let fallback = elements
+                .get(lod_index)
+                .map_or("unknown-lod", |e| e.id.as_str());
+            skip_element(unread, fallback, "missing tri-strip LOD header");
+            continue;
         };
         let (lod_vertex_bindings, _, _, _, representation) = header;
         let mut cursor = 0usize;
         let Some(frames) =
             jt9_topology_packet_frames(ctx, work_bound, representation, lod_vertex_bindings)?
         else {
-            return Ok(DisplayJtTopologyArrays::default());
+            skip_element(unread, &element.id, "invalid topology packet frames");
+            continue;
         };
         let high_degree_lane_count = frames.len() - PREFIX_PACKET_COUNT - SPLIT_PACKET_COUNT;
         let roles = TopologyContext::ALL
@@ -2516,22 +2555,34 @@ pub(super) fn display_jt_topology_packet_sequences(
         let mut packets = Vec::new();
         for (role, (value_count, codec, byte_len)) in roles.zip(frames) {
             let Some(remaining) = representation.get(cursor..) else {
-                return Ok(DisplayJtTopologyArrays::default());
+                skip_element(
+                    unread,
+                    &element.id,
+                    "topology cursor outside representation",
+                );
+                continue 'elements;
             };
             let decoded = match first_packet.take() {
                 Some(decoded) => Some(decoded),
                 None => decode_int32_cdp2(ctx, work_bound, remaining)?,
             };
             let Some(packet_end) = cursor.checked_add(byte_len) else {
-                return Ok(DisplayJtTopologyArrays::default());
+                skip_element(unread, &element.id, "topology packet end overflow");
+                continue 'elements;
             };
             let Some(packet) = representation.get(cursor..packet_end) else {
-                return Ok(DisplayJtTopologyArrays::default());
+                skip_element(
+                    unread,
+                    &element.id,
+                    "topology packet outside representation",
+                );
+                continue 'elements;
             };
             let (Ok(byte_len), Ok(representation_offset)) =
                 (u32::try_from(byte_len), u32::try_from(cursor))
             else {
-                return Ok(DisplayJtTopologyArrays::default());
+                skip_element(unread, &element.id, "topology packet offset exceeds u32");
+                continue 'elements;
             };
             let values = match decoded {
                 Some((residuals, decoded_byte_len)) if decoded_byte_len == packet.len() => {
@@ -2557,17 +2608,20 @@ pub(super) fn display_jt_topology_packet_sequences(
             cursor += cadmpeg_core::decode::index_from_u32(byte_len);
         }
         let Some(composite_hash) = View::u32_le_at(representation, cursor) else {
-            return Ok(DisplayJtTopologyArrays::default());
+            skip_element(unread, &element.id, "missing topology composite hash");
+            continue;
         };
         cursor += 4;
         let Some(required_header_end) = cursor.checked_add(16) else {
-            return Ok(DisplayJtTopologyArrays::default());
+            skip_element(unread, &element.id, "vertex header offset overflow");
+            continue;
         };
         let Some(required_header) = representation
             .get(cursor..required_header_end)
             .and_then(|bytes| View::over_retained(bytes).array::<16>())
         else {
-            return Ok(DisplayJtTopologyArrays::default());
+            skip_element(unread, &element.id, "truncated vertex header");
+            continue;
         };
         let [bindings @ .., q0, q1, q2, q3, n0, n1, n2, n3] = required_header;
         let vertex_bindings = assemble_u64_le(bindings);
@@ -2577,46 +2631,58 @@ pub(super) fn display_jt_topology_packet_sequences(
             || quantization[2] > 24
             || quantization[3] > 24
         {
-            return Ok(DisplayJtTopologyArrays::default());
+            skip_element(unread, &element.id, "invalid quantization bits");
+            continue;
         }
         if vertex_bindings != lod_vertex_bindings {
-            return Ok(DisplayJtTopologyArrays::default());
+            skip_element(unread, &element.id, "vertex bindings mismatch");
+            continue;
         }
         let topological_vertex_count = assemble_u32_le([n0, n1, n2, n3]);
         let (vertex_attribute_count, vertex_header_byte_len) = if topological_vertex_count == 0 {
             (0, 16)
         } else {
             let Some(attribute_end) = cursor.checked_add(20) else {
-                return Ok(DisplayJtTopologyArrays::default());
+                skip_element(unread, &element.id, "vertex attribute header overflow");
+                continue;
             };
             let Some(attribute_bytes) = representation
                 .get(cursor + 16..attribute_end)
                 .and_then(|bytes| View::over_retained(bytes).array::<4>())
             else {
-                return Ok(DisplayJtTopologyArrays::default());
+                skip_element(unread, &element.id, "truncated vertex attribute header");
+                continue;
             };
             (assemble_u32_le(attribute_bytes), 20)
         };
         if i32::try_from(topological_vertex_count).is_err()
             || i32::try_from(vertex_attribute_count).is_err()
         {
-            return Ok(DisplayJtTopologyArrays::default());
+            skip_element(unread, &element.id, "vertex count exceeds i32");
+            continue;
         }
         let arrays = &representation[cursor + vertex_header_byte_len..];
         let (Ok(topology_byte_len), Ok(compressed_arrays_byte_len)) =
             (u32::try_from(cursor), u32::try_from(arrays.len()))
         else {
-            return Ok(DisplayJtTopologyArrays::default());
+            skip_element(unread, &element.id, "topology byte length exceeds u32");
+            continue;
         };
         let representation_source_offset = element.source_offset + 45;
         if topological_vertex_count != 0 {
             let Some(coordinate_header) = View::over_retained(arrays).array::<32>() else {
-                return Ok(DisplayJtTopologyArrays::default());
+                skip_element(unread, &element.id, "truncated coordinate header");
+                continue;
             };
             let [n0, n1, n2, n3, component_count, ranges @ ..] = coordinate_header;
             let unique_vertex_count = assemble_u32_le([n0, n1, n2, n3]);
             if unique_vertex_count != topological_vertex_count || component_count != 3 {
-                return Ok(DisplayJtTopologyArrays::default());
+                skip_element(
+                    unread,
+                    &element.id,
+                    "invalid coordinate component count or vertex count",
+                );
+                continue;
             }
             let mut component_ranges = [QuantizedRange::ZERO; 3];
             let mut component_quantization_bits = [0; 3];
@@ -2626,10 +2692,12 @@ pub(super) fn display_jt_topology_packet_sequences(
                 let minimum = assemble_f32_le([m0, m1, m2, m3]);
                 let maximum = assemble_f32_le([x0, x1, x2, x3]);
                 let Some(range) = QuantizedRange::new(minimum, maximum) else {
-                    return Ok(DisplayJtTopologyArrays::default());
+                    skip_element(unread, &element.id, "invalid coordinate quantization range");
+                    continue 'elements;
                 };
                 if bits > 32 || bits != quantization[0] {
-                    return Ok(DisplayJtTopologyArrays::default());
+                    skip_element(unread, &element.id, "invalid coordinate quantization bits");
+                    continue 'elements;
                 }
                 component_ranges[component] = range;
                 component_quantization_bits[component] = bits;
@@ -2637,10 +2705,12 @@ pub(super) fn display_jt_topology_packet_sequences(
             let compressed_components = &arrays[32..];
             let Ok(compressed_components_byte_len) = u32::try_from(compressed_components.len())
             else {
-                return Ok(DisplayJtTopologyArrays::default());
+                skip_element(unread, &element.id, "compressed components exceed u32");
+                continue;
             };
             let Ok(vertex_header_byte_len_u64) = u64::try_from(vertex_header_byte_len) else {
-                return Ok(DisplayJtTopologyArrays::default());
+                skip_element(unread, &element.id, "vertex header length exceeds u64");
+                continue;
             };
 
             ctx.charge_entities(1, "nx JT coordinate headers")?;
@@ -4030,7 +4100,10 @@ impl<'b> JtSceneGraph<'b> {
                 if !by_object.contains_key(&child) {
                     return None;
                 }
-                parents.entry(child).or_default().push(*object_id);
+                let entry = parents.entry(child).or_default();
+                if !entry.contains(object_id) {
+                    entry.push(*object_id);
+                }
             }
         }
         Some(Self {

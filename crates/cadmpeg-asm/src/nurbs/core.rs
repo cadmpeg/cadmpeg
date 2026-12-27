@@ -223,62 +223,36 @@ pub(super) fn solved_surface_block(scope: &[Token]) -> Option<(NurbsSurface, usi
     located_solved_surface(scope).map(|block| (block.surface, block.controls.end))
 }
 
-fn located_solved_curve_with_markers(
-    scope: &[Token],
-    markers: &[usize],
-) -> Option<CurveBlock<NurbsCurve>> {
-    if is_early_close_projection(scope) {
-        return None;
-    }
-    let decode = |marker| located_curve_block(scope, marker);
-    match Opening::read(scope) {
-        None => markers.iter().copied().find_map(decode),
-        Some(Opening {
-            name: "subset_int_cur" | "subsetintcur",
-            revision: false,
-            ..
-        }) => markers.iter().copied().rev().find_map(decode),
-        Some(Opening {
-            block: Some(marker),
-            ..
-        }) => decode(marker),
-        Some(Opening {
-            revision: true,
-            form: true,
-            ..
-        }) => None,
-        Some(_) => markers.iter().copied().rev().find_map(decode),
-    }
+/// The marker of the solved curve among those that its scope owns.
+enum SolvedMarker {
+    First,
+    Last,
+    At(usize),
 }
 
-fn located_solved_curve(scope: &[Token]) -> Option<CurveBlock<NurbsCurve>> {
-    let markers = toks::owned_marker_positions(scope)?;
-    located_solved_curve_with_markers(scope, &markers)
-}
-
-fn located_solved_curve_in_scope(scope: toks::SubtypeScope<'_>) -> Option<CurveBlock<NurbsCurve>> {
-    let tokens = scope.tokens();
-    if is_early_close_projection(tokens) {
-        return None;
-    }
-    let decode = |marker| located_curve_block(tokens, marker);
-    match Opening::read(tokens) {
-        None => scope.find_owned_marker(decode),
-        Some(Opening {
-            name: "subset_int_cur" | "subsetintcur",
-            revision: false,
-            ..
-        }) => scope.for_each_owned_marker_rev(decode),
-        Some(Opening {
-            block: Some(marker),
-            ..
-        }) => decode(marker),
-        Some(Opening {
-            revision: true,
-            form: true,
-            ..
-        }) => None,
-        Some(_) => scope.for_each_owned_marker_rev(decode),
+impl SolvedMarker {
+    fn of(scope: &[Token]) -> Option<Self> {
+        if is_early_close_projection(scope) {
+            return None;
+        }
+        match Opening::read(scope) {
+            None => Some(Self::First),
+            Some(Opening {
+                name: "subset_int_cur" | "subsetintcur",
+                revision: false,
+                ..
+            }) => Some(Self::Last),
+            Some(Opening {
+                block: Some(marker),
+                ..
+            }) => Some(Self::At(marker)),
+            Some(Opening {
+                revision: true,
+                form: true,
+                ..
+            }) => None,
+            Some(_) => Some(Self::Last),
+        }
     }
 }
 
@@ -295,7 +269,7 @@ fn is_early_close_projection(scope: &[Token]) -> bool {
     ) && matches!(scope, [.., Token::True | Token::False, Token::SubtypeClose])
 }
 
-pub(super) fn early_close_projection_from_owned<'t>(
+fn early_close_projection_from_owned<'t>(
     toks: &'t [Token],
     owned: &toks::OwnedDefs<'_>,
 ) -> Option<(usize, &'t [Token])> {
@@ -313,38 +287,37 @@ pub(super) fn located_early_close_projection(toks: &[Token]) -> Option<(usize, &
     early_close_projection_from_owned(toks, &owned)
 }
 
-fn placed_solved_curve_with_markers<'t>(
+/// The solved curve of a record: where its scope starts, the tokens that its
+/// block is placed in, and the block.
+fn placed_solved_curve<'t>(
     record: &'t [Token],
-    start: usize,
-    scope: &'t [Token],
-    markers: Option<&[usize]>,
-) -> Option<(&'t [Token], CurveBlock<NurbsCurve>)> {
+    owned: &toks::OwnedDefs<'_>,
+) -> Option<(usize, &'t [Token], CurveBlock<NurbsCurve>)> {
+    let (start, scope, markers) = match early_close_projection_from_owned(record, owned) {
+        Some((start, scope)) => (start, scope, &[][..]),
+        None => toks::cache_scope_with_markers_from_owned(record, owned)?,
+    };
     if is_early_close_projection(scope) {
         let tokens = record.get(start..)?;
-        return Some((tokens, located_curve_block(tokens, scope.len())?));
+        return Some((start, tokens, located_curve_block(tokens, scope.len())?));
     }
-    let block = match markers {
-        Some(markers) => located_solved_curve_with_markers(scope, markers)?,
-        None => {
-            let markers = toks::owned_marker_positions(scope)?;
-            located_solved_curve_with_markers(scope, &markers)?
-        }
-    };
-    Some((scope, block))
+    let decode = |marker| located_curve_block(scope, marker);
+    let mut markers = markers.iter().copied();
+    let block = match SolvedMarker::of(scope)? {
+        SolvedMarker::First => markers.find_map(decode),
+        SolvedMarker::Last => markers.rev().find_map(decode),
+        SolvedMarker::At(marker) => decode(marker),
+    }?;
+    Some((start, scope, block))
 }
 
-pub(super) fn solved_curve_and_next_with_markers<'t>(
+/// The solved curve of a record and the token after its block.
+pub(super) fn solved_curve_and_next<'t>(
     record: &'t [Token],
-    start: usize,
-    scope: &'t [Token],
-    markers: Option<&[usize]>,
+    owned: &toks::OwnedDefs<'_>,
 ) -> Option<(NurbsCurve, Option<&'t Token>)> {
-    let (tokens, block) = placed_solved_curve_with_markers(record, start, scope, markers)?;
+    let (_, tokens, block) = placed_solved_curve(record, owned)?;
     Some((block.curve, tokens.get(block.controls.end)))
-}
-
-fn solved_curve(scope: &[Token]) -> Option<NurbsCurve> {
-    located_solved_curve(scope).map(|block| block.curve)
 }
 
 #[cfg(test)]
@@ -401,17 +374,17 @@ fn with_fit((mut surface, end): (NurbsSurface, usize), tokens: &[Token]) -> Nurb
 
 pub(super) fn curve_cache(toks: &[Token]) -> Option<NurbsCurve> {
     let owned = toks::OwnedDefs::collect(toks)?;
-    if let Some((start, scope)) = early_close_projection_from_owned(toks, &owned) {
-        return placed_solved_curve_with_markers(toks, start, scope, None)
-            .map(|(_, block)| block.curve);
-    }
-    let (start, scope, markers) = toks::cache_scope_with_markers_from_owned(toks, &owned)?;
-    placed_solved_curve_with_markers(toks, start, scope, Some(markers))
-        .map(|(_, block)| block.curve)
+    placed_solved_curve(toks, &owned).map(|(_, _, block)| block.curve)
 }
 
 pub(super) fn owned_curve_cache(scope: toks::SubtypeScope<'_>) -> Option<NurbsCurve> {
-    located_solved_curve_in_scope(scope).map(|block| block.curve)
+    let decode = |marker| located_curve_block(scope.tokens(), marker);
+    let block = match SolvedMarker::of(scope.tokens())? {
+        SolvedMarker::First => scope.find_owned_marker(decode),
+        SolvedMarker::Last => scope.rfind_owned_marker(decode),
+        SolvedMarker::At(marker) => decode(marker),
+    }?;
+    Some(block.curve)
 }
 
 /// Decode a surface cache, following subtype-table references.
@@ -472,7 +445,9 @@ pub(super) fn owned_curve_cache_resolving_refs(
     scope: toks::SubtypeScope<'_>,
     table: &toks::SubtypeTable,
 ) -> Option<NurbsCurve> {
-    curve_through_refs(scope.tokens(), table, solved_curve)
+    curve_through_refs(scope.tokens(), table, |tokens| {
+        owned_curve_cache(toks::subtype_span(tokens, 0)?)
+    })
 }
 
 fn curve_through_refs(
@@ -557,21 +532,31 @@ impl DoubleRun {
     }
 }
 
+/// Lay out a block of the scope that holds the solved shape of a record.
+/// `build` takes the payload, the start of the scope, its tokens and the
+/// markers that it owns.
+fn in_cache_scope<T>(
+    record: &[u8],
+    int_width: RefWidth,
+    build: impl FnOnce(&LexedPayload, usize, &[Token], &[usize]) -> Option<T>,
+) -> Option<T> {
+    let payload = LexedPayload::new(record, int_width);
+    let owned = toks::OwnedDefs::collect(payload.tokens())?;
+    let (start, scope, markers) =
+        toks::cache_scope_with_markers_from_owned(payload.tokens(), &owned)?;
+    build(&payload, start, scope, markers)
+}
+
 /// Locate the solved surface of a spline record, the one that
 /// [`surface_cache_resolving_refs`] reads, at the stream's known integer width.
 pub fn solved_surface_patch_layout(
     record: &[u8],
     int_width: RefWidth,
 ) -> Option<SurfacePatchLayout> {
-    let payload = LexedPayload::new(record, int_width);
-    let owned = toks::OwnedDefs::collect(payload.tokens())?;
-    let (start, scope, markers) =
-        toks::cache_scope_with_markers_from_owned(payload.tokens(), &owned)?;
-    SurfacePatchLayout::new(
-        &payload,
-        start,
-        located_solved_surface_with_markers(scope, markers)?,
-    )
+    in_cache_scope(record, int_width, |payload, start, scope, markers| {
+        let block = located_solved_surface_with_markers(scope, markers)?;
+        SurfacePatchLayout::new(payload, start, block)
+    })
 }
 
 /// Locate the surface block at `ordinal` among valid surface caches at the
@@ -581,16 +566,12 @@ pub fn surface_patch_layout_at(
     ordinal: usize,
     int_width: RefWidth,
 ) -> Option<SurfacePatchLayout> {
-    let payload = LexedPayload::new(record, int_width);
-    let owned = toks::OwnedDefs::collect(payload.tokens())?;
-    let (start, scope, markers) =
-        toks::cache_scope_with_markers_from_owned(payload.tokens(), &owned)?;
-    let block = markers
-        .iter()
-        .copied()
-        .filter_map(|marker| located_surface_block(scope, marker))
-        .nth(ordinal)?;
-    SurfacePatchLayout::new(&payload, start, block)
+    in_cache_scope(record, int_width, |payload, start, scope, markers| {
+        let mut blocks = markers
+            .iter()
+            .filter_map(|&marker| located_surface_block(scope, marker));
+        SurfacePatchLayout::new(payload, start, blocks.nth(ordinal)?)
+    })
 }
 
 /// The stored values of a curve cache that an edit writes.
@@ -636,32 +617,21 @@ impl CurvePatchLayout {
 /// [`curve_cache_resolving_refs`] reads, at the stream's known integer width.
 pub fn solved_curve_patch_layout(record: &[u8], int_width: RefWidth) -> Option<CurvePatchLayout> {
     let payload = LexedPayload::new(record, int_width);
-    let toks = payload.tokens();
-    let owned = toks::OwnedDefs::collect(toks)?;
-    let (start, scope, markers) = match early_close_projection_from_owned(toks, &owned) {
-        Some((start, scope)) => (start, scope, None),
-        None => {
-            let (start, scope, markers) = toks::cache_scope_with_markers_from_owned(toks, &owned)?;
-            (start, scope, Some(markers))
-        }
-    };
-    let (_, block) = placed_solved_curve_with_markers(toks, start, scope, markers)?;
+    let owned = toks::OwnedDefs::collect(payload.tokens())?;
+    let (start, _, block) = placed_solved_curve(payload.tokens(), &owned)?;
     CurvePatchLayout::new(&payload, start, block)
 }
 
 /// Locate the final 3D curve cache of a record, such as the spine of a
 /// rolling-ball blend, at the stream's known integer width.
 pub fn final_curve_patch_layout(record: &[u8], int_width: RefWidth) -> Option<CurvePatchLayout> {
-    let payload = LexedPayload::new(record, int_width);
-    let owned = toks::OwnedDefs::collect(payload.tokens())?;
-    let (start, scope, markers) =
-        toks::cache_scope_with_markers_from_owned(payload.tokens(), &owned)?;
-    let block = markers
-        .iter()
-        .copied()
-        .rev()
-        .find_map(|marker| located_curve_block(scope, marker))?;
-    CurvePatchLayout::new(&payload, start, block)
+    in_cache_scope(record, int_width, |payload, start, scope, markers| {
+        let mut blocks = markers
+            .iter()
+            .rev()
+            .filter_map(|&marker| located_curve_block(scope, marker));
+        CurvePatchLayout::new(payload, start, blocks.next()?)
+    })
 }
 
 #[cfg(test)]

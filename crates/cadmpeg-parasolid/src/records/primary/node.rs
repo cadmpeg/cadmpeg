@@ -298,6 +298,13 @@ impl<'r> Node<'r> {
         has_base_layout(self.version, self.record)
     }
 
+    /// Whether the node matches a verified pre-11004 schema field list for
+    /// `BODY`, `FIN`, `LIST`, or `ATTRIB_DEF`.
+    #[must_use]
+    pub(crate) fn has_pre11004_layout(&self) -> bool {
+        crate::records::base::has_pre11004_layout(&self.record.definition)
+    }
+
     /// Whether the node is a BODY whose effective field list is the 33-, 34-,
     /// 35-, or 36-field list, each base field in its base encoding and role.
     #[must_use]
