@@ -1671,7 +1671,7 @@ fn named_sketch_dimensions_link_to_parameters_and_diameter_prefers_tail() {
             .iter()
             .map(|loss| loss.code.local_code())
             .collect::<Vec<_>>(),
-        ["parameters.link-mismatch"]
+        ["parameters.diameter-assumed", "parameters.link-mismatch"]
     );
     let loose = param_named(&ir, "LooseDiam").value.as_ref();
     let header = cadmpeg_ir::scalar::FiniteReal::new(10.0).unwrap();

@@ -193,15 +193,49 @@ fn twelve_records_state_a_rule() {
     assert!(!codes(&result).contains(&"sheet-metal.bend-method-unread".to_owned()));
 }
 
+/// §15.1: the flat length of the bend zone is `2 * (r + t) - D` for a bend
+/// deduction `D`, and the bend allowance itself for method 2.
 #[test]
-fn bend_deduction_states_no_allowance() {
-    let result = base_tab(0.002, 2.0, Some(variable_table(12, &records(1.0))));
-    let rule = &result.ir().design.sheet_metal_rules[0];
-    assert!(rule.allowance.is_none());
-    assert!((length_option(&rule.native_options, "bend_deduction") - 6.0).abs() <= EPS_VALUE);
-    let codes = codes(&result);
-    assert!(codes.contains(&"sheet-metal.bend-value-unstated".to_owned()));
-    assert!(!codes.contains(&"sheet-metal.bend-method-unread".to_owned()));
+fn a_bend_deduction_and_a_bend_allowance_state_the_length_of_the_bend_zone() {
+    use cadmpeg_ir::design::expr::Expression;
+    use cadmpeg_ir::design::ops::sheet_metal::{BendQuantity, BendTableAngle};
+    for (method, expected) in [
+        (1.0, "2 * (bendradius + bendthickness) - 6 mm"),
+        (2.0, "7 mm"),
+    ] {
+        let result = base_tab(0.002, 2.0, Some(variable_table(12, &records(method))));
+        assert_eq!(errors(&result), Vec::<String>::new());
+        let rule = &result.ir().design.sheet_metal_rules[0];
+        let Some(BendAllowance::Equations(equations)) = &rule.allowance else {
+            panic!("expected equations, found {:?}", rule.allowance);
+        };
+        assert_eq!(equations.yields, BendQuantity::Allowance);
+        assert_eq!(equations.angle, BendTableAngle::Deflection);
+        let [range] = equations.ranges.as_slice() else {
+            panic!("expected one range");
+        };
+        let Expression::Neutral(value) = &range.value else {
+            panic!("expected a neutral expression");
+        };
+        let printed = cadmpeg_ir::design::expr::print(&value.0).unwrap();
+        assert_eq!(printed.text, expected);
+        let codes = codes(&result);
+        assert!(!codes.contains(&"sheet-metal.bend-value-unstated".to_owned()));
+        assert!(!codes.contains(&"sheet-metal.bend-method-unread".to_owned()));
+    }
+}
+
+#[test]
+fn a_bend_method_whose_value_is_absent_is_unread() {
+    for (method, value) in [(1.0, 11), (2.0, 12)] {
+        let mut records = records(method);
+        records.retain(|(id, _)| *id != value);
+        let count = u32::try_from(records.len()).unwrap();
+        let result = base_tab(0.002, 2.0, Some(variable_table(count, &records)));
+        let rule = &result.ir().design.sheet_metal_rules[0];
+        assert!(rule.allowance.is_none());
+        assert!(codes(&result).contains(&"sheet-metal.bend-method-unread".to_owned()));
+    }
 }
 
 #[test]

@@ -822,6 +822,24 @@ mod tests {
     }
 
     #[test]
+    fn clamped_splines_have_a_signed_offset() {
+        let spline = |v: f64| {
+            PlanarCurve::Nurbs(
+                cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+                    2,
+                    vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                    vec![pt(0.0, v), pt(5.0, v), pt(10.0, v)],
+                    None,
+                    false,
+                )
+                .expect("nurbs"),
+            )
+        };
+        let distance = signed_offset(&spline(0.0), &spline(2.0)).expect("offset splines");
+        assert!((distance - 2.0).abs() < 1e-9);
+    }
+
+    #[test]
     fn tangent_error_checks_ellipse_and_refuses_nurbs() {
         let ellipse = PlanarCurve::Ellipse {
             center: pt(0.0, 0.0),

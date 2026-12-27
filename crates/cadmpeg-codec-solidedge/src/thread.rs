@@ -533,6 +533,24 @@ mod tests {
     }
 
     #[test]
+    fn a_designation_keeps_its_characters_outside_ascii() {
+        let read = |designation: &str| {
+            let prop = prop_object(
+                DEPTH_MODE_BLIND,
+                THREAD_EXTERNAL,
+                6.0,
+                4.917,
+                4.773,
+                designation,
+                "ISO Test",
+            );
+            parse_hole_prop_thread(&prop).map(|parsed| parsed.thread.designation)
+        };
+        assert_eq!(read("Ø6 × 1").as_deref(), Some("Ø6 × 1"));
+        assert_eq!(read("M\u{1}6"), None);
+    }
+
+    #[test]
     fn blind_thread_reads_diameters_standard_and_length() {
         let prop = prop_object(
             DEPTH_MODE_BLIND,
