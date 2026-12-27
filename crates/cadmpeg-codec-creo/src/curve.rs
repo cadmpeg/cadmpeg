@@ -3402,15 +3402,12 @@ impl DimensionProbeValue {
                 Self::push_constraint(&mut constraints, &condition.dimension, &dimensionless);
                 match (&when_true.kind, &when_false.kind) {
                     (DimensionProbeKind::Text(left), DimensionProbeKind::Text(right)) => {
-                        let value = match condition
+                        let value = condition
                             .numeric_value()
                             .zip(left.as_ref().zip(right.as_ref()))
-                        {
-                            Some((condition, (left, right))) => {
-                                Some(if condition == 0.0 { right } else { left }.to_owned())
-                            }
-                            None => None,
-                        };
+                            .map(|(condition, (left, right))| {
+                                if condition == 0.0 { right } else { left }.to_owned()
+                            });
                         Ok(Some(Self::text_result(value, constraints)))
                     }
                     (DimensionProbeKind::Numeric(left), DimensionProbeKind::Numeric(right)) => {
@@ -6356,10 +6353,6 @@ fn curve_namespace_end(payload: &[u8], start: usize) -> usize {
         .unwrap_or(payload.len())
 }
 
-fn framed_rows_with_face_ids(payload: &[u8], face_ids: Option<&BTreeSet<u32>>) -> Vec<FramedRow> {
-    framed_rows_with_losses(payload, face_ids, &mut Vec::new())
-}
-
 fn framed_rows_with_losses(
     payload: &[u8],
     face_ids: Option<&BTreeSet<u32>>,
@@ -8464,11 +8457,9 @@ fn topology_prefix(row: &[u8], start: usize, suffix_start: usize) -> Option<Topo
     (fields.end <= suffix_start).then_some(fields)
 }
 
-fn curve_row_int(
-    row: &[u8],
-    offset: usize,
-    fallback: fn(&[u8], usize) -> Option<(u32, usize)>,
-) -> Option<(u32, usize)> {
+type RowIntReader = fn(&[u8], usize) -> Option<(u32, usize)>;
+
+fn curve_row_int(row: &[u8], offset: usize, fallback: RowIntReader) -> Option<(u32, usize)> {
     if matches!(row.get(offset), Some(0xc0..=0xdf)) {
         let (value, end) = psb::packed_compact_int(row, offset)?;
         return (value >= 0x4000).then_some((value, end));

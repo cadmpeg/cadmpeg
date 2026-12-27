@@ -3748,6 +3748,7 @@ fn planar_endpoint_chord(
     )))
 }
 
+#[expect(clippy::too_many_arguments)]
 pub(in super::super) fn transfer_native_brep(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,

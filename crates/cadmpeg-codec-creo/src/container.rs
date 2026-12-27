@@ -730,7 +730,7 @@ fn toc_sections<'a>(
             };
             sections.extend(directory_row_section(
                 data,
-                raw_name,
+                &raw_name,
                 header_base,
                 relative_offset,
                 length,
@@ -744,7 +744,7 @@ fn toc_sections<'a>(
 
 fn directory_row_section<'a>(
     data: &'a [u8],
-    raw_name: String,
+    raw_name: &str,
     base: usize,
     relative_offset: usize,
     length: usize,
@@ -762,7 +762,7 @@ fn directory_row_section<'a>(
             && marker.get(1..1 + raw_name.len()) == Some(raw_name.as_bytes())
             && marker.last() == Some(&b'\n'))
         .then_some(())?;
-        Section::scan(raw_name.clone(), offset, end, expanded_length, data)
+        Section::scan(raw_name.to_owned(), offset, end, expanded_length, data)
     })();
     if section.is_none() {
         let at = offset.map_or_else(|| "overflow".to_owned(), |off| off.to_string());
@@ -930,7 +930,7 @@ fn legacy_sections<'a>(
             }
             section
         } else {
-            directory_row_section(data, raw_name, 0, offset, length, None, losses)
+            directory_row_section(data, &raw_name, 0, offset, length, None, losses)
         };
         sections.extend(section.map(|mut section| {
             section.section.stored = stored;
