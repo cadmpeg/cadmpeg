@@ -328,11 +328,10 @@ pub(in crate::decode) fn transfer_topology_bound_cylinders(
                 ctx,
                 ir,
                 Surface {
-                    id: id.clone(),
-                    geometry,
                     source_object: Some(crate::identity::source_object(format_args!(
                         "VisibGeom:{face_id}"
                     ))?),
+                    ..Surface::new(id.clone(), geometry)
                 },
             )?;
             reversed

@@ -572,13 +572,19 @@ fn admit_ruled_arc_z_rail(
         ir,
         Curve {
             parameter_range: Some(parameter_range),
-            id: curve_id.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-                cadmpeg_ir::geometry::analytic::CircleCurve::new(rail.center, frame, rail.radius),
-            )),
             source_object: Some(crate::identity::source_object(format_args!(
                 "VisibGeom:ruled_rail#{surface_id}:{rail_index}"
             ))?),
+            ..Curve::new(
+                curve_id.clone(),
+                CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+                    cadmpeg_ir::geometry::analytic::CircleCurve::new(
+                        rail.center,
+                        frame,
+                        rail.radius,
+                    ),
+                )),
+            )
         },
     )?;
     Ok(curve_id)
