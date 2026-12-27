@@ -11,12 +11,13 @@ use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::f64::consts::{PI, TAU};
 
-use super::{distance, Arrangement, Bounds, Curve, Nearness, Projected, UNREAD_CURVE};
+use super::{distance, Arrangement, Curve, Nearness, Projected, UNREAD_CURVE};
 use crate::design::ids::SketchEntityId;
 use crate::design::ops::sketch::{Sketch, SketchLoop};
 use crate::design::options::{LoopNesting, ProfileRef};
 use crate::design::selection::{BoundaryUse, Fragment, PickTarget, Picked, Picks, SketchRegion};
 use crate::disjoint_set::{roots, union_to_least};
+use crate::math::planar::{merged_bounds, point_in_box};
 use crate::math::point_grid::PointGrid;
 use crate::math::portable::Portable;
 use crate::math::Point2;
@@ -367,7 +368,7 @@ struct Pieces {
 struct Walk {
     halves: Vec<usize>,
     doubled_area: f64,
-    bounds: Bounds,
+    bounds: [Point2; 2],
 }
 
 const HEADING_STEPS: u32 = 16;
@@ -631,11 +632,12 @@ impl<'a> Graph<'a> {
                 halves.push(at);
                 at = follows;
             }
-            let bounds = halves.iter().flat_map(|half| {
-                let Bounds { low, high } = self.curve(*half).bounds();
-                [low, high]
-            });
-            if let Some(bounds) = Bounds::of_points(bounds) {
+            let bounds = merged_bounds(
+                halves
+                    .iter()
+                    .map(|half| self.arrangement.boxes[self.edges[half / 2].curve]),
+            );
+            if let Some(bounds) = bounds {
                 let about = self.curve(halves[0]).point_at(self.range(halves[0])[0]);
                 walks.push(Walk {
                     doubled_area: halves
@@ -678,9 +680,8 @@ impl<'a> Graph<'a> {
     }
 
     fn encloses(&self, walk: &Walk, at: Point2) -> bool {
-        let on = Bounds { low: at, high: at };
         let near = self.arrangement.near;
-        walk.bounds.meets(on, near.end)
+        point_in_box(at, walk.bounds, 2.0 * near.end)
             && walk
                 .halves
                 .iter()
@@ -850,17 +851,17 @@ impl Arrangement {
         }
         let Nearness { end: end_gap, .. } = self.near;
         let mut order: Vec<_> = (0..outer.len()).collect();
-        order.sort_unstable_by(|&a, &b| outer[a].bounds.low.u.total_cmp(&outer[b].bounds.low.u));
+        order.sort_unstable_by(|&a, &b| outer[a].bounds[0].u.total_cmp(&outer[b].bounds[0].u));
         let mut high = f64::NEG_INFINITY;
         let prefix: Vec<_> = order
             .iter()
             .map(|&i| {
-                high = high.max(outer[i].bounds.high.u);
+                high = high.max(outer[i].bounds[1].u);
                 high
             })
             .collect();
         let holder = |at: Point2, but: Option<usize>| {
-            let end = order.partition_point(|&i| outer[i].bounds.low.u - end_gap <= at.u + end_gap);
+            let end = order.partition_point(|&i| outer[i].bounds[0].u - end_gap <= at.u + end_gap);
             let start = prefix[..end].partition_point(|&high| high + end_gap < at.u - end_gap);
             order[start..end]
                 .iter()

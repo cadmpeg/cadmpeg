@@ -6,7 +6,8 @@ use std::cell::OnceCell;
 use cadmpeg_f3d_native::history_records::body_index::CompleteBodyIndex;
 use cadmpeg_f3d_native::history_records::face_points::{FacePoints, VertexPositions};
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
-use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
+use cadmpeg_f3d_native::history_records::keyed_rows::KeyedRows;
+use cadmpeg_f3d_native::history_records::{AsmHistoricalCoedge, AsmHistoricalTopology};
 use cadmpeg_f3d_native::records::sketch_relations::SketchRelationOperand;
 use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeSelectionMember;
@@ -34,7 +35,7 @@ pub(in crate::design) struct EntityPositions<'a> {
     vertices: VertexPositions,
     faces: OnceCell<FacePoints<'a>>,
     bodies: OnceCell<CompleteBodyIndex<'a>>,
-    coedge_edges: Members,
+    coedges: OnceCell<KeyedRows<'a, AsmHistoricalCoedge>>,
     loop_edges: Members,
     curve_edges: Members,
     pcurve_coedges: Members,
@@ -48,7 +49,7 @@ impl<'a> EntityPositions<'a> {
             vertices: VertexPositions::new(topology),
             faces: OnceCell::new(),
             bodies: OnceCell::new(),
-            coedge_edges: OnceCell::new(),
+            coedges: OnceCell::new(),
             loop_edges: OnceCell::new(),
             curve_edges: OnceCell::new(),
             pcurve_coedges: OnceCell::new(),
@@ -106,7 +107,7 @@ impl<'a> EntityPositions<'a> {
                 self.of_edges(
                     coedges
                         .iter()
-                        .filter_map(|&coedge| self.edges_of_coedge(coedge).first()),
+                        .filter_map(|&coedge| self.edges_of_coedge(coedge).next()),
                 )?
             }
             AsmHistoricalEntityKind::Vertex => vec![self.vertices.position(id)?],
@@ -132,15 +133,11 @@ impl<'a> EntityPositions<'a> {
         (!positions.is_empty()).then_some(positions)
     }
 
-    fn edges_of_coedge(&self, coedge: i64) -> &[i64] {
-        members(
-            &self.coedge_edges,
-            self.topology
-                .coedge_topology
-                .iter()
-                .map(|coedge| (coedge.coedge, coedge.edge)),
-            coedge,
-        )
+    fn edges_of_coedge(&self, coedge: i64) -> impl Iterator<Item = &'a i64> + '_ {
+        self.coedges
+            .get_or_init(|| KeyedRows::new(&self.topology.coedge_topology))
+            .each(coedge)
+            .map(|coedge| &coedge.edge)
     }
 
     fn of_edges<'e>(&self, edges: impl IntoIterator<Item = &'e i64>) -> Option<Vec<Point3>> {

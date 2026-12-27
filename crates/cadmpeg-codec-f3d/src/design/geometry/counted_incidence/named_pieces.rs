@@ -6,7 +6,7 @@ use super::{
 };
 use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::geometry::{
-    bounds_meet, collinear_line_segments, line_or_arc_point, point_distance, sketch_geometry_point,
+    collinear_line_segments, line_or_arc_point, point_distance, sketch_geometry_point,
     ProfileBoundary, ProfileGeometryWork, FULL_CIRCLE_SPAN_TOLERANCE,
 };
 use crate::design::profiles::SketchProfileBoundaryUse;
@@ -16,6 +16,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::regions::chains::{chains, Chain};
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+use cadmpeg_ir::math::planar::boxes_overlap;
 use cadmpeg_ir::math::planar::segment::{loop_winding, PlanarSegment};
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::Point2;
@@ -654,7 +655,7 @@ fn leaves_line(
                 }
                 None => curve
                     .bounds()
-                    .is_none_or(|bounds| bounds_meet(bounds, [node, node], tolerance)),
+                    .is_none_or(|bounds| boxes_overlap(bounds, [node, node], tolerance)),
             },
         })
 }

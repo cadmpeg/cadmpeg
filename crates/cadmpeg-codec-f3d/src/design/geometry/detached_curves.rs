@@ -13,7 +13,7 @@ pub(crate) fn detached_curves(
     let eps_cut = tolerance.max(EPS_CUT_MM);
     let bounds = curves
         .iter()
-        .map(|curve| curve.geometry.curve()?.bounds())
+        .map(|curve| curve.geometry.bounds())
         .collect::<Vec<_>>();
     let kinds = curves
         .iter()

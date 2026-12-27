@@ -24,7 +24,9 @@ use cadmpeg_ir::math::planar::segment::{
     chord_distance, chords_meet, directed_angle_parameter, loop_winding, point_chord_distance,
     PlanarSegment,
 };
-use cadmpeg_ir::math::planar::{ellipse, encloses, same_circle};
+use cadmpeg_ir::math::planar::{
+    boxes_overlap, ellipse, encloses, merged_bounds, point_in_box, same_circle,
+};
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3};
@@ -181,7 +183,7 @@ type RefinedSamplesMap = FastMap<ArrangementKey, Option<RefinedSamples>>;
 
 /// The box of a curve and of the points within `tolerance` of it.
 fn padded_bounds(geometry: &SketchGeometry, tolerance: f64) -> Option<[Point2; 2]> {
-    let bounds = geometry.curve()?.bounds()?;
+    let bounds = geometry.bounds()?;
     let rounding = 64.0 * f64::EPSILON * magnitude(&bounds).max(tolerance);
     Some(widened(bounds, tolerance + rounding))
 }
@@ -1004,7 +1006,7 @@ impl ProfileGeometryWork {
             (
                 ProfileNotes::DENSIFICATION_SKIPPED,
                 F3dLossCode::FeatureProfileDensificationCapped,
-                format!("profile selection(s) skipped a certified profile test because a curve span needed more than MAX_SUBDIVISIONS ({MAX_SUBDIVISIONS}) tubes.").as_str(),
+                "profile selection(s) skipped a certified profile test because a curve could not be divided into chords close enough to it within the limits.",
             ),
             (
                 ProfileNotes::CROSSING_LOOP_SKIPPED,
@@ -1436,18 +1438,12 @@ pub(super) fn arrangement_region_containing_points(
         return Ok(None);
     };
     let faces: &[SketchArrangementFace] = &faces;
-    let point_in_bounds = |bounds: [Point2; 2], point: Point2| {
-        point.u >= bounds[0].u - tolerance
-            && point.u <= bounds[1].u + tolerance
-            && point.v >= bounds[0].v - tolerance
-            && point.v <= bounds[1].v + tolerance
-    };
     let mut boundary = None;
     let mut boundary_count = 0;
     for face in faces {
         if !points
             .iter()
-            .all(|point| point_in_bounds(face.bounds, *point))
+            .all(|point| point_in_box(*point, face.bounds, tolerance))
         {
             continue;
         }
@@ -1482,7 +1478,7 @@ pub(super) fn arrangement_region_containing_points(
     for face in faces {
         if !points
             .iter()
-            .all(|point| point_in_bounds(face.bounds, *point))
+            .all(|point| point_in_box(*point, face.bounds, tolerance))
         {
             continue;
         }
@@ -1569,7 +1565,7 @@ impl<'a> ArrangementUnits<'a> {
             .collect::<Vec<_>>();
         let mut curve_box = FastMap::default();
         for entity in &members {
-            curve_box.insert(entity.id(), entity.geometry.curve()?.bounds()?);
+            curve_box.insert(entity.id(), entity.geometry.bounds()?);
         }
         let mut units = Vec::new();
         let mut in_loop = FastSet::default();
@@ -1665,7 +1661,7 @@ fn arrangement_focus(
         let mut grew = false;
         for (index, unit) in units.iter().enumerate() {
             let container = unit.2 && box_holds(unit.1, hull, tolerance);
-            if !kept[index] && !container && bounds_meet(unit.1, hull, tolerance) {
+            if !kept[index] && !container && boxes_overlap(unit.1, hull, tolerance) {
                 kept[index] = true;
                 grew = true;
             }
@@ -1791,7 +1787,7 @@ fn local_arrangement_faces<'a>(
         }
         let mut grew = false;
         for (keep, unit) in kept.iter_mut().zip(&arranged.units) {
-            let near = |face: &SketchArrangementFace| bounds_meet(unit.1, face.bounds, tolerance);
+            let near = |face: &SketchArrangementFace| boxes_overlap(unit.1, face.bounds, tolerance);
             if !*keep && faces.iter().any(near) {
                 *keep = true;
                 grew = true;
@@ -2637,7 +2633,7 @@ fn excluded_side(
     tolerance: f64,
 ) -> Option<bool> {
     let bounds = bounds?;
-    if !bounds_meet(bounds, face.bounds, tolerance) {
+    if !boxes_overlap(bounds, face.bounds, tolerance) {
         return Some(false);
     }
     let [low, high] = widened(bounds, tolerance);
@@ -2698,23 +2694,6 @@ fn excluded_islands(
         .collect()
 }
 
-fn merged_bounds(boxes: impl IntoIterator<Item = [Point2; 2]>) -> Option<[Point2; 2]> {
-    boxes
-        .into_iter()
-        .reduce(|[low, high], [other_low, other_high]| {
-            [
-                Point2::new(low.u.min(other_low.u), low.v.min(other_low.v)),
-                Point2::new(high.u.max(other_high.u), high.v.max(other_high.v)),
-            ]
-        })
-}
-
-pub(super) fn points_bounds<'a>(
-    points: impl IntoIterator<Item = &'a Point2>,
-) -> Option<[Point2; 2]> {
-    merged_bounds(points.into_iter().map(|point| [*point; 2]))
-}
-
 fn widened([low, high]: [Point2; 2], margin: f64) -> [Point2; 2] {
     [
         Point2::new(low.u - margin, low.v - margin),
@@ -2728,13 +2707,6 @@ fn magnitude(points: &[Point2]) -> f64 {
         .iter()
         .flat_map(|point| [point.u.abs(), point.v.abs()])
         .fold(1.0, f64::max)
-}
-
-fn bounds_meet(left: [Point2; 2], right: [Point2; 2], tolerance: f64) -> bool {
-    left[0].u <= right[1].u + tolerance
-        && right[0].u <= left[1].u + tolerance
-        && left[0].v <= right[1].v + tolerance
-        && right[0].v <= left[1].v + tolerance
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -3814,7 +3786,7 @@ fn sketch_arrangement_faces_with_nodes(
             }
             continue;
         }
-        if !bounds_meet(edge_boxes[left_index], edge_boxes[right_index], 0.0) {
+        if !boxes_overlap(edge_boxes[left_index], edge_boxes[right_index], 0.0) {
             continue;
         }
         if !arrangement_edges_meet_only_at_nodes(left, right, &entity_map, nodes, &[], tolerance)
@@ -3894,7 +3866,7 @@ fn sketch_arrangement_faces_with_nodes(
             let mut runs = Vec::<ArrangementFragment>::new();
             let mut polyline = Vec::new();
             let mut pieces = Vec::new();
-            let mut bounds = None::<[Point2; 2]>;
+            let mut walked = Vec::new();
             loop {
                 let (index, reverse) = current;
                 if visited[index][usize::from(reverse)] {
@@ -3905,13 +3877,7 @@ fn sketch_arrangement_faces_with_nodes(
                 }
                 visited[index][usize::from(reverse)] = true;
                 let edge = &edges[index];
-                let [low, high] = edge_boxes[index];
-                bounds = Some(bounds.map_or([low, high], |[face_low, face_high]| {
-                    [
-                        Point2::new(face_low.u.min(low.u), face_low.v.min(low.v)),
-                        Point2::new(face_high.u.max(high.u), face_high.v.max(high.v)),
-                    ]
-                }));
+                walked.push(edge_boxes[index]);
                 let mut use_ = edge.boundary.clone();
                 if reverse {
                     use_.reversed = !use_.reversed;
@@ -4019,7 +3985,7 @@ fn sketch_arrangement_faces_with_nodes(
                     holes: Some(Vec::new()),
                     excluded_island: ExcludedIsland::Absent,
                     pieces,
-                    bounds: geometric!(bounds),
+                    bounds: geometric!(merged_bounds(walked)),
                 });
                 face_components.push(own);
             } else if area < -(tolerance * tolerance) {
@@ -4116,7 +4082,7 @@ fn sketch_arrangement_faces_with_nodes(
         in_loops.extend(profile.iter().map(|use_| &use_.entity));
         let boxes = curves
             .into_iter()
-            .map(|curve| curve?.geometry.curve()?.bounds())
+            .map(|curve| curve?.geometry.bounds())
             .collect::<Option<Vec<_>>>();
         outside.push((boxes.and_then(merged_bounds), true));
     }
@@ -4130,10 +4096,9 @@ fn sketch_arrangement_faces_with_nodes(
                         && !in_loops.contains(entity.id())
                 })
                 .map(|entity| {
-                    let curve = entity.geometry.curve();
                     (
-                        curve.and_then(PlanarCurve::bounds),
-                        curve.is_some_and(PlanarCurve::closes),
+                        entity.geometry.bounds(),
+                        entity.geometry.curve().is_some_and(PlanarCurve::closes),
                     )
                 }),
         );
@@ -4163,28 +4128,8 @@ fn sketch_arrangement_faces_with_nodes(
 #[derive(Clone, Copy)]
 struct Departure {
     angle: f64,
-    curvature: DepartureCurvature,
-}
-
-#[derive(Clone, Copy)]
-enum DepartureCurvature {
-    Exact(f64),
-    Sign(f64),
-    Unknown,
-}
-
-impl DepartureCurvature {
-    fn sign(self) -> Option<f64> {
-        match self {
-            Self::Exact(curvature) => Some(if curvature == 0.0 {
-                0.0
-            } else {
-                curvature.signum()
-            }),
-            Self::Sign(sign) => Some(sign),
-            Self::Unknown => None,
-        }
-    }
+    /// `None` where the angle is that of a chord.
+    bend: Option<Bend>,
 }
 
 fn arrangement_departure(
@@ -4204,13 +4149,13 @@ fn arrangement_departure(
     let chord = (to.u - from.u, to.v - from.v);
     let chord_departure = Departure {
         angle: chord.1.atan2(chord.0),
-        curvature: DepartureCurvature::Unknown,
+        bend: None,
     };
     let entity = entities.get(edge.entity)?;
     match &entity.geometry {
         SketchGeometry::Curve(PlanarCurve::Line { .. }) => Some(Departure {
             angle: chord_departure.angle,
-            curvature: DepartureCurvature::Exact(0.0),
+            bend: Some(Bend::Curvature(0.0)),
         }),
         SketchGeometry::Curve(
             PlanarCurve::Circle { center, radius } | PlanarCurve::Arc { center, radius, .. },
@@ -4227,31 +4172,27 @@ fn arrangement_departure(
             let curvature = 1.0 / radius.get();
             Some(Departure {
                 angle: v.atan2(u),
-                curvature: DepartureCurvature::Exact(if turns_left {
+                bend: Some(Bend::Curvature(if turns_left {
                     curvature
                 } else {
                     -curvature
-                }),
+                })),
             })
         }
         SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) => {
             let ascending = reverse == edge.boundary.reversed;
             let range = edge.boundary.parameter_range.endpoints();
-            Some(nurbs_departure(curve, range, ascending).unwrap_or(chord_departure))
+            let departure =
+                PlanarSpans::build(curve).and_then(|spans| spans.departure(range, ascending));
+            Some(
+                departure.map_or(chord_departure, |(angle, bend)| Departure {
+                    angle,
+                    bend: Some(bend),
+                }),
+            )
         }
         _ => Some(chord_departure),
     }
-}
-
-fn nurbs_departure(curve: &PcurveNurbs, range: [f64; 2], ascending: bool) -> Option<Departure> {
-    let (angle, bend) = PlanarSpans::build(curve)?.departure(range, ascending)?;
-    Some(Departure {
-        angle,
-        curvature: match bend {
-            Bend::Curvature(curvature) => DepartureCurvature::Exact(curvature),
-            Bend::Side(side) => DepartureCurvature::Sign(side),
-        },
-    })
 }
 
 /// Order `order`, indices into `departures`, counterclockwise around their
@@ -4267,9 +4208,9 @@ fn nurbs_departure(curve: &PcurveNurbs, range: [f64; 2], ascending: bool) -> Opt
 fn order_departures(order: &mut [usize], departures: &[Departure], tolerance: f64) -> bool {
     let key = |index: usize| {
         let departure = departures[index];
-        match departure.curvature {
-            DepartureCurvature::Exact(curvature) => departure.angle + curvature * tolerance / 2.0,
-            DepartureCurvature::Sign(_) | DepartureCurvature::Unknown => departure.angle,
+        match departure.bend {
+            Some(Bend::Curvature(curvature)) => departure.angle + curvature * tolerance / 2.0,
+            Some(Bend::Side(_)) | None => departure.angle,
         }
     };
     order.sort_by(|left, right| key(*left).total_cmp(&key(*right)));
@@ -4277,9 +4218,7 @@ fn order_departures(order: &mut [usize], departures: &[Departure], tolerance: f6
     if count <= 2 {
         return true;
     }
-    let mut certain = !order
-        .iter()
-        .any(|index| matches!(departures[*index].curvature, DepartureCurvature::Unknown));
+    let mut certain = !order.iter().any(|index| departures[*index].bend.is_none());
     let gap = |position: usize| {
         let next = (position + 1) % count;
         let mut gap = key(order[next]) - key(order[position]);
@@ -4322,13 +4261,12 @@ fn order_departures(order: &mut [usize], departures: &[Departure], tolerance: f6
 }
 
 fn order_by_curvature(group: &mut [usize], departures: &[Departure]) -> bool {
-    let curvature = |index: usize| departures[index].curvature;
     let exact = group
         .iter()
-        .all(|index| matches!(curvature(*index), DepartureCurvature::Exact(_)));
-    let key = |index: usize| match curvature(index) {
-        DepartureCurvature::Exact(curvature) if exact => Some(curvature),
-        other => other.sign(),
+        .all(|index| matches!(departures[*index].bend, Some(Bend::Curvature(_))));
+    let key = |index: usize| match departures[index].bend? {
+        Bend::Curvature(curvature) if exact => Some(curvature),
+        bend => Some(bend.side()),
     };
     let keyed = group
         .iter()
@@ -4954,13 +4892,10 @@ fn interior_crossing_nodes(
             }
             let a = arrangement_departure(first, first.nodes[1] == node, entities)?;
             let b = arrangement_departure(other, other.nodes[1] == node, entities)?;
-            if matches!(
-                a.curvature,
-                DepartureCurvature::Unknown | DepartureCurvature::Sign(_)
-            ) || matches!(
-                b.curvature,
-                DepartureCurvature::Unknown | DepartureCurvature::Sign(_)
-            ) || (a.angle - b.angle).sin().abs() <= ARRANGEMENT_TANGENT_TOLERANCE
+            if [a, b]
+                .iter()
+                .any(|departure| !matches!(departure.bend, Some(Bend::Curvature(_))))
+                || (a.angle - b.angle).sin().abs() <= ARRANGEMENT_TANGENT_TOLERANCE
             {
                 return None;
             }
@@ -5460,7 +5395,7 @@ pub(super) fn region_containing_points(
     for point in &projected {
         let mut incident = vec![false; profile_entities.len()];
         let mut any_incident = false;
-        let excludes = |bounds| !bounds_meet(bounds, [*point; 2], 0.0);
+        let excludes = |bounds| !point_in_box(*point, bounds, 0.0);
         for (index, profile) in profile_entities.iter().enumerate() {
             if profile.bounds.is_some_and(excludes) {
                 continue;
@@ -5544,7 +5479,7 @@ pub(super) fn region_containing_points(
         other == outer
             || bounds(outer)
                 .zip(bounds(other))
-                .is_some_and(|(outer, other)| !bounds_meet(outer, other, 0.0))
+                .is_some_and(|(outer, other)| !boxes_overlap(outer, other, 0.0))
             || nested_or_apart(nesting, boundaries, outer, other)
             || boundaries[outer].lies_beside(&boundaries[other])
     });
@@ -5694,7 +5629,7 @@ impl ProfileBoundary {
     }
 
     fn contains_point(&self, point: Point2) -> Option<bool> {
-        if !bounds_meet(self.bounds, [point; 2], 0.0) {
+        if !point_in_box(point, self.bounds, 0.0) {
             return Some(false);
         }
         pieces_hold(&self.pieces, point, 0.0)
@@ -5733,7 +5668,7 @@ impl ProfileBoundary {
     }
 
     fn is_provably_disjoint(&self, other: &Self) -> bool {
-        !bounds_meet(self.bounds, other.bounds, 0.0)
+        !boxes_overlap(self.bounds, other.bounds, 0.0)
             || !self.surrounds(other)
                 && !other.surrounds(self)
                 && certified_pieces_separated(&self.pieces, &other.pieces, self.tolerance)
@@ -6422,7 +6357,7 @@ fn half_edge_departure(
             let turn = if counterclockwise { 1.0 } else { -1.0 };
             Departure {
                 angle: (turn * at.cos()).atan2(-turn * at.sin()),
-                curvature: DepartureCurvature::Exact(turn / radius.get()),
+                bend: Some(Bend::Curvature(turn / radius.get())),
             }
         }
         SketchGeometry::Curve(PlanarCurve::Ellipse {
@@ -6441,14 +6376,14 @@ fn half_edge_departure(
             let [axis_u, axis_v] = major.get();
             Departure {
                 angle: (x * axis_v + y * axis_u).portable_atan2(x * axis_u - y * axis_v),
-                curvature: DepartureCurvature::Exact(turn * along * across / speed.powi(3)),
+                bend: Some(Bend::Curvature(turn * along * across / speed.powi(3))),
             }
         }
         _ => {
             let (from, to) = if reversed { (end, start) } else { (start, end) };
             Departure {
                 angle: (to.v - from.v).atan2(to.u - from.u),
-                curvature: DepartureCurvature::Exact(0.0),
+                bend: Some(Bend::Curvature(0.0)),
             }
         }
     }

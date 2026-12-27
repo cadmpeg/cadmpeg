@@ -13,7 +13,7 @@ use crate::geometry::pcurve::PcurveNurbs;
 use crate::math::planar::segment::{
     angle_in_sweep, counterclockwise_sweep, point_chord_distance, PlanarSegment,
 };
-use crate::math::planar::{bounds, ellipse};
+use crate::math::planar::{ellipse, points_bounds};
 use crate::math::{portable::Portable, Point2};
 use crate::scalar::{Angle, PositiveLength};
 use crate::units::FinitePoint2;
@@ -62,15 +62,18 @@ impl PlanarCurve {
                 radius,
                 start,
                 end,
-            } => Some(
-                PlanarSegment::Arc {
-                    center: center.get(),
-                    radius: *radius,
-                    start_angle: start.get(),
-                    end_angle: end.get(),
-                }
-                .bounds(),
-            ),
+            } => {
+                let start = start.get();
+                Some(
+                    PlanarSegment::Arc {
+                        center: center.get(),
+                        radius: *radius,
+                        start_angle: start,
+                        end_angle: start + counterclockwise_sweep(start, end.get()),
+                    }
+                    .bounds(),
+                )
+            }
             Self::Ellipse {
                 center,
                 major,
@@ -91,16 +94,8 @@ impl PlanarCurve {
                 let poles = curve.pole_rows();
                 (0..poles.count())
                     .all(|index| poles.weight_at(index).is_none_or(|weight| weight > 0.0))
-                    .then(|| {
-                        let [low, high] = bounds(
-                            &poles
-                                .raw_points()
-                                .iter()
-                                .map(|p| [p.u, p.v])
-                                .collect::<Vec<_>>(),
-                        );
-                        [low, high].map(|[u, v]| Point2::new(u, v))
-                    })
+                    .then(|| points_bounds(poles.raw_points().iter().copied()))
+                    .flatten()
             }
             Self::InfiniteLine { .. }
             | Self::Parabola { .. }

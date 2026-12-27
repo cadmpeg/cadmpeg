@@ -660,48 +660,50 @@ fn internally_tangent_circles_leave_their_node_in_curvature_order() {
 
 #[test]
 fn departures_with_one_tangent_order_by_curvature_or_stay_unordered() {
-    use super::super::{order_departures, Departure, DepartureCurvature};
+    use super::super::{order_departures, Bend, Departure};
 
-    let departure = |angle: f64, curvature: DepartureCurvature| Departure { angle, curvature };
+    let departure = |angle: f64, bend: Bend| Departure {
+        angle,
+        bend: Some(bend),
+    };
     let ordered = |departures: &[Departure]| {
         let mut order = (0..departures.len()).collect::<Vec<_>>();
         order_departures(&mut order, departures, PROFILE_PROGRAM_TOLERANCE).then_some(order)
     };
-    let far = departure(2.0, DepartureCurvature::Exact(0.0));
-    let tight = departure(0.0, DepartureCurvature::Exact(0.1));
-    let wide = departure(0.0, DepartureCurvature::Exact(0.001));
-    let right = departure(0.0, DepartureCurvature::Exact(-0.1));
+    let far = departure(2.0, Bend::Curvature(0.0));
+    let tight = departure(0.0, Bend::Curvature(0.1));
+    let wide = departure(0.0, Bend::Curvature(0.001));
+    let right = departure(0.0, Bend::Curvature(-0.1));
     assert_eq!(ordered(&[tight, wide, right]), Some(vec![2, 1, 0]));
     assert_eq!(ordered(&[tight, tight, far]), None, "equal curvatures");
-    let left_sign = departure(0.0, DepartureCurvature::Sign(1.0));
-    let right_sign = departure(0.0, DepartureCurvature::Sign(-1.0));
+    let left_sign = departure(0.0, Bend::Side(1.0));
+    let right_sign = departure(0.0, Bend::Side(-1.0));
     assert_eq!(ordered(&[left_sign, right_sign, far]), Some(vec![1, 0, 2]));
     assert_eq!(
-        ordered(&[
-            left_sign,
-            departure(0.0, DepartureCurvature::Exact(0.0)),
-            far
-        ]),
+        ordered(&[left_sign, departure(0.0, Bend::Curvature(0.0)), far]),
         Some(vec![1, 0, 2]),
         "a straight departure has sign zero"
     );
     assert_eq!(ordered(&[left_sign, tight, far]), None, "equal signs");
-    let chord = departure(0.5, DepartureCurvature::Unknown);
+    let chord = Departure {
+        angle: 0.5,
+        bend: None,
+    };
     assert!(ordered(&[chord, wide]).is_some(), "two edges need no order");
     assert_eq!(ordered(&[chord, wide, far]), None, "a chord departure");
     assert_eq!(
         ordered(&[
-            departure(-std::f64::consts::PI, DepartureCurvature::Exact(0.0)),
-            departure(std::f64::consts::PI, DepartureCurvature::Exact(0.1)),
-            departure(1.0, DepartureCurvature::Exact(0.0)),
+            departure(-std::f64::consts::PI, Bend::Curvature(0.0)),
+            departure(std::f64::consts::PI, Bend::Curvature(0.1)),
+            departure(1.0, Bend::Curvature(0.0)),
         ]),
         Some(vec![2, 0, 1]),
         "one tangent on both sides of the angle seam"
     );
     assert_eq!(
         ordered(&[
-            departure(0.0, DepartureCurvature::Exact(10.0)),
-            departure(1.0e-8, DepartureCurvature::Exact(0.0)),
+            departure(0.0, Bend::Curvature(10.0)),
+            departure(1.0e-8, Bend::Curvature(0.0)),
             far,
         ]),
         Some(vec![1, 0, 2])

@@ -2,12 +2,13 @@
 //! Preserve a complete exterior loop across subdivisions by other sketch curves.
 
 use super::{
-    bounds_meet, box_holds, curve_arrangement_faces, CodecError, DecodeContext, ExcludedIsland,
-    Point2, ProfileBoundary, ProfileGeometryWork, SketchArrangementFace,
+    box_holds, curve_arrangement_faces, CodecError, DecodeContext, ExcludedIsland, Point2,
+    ProfileBoundary, ProfileGeometryWork, SketchArrangementFace,
 };
 use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::sketches::SketchGeometry;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::math::planar::boxes_overlap;
 use std::collections::HashSet;
 
 pub(super) fn validate_twin_circle_coincident(
@@ -158,7 +159,7 @@ pub(in crate::design) fn resolve_rings(
         .collect::<Vec<_>>();
     for (index, (left, left_loop)) in holes.iter().enumerate() {
         for (right, right_loop) in &holes[index + 1..] {
-            if !bounds_meet(left_loop.bounds, right_loop.bounds, 0.0) {
+            if !boxes_overlap(left_loop.bounds, right_loop.bounds, 0.0) {
                 continue;
             }
             if !charge_pair(work, &left.polyline, &right.polyline, 5) {
@@ -351,7 +352,7 @@ fn resolve_program(
     )?);
     let mut regions = Vec::new();
     for face in &faces {
-        if !bounds_meet(face.bounds, selection.bounds, tolerance) {
+        if !boxes_overlap(face.bounds, selection.bounds, tolerance) {
             continue;
         }
         if face.excluded_island != ExcludedIsland::Absent {

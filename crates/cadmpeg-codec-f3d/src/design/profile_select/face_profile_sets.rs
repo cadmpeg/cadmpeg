@@ -27,12 +27,11 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::design::geometry::points_bounds;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::math::planar::encloses;
 use cadmpeg_ir::math::planar::segment::point_chord_distance;
+use cadmpeg_ir::math::planar::{encloses, points_bounds};
 use cadmpeg_ir::math::{Point2, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -857,7 +856,7 @@ fn reaches_a_cap(rings: &[Vec<Point2>], caps: &[Cap], tolerance: f64) -> bool {
             .fold(f64::INFINITY, f64::min);
         parity && clearance > tolerance
     };
-    let Some([low, high]) = points_bounds(rings.iter().flatten()) else {
+    let Some([low, high]) = points_bounds(rings.iter().flatten().copied()) else {
         return false;
     };
     let grid = (1..FACE_SAMPLE_GRID).flat_map(|i| {
@@ -879,7 +878,7 @@ fn reaches_a_cap(rings: &[Vec<Point2>], caps: &[Cap], tolerance: f64) -> bool {
 }
 
 fn interior_point(face: &Cap, tolerance: f64) -> Option<Point2> {
-    let [low, high] = points_bounds(face.loops.iter().flatten())?;
+    let [low, high] = points_bounds(face.loops.iter().flatten().copied())?;
     let mut best: Option<(Point2, f64)> = None;
     for i in 1..FACE_SAMPLE_GRID {
         for j in 1..FACE_SAMPLE_GRID {

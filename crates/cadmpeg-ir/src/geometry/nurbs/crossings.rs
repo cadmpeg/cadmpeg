@@ -12,6 +12,7 @@ use std::f64::consts::FRAC_PI_2;
 use super::bezier::{homogeneous_spans, level, split, value};
 use crate::geometry::pcurve::PcurveNurbs;
 use crate::math::planar::segment::{on_circle, point_chord_distance, PlanarSegment};
+use crate::math::planar::{boxes_overlap, joined_bounds, merged_bounds, point_in_box};
 use crate::math::portable::Portable;
 use crate::math::Point2;
 use cadmpeg_core::convert::f64_from_index;
@@ -81,6 +82,19 @@ pub enum Bend {
     /// The side to which a curve without speed at the point turns: 1 to the
     /// left, -1 to the right, 0 for a straight curve.
     Side(f64),
+}
+
+impl Bend {
+    /// The side to which the curve bends: 1 to the left, -1 to the right, 0 for
+    /// a straight curve.
+    #[must_use]
+    pub fn side(self) -> f64 {
+        match self {
+            Self::Curvature(0.0) => 0.0,
+            Self::Curvature(curvature) => curvature.signum(),
+            Self::Side(side) => side,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -204,14 +218,7 @@ impl PlanarSpans {
         let (first, last) = (pieces.first()?, pieces.last()?);
         Some(Self {
             domain: [first.range[0], last.range[1]],
-            bounds: pieces.iter().map(|piece| piece.bounds).reduce(
-                |[low, high], [other_low, other_high]| {
-                    [
-                        Point2::new(low.u.min(other_low.u), low.v.min(other_low.v)),
-                        Point2::new(high.u.max(other_high.u), high.v.max(other_high.v)),
-                    ]
-                },
-            )?,
+            bounds: merged_bounds(pieces.iter().map(|piece| piece.bounds))?,
             pieces,
         })
     }
@@ -552,8 +559,7 @@ impl Piece {
     fn new(range: [f64; 2], controls: Vec<[f64; 3]>) -> Option<Self> {
         let degree = controls.len().checked_sub(1)?;
         let chord = (projected(controls[0])?, projected(controls[degree])?);
-        let mut low = Point2::new(chord.0.u.min(chord.1.u), chord.0.v.min(chord.1.v));
-        let mut high = Point2::new(chord.0.u.max(chord.1.u), chord.0.v.max(chord.1.v));
+        let mut bounds = joined_bounds([chord.0; 2], [chord.1; 2]);
         let mut off_chord = 0.0_f64;
         let mut weights = [
             controls[0][2].min(controls[degree][2]),
@@ -561,20 +567,20 @@ impl Piece {
         ];
         for (at, control) in controls.iter().enumerate().take(degree).skip(1) {
             let pole = projected(*control)?;
-            low = Point2::new(low.u.min(pole.u), low.v.min(pole.v));
-            high = Point2::new(high.u.max(pole.u), high.v.max(pole.v));
+            bounds = joined_bounds(bounds, [pole; 2]);
             let fraction = f64_from_index(at)? / f64_from_index(degree)?;
             off_chord = off_chord.max(distance(pole, on_chord(chord, fraction)));
             weights = [weights[0].min(control[2]), weights[1].max(control[2])];
         }
-        let scale = [low.u, low.v, high.u, high.v]
+        let scale = bounds
             .into_iter()
+            .flat_map(|corner| [corner.u, corner.v])
             .fold(1.0_f64, |scale, value| scale.max(value.abs()));
         Some(Self {
             range,
             controls,
             chord,
-            bounds: [low, high],
+            bounds,
             off_chord: off_chord + ROUNDING_SLACK * scale,
             uneven: distance(chord.0, chord.1) * (weights[1] / weights[0] - 1.0),
         })
@@ -824,20 +830,6 @@ fn distinct(
 
 fn weighted(point: Point2, weight: f64) -> [f64; 3] {
     [weight * point.u, weight * point.v, weight]
-}
-
-fn boxes_overlap(left: [Point2; 2], right: [Point2; 2], tolerance: f64) -> bool {
-    left[0].u <= right[1].u + tolerance
-        && left[1].u >= right[0].u - tolerance
-        && left[0].v <= right[1].v + tolerance
-        && left[1].v >= right[0].v - tolerance
-}
-
-fn point_in_box(point: Point2, bounds: [Point2; 2], tolerance: f64) -> bool {
-    point.u >= bounds[0].u - tolerance
-        && point.u <= bounds[1].u + tolerance
-        && point.v >= bounds[0].v - tolerance
-        && point.v <= bounds[1].v + tolerance
 }
 
 fn bezier_doubled_area(controls: &[[f64; 3]]) -> f64 {
