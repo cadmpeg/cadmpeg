@@ -4259,6 +4259,9 @@ mod tests {
         const OWN: u8 = 1;
         const GIVES: u8 = 5;
         const TAKES: u8 = 4;
+        // The faces, the shell permutation, and the faces, edges, vertices and
+        // losses that are left.
+        type Case = (&'static str, Vec<Vec<u8>>, Vec<u16>, [usize; 4]);
         let unreadable = || {
             legacy_chunk(
                 TCODE_LEGACY_FAC,
@@ -4266,9 +4269,6 @@ mod tests {
             )
         };
         let whole = [OWN; 4];
-        // The faces, the shell permutation, and the faces, edges, vertices and
-        // losses that are left.
-        type Case = (&'static str, Vec<Vec<u8>>, Vec<u16>, [usize; 4]);
         let cases: [Case; 5] = [
             (
                 "the dropped face stores the curve",
