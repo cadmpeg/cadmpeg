@@ -325,31 +325,6 @@ fn component_insert_construction_as(
                     )?,
                 )
                 }
-                (261, "263") if scope.class_tag.as_str() == "296" => (
-                    cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
-                    None,
-                    exact_component_insert_identity_scope(bytes, start, relation_record_index)?,
-                ),
-                (261, "261") if scope.class_tag.as_str() == "410" => (
-                    cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
-                    None,
-                    exact_component_insert_identity_scope(bytes, start, relation_record_index)?,
-                ),
-                (261, "258") if scope.class_tag.as_str() == "426" => (
-                    cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
-                    None,
-                    exact_component_insert_identity_scope(bytes, start, relation_record_index)?,
-                ),
-                (261, "266") if scope.class_tag.as_str() == "434" => (
-                    cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
-                    None,
-                    exact_component_insert_identity_scope(bytes, start, relation_record_index)?,
-                ),
-                (261, "264") if scope.class_tag.as_str() == "414" => (
-                    cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
-                    None,
-                    exact_component_insert_identity_scope(bytes, start, relation_record_index)?,
-                ),
                 (257 | 267, "264") if scope.class_tag.as_str() == "414" => (
                     cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
                     None,
@@ -380,6 +355,11 @@ fn component_insert_construction_as(
                     exact_identity_insert_scope(bytes, start, relation_record_index, false)?,
                 )
                 }
+                (261, _) => (
+                    cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
+                    None,
+                    exact_component_insert_identity_scope(bytes, start, relation_record_index)?,
+                ),
                 (assembly_features::TYPED_COMPONENT_INSERT_FRAME_LENGTH, _) => {
                     carrier_form = InsertCarrierForm::TypedRepeatedTarget;
                     exact_typed_insert_scope(bytes, start, relation_record_index, typed_prologues)?
@@ -570,47 +550,15 @@ fn component_insert_construction_as(
                     carrier_record_index,
                     vec![(role, role_offset, carrier_transform_offset)],
                 )
-            } else if scope.class_tag.as_str() == "296" && scope.paired_class_tag.as_str() == "263"
-            {
-                let (role, role_offset) = crate::xref::grouped_component_insert_identity(
-                    bytes,
-                    carrier_at,
-                    relation_at,
-                    carrier_record_index,
-                    "382",
-                )?;
-                let role = role.to_string();
+            } else if let Some((role, role_offset)) = crate::xref::grouped_component_insert_identity(
+                bytes,
+                carrier_at,
+                relation_at,
+                carrier_record_index,
+            ) {
                 (
                     carrier_record_index,
-                    [(role, role_offset, None)].into_iter().collect::<Vec<_>>(),
-                )
-            } else if scope.class_tag.as_str() == "410" && scope.paired_class_tag.as_str() == "261"
-            {
-                let (role, role_offset) = crate::xref::grouped_component_insert_identity(
-                    bytes,
-                    carrier_at,
-                    relation_at,
-                    carrier_record_index,
-                    "380",
-                )?;
-                let role = role.to_string();
-                (
-                    carrier_record_index,
-                    [(role, role_offset, None)].into_iter().collect::<Vec<_>>(),
-                )
-            } else if scope.class_tag.as_str() == "434" && scope.paired_class_tag.as_str() == "266"
-            {
-                let (role, role_offset) = crate::xref::grouped_component_insert_identity(
-                    bytes,
-                    carrier_at,
-                    relation_at,
-                    carrier_record_index,
-                    "341",
-                )?;
-                let role = role.to_string();
-                (
-                    carrier_record_index,
-                    [(role, role_offset, None)].into_iter().collect::<Vec<_>>(),
+                    vec![(role.to_string(), role_offset, None)],
                 )
             } else if scope.class_tag.as_str() == "414" && scope.paired_class_tag.as_str() == "264"
             {
@@ -842,7 +790,6 @@ fn exact_component_insert_class_426_relation<'a>(
         carrier_at,
         relation_at,
         carrier_record_index,
-        "369",
     )?;
     Some((carrier_record_index, role, role_offset))
 }
