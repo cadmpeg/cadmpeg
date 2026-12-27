@@ -5,7 +5,8 @@
 //! [`ZipBytes`]. All offsets are from the start of that source.
 
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::convert::Infallible;
 
 use cadmpeg_core::decode::u64_from_index;
 
@@ -21,6 +22,28 @@ pub(crate) trait ZipBytes {
 
     /// The `length` bytes at `start`, which are inside the source.
     fn read(&mut self, start: u64, length: usize) -> Result<Cow<'_, [u8]>, Self::Error>;
+}
+
+/// The `bytes` of an in-memory ZIP, read without allocation or copying.
+pub(crate) struct Uncharged<'bytes>(pub(crate) &'bytes [u8]);
+
+impl ZipBytes for Uncharged<'_> {
+    type Error = Infallible;
+
+    fn read(&mut self, start: u64, length: usize) -> Result<Cow<'_, [u8]>, Infallible> {
+        let bytes = bytes_at(self.0, start);
+        Ok(Cow::Borrowed(bytes.get(..length).unwrap_or(bytes)))
+    }
+}
+
+pub(crate) fn reject_duplicate_name<T: Ord>(
+    seen: &mut BTreeSet<T>,
+    name: T,
+) -> Result<(), &'static str> {
+    if !seen.insert(name) {
+        return Err("duplicate ZIP central entry name");
+    }
+    Ok(())
 }
 
 pub(crate) fn bytes_at(bytes: &[u8], start: u64) -> &[u8] {

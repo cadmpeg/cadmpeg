@@ -490,7 +490,7 @@ impl<'a> ArchiveSnapshot<'a> {
     /// Whether the bounded ZIP footer window contains an end-record signature.
     /// This is a probe hint; directory admission must still prove the archive.
     pub fn has_footer(bytes: &[u8]) -> bool {
-        let tail = match bytes.len().checked_sub(65_557) {
+        let tail = match bytes.len().checked_sub(locate::FOOTER_WINDOW) {
             Some(start) => &bytes[start..],
             None => bytes,
         };
@@ -847,16 +847,17 @@ fn preflight_central_directory(
 }
 
 fn directory_admission(
-    ctx: &DecodeContext<'_>,
+    _ctx: &DecodeContext<'_>,
     bytes: &[u8],
 ) -> Result<Admission<DirectoryPreflight>, CodecError> {
     let (start, tail) = locate::footer(bytes);
     let (candidates, mut zip64_records) = locate::candidates(tail, start);
     let directory = locate::sole(&candidates, |candidate| {
-        match central_directory_inventory(ctx, bytes, candidate, &mut zip64_records) {
-            Err(error @ CodecError::ResourceLimit(_)) => Err(error),
-            directory => Ok(directory),
-        }
+        Ok(central_directory_inventory(
+            bytes,
+            candidate,
+            &mut zip64_records,
+        ))
     })?;
     match directory {
         Sole::One(directory) => Ok(Admission::Indexed(directory)),
@@ -877,20 +878,15 @@ fn central_header_at(bytes: &[u8], offset: u64) -> Option<(CentralHeader, u64)> 
 }
 
 fn central_directory_inventory(
-    ctx: &DecodeContext<'_>,
     bytes: &[u8],
     candidate: &locate::Candidate,
     zip64_records: &mut locate::Zip64Records,
 ) -> Result<DirectoryPreflight, CodecError> {
-    let mut source = probe::SeekBytes {
-        ctx,
-        source: &mut std::io::Cursor::new(bytes),
-    };
-    let claim = candidate
-        .claim(&mut source, zip64_records)?
-        .ok_or_else(|| CodecError::malformed("ZIP64 end record is absent"))?;
-    let extent = locate::frame_directory(&mut source, &claim, |_, _, _, _| Ok(()))?
-        .ok_or_else(|| CodecError::malformed("ZIP central header is absent"))?;
+    let mut source = locate::Uncharged(bytes);
+    let Ok(claim) = candidate.claim(&mut source, zip64_records);
+    let claim = claim.ok_or_else(|| CodecError::malformed("ZIP64 end record is absent"))?;
+    let Ok(extent) = locate::frame_directory(&mut source, &claim, |_, _, _, _| Ok(()));
+    let extent = extent.ok_or_else(|| CodecError::malformed("ZIP central header is absent"))?;
     Ok(DirectoryPreflight {
         end_record: usize::try_from(candidate.end)
             .map_err(|_| CodecError::malformed("ZIP end record offset does not fit memory"))?,
@@ -911,9 +907,7 @@ fn count_central_names(bytes: &[u8], central_start: u64) -> Result<usize, CodecE
         let name = locate::bytes_at(bytes, offset)
             .get(header.name())
             .ok_or_else(|| CodecError::malformed("truncated ZIP central name"))?;
-        if !names.insert(name) {
-            return Err(CodecError::malformed("duplicate ZIP central entry name"));
-        }
+        locate::reject_duplicate_name(&mut names, name).map_err(CodecError::malformed)?;
         offset = next;
     }
     Ok(entry_count)

@@ -160,7 +160,7 @@ fn read_inner(
         match preflight_central_directory(ctx, &image) {
             Ok(_) => Ok(Ok(Directory {
                 image,
-                archive_offset: extent.start.checked_sub(claim.position),
+                archive_offset: extent.archive_offset,
             })),
             Err(error @ CodecError::ResourceLimit(_)) => Err(error),
             Err(error) => Ok(Err(error)),

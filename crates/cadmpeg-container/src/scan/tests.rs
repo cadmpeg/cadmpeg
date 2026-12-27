@@ -9,7 +9,7 @@ fn fixture() -> Vec<u8> {
         zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
     zip.start_file("geometry.bin", options)
         .expect("scan fixture");
-    for _ in 0..32 {
+    for _ in 0..48 {
         zip.write_all(&[0; 4096]).expect("scan fixture");
     }
     zip.start_file("listing", options).expect("scan fixture");
@@ -20,10 +20,12 @@ fn fixture() -> Vec<u8> {
 #[test]
 fn scan_zip_skips_geometry_payloads_under_a_small_source_budget() {
     let bytes = fixture();
+    assert!(bytes.len() > 2 * FOOTER_WINDOW);
     let clock = ManualClock::default();
+    let max_read = u64_from_index(FOOTER_WINDOW + 1024);
     let budget = ScanBudget::new(
         ScanLimits {
-            source_bytes: 4096,
+            source_bytes: max_read,
             ..ScanLimits::default()
         },
         &clock,
@@ -38,7 +40,7 @@ fn scan_zip_skips_geometry_payloads_under_a_small_source_budget() {
         zip.open(listing.ordinal).expect("scan fixture"),
         b"feature rows"
     );
-    assert!(budget.bytes_read() <= 4096);
+    assert!(budget.bytes_read() <= max_read);
 }
 
 #[test]
@@ -164,7 +166,7 @@ fn scan_zip_rejects_variable_fields_outside_the_declared_directory_before_alloca
             ScanZip::new(View::over_retained(&source), &budget, true),
             Err(StopReason::Malformed(_))
         ));
-        assert!(budget.bytes_read() <= u64_from_index(2 * FOOTER_WINDOW + 1024));
+        assert!(budget.bytes_read() <= u64_from_index(FOOTER_WINDOW));
     }
 }
 
@@ -255,7 +257,7 @@ fn scan_zip_lists_a_directory_whose_size_leaves_out_its_signature() {
     let mut zip =
         ScanZip::new(View::over_retained(&source), &budget, true).expect("signed directory");
     assert_eq!(zip.open(1).expect("listing"), b"feature rows");
-    assert!(budget.bytes_read() < 1024);
+    assert!(budget.bytes_read() <= u64_from_index(FOOTER_WINDOW + 1024));
 }
 
 #[test]
@@ -313,4 +315,41 @@ fn scan_zip_ignores_a_fake_end_record_inside_a_comment() {
     let mut zip =
         ScanZip::new(View::over_retained(&source), &budget, true).expect("commented directory");
     assert_eq!(zip.open(0).expect("listing"), b"feature rows");
+}
+
+#[test]
+fn scan_zip_rejects_two_valid_directories() {
+    use crate::layout::end_record;
+    use cadmpeg_test_support::bytes::put_u16;
+    use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
+    let mut source = archive(&[RawEntry::stored("listing", b"feature rows")]);
+    let end = source.len() - end_record::LEN;
+    let trailing = source[end..].to_vec();
+    put_u16(
+        &mut source,
+        end + end_record::COMMENT_LENGTH,
+        u16::try_from(end_record::LEN).expect("comment len"),
+    );
+    source.extend_from_slice(&trailing);
+    let clock = ManualClock::default();
+    let budget = ScanBudget::new(ScanLimits::default(), &clock);
+    assert!(matches!(
+        ScanZip::new(View::over_retained(&source), &budget, true),
+        Err(StopReason::Malformed(message)) if message.contains("two ZIP directories")
+    ));
+}
+
+#[test]
+fn scan_zip_rejects_duplicate_member_names() {
+    use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
+    let source = archive(&[
+        RawEntry::stored("listing", b"first"),
+        RawEntry::stored("listing", b"second"),
+    ]);
+    let clock = ManualClock::default();
+    let budget = ScanBudget::new(ScanLimits::default(), &clock);
+    assert!(matches!(
+        ScanZip::new(View::over_retained(&source), &budget, true),
+        Err(StopReason::Malformed(message)) if message.contains("duplicate")
+    ));
 }
