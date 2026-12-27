@@ -1050,6 +1050,8 @@ fn offset_block_key(section: usize, block: usize) -> String {
     format!("nx:om-data-blocks-{section}:block#{block}")
 }
 
+type SectionCache<S, L> = (Vec<(usize, S)>, Vec<(usize, L)>);
+
 fn parse_section_cache<'bytes, S, L, E>(
     bytes: &'bytes [u8],
     entries: &[DirEntry],
@@ -1057,7 +1059,7 @@ fn parse_section_cache<'bytes, S, L, E>(
     mut parse_entry: impl FnMut(usize, u64, &'bytes [u8]) -> Result<Vec<S>, E>,
     mut keep_section: impl FnMut(u64, &S) -> bool,
     mut build_layout: impl FnMut(&S, &std::sync::Arc<[u8]>) -> Option<L>,
-) -> Result<(Vec<(usize, S)>, Vec<(usize, L)>), E> {
+) -> Result<SectionCache<S, L>, E> {
     let mut sections = Vec::new();
     let mut layouts = Vec::new();
     for (entry_index, entry) in entries.iter().enumerate() {

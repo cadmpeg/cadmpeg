@@ -179,7 +179,7 @@ fn symbolic_thread_selection_abstains_for_zero_multiple_or_incomplete_ownership(
 fn coaxial_split_cylinders_straddling_axis_sign_threshold_cluster_together() {
     let ir = {
         let mut ir = fixture(&[("first", "a", 1.), ("second", "a", 1.)]);
-        for (index, x) in [1.5e-10_f64, -1.5e-10_f64].into_iter().enumerate() {
+        for (index, x) in [1.01e-10_f64, 0.99e-10_f64].into_iter().enumerate() {
             let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)) =
                 &mut ir.geometry.surfaces[index].geometry
             else {

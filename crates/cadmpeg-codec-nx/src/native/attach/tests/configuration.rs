@@ -306,8 +306,7 @@ fn native_sketch_groups_require_unique_exact_ownership_atomically() {
         let sketch = attach_sketch_graph(
             &sketch_id(&label).unwrap(),
             &label,
-            None,
-            None,
+            (None, None),
             &SketchSources {
                 point_uses: &[&point_use],
                 point_groups: std::slice::from_ref(&group),
@@ -333,8 +332,7 @@ fn native_sketch_groups_require_unique_exact_ownership_atomically() {
         assert!(attach_sketch_graph(
             &sketch_id(&label).unwrap(),
             &label,
-            None,
-            None,
+            (None, None),
             &SketchSources {
                 point_uses: &[&point_use, &point_use],
                 point_groups: &[group],
@@ -409,8 +407,7 @@ fn attach_sketch_graph_duplicate_point_use_preserves_other_group() {
     let sketch = attach_sketch_graph(
         &sketch_id(&label).unwrap(),
         &label,
-        None,
-        None,
+        (None, None),
         &SketchSources {
             point_uses: &[&use_a, &use_a, &use_b],
             point_groups: &[group_a, group_b],

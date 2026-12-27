@@ -2001,8 +2001,10 @@ fn attach_feature_operations(
                 attach_sketch_graph(
                     &id,
                     label,
-                    resolved_model.and_then(|resolved| resolved.name.clone()),
-                    resolved_model.map(|resolved| resolved.plane.clone()),
+                    (
+                        resolved_model.and_then(|resolved| resolved.name.clone()),
+                        resolved_model.map(|resolved| resolved.plane.clone()),
+                    ),
                     &SketchSources {
                         point_uses: sketch_point_uses_by_operation
                             .get(label.id.as_str())
@@ -2475,8 +2477,10 @@ fn sketch_id(
 fn attach_sketch_graph(
     sketch_id: &SketchId,
     label: &crate::native::features::FeatureOperationLabel,
-    name: Option<String>,
-    plane: Option<cadmpeg_ir::design::construction::FrameValue>,
+    (name, plane): (
+        Option<String>,
+        Option<cadmpeg_ir::design::construction::FrameValue>,
+    ),
     sources: &SketchSources<'_>,
     annotations: &mut AnnotationBuilder,
     stream: &cadmpeg_ir::annotations::StreamHandle,

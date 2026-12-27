@@ -56,7 +56,9 @@ fn entry_prefix<'a>(view: &mut View<'a>) -> Option<([u32; 4], &'a [u8])> {
     Some((slots, handle_bytes))
 }
 
-pub(super) fn first_entry(record: &[u8]) -> Option<(u16, [u32; 4], &[u8], usize, usize)> {
+pub(super) type FirstExtrefEntry<'a> = (u16, [u32; 4], &'a [u8], usize, usize);
+
+pub(super) fn first_entry(record: &[u8]) -> Option<FirstExtrefEntry<'_>> {
     let mut view = View::over_retained(record);
     let (declared_count, _) = record_header(&mut view)?;
     let (slots, handle_bytes) = entry_prefix(&mut view)?;

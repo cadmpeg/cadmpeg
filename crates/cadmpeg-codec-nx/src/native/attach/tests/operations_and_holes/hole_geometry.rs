@@ -889,24 +889,22 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                 // B:D07/nx-cylindrical-face-extraction#2: radii differing by
                 // roundoff within linear_tolerance must still agree.
                 let mut roundoff = ir;
-                for (surface_index, delta) in [(1, 1.0e-15_f64)] {
-                    let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)) =
-                        &mut roundoff.geometry.surfaces[surface_index].geometry
-                    else {
-                        panic!("unexpected branch")
-                    };
-                    let origin = cylinder_surface.origin();
-                    let axis = cylinder_surface.frame().axis().as_raw();
-                    let ref_direction = cylinder_surface.frame().reference().as_raw();
-                    let radius = cylinder_surface.radius().get() + delta;
-                    *cylinder_surface = cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                        *origin,
-                        *axis,
-                        *ref_direction,
-                        radius,
-                    )
-                    .unwrap();
-                }
+                let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)) =
+                    &mut roundoff.geometry.surfaces[1].geometry
+                else {
+                    panic!("unexpected branch")
+                };
+                let origin = cylinder_surface.origin();
+                let axis = cylinder_surface.frame().axis().as_raw();
+                let ref_direction = cylinder_surface.frame().reference().as_raw();
+                let radius = cylinder_surface.radius().get() + 1.0e-15_f64;
+                *cylinder_surface = cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+                    *origin,
+                    *axis,
+                    *ref_direction,
+                    radius,
+                )
+                .unwrap();
                 for curve_index in [2, 3] {
                     let CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)) =
                         &mut roundoff.geometry.curves[curve_index].geometry

@@ -2050,9 +2050,9 @@ fn reject_jt<T>(
     unread: &mut DisplayJtUnreadReasons,
     document_id: &str,
     reason: &'static str,
-) -> Result<Vec<T>, CodecError> {
+) -> Vec<T> {
     unread.note(document_id, reason.to_string());
-    Ok(Vec::new())
+    Vec::new()
 }
 
 pub(super) fn display_jt_documents(
@@ -2061,25 +2061,41 @@ pub(super) fn display_jt_documents(
     indices: &[DisplayJtIndex],
     unread: &mut DisplayJtUnreadReasons,
 ) -> Result<Vec<DisplayJtDocument>, CodecError> {
+    const STREAM_ID: &str = "/Root/UG_PART/DisplayJT";
     let mut entries = container
         .entries
         .iter()
-        .filter(|entry| entry.name == "/Root/UG_PART/DisplayJT");
+        .filter(|entry| entry.name == STREAM_ID);
     let Some(entry) = entries.next() else {
         return Ok(Vec::new());
     };
-    const STREAM_ID: &str = "/Root/UG_PART/DisplayJT";
     if entries.next().is_some() {
-        return reject_jt(unread, STREAM_ID, "duplicate DisplayJT stream entry");
+        return Ok(reject_jt(
+            unread,
+            STREAM_ID,
+            "duplicate DisplayJT stream entry",
+        ));
     }
     let Some((stream_source_offset, stream_byte_len)) = entry.file_span() else {
-        return reject_jt(unread, STREAM_ID, "DisplayJT entry has no file span");
+        return Ok(reject_jt(
+            unread,
+            STREAM_ID,
+            "DisplayJT entry has no file span",
+        ));
     };
     let Some(stream) = container.bounded_entry_bytes(stream_source_offset, stream_byte_len) else {
-        return reject_jt(unread, STREAM_ID, "DisplayJT stream span is out of bounds");
+        return Ok(reject_jt(
+            unread,
+            STREAM_ID,
+            "DisplayJT stream span is out of bounds",
+        ));
     };
     let [index] = indices else {
-        return reject_jt(unread, STREAM_ID, "DisplayJT index is missing or malformed");
+        return Ok(reject_jt(
+            unread,
+            STREAM_ID,
+            "DisplayJT index is missing or malformed",
+        ));
     };
     let mut documents = Vec::new();
     let mut rows = index.rows.iter().peekable();
@@ -2090,16 +2106,24 @@ pub(super) fn display_jt_documents(
             .map_or(row.id.as_str(), |(_, key)| key);
         let document_id = format!("nx:display-jt:document#{document_key}");
         let Ok(document_start) = usize::try_from(row.header_offset) else {
-            return reject_jt(unread, &document_id, "document header offset exceeds usize");
+            return Ok(reject_jt(
+                unread,
+                &document_id,
+                "document header offset exceeds usize",
+            ));
         };
         let document_end = rows.peek().map_or(stream.len(), |next| {
             cadmpeg_core::decode::index_from_u32(next.header_offset)
         });
         let Some(document) = stream.get(document_start..document_end) else {
-            return reject_jt(unread, &document_id, "document span is out of bounds");
+            return Ok(reject_jt(
+                unread,
+                &document_id,
+                "document span is out of bounds",
+            ));
         };
         let Some(header) = parse_file_header(document) else {
-            return reject_jt(unread, &document_id, "malformed JT file header");
+            return Ok(reject_jt(unread, &document_id, "malformed JT file header"));
         };
         if header.version.major() != 9 {
             unread.note(
@@ -2122,29 +2146,33 @@ pub(super) fn display_jt_documents(
             continue;
         }
         let Ok(toc_offset) = u32::try_from(header.toc_offset) else {
-            return reject_jt(unread, &document_id, "TOC offset exceeds u32");
+            return Ok(reject_jt(unread, &document_id, "TOC offset exceeds u32"));
         };
         let version = header.version;
         let lsg_segment_id = header.lsg_segment_id;
         let Ok(toc_start) = usize::try_from(toc_offset) else {
-            return reject_jt(unread, &document_id, "TOC offset exceeds usize");
+            return Ok(reject_jt(unread, &document_id, "TOC offset exceeds usize"));
         };
         let Some(toc_count) = View::u32_le_at(document, toc_start) else {
-            return reject_jt(unread, &document_id, "truncated TOC count");
+            return Ok(reject_jt(unread, &document_id, "truncated TOC count"));
         };
         let Ok(toc_count_usize) = usize::try_from(toc_count) else {
-            return reject_jt(unread, &document_id, "TOC count exceeds usize");
+            return Ok(reject_jt(unread, &document_id, "TOC count exceeds usize"));
         };
         if toc_count_usize == 0 {
-            return reject_jt(unread, &document_id, "empty TOC");
+            return Ok(reject_jt(unread, &document_id, "empty TOC"));
         }
         let Some(toc_end) = toc_start.checked_add(4).and_then(|start| {
             start.checked_add(toc_count_usize.checked_mul(TOC_ENTRY_LEN_PRE_V10)?)
         }) else {
-            return reject_jt(unread, &document_id, "TOC bounds overflow");
+            return Ok(reject_jt(unread, &document_id, "TOC bounds overflow"));
         };
         if toc_end > document.len() {
-            return reject_jt(unread, &document_id, "TOC extends past document end");
+            return Ok(reject_jt(
+                unread,
+                &document_id,
+                "TOC extends past document end",
+            ));
         }
 
         let mut toc_entries = Vec::new();
@@ -2154,7 +2182,7 @@ pub(super) fn display_jt_documents(
                 View::over_retained(&document[offset..offset + TOC_ENTRY_LEN_PRE_V10])
                     .array::<{ TOC_ENTRY_LEN_PRE_V10 }>()
             else {
-                return reject_jt(unread, &document_id, "truncated TOC entry");
+                return Ok(reject_jt(unread, &document_id, "truncated TOC entry"));
             };
             let [segment_id @ .., o0, o1, o2, o3, l0, l1, l2, l3, a0, a1, a2, a3] = bytes;
             let segment_offset = assemble_u32_le([o0, o1, o2, o3]);
@@ -2163,13 +2191,17 @@ pub(super) fn display_jt_documents(
             let Some(segment_end) = usize::try_from(segment_offset).ok().and_then(|start| {
                 start.checked_add(cadmpeg_core::decode::index_from_u32(segment_byte_len))
             }) else {
-                return reject_jt(unread, &document_id, "TOC segment range overflow");
+                return Ok(reject_jt(
+                    unread,
+                    &document_id,
+                    "TOC segment range overflow",
+                ));
             };
             if segment_byte_len == 0
                 || (cadmpeg_core::decode::index_from_u32(segment_offset)) < toc_end
                 || segment_end > document.len()
             {
-                return reject_jt(unread, &document_id, "invalid TOC segment range");
+                return Ok(reject_jt(unread, &document_id, "invalid TOC segment range"));
             }
             ctx.charge_entities(1, "admit DisplayJT toc entry")?;
             toc_entries.push(DisplayJtTocEntry {
@@ -2218,45 +2250,61 @@ pub(super) fn display_jt_segments(
         let Some(bytes) =
             container.bounded_entry_bytes(document.source_offset, document.physical_byte_len)
         else {
-            return reject_jt(unread, &document.id, "document span is out of bounds");
+            return Ok(reject_jt(
+                unread,
+                &document.id,
+                "document span is out of bounds",
+            ));
         };
         for entry in &document.toc_entries {
             let (Ok(segment_start), Ok(segment_len)) = (
                 usize::try_from(entry.segment_offset),
                 usize::try_from(entry.segment_byte_len),
             ) else {
-                return reject_jt(
+                return Ok(reject_jt(
                     unread,
                     &document.id,
                     "segment offset or length exceeds usize",
-                );
+                ));
             };
             let Some(segment_end) = segment_start.checked_add(segment_len) else {
-                return reject_jt(unread, &document.id, "segment range overflow");
+                return Ok(reject_jt(unread, &document.id, "segment range overflow"));
             };
             let Some(segment) = bytes.get(segment_start..segment_end) else {
-                return reject_jt(unread, &document.id, "segment range out of bounds");
+                return Ok(reject_jt(
+                    unread,
+                    &document.id,
+                    "segment range out of bounds",
+                ));
             };
             let Some(segment_id) = segment
                 .get(..16)
                 .and_then(|bytes| <[u8; 16]>::try_from(bytes).ok())
             else {
-                return reject_jt(unread, &document.id, "truncated segment header");
+                return Ok(reject_jt(unread, &document.id, "truncated segment header"));
             };
             let Some(segment_type) = View::u32_le_at(segment, 16) else {
-                return reject_jt(unread, &document.id, "truncated segment type");
+                return Ok(reject_jt(unread, &document.id, "truncated segment type"));
             };
             let Some(header_byte_len) = View::u32_le_at(segment, 20) else {
-                return reject_jt(unread, &document.id, "truncated segment length");
+                return Ok(reject_jt(unread, &document.id, "truncated segment length"));
             };
             let Some(attribute_type) = View::u32_be_at(entry.attributes.as_ref(), 0) else {
-                return reject_jt(unread, &document.id, "truncated TOC segment attribute");
+                return Ok(reject_jt(
+                    unread,
+                    &document.id,
+                    "truncated TOC segment attribute",
+                ));
             };
             if segment_id != *entry.segment_id
                 || segment_type != attribute_type
                 || header_byte_len != entry.segment_byte_len
             {
-                return reject_jt(unread, &document.id, "segment header mismatches TOC entry");
+                return Ok(reject_jt(
+                    unread,
+                    &document.id,
+                    "segment header mismatches TOC entry",
+                ));
             }
             let payload = &segment[24..];
             let compression = match View::u32_le_at(payload, 0) {
@@ -2266,17 +2314,33 @@ pub(super) fn display_jt_segments(
                             .supports_envelope_compression() =>
                 {
                     let Some(compressed_data_byte_len) = View::u32_le_at(payload, 4) else {
-                        return reject_jt(unread, &document.id, "truncated compression length");
+                        return Ok(reject_jt(
+                            unread,
+                            &document.id,
+                            "truncated compression length",
+                        ));
                     };
                     let Some(&algorithm) = payload.get(8) else {
-                        return reject_jt(unread, &document.id, "truncated compression algorithm");
+                        return Ok(reject_jt(
+                            unread,
+                            &document.id,
+                            "truncated compression algorithm",
+                        ));
                     };
                     let compressed = &payload[9..];
                     let Ok(compressed_byte_len) = u32::try_from(compressed.len()) else {
-                        return reject_jt(unread, &document.id, "compressed length exceeds u32");
+                        return Ok(reject_jt(
+                            unread,
+                            &document.id,
+                            "compressed length exceeds u32",
+                        ));
                     };
                     if compressed_byte_len.checked_add(1) != Some(compressed_data_byte_len) {
-                        return reject_jt(unread, &document.id, "compressed length mismatch");
+                        return Ok(reject_jt(
+                            unread,
+                            &document.id,
+                            "compressed length mismatch",
+                        ));
                     }
                     if flag == 2 && algorithm == 2 {
                         let Ok(envelope) = JtCompressionEnvelope::try_new_zlib(
@@ -2285,7 +2349,7 @@ pub(super) fn display_jt_segments(
                             algorithm,
                             compressed_byte_len,
                         ) else {
-                            return reject_jt(unread, &document.id, "invalid zlib envelope");
+                            return Ok(reject_jt(unread, &document.id, "invalid zlib envelope"));
                         };
                         let Some(member) = document
                             .source_offset
@@ -2298,7 +2362,11 @@ pub(super) fn display_jt_segments(
                                     .and_then(|end| container.data.view().child(start, end))
                             })
                         else {
-                            return reject_jt(unread, &document.id, "zlib member out of bounds");
+                            return Ok(reject_jt(
+                                unread,
+                                &document.id,
+                                "zlib member out of bounds",
+                            ));
                         };
                         let Some(inflated) = inflate_display_jt(
                             cache,
@@ -2307,7 +2375,7 @@ pub(super) fn display_jt_segments(
                             member,
                         )?
                         else {
-                            return reject_jt(unread, &document.id, "zlib inflation failed");
+                            return Ok(reject_jt(unread, &document.id, "zlib inflation failed"));
                         };
                         Some(DisplayJtCompression {
                             envelope,
@@ -2891,8 +2959,7 @@ fn decode_jt_vertex_attribute_arrays<V, R>(
     ctx: &DecodeContext<'_>,
     container: &Container,
     vertex_headers: &[DisplayJtCompressedVertexRecordsHeader],
-    binding_mask: u64,
-    charge_label: &'static str,
+    (binding_mask, charge_label): (u64, &'static str),
     mut start_offset: impl FnMut(&DisplayJtCompressedVertexRecordsHeader) -> Option<u64>,
     mut decode: impl FnMut(
         &[u8],
@@ -2940,8 +3007,7 @@ pub(super) fn display_jt_vertex_normals(
         ctx,
         container,
         vertex_headers,
-        0x8,
-        "nx JT vertex normals",
+        (0x8, "nx JT vertex normals"),
         |h| past_coordinates(&coordinates_by_element, h),
         |bytes, count, h| {
             decode_vertex_normals(ctx, work_bound, bytes, count, h.normal_quantization_factor)
@@ -2972,8 +3038,7 @@ pub(super) fn display_jt_vertex_colors(
         ctx,
         container,
         vertex_headers,
-        0x30,
-        "nx JT vertex colors",
+        (0x30, "nx JT vertex colors"),
         |h| past_normals(&coordinates_by_element, &normals_by_header, h),
         |bytes, count, h| {
             decode_vertex_colors(ctx, work_bound, bytes, count, h.color_quantization_bits)
@@ -3505,14 +3570,12 @@ struct JtSceneDecoder<'a, 'ctx, 'c> {
     documents: &'a [DisplayJtDocument],
 }
 
-impl<'a, 'ctx, 'c> JtSceneDecoder<'a, 'ctx, 'c> {
+impl JtSceneDecoder<'_, '_, '_> {
     fn decode_typed<P, R>(
         self,
         cache: &mut DisplayJtInflations,
         admit: impl Fn(&DisplayJtDocument, &DisplayJtSegment) -> JtStep<()>,
-        type_guid: [u8; 16],
-        expected_base_type: Option<u8>,
-        charge_label: &'static str,
+        (type_guid, expected_base_type, charge_label): ([u8; 16], Option<u8>, &'static str),
         mut parse: impl FnMut(&[u8]) -> Result<Option<P>, CodecError>,
         mut build: impl FnMut(&DisplayJtSegment, usize, &ParsedJtElement, P) -> R,
     ) -> Result<Vec<R>, CodecError> {
@@ -3666,9 +3729,7 @@ pub(super) fn display_jt_instance_nodes(
     .decode_typed(
         cache,
         jt9_compressed_segment,
-        INSTANCE_NODE_TYPE,
-        Some(0),
-        "store DisplayJT instance node",
+        (INSTANCE_NODE_TYPE, Some(0), "store DisplayJT instance node"),
         |body| Ok(parse_jt9_instance_node_body(body)),
         |segment, ordinal, element, (version, child_object_id)| DisplayJtInstanceNode {
             id: format!("{}-instance-node-{ordinal}", segment.id),
@@ -3696,9 +3757,11 @@ pub(super) fn display_jt_geometric_transform_attributes(
     .decode_typed(
         cache,
         jt9_compressed_segment,
-        GEOMETRIC_TRANSFORM_TYPE,
-        Some(3),
-        "store DisplayJT geometric transform",
+        (
+            GEOMETRIC_TRANSFORM_TYPE,
+            Some(3),
+            "store DisplayJT geometric transform",
+        ),
         |body| Ok(parse_jt9_geometric_transform_body(body)),
         |segment,
          ordinal,
@@ -3733,9 +3796,11 @@ pub(super) fn display_jt_material_attributes(
     .decode_typed(
         cache,
         jt9_compressed_segment,
-        MATERIAL_ATTRIBUTE_TYPE,
-        Some(3),
-        "store DisplayJT material attribute",
+        (
+            MATERIAL_ATTRIBUTE_TYPE,
+            Some(3),
+            "store DisplayJT material attribute",
+        ),
         |body| Ok(parse_jt9_material_body(body)),
         |segment,
          ordinal,
@@ -3775,9 +3840,7 @@ pub(super) fn display_jt_partition_nodes(
     .decode_typed(
         cache,
         pre_jt10_segment,
-        PARTITION_NODE_TYPE,
-        None,
-        "store DisplayJT partition node",
+        (PARTITION_NODE_TYPE, None, "store DisplayJT partition node"),
         |body| parse_jt9_partition_node_body(ctx, body),
         |segment, ordinal, element, node| DisplayJtPartitionNode {
             id: format!("{}-partition-node-{ordinal}", segment.id),
@@ -3812,9 +3875,7 @@ pub(super) fn display_jt_range_lod_nodes(
     .decode_typed(
         cache,
         pre_jt10_segment,
-        RANGE_LOD_NODE_TYPE,
-        None,
-        "store DisplayJT range LOD node",
+        (RANGE_LOD_NODE_TYPE, None, "store DisplayJT range LOD node"),
         |body| Ok(parse_jt9_range_lod_node_body(body)),
         |segment, ordinal, element, node| DisplayJtRangeLodNode {
             id: format!("{}-range-lod-node-{ordinal}", segment.id),
@@ -3848,9 +3909,11 @@ pub(super) fn display_jt_tri_strip_shape_nodes(
     .decode_typed(
         cache,
         jt9_compressed_segment,
-        TRI_STRIP_SHAPE_NODE_TYPE,
-        Some(2),
-        "store DisplayJT tri strip shape node",
+        (
+            TRI_STRIP_SHAPE_NODE_TYPE,
+            Some(2),
+            "store DisplayJT tri strip shape node",
+        ),
         |body| Ok(parse_jt9_tri_strip_shape_node_body(body)),
         |segment, ordinal, element, node| DisplayJtTriStripShapeNode {
             id: format!("{}-tri-strip-shape-node-{ordinal}", segment.id),
