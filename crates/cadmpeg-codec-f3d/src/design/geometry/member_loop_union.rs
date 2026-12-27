@@ -5,6 +5,7 @@ use super::{
     bounds_meet, box_holds, curve_arrangement_faces, CodecError, DecodeContext, ExcludedIsland,
     Point2, ProfileBoundary, ProfileGeometryWork, SketchArrangementFace,
 };
+use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::sketches::SketchGeometry;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use std::collections::HashSet;
@@ -83,7 +84,7 @@ pub(in crate::design) fn resolve_rings(
         )?;
         return Ok(resolved.map(|(regions, reading)| {
             if reading == incidence::PieceReading::CoincidentCircleAssumed {
-                work.note_coincident_circle_piece_assumed();
+                work.note(ProfileNotes::COINCIDENT_CIRCLE_PIECE);
             }
             regions
         }));
@@ -217,7 +218,7 @@ pub(in crate::design) fn resolve_rings(
                 .checked_mul(hole.polyline.len())
                 .is_some_and(|cost| work.arrangement.charge_by(cost))
             {
-                work.arrangement_skipped.set(true);
+                work.note(ProfileNotes::ARRANGEMENT_SKIPPED);
                 return Ok(None);
             }
             let Some(face_loop) = ProfileBoundary::new(face.pieces.clone(), tolerance) else {
@@ -247,7 +248,7 @@ pub(in crate::design) fn resolve_rings(
         hole_boundaries.push(boundary);
     }
     if assumed {
-        work.note_coincident_circle_piece_assumed();
+        work.note(ProfileNotes::COINCIDENT_CIRCLE_PIECE);
     }
     Ok(Some(regions))
 }
@@ -387,7 +388,7 @@ fn charge_pair(
         .and_then(|cost| cost.checked_mul(passes))
         .is_some_and(|cost| work.arrangement.charge_by(cost));
     if !charged {
-        work.arrangement_skipped.set(true);
+        work.note(ProfileNotes::ARRANGEMENT_SKIPPED);
     }
     charged
 }
@@ -428,7 +429,7 @@ pub(super) fn interior_side(
             .checked_add(selection.pieces.len())
             .is_some_and(|count| work.arrangement.charge_by(count))
         {
-            work.arrangement_skipped.set(true);
+            work.note(ProfileNotes::ARRANGEMENT_SKIPPED);
             return None;
         }
         let [a, b, c] = [

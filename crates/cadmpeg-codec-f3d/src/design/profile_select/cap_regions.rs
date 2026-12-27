@@ -34,6 +34,7 @@ pub(super) mod placed;
 pub(super) mod section_face;
 pub(super) mod spatial;
 
+use crate::design::geometry::profile_notes::ProfileNotes;
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -42,14 +43,14 @@ use std::f64::consts::TAU;
 
 use cadmpeg_ir::math::planar::circle;
 use cadmpeg_ir::math::planar::segment::{point_chord_distance, PlanarSegment};
-use cadmpeg_ir::math::planar::{encloses, ray_crosses};
+use cadmpeg_ir::math::planar::{encloses, ray_crosses, same_circle};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
 
 use super::ResolvedProfileSelection;
 use crate::design::geometry::{
-    atomic_sketch_regions, atomic_sketch_regions_cached, boundary_use_carrier,
-    boundary_use_samples, profile_loop_contains_points, AtomicSketchRegion, ProfileGeometryWork,
+    atomic_sketch_regions, boundary_use_carrier, boundary_use_samples,
+    profile_loop_contains_points, AtomicSketchRegion, ProfileGeometryWork,
 };
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::history_records::keyed_rows::{KeyedRows, Several};
@@ -616,10 +617,10 @@ pub(super) fn cap_profile_selection(
     let selection = trimmed_selection(&sampled, &selected, tolerance);
     if selection.is_some() {
         if outline_assumed {
-            work.note_cap_outline_assumed();
+            work.note(ProfileNotes::CAP_OUTLINE);
         }
         if caps.iter().any(Cap::assumed) {
-            work.note_cap_carrier_assumed();
+            work.note(ProfileNotes::CAP_CARRIER);
         }
     }
     Ok(selection)
@@ -829,7 +830,7 @@ pub(super) fn after_state_selection_with_fallback(
     if at_offsets.is_empty() && other_parallel.is_empty() {
         return Ok(None);
     }
-    let Some(regions) = atomic_sketch_regions_cached(
+    let Some(regions) = atomic_sketch_regions(
         sketch,
         resolution.entities,
         tolerance,
@@ -954,10 +955,10 @@ pub(super) fn after_state_selection_with_fallback(
     let work = resolution.profile_work;
     let result = chosen.and_then(|selected| chosen_regions(&sampled, &selected, tolerance, work));
     if result.is_some() && carrier_assumed {
-        resolution.profile_work.note_cap_carrier_assumed();
+        resolution.profile_work.note(ProfileNotes::CAP_CARRIER);
     }
     if result.is_some() && outline_assumed {
-        resolution.profile_work.note_cap_outline_assumed();
+        resolution.profile_work.note(ProfileNotes::CAP_OUTLINE);
     }
     Ok(result)
 }
@@ -1186,9 +1187,9 @@ fn removed_regions(
     let selection = chosen_regions(&sampled, &selected, tolerance, work);
     if selection.is_some() {
         if beyond_profile {
-            work.note_cut_regions_beyond_profile();
+            work.note(ProfileNotes::CUT_REGIONS_BEYOND_PROFILE);
         } else {
-            work.note_cut_regions_assumed();
+            work.note(ProfileNotes::CUT_REGIONS);
         }
     }
     Ok(selection)
@@ -1205,7 +1206,7 @@ fn chosen_regions(
         .iter()
         .any(|index| sampled[*index].region.island_absence_assumed)
     {
-        work.note_island_absence_assumed();
+        work.note(ProfileNotes::ISLAND_ABSENCE);
     }
     Some(regions)
 }
@@ -1917,8 +1918,8 @@ fn edge_piece(
     let center = frame.project(cylinder.origin);
     let radius = cylinder.radius;
     if cylinders.any(|other| {
-        distance(frame.project(other.origin), center) > tolerance
-            || (other.radius - radius).abs() > tolerance
+        let other = (frame.project(other.origin), other.radius);
+        !same_circle((center, radius), other, tolerance)
     }) {
         return None;
     }

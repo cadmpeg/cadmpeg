@@ -3,7 +3,7 @@
 
 use super::{sketch_profile_member_entity, ScopedExtrudeProfileResolution};
 use crate::design::extrude_travel::ExtrudeTravel;
-use crate::design::geometry::ring_assumptions::RingAssumptions;
+use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse};
 use cadmpeg_core::CodecError;
@@ -164,12 +164,12 @@ fn resolve_with_bridge(
         else {
             return Ok(None);
         };
-        if !allow_assumptions && assumed != RingAssumptions::NONE {
+        if !allow_assumptions && assumed != ProfileNotes::NONE {
             return Ok(None);
         }
         let profile = PlanarProfileRef::sketch_regions(sketch.id.clone(), regions).ok();
         if profile.is_some() {
-            assumed.charge(resolution.profile_work);
+            resolution.profile_work.note(assumed);
         }
         return Ok(profile);
     }
@@ -194,6 +194,7 @@ fn resolve_with_bridge(
         entities,
         &rings,
         (&unnamed, &later),
+        false,
         resolution.linear_tolerance,
         resolution.profile_work,
         resolution.ctx,
@@ -240,7 +241,7 @@ fn resolve_with_bridge(
         return Ok(None);
     };
     let assumed = selected.assumed(allow_assumptions);
-    if !allow_assumptions && !RingAssumptions::PIECE_PARTITION.holds(assumed) {
+    if !allow_assumptions && !ProfileNotes::PIECE_PARTITION.holds(assumed) {
         return Ok(None);
     }
     let mut regions = selected.regions;
@@ -258,9 +259,11 @@ fn resolve_with_bridge(
     let profile = PlanarProfileRef::sketch_regions(sketch.id.clone(), regions).ok();
     if profile.is_some() {
         if later_retry {
-            resolution.profile_work.note_later_curve_boundary_assumed();
+            resolution
+                .profile_work
+                .note(ProfileNotes::LATER_CURVE_BOUNDARY);
         }
-        assumed.charge(resolution.profile_work);
+        resolution.profile_work.note(assumed);
     }
     Ok(profile)
 }
@@ -281,7 +284,7 @@ fn add_open_exteriors(
     regions: &mut Vec<SketchProfileRegion>,
 ) -> Result<bool, CodecError> {
     let entities = resolution.entities;
-    let mut all_assumed = RingAssumptions::NONE;
+    let mut all_assumed = ProfileNotes::NONE;
     for ring in selection.exteriors_beside_atomic_regions() {
         let members = ring
             .members
@@ -328,6 +331,7 @@ fn add_open_exteriors(
             entities,
             &[inside],
             (unnamed, &std::collections::HashSet::new()),
+            false,
             resolution.linear_tolerance,
             resolution.profile_work,
             resolution.ctx,
@@ -336,7 +340,7 @@ fn add_open_exteriors(
             return Ok(false);
         };
         let assumed = selected.assumed(false);
-        let settled = RingAssumptions::PIECE_PARTITION.holds(assumed);
+        let settled = ProfileNotes::PIECE_PARTITION.holds(assumed);
         let [face] = selected.regions.as_slice() else {
             return Ok(false);
         };
@@ -346,7 +350,7 @@ fn add_open_exteriors(
         all_assumed |= assumed;
         regions.push(face.clone());
     }
-    all_assumed.charge(resolution.profile_work);
+    resolution.profile_work.note(all_assumed);
     Ok(true)
 }
 
@@ -371,7 +375,7 @@ fn resolve_atomic_regions(
     }
     let unnamed = unnamed_curves(curves, sketch, entities);
     let mut all_regions = Vec::new();
-    let mut all_assumed = RingAssumptions::NONE;
+    let mut all_assumed = ProfileNotes::NONE;
     for ordinal in ordinals {
         let mut first_members = Vec::new();
         for region in stored_regions
@@ -422,6 +426,7 @@ fn resolve_atomic_regions(
                     entities,
                     &rings,
                     (&unnamed, &std::collections::HashSet::new()),
+                    false,
                     resolution.linear_tolerance,
                     resolution.profile_work,
                     resolution.ctx,
@@ -430,7 +435,7 @@ fn resolve_atomic_regions(
                 return Ok(None);
             };
             let assumed = selected.assumed(allow_assumptions);
-            if !allow_assumptions && !RingAssumptions::PIECE_PARTITION.holds(assumed) {
+            if !allow_assumptions && !ProfileNotes::PIECE_PARTITION.holds(assumed) {
                 return Ok(None);
             }
             let Some(resolved) = (selected.regions.len() == 1)
@@ -469,7 +474,7 @@ fn resolve_atomic_regions(
     }
     let profile = PlanarProfileRef::sketch_regions(sketch.id.clone(), all_regions).ok();
     if profile.is_some() {
-        all_assumed.charge(resolution.profile_work);
+        resolution.profile_work.note(all_assumed);
     }
     Ok(profile)
 }
@@ -621,7 +626,9 @@ pub(super) fn resolve_later_curve_boundary(
     };
     let profile = PlanarProfileRef::sketch_regions(sketch.id.clone(), regions).ok();
     if profile.is_some() {
-        resolution.profile_work.note_later_curve_boundary_assumed();
+        resolution
+            .profile_work
+            .note(ProfileNotes::LATER_CURVE_BOUNDARY);
     }
     Ok(profile)
 }
@@ -864,7 +871,7 @@ pub(super) fn resolve_named(
     }
     let result = PlanarProfileRef::sketch_regions(sketch.id.clone(), selected.regions).ok();
     if result.is_some() {
-        selected.assumptions.charge(resolution.profile_work);
+        resolution.profile_work.note(selected.assumptions);
     }
     Ok(result)
 }
@@ -886,7 +893,7 @@ pub(super) fn resolve_arc_bridges(
     let Ok(owner) = u32::try_from(profile.entity_id.suffix()) else {
         return Ok(None);
     };
-    let flags = resolution.profile_work.assumed_flags();
+    let flags = resolution.profile_work.assumed();
     let inferred = resolution.profile_work.inferred_counts();
     let closes_without_bridge = resolve_with_bridge(
         stream,
@@ -898,7 +905,7 @@ pub(super) fn resolve_arc_bridges(
         (true, None, false),
     )?
     .is_some();
-    resolution.profile_work.set_assumed_flags(flags);
+    resolution.profile_work.set_assumed(flags);
     resolution.profile_work.set_inferred_counts(inferred);
     if closes_without_bridge {
         return Ok(None);

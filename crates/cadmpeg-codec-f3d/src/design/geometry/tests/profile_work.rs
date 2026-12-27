@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::design::geometry::profile_notes::ProfileNotes;
 use std::cell::RefCell;
 
 use super::*;
@@ -18,7 +19,7 @@ fn assert_one_densification_loss(work: &ProfileGeometryWork) {
         loss.code,
         F3dLossCode::FeatureProfileDensificationCapped.kind()
     );
-    assert_eq!(work.densification_skipped_selections.get(), 1);
+    assert_eq!(work.count(ProfileNotes::DENSIFICATION_SKIPPED), 1);
 }
 
 fn spline_triangle_sketch(
@@ -123,11 +124,11 @@ fn region_containing_points_skips_a_near_degenerate_nurbs_past_max_subdivisions(
 fn a_selection_holds_the_assumptions_of_a_reading_that_it_takes() {
     let selections = |takes: bool| {
         let work = super::local_profile_work();
-        work.note_polyline_side_assumed();
-        work.record_region_hole_profile_inferred();
+        work.note(ProfileNotes::POLYLINE_SIDE);
+        work.record(ProfileNotes::REGION_HOLE_INFERRED);
         let ((), assumptions) = work.reading(|| {
-            work.note_island_absence_assumed();
-            work.record_region_hole_profile_inferred();
+            work.note(ProfileNotes::ISLAND_ABSENCE);
+            work.record(ProfileNotes::REGION_HOLE_INFERRED);
         });
         if takes {
             work.assume(assumptions);
@@ -142,10 +143,10 @@ fn a_selection_holds_the_assumptions_of_a_reading_that_it_takes() {
 #[test]
 fn island_assumptions_report_one_loss_per_selection() {
     let work = super::local_profile_work();
-    work.note_island_absence_assumed();
-    work.note_polyline_side_assumed();
+    work.note(ProfileNotes::ISLAND_ABSENCE);
+    work.note(ProfileNotes::POLYLINE_SIDE);
     work.finish_selection();
-    work.note_polyline_side_assumed();
+    work.note(ProfileNotes::POLYLINE_SIDE);
     work.finish_selection();
     work.finish_selection();
     let losses = work
@@ -433,7 +434,7 @@ fn shared_region_selections(
     (
         regions,
         work.losses(),
-        work.densification_skipped_selections.get(),
+        work.count(ProfileNotes::DENSIFICATION_SKIPPED),
     )
 }
 
@@ -474,11 +475,11 @@ fn selection_forks_replay_new_refusals_and_keep_an_exhausted_cap() {
         let forks = work.forks(2).unwrap();
         let local = forks.local();
         assert!(local.arrangement.exhausted());
-        local.arrangement_skipped.set(true);
+        local.note(ProfileNotes::ARRANGEMENT_SKIPPED);
         local.finish_selection();
         work.merge(&local.completed(&forks).unwrap());
         assert!(work.arrangement.exhausted());
-        assert_eq!(work.arrangement_skipped_selections.get(), 1);
+        assert_eq!(work.count(ProfileNotes::ARRANGEMENT_SKIPPED), 1);
     });
 }
 
@@ -486,45 +487,44 @@ fn selection_forks_replay_new_refusals_and_keep_an_exhausted_cap() {
 fn selection_forks_wait_for_the_selection_that_closes_an_open_flag() {
     let work = ProfileGeometryWork::new();
     work.sharing_arrangements(&[], &[], || {
-        work.note_piece_partition_assumed();
+        work.note(ProfileNotes::PIECE_PARTITION);
         assert!(work.forks(2).is_none());
         work.finish_selection();
-        assert_eq!(work.piece_partition_assumed_selections.get(), 1);
+        assert_eq!(work.count(ProfileNotes::PIECE_PARTITION), 1);
         assert!(work.forks(2).is_some());
     });
 }
 
 #[test]
 fn each_selection_assumption_is_charged_under_its_own_code() {
-    type Note = fn(&ProfileGeometryWork);
-    let cases: [(Note, F3dLossCode); 5] = [
+    let cases = [
         (
-            ProfileGeometryWork::note_piece_partition_assumed,
+            ProfileNotes::PIECE_PARTITION,
             F3dLossCode::FeatureProfilePiecePartitionAssumed,
         ),
         (
-            ProfileGeometryWork::note_shortest_loop_assumed,
+            ProfileNotes::SHORTEST_LOOP,
             F3dLossCode::FeatureProfileShortestLoopAssumed,
         ),
         (
-            ProfileGeometryWork::note_later_curve_boundary_assumed,
+            ProfileNotes::LATER_CURVE_BOUNDARY,
             F3dLossCode::FeatureProfileLaterCurveBoundaryAssumed,
         ),
         (
-            ProfileGeometryWork::note_revolve_axis_side_assumed,
+            ProfileNotes::REVOLVE_AXIS_SIDE,
             F3dLossCode::FeatureProfileRevolveAxisSideAssumed,
         ),
         (
-            ProfileGeometryWork::note_crossing_runs_assumed,
+            ProfileNotes::CROSSING_RUNS,
             F3dLossCode::FeatureProfileCrossingRunsAssumed,
         ),
     ];
     for (note, code) in cases {
         let work = super::local_profile_work();
-        note(&work);
+        work.note(note);
         work.finish_selection();
         work.finish_selection();
-        note(&work);
+        work.note(note);
         work.finish_selection();
         let losses = work.losses();
         let [loss] = losses.as_slice() else {
@@ -545,9 +545,9 @@ fn an_open_selection_counts_its_own_flags_and_leaves_none_to_the_next_one() {
     let select = |owner: &str, assumed: bool| -> Option<()> {
         let _selection = work.open_selection(owner.to_owned(), &coincident);
         if assumed {
-            work.note_piece_partition_assumed();
-            work.note_coincident_direction_assumed();
-            work.note_coincident_circle_piece_assumed();
+            work.note(ProfileNotes::PIECE_PARTITION);
+            work.note(ProfileNotes::COINCIDENT);
+            work.note(ProfileNotes::COINCIDENT_CIRCLE_PIECE);
             return None;
         }
         Some(())
@@ -596,7 +596,7 @@ fn a_selection_count_names_its_features_across_forks() {
         let coincident = RefCell::new(Vec::new());
         let _selection = work.open_selection(feature.to_owned(), &coincident);
         if assumed {
-            work.note_cut_regions_assumed();
+            work.note(ProfileNotes::CUT_REGIONS);
         }
     };
     let work = ProfileGeometryWork::new();
@@ -608,7 +608,7 @@ fn a_selection_count_names_its_features_across_forks() {
         select(&local, "forked", true);
         work.merge(&local.completed(&forks).unwrap());
     });
-    assert_eq!(work.cut_regions_assumed_selections.get(), 2);
+    assert_eq!(work.count(ProfileNotes::CUT_REGIONS), 2);
     assert_eq!(
         work.counted_features.borrow()[7],
         ["first", "forked"].into_iter().collect()

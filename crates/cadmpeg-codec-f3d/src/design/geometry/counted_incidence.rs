@@ -9,6 +9,7 @@ use super::{
     ArrangementCurveKind, ArrangementRing, CodecError, Point2, ProfileGeometryWork,
     FULL_CIRCLE_SPAN_TOLERANCE,
 };
+use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::sketches::{SketchEntity, SketchEntityUse, SketchGeometry};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_ir::design::ids::SketchEntityId;
@@ -141,7 +142,7 @@ fn ring_holds_with_seams(
         .and_then(|count| count.checked_add(members.len().checked_mul(members.len())?))
         .is_some_and(|count| work.arrangement.charge_by(count))
     {
-        work.arrangement_skipped.set(true);
+        work.note(ProfileNotes::ARRANGEMENT_SKIPPED);
         return Ok(false);
     }
     let mut entries = Vec::new();
@@ -363,7 +364,7 @@ pub(in crate::design) fn members_of_lengthened_lines(
         .checked_mul(ring.len())
         .is_some_and(|count| work.arrangement.charge_by(count))
     {
-        work.arrangement_skipped.set(true);
+        work.note(ProfileNotes::ARRANGEMENT_SKIPPED);
         return None;
     }
     let mut curves = Vec::<(&SketchEntity, PlanarSegment)>::new();

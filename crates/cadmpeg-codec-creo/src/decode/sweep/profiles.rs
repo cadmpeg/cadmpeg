@@ -827,9 +827,10 @@ pub(in super::super) fn arcs_intersect(
     tolerance: f64,
     contacts: [Option<[f64; 2]>; 2],
 ) -> bool {
-    let displacement = [second.0[0] - first.0[0], second.0[1] - first.0[1]];
-    let distance = displacement[0].hypot(displacement[1]);
-    if distance <= tolerance && (first.1 - second.1).abs() <= tolerance {
+    let circle = |arc: ([f64; 2], f64, f64, f64)| (Point2::new(arc.0[0], arc.0[1]), arc.1);
+    let (center, radius) = circle(first);
+    let (other_center, other_radius) = circle(second);
+    if cadmpeg_ir::math::planar::same_circle(circle(first), circle(second), tolerance) {
         let endpoints = |arc: ([f64; 2], f64, f64, f64)| {
             [
                 [
@@ -854,22 +855,17 @@ pub(in super::super) fn arcs_intersect(
                 && !permitted_contact(point, contacts, tolerance)
         });
     }
-    if distance <= tolerance {
+    if (other_center.u - center.u).hypot(other_center.v - center.v) <= tolerance {
         return false;
     }
-    cadmpeg_ir::math::planar::circle_intersections(
-        Point2::new(first.0[0], first.0[1]),
-        first.1,
-        Point2::new(second.0[0], second.0[1]),
-        second.1,
-    )
-    .is_some_and(|points| {
-        points.into_iter().flatten().any(|point| {
-            point_on_profile_arc([point.u, point.v], first, tolerance)
-                && point_on_profile_arc([point.u, point.v], second, tolerance)
-                && !permitted_contact([point.u, point.v], contacts, tolerance)
+    cadmpeg_ir::math::planar::circle_intersections(center, radius, other_center, other_radius)
+        .is_some_and(|points| {
+            points.into_iter().flatten().any(|point| {
+                point_on_profile_arc([point.u, point.v], first, tolerance)
+                    && point_on_profile_arc([point.u, point.v], second, tolerance)
+                    && !permitted_contact([point.u, point.v], contacts, tolerance)
+            })
         })
-    })
 }
 
 fn planar_point_segment_distance(point: [f64; 2], segment: [[f64; 2]; 2]) -> f64 {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::design::geometry::ring_assumptions::RingAssumptions;
+use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::test_support::empty_sketch;
 use crate::design::test_support::sketch_with_loops;
 
@@ -177,7 +177,7 @@ fn selects_coincident_edge(
     member_selection(sketch, entities, rings)
         .expect("selected rings")
         .assumptions
-        .holds(RingAssumptions::COINCIDENT)
+        .holds(ProfileNotes::COINCIDENT)
 }
 
 fn member_selection(
@@ -1382,7 +1382,7 @@ fn a_pruned_interior_crossing_can_name_the_crossed_curve_once() {
             .collect::<Vec<_>>()
     };
     let selected = member_selection(&sketch, &entities, &[ring()]).unwrap();
-    assert!(selected.assumptions.holds(RingAssumptions::CROSSING_RUNS));
+    assert!(selected.assumptions.holds(ProfileNotes::CROSSING_RUNS));
     let SketchProfileRegion::Trimmed {
         outer_boundary,
         hole_boundaries,
@@ -1411,7 +1411,7 @@ fn a_pruned_interior_crossing_can_name_the_crossed_curve_once() {
         ]],
     )
     .unwrap();
-    assert!(!exact.assumptions.holds(RingAssumptions::CROSSING_RUNS));
+    assert!(!exact.assumptions.holds(ProfileNotes::CROSSING_RUNS));
     let mut reversed = ring();
     reversed[0].1 = true;
     assert!(member_selection(&sketch, &entities, &[reversed]).is_none());
@@ -1465,7 +1465,7 @@ fn counted_rings_can_mix_exact_fragments_and_pruned_crossing_runs() {
         ],
     )
     .unwrap();
-    assert!(selected.assumptions.holds(RingAssumptions::CROSSING_RUNS));
+    assert!(selected.assumptions.holds(ProfileNotes::CROSSING_RUNS));
     assert_eq!(selected.regions.len(), 2);
     for region in selected.regions {
         let SketchProfileRegion::Trimmed {
@@ -1498,7 +1498,7 @@ fn a_pruned_crossing_run_can_span_the_start_of_the_boundary_cycle() {
         ]],
     )
     .unwrap();
-    assert!(selected.assumptions.holds(RingAssumptions::CROSSING_RUNS));
+    assert!(selected.assumptions.holds(ProfileNotes::CROSSING_RUNS));
     let SketchProfileRegion::Trimmed {
         outer_boundary,
         hole_boundaries,
@@ -1578,7 +1578,7 @@ fn crossing_run_matching_preserves_the_exact_arrangement_budget() {
         )
         .unwrap()
         .unwrap();
-        assert!(selected.assumptions.holds(RingAssumptions::CROSSING_RUNS));
+        assert!(selected.assumptions.holds(ProfileNotes::CROSSING_RUNS));
         assert_eq!(selected.regions.len(), 2);
         assert_eq!(
             crossing.arrangement.consumed(),
@@ -1637,7 +1637,7 @@ fn an_exhausted_crossing_match_budget_keeps_a_later_exact_reading() {
         )
         .unwrap()
         .unwrap();
-        assert!(!selected.assumptions.holds(RingAssumptions::CROSSING_RUNS));
+        assert!(!selected.assumptions.holds(ProfileNotes::CROSSING_RUNS));
         assert!(!work.arrangement.exhausted());
     });
 }

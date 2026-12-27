@@ -2,6 +2,7 @@
 
 use super::{bounded_lateral_cylinder_cap, bounded_lateral_ellipse, PlanarSegment, PlaneFrame};
 use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides, TravelStart};
+use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 use crate::test_support::extrusion::distance;
 use crate::test_support::history::{plane_faces, PlaneFace};
@@ -595,10 +596,7 @@ fn run_intersect(
     operation: DesignExtrudeOperation,
     named: &[&str],
     sweep: (TravelStart, bool, TravelSides),
-) -> (
-    Option<PlanarProfileRef>,
-    crate::design::geometry::AssumedFlags,
-) {
+) -> (Option<PlanarProfileRef>, ProfileNotes) {
     run_intersect_with_gaps(lines, before, after, operation, named, sweep, &[])
 }
 
@@ -610,10 +608,7 @@ fn run_intersect_with_gaps(
     named: &[&str],
     sweep: (TravelStart, bool, TravelSides),
     gaps: &[i64],
-) -> (
-    Option<PlanarProfileRef>,
-    crate::design::geometry::AssumedFlags,
-) {
+) -> (Option<PlanarProfileRef>, ProfileNotes) {
     use crate::design::geometry::ProfileGeometryWork;
     use crate::design::profile_select::ScopedExtrudeProfileResolution;
     use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
@@ -722,7 +717,7 @@ fn run_intersect_with_gaps(
             &named,
         )
         .unwrap();
-        (selected, work.assumed_flags())
+        (selected, work.assumed())
     })
 }
 

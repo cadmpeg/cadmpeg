@@ -4,6 +4,7 @@
 use super::{
     collect_coincident_cuts, collect_crossing_cuts, collect_near_cuts, CountedMembers, CurvePieces,
 };
+use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::geometry::{
     bounds_meet, collinear_line_segments, line_or_arc_point, point_distance, sketch_geometry_point,
     ProfileBoundary, ProfileGeometryWork, FULL_CIRCLE_SPAN_TOLERANCE,
@@ -191,7 +192,7 @@ impl ChangedCurves {
             .checked_mul(ring.len())
             .is_some_and(|count| work.arrangement.charge_by(count))
         {
-            work.arrangement_skipped.set(true);
+            work.note(ProfileNotes::ARRANGEMENT_SKIPPED);
             return None;
         }
         let curves = ring_curves(ring, entities, work)?;
@@ -228,7 +229,7 @@ impl ChangedCurves {
                 sets_of_pieces(pieces, MAX_CHANGED_RING_CHOICES / count)
             };
             let Some(sets) = sets else {
-                work.arrangement_skipped.set(true);
+                work.note(ProfileNotes::ARRANGEMENT_SKIPPED);
                 return None;
             };
             count *= sets.len();
@@ -519,7 +520,7 @@ fn ring_edges<'a>(
             .and_then(|count| count.checked_add(curves.len()))
             .is_some_and(|count| work.arrangement.charge_by(count));
         if !charged {
-            work.arrangement_skipped.set(true);
+            work.note(ProfileNotes::ARRANGEMENT_SKIPPED);
             return Ok(RingEdges::Unread);
         }
         if let PlanarSegment::Line { start, end } = segment {
@@ -732,7 +733,7 @@ fn separate_loops(
         .checked_mul(count)
         .is_some_and(|count| work.arrangement.charge_by(count))
     {
-        work.arrangement_skipped.set(true);
+        work.note(ProfileNotes::ARRANGEMENT_SKIPPED);
         return None;
     }
     let certified = loops

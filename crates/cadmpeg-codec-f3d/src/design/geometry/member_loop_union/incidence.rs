@@ -8,6 +8,7 @@ use super::super::{
     sketch_geometry_point, ArrangementCurveKind, CodecError, DecodeContext, Point2,
     ProfileGeometryWork,
 };
+use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::profiles::SketchProfileBoundaryUse;
 use crate::design::sketches::{SketchEntity, SketchEntityUse, SketchGeometry};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
@@ -187,7 +188,7 @@ pub(super) fn validate_twin_circle_coincident(
         .and_then(|count| count.checked_add(members.len().checked_mul(ring.fragments.len())?))
         .is_some_and(|count| work.arrangement.charge_by(count))
     {
-        work.arrangement_skipped.set(true);
+        work.note(ProfileNotes::ARRANGEMENT_SKIPPED);
         return Ok(None);
     }
     let Some(nodes) = arrangement_nodes(entities, tolerance, ctx)? else {
@@ -389,7 +390,7 @@ fn member_pieces(
         .and_then(|count| count.checked_add(members.len().checked_mul(boundary_len)?))
         .is_some_and(|count| work.arrangement.charge_by(count))
     {
-        work.arrangement_skipped.set(true);
+        work.note(ProfileNotes::ARRANGEMENT_SKIPPED);
         return Ok(None);
     }
     let Some(nodes) = arrangement_nodes(entities, tolerance, ctx)? else {

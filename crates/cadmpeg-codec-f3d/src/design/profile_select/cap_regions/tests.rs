@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::test_support::empty_sketch;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use std::f64::consts::TAU;
@@ -757,7 +758,7 @@ fn a_cut_through_an_x_braced_window_selects_its_four_openings() {
         loss.code,
         F3dLossCode::FeatureProfileCutRegionsAssumed.kind()
     );
-    assert_eq!(work.counts()[7], 1);
+    assert_eq!(work.count(ProfileNotes::CUT_REGIONS), 1);
 }
 
 #[test]

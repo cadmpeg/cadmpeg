@@ -3,6 +3,7 @@
 
 use super::super::profile_nesting;
 use super::*;
+use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::test_support::sketch_with_loops;
 
 const TOLERANCE: f64 = 1.0e-6;
@@ -113,7 +114,7 @@ fn a_loop_nesting_reports_the_subdivision_limit() {
     let sketch = sketch_with_loops(sketch_id(), &[&outline]);
     let work = local_profile_work();
     assert!(profile_nesting(&sketch, &outline, 1.0e-30, &work).is_none());
-    assert!(work.densification_skipped.get());
+    assert!(work.notes.get().holds(ProfileNotes::DENSIFICATION_SKIPPED));
 }
 
 #[test]

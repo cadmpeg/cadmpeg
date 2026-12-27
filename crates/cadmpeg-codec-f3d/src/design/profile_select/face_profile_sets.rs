@@ -27,6 +27,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::design::geometry::points_bounds;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
@@ -856,7 +857,9 @@ fn reaches_a_cap(rings: &[Vec<Point2>], caps: &[Cap], tolerance: f64) -> bool {
             .fold(f64::INFINITY, f64::min);
         parity && clearance > tolerance
     };
-    let (low, high) = bounds(rings.iter().flatten());
+    let Some([low, high]) = points_bounds(rings.iter().flatten()) else {
+        return false;
+    };
     let grid = (1..FACE_SAMPLE_GRID).flat_map(|i| {
         (1..FACE_SAMPLE_GRID).map(move |j| {
             Point2::new(
@@ -875,23 +878,8 @@ fn reaches_a_cap(rings: &[Vec<Point2>], caps: &[Cap], tolerance: f64) -> bool {
             .any(|corner| inside_the_face(*corner))
 }
 
-fn bounds<'a>(points: impl Iterator<Item = &'a Point2>) -> (Point2, Point2) {
-    points.fold(
-        (
-            Point2::new(f64::INFINITY, f64::INFINITY),
-            Point2::new(f64::NEG_INFINITY, f64::NEG_INFINITY),
-        ),
-        |(low, high), point| {
-            (
-                Point2::new(low.u.min(point.u), low.v.min(point.v)),
-                Point2::new(high.u.max(point.u), high.v.max(point.v)),
-            )
-        },
-    )
-}
-
 fn interior_point(face: &Cap, tolerance: f64) -> Option<Point2> {
-    let (low, high) = bounds(face.loops.iter().flatten());
+    let [low, high] = points_bounds(face.loops.iter().flatten())?;
     let mut best: Option<(Point2, f64)> = None;
     for i in 1..FACE_SAMPLE_GRID {
         for j in 1..FACE_SAMPLE_GRID {

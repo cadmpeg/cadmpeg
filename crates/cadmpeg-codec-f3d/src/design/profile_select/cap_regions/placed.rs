@@ -14,6 +14,7 @@ use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfile
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+use cadmpeg_ir::math::planar::same_circle;
 use cadmpeg_ir::math::planar::segment::PlanarSegment;
 use cadmpeg_ir::transform::Transform;
 
@@ -329,9 +330,7 @@ fn runs<'a>(edge: &PlanarSegment, curve: &Curve<'a>, tolerance: f64) -> Vec<Run<
             },
         ) => {
             let radius = radius.get();
-            if distance(center, other) > tolerance
-                || (radius - other_radius.get()).abs() > tolerance
-            {
+            if !same_circle((center, radius), (other, other_radius.get()), tolerance) {
                 return Vec::new();
             }
             let turn = (end_angle - start_angle).signum();

@@ -60,9 +60,9 @@ mod curve_pieces;
 mod detached_curves;
 pub(super) mod loop_nesting;
 pub(super) mod member_loop_union;
-pub(super) mod ring_assumptions;
+pub(super) mod profile_notes;
 
-use ring_assumptions::RingAssumptions;
+use profile_notes::ProfileNotes;
 
 pub(crate) use detached_curves::detached_curves;
 
@@ -89,6 +89,9 @@ type MemberFaceCacheKey = (
 );
 type MemberFaceCache = (MemberFaceCacheKey, Arc<Vec<SketchArrangementFace>>);
 
+/// The skips that leave an answer open for the caller of an isolated search.
+const LEFT_OUT: ProfileNotes = ProfileNotes::SKIPS.without(ProfileNotes::CROSSING_LOOP_SKIPPED);
+
 pub(crate) struct ProfileGeometryWork {
     pub(crate) isolated_limit: usize,
     join_envelope_limit: Cell<Option<usize>>,
@@ -97,61 +100,21 @@ pub(crate) struct ProfileGeometryWork {
     arrangement: WorkBudget,
     member_faces: std::cell::RefCell<Option<MemberFaceCache>>,
     crossing_run_matches: WorkBudget,
-    crossing_run_skipped: Cell<bool>,
-    crossing_run_skipped_selections: Cell<usize>,
-    arrangement_skipped: Cell<bool>,
-    densification_skipped: Cell<bool>,
-    arrangement_skipped_selections: Cell<usize>,
-    densification_skipped_selections: Cell<usize>,
-    crossing_loop_skipped: Cell<bool>,
-    crossing_loop_skipped_selections: Cell<usize>,
-    crossing_loop_assumed: Cell<bool>,
-    crossing_loop_assumed_selections: Cell<usize>,
-    loop_flags_assumed: Cell<bool>,
-    loop_flags_assumed_selections: Cell<usize>,
-    coincident_direction_assumed: Cell<bool>,
-    coincident_direction_assumed_selections: Cell<usize>,
-    cut_regions_assumed: Cell<bool>,
-    cut_regions_assumed_selections: Cell<usize>,
-    cut_regions_beyond_profile: Cell<bool>,
-    cut_regions_beyond_profile_selections: Cell<usize>,
-    island_absence_assumed: Cell<bool>,
-    island_absence_assumed_selections: Cell<usize>,
-    piece_partition_assumed: Cell<bool>,
-    piece_partition_assumed_selections: Cell<usize>,
-    later_curve_boundary_assumed: Cell<bool>,
-    later_curve_boundary_assumed_selections: Cell<usize>,
-    revolve_axis_side_assumed: Cell<bool>,
-    revolve_axis_side_assumed_selections: Cell<usize>,
-    coincident_circle_piece_assumed: Cell<bool>,
-    coincident_circle_piece_assumed_selections: Cell<usize>,
-    polyline_side_assumed: Cell<bool>,
-    polyline_side_assumed_selections: Cell<usize>,
-    cap_outline_assumed: Cell<bool>,
-    cap_outline_assumed_selections: Cell<usize>,
-    cap_carrier_assumed: Cell<bool>,
-    cap_carrier_assumed_selections: Cell<usize>,
-    shortest_loop_assumed: Cell<bool>,
-    shortest_loop_assumed_selections: Cell<usize>,
-    hole_boundary_inferred_selections: Cell<usize>,
-    region_hole_inferred_selections: Cell<usize>,
-    crossing_runs_assumed: Cell<bool>,
-    crossing_runs_assumed_selections: Cell<usize>,
-    composed_profile_groups: Cell<usize>,
-    body_circle_rings_assumed_selections: Cell<usize>,
-    counted_features: RefCell<[NamedRecords; COUNTERS]>,
+    /// What the open selection skipped or assumes.
+    notes: Cell<ProfileNotes>,
+    /// The closed selections that hold each note.
+    counts: Cell<[usize; ProfileNotes::COUNT]>,
+    counted_features: RefCell<[NamedRecords; ProfileNotes::COUNT]>,
     sampled_regions: RefCell<Vec<RegionSampleEntry>>,
     arrangement_reuse: RefCell<Option<ArrangementReuse>>,
     shared_arrangements: RefCell<Option<Arc<SharedArrangements>>>,
     paid_builds: RefCell<PaidBuilds>,
 }
 
-pub(crate) type AssumedFlags = [bool; 14];
-
 /// The assumptions of a reading that no selection holds yet.
 #[derive(Clone, Copy)]
 pub(crate) struct ReadingAssumptions {
-    flags: AssumedFlags,
+    notes: ProfileNotes,
     inferred: (usize, usize),
 }
 
@@ -164,7 +127,7 @@ struct ArrangementReuse {
 
 enum ArrangementBuild<T> {
     Charged(Option<Arc<Vec<T>>>, usize),
-    Exhausted(Option<Arc<Vec<T>>>, [bool; SEARCH_FLAGS]),
+    Exhausted(Option<Arc<Vec<T>>>, ProfileNotes),
 }
 
 impl<T> Clone for ArrangementBuild<T> {
@@ -196,8 +159,6 @@ fn keep_build<T, S: std::hash::BuildHasher>(
         builds.insert(key, build);
     }
 }
-
-const SEARCH_FLAGS: usize = 12;
 
 type ArrangementKey = (usize, usize, usize, u64);
 
@@ -276,13 +237,11 @@ pub(super) struct ProfileForks {
     paid_builds: PaidBuilds,
 }
 
-const COUNTERS: usize = 23;
-
 pub(super) struct SelectionWork {
     join_envelope_limit: Option<usize>,
     join_envelope_features: NamedRecords,
-    counts: [usize; COUNTERS],
-    counted_features: [NamedRecords; COUNTERS],
+    counts: [usize; ProfileNotes::COUNT],
+    counted_features: [NamedRecords; ProfileNotes::COUNT],
     arrangement: usize,
     crossing: usize,
     paid_builds: Vec<((ArrangementMode, ArrangementKey), usize)>,
@@ -292,7 +251,7 @@ pub(super) struct SelectionWork {
 pub(super) struct OpenSelection<'a> {
     work: &'a ProfileGeometryWork,
     owner: String,
-    before: [usize; COUNTERS],
+    before: [usize; ProfileNotes::COUNT],
     coincident: [usize; 2],
     losses: &'a RefCell<Vec<LossNote>>,
 }
@@ -333,7 +292,7 @@ impl ProfileForks {
 
 impl ProfileGeometryWork {
     pub(super) fn forks(&self, workers: usize) -> Option<ProfileForks> {
-        if self.selection_flags().iter().any(|(flag, _)| flag.get()) {
+        if self.notes.get() != ProfileNotes::NONE {
             return None;
         }
         let limits = [
@@ -352,34 +311,6 @@ impl ProfileGeometryWork {
             ],
             paid_builds: self.paid_builds.borrow().clone(),
         })
-    }
-
-    fn counters(&self) -> [&Cell<usize>; COUNTERS] {
-        [
-            &self.crossing_run_skipped_selections,
-            &self.arrangement_skipped_selections,
-            &self.densification_skipped_selections,
-            &self.crossing_loop_skipped_selections,
-            &self.crossing_loop_assumed_selections,
-            &self.loop_flags_assumed_selections,
-            &self.coincident_direction_assumed_selections,
-            &self.cut_regions_assumed_selections,
-            &self.cut_regions_beyond_profile_selections,
-            &self.island_absence_assumed_selections,
-            &self.piece_partition_assumed_selections,
-            &self.later_curve_boundary_assumed_selections,
-            &self.revolve_axis_side_assumed_selections,
-            &self.coincident_circle_piece_assumed_selections,
-            &self.polyline_side_assumed_selections,
-            &self.cap_outline_assumed_selections,
-            &self.cap_carrier_assumed_selections,
-            &self.shortest_loop_assumed_selections,
-            &self.hole_boundary_inferred_selections,
-            &self.region_hole_inferred_selections,
-            &self.crossing_runs_assumed_selections,
-            &self.composed_profile_groups,
-            &self.body_circle_rings_assumed_selections,
-        ]
     }
 
     pub(super) fn completed(&self, forks: &ProfileForks) -> Option<SelectionWork> {
@@ -428,20 +359,41 @@ impl ProfileGeometryWork {
         if work.crossing > 0 {
             self.crossing_run_matches.charge_by(work.crossing);
         }
-        for (count, add) in self.counters().into_iter().zip(work.counts) {
-            count.set(count.get() + add);
-        }
+        self.add_counts(work.counts);
         let mut counted_features = self.counted_features.borrow_mut();
         for (features, add) in counted_features.iter_mut().zip(&work.counted_features) {
             features.append(add);
         }
     }
 
-    pub(super) fn counts(&self) -> [usize; COUNTERS] {
-        self.counters().map(Cell::get)
+    pub(super) fn counts(&self) -> [usize; ProfileNotes::COUNT] {
+        self.counts.get()
     }
 
-    pub(super) fn name_counted(&self, feature: &str, before: [usize; COUNTERS]) {
+    fn add_counts(&self, add: [usize; ProfileNotes::COUNT]) {
+        let counts = self.counts.get();
+        self.counts
+            .set(std::array::from_fn(|note| counts[note] + add[note]));
+    }
+
+    /// The closed selections that hold `note`.
+    pub(crate) fn count(&self, note: ProfileNotes) -> usize {
+        note.ordinals().map(|note| self.counts.get()[note]).sum()
+    }
+
+    /// Add `note` to the open selection.
+    pub(crate) fn note(&self, note: ProfileNotes) {
+        self.notes.set(self.notes.get() | note);
+    }
+
+    /// Count `note` once more, also when the open selection holds it.
+    pub(crate) fn record(&self, note: ProfileNotes) {
+        let mut counts = self.counts.get();
+        note.ordinals().for_each(|note| counts[note] += 1);
+        self.counts.set(counts);
+    }
+
+    pub(super) fn name_counted(&self, feature: &str, before: [usize; ProfileNotes::COUNT]) {
         if self.join_envelope_capped.take() {
             self.join_envelope_features.borrow_mut().push(feature);
         }
@@ -453,15 +405,6 @@ impl ProfileGeometryWork {
                 features.push(feature);
             }
         }
-    }
-
-    fn counted_in(&self, counter: &Cell<usize>) -> String {
-        self.counters()
-            .iter()
-            .zip(self.counted_features.borrow().iter())
-            .find(|(counted, features)| std::ptr::eq(**counted, counter) && !features.is_empty())
-            .map(|(_, features)| format!(" Records: {features}."))
-            .unwrap_or_default()
     }
 
     pub(crate) fn note_join_envelope_capped(&self, limit: usize) {
@@ -487,31 +430,21 @@ impl ProfileGeometryWork {
         if let Some(limit) = other.join_envelope_limit.get() {
             self.note_join_envelope_capped(limit);
         }
-        for (count, add) in self.counters().into_iter().zip(other.counters()) {
-            count.set(count.get() + add.get());
-        }
+        self.add_counts(other.counts());
     }
 
     pub(super) fn note_skips_of(&self, other: &Self) {
-        for (flag, skipped) in [
-            (&self.arrangement_skipped, &other.arrangement_skipped),
-            (&self.crossing_run_skipped, &other.crossing_run_skipped),
-            (&self.densification_skipped, &other.densification_skipped),
-        ] {
-            flag.set(flag.get() || skipped.get());
-        }
+        self.note(other.notes.get() & LEFT_OUT);
     }
 
     pub(super) fn skipped(&self) -> bool {
-        self.arrangement_skipped.get()
-            || self.crossing_run_skipped.get()
-            || self.densification_skipped.get()
+        self.notes.get().meets(LEFT_OUT)
     }
 
     pub(super) fn charge_walks(&self, curves: Option<usize>) -> bool {
         let charged = curves.is_some_and(|curves| self.arrangement.charge_by(curves));
         if !charged {
-            self.arrangement_skipped.set(true);
+            self.note(ProfileNotes::ARRANGEMENT_SKIPPED);
         }
         charged
     }
@@ -525,48 +458,8 @@ impl ProfileGeometryWork {
             arrangement: WorkBudget::new(limit),
             member_faces: std::cell::RefCell::new(None),
             crossing_run_matches: WorkBudget::new(MAX_CROSSING_RUN_MATCH_WORK),
-            crossing_run_skipped: Cell::new(false),
-            crossing_run_skipped_selections: Cell::new(0),
-            arrangement_skipped: Cell::new(false),
-            densification_skipped: Cell::new(false),
-            arrangement_skipped_selections: Cell::new(0),
-            densification_skipped_selections: Cell::new(0),
-            crossing_loop_skipped: Cell::new(false),
-            crossing_loop_skipped_selections: Cell::new(0),
-            crossing_loop_assumed: Cell::new(false),
-            crossing_loop_assumed_selections: Cell::new(0),
-            loop_flags_assumed: Cell::new(false),
-            loop_flags_assumed_selections: Cell::new(0),
-            coincident_direction_assumed: Cell::new(false),
-            coincident_direction_assumed_selections: Cell::new(0),
-            cut_regions_assumed: Cell::new(false),
-            cut_regions_assumed_selections: Cell::new(0),
-            cut_regions_beyond_profile: Cell::new(false),
-            cut_regions_beyond_profile_selections: Cell::new(0),
-            island_absence_assumed: Cell::new(false),
-            island_absence_assumed_selections: Cell::new(0),
-            piece_partition_assumed: Cell::new(false),
-            piece_partition_assumed_selections: Cell::new(0),
-            later_curve_boundary_assumed: Cell::new(false),
-            later_curve_boundary_assumed_selections: Cell::new(0),
-            revolve_axis_side_assumed: Cell::new(false),
-            revolve_axis_side_assumed_selections: Cell::new(0),
-            coincident_circle_piece_assumed: Cell::new(false),
-            coincident_circle_piece_assumed_selections: Cell::new(0),
-            polyline_side_assumed: Cell::new(false),
-            polyline_side_assumed_selections: Cell::new(0),
-            cap_outline_assumed: Cell::new(false),
-            cap_outline_assumed_selections: Cell::new(0),
-            cap_carrier_assumed: Cell::new(false),
-            cap_carrier_assumed_selections: Cell::new(0),
-            shortest_loop_assumed: Cell::new(false),
-            shortest_loop_assumed_selections: Cell::new(0),
-            hole_boundary_inferred_selections: Cell::new(0),
-            region_hole_inferred_selections: Cell::new(0),
-            crossing_runs_assumed: Cell::new(false),
-            crossing_runs_assumed_selections: Cell::new(0),
-            composed_profile_groups: Cell::new(0),
-            body_circle_rings_assumed_selections: Cell::new(0),
+            notes: Cell::default(),
+            counts: Cell::default(),
             counted_features: RefCell::default(),
             sampled_regions: RefCell::new(Vec::new()),
             arrangement_reuse: RefCell::new(None),
@@ -581,11 +474,6 @@ impl ProfileGeometryWork {
         id: &cadmpeg_ir::design::ids::SketchEntityId,
     ) -> Option<&'a crate::design::sketches::SketchEntity> {
         entities.get(self.entity_position(entities, id)?)
-    }
-
-    pub(crate) fn note_composed_profile_group(&self) {
-        self.composed_profile_groups
-            .set(self.composed_profile_groups.get() + 1);
     }
 
     pub(super) fn reusing_arrangement<T>(
@@ -740,13 +628,13 @@ impl ProfileGeometryWork {
             });
         if let Some((layout, densification_skipped)) = cached {
             if densification_skipped {
-                self.densification_skipped.set(true);
+                self.note(ProfileNotes::DENSIFICATION_SKIPPED);
             }
             return layout;
         }
         let outer = self.densification_skipped.replace(false);
         let layout = compute();
-        let skipped = self.densification_skipped.get();
+        let skipped = self.notes.get().holds(ProfileNotes::DENSIFICATION_SKIPPED);
         self.densification_skipped.set(outer || skipped);
         let layout = layout.map(Arc::new);
         if let Some(shared) = self
@@ -893,9 +781,7 @@ impl ProfileGeometryWork {
                 if !self.arrangement.exhausted() {
                     return false;
                 }
-                for (flag, set) in self.flag_cells().into_iter().zip(set) {
-                    flag.set(flag.get() || *set);
-                }
+                self.note(*set);
                 true
             }
         }
@@ -908,18 +794,15 @@ impl ProfileGeometryWork {
         keep: impl FnOnce(ArrangementBuild<T>),
     ) -> Result<Option<Arc<Vec<T>>>, CodecError> {
         let exhausted = self.arrangement.exhausted();
-        let flags = self.flag_cells();
-        let outer_flags = flags.map(Cell::take);
+        let outer = self.notes.take();
         let inferred = self.inferred_counts();
         let consumed = self.arrangement.consumed();
         let faces = build();
-        let set = flags.map(Cell::get);
+        let set = self.notes.get();
         let reusable = self.inferred_counts() == inferred
-            && (exhausted || !(self.arrangement.exhausted() || set.contains(&true)));
+            && (exhausted || !(self.arrangement.exhausted() || set != ProfileNotes::NONE));
         let charged = self.arrangement.consumed() - consumed;
-        for (flag, outer) in flags.iter().zip(outer_flags) {
-            flag.set(flag.get() || outer);
-        }
+        self.note(outer);
         let faces = faces?.map(Arc::new);
         if reusable {
             keep(if exhausted {
@@ -930,23 +813,6 @@ impl ProfileGeometryWork {
             });
         }
         Ok(faces)
-    }
-
-    fn flag_cells(&self) -> [&Cell<bool>; SEARCH_FLAGS] {
-        [
-            &self.arrangement_skipped,
-            &self.densification_skipped,
-            &self.crossing_loop_skipped,
-            &self.crossing_loop_assumed,
-            &self.loop_flags_assumed,
-            &self.coincident_direction_assumed,
-            &self.cut_regions_assumed,
-            &self.cut_regions_beyond_profile,
-            &self.island_absence_assumed,
-            &self.polyline_side_assumed,
-            &self.cap_outline_assumed,
-            &self.cap_carrier_assumed,
-        ]
     }
 
     pub(super) fn region_samples(
@@ -991,91 +857,53 @@ impl ProfileGeometryWork {
         samples
     }
 
-    pub(crate) fn record_hole_boundary_profile_inferred(&self) {
-        self.hole_boundary_inferred_selections
-            .set(self.hole_boundary_inferred_selections.get() + 1);
-    }
-
-    pub(crate) fn record_region_hole_profile_inferred(&self) {
-        self.region_hole_inferred_selections
-            .set(self.region_hole_inferred_selections.get() + 1);
-    }
-
-    pub(crate) fn record_body_circle_rings_assumed(&self) {
-        self.body_circle_rings_assumed_selections
-            .set(self.body_circle_rings_assumed_selections.get() + 1);
-    }
-
     pub(crate) fn inferred_counts(&self) -> (usize, usize) {
         (
-            self.hole_boundary_inferred_selections.get(),
-            self.region_hole_inferred_selections.get(),
+            self.count(ProfileNotes::HOLE_BOUNDARY_INFERRED),
+            self.count(ProfileNotes::REGION_HOLE_INFERRED),
         )
     }
 
-    pub(crate) fn set_inferred_counts(&self, counts: (usize, usize)) {
-        self.hole_boundary_inferred_selections.set(counts.0);
-        self.region_hole_inferred_selections.set(counts.1);
+    pub(crate) fn set_inferred_counts(&self, inferred: (usize, usize)) {
+        let mut counts = self.counts.get();
+        for (note, count) in [
+            (ProfileNotes::HOLE_BOUNDARY_INFERRED, inferred.0),
+            (ProfileNotes::REGION_HOLE_INFERRED, inferred.1),
+        ] {
+            note.ordinals().for_each(|note| counts[note] = count);
+        }
+        self.counts.set(counts);
     }
 
-    pub(crate) fn assumed_flags(&self) -> AssumedFlags {
-        [
-            self.crossing_loop_assumed.get(),
-            self.loop_flags_assumed.get(),
-            self.coincident_direction_assumed.get(),
-            self.cut_regions_assumed.get(),
-            self.cut_regions_beyond_profile.get(),
-            self.island_absence_assumed.get(),
-            self.polyline_side_assumed.get(),
-            self.cap_outline_assumed.get(),
-            self.cap_carrier_assumed.get(),
-            self.crossing_runs_assumed.get(),
-            self.piece_partition_assumed.get(),
-            self.coincident_circle_piece_assumed.get(),
-            self.later_curve_boundary_assumed.get(),
-            self.shortest_loop_assumed.get(),
-        ]
+    /// The assumptions that the open selection holds.
+    pub(crate) fn assumed(&self) -> ProfileNotes {
+        self.notes.get().without(ProfileNotes::SKIPS)
     }
 
-    pub(crate) fn set_assumed_flags(&self, flags: AssumedFlags) {
-        self.crossing_loop_assumed.set(flags[0]);
-        self.loop_flags_assumed.set(flags[1]);
-        self.coincident_direction_assumed.set(flags[2]);
-        self.cut_regions_assumed.set(flags[3]);
-        self.cut_regions_beyond_profile.set(flags[4]);
-        self.island_absence_assumed.set(flags[5]);
-        self.polyline_side_assumed.set(flags[6]);
-        self.cap_outline_assumed.set(flags[7]);
-        self.cap_carrier_assumed.set(flags[8]);
-        self.crossing_runs_assumed.set(flags[9]);
-        self.piece_partition_assumed.set(flags[10]);
-        self.coincident_circle_piece_assumed.set(flags[11]);
-        self.later_curve_boundary_assumed.set(flags[12]);
-        self.shortest_loop_assumed.set(flags[13]);
+    pub(crate) fn set_assumed(&self, assumed: ProfileNotes) {
+        self.notes
+            .set((self.notes.get() & ProfileNotes::SKIPS) | assumed);
     }
 
     /// The result of `read` and its assumptions, which the open selection does
     /// not hold until [`Self::assume`] adds them.
     pub(crate) fn reading<T>(&self, read: impl FnOnce() -> T) -> (T, ReadingAssumptions) {
-        let outer = (self.assumed_flags(), self.inferred_counts());
-        self.set_assumed_flags(AssumedFlags::default());
+        let outer = (self.assumed(), self.inferred_counts());
+        self.set_assumed(ProfileNotes::NONE);
         self.set_inferred_counts((0, 0));
         let result = read();
         let assumptions = ReadingAssumptions {
-            flags: self.assumed_flags(),
+            notes: self.assumed(),
             inferred: self.inferred_counts(),
         };
-        self.set_assumed_flags(outer.0);
+        self.set_assumed(outer.0);
         self.set_inferred_counts(outer.1);
         (result, assumptions)
     }
 
     /// Add the assumptions of a reading to the open selection.
     pub(crate) fn assume(&self, assumptions: ReadingAssumptions) {
-        let flags = self.assumed_flags();
-        self.set_assumed_flags(std::array::from_fn(|flag| {
-            flags[flag] || assumptions.flags[flag]
-        }));
+        self.note(assumptions.notes);
         let (hole, region) = self.inferred_counts();
         self.set_inferred_counts((
             hole + assumptions.inferred.0,
@@ -1085,8 +913,8 @@ impl ProfileGeometryWork {
 
     pub(crate) fn coincident_selections(&self) -> [usize; 2] {
         [
-            self.coincident_direction_assumed_selections.get(),
-            self.coincident_circle_piece_assumed_selections.get(),
+            self.count(ProfileNotes::COINCIDENT),
+            self.count(ProfileNotes::COINCIDENT_CIRCLE_PIECE),
         ]
     }
 
@@ -1109,121 +937,18 @@ impl ProfileGeometryWork {
     }
 
     pub(crate) fn assumptions(&self) -> usize {
-        [
-            &self.crossing_runs_assumed_selections,
-            &self.crossing_loop_assumed_selections,
-            &self.coincident_direction_assumed_selections,
-            &self.loop_flags_assumed_selections,
-            &self.cut_regions_assumed_selections,
-            &self.cut_regions_beyond_profile_selections,
-            &self.island_absence_assumed_selections,
-            &self.piece_partition_assumed_selections,
-            &self.coincident_circle_piece_assumed_selections,
-            &self.later_curve_boundary_assumed_selections,
-            &self.polyline_side_assumed_selections,
-            &self.cap_outline_assumed_selections,
-            &self.cap_carrier_assumed_selections,
-            &self.shortest_loop_assumed_selections,
-            &self.hole_boundary_inferred_selections,
-            &self.region_hole_inferred_selections,
-            &self.composed_profile_groups,
-            &self.body_circle_rings_assumed_selections,
-        ]
-        .into_iter()
-        .map(Cell::get)
-        .sum()
+        let counts = self.counts.get();
+        counts.iter().sum::<usize>() - self.count(ProfileNotes::SKIPS)
     }
 
     pub(crate) fn assuming<T>(&self, run: impl FnOnce() -> T) -> (T, bool) {
-        let outer = self.assumed_flags();
+        let outer = self.assumed();
         let counted = self.assumptions();
-        self.set_assumed_flags(Default::default());
+        self.set_assumed(ProfileNotes::NONE);
         let result = run();
-        let flags = self.assumed_flags();
-        let assumed = flags.contains(&true) || self.assumptions() != counted;
-        self.set_assumed_flags(std::array::from_fn(|flag| outer[flag] || flags[flag]));
+        let assumed = self.assumed() != ProfileNotes::NONE || self.assumptions() != counted;
+        self.note(outer);
         (result, assumed)
-    }
-
-    fn selection_flags(&self) -> [(&Cell<bool>, &Cell<usize>); 19] {
-        [
-            (
-                &self.crossing_run_skipped,
-                &self.crossing_run_skipped_selections,
-            ),
-            (
-                &self.crossing_runs_assumed,
-                &self.crossing_runs_assumed_selections,
-            ),
-            (
-                &self.arrangement_skipped,
-                &self.arrangement_skipped_selections,
-            ),
-            (
-                &self.densification_skipped,
-                &self.densification_skipped_selections,
-            ),
-            (
-                &self.crossing_loop_skipped,
-                &self.crossing_loop_skipped_selections,
-            ),
-            (
-                &self.crossing_loop_assumed,
-                &self.crossing_loop_assumed_selections,
-            ),
-            (
-                &self.coincident_direction_assumed,
-                &self.coincident_direction_assumed_selections,
-            ),
-            (
-                &self.loop_flags_assumed,
-                &self.loop_flags_assumed_selections,
-            ),
-            (
-                &self.cut_regions_assumed,
-                &self.cut_regions_assumed_selections,
-            ),
-            (
-                &self.cut_regions_beyond_profile,
-                &self.cut_regions_beyond_profile_selections,
-            ),
-            (
-                &self.island_absence_assumed,
-                &self.island_absence_assumed_selections,
-            ),
-            (
-                &self.piece_partition_assumed,
-                &self.piece_partition_assumed_selections,
-            ),
-            (
-                &self.later_curve_boundary_assumed,
-                &self.later_curve_boundary_assumed_selections,
-            ),
-            (
-                &self.revolve_axis_side_assumed,
-                &self.revolve_axis_side_assumed_selections,
-            ),
-            (
-                &self.coincident_circle_piece_assumed,
-                &self.coincident_circle_piece_assumed_selections,
-            ),
-            (
-                &self.polyline_side_assumed,
-                &self.polyline_side_assumed_selections,
-            ),
-            (
-                &self.cap_outline_assumed,
-                &self.cap_outline_assumed_selections,
-            ),
-            (
-                &self.cap_carrier_assumed,
-                &self.cap_carrier_assumed_selections,
-            ),
-            (
-                &self.shortest_loop_assumed,
-                &self.shortest_loop_assumed_selections,
-            ),
-        ]
     }
 
     /// Open a selection of `owner`. The end of the returned value closes it as
@@ -1244,246 +969,143 @@ impl ProfileGeometryWork {
     }
 
     pub(crate) fn finish_selection(&self) {
-        for (skipped, selections) in self.selection_flags() {
-            if skipped.take() {
-                selections.set(selections.get() + 1);
-            }
-        }
-    }
-
-    pub(crate) fn note_crossing_loop_assumed(&self) {
-        self.crossing_loop_assumed.set(true);
-    }
-
-    pub(crate) fn note_crossing_runs_assumed(&self) {
-        self.crossing_runs_assumed.set(true);
-    }
-
-    pub(crate) fn note_loop_flags_assumed(&self) {
-        self.loop_flags_assumed.set(true);
-    }
-
-    pub(crate) fn note_coincident_direction_assumed(&self) {
-        self.coincident_direction_assumed.set(true);
-    }
-
-    pub(super) fn coincident_direction_assumed(&self) -> bool {
-        self.coincident_direction_assumed.get()
-    }
-
-    pub(super) fn coincident_circle_piece_assumed(&self) -> bool {
-        self.coincident_circle_piece_assumed.get()
-    }
-
-    pub(crate) fn note_cut_regions_assumed(&self) {
-        self.cut_regions_assumed.set(true);
-    }
-
-    pub(crate) fn note_cut_regions_beyond_profile(&self) {
-        self.cut_regions_beyond_profile.set(true);
-    }
-
-    pub(crate) fn note_island_absence_assumed(&self) {
-        self.island_absence_assumed.set(true);
-    }
-
-    pub(crate) fn note_piece_partition_assumed(&self) {
-        self.piece_partition_assumed.set(true);
-    }
-
-    pub(crate) fn note_later_curve_boundary_assumed(&self) {
-        self.later_curve_boundary_assumed.set(true);
-    }
-
-    pub(crate) fn note_revolve_axis_side_assumed(&self) {
-        self.revolve_axis_side_assumed.set(true);
-    }
-
-    pub(crate) fn note_coincident_circle_piece_assumed(&self) {
-        self.coincident_circle_piece_assumed.set(true);
-    }
-
-    pub(crate) fn note_polyline_side_assumed(&self) {
-        self.polyline_side_assumed.set(true);
+        self.record(self.notes.take());
     }
 
     pub(crate) fn discard_island_assumptions(&self) {
-        self.island_absence_assumed.set(false);
-        self.polyline_side_assumed.set(false);
-    }
-
-    pub(crate) fn note_cap_outline_assumed(&self) {
-        self.cap_outline_assumed.set(true);
-    }
-
-    pub(crate) fn note_cap_carrier_assumed(&self) {
-        self.cap_carrier_assumed.set(true);
-    }
-
-    pub(crate) fn note_shortest_loop_assumed(&self) {
-        self.shortest_loop_assumed.set(true);
+        let island = ProfileNotes::ISLAND_ABSENCE | ProfileNotes::POLYLINE_SIDE;
+        self.notes.set(self.notes.get().without(island));
     }
 
     pub(crate) fn losses(&self) -> Vec<LossNote> {
-        let mut losses = Vec::new();
-        if let Some(limit) = self.join_envelope_limit.get() {
-            let features = self.join_envelope_features.borrow();
-            let named = if features.is_empty() {
+        use counted_incidence::named_pieces::MAX_CHANGED_RING_CHOICES;
+        let named = |features: &NamedRecords| {
+            if features.is_empty() {
                 String::new()
             } else {
                 format!(" Records: {features}.")
-            };
+            }
+        };
+        let mut losses = Vec::new();
+        if let Some(limit) = self.join_envelope_limit.get() {
+            let named = named(&self.join_envelope_features.borrow());
             losses.push(F3dLossCode::FeatureProfileJoinEnvelopeCapped.note(format!(
                 "Join profile envelope searches exceeded MAX_JOIN_ENVELOPE_COMPARISONS ({limit}); their selections retain native identities.{named}"
             )));
         }
-        let arrangement = self.arrangement_skipped_selections.get();
-        if arrangement != 0 {
-            use counted_incidence::named_pieces::MAX_CHANGED_RING_CHOICES;
-            losses.push(F3dLossCode::FeatureProfileArrangementCapped.note(format!(
-                "{arrangement} profile selection(s) skipped the sketch arrangement search because the arrangement walks exceeded MAX_ARRANGEMENT_WALK_WORK ({MAX_ARRANGEMENT_WALK_WORK}), or skipped a stored ring because its changed curves have more than MAX_CHANGED_RING_CHOICES ({MAX_CHANGED_RING_CHOICES}) choices of pieces.{}",
-                self.counted_in(&self.arrangement_skipped_selections)
-            )));
-        }
-        let densification = self.densification_skipped_selections.get();
-        if densification != 0 {
-            losses.push(F3dLossCode::FeatureProfileDensificationCapped.note(format!(
-                "{densification} profile selection(s) skipped a certified profile test because a curve span needed more than MAX_SUBDIVISIONS ({MAX_SUBDIVISIONS}) tubes.{}",
-                self.counted_in(&self.densification_skipped_selections)
-            )));
-        }
-        let crossing_skipped = self.crossing_loop_skipped_selections.get();
-        if crossing_skipped != 0 {
-            losses.push(F3dLossCode::FeatureProfileCrossingLoopCapped.note(format!(
-                "{crossing_skipped} profile selection(s) skipped the self-crossing loop split because more than MAX_CROSSING_LOOP_CANDIDATES ({MAX_CROSSING_LOOP_CANDIDATES}) atomic regions lie in one stored loop.{}",
-                self.counted_in(&self.crossing_loop_skipped_selections)
-            )));
-        }
-        let crossing_assumed = self.crossing_loop_assumed_selections.get();
-        if crossing_assumed != 0 {
-            losses.push(F3dLossCode::FeatureProfileCrossingLoopAssumed.note(format!(
-                "{crossing_assumed} profile selection(s) split a self-crossing stored loop into atomic regions by curve-use counts; the stored curve order of the loop was not checked, and atomic faces that enclose an island were assumed not to be selected.{}",
-                self.counted_in(&self.crossing_loop_assumed_selections)
-            )));
-        }
-        let flags = self.loop_flags_assumed_selections.get();
-        if flags != 0 {
-            losses.push(F3dLossCode::FeatureProfileLoopFlagsAssumed.note(format!(
-                "{flags} profile selection(s) joined stored loops to atomic faces by reading each entry's first operand as a traversal flag; that reading is assumed (DR-124), and the listed entry order was not checked.{}",
-                self.counted_in(&self.loop_flags_assumed_selections)
-            )));
-        }
-        let cut_assumed = self.cut_regions_assumed_selections.get();
-        if cut_assumed != 0 {
-            losses.push(F3dLossCode::FeatureProfileCutRegionsAssumed.note(format!(
-                "{cut_assumed} profile selection(s) took atomic regions bounded by the stored profile's curves from the faces the cut changed on planes parallel to the Sketch: a region is selected when one interior point lay on such a face before the cut and on none after it. The region boundaries were not compared with the face boundaries.{}",
-                self.counted_in(&self.cut_regions_assumed_selections)
-            )));
-        }
-        let beyond = self.cut_regions_beyond_profile_selections.get();
-        if beyond != 0 {
-            losses.push(F3dLossCode::FeatureProfileCutRegionsAssumed.note(format!(
-                "{beyond} profile selection(s) took the atomic regions a cut removed from the planes it changed, in place of a stored profile reading that covers other regions: a region is removed when one interior point lay on such a face before the cut and on none after it. The extrude is a Cut, and at least one taken region is bounded by curves outside the stored profile. A region over no face of those planes before or after the cut is left unselected, and the region boundaries were not compared with the face boundaries.{}",
-                self.counted_in(&self.cut_regions_beyond_profile_selections)
-            )));
-        }
-        let piece_partition = self.piece_partition_assumed_selections.get();
-        if piece_partition != 0 {
-            losses.push(F3dLossCode::FeatureProfilePiecePartitionAssumed.note(format!(
-                "{piece_partition} profile selection(s) matched counted members to a face whose edges curves outside the member list split. The reading takes the participating curves of each member's piece words from its member list; whether the serialized tracking graph names other curves is open (DR-500).{}",
-                self.counted_in(&self.piece_partition_assumed_selections)
-            )));
-        }
-        let later_curve = self.later_curve_boundary_assumed_selections.get();
-        if later_curve != 0 {
-            losses.push(F3dLossCode::FeatureProfileLaterCurveBoundaryAssumed.note(format!(
-                "{later_curve} profile selection(s) took the one atomic face that every named curve bounds, although the face boundary also holds curves that the member list does not name and whose persistent identities are above every named identity. Whether the Sketch gained those curves after the selection was stored is open (DR-1076).{}",
-                self.counted_in(&self.later_curve_boundary_assumed_selections)
-            )));
-        }
-        let axis_side = self.revolve_axis_side_assumed_selections.get();
-        if axis_side != 0 {
-            losses.push(F3dLossCode::FeatureProfileRevolveAxisSideAssumed.note(format!(
-                "{axis_side} Revolve profile selection(s) took the faces on one side of the Revolve axis. When both sides fit, the faces of each ring on the two sides are mirror images about the axis within the linear tolerance, and the Revolve turns fully, so both sides give one body; the choice of side is not stored (DR-1076).{}",
-                self.counted_in(&self.revolve_axis_side_assumed_selections)
-            )));
-        }
-        let island_absence = self.island_absence_assumed_selections.get();
-        if island_absence != 0 {
-            losses.push(F3dLossCode::FeatureProfileIslandAbsenceAssumed.note(format!(
-                "{island_absence} profile selection(s) took a face that a curve outside the arrangement can lie in: a periodic NURBS or an ellipse whose box meets or holds a piece of the face boundary or lies in a face with islands, an open elliptical arc in the face, or another curve without a box. The region was taken without an island of that curve (DR-124).{}",
-                self.counted_in(&self.island_absence_assumed_selections)
-            )));
-        }
-        let polyline_side = self.polyline_side_assumed_selections.get();
-        if polyline_side != 0 {
-            losses.push(F3dLossCode::FeatureProfilePolylineSideAssumed.note(format!(
-                "{polyline_side} profile selection(s) took the side of a face polyline for a projected point within the linear tolerance of a certified NURBS tube of the face boundary. The boundary curve can lie on the other side of the point (DR-124).{}",
-                self.counted_in(&self.polyline_side_assumed_selections)
-            )));
-        }
-        let cap_outline = self.cap_outline_assumed_selections.get();
-        if cap_outline != 0 {
-            losses.push(F3dLossCode::FeatureProfileCapOutlineAssumed.note(format!(
-                "{cap_outline} profile selection(s) were read from an end cap whose outline has a sketch curve that is not a line or circular arc. The boundary comparison is incomplete: only that curve's ends were checked on the cap boundary, and the cap edges it should cover were checked against its samples at their end and interior points.{}",
-                self.counted_in(&self.cap_outline_assumed_selections)
-            )));
-        }
-        let cap_carrier = self.cap_carrier_assumed_selections.get();
-        if cap_carrier != 0 {
-            losses.push(F3dLossCode::FeatureProfileCapCarrierAssumed.note(format!(
-                "{cap_carrier} profile selection(s) were read from an end cap with an edge whose carrier is not proven. The reading assumes, from the edge's end points and interior sample, that the edge is the straight line between its ends, or the circular arc through its ends and the sample.{}",
-                self.counted_in(&self.cap_carrier_assumed_selections)
-            )));
-        }
-        let shortest_loop = self.shortest_loop_assumed_selections.get();
-        if shortest_loop != 0 {
-            losses.push(F3dLossCode::FeatureProfileShortestLoopAssumed.note(format!(
-                "{shortest_loop} profile selection(s) pick a Sketch curve that several profile loops use, and no history state selects one of the loops. The loop with the fewest curves was taken.{}",
-                self.counted_in(&self.shortest_loop_assumed_selections)
-            )));
-        }
-        let hole_inferred = self.hole_boundary_inferred_selections.get();
-        if hole_inferred != 0 {
-            losses.push(F3dLossCode::FeatureProfileHoleBoundaryInferred.note(format!(
-                "{hole_inferred} profile selection(s) assume that the supported hole boundary of an inserted region identifies the selected profile.{}",
-                self.counted_in(&self.hole_boundary_inferred_selections)
-            )));
-        }
-        let region_hole_inferred = self.region_hole_inferred_selections.get();
-        if region_hole_inferred != 0 {
-            losses.push(F3dLossCode::FeatureProfileRegionHoleInferred.note(format!(
-                "{region_hole_inferred} profile selection(s) assume that an inserted region's holes belong to the selected profile.{}",
-                self.counted_in(&self.region_hole_inferred_selections)
-            )));
-        }
-        let crossing_capped = self.crossing_run_skipped_selections.get();
-        if crossing_capped != 0 {
-            losses.push(F3dLossCode::FeatureProfileCrossingRunsCapped.note(format!(
-                "{crossing_capped} profile selection(s) skipped crossing-run member matching at MAX_CROSSING_RUN_MATCH_WORK ({MAX_CROSSING_RUN_MATCH_WORK}).{}",
-                self.counted_in(&self.crossing_run_skipped_selections)
-            )));
-        }
-        let crossing_runs = self.crossing_runs_assumed_selections.get();
-        if crossing_runs != 0 {
-            losses.push(F3dLossCode::FeatureProfileCrossingRunsAssumed.note(format!(
-                "{crossing_runs} profile selection(s) count consecutive pieces of a curve across a pruned interior crossing as one member use. The reading assumes that this crossing preserves the stored member multiplicity.{}",
-                self.counted_in(&self.crossing_runs_assumed_selections)
-            )));
-        }
-        let composed_groups = self.composed_profile_groups.get();
-        if composed_groups != 0 {
-            losses.push(F3dLossCode::FeatureExtrudeProfileGroupUnionAssumed.note(format!(
-                "{composed_groups} extrude profile group(s) compose multiple same-sketch region operands as the union of their regions (DR-165).{}",
-                self.counted_in(&self.composed_profile_groups)
-            )));
-        }
-        let body_circle_rings_assumed = self.body_circle_rings_assumed_selections.get();
-        if body_circle_rings_assumed != 0 {
-            losses.push(F3dLossCode::FeatureProfileBodyCircleRingsAssumed.note(format!(
-                "{body_circle_rings_assumed} profile selection(s) assume the smallest concentric sketch-circle ring set covering a cap bounded by a preceding body cylinder.{}",
-                self.counted_in(&self.body_circle_rings_assumed_selections)
-            )));
+        let counts = self.counts.get();
+        let counted_features = self.counted_features.borrow();
+        for (note, code, text) in [
+            (
+                ProfileNotes::ARRANGEMENT_SKIPPED,
+                F3dLossCode::FeatureProfileArrangementCapped,
+                format!("profile selection(s) skipped the sketch arrangement search because the arrangement walks exceeded MAX_ARRANGEMENT_WALK_WORK ({MAX_ARRANGEMENT_WALK_WORK}), or skipped a stored ring because its changed curves have more than MAX_CHANGED_RING_CHOICES ({MAX_CHANGED_RING_CHOICES}) choices of pieces.").as_str(),
+            ),
+            (
+                ProfileNotes::DENSIFICATION_SKIPPED,
+                F3dLossCode::FeatureProfileDensificationCapped,
+                format!("profile selection(s) skipped a certified profile test because a curve span needed more than MAX_SUBDIVISIONS ({MAX_SUBDIVISIONS}) tubes.").as_str(),
+            ),
+            (
+                ProfileNotes::CROSSING_LOOP_SKIPPED,
+                F3dLossCode::FeatureProfileCrossingLoopCapped,
+                format!("profile selection(s) skipped the self-crossing loop split because more than MAX_CROSSING_LOOP_CANDIDATES ({MAX_CROSSING_LOOP_CANDIDATES}) atomic regions lie in one stored loop.").as_str(),
+            ),
+            (
+                ProfileNotes::CROSSING_LOOP,
+                F3dLossCode::FeatureProfileCrossingLoopAssumed,
+                "profile selection(s) split a self-crossing stored loop into atomic regions by curve-use counts; the stored curve order of the loop was not checked, and atomic faces that enclose an island were assumed not to be selected.",
+            ),
+            (
+                ProfileNotes::LOOP_FLAGS,
+                F3dLossCode::FeatureProfileLoopFlagsAssumed,
+                "profile selection(s) joined stored loops to atomic faces by reading each entry's first operand as a traversal flag; that reading is assumed (DR-124), and the listed entry order was not checked.",
+            ),
+            (
+                ProfileNotes::CUT_REGIONS,
+                F3dLossCode::FeatureProfileCutRegionsAssumed,
+                "profile selection(s) took atomic regions bounded by the stored profile's curves from the faces the cut changed on planes parallel to the Sketch: a region is selected when one interior point lay on such a face before the cut and on none after it. The region boundaries were not compared with the face boundaries.",
+            ),
+            (
+                ProfileNotes::CUT_REGIONS_BEYOND_PROFILE,
+                F3dLossCode::FeatureProfileCutRegionsAssumed,
+                "profile selection(s) took the atomic regions a cut removed from the planes it changed, in place of a stored profile reading that covers other regions: a region is removed when one interior point lay on such a face before the cut and on none after it. The extrude is a Cut, and at least one taken region is bounded by curves outside the stored profile. A region over no face of those planes before or after the cut is left unselected, and the region boundaries were not compared with the face boundaries.",
+            ),
+            (
+                ProfileNotes::PIECE_PARTITION,
+                F3dLossCode::FeatureProfilePiecePartitionAssumed,
+                "profile selection(s) matched counted members to a face whose edges curves outside the member list split. The reading takes the participating curves of each member's piece words from its member list; whether the serialized tracking graph names other curves is open (DR-500).",
+            ),
+            (
+                ProfileNotes::LATER_CURVE_BOUNDARY,
+                F3dLossCode::FeatureProfileLaterCurveBoundaryAssumed,
+                "profile selection(s) took the one atomic face that every named curve bounds, although the face boundary also holds curves that the member list does not name and whose persistent identities are above every named identity. Whether the Sketch gained those curves after the selection was stored is open (DR-1076).",
+            ),
+            (
+                ProfileNotes::REVOLVE_AXIS_SIDE,
+                F3dLossCode::FeatureProfileRevolveAxisSideAssumed,
+                "Revolve profile selection(s) took the faces on one side of the Revolve axis. When both sides fit, the faces of each ring on the two sides are mirror images about the axis within the linear tolerance, and the Revolve turns fully, so both sides give one body; the choice of side is not stored (DR-1076).",
+            ),
+            (
+                ProfileNotes::ISLAND_ABSENCE,
+                F3dLossCode::FeatureProfileIslandAbsenceAssumed,
+                "profile selection(s) took a face that a curve outside the arrangement can lie in: a periodic NURBS or an ellipse whose box meets or holds a piece of the face boundary or lies in a face with islands, an open elliptical arc in the face, or another curve without a box. The region was taken without an island of that curve (DR-124).",
+            ),
+            (
+                ProfileNotes::POLYLINE_SIDE,
+                F3dLossCode::FeatureProfilePolylineSideAssumed,
+                "profile selection(s) took the side of a face polyline for a projected point within the linear tolerance of a certified NURBS tube of the face boundary. The boundary curve can lie on the other side of the point (DR-124).",
+            ),
+            (
+                ProfileNotes::CAP_OUTLINE,
+                F3dLossCode::FeatureProfileCapOutlineAssumed,
+                "profile selection(s) were read from an end cap whose outline has a sketch curve that is not a line or circular arc. The boundary comparison is incomplete: only that curve's ends were checked on the cap boundary, and the cap edges it should cover were checked against its samples at their end and interior points.",
+            ),
+            (
+                ProfileNotes::CAP_CARRIER,
+                F3dLossCode::FeatureProfileCapCarrierAssumed,
+                "profile selection(s) were read from an end cap with an edge whose carrier is not proven. The reading assumes, from the edge's end points and interior sample, that the edge is the straight line between its ends, or the circular arc through its ends and the sample.",
+            ),
+            (
+                ProfileNotes::SHORTEST_LOOP,
+                F3dLossCode::FeatureProfileShortestLoopAssumed,
+                "profile selection(s) pick a Sketch curve that several profile loops use, and no history state selects one of the loops. The loop with the fewest curves was taken.",
+            ),
+            (
+                ProfileNotes::HOLE_BOUNDARY_INFERRED,
+                F3dLossCode::FeatureProfileHoleBoundaryInferred,
+                "profile selection(s) assume that the supported hole boundary of an inserted region identifies the selected profile.",
+            ),
+            (
+                ProfileNotes::REGION_HOLE_INFERRED,
+                F3dLossCode::FeatureProfileRegionHoleInferred,
+                "profile selection(s) assume that an inserted region's holes belong to the selected profile.",
+            ),
+            (
+                ProfileNotes::CROSSING_RUNS_SKIPPED,
+                F3dLossCode::FeatureProfileCrossingRunsCapped,
+                format!("profile selection(s) skipped crossing-run member matching at MAX_CROSSING_RUN_MATCH_WORK ({MAX_CROSSING_RUN_MATCH_WORK}).").as_str(),
+            ),
+            (
+                ProfileNotes::CROSSING_RUNS,
+                F3dLossCode::FeatureProfileCrossingRunsAssumed,
+                "profile selection(s) count consecutive pieces of a curve across a pruned interior crossing as one member use. The reading assumes that this crossing preserves the stored member multiplicity.",
+            ),
+            (
+                ProfileNotes::COMPOSED_GROUPS,
+                F3dLossCode::FeatureExtrudeProfileGroupUnionAssumed,
+                "extrude profile group(s) compose multiple same-sketch region operands as the union of their regions (DR-165).",
+            ),
+            (
+                ProfileNotes::BODY_CIRCLE_RINGS,
+                F3dLossCode::FeatureProfileBodyCircleRingsAssumed,
+                "profile selection(s) assume the smallest concentric sketch-circle ring set covering a cap bounded by a preceding body cylinder.",
+            ),
+        ] {
+            for ordinal in note.ordinals().filter(|ordinal| counts[*ordinal] != 0) {
+                let records = named(&counted_features[ordinal]);
+                losses.push(code.note(format!("{} {text}{records}", counts[ordinal])));
+            }
         }
         losses
     }
@@ -1568,7 +1190,7 @@ impl ArrangementRing {
             .checked_add(self.fragments.len())
             .is_some_and(|count| work.crossing_run_matches.charge_by(count));
         if !charged {
-            work.crossing_run_skipped.set(true);
+            work.note(ProfileNotes::CROSSING_RUNS_SKIPPED);
             return None;
         }
         let mut fragments = Vec::<ArrangementFragment>::new();
@@ -1676,20 +1298,25 @@ impl ArrangementRing {
             })
     }
 
-    fn without_later(
+    /// The ring without the uses of the `excluded` curves. `None` when that
+    /// leaves no fragment, or with `every_fragment` when it takes one away.
+    fn without(
         &self,
-        later: &HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
-    ) -> Option<std::borrow::Cow<'_, Self>> {
-        if later.is_empty() || !self.curves().any(|entity| later.contains(entity)) {
-            return Some(std::borrow::Cow::Borrowed(self));
+        excluded: &HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
+        every_fragment: bool,
+    ) -> Option<Cow<'_, Self>> {
+        if excluded.is_empty() || !self.curves().any(|entity| excluded.contains(entity)) {
+            return Some(Cow::Borrowed(self));
         }
         let fragments: Vec<_> = self
             .fragments
             .iter()
-            .filter_map(|fragment| fragment.without(later))
+            .filter_map(|fragment| fragment.without(excluded))
             .collect();
-        (!fragments.is_empty()).then(|| {
-            std::borrow::Cow::Owned(Self {
+        let held =
+            !fragments.is_empty() && (!every_fragment || fragments.len() == self.fragments.len());
+        held.then(|| {
+            Cow::Owned(Self {
                 boundary: self.boundary.clone(),
                 fragments,
             })
@@ -1700,31 +1327,13 @@ impl ArrangementRing {
         &self,
         unnamed: &HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
         later: &HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
-    ) -> Option<std::borrow::Cow<'_, Self>> {
-        match self.without_later(later)? {
-            std::borrow::Cow::Borrowed(ring) => ring.without_unnamed(unnamed),
-            std::borrow::Cow::Owned(ring) => ring
-                .without_unnamed(unnamed)
-                .map(|ring| std::borrow::Cow::Owned(ring.into_owned())),
+    ) -> Option<Cow<'_, Self>> {
+        match self.without(later, false)? {
+            Cow::Borrowed(ring) => ring.without(unnamed, true),
+            Cow::Owned(ring) => ring
+                .without(unnamed, true)
+                .map(|ring| Cow::Owned(ring.into_owned())),
         }
-    }
-
-    fn without_unnamed(
-        &self,
-        unnamed: &HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
-    ) -> Option<std::borrow::Cow<'_, Self>> {
-        if unnamed.is_empty() || !self.curves().any(|entity| unnamed.contains(entity)) {
-            return Some(std::borrow::Cow::Borrowed(self));
-        }
-        let fragments = self
-            .fragments
-            .iter()
-            .map(|fragment| fragment.without(unnamed))
-            .collect::<Option<Vec<_>>>()?;
-        Some(std::borrow::Cow::Owned(Self {
-            boundary: self.boundary.clone(),
-            fragments,
-        }))
     }
 
     fn joined_at_foreign_nodes(&self) -> Option<Self> {
@@ -2085,6 +1694,30 @@ struct FocusedFaces<'a> {
     local: bool,
 }
 
+type Focus<'a> = (
+    Cow<'a, crate::design::sketches::Sketch>,
+    Cow<'a, [crate::design::sketches::SketchEntity]>,
+);
+
+/// The units that can change the faces of the `focus` curves, with their
+/// arrangement faces where these are defined.
+fn whole_focus_faces<'a>(
+    sketch: &'a crate::design::sketches::Sketch,
+    entities: &'a [crate::design::sketches::SketchEntity],
+    focus: &HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
+    tolerance: f64,
+    work: &ProfileGeometryWork,
+    ctx: &DecodeContext<'_>,
+    mode: ArrangementMode,
+) -> Result<(Focus<'a>, Option<Vec<SketchArrangementFace>>), CodecError> {
+    let (sketch, entities) = match arrangement_focus(sketch, entities, focus, tolerance) {
+        Some((sketch, entities)) => (Cow::Owned(sketch), Cow::Owned(entities)),
+        None => (Cow::Borrowed(sketch), Cow::Borrowed(entities)),
+    };
+    let faces = curve_arrangement_faces_with_mode(&sketch, &entities, tolerance, work, ctx, mode)?;
+    Ok(((sketch, entities), faces))
+}
+
 /// The arrangement faces of the units that can change the faces of the
 /// `focus` curves. Where these units have no defined arrangement, the faces
 /// that only the `focus` curves bound are searched among the units near them.
@@ -2097,14 +1730,10 @@ fn focused_arrangement_faces<'a>(
     ctx: &DecodeContext<'_>,
     mode: ArrangementMode,
 ) -> Result<Option<FocusedFaces<'a>>, CodecError> {
-    let (sketch, entities) = match arrangement_focus(sketch, entities, focus, tolerance) {
-        Some((sketch, entities)) => (Cow::Owned(sketch), Cow::Owned(entities)),
-        None => (Cow::Borrowed(sketch), Cow::Borrowed(entities)),
-    };
-    let skipped = work.arrangement_skipped.get();
-    if let Some(faces) =
-        curve_arrangement_faces_with_mode(&sketch, &entities, tolerance, work, ctx, mode)?
-    {
+    let skipped = work.notes.get().holds(ProfileNotes::ARRANGEMENT_SKIPPED);
+    let ((sketch, entities), faces) =
+        whole_focus_faces(sketch, entities, focus, tolerance, work, ctx, mode)?;
+    if let Some(faces) = faces {
         return Ok(Some(FocusedFaces {
             sketch,
             entities,
@@ -2112,7 +1741,9 @@ fn focused_arrangement_faces<'a>(
             local: false,
         }));
     }
-    if work.arrangement.exhausted() || work.arrangement_skipped.get() != skipped {
+    if work.arrangement.exhausted()
+        || work.notes.get().holds(ProfileNotes::ARRANGEMENT_SKIPPED) != skipped
+    {
         return Ok(None);
     }
     local_arrangement_faces(&sketch, &entities, focus, tolerance, work, ctx, mode)
@@ -2155,7 +1786,7 @@ fn local_arrangement_faces<'a>(
             .checked_mul(faces.len())
             .is_some_and(|count| work.arrangement.charge_by(count));
         if !charged {
-            work.arrangement_skipped.set(true);
+            work.note(ProfileNotes::ARRANGEMENT_SKIPPED);
             return Ok(None);
         }
         let mut grew = false;
@@ -2219,7 +1850,7 @@ pub(super) fn arrangement_region_matching_curve_program(
             .and_then(|count| count.checked_mul(2))
             .is_some_and(|count| work.arrangement.charge_by(count));
         if !charged {
-            work.arrangement_skipped.set(true);
+            work.note(ProfileNotes::ARRANGEMENT_SKIPPED);
             return Ok(None);
         }
         let matches = (0..count).any(|start| {
@@ -2271,6 +1902,7 @@ pub(super) fn arrangement_regions_matching_counted_rings(
         &HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
         &HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
     ),
+    every_ring_counted: bool,
     tolerance: f64,
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
@@ -2289,39 +1921,10 @@ pub(super) fn arrangement_regions_matching_counted_rings(
         MemberRings {
             uses: &uses,
             counted: Some(rings),
-            every_ring_counted: false,
+            every_ring_counted,
             later,
         },
         unnamed,
-        tolerance,
-        work,
-        ctx,
-    )
-}
-
-pub(super) fn arrangement_regions_of_own_rings(
-    sketch: &crate::design::sketches::Sketch,
-    own: &[crate::design::sketches::SketchEntity],
-    rings: &CountedMemberRings,
-    tolerance: f64,
-    work: &ProfileGeometryWork,
-    ctx: &DecodeContext<'_>,
-) -> Result<Option<MemberRingRegions>, CodecError> {
-    let uses = rings
-        .iter()
-        .map(|ring| ring.iter().map(|(use_, _)| use_.clone()).collect())
-        .collect::<Vec<Vec<_>>>();
-    let none = HashSet::new();
-    member_ring_regions(
-        sketch,
-        own,
-        MemberRings {
-            uses: &uses,
-            counted: Some(rings),
-            every_ring_counted: true,
-            later: &none,
-        },
-        &none,
         tolerance,
         work,
         ctx,
@@ -2404,12 +2007,12 @@ fn regions_of_matches(
     holes: &[(usize, usize)],
 ) -> Option<(
     Vec<crate::design::profiles::SketchProfileRegion>,
-    RingAssumptions,
+    ProfileNotes,
 )> {
     if holes.iter().any(|(face, _)| !outers.contains(face)) {
         return None;
     }
-    let mut assumptions = RingAssumptions::NONE;
+    let mut assumptions = ProfileNotes::NONE;
     let mut regions = Vec::new();
     for face_index in outers {
         let face = &faces[*face_index];
@@ -2417,7 +2020,7 @@ fn regions_of_matches(
             return None;
         }
         assumptions |=
-            RingAssumptions::ISLAND_ABSENCE.when(face.excluded_island == ExcludedIsland::Possible);
+            ProfileNotes::ISLAND_ABSENCE.when(face.excluded_island == ExcludedIsland::Possible);
         let islands = face.holes.as_ref()?;
         let named = holes
             .iter()
@@ -2449,7 +2052,7 @@ pub(super) fn arrangement_regions_matching_split_rings(
 ) -> Result<
     Option<(
         Vec<crate::design::profiles::SketchProfileRegion>,
-        RingAssumptions,
+        ProfileNotes,
     )>,
     CodecError,
 > {
@@ -2466,22 +2069,16 @@ pub(super) fn arrangement_regions_matching_split_rings(
         })
         .chain(unnamed.iter().cloned())
         .collect::<HashSet<_>>();
-    let focused = arrangement_focus(sketch, entities, &focus, tolerance);
-    let (sketch, entities) = match &focused {
-        Some((sketch, entities)) => (sketch, entities.as_slice()),
-        None => (sketch, entities),
-    };
-    let Some(faces) = curve_arrangement_faces_with_mode(
+    let (_, faces) = whole_focus_faces(
         sketch,
         entities,
+        &focus,
         tolerance,
         work,
         ctx,
         ArrangementMode::CrossingRuns,
-    )?
-    else {
-        return Ok(None);
-    };
+    )?;
+    let faces = geometric!(faces);
     let mut outers = Vec::new();
     let mut holes = Vec::new();
     for spec in split_rings {
@@ -2667,7 +2264,7 @@ pub(super) fn arrangement_regions_matching_counted_named_rings(
             face.excluded_island == ExcludedIsland::Possible
                 || face.holes.as_ref().is_none_or(|holes| !holes.is_empty())
         });
-        selected.assumptions |= RingAssumptions::ISLAND_ABSENCE.when(possible);
+        selected.assumptions |= ProfileNotes::ISLAND_ABSENCE.when(possible);
         selected
     }))
 }
@@ -2784,14 +2381,14 @@ fn member_ring_candidates<'a>(
                 .map(|(hole, ring)| (Some(hole), ring)),
         ) {
             let ring = if crossing {
-                let Some(base) = ring.without_later(later) else {
+                let Some(base) = ring.without(later, false) else {
                     continue;
                 };
                 if !base.fragments.iter().any(|fragment| fragment.crossing_join) {
                     continue;
                 }
                 let alternative = base.crossing_runs(work)?;
-                let Some(filtered) = alternative.without_unnamed(unnamed) else {
+                let Some(filtered) = alternative.without(unnamed, true) else {
                     continue;
                 };
                 std::borrow::Cow::Owned(filtered.into_owned())
@@ -2851,7 +2448,7 @@ fn match_member_rings(
                     .checked_add(ring.fragments.len())
             });
         if !count.is_some_and(|count| work.crossing_run_matches.charge_by(count)) {
-            work.crossing_run_skipped.set(true);
+            work.note(ProfileNotes::CROSSING_RUNS_SKIPPED);
             return Ok(None);
         }
     }
@@ -2866,7 +2463,7 @@ fn match_member_rings(
     let mut alternatives = None;
     let mut outers = Vec::new();
     let mut holes = Vec::new();
-    let mut assumptions = RingAssumptions::NONE;
+    let mut assumptions = ProfileNotes::NONE;
     let mut identity_unique = true;
     for (ring_index, members) in rings.iter().enumerate() {
         let mut found = None;
@@ -2909,9 +2506,9 @@ fn match_member_rings(
                     });
                 if !charged {
                     if fallback {
-                        work.crossing_run_skipped.set(true);
+                        work.note(ProfileNotes::CROSSING_RUNS_SKIPPED);
                     } else {
-                        work.arrangement_skipped.set(true);
+                        work.note(ProfileNotes::ARRANGEMENT_SKIPPED);
                     }
                     return Ok(None);
                 }
@@ -2924,7 +2521,7 @@ fn match_member_rings(
                 };
                 identity_matches += usize::from(has_curves);
                 assumptions |=
-                    RingAssumptions::COINCIDENT.when(ring.shared_fragments() != 0 && has_curves);
+                    ProfileNotes::COINCIDENT.when(ring.shared_fragments() != 0 && has_curves);
                 let ring_matched = if counted_coincident {
                     has_curves
                 } else {
@@ -2967,7 +2564,7 @@ fn match_member_rings(
                     if !holds {
                         continue;
                     }
-                    assumptions |= RingAssumptions::COINCIDENT_CIRCLE_PIECE.when(used_twin_pi);
+                    assumptions |= ProfileNotes::COINCIDENT_CIRCLE_PIECE.when(used_twin_pi);
                 }
                 if found.is_some() {
                     return Ok(None);
@@ -2976,12 +2573,12 @@ fn match_member_rings(
             }
             if found.is_some() {
                 identity_unique &= identity_matches == 1;
-                assumptions |= RingAssumptions::CROSSING_RUNS.when(crossing);
+                assumptions |= ProfileNotes::CROSSING_RUNS.when(crossing);
                 break;
             }
         }
         let (face, hole, joined) = geometric!(found);
-        assumptions |= RingAssumptions::PIECE_PARTITION.when(joined);
+        assumptions |= ProfileNotes::PIECE_PARTITION.when(joined);
         match hole {
             None if !outers.contains(&face) => outers.push(face),
             Some(hole) if !holes.contains(&(face, hole)) => holes.push((face, hole)),
@@ -3012,7 +2609,7 @@ pub(super) struct MemberRingRegions {
     pub(super) unnamed_split_ignored: bool,
     pub(super) identity_unique: bool,
     pub(super) regions: Vec<crate::design::profiles::SketchProfileRegion>,
-    pub(super) assumptions: RingAssumptions,
+    pub(super) assumptions: ProfileNotes,
 }
 
 impl MemberRingRegions {
@@ -3020,10 +2617,10 @@ impl MemberRingRegions {
         allow_assumptions || !self.unnamed_split_ignored
     }
 
-    pub(super) fn assumed(&self, allow_assumptions: bool) -> RingAssumptions {
+    pub(super) fn assumed(&self, allow_assumptions: bool) -> ProfileNotes {
         let by_identity = !allow_assumptions && self.identity_unique;
         self.assumptions
-            .without(RingAssumptions::COINCIDENT.when(by_identity))
+            .without(ProfileNotes::COINCIDENT.when(by_identity))
     }
 }
 
@@ -3113,8 +2710,10 @@ fn merged_bounds(boxes: impl IntoIterator<Item = [Point2; 2]>) -> Option<[Point2
         })
 }
 
-fn points_bounds(points: &[Point2]) -> Option<[Point2; 2]> {
-    merged_bounds(points.iter().map(|point| [*point; 2]))
+pub(super) fn points_bounds<'a>(
+    points: impl IntoIterator<Item = &'a Point2>,
+) -> Option<[Point2; 2]> {
+    merged_bounds(points.into_iter().map(|point| [*point; 2]))
 }
 
 fn widened([low, high]: [Point2; 2], margin: f64) -> [Point2; 2] {
@@ -3224,7 +2823,7 @@ pub(super) struct AtomicSketchRegion {
     pub(super) island_absence_assumed: bool,
 }
 
-pub(super) fn atomic_sketch_regions_cached(
+pub(super) fn atomic_sketch_regions(
     sketch: &crate::design::sketches::Sketch,
     entities: &[crate::design::sketches::SketchEntity],
     tolerance: f64,
@@ -3303,19 +2902,6 @@ pub(super) fn atomic_sketch_regions_cached(
             keep_build(&shared.atomic_regions, key, built);
         }
     })
-}
-
-pub(super) fn atomic_sketch_regions(
-    sketch: &crate::design::sketches::Sketch,
-    entities: &[crate::design::sketches::SketchEntity],
-    tolerance: f64,
-    work: &ProfileGeometryWork,
-    ctx: &DecodeContext<'_>,
-) -> Result<Option<Vec<AtomicSketchRegion>>, CodecError> {
-    Ok(
-        atomic_sketch_regions_cached(sketch, entities, tolerance, work, ctx)?
-            .map(|arc| arc.as_ref().clone()),
-    )
 }
 
 enum ArrangementCurveKind {
@@ -3402,7 +2988,7 @@ fn near_pairs(
     }
     let paid = pairs.filter(|pairs| work.arrangement.charge_by(bounds.len() + pairs.len()));
     if paid.is_none() {
-        work.arrangement_skipped.set(true);
+        work.note(ProfileNotes::ARRANGEMENT_SKIPPED);
     }
     paid
 }
@@ -3687,6 +3273,15 @@ pub(super) fn arrangement_regions_holding_named_curves(
         chosen_side = Some(side);
         picked
     };
+    // The faces of each later curve that a curve of any ring also bounds.
+    let mut across = FastMap::<_, Vec<usize>>::default();
+    for (index, boundary) in boundaries.iter().enumerate() {
+        if rings.iter().flatten().any(|named| boundary.contains(named)) {
+            for entity in boundary.iter().filter(|entity| later.contains(**entity)) {
+                across.entry(*entity).or_default().push(index);
+            }
+        }
+    }
     let mut selected = Vec::new();
     for (named, index) in rings.iter().zip(chosen) {
         let face = &faces[index];
@@ -3698,17 +3293,12 @@ pub(super) fn arrangement_regions_holding_named_curves(
         while at < group.len() {
             let member = group[at];
             at += 1;
-            for entity in boundaries[member]
-                .iter()
-                .filter(|entity| later.contains(**entity))
-            {
-                for (other, boundary) in boundaries.iter().enumerate() {
-                    if group.contains(&other)
-                        || !boundary.contains(*entity)
-                        || !rings.iter().flatten().any(|named| boundary.contains(named))
-                    {
+            for use_ in &faces[member].boundary {
+                for &other in across.get(&use_.entity).into_iter().flatten() {
+                    if group.contains(&other) {
                         continue;
                     }
+                    let boundary = &boundaries[other];
                     if let (Some(side), Some(sides)) = (chosen_side, &sides) {
                         match sides[other] {
                             Some(other_side) if other_side != side => continue,
@@ -3752,7 +3342,7 @@ pub(super) fn arrangement_regions_holding_named_curves(
         regions.push(region);
     }
     if chosen_side.is_some() {
-        work.note_revolve_axis_side_assumed();
+        work.note(ProfileNotes::REVOLVE_AXIS_SIDE);
     }
     Ok(Some(regions))
 }
@@ -3798,7 +3388,7 @@ pub(super) fn arrangement_regions_of_crossing_loop(
     )?);
     let mut candidates = Vec::new();
     let mut candidate_regions = Vec::new();
-    for region in &regions {
+    for region in regions.iter() {
         let mut curves = Vec::<&cadmpeg_ir::design::ids::SketchEntityId>::new();
         for use_ in &region.boundary {
             if curves.last().copied() != Some(&use_.entity) {
@@ -3814,7 +3404,7 @@ pub(super) fn arrangement_regions_of_crossing_loop(
         }
     }
     if candidates.len() > MAX_CROSSING_LOOP_CANDIDATES {
-        work.crossing_loop_skipped.set(true);
+        work.note(ProfileNotes::CROSSING_LOOP_SKIPPED);
         return Ok(None);
     }
     if candidates.len() < 2 {
@@ -3828,7 +3418,7 @@ pub(super) fn arrangement_regions_of_crossing_loop(
         .and_then(|runs| (1usize << candidates.len()).checked_mul(runs))
         .is_some_and(|count| work.arrangement.charge_by(count));
     if !charged {
-        work.arrangement_skipped.set(true);
+        work.note(ProfileNotes::ARRANGEMENT_SKIPPED);
         return Ok(None);
     }
     let mut chosen = None;
@@ -4164,7 +3754,7 @@ fn sketch_arrangement_faces_with_nodes(
         }
     }
     if work.arrangement.exhausted() {
-        work.arrangement_skipped.set(true);
+        work.note(ProfileNotes::ARRANGEMENT_SKIPPED);
         return Ok(None);
     }
     if edges.len() < 2 {
@@ -5604,8 +5194,8 @@ fn profile_use_polyline(
     tolerance: f64,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<Vec<Point2>>, CodecError> {
-    let travel = geometric!(sketch_geometry_speed_bound(&entity.geometry, range))
-        * (range[1] - range[0]).abs();
+    let travel =
+        geometric!(sketch_geometry_speed_bound(&entity.geometry)) * (range[1] - range[0]).abs();
     let ordinary_midpoint = (range[0] + range[1]) * 0.5;
     let midpoint = if ordinary_midpoint.is_finite() {
         ordinary_midpoint
@@ -5646,10 +5236,7 @@ fn profile_use_polyline(
     Ok(Some(points))
 }
 
-fn sketch_geometry_speed_bound(
-    geometry: &crate::design::sketches::SketchGeometry,
-    range: [f64; 2],
-) -> Option<f64> {
+fn sketch_geometry_speed_bound(geometry: &SketchGeometry) -> Option<f64> {
     match geometry {
         SketchGeometry::Curve(PlanarCurve::Line { start, end }) => {
             Some(point_distance(start.get(), end.get()))
@@ -5660,7 +5247,6 @@ fn sketch_geometry_speed_bound(
         SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) if !curve.periodic() => {
             nurbs_speed_bound(curve)
         }
-        _ if range[0] == range[1] => None,
         _ => None,
     }
 }
@@ -6498,7 +6084,7 @@ fn certified_curve_pieces(
         .max(CHORD_ROUNDING_FACTOR * f64::EPSILON * scale);
     let chords = spans.chords(range, error, MAX_SUBDIVISIONS);
     if chords.is_none() {
-        work.densification_skipped.set(true);
+        work.note(ProfileNotes::DENSIFICATION_SKIPPED);
     }
     Some(
         chords?

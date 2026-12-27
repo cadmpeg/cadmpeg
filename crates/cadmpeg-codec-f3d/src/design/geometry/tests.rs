@@ -14,6 +14,7 @@ use super::ProfileBoundary;
 use super::ProfileGeometryWork;
 use super::MAX_ARRANGEMENT_WALK_WORK;
 use crate::design::dimensions::point_lies_on_sketch_geometry;
+use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::profiles::SketchProfileRegion;
 use crate::design::sketches::Sketch;
 use crate::design::sketches::SketchEntity;
@@ -1306,7 +1307,7 @@ fn sketch_arrangement_faces_skips_the_arrangement_when_local_work_runs_out() {
         loss.code,
         crate::loss::F3dLossCode::FeatureProfileArrangementCapped.kind()
     );
-    assert_eq!(work.arrangement_skipped_selections.get(), 1);
+    assert_eq!(work.count(ProfileNotes::ARRANGEMENT_SKIPPED), 1);
 }
 
 fn ring_edges(count: usize) -> Vec<super::SketchArrangementEdge> {
