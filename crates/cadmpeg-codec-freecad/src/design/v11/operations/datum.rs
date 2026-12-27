@@ -120,10 +120,8 @@ pub(super) fn state(
         );
     }
     let operation = FeatureOperation::Datum(Box::new(Datum {
-        element,
-        link: None,
-        native_options: NativeOptions::new(),
         source_settings,
+        ..Datum::new(element)
     }));
     (operation, false)
 }
@@ -136,10 +134,8 @@ pub(super) fn of_kind<K: ConstructionKind>(
     let mut inputs = frame.inputs;
     if inputs.is_empty() && frame.after.is_empty() && resolved.is_none() {
         inputs.push(ConstructionInput {
-            role: None,
             reference: Some(InputReference::Picks(unread(None, &stating.anchor))),
-            value: None,
-            reversed: None,
+            ..ConstructionInput::new()
         });
     }
     Construction {

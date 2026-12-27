@@ -99,9 +99,9 @@ fn located_surfaces_copy_only_their_own_construction_and_reuse_placements() {
     let base = SurfaceId::mint(crate::native::model_id("surface", &payload.id, "1")).unwrap();
     let solved = SurfaceId::mint(crate::native::model_id("surface", &payload.id, "2")).unwrap();
     for id in [&base, &solved] {
-        ir.geometry.surfaces.push(Surface {
-            id: id.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        ir.geometry.surfaces.push(Surface::new(
+            id.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                 PlaneSurface::try_new(
                     Point3::new(0.0, 0.0, 0.0),
                     Vector3::new(0.0, 0.0, 1.0),
@@ -109,8 +109,7 @@ fn located_surfaces_copy_only_their_own_construction_and_reuse_placements() {
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        });
+        ));
     }
     ir.geometry
         .add_procedural_surface(
@@ -204,15 +203,13 @@ fn a_located_curve_without_solved_geometry_is_a_replica_of_its_base() {
     let mut ir = CadIr::empty();
     let base = CurveId::mint(crate::native::model_id("curve", &payload.id, "1")).unwrap();
     let construction = ProceduralCurveId::mint("fcstd:model:curve#synthetic:construction").unwrap();
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: base.clone(),
-        geometry: CurveGeometry::Procedural {
+    ir.geometry.curves.push(Curve::new(
+        base.clone(),
+        CurveGeometry::Procedural {
             construction: construction.clone(),
             cache: None,
         },
-        source_object: None,
-    });
+    ));
     ir.geometry
         .add_procedural_curves(vec![(
             base.clone(),
