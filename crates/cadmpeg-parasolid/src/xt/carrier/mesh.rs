@@ -22,11 +22,11 @@ use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
 use super::linked;
 use crate::records::node_type::{
-    INTEGER_COMB, INTEGER_TOOTH, MESH, NULL_XMT, POINTER_LIS_BLOCK, PSM_MESH, TRANSFORM,
-    VECTOR_COMB, VECTOR_TOOTH,
+    INTEGER_COMB, INTEGER_TOOTH, MESH, POINTER_LIS_BLOCK, PSM_MESH, TRANSFORM, VECTOR_COMB,
+    VECTOR_TOOTH,
 };
 use crate::records::primary::Node;
-use crate::records::PrimaryRecords;
+use crate::records::{PrimaryRecords, NULL_XMT};
 
 const DOUBLE_PRECISION: u8 = 1;
 const VERTEX_NORMALS: u8 = 2;

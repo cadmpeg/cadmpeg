@@ -23,6 +23,9 @@ pub mod node_type;
 pub use deltas::DeltasRecords;
 pub use primary::{EdgeFrame, PrimaryRead, PrimaryRecords};
 
+/// The node index that a pointer states when it names no node.
+pub(crate) const NULL_XMT: u32 = 1;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BaseVersion {
     V11000,

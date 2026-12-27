@@ -879,15 +879,12 @@ impl ReplaySolves {
     pub(crate) fn record_support_endpoint_check(
         &self,
         ctx: &DecodeContext<'_>,
-        key: Option<CompactInputKey>,
+        key: CompactInputKey,
         mask: u8,
     ) {
         if ctx.resource_refusal().is_some() {
             return;
         }
-        let Some(key) = key else {
-            return;
-        };
         let state = self.shared.compact_state.load(Ordering::Relaxed);
         let min_active = self.shared.compact_min_active.load(Ordering::Relaxed);
         write_lock(&self.shared.support_endpoint_checks).insert(key, mask, state, min_active);

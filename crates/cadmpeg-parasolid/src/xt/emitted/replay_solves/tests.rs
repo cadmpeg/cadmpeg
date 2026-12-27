@@ -553,7 +553,7 @@ fn support_deviation_and_endpoint_memo_invalidation() {
     let ok_ctx = DecodeContext::new(&arena, &ok_policy, DecodeDepth::Design);
     let key1 = endpoint_key(&ir);
     assert_eq!(s1.cached_support_endpoint_check(&ok_ctx, &key1), None);
-    s1.record_support_endpoint_check(&ok_ctx, Some(key1), 0b11);
+    s1.record_support_endpoint_check(&ok_ctx, key1, 0b11);
     assert_eq!(s1.cached_support_endpoint_check(&ok_ctx, &key1), Some(0b11));
     assert_eq!(s2.cached_support_endpoint_check(&ok_ctx, &key1), Some(0b11));
 
@@ -615,7 +615,7 @@ fn support_deviation_and_endpoint_memo_invalidation() {
     assert!(refused_ctx.retain_bytes(1, "fuse").is_err());
     assert!(refused_ctx.resource_refusal().is_some());
     assert_eq!(s2.cached_support_endpoint_check(&refused_ctx, &key1), None);
-    s2.record_support_endpoint_check(&refused_ctx, Some(key_tol), 0b01);
+    s2.record_support_endpoint_check(&refused_ctx, key_tol, 0b01);
     assert_eq!(s2.cached_support_endpoint_check(&ok_ctx, &key_tol), None);
 }
 

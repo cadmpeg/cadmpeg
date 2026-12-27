@@ -180,7 +180,7 @@ fn a_trim_before_its_surface_curve_binds_while_other_curves_lose_their_pcurves()
     view.trimmed_curves.push(crate::xt::topology::TrimmedCurve {
         xmt: 537,
         state: cadmpeg_core::serde_erase::json::from_value(serde_json::json!({
-            "basis_xmt": 538, "points": [[0.0; 3], [1.0, 0.0, 0.0]], "parameters": [0.0, 1.0],
+            "basis_xmt": 538, "points": [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]], "parameters": [0.0, 1.0],
         }))
         .expect("a trim state"),
         pos: 0,

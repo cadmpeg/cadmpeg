@@ -31,10 +31,9 @@ use cadmpeg_ir::transform::Transform;
 
 use crate::records::node_type::{ASSEMBLY, BODY, INSTANCE, POSITIVE_INSTANCE, TRANSFORM};
 use crate::records::primary::Node;
-use crate::records::{PrimaryRead, PrimaryRecords};
+use crate::records::{PrimaryRead, PrimaryRecords, NULL_XMT};
 use crate::xt::identity::{XtIdScope, XtIdentityKind, XtProfiles, XtScopeRole};
 
-const NULL_XMT: u32 = 1;
 const UNIT_SCALE: f64 = 1.0;
 const MILLIMETRES_PER_METRE: f64 = Magnification::MILLIMETERS_PER_METER.get();
 

@@ -4718,8 +4718,12 @@ pub(crate) fn closed_surface(geometry: &SurfaceGeometry) -> bool {
                 .collect();
             let mut sides: BTreeMap<(usize, usize), usize> = BTreeMap::new();
             for triangle in polygonal.triangles() {
-                let [a, b, c] =
-                    triangle.map(|index| corners[cadmpeg_core::convert::index_from_u32(index)]);
+                let [Some(a), Some(b), Some(c)] = triangle.map(|index| {
+                    let index = usize::try_from(index).ok()?;
+                    corners.get(index).copied()
+                }) else {
+                    return false;
+                };
                 if a == b || b == c || c == a {
                     continue;
                 }
