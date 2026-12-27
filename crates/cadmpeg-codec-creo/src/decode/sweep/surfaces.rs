@@ -65,10 +65,28 @@ use std::collections::BTreeSet;
 
 fn push_saved_spline_loss(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-    message: impl std::fmt::Display,
+    spline: &crate::feature::definitions::FeatureSavedSpline,
+    reason: impl std::fmt::Display,
 ) {
-    let message = format!("{message}");
+    let message = format!("Saved section spline at offset {} {reason}", spline.offset);
     losses.push(crate::loss::CreoLossCode::SectionSplineUnresolved.note(message));
+}
+
+/// The curve of a saved spline. A spline that forms none is a loss.
+fn saved_spline_curve(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    spline: &crate::feature::definitions::FeatureSavedSpline,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> Result<Option<NurbsCurve>, cadmpeg_core::CodecError> {
+    Ok(saved_spline_nurbs(ctx, spline)?
+        .map_err(|reason| {
+            push_saved_spline_loss(
+                losses,
+                spline,
+                format_args!("cannot form a NURBS curve: {reason}"),
+            );
+        })
+        .ok())
 }
 
 pub(in super::super) fn revolved_section_surface(
@@ -293,27 +311,7 @@ pub(in super::super) fn transfer_saved_spline_curves(
                 _ => None,
             })
         {
-            let mut refusal = crate::lane_refusal::LaneRefusals::new();
-            let Some(nurbs) = saved_spline_nurbs(ctx, spline, &mut refusal)? else {
-                let records = refusal.take_records();
-                if records.is_empty() {
-                    push_saved_spline_loss(
-                        losses,
-                        format_args!(
-                            "Saved section spline at offset {} cannot form a NURBS curve.",
-                            spline.offset
-                        ),
-                    );
-                } else {
-                    push_saved_spline_loss(
-                        losses,
-                        format_args!(
-                            "Saved section spline at offset {} cannot form a NURBS curve: {}",
-                            spline.offset,
-                            JoinedLaneRecords(&records)
-                        ),
-                    );
-                }
+            let Some(nurbs) = saved_spline_curve(ctx, spline, losses)? else {
                 continue;
             };
             let suffix = if let Some(entity_id) = spline.entity_id {
@@ -325,10 +323,12 @@ pub(in super::super) fn transfer_saved_spline_curves(
                 &crate::identity::FEATDEFS_SAVED_SPLINE_CURVE,
                 format_args!("{}:{suffix}", definition.identity.id()),
             )?;
-            if source_carriers.holds_curve(&curve_id) {
-                continue;
-            }
             let Some(placed) = placed_section_nurbs(transform, &nurbs) else {
+                push_saved_spline_loss(
+                    losses,
+                    spline,
+                    "has a pole with no finite place in the model.",
+                );
                 continue;
             };
             transferred += usize::from(source_carriers.admit_row_curve(
@@ -597,33 +597,20 @@ pub(in super::super) fn transfer_feature_extrusion_surfaces(
             .normal()
             .map(|value| value * (span.upper() - span.lower()));
         for (native_surface_id, internal_id, spline) in splines {
-            let mut refusal = crate::lane_refusal::LaneRefusals::new();
-            let Some(section_curve) = saved_spline_nurbs(ctx, spline, &mut refusal)? else {
-                let records = refusal.take_records();
-                if records.is_empty() {
-                    push_saved_spline_loss(
-                        losses,
-                        format_args!(
-                            "Saved section spline at offset {} cannot form a NURBS curve.",
-                            spline.offset
-                        ),
-                    );
-                } else {
-                    push_saved_spline_loss(
-                        losses,
-                        format_args!(
-                            "Saved section spline at offset {} cannot form a NURBS curve: {}",
-                            spline.offset,
-                            JoinedLaneRecords(&records)
-                        ),
-                    );
-                }
+            let Some(section_curve) = saved_spline_curve(ctx, spline, losses)? else {
                 continue;
             };
-            let Some(placed) = placed_section_nurbs(transform, &section_curve) else {
-                continue;
-            };
-            let Some(directrix) = translated_nurbs_curve(&placed, lower_translation) else {
+            let Some(directrix) = placed_section_nurbs(transform, &section_curve)
+                .and_then(|placed| translated_nurbs_curve(&placed, lower_translation))
+            else {
+                push_saved_spline_loss(
+                    losses,
+                    spline,
+                    format_args!(
+                        "is a directrix of feature {feature_id} with a pole that has no finite \
+                         place in the model."
+                    ),
+                );
                 continue;
             };
             let mut refusal = crate::lane_refusal::LaneRefusals::new();
@@ -638,10 +625,11 @@ pub(in super::super) fn transfer_feature_extrusion_surfaces(
             )
             else {
                 for record in refusal.take_records() {
-                    push_saved_spline_loss(losses, format_args!(
-                        "Extruded section spline at offset {} states no surface carrier: {record}",
-                        spline.offset
-                    ));
+                    push_saved_spline_loss(
+                        losses,
+                        spline,
+                        format_args!("forms no extruded surface carrier: {record}"),
+                    );
                 }
                 continue;
             };
@@ -702,10 +690,8 @@ pub(in super::super) fn transfer_feature_extrusion_surfaces(
             let Some((lower_knot, upper_knot)) = directrix_range else {
                 push_saved_spline_loss(
                     losses,
-                    format_args!(
-                    "Extrusion directrix for feature {feature_id} at offset {} has no knot range",
-                    spline.offset
-                ),
+                    spline,
+                    format_args!("is a directrix of feature {feature_id} with no knot range."),
                 );
                 continue;
             };

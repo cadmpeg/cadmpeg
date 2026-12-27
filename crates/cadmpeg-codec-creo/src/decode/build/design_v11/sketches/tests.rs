@@ -77,7 +77,7 @@ fn section() -> Section {
 }
 
 fn section_points() -> Points {
-    Points::new(&section()).expect("points")
+    Points::new(&section(), Anchor::Current).expect("points")
 }
 
 fn kinds() -> BTreeMap<ParameterId, ValueKind> {
