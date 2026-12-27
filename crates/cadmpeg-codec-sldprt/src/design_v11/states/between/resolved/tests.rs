@@ -1039,7 +1039,7 @@ fn assert_clean_settlement(
         evaluation.scope = scope.definition.clone();
         ir.design.evaluations.push(evaluation);
     }
-    let checked = cadmpeg_ir::validate_neutral(&ir).unwrap();
+    let checked = cadmpeg_check::validate::validate_neutral(&ir).unwrap();
     assert!(checked.findings.is_empty(), "{:#?}", checked.findings);
 }
 

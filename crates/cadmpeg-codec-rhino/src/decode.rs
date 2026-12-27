@@ -2,6 +2,7 @@
 //! Decode Rhino metadata and retain object records for later geometry phases.
 
 use crate::loss::Diagnostics;
+use cadmpeg_check::draft::{DraftAccounting, ModelCheckpoint, ModelDraft};
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::text::write_separated;
 use cadmpeg_core::CodecError;
@@ -9,7 +10,6 @@ use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::design::projection::project_layer;
 use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::draft::{DraftAccounting, ModelCheckpoint, ModelDraft};
 use cadmpeg_ir::eval::arc_chart::{ArcChart, CoordinateArcs};
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::pcurve::{
@@ -375,7 +375,7 @@ pub(crate) struct DecodeContext<'a> {
     token: NativeToken,
     scan: &'a Scan<'a>,
     expand: crate::mesh::MeshExpand<'a>,
-    session: cadmpeg_ir::draft::CommitSession<'a, CadIr>,
+    session: cadmpeg_check::draft::CommitSession<'a, CadIr>,
     annotations: cadmpeg_ir::Annotations,
     opaque_records: Vec<UnknownRecord>,
     statuses: Vec<Option<GeometryOutcome>>,
@@ -449,7 +449,7 @@ impl<'a> DecodeContext<'a> {
             token,
             scan,
             expand,
-            session: cadmpeg_ir::draft::CommitSession::new(ir, session, Some("rhino"))?,
+            session: cadmpeg_check::draft::CommitSession::new(ir, session, Some("rhino"))?,
             annotations: cadmpeg_ir::Annotations::default(),
             opaque_records: Vec::new(),
             statuses: Vec::new(),
@@ -625,7 +625,7 @@ impl<'a> DecodeContext<'a> {
         let appended = self.session.try_admit_append(
             candidate,
             annotations,
-            cadmpeg_ir::ANNOTATED_DRAFT,
+            cadmpeg_check::validate::admit::ANNOTATED_DRAFT,
             |validation, annotations| {
                 let validation = match validation {
                     Ok(report) => report,
@@ -1468,9 +1468,10 @@ impl<'a> DecodeContext<'a> {
         self.instance_selection = original_selection;
         let refusal = match outcome {
             Ok(value) => {
-                let validation = self
-                    .session
-                    .admit_appended(&self.annotations, cadmpeg_ir::DRAFT_CORE)?;
+                let validation = self.session.admit_appended(
+                    &self.annotations,
+                    cadmpeg_check::validate::admit::DRAFT_CORE,
+                )?;
                 if validation
                     .as_ref()
                     .is_ok_and(cadmpeg_ir::report::check::ValidationReport::is_ok)

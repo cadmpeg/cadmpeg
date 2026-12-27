@@ -25,6 +25,7 @@ pub(crate) type WalkedFields = BTreeMap<u32, usize>;
 #[cfg(test)]
 mod tests;
 
+pub(crate) mod flex;
 mod layered_map;
 pub(crate) mod reader;
 pub(crate) mod references;
@@ -102,6 +103,7 @@ pub(crate) struct Walk {
     /// that end starts.
     pub(crate) turn_faces: Vec<(usize, Option<reader::WalkedEntity>)>,
     pub(crate) surface_turns: Vec<(usize, u32)>,
+    pub(crate) flexes: Vec<flex::WalkedFlex>,
     pub(crate) reference_lists: Vec<references::ReferenceList>,
     pub(crate) chamfers: Vec<reader::WalkedChamfer>,
     pub(crate) combine_words: Vec<(usize, u32)>,
@@ -223,6 +225,8 @@ pub(crate) struct PatternSeeds {
     pub(crate) axis: Option<([f64; 7], u8)>,
     pub(crate) axis_line: bool,
     pub(crate) other_sources: bool,
+    /// The u16 after the seed lists of a sketch-driven pattern.
+    pub(crate) copy_word: Option<u16>,
     pub(crate) body_sources: Option<(usize, usize)>,
     pub(crate) axis_reference: Option<usize>,
     pub(crate) axis_entity: Option<reader::WalkedEntity>,
@@ -255,6 +259,7 @@ fn pattern_seeds(
             parameters: list.parameters.clone(),
             axis: list.axis,
             other_sources: list.other_sources,
+            copy_word: list.copy_word,
             body_sources: list.body_sources,
             axis_line: list.axis_line,
             axis_reference: list.axis_reference,
@@ -453,6 +458,7 @@ fn finish(
         })
     });
     let numbered = numbered.collect();
+    let flexes = flex::flexes(&r);
     let walk = Walk {
         top_references: Vec::new(),
         numbered,
@@ -487,6 +493,7 @@ fn finish(
         turn_ends: r.turn_ends,
         turn_faces: r.turn_faces,
         surface_turns: r.surface_turns,
+        flexes,
         chamfers: r.chamfers,
         combine_words: r.combine_words,
         mesh_sources: r.mesh_sources,

@@ -177,6 +177,31 @@ impl std::ops::Deref for SegmentType {
     }
 }
 
+/// The rows of `types` that the type table beside `stream` states, in table
+/// order.
+pub fn type_table<'a>(types: &'a [SegmentType], stream: &str) -> Vec<&'a SegmentType> {
+    let mut rows = types
+        .iter()
+        .filter(|row| crate::ids::are_paired_streams(row.id.stream(), stream))
+        .collect::<Vec<_>>();
+    rows.sort_by_key(|row| row.byte_offset);
+    rows
+}
+
+/// The row of a type table that `class_tag` selects, where it registers
+/// `entity`.
+pub fn registered_row<'a>(
+    rows: &[&'a SegmentType],
+    class_tag: &DesignClassTag,
+    entity: u64,
+) -> Option<&'a SegmentType> {
+    let row = *rows.get(class_tag.dynamic_ordinal()?)?;
+    row.entities
+        .values()
+        .any(|registered| *registered == entity)
+        .then_some(row)
+}
+
 struct SegmentValues<'a>(&'a ReferenceRun<u64>);
 
 impl Serialize for SegmentValues<'_> {

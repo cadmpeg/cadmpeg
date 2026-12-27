@@ -130,8 +130,9 @@ fn derived_identity_and_reflection_retain_exact_native_source_and_stored_result(
             transforms[0]["matrix"][0][0],
             if mirror { -1.0 } else { 1.0 }
         );
-        let neutral = cadmpeg_ir::validate::validate_neutral_with_source_fidelity(&ir, &fidelity)
-            .expect("neutral validation");
+        let neutral =
+            cadmpeg_check::validate::validate_neutral_with_source_fidelity(&ir, &fidelity)
+                .expect("neutral validation");
         assert!(
             !neutral
                 .findings

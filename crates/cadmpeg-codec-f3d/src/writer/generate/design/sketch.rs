@@ -16,8 +16,7 @@ use std::collections::{BTreeMap, HashMap};
 use cadmpeg_ir::design::construction::{
     kinds, Construction, ConstructionInput, FrameValue, InputReference, Relation, Subject,
 };
-use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::feature::{BesideOperation, Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::datum::DatumElement;
@@ -39,6 +38,7 @@ use dimensions::{Candidate, PlannedDimension, Tolerances};
 
 use super::super::reduce::named_loss;
 use super::expression;
+use super::item::unwritten_beside;
 use super::parameters::{OwnedParameter, ParameterPlan};
 use cadmpeg_ir::design::units::UnitSymbol;
 
@@ -565,8 +565,17 @@ impl<'a> SketchPlan<'a> {
         (planes, dropped): (Option<&str>, &BTreeMap<SketchId, String>),
         tolerance: f64,
     ) -> Result<(), String> {
-        if !kept && feature.unstated.is_some() {
-            return Err("has unread operands".into());
+        match unwritten_beside(feature)
+            .find(|beside| !(kept && matches!(beside, BesideOperation::Unstated)))
+        {
+            Some(BesideOperation::Unstated) => return Err("has unread operands".into()),
+            Some(_) => {
+                return Err(
+                    "has a feature placement or an assembly scope, which Fusion's sketch item does not store"
+                        .into(),
+                )
+            }
+            None => {}
         }
         let sketch = target
             .design
@@ -737,7 +746,7 @@ fn picks(input: &ConstructionInput) -> Option<&Picks<cadmpeg_ir::design::selecti
 
 fn datum_plane(target: &CadIr, feature: &FeatureId) -> Option<Pick> {
     let datum = target.design.features.iter().find(|f| &f.id == feature)?;
-    if datum.unstated.is_some() {
+    if unwritten_beside(datum).next().is_some() {
         return None;
     }
     let FeatureOperation::Datum(datum) = &datum.definition.operation else {
@@ -967,6 +976,17 @@ impl<'a> PlannedSketch<'a> {
                 angular: target.tolerances.angular.get(),
                 origin,
             };
+            let active = constraint
+                .active
+                .as_ref()
+                .and_then(|active| target.dimension_value(active).ok().flatten());
+            if active == Some(false) {
+                notes.omit(
+                    constraint.id.to_string(),
+                    "Fusion stores no inactive sketch relation",
+                );
+                continue;
+            }
             let mut relations = match relations(constraint, &written, &geometry) {
                 Ok(Written::Relations(relations)) => relations,
                 Ok(Written::Dimension(candidate)) => {
@@ -1195,9 +1215,6 @@ fn relations<'a>(
     geometry: &dimensions::Geometry<'_>,
 ) -> Result<Written<'a>, &'static str> {
     let (curves, frame) = (geometry.curves, geometry.frame);
-    if matches!(constraint.active, Some(Dimension::Literal(false))) {
-        return Err("Fusion stores no inactive sketch relation");
-    }
     let member = |operand: &Operand<Planar>| match operand {
         Operand::Entity(id) => written
             .get(id)

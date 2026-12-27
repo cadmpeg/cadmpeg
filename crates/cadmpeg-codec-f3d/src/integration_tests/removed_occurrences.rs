@@ -217,7 +217,8 @@ fn a_remove_keeps_the_appearances_of_the_occurrences() {
             let bindings = &removed.ir().model.appearance_bindings;
             assert!(bindings.iter().any(|binding| binding.target.path.is_some()));
             assert_eq!(bindings, &present.ir().model.appearance_bindings);
-            let validation = cadmpeg_ir::validate_neutral(removed.ir()).expect("validate");
+            let validation =
+                cadmpeg_check::validate::validate_neutral(removed.ir()).expect("validate");
             assert!(validation.is_ok(), "{validation:#?}");
         }
     }

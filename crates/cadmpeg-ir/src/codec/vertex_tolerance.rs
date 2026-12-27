@@ -80,7 +80,7 @@ const SURFACE_PROJECTION_WORK: usize = 1_000_000;
 
 const SURFACE_CLEARANCE_WORK: usize = 100_000;
 
-pub(super) fn widen(
+pub fn widen(
     ir: &mut CadIr,
     annotations: &mut Annotations,
     policy: &DecodePolicy,
@@ -1143,7 +1143,7 @@ mod tests;
 #[cfg(test)]
 mod parallel_tests {
     use super::*;
-    use crate::validate::design::fixture::{document, id};
+    use crate::test_support::design::{document, id};
 
     #[test]
     fn ordered_widening_preserves_refusals_and_inherited_tolerances() {
