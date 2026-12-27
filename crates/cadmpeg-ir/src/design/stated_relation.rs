@@ -806,13 +806,8 @@ impl StoredOperand<'_> {
             (None, None) => NativeNameValue::Text(self.kind.clone()),
         };
         let pick = Picked {
-            target: PickTarget::Native { within: None },
-            context: None,
             native: Some(NativeName { codec, value }),
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
+            ..Picked::new(PickTarget::Native { within: None })
         };
         Operand::Model(Box::new(Selection {
             at: at.clone(),

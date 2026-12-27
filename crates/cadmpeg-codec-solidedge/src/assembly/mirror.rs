@@ -134,16 +134,11 @@ fn read_ext_ref_reversal(
 
 fn component_pick(occurrence: &OccurrenceId) -> Picked {
     Picked {
-        target: PickTarget::Component,
         context: Some(PickContext::Occurrence(OccurrencePath(vec![PathStep {
             occurrence: StepRef::Occurrence(occurrence.clone()),
             configuration: None,
         }]))),
-        native: None,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
+        ..Picked::new(PickTarget::Component)
     }
 }
 

@@ -40,16 +40,7 @@ pub(super) fn suppressed_body_remove() -> Vec<u8> {
     let bodies = Selection {
         at: Anchor::Input,
         picks: Picks::Named(
-            Members::new(vec![Picked {
-                target: PickTarget::FeatureResult(producer),
-                context: None,
-                native: None,
-                domain: None,
-                witness: None,
-                resolved: None,
-                resolution: None,
-            }])
-            .unwrap(),
+            Members::new(vec![Picked::new(PickTarget::FeatureResult(producer))]).unwrap(),
         ),
         native: None,
     };

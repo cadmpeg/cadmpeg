@@ -102,16 +102,11 @@ fn copy_list(bytes: &[u8]) -> Option<Vec<u32>> {
 
 fn seed_selection(seed: &OccurrenceId) -> Result<OrderedSelection, String> {
     let pick = Picked {
-        target: PickTarget::Component,
         context: Some(PickContext::Occurrence(OccurrencePath(vec![PathStep {
             occurrence: StepRef::Occurrence(seed.clone()),
             configuration: None,
         }]))),
-        native: None,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
+        ..Picked::new(PickTarget::Component)
     };
     Ok(Selection {
         at: Anchor::Input,

@@ -202,15 +202,9 @@ fn an_unlisted_sketch_owner_precedes_an_extrude_profile_pick() {
         profile: Selection {
             at: Anchor::Input,
             picks: Picks::Named(
-                Members::new(vec![Picked {
-                    target: PickTarget::Sketch(SketchId::mint(SKETCH).unwrap()),
-                    context: None,
-                    native: None,
-                    domain: None,
-                    witness: None,
-                    resolved: None,
-                    resolution: None,
-                }])
+                Members::new(vec![Picked::new(PickTarget::Sketch(
+                    SketchId::mint(SKETCH).unwrap(),
+                ))])
                 .unwrap(),
             ),
             native: None,

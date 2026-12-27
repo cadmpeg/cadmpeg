@@ -1221,7 +1221,7 @@ fn reject_owned_wire_topology(index: &TopologyIndex<'_>) -> Result<(), Unwritten
         .filter(|body| body.kind == BodyKind::Wire)
     {
         named(body.id.as_str(), || {
-            let regions = complete_regions(ir, &body.id)?;
+            let regions = complete_regions(index, &body.id)?;
             if regions.is_empty() {
                 return Err(CodecError::malformed(format_args!(
                     "IGES wire body {} has no region",
@@ -1233,7 +1233,7 @@ fn reject_owned_wire_topology(index: &TopologyIndex<'_>) -> Result<(), Unwritten
             let mut edge_ids = BTreeSet::new();
             let mut vertex_owners = BTreeMap::new();
             for region in regions {
-                let region_shells = complete_shells(ir, region)?;
+                let region_shells = complete_shells(index, region)?;
                 if region_shells.is_empty() {
                     return Err(CodecError::malformed(format_args!(
                         "IGES wire region {} has no shell",
@@ -1523,8 +1523,12 @@ fn ensure_version_support(
     Ok(())
 }
 
-fn complete_shells<'r>(ir: &CadIr, region: &'r Region) -> Result<&'r [ShellId], CodecError> {
-    ir.geometry.complete_shells(region).ok_or_else(|| {
+fn complete_shells<'r>(
+    index: &TopologyIndex<'r>,
+    region: &'r Region,
+) -> Result<&'r [ShellId], CodecError> {
+    let children = index.model.child_lists();
+    children.complete_shells(region).ok_or_else(|| {
         CodecError::NotImplemented(format!(
             "IGES writer does not write region {}, which does not state every shell or face",
             region.id
@@ -1532,15 +1536,17 @@ fn complete_shells<'r>(ir: &CadIr, region: &'r Region) -> Result<&'r [ShellId], 
     })
 }
 
-fn complete_regions<'r>(ir: &'r CadIr, body: &BodyId) -> Result<Vec<&'r Region>, CodecError> {
-    ir.geometry
-        .complete_body_regions(body)
-        .map(Iterator::collect)
-        .ok_or_else(|| {
-            CodecError::NotImplemented(format!(
-                "IGES writer does not write body {body}, which does not state every region"
-            ))
-        })
+fn complete_regions<'r>(
+    index: &TopologyIndex<'r>,
+    body: &BodyId,
+) -> Result<Vec<&'r Region>, CodecError> {
+    let children = index.model.child_lists();
+    let regions = children.complete_body_regions(body).ok_or_else(|| {
+        CodecError::NotImplemented(format!(
+            "IGES writer does not write body {body}, which does not state every region"
+        ))
+    })?;
+    Ok(regions.to_vec())
 }
 
 fn face_boundary(face: &cadmpeg_ir::topology::Face) -> Result<FaceBoundary<'_>, CodecError> {
@@ -1883,7 +1889,7 @@ fn validate_brep_topology<'a>(
                 ))
                 .into());
             }
-            let regions = complete_regions(ir, &body.id)?;
+            let regions = complete_regions(index, &body.id)?;
             let [region] = regions[..] else {
                 return Err(CodecError::NotImplemented(format!(
                     "IGES B-rep writer requires one region per body ({})",
@@ -1891,7 +1897,7 @@ fn validate_brep_topology<'a>(
                 ))
                 .into());
             };
-            let region_shells = complete_shells(ir, region)?;
+            let region_shells = complete_shells(index, region)?;
             if region_shells.is_empty() {
                 return Err(CodecError::malformed(format_args!(
                     "IGES region {} is not a nonempty region of body {}",
@@ -2506,7 +2512,7 @@ fn brep_entities(
                 .ok_or_else(|| {
                     CodecError::malformed(format_args!("IGES body {body_id} has no region"))
                 })?;
-            let shells = complete_shells(ir, region)?
+            let shells = complete_shells(index, region)?
                 .iter()
                 .map(|shell_id| {
                     index.shells.get(shell_id.as_str()).copied().ok_or_else(|| {
@@ -2901,7 +2907,7 @@ fn brep_entities(
             }
             if body.kind == BodyKind::Solid {
                 let (exterior_shell, void_shells) =
-                    solid_shell_roles(region, complete_shells(ir, region)?)?;
+                    solid_shell_roles(region, complete_shells(index, region)?)?;
                 let mut parameters = format!(
                     "{},1,{}",
                     reference_marker(shell_indices[exterior_shell.as_str()]),
@@ -3916,7 +3922,7 @@ fn validate_trimmed_sheet_topology<'a>(
             continue;
         }
         named(body.id.as_str(), || {
-            let regions = complete_regions(ir, &body.id)?;
+            let regions = complete_regions(index, &body.id)?;
             let ([region], BodyKind::Sheet) = (&regions[..], body.kind) else {
                 return Err(CodecError::NotImplemented(format!(
                     "IGES semantic writer only encodes single-face sheet body {}",
@@ -3924,7 +3930,7 @@ fn validate_trimmed_sheet_topology<'a>(
                 ))
                 .into());
             };
-            let [shell_id] = complete_shells(ir, region)? else {
+            let [shell_id] = complete_shells(index, region)? else {
                 return Err(CodecError::malformed(format_args!(
                     "IGES region {} is not owned by body {} with one shell",
                     region.id, body.id
@@ -4843,7 +4849,9 @@ fn procedural_pcurve_source_map(
     let (directrix, stated) = match procedural.definition() {
         ProceduralSurfaceDefinition::Extrusion(extrusion) => (
             extrusion.directrix(),
-            extrusion.parameter_interval().map(FiniteVector::get),
+            extrusion
+                .parameter_interval()
+                .map(IncreasingParameterInterval::endpoints),
         ),
         ProceduralSurfaceDefinition::Revolution(revolution) => (
             revolution.directrix(),
@@ -6058,12 +6066,7 @@ fn extrusion_surface_entities(
             "IGES Type 122 output requires a bounded directrix parameter interval".into(),
         )
     })?;
-    let [start_parameter, terminate_parameter] = parameter_interval.get();
-    if start_parameter >= terminate_parameter {
-        return Err(CodecError::Malformed(
-            "IGES Type 122 directrix parameter interval is invalid".into(),
-        ));
-    }
+    let [start_parameter, terminate_parameter] = parameter_interval.endpoints();
     if direction.norm() <= 0.0 {
         return Err(CodecError::Malformed(
             "IGES Type 122 sweep direction must be finite and non-zero".into(),

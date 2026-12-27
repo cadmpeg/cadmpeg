@@ -1771,13 +1771,8 @@ impl<'a> Read<'a> {
         component: Option<&ProductDefinitionId>,
     ) -> Option<Picked> {
         Some(Picked {
-            target: PickTarget::Component,
             context: Some(PickContext::Occurrence(self.path(occurrence, component)?)),
-            native: None,
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
+            ..Picked::new(PickTarget::Component)
         })
     }
 

@@ -269,13 +269,8 @@ pub fn dependency_cut_ir(mut source: Value, decode: impl FnOnce(&Value) -> CadIr
             at: Anchor::Input,
             picks: Picks::Named(
                 Members::new(vec![Picked {
-                    target: PickTarget::Native { within: None },
-                    context: None,
-                    native: None,
-                    domain: None,
-                    witness: None,
                     resolved: Some(vec![EntityRef::Body(body)]),
-                    resolution: None,
+                    ..Picked::new(PickTarget::Native { within: None })
                 }])
                 .unwrap(),
             ),

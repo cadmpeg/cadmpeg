@@ -499,16 +499,7 @@ pub(super) fn with_a_second_extrude(boolean: Boolean) -> (CadIr, FeatureId) {
         end: Box::new(Limit::Amount(Dimension::Parameter(parameter_id("d2")))),
     });
     operation.profile.picks = Picks::Named(
-        Members::new(vec![Picked {
-            target: PickTarget::Sketch(sketch_id("second")),
-            context: None,
-            native: None,
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
-        }])
-        .expect("one pick"),
+        Members::new(vec![Picked::new(PickTarget::Sketch(sketch_id("second")))]).expect("one pick"),
     );
     operation.output.boolean = Some(boolean);
     let second = feature(
