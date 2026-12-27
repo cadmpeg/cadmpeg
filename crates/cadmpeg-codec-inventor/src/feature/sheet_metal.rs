@@ -756,15 +756,7 @@ pub(crate) fn unexplained_losses(
     refused: impl Fn(&str) -> bool,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     let sources = crate::record_identity::records_by_id(&inventory.features);
-    let labels = cadmpeg_core::decode::unique_index(inventory.labels.iter().map(|label| {
-        (
-            (
-                label.identity.segment_token.as_str(),
-                label.header.owner.record_ordinal(),
-            ),
-            label,
-        )
-    }));
+    let labels = crate::label::labels_by_owner(&inventory.labels);
     let flange_of = |source: &super::PmDcFeature| {
         inventory.sheet_metal_flanges.iter().find(|flange| {
             flange.identity.segment_token == source.identity.segment_token
@@ -791,7 +783,7 @@ pub(crate) fn unexplained_losses(
         let label = labels
             .get(&(
                 source.identity.segment_token.as_str(),
-                Some(source.identity.record_ordinal),
+                source.identity.record_ordinal,
             ))
             .and_then(Option::as_ref);
         let flange = flange_of(source);
@@ -861,15 +853,7 @@ pub(crate) fn native_kind_counts(
         .native()
         .map(|(node, _)| node.record.as_str())
         .collect();
-    let labels = cadmpeg_core::decode::unique_index(inventory.labels.iter().map(|label| {
-        (
-            (
-                label.identity.segment_token.as_str(),
-                label.header.owner.record_ordinal(),
-            ),
-            label,
-        )
-    }));
+    let labels = crate::label::labels_by_owner(&inventory.labels);
     let mut plates = 0;
     let mut bends = 0;
     let mut corner_rounds = 0;
@@ -881,7 +865,7 @@ pub(crate) fn native_kind_counts(
         }
         let Some(Some(label)) = labels.get(&(
             feature.identity.segment_token.as_str(),
-            Some(feature.identity.record_ordinal),
+            feature.identity.record_ordinal,
         )) else {
             continue;
         };

@@ -875,24 +875,20 @@ pub(in crate::feature) fn reject_incomplete_pairs(
 }
 
 fn bend_pairs(inventory: &FeatureInventory) -> HashMap<(&str, u32), Option<u32>> {
-    let classes = unique_index(inventory.labels.iter().filter_map(|label| {
-        Some((
-            (
-                label.identity.segment_token.as_str(),
-                label.header.owner.record_ordinal()?,
-            ),
-            label.class_id(),
-        ))
-    }));
+    let labels = crate::label::labels_by_owner(&inventory.labels);
+    let is_of = |token, ordinal, class| matches!(labels.get(&(token, ordinal)), Some(Some(label)) if label.class_id() == class);
     unique_index(inventory.features.iter().filter_map(|bend| {
         let token = bend.identity.segment_token.as_str();
-        if classes.get(&(token, bend.identity.record_ordinal)) != Some(&Some(super::BEND_CLASS)) {
+        if !is_of(token, bend.identity.record_ordinal, super::BEND_CLASS) {
             return None;
         }
         let mut plates = inventory.features.iter().filter(|plate| {
             plate.identity.segment_token.as_str() == token
-                && classes.get(&(token, plate.identity.record_ordinal))
-                    == Some(&Some(crate::feature::PLATE_CLASS_ID))
+                && is_of(
+                    token,
+                    plate.identity.record_ordinal,
+                    crate::feature::PLATE_CLASS_ID,
+                )
                 && operands::bend(plate, bend, |reference| {
                     inventory.properties.iter().find(|property| {
                         property.identity.segment_token.as_str() == token

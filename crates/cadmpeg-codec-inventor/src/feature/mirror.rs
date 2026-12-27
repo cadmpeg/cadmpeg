@@ -128,7 +128,7 @@ pub(crate) struct MirrorIndex<'a> {
     planes: HashMap<(&'a str, u32), Option<&'a PmDcWorkPlane>>,
     parents: HashMap<(&'a str, u32), Option<&'a super::sheet_metal::flange::Flange>>,
     generated_nodes: Option<(&'a [super::PmDcFeature], &'a [PmDcFeatureLabel])>,
-    label_classes: HashMap<(&'a str, u32), Option<ClassId>>,
+    labels: HashMap<(&'a str, u32), Option<&'a PmDcFeatureLabel>>,
 }
 
 struct ResolvedMirror {
@@ -171,7 +171,7 @@ impl<'a> MirrorIndex<'a> {
     ) -> Self {
         Self {
             generated_nodes: None,
-            label_classes: HashMap::new(),
+            labels: HashMap::new(),
             parents: HashMap::new(),
             properties: crate::record_identity::record_index(properties),
             transforms: crate::record_identity::record_index(transforms),
@@ -214,20 +214,15 @@ impl<'a> MirrorIndex<'a> {
         labels: &'a [PmDcFeatureLabel],
     ) -> Self {
         self.generated_nodes = Some((features, labels));
-        self.label_classes = unique_index(labels.iter().filter_map(|label| {
-            Some((
-                (
-                    label.identity.segment_token.as_str(),
-                    label.header.owner.record_ordinal()?,
-                ),
-                label.class_id(),
-            ))
-        }));
+        self.labels = crate::label::labels_by_owner(labels);
         self
     }
 
     fn is_fillet(&self, token: &str, ordinal: u32) -> bool {
-        self.label_classes.get(&(token, ordinal)) == Some(&Some(super::FILLET_CLASS_ID))
+        matches!(
+            self.labels.get(&(token, ordinal)),
+            Some(Some(label)) if label.class_id() == super::FILLET_CLASS_ID
+        )
     }
 
     fn body_operand(

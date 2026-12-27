@@ -752,15 +752,7 @@ pub(super) fn generated_names(
             feature,
         )
     }));
-    let labels = unique_index(inventory.labels.iter().filter_map(|label| {
-        Some((
-            (
-                label.identity.segment_token.as_str(),
-                label.header.owner.record_ordinal()?,
-            ),
-            label,
-        ))
-    }));
+    let labels = crate::label::labels_by_owner(&inventory.labels);
     let sketch_keys: HashSet<_> = sketches
         .sketches
         .iter()
@@ -989,15 +981,7 @@ fn empty_item_losses(
     if native.is_empty() {
         return Vec::new();
     }
-    let labels = unique_index(inventory.labels.iter().map(|label| {
-        (
-            (
-                label.identity.segment_token.as_str(),
-                label.header.owner.record_ordinal(),
-            ),
-            label,
-        )
-    }));
+    let labels = crate::label::labels_by_owner(&inventory.labels);
     let properties = unique_index(inventory.properties.iter().map(|property| {
         (
             (
@@ -1018,7 +1002,7 @@ fn empty_item_losses(
             if labels
                 .get(&(
                     source.identity.segment_token.as_str(),
-                    Some(source.identity.record_ordinal),
+                    source.identity.record_ordinal,
                 ))
                 .is_some_and(|label| {
                     label.is_some_and(|label| {

@@ -232,7 +232,7 @@ pub(crate) fn body_map(
 
 pub(crate) struct ProducerRecords<'a> {
     sources: HashMap<String, Option<&'a super::PmDcFeature>>,
-    labels: HashMap<(&'a str, Option<u32>), Option<&'a crate::label::PmDcFeatureLabel>>,
+    labels: HashMap<(&'a str, u32), Option<&'a crate::label::PmDcFeatureLabel>>,
     properties: HashMap<(&'a str, u32), Option<&'a PmDcFeatureProperty>>,
 }
 
@@ -244,15 +244,7 @@ impl<'a> ProducerRecords<'a> {
     ) -> Self {
         Self {
             sources: crate::record_identity::records_by_id(features),
-            labels: cadmpeg_core::decode::unique_index(labels.iter().map(|label| {
-                (
-                    (
-                        label.identity.segment_token.as_str(),
-                        label.header.owner.record_ordinal(),
-                    ),
-                    label,
-                )
-            })),
+            labels: crate::label::labels_by_owner(labels),
             properties: crate::record_identity::record_index(properties),
         }
     }
@@ -295,7 +287,7 @@ fn producer_events(
         let token = source.identity.segment_token.as_str();
         let Some(label) = records
             .labels
-            .get(&(token, Some(source.identity.record_ordinal)))
+            .get(&(token, source.identity.record_ordinal))
             .and_then(Option::as_ref)
         else {
             continue;

@@ -2307,15 +2307,7 @@ pub(crate) fn project(
         operations: std::cell::RefCell::new(BTreeMap::new()),
         selection_reads: std::cell::RefCell::new(BTreeMap::new()),
     };
-    let labels = unique_index(inventory.labels.iter().map(|label| {
-        (
-            (
-                label.identity.segment_token.as_str(),
-                label.header.owner.record_ordinal(),
-            ),
-            label,
-        )
-    }));
+    let labels = crate::label::labels_by_owner(&inventory.labels);
     let token = feature_tokens.iter().next().copied();
     let history = match token {
         Some(token) => history::build(
@@ -2331,7 +2323,7 @@ pub(crate) fn project(
     let mut contours =
         sheet_metal::contour::project_all(ctx, inventory, &index, |token, ordinal| {
             labels
-                .get(&(token, Some(ordinal)))
+                .get(&(token, ordinal))
                 .and_then(Option::as_ref)
                 .copied()
         })?;
@@ -2340,7 +2332,7 @@ pub(crate) fn project(
     let label_of = |ordinal: u32| {
         token.and_then(|token| {
             labels
-                .get(&(token, Some(ordinal)))
+                .get(&(token, ordinal))
                 .and_then(Option::as_ref)
                 .copied()
         })
@@ -3998,15 +3990,7 @@ fn plate_sketches<'a>(
         })
         .collect::<HashSet<_>>();
     let mut plates = sheet_metal::projection::profiles(inventory, &sketches);
-    let classes = unique_index(inventory.labels.iter().filter_map(|label| {
-        Some((
-            (
-                label.identity.segment_token.as_str(),
-                label.header.owner.record_ordinal()?,
-            ),
-            label.class_id(),
-        ))
-    }));
+    let labels = crate::label::labels_by_owner(&inventory.labels);
     let mut bent_faces = Vec::new();
     for label in &inventory.labels {
         let token = label.identity.segment_token.as_str();
@@ -4015,8 +3999,8 @@ fn plate_sketches<'a>(
                 bend.record_ordinal().is_some_and(|ordinal| {
                     features.contains(&(token, ordinal))
                         && matches!(
-                            classes.get(&(token, ordinal)),
-                            Some(Some(class)) if *class == sheet_metal::BEND_CLASS
+                            labels.get(&(token, ordinal)),
+                            Some(Some(label)) if label.class_id() == sheet_metal::BEND_CLASS
                         )
                 })
             })
@@ -5713,18 +5697,7 @@ pub(crate) mod tests {
             .into_iter()
             .filter_map(|(record, parameter)| Some((record, parameter?.value()?)))
             .collect(),
-            sketches: sketches
-                .iter()
-                .map(|record| {
-                    (
-                        (
-                            record.identity.segment_token.as_str(),
-                            record.identity.record_ordinal,
-                        ),
-                        Some(record),
-                    )
-                })
-                .collect(),
+            sketches: crate::record_identity::record_index(sketches),
             sketch_ids: neutral_sketches
                 .iter()
                 .filter_map(|sketch| {
@@ -5741,30 +5714,8 @@ pub(crate) mod tests {
             open_sketches: std::collections::HashMap::new(),
             neutral_entities: std::collections::HashMap::new(),
             incomplete_sketches: std::collections::HashSet::new(),
-            directions: directions
-                .iter()
-                .map(|record| {
-                    (
-                        (
-                            record.identity.segment_token.as_str(),
-                            record.identity.record_ordinal,
-                        ),
-                        Some(record),
-                    )
-                })
-                .collect(),
-            transforms: transforms
-                .iter()
-                .map(|record| {
-                    (
-                        (
-                            record.identity.segment_token.as_str(),
-                            record.identity.record_ordinal,
-                        ),
-                        Some(record),
-                    )
-                })
-                .collect(),
+            directions: crate::record_identity::record_index(directions),
+            transforms: crate::record_identity::record_index(transforms),
             entity_style_links: entity_style_links
                 .iter()
                 .map(|record| {

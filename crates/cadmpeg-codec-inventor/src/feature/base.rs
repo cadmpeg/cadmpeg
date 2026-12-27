@@ -485,15 +485,7 @@ pub(crate) fn project(
     };
     let properties = crate::record_identity::record_index(&inventory.properties);
     let raw = crate::record_identity::records_by_id(&inventory.features);
-    let labels = unique_index(inventory.labels.iter().map(|label| {
-        (
-            (
-                label.identity.segment_token.as_str(),
-                label.header.owner.record_ordinal(),
-            ),
-            label,
-        )
-    }));
+    let labels = crate::label::labels_by_owner(&inventory.labels);
     let mut projection = Projection::default();
     let mut sources = std::collections::HashMap::new();
     let mut carriers = std::collections::HashMap::new();
@@ -508,7 +500,7 @@ pub(crate) fn project(
         };
         let token = source.identity.segment_token.as_str();
         let Some(label) = labels
-            .get(&(token, Some(source.identity.record_ordinal)))
+            .get(&(token, source.identity.record_ordinal))
             .and_then(Option::as_ref)
         else {
             continue;
