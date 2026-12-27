@@ -13,8 +13,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::design::feature::{Feature, FeatureOperation, OperationFamily};
 use crate::design::ids::{FeatureId, ParameterId};
-use crate::document::CensusKey;
 use crate::report::loss::LossNote;
+use crate::report::CensusKey;
 
 /// Entity census and fidelity details from a successful export.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

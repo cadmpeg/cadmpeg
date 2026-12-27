@@ -2,7 +2,7 @@
 //! Builders that the tests of `document::read` in
 //! cadmpeg-ir and cadmpeg-check share.
 
-use crate::document::read::{CadirRead, ReadOptions};
+use crate::read::{CadirRead, ReadOptions};
 use crate::report::loss::LossNote;
 use crate::CadIr;
 use serde_json::Value;

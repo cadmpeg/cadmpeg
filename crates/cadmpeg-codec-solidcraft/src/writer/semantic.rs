@@ -133,7 +133,7 @@ fn edited_elsewhere(
     before: &CadIr,
 ) -> Result<Vec<LossNote>, CodecError> {
     let digest = |ir: &CadIr| {
-        cadmpeg_ir::hash::document_local_sha256(
+        cadmpeg_ir::document_digest::document_local_sha256(
             ctx,
             ir,
             ir.source.as_ref(),

@@ -291,7 +291,7 @@ impl DecodeSidecar {
             };
             for name in fields.keys() {
                 notes.push(
-                    crate::document::read::loss::ReadLossCode::MemberIgnored
+                    crate::report::read::ReadLossCode::MemberIgnored
                         .note(format!("decode sidecar member `{name}` is ignored")),
                 );
             }
@@ -1294,7 +1294,7 @@ impl SourceFidelity {
     /// A session ceiling of `ctx` ran out.
     pub fn edited(&self, ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<bool, CodecError> {
         let same = self.content_digest.as_ref().is_some_and(|stored| {
-            crate::hash::content_digest(ctx, ir).is_ok_and(|digest| digest == *stored)
+            crate::document_digest::content_digest(ctx, ir).is_ok_and(|digest| digest == *stored)
         });
         Ok(!same)
     }

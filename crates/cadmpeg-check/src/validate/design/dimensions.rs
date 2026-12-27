@@ -134,7 +134,7 @@ fn wire_if_bound<T: Serialize>(scratch: &mut Vec<u8>, record: &T) -> Option<Json
     if !text.contains("\"parameter\"") && !text.contains("\"negated\"") {
         return None;
     }
-    cadmpeg_ir::native::replay::value(text).ok()
+    cadmpeg_ir::json_text::replay::value(text).ok()
 }
 
 fn bound_parameters(wire: &Json) -> Vec<String> {

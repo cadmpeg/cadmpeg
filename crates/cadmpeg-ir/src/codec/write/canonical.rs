@@ -11,9 +11,10 @@ use cadmpeg_core::CodecError;
 
 use super::loss::{value_unwritable, ExportLossCode};
 use super::{CadirEncoder, EncoderBackend};
+use crate::arenas::DifferingCopies;
+use crate::arenas::{Arena, Seed};
 use crate::design::evaluation::StateDelta;
-use crate::document::{ArenaName, CadIr, DifferingCopies, ScopeViolation, Topology};
-use crate::give_up::{Arena, Seed};
+use crate::document::{ArenaName, CadIr, ScopeViolation, Topology};
 use crate::report::loss::LossNote;
 
 pub(super) fn canonical_form(

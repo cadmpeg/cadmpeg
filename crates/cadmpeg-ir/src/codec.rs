@@ -160,7 +160,7 @@ pub struct DecodeResult {
     ir: CadIr,
     report: DecodeReport,
     source_fidelity: SourceFidelity,
-    rendering: Option<crate::hash::Rendering>,
+    rendering: Option<crate::document_digest::Rendering>,
     bounds_clean: bool,
 }
 
@@ -247,6 +247,23 @@ pub struct DecodeBody {
     /// Complete source-to-result accounting.
     pub transfer_ledger: TransferLedger,
     omitted: std::collections::BTreeSet<cadmpeg_core::decode::Product>,
+}
+
+impl DecodeReport {
+    #[must_use]
+    pub(crate) fn from_body(
+        classification: FormatIdentity<DialectLayers>,
+        body: crate::codec::DecodeBody,
+    ) -> Self {
+        Self {
+            classification,
+            transfer: body.transfer,
+            coverage: body.coverage,
+            losses: body.losses,
+            notes: body.notes,
+            transfer_ledger: body.transfer_ledger,
+        }
+    }
 }
 
 impl DecodeBody {
@@ -523,15 +540,15 @@ impl DecodeResult {
         ctx: &DecodeContext<'_>,
         format: FormatId,
     ) -> Result<(), CodecError> {
-        let repeated = self.ir.repeated_ids(crate::document::DifferingCopies::Keep);
+        let repeated = self.ir.repeated_ids(crate::arenas::DifferingCopies::Keep);
         if repeated.is_empty() {
             return Ok(());
         }
-        let copies: std::collections::BTreeMap<crate::give_up::Seed, usize> = repeated
+        let copies: std::collections::BTreeMap<crate::arenas::Seed, usize> = repeated
             .into_iter()
             .map(|repeated| {
                 (
-                    crate::give_up::Seed {
+                    crate::arenas::Seed {
                         arena: repeated.arena,
                         id: repeated.id,
                     },
@@ -620,27 +637,28 @@ impl DecodeResult {
             let (digest, mut measured) = match content {
                 ContentDigest::Record => {
                     let (rendering, measured) =
-                        crate::hash::measured_content_digest(&ctx, ir, spool);
+                        crate::document_digest::measured_content_digest(&ctx, ir, spool);
                     (rendering.map(Some), measured)
                 }
                 ContentDigest::Omit => {
-                    let (walked, measured) = crate::hash::measured_bounds(&ctx, ir);
+                    let (walked, measured) = crate::document_digest::measured_bounds(&ctx, ir);
                     (walked.map(|()| None), measured)
                 }
             };
             if matches!(
                 digest,
-                Err(crate::hash::DigestError::CanonicalJson(
+                Err(crate::document_digest::DigestError::CanonicalJson(
                     crate::hash::finite_json::CanonicalJsonError::Resource(
                         cadmpeg_core::CodecError::ResourceLimit(ref limit)
                     )
                 )) if limit.dimension == cadmpeg_core::decode::ResourceDimension::RecursionDepth
             ) {
                 let full = match content {
-                    ContentDigest::Record => crate::hash::measure_document_bounds(ir),
-                    ContentDigest::Omit => {
-                        crate::hash::probe_bounds(ir, crate::bounds::probe::Floats::Null)
-                    }
+                    ContentDigest::Record => crate::document_digest::measure_document_bounds(ir),
+                    ContentDigest::Omit => crate::document_digest::probe_bounds(
+                        ir,
+                        crate::arena_records::probe::Floats::Null,
+                    ),
                 };
                 if let Ok(full) = full {
                     measured = full;
@@ -656,7 +674,9 @@ impl DecodeResult {
             (digest, measured) = walk(&self.ir)?;
         }
         if !measured.outside.is_empty() {
-            for unstated in crate::bounds::unstate_outside(&mut self.ir, &measured.outside)? {
+            for unstated in
+                crate::give_up::outside::unstate_outside(&mut self.ir, &measured.outside)?
+            {
                 self.report
                     .losses
                     .push(crate::unknown::part::Cause::Undecoded.note(format!(
@@ -702,7 +722,7 @@ impl DecodeResult {
     /// charges one `record.undecoded` Warning that names it.
     fn restate_expressions_past_the_bound(
         &mut self,
-        records: &std::collections::BTreeMap<crate::bounds::Place, crate::bounds::Bound>,
+        records: &std::collections::BTreeMap<crate::past_bounds::Place, crate::bounds::Bound>,
     ) -> bool {
         if !records
             .values()
@@ -711,7 +731,7 @@ impl DecodeResult {
             return false;
         }
         self.ir.finalize();
-        let seeds: Vec<crate::give_up::Seed> = records
+        let seeds: Vec<crate::arenas::Seed> = records
             .iter()
             .filter(|(_, bound)| **bound == crate::bounds::Bound::Expression)
             .filter_map(|(place, _)| self.ir.record_at(place))
@@ -738,13 +758,13 @@ impl DecodeResult {
         &mut self,
         ctx: &DecodeContext<'_>,
         format: FormatId,
-        records: &std::collections::BTreeMap<crate::bounds::Place, crate::bounds::Bound>,
+        records: &std::collections::BTreeMap<crate::past_bounds::Place, crate::bounds::Bound>,
     ) -> Result<bool, CodecError> {
         if records.is_empty() {
             return Ok(false);
         }
         self.ir.finalize();
-        let bounds: std::collections::BTreeMap<crate::give_up::Seed, String> = records
+        let bounds: std::collections::BTreeMap<crate::arenas::Seed, String> = records
             .iter()
             .filter_map(|(place, bound)| {
                 self.ir
@@ -797,7 +817,7 @@ impl DecodeResult {
     /// its context ([`DecodeContext::with_spool`]): `None` without a spool,
     /// and where the document holds a record or value past a bound of §2.5,
     /// which a CADIR write does not write as the decode rendered it.
-    pub fn rendering(&self) -> Option<&crate::hash::Rendering> {
+    pub fn rendering(&self) -> Option<&crate::document_digest::Rendering> {
         self.rendering.as_ref()
     }
 
