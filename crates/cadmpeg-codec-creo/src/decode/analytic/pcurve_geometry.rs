@@ -7,6 +7,7 @@ use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
+use std::f64::consts::TAU;
 
 use super::edges::{nurbs_control_extent, nurbs_intrinsic_parameter_range};
 
@@ -117,4 +118,28 @@ pub(in crate::decode) fn planar_curve_pcurve(
     };
     let Departure { offset, tilt, .. } = image.departure;
     (offset <= EPS_AGREE * extent.max(1.0) && tilt <= EPS_ORTHO).then_some(image.pcurve)
+}
+
+/// The pieces of `pcurve` over `range` that each keep the latitude of a sphere within its poles.
+/// Another path, and one longer than a turn, has one piece.
+pub(in crate::decode) fn pieces_between_poles(
+    surface: &SurfaceGeometry,
+    pcurve: PcurveGeometry,
+    range: Option<[f64; 2]>,
+) -> Vec<(PcurveGeometry, Option<[f64; 2]>)> {
+    if let (
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(_)),
+        PcurveGeometry::Line(line),
+        Some([start, end]),
+    ) = (surface, &pcurve, range)
+    {
+        let turn = (end - start) * line.direction().as_raw().v.abs();
+        if end > start && turn <= TAU + EPS_AGREE {
+            return line
+                .pieces_between_poles([start, end], EPS_AGREE)
+                .map(|(line, range)| (PcurveGeometry::Line(line), Some(range)))
+                .collect();
+        }
+    }
+    vec![(pcurve, range)]
 }

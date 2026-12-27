@@ -39,7 +39,7 @@ fn sampled_fallback_preserves_implicit_outer() {
                 placement: Ok(Placement::identity()),
                 flux_origin: None,
             }
-            .measure(&eval, face)
+            .measure(&eval, face, crate::face::FaceNeeds::Report)
             .expect("measurement completes");
             assert!(matches!(
                 result.row.measures.area(),

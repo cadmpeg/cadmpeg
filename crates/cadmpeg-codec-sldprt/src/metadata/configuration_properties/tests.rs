@@ -3,9 +3,8 @@ use super::*;
 use crate::metadata::saved_properties::tests::{
     i4_value, summary_and_user_stream, text_value, typed_value, UTF8, VT_BOOL,
 };
-use crate::metadata::tests::appended;
+use crate::metadata::tests::{appended, appended_to};
 use crate::test_support::container::outer_header;
-use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 use cadmpeg_test_support::ids::mint;
 
 fn xml(records: &str) -> String {
@@ -286,25 +285,7 @@ fn compound_facts(
     names: &[&str],
     payload: &[u8],
 ) -> (Vec<SourceAttribute>, Annotations, Vec<LossNote>) {
-    let bytes = outer_header();
-    let arena = DecodeArena::new();
-    let (ctx, root) =
-        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service()).unwrap();
-    let mut scan = crate::container::scan(&ctx, root).unwrap();
-    push_streams(&mut scan, names, payload);
-    let (mut rows, mut notes, mut losses) = (Vec::new(), Annotations::default(), Vec::new());
-    let mut given_up = Vec::new();
-    append(
-        &ctx,
-        &scan,
-        &mut rows,
-        &mut notes,
-        &mut losses,
-        &mut given_up,
-    )
-    .unwrap();
-    losses.extend(given_up.iter().map(GivenUpPart::loss));
-    (rows, notes, losses)
+    appended_to(&[], |scan| push_streams(scan, names, payload), append)
 }
 
 #[test]

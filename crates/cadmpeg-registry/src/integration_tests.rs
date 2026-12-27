@@ -17,6 +17,9 @@ mod container_summaries;
 
 mod repro;
 
+#[cfg(feature = "brep")]
+mod brep;
+
 #[cfg(feature = "onshape")]
 mod onshape;
 

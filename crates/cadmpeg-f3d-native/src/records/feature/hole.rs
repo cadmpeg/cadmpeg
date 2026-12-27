@@ -5,6 +5,7 @@ use crate::records::feature::work_geometry::DesignWorkPointInput;
 use crate::records::identity::{DesignSecondaryIdentity, Located};
 use crate::records::mesh::DesignRelaxedGuidText;
 use crate::records::references::DesignClassTag;
+use crate::records::serde_column::SliceColumn;
 use crate::records::topology::entity_selection::DesignEntitySelectionFaceCandidate;
 use crate::records::topology::entity_selection::SelectionSerializationForm;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -543,22 +544,6 @@ impl TryFrom<DesignHoleConstructionWire> for DesignHoleConstruction {
     }
 }
 
-struct InputRecordIndices<'a>(&'a [Located<u32>]);
-
-impl Serialize for InputRecordIndices<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.0.iter().map(|record| &record.value))
-    }
-}
-
-struct InputRecordOffsets<'a>(&'a [Located<u32>]);
-
-impl Serialize for InputRecordOffsets<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.0.iter().map(|record| &record.offset))
-    }
-}
-
 #[derive(Serialize)]
 struct HoleConstructionView<'a> {
     point_record_index: u32,
@@ -577,8 +562,8 @@ struct HoleConstructionView<'a> {
     tangent_point_data_prefix: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
     tangent_point_data_offset: Option<u64>,
-    input_record_indices: InputRecordIndices<'a>,
-    input_record_offsets: InputRecordOffsets<'a>,
+    input_record_indices: SliceColumn<'a, Located<u32>, u32>,
+    input_record_offsets: SliceColumn<'a, Located<u32>, u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     face_selection: Option<&'a DesignHoleFaceSelection>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -604,8 +589,8 @@ impl Serialize for DesignHoleConstruction {
             tangent_point_data: tangent.map(|value| &value.data.value),
             tangent_point_data_prefix: tangent.and_then(|value| value.prefix),
             tangent_point_data_offset: tangent.map(|value| value.data.offset),
-            input_record_indices: InputRecordIndices(&self.input_records),
-            input_record_offsets: InputRecordOffsets(&self.input_records),
+            input_record_indices: SliceColumn::new(&self.input_records, |record| record.value),
+            input_record_offsets: SliceColumn::new(&self.input_records, |record| record.offset),
             face_selection: self.face_selection.as_ref(),
             plane_selection: self.plane_selection.as_ref(),
             locations: &self.locations,

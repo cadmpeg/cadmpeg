@@ -312,7 +312,7 @@ fn a_zero_face_header_states_no_display_face_and_refuses_nothing() {
         "{:?}",
         decoded.report().losses
     );
-    assert!(cadmpeg_ir::validate_neutral(decoded.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
         .expect("validate the neutral model")
         .is_ok());
 }

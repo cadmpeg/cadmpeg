@@ -24,26 +24,21 @@ where
 
 fn state(key: usize, base: StateBase) -> Evaluation {
     let mut delta = StateDelta::default();
-    delta.records.bodies.push(Body {
-        unstated: None,
-        id: id("body", key),
-        kind: BodyKind::Solid,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-    });
+    delta
+        .records
+        .bodies
+        .push(Body::new(id("body", key), BodyKind::Solid));
     if let Some(before) = key.checked_sub(1) {
         delta.removed.push(RecordRef::Body(id("body", before)));
     }
     Evaluation {
-        id: id("evaluation", key),
-        scope: id("definition", 0),
-        configuration: None,
-        of: Evaluated::State(Position::Start(id("container", key + 1))),
-        status: EvaluationStatus::Current,
         content: Some(StateContent { base, delta }),
-        native_ref: None,
+        ..Evaluation::new(
+            id("evaluation", key),
+            id("definition", 0),
+            Evaluated::State(Position::Start(id("container", key + 1))),
+            EvaluationStatus::Current,
+        )
     }
 }
 

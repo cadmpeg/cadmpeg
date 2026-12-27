@@ -725,7 +725,7 @@ fn a_configuration_rename_and_a_new_active_configuration_are_written() {
         .id
         .clone();
     let scope = ir.design.scopes[0].definition.clone();
-    ir.edit(&Strictness::default())
+    cadmpeg_check::edit::Editor::new(&mut ir, &Strictness::default())
         .unwrap()
         .set_active_configuration(&scope, &large)
         .unwrap();

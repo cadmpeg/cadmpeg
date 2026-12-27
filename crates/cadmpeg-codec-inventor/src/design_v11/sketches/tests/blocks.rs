@@ -86,7 +86,7 @@ fn a_block_is_a_sketch_of_its_folder_and_an_instance_shows_its_curves() {
     let inventory = stated_inventory();
     let projected = attached(&inventory, &labels());
     let ir = neutral(&projected);
-    let findings = cadmpeg_ir::validate::validate_neutral(&ir)
+    let findings = cadmpeg_check::validate::validate_neutral(&ir)
         .expect("validation")
         .findings
         .into_iter()

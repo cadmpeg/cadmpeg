@@ -196,7 +196,7 @@ fn a_timeline_is_one_ordered_container_of_the_root_scope() {
         FeatureOperation::Native { kind, .. }
             if kind.as_str() == "f3d:Position"
     ));
-    let report = cadmpeg_ir::validate_neutral(ir).unwrap();
+    let report = cadmpeg_check::validate::validate_neutral(ir).unwrap();
     let design = report
         .findings
         .iter()
@@ -308,7 +308,7 @@ fn timeline_groups_are_folders_and_no_features() {
     );
     let native = crate::test_support::native_fixture::f3d_native(ir);
     assert_eq!(native.design_timeline_groups.len(), 3);
-    let report = cadmpeg_ir::validate_neutral(ir).unwrap();
+    let report = cadmpeg_check::validate::validate_neutral(ir).unwrap();
     let design = report
         .findings
         .iter()

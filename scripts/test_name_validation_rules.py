@@ -21,7 +21,7 @@ SPEC.loader.exec_module(checker)
 
 class RuleChecks(unittest.TestCase):
     def run_check(self, source: str, mode: str) -> tuple[int, str, str]:
-        path = "crates/cadmpeg-ir/src/validate.rs"
+        path = "crates/cadmpeg-check/src/validate.rs"
         scan = checker.scan_source(path, source)
         stdout, stderr = io.StringIO(), io.StringIO()
         with patch.object(checker, "rust_files", return_value=[path]), \

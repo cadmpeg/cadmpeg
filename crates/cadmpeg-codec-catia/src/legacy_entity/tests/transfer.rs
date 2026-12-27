@@ -7,12 +7,12 @@ use cadmpeg_test_support::wire;
 
 use std::io::Cursor;
 
+use cadmpeg_check::validate::validate_neutral;
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 use cadmpeg_ir::design::parameter::DesignParameter as Parameter;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::report::decode::CoverageKey;
 use cadmpeg_ir::scalar::{FiniteReal, Length};
-use cadmpeg_ir::validate::validate_neutral;
 
 use crate::coverage;
 use crate::native::CatiaNative;

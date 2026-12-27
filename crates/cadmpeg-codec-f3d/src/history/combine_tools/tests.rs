@@ -535,6 +535,15 @@ fn pair(entity: u32, blob: &str, slot: i64, current: bool) -> DesignBodyBinding 
 /// 5 stores selector 7. The recipe of the second always names slot 5.
 fn tools_with_nodes(
     selector: u32,
+    nodes: [Option<u32>; 3],
+    pairs: &[DesignBodyBinding],
+) -> [Option<DesignComponentBody>; 2] {
+    tools_with_links(&[(5, "1092", 7), (6, "1092", 8)], selector, nodes, pairs)
+}
+
+fn tools_with_links(
+    links: Links<'_>,
+    selector: u32,
     [target_node, tool_node, second_node]: [Option<u32>; 3],
     pairs: &[DesignBodyBinding],
 ) -> [Option<DesignComponentBody>; 2] {
@@ -559,7 +568,6 @@ fn tools_with_nodes(
         operand(TOOL, 3, CONTEXTS[1], 1),
         operand(SECOND_TOOL, 5, CONTEXTS[1], 1),
     ];
-    let links: Links<'_> = &[(5, "1092", 7), (6, "1092", 8)];
     let spaces = components();
     bind_combine_tools(
         &mut operands,
@@ -626,6 +634,19 @@ fn a_node_that_names_no_current_body_of_the_component_binds_nothing() {
         assert_eq!(
             tools_with_nodes(9, nodes, &pairs),
             [None, Some(in_b(5, false))]
+        );
+    }
+}
+
+#[test]
+fn a_node_selects_among_the_bodies_that_its_recipe_links() {
+    let links: Links<'_> = &[(4, "1092", 8), (5, "1092", 7), (6, "1092", 8)];
+    let nodes = [Some(TARGET_BODY), Some(TOOL_BODY), None];
+    for (slot, bound) in [(6, Some(in_b(6, true))), (9, None)] {
+        assert_eq!(
+            tools_with_links(links, 8, nodes, &[pair(TOOL_BODY, "b", slot, true)]),
+            [bound, Some(in_b(5, false))],
+            "the recipe links slots 6 and 4, and the node names slot {slot}"
         );
     }
 }
