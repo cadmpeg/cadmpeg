@@ -187,7 +187,7 @@ impl Patcher<'_> {
                 (stored - number).abs() <= SAME_VALUE * number.abs().max(SAME_VALUE_FLOOR)
             })
         });
-        if same.len() > 1 {
+        if stating.iter().any(is_active) {
             same.retain(is_active);
         }
         match same.as_slice() {

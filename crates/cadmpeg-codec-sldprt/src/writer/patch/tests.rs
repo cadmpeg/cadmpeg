@@ -844,6 +844,21 @@ fn a_dimension_with_two_stored_numbers_is_reported_as_kept() {
     assert!(matches!(unwritable(&report)[..], [text] if text.contains(id)));
 }
 
+/// The number of another configuration is not the one of the active
+/// configuration, also where it alone has the value of the parameter.
+#[test]
+fn a_dimension_that_only_another_configuration_stores_is_reported_as_kept() {
+    let lanes = [
+        dimension_pair("D1", [0.040, 0.050]),
+        dimension_lane(&["Sketch1", "D1"], 0.025),
+    ];
+    let source = with_dimension_payloads(&["25mm"], &lanes);
+    let (report, written) = with_d1_at_30_mm(&source);
+    assert_eq!(scalar_values(&written), [vec![0.040, 0.050], vec![0.03]]);
+    let id = owned_parameter(source.ir(), "Sketch1", "D1").id.as_str();
+    assert!(matches!(unwritable(&report)[..], [text] if text.contains(id)));
+}
+
 #[test]
 fn a_configuration_with_two_stored_numbers_is_reported_as_kept() {
     let lanes: [(&[&str], f64); 2] = [
