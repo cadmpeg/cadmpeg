@@ -267,12 +267,7 @@ pub(super) fn stores(
     });
     Some(
         prefix_stores(start, is_typed, operation, reference)
-            && reference.is_none_or(|reference| {
-                scope
-                    .reference_members()
-                    .values()
-                    .any(|member| *member == reference.record_index)
-            })
+            && reference.is_none_or(|reference| scope.names_record(reference.record_index))
             && present <= 7 * slot
             && present.is_multiple_of(slot)
             && second_side == Some(second)

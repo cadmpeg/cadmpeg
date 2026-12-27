@@ -2427,6 +2427,31 @@ Unstated regions:
 - `356..380` (24 B): Other fields.
 - `384..408` (24 B): Other fields.
 
+## `construction_loft_slots`
+
+Spec §12.1 · layout: byte offsets · size: 420 B
+
+Offsets are relative to the end of the function name, plus 20 bytes for each section.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/construction_features.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 112 | 4 | `first_end` | `u32` | little | spec | \| 112 + 20·`n` \| end kind at the first section, a `Double Value Object` \| |
+| 140 | 4 | `last_end` | `u32` | little | spec | \| 140 + 20·`n` \| end kind at the last section, a `Double Value Object` \| |
+| 168 | 4 | `first_value` | `u32` | little | spec | \| 168 + 20·`n` \| value for the first section, a `Double Value Object` \| |
+| 236 | 4 | `last_value` | `u32` | little | spec | \| 236 + 20·`n` \| value for the last section, a `Double Value Object` \| |
+| 416 | 4 | `part` | `u32` | little | spec | \| 416 + 20·`n` \| a `CLSID_JMPart` object, or `0` \| |
+
+Unstated regions:
+
+- `0..112` (112 B): Other feature fields.
+- `116..140` (24 B): Other feature fields.
+- `144..168` (24 B): Other feature fields.
+- `172..236` (64 B): Other feature fields.
+- `240..416` (176 B): Other feature fields.
+
 ## `construction_intersection_slots`
 
 Spec §12.1 · layout: byte offsets · size: 100 B
@@ -3092,6 +3117,31 @@ Unstated regions:
 
 - `0..68` (68 B): Other feature fields.
 - `72..96` (24 B): Other feature fields.
+
+## `lofted_flange_slots`
+
+Spec §15.8 · layout: byte offsets · size: 228 B
+
+Offsets are relative to the end of the function name, plus 20 bytes for each section.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sheet_metal/lofted.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 112 | 4 | `thickness` | `u32` | little | spec | \| 112 + 20·`n` \| `Double Value Object`, read as the sheet thickness \| |
+| 140 | 4 | `thickness_side` | `u32` | little | spec | \| 140 + 20·`n` \| `Double Value Object`, read as the thickness side \| |
+| 168 | 4 | `radius` | `u32` | little | spec | \| 168 + 20·`n` \| `Double Value Object`, read as the inside bend radius \| |
+| 196 | 4 | `neutral_factor` | `u32` | little | spec | \| 196 + 20·`n` \| `Double Value Object`, read as the neutral factor \| |
+| 224 | 4 | `option_code` | `u32` | little | spec | \| 224 + 20·`n` \| `Double Value Object`, read as the option code \| |
+
+Unstated regions:
+
+- `0..112` (112 B): Other feature fields.
+- `116..140` (24 B): Other feature fields.
+- `144..168` (24 B): Other feature fields.
+- `172..196` (24 B): Other feature fields.
+- `200..224` (24 B): Other feature fields.
 
 ## `refold_slots`
 
@@ -4516,55 +4566,33 @@ Unstated regions:
 
 - `0..408` (408 B): Unstated fields.
 
-## `lofted_flange_slots`
+## `older_body_box_long`
 
-Spec §15.8 · layout: byte offsets · size: 228 B
-
-Offsets are relative to the end of the function name, plus 20 bytes for each section.
+Spec §6.7 · layout: byte offsets · size: 84 B
 
 Parsed by:
-- `crates/cadmpeg-codec-solidedge/src/sheet_metal/lofted.rs`
+- `crates/cadmpeg-codec-solidedge/src/extents/open_join.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 112 | 4 | `thickness` | `u32` | little | spec | \| 112 + 20·`n` \| `Double Value Object`, read as the sheet thickness \| |
-| 140 | 4 | `thickness_side` | `u32` | little | spec | \| 140 + 20·`n` \| `Double Value Object`, read as the thickness side \| |
-| 168 | 4 | `radius` | `u32` | little | spec | \| 168 + 20·`n` \| `Double Value Object`, read as the inside bend radius \| |
-| 196 | 4 | `neutral_factor` | `u32` | little | spec | \| 196 + 20·`n` \| `Double Value Object`, read as the neutral factor \| |
-| 224 | 4 | `option_code` | `u32` | little | spec | \| 224 + 20·`n` \| `Double Value Object`, read as the option code \| |
+| 0 | 12 | `prefix` | `bytes[12]` | little | spec | 12 bytes `00 00 00 00 88 00 00 0b 00 00 00 00` · value `[0, 0, 0, 0, 136, 0, 0, 11, 0, 0, 0, 0]` |
+| 12 | 24 | `low` | `f64[3]` | little | spec | three `f64`: least x, y and z |
+| 36 | 24 | `high` | `f64[3]` | little | spec | three `f64`: greatest x, y and z |
+| 60 | 24 | `suffix` | `bytes[24]` | little | spec | 24 zero bytes follow the box · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
 
-Unstated regions:
+## `older_body_box_short`
 
-- `0..112` (112 B): Other feature fields.
-- `116..140` (24 B): Other feature fields.
-- `144..168` (24 B): Other feature fields.
-- `172..196` (24 B): Other feature fields.
-- `200..224` (24 B): Other feature fields.
-
-## `construction_loft_slots`
-
-Spec §12.1 · layout: byte offsets · size: 420 B
-
-Offsets are relative to the end of the function name, plus 20 bytes for each section.
+Spec §6.7 · layout: byte offsets · size: 64 B
 
 Parsed by:
-- `crates/cadmpeg-codec-solidedge/src/construction_features.rs`
+- `crates/cadmpeg-codec-solidedge/src/extents/open_join.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 112 | 4 | `first_end` | `u32` | little | spec | \| 112 + 20·`n` \| end kind at the first section, a `Double Value Object` \| |
-| 140 | 4 | `last_end` | `u32` | little | spec | \| 140 + 20·`n` \| end kind at the last section, a `Double Value Object` \| |
-| 168 | 4 | `first_value` | `u32` | little | spec | \| 168 + 20·`n` \| value for the first section, a `Double Value Object` \| |
-| 236 | 4 | `last_value` | `u32` | little | spec | \| 236 + 20·`n` \| value for the last section, a `Double Value Object` \| |
-| 416 | 4 | `part` | `u32` | little | spec | \| 416 + 20·`n` \| a `CLSID_JMPart` object, or `0` \| |
-
-Unstated regions:
-
-- `0..112` (112 B): Other feature fields.
-- `116..140` (24 B): Other feature fields.
-- `144..168` (24 B): Other feature fields.
-- `172..236` (64 B): Other feature fields.
-- `240..416` (176 B): Other feature fields.
+| 0 | 12 | `prefix` | `bytes[12]` | little | spec | 12 zero bytes come before the box · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+| 12 | 24 | `low` | `f64[3]` | little | spec | three `f64`: least x, y and z |
+| 36 | 24 | `high` | `f64[3]` | little | spec | three `f64`: greatest x, y and z |
+| 60 | 4 | `suffix` | `bytes[4]` | little | spec | four zero bytes follow it · value `[0, 0, 0, 0]` |
 
 ## Not tabulated
 

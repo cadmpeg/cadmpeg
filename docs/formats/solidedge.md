@@ -1784,16 +1784,73 @@ Let `p` be the offset after the counted function name, including its zero byte (
 | 96 | `Double Value Object` | Assumed x scale |
 | 124 | `Double Value Object` | Assumed y scale |
 | 152 | `Double Value Object` | Assumed z scale |
-| 180 | `ReferencePlaneObject` | Optional plane |
+| 180 | `ReferencePlaneObject` | Mirror plane; `0` keeps the source coordinates |
 | 208 | `Double Value Object` | Native numeric option |
-| 264 | `ReferencePlaneObject` | Plane |
+| 264 | `ReferencePlaneObject` | Additional plane |
 | 516 | `CLSID_JMPartReference` | Second source reference |
 
 A `CLSID_JMPartReference` names a `CLSID_JSite` with the `u32` at object offset 28. An older document declares these classes as `JMPartReference Object` (§4.2) and `JSite` (§9.2), with the same layout. The site's `JSite<N>/\x01Ole` stream uses the document-link reader of §9.3. A readable document path states an external product definition, and `Link.document` names that definition. Do not print this path in diagnostics.
 
 Read the double objects as in §6.1. Read the first three as x, y and z scale factors under `feature.part-copy-assumed`. Keep each readable factor as a native option. Equal positive factors also state `Link.scale`; unequal factors have no uniform scale. Keep the fourth double as `copy_double_4`, with no semantic assumption.
 
-If the first slot names a `CLSID_JMPartReference`, state `FeatureOperation::Stored` with `StoredOrigin::Linked`. Otherwise keep the native operation. The linked source picks, placement, associativity and mirror controls are unread. Mark the feature `unstated`. The document stores each body in its final state only. State the body in `bodies` when all of these conditions hold: the part copy is not suppressed, it is the only unsuppressed feature that can change body state, no feature is rolled back, and the root product definition has one body with the design role (§12.1). Otherwise the result body is unresolved. Charge `feature.part-copy-unread` for an unresolved result body and for the absent operands, including an unread document path or numeric slot. Omit a value that does not read. DR-1017 lists the saves needed to resolve these operands.
+The mirror slot at 180 states placement under `feature.part-copy-assumed`. A zero slot states the identity in `Link.transform`. A readable plane with point `P` and unit normal `n` (§8.2) states the reflection `q - 2((q - P)·n)n` of a source point `q`. The reading assumes that no other slot moves the copy. `Link.transform` applies after `Link.scale`. The order of scale and reflection is unread. A plane through the origin gives the same placement in either order. A plane off the origin states placement only at uniform scale 1. An unread plane or scale leaves placement unread. `Link.transform` is then absent, and the decoder charges `feature.part-copy-unread` with the missing placement.
+
+If the first slot names a `CLSID_JMPartReference`, state `FeatureOperation::Stored` with `StoredOrigin::Linked`. Otherwise keep the native operation. The linked source picks, associativity and link state are unread. Mark the feature `unstated`. The document stores each body in its final state only. Charge `feature.part-copy-unread` for an unresolved result body and for the absent operands, including an unread document path or numeric slot. Omit a value that does not read. DR-1017 lists the saves needed to resolve these operands.
+
+A design body record with marker `0x9c` names the part copy that made the body (§12.3). State its saved body in `bodies` when the copy is active, no feature is rolled back, and both conditions hold:
+
+- The record lists only the part copy and suppressed listed features.
+- Each later listed feature has no effect on design bodies, or the records prove that it made or changed another body. A part copy meets this condition when a design record names it as creator. A protrusion, base tab, base contour flange, cutout, hole, round or chamfer meets it when a design record lists it.
+
+This reading assumes that a record lists each later feature of these kinds that changed its body. It charges `feature.part-copy-assumed`. A group, thin wall, split or other feature with an unproved body association leaves the result unresolved. For an active copy with no rollback, keep each body identifier and its saved body in the native selection `result_body`, at the current state, when the record names the copy but the unchanged-body conditions fail. An identifier without a saved body stays as a native pick in that selection. The selection states the final body, and `bodies` stays unstated. A later hole takes the input body under §12.2. When this record alone lists a later Boolean feature or hole whose target §12.2 does not state, its body identifier states that feature's native input target, with `feature.boolean-target-assumed`. The saved final body does not resolve an input-state pick.
+
+When no record states an unchanged saved body, state the body in `bodies` when all of these conditions hold: the part copy is active, it is the only unsuppressed feature that can change body state, no feature is rolled back, and the root product definition has one body with the design role (§12.1). `result_body` is then absent. A part-copy record with an unread creator states no `result_body`.
+
+### 6.7 Stored result of an older feature
+
+An object of the older class `PartObject` (§4.2) can list faces with the
+geometry class identifiers and geometry records of §7.6. The `u32` count of
+these records is 9 bytes before the first geometry class identifier. The list
+states the faces that the feature created. Its count must equal the number of
+geometry records, and each record must have a face geometry class.
+
+For an active protrusion or revolved protrusion with a stated open-profile
+side (§6.2), the decoder compares the face count with the number of selected
+profile curves plus the number of ends. Points and construction curves do not
+add a face. A finite extrusion and a partial turn have two ends. A full turn
+has none. When the counts agree, the decoder assumes that faces of the earlier
+body close the profile on its stated side. It states the native text
+`solidedge:open-profile-closure` with the value `earlier-faces` and charges
+`feature.open-profile-closure-assumed` (DR-5494). The specific earlier faces
+remain unresolved. A different count, an unread face list or an extent without
+a finite amount leaves the closure unresolved. The decoder keeps the profile,
+side and extent and reports the reason with
+`feature.open-profile-closure-unread`.
+
+An object of the older class `PartObject` (§4.2) can end with a box whose sides
+are parallel to the model axes. The box has two forms. The long form has 84 bytes.
+The short form has 64 bytes. Each form ends at the end of the object. Offsets
+count from the start of the form:
+
+| Offset | Field |
+| ---: | --- |
+| 0 | 12 bytes that differ between the two forms |
+| 12 | three `f64`: least x, y and z in metres |
+| 36 | three `f64`: greatest x, y and z in metres |
+| 60 | zero bytes to the end of the object |
+
+In the long form, the 12 bytes `00 00 00 00 88 00 00 0b 00 00 00 00` come
+before the box, and 24 zero bytes follow the box. In the short form,
+12 zero bytes come before the box and four zero bytes follow it. Each corner
+must be finite in metres and in millimetres. The greatest coordinate must
+exceed the least coordinate along each axis.
+
+For an active protrusion or revolved protrusion with a stated open-profile
+side, the decoder assumes that this box encloses the body after the feature
+and charges `feature.body-box-assumed` (DR-5494). The native points
+`solidedge:body-box-min` and `solidedge:body-box-max` hold the corners in
+millimetres. The box is read independently of the face list. An unread box
+leaves these native points absent and keeps a readable closure.
 
 ## 7. Holes, rounds, chamfers and thin walls
 
@@ -4053,7 +4110,10 @@ conditions holds:
   body, in one region, without the construction role.
 
 The creator is the first active listed feature that can change a body. It is a
-protrusion, base tab or base contour flange. The feature name of a body entry
+protrusion, base tab, base contour flange or part copy (§6.6). The number of
+bodies that a part copy makes is unread. A step after a part copy has one input
+body only when that step and each later feature keep the body count up to the
+final state. The feature name of a body entry
 is not the item name of a listed feature (§4.3) and does not find the creator.
 A design body can have disconnected regions and has one body entry, so a cut
 that divides a body does not add a design body. A cut, hole, thin wall, round
@@ -4066,11 +4126,11 @@ change the count, and its target is the design body at its position.
 One design body record (§12.3) also states a target. An active Boolean feature
 or hole that the record lists takes that body when all of these conditions hold:
 
-- The first listed feature that can change a body is a protrusion, base tab or
-  base contour flange, and it is the feature object of the record.
-- No listed feature has an unread effect on bodies.
+- The first listed feature that can change a body is a protrusion, base tab,
+  base contour flange or part copy, and it is the creator of the record.
+- Each later listed feature has a known effect on bodies.
 
-This reading assumes that no earlier pattern or protrusion made a second body at
+This reading assumes that no earlier pattern, protrusion or part copy made a second body at
 the position of the feature. It charges `feature.boolean-target-assumed`.
 
 An older document can store no body record (§12.3). When no feature is rolled
@@ -4125,10 +4185,20 @@ start of the tail.
 | 13 | `u32` feature count `m` |
 | 17 | `m` `u32` feature object identifiers |
 
-The bytes from tail offset 8 have two other forms. In a construction record, byte
-8 can be `2`. A `u32` byte count and that many ASCII bytes then replace the
-identifier at offset 9. Byte 8 can also be `7`. The `u32` at offset 9 is then the
-identifier of the source body of this body, and not of a feature object.
+The bytes from tail offset 8 have two other forms. In a construction record or
+a design record with marker `0x9c`, byte 8 can be `2`. A `u32` byte count and
+that many ASCII bytes then replace the identifier at offset 9. Byte 8 can also
+be `7`. The `u32` at offset 9 is then the identifier of the source body of this
+body, and not of a feature object.
+
+A design record with marker `0x9c` describes a body that a part copy made. Its
+creator text can be two unsigned decimal `u32` numbers separated by `+`.
+The decoder assumes that the first number is the creator feature identifier,
+only when the feature list of the record holds that identifier. The second
+number has no stated meaning. A result body or saved-body selection that uses
+this reading charges `feature.part-copy-assumed`. A Boolean target that uses
+it charges `feature.boolean-target-assumed`. Other creator texts state no
+creator identifier.
 
 The bits of the marker and of the record form add these fields:
 

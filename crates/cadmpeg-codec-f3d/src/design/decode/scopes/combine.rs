@@ -35,6 +35,9 @@ use cadmpeg_f3d_native::records::feature::combine::DesignCombineExternalBodyIden
 use cadmpeg_f3d_native::records::feature::combine::DesignCombineForm;
 use cadmpeg_f3d_native::records::feature::combine::DesignCombineLegacyExternalBodyIdentity;
 use cadmpeg_f3d_native::records::feature::combine::DesignCombineOperation;
+use cadmpeg_f3d_native::records::feature::combine::{
+    DesignExternalDocument, DesignExternalSelectorHead,
+};
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText;
@@ -937,22 +940,10 @@ fn take_marked_records(bytes: &[u8], cursor: &mut usize, limit: usize) -> Option
     Some(records)
 }
 
-pub(super) struct ExternalReferenceIdentity {
-    pub(super) target: u64,
-    pub(super) target_offset: u64,
-    pub(super) segment: u32,
-    pub(super) segment_offset: u64,
-    pub(super) asset_id: DesignRelaxedGuidText,
-    pub(super) asset_id_offset: u64,
-    pub(super) link_name: String,
-    pub(super) link_name_offset: u64,
-    pub(super) version: Option<combine::DesignExternalVersion>,
-}
-
 pub(super) fn take_external_reference_identity(
     bytes: &[u8],
     cursor: &mut usize,
-) -> Option<ExternalReferenceIdentity> {
+) -> Option<(Located<u64>, DesignExternalDocument)> {
     if bytes.get(*cursor) != Some(&1) {
         return None;
     }
@@ -997,30 +988,28 @@ pub(super) fn take_external_reference_identity(
         _ => return None,
     };
     *cursor = end;
-    Some(ExternalReferenceIdentity {
-        target,
-        target_offset: u64::try_from(target_at).ok()?,
-        segment,
-        segment_offset: u64::try_from(segment_at).ok()?,
-        asset_id,
-        asset_id_offset: u64::try_from(asset_at.checked_add(4)?).ok()?,
-        link_name,
-        link_name_offset: u64::try_from(link_name_at.checked_add(4)?).ok()?,
-        version,
-    })
-}
-
-pub(super) struct ExternalSelectorHead {
-    pub(super) asset_id: Located<DesignRelaxedGuidText>,
-    pub(super) context_id: Located<DesignRelaxedGuidText>,
-    pub(super) occurrence: Located<u64>,
+    Some((
+        Located {
+            value: target,
+            offset: u64::try_from(target_at).ok()?,
+        },
+        DesignExternalDocument {
+            external_segment: segment,
+            external_segment_offset: u64::try_from(segment_at).ok()?,
+            external_asset_id: asset_id,
+            external_asset_id_offset: u64::try_from(asset_at.checked_add(4)?).ok()?,
+            external_link_name: link_name,
+            external_link_name_offset: u64::try_from(link_name_at.checked_add(4)?).ok()?,
+            external_version: version,
+        },
+    ))
 }
 
 pub(super) fn take_external_selector_head(
     bytes: &[u8],
     cursor: &mut usize,
     nested_record_index: u32,
-) -> Option<ExternalSelectorHead> {
+) -> Option<DesignExternalSelectorHead> {
     fn take_u32s<const N: usize>(bytes: &[u8], cursor: &mut usize) -> Option<[u32; N]> {
         let mut values = [0; N];
         for value in &mut values {
@@ -1060,13 +1049,13 @@ pub(super) fn take_external_selector_head(
     if occurrence == 0 || take_u32s(bytes, cursor)? != [1] {
         return None;
     }
-    Some(ExternalSelectorHead {
-        asset_id,
-        context_id,
-        occurrence: Located {
-            value: occurrence,
-            offset: u64::try_from(occurrence_at).ok()?,
-        },
+    Some(DesignExternalSelectorHead {
+        selector_asset_id: asset_id.value,
+        selector_asset_id_offset: asset_id.offset,
+        selector_context_id: context_id.value,
+        selector_context_id_offset: context_id.offset,
+        occurrence_reference: occurrence,
+        occurrence_reference_offset: u64::try_from(occurrence_at).ok()?,
     })
 }
 
@@ -1096,12 +1085,12 @@ pub(super) fn exact_combine_external_body_identity(
     {
         return Some(CombineExternalSelector::Legacy(
             DesignCombineLegacyExternalBodyIdentity {
-                selector_asset_id: head.asset_id.value,
-                selector_asset_id_offset: head.asset_id.offset,
-                selector_context_id: head.context_id.value,
-                selector_context_id_offset: head.context_id.offset,
-                occurrence_reference: head.occurrence.value,
-                occurrence_reference_offset: head.occurrence.offset,
+                selector_asset_id: head.selector_asset_id,
+                selector_asset_id_offset: head.selector_asset_id_offset,
+                selector_context_id: head.selector_context_id,
+                selector_context_id_offset: head.selector_context_id_offset,
+                occurrence_reference: head.occurrence_reference,
+                occurrence_reference_offset: head.occurrence_reference_offset,
                 browser_node_entity: browser_node.0,
                 browser_node_entity_offset: browser_node.1,
                 source_occurrence_identity: source_occurrence.0,
@@ -1111,7 +1100,7 @@ pub(super) fn exact_combine_external_body_identity(
             },
         ));
     }
-    let external = take_external_reference_identity(bytes, &mut cursor)?;
+    let (body, document) = take_external_reference_identity(bytes, &mut cursor)?;
     let tail_at = cursor;
     if View::u32_le_at(bytes, tail_at.checked_add(combine_tail::CONSTANT_NINE)?)? != 9
         || View::u16_le_at(bytes, tail_at.checked_add(combine_tail::CONSTANT_TWO)?)? != 2
@@ -1145,39 +1134,11 @@ pub(super) fn exact_combine_external_body_identity(
     if cursor != paired_at {
         return None;
     }
-    let (
-        external_property_key,
-        external_property_key_offset,
-        external_version_urn,
-        external_version_urn_offset,
-    ) = match external.version {
-        Some(version) => (
-            Some(version.property_key.value),
-            Some(version.property_key.offset),
-            Some(version.version_urn.value),
-            Some(version.version_urn.offset),
-        ),
-        None => (None, None, None, None),
-    };
     DesignCombineExternalBodyIdentity::try_from(DesignCombineExternalBodyIdentityWire {
-        selector_asset_id: head.asset_id.value,
-        selector_asset_id_offset: head.asset_id.offset,
-        selector_context_id: head.context_id.value,
-        selector_context_id_offset: head.context_id.offset,
-        occurrence_reference: head.occurrence.value,
-        occurrence_reference_offset: head.occurrence.offset,
-        external_body_reference: external.target,
-        external_body_reference_offset: external.target_offset,
-        external_segment: external.segment,
-        external_segment_offset: external.segment_offset,
-        external_asset_id: external.asset_id,
-        external_asset_id_offset: external.asset_id_offset,
-        external_link_name: external.link_name,
-        external_link_name_offset: external.link_name_offset,
-        external_property_key,
-        external_property_key_offset,
-        external_version_urn,
-        external_version_urn_offset,
+        selector: head,
+        external_body_reference: body.value,
+        external_body_reference_offset: body.offset,
+        document,
         tail_values: [first_tail_value, second_tail_value],
         tail_value_offsets: [
             u64::try_from(first_tail_value_at).ok()?,

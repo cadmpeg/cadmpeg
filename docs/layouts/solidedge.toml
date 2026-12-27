@@ -5800,6 +5800,75 @@ source = "spec"
 anchor = "| 408 | second direction: depth dimension or key-point extent |"
 
 [[record]]
+name = "construction_loft_slots"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/construction_features.rs"
+section = "12.1"
+anchor = "`JMLoftedSurfaceAssocFunc` stores a lofted surface."
+size = 420
+note = "Offsets are relative to the end of the function name, plus 20 bytes for each section."
+
+[[record.gap]]
+offset = 0
+size = 112
+note = "Other feature fields."
+
+[[record.field]]
+name = "first_end"
+offset = 112
+type = "u32"
+source = "spec"
+anchor = "| 112 + 20·`n` | end kind at the first section, a `Double Value Object` |"
+
+[[record.gap]]
+offset = 116
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "last_end"
+offset = 140
+type = "u32"
+source = "spec"
+anchor = "| 140 + 20·`n` | end kind at the last section, a `Double Value Object` |"
+
+[[record.gap]]
+offset = 144
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "first_value"
+offset = 168
+type = "u32"
+source = "spec"
+anchor = "| 168 + 20·`n` | value for the first section, a `Double Value Object` |"
+
+[[record.gap]]
+offset = 172
+size = 64
+note = "Other feature fields."
+
+[[record.field]]
+name = "last_value"
+offset = 236
+type = "u32"
+source = "spec"
+anchor = "| 236 + 20·`n` | value for the last section, a `Double Value Object` |"
+
+[[record.gap]]
+offset = 240
+size = 176
+note = "Other feature fields."
+
+[[record.field]]
+name = "part"
+offset = 416
+type = "u32"
+source = "spec"
+anchor = "| 416 + 20·`n` | a `CLSID_JMPart` object, or `0` |"
+
+[[record]]
 name = "construction_intersection_slots"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/construction_features.rs"
@@ -6240,6 +6309,7 @@ anchor = "the member reference at 120"
 offset = 124
 size = 12
 note = "Shortened prefix fields remain unresolved."
+
 [[record]]
 name = "drawing_dimension_legacy_end"
 kind = "byte"
@@ -7349,6 +7419,75 @@ offset = 96
 type = "u32"
 source = "spec"
 anchor = "| unfold | 96 | `JMGetSMBendLayerFaces` | the bends |"
+
+[[record]]
+name = "lofted_flange_slots"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/sheet_metal/lofted.rs"
+section = "15.8"
+anchor = "`JMLoftedFlangeAssocFunc`"
+size = 228
+note = "Offsets are relative to the end of the function name, plus 20 bytes for each section."
+
+[[record.gap]]
+offset = 0
+size = 112
+note = "Other feature fields."
+
+[[record.field]]
+name = "thickness"
+offset = 112
+type = "u32"
+source = "spec"
+anchor = "| 112 + 20·`n` | `Double Value Object`, read as the sheet thickness |"
+
+[[record.gap]]
+offset = 116
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "thickness_side"
+offset = 140
+type = "u32"
+source = "spec"
+anchor = "| 140 + 20·`n` | `Double Value Object`, read as the thickness side |"
+
+[[record.gap]]
+offset = 144
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "radius"
+offset = 168
+type = "u32"
+source = "spec"
+anchor = "| 168 + 20·`n` | `Double Value Object`, read as the inside bend radius |"
+
+[[record.gap]]
+offset = 172
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "neutral_factor"
+offset = 196
+type = "u32"
+source = "spec"
+anchor = "| 196 + 20·`n` | `Double Value Object`, read as the neutral factor |"
+
+[[record.gap]]
+offset = 200
+size = 24
+note = "Other feature fields."
+
+[[record.field]]
+name = "option_code"
+offset = 224
+type = "u32"
+source = "spec"
+anchor = "| 224 + 20·`n` | `Double Value Object`, read as the option code |"
 
 [[record]]
 name = "refold_slots"
@@ -10712,140 +10851,77 @@ source = "spec"
 anchor = "point count `n`\n(`u32`) at offset 408"
 
 [[record]]
-name = "lofted_flange_slots"
+name = "older_body_box_long"
 kind = "byte"
-parsed_by = "crates/cadmpeg-codec-solidedge/src/sheet_metal/lofted.rs"
-section = "15.8"
-anchor = "`JMLoftedFlangeAssocFunc`"
-size = 228
-note = "Offsets are relative to the end of the function name, plus 20 bytes for each section."
+parsed_by = "crates/cadmpeg-codec-solidedge/src/extents/open_join.rs"
+section = "6.7"
+anchor = "The long form has 84 bytes"
+size = 84
 
-[[record.gap]]
+[[record.field]]
+name = "prefix"
 offset = 0
-size = 112
-note = "Other feature fields."
+type = "bytes[12]"
+value = [0x00, 0x00, 0x00, 0x00, 0x88, 0x00, 0x00, 0x0b, 0x00, 0x00, 0x00, 0x00]
+source = "spec"
+anchor = "12 bytes `00 00 00 00 88 00 00 0b 00 00 00 00`"
 
 [[record.field]]
-name = "thickness"
-offset = 112
-type = "u32"
+name = "low"
+offset = 12
+type = "f64[3]"
 source = "spec"
-anchor = "| 112 + 20·`n` | `Double Value Object`, read as the sheet thickness |"
-
-[[record.gap]]
-offset = 116
-size = 24
-note = "Other feature fields."
+anchor = "three `f64`: least x, y and z"
 
 [[record.field]]
-name = "thickness_side"
-offset = 140
-type = "u32"
+name = "high"
+offset = 36
+type = "f64[3]"
 source = "spec"
-anchor = "| 140 + 20·`n` | `Double Value Object`, read as the thickness side |"
-
-[[record.gap]]
-offset = 144
-size = 24
-note = "Other feature fields."
+anchor = "three `f64`: greatest x, y and z"
 
 [[record.field]]
-name = "radius"
-offset = 168
-type = "u32"
+name = "suffix"
+offset = 60
+type = "bytes[24]"
+value = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]
 source = "spec"
-anchor = "| 168 + 20·`n` | `Double Value Object`, read as the inside bend radius |"
-
-[[record.gap]]
-offset = 172
-size = 24
-note = "Other feature fields."
-
-[[record.field]]
-name = "neutral_factor"
-offset = 196
-type = "u32"
-source = "spec"
-anchor = "| 196 + 20·`n` | `Double Value Object`, read as the neutral factor |"
-
-[[record.gap]]
-offset = 200
-size = 24
-note = "Other feature fields."
-
-[[record.field]]
-name = "option_code"
-offset = 224
-type = "u32"
-source = "spec"
-anchor = "| 224 + 20·`n` | `Double Value Object`, read as the option code |"
-
+anchor = "24 zero bytes follow the box"
 
 [[record]]
-name = "construction_loft_slots"
+name = "older_body_box_short"
 kind = "byte"
-parsed_by = "crates/cadmpeg-codec-solidedge/src/construction_features.rs"
-section = "12.1"
-anchor = "`JMLoftedSurfaceAssocFunc` stores a lofted surface."
-size = 420
-note = "Offsets are relative to the end of the function name, plus 20 bytes for each section."
-
-[[record.gap]]
-offset = 0
-size = 112
-note = "Other feature fields."
-
-[[record.field]]
-name = "first_end"
-offset = 112
-type = "u32"
-source = "spec"
-anchor = "| 112 + 20·`n` | end kind at the first section, a `Double Value Object` |"
-
-[[record.gap]]
-offset = 116
-size = 24
-note = "Other feature fields."
-
-[[record.field]]
-name = "last_end"
-offset = 140
-type = "u32"
-source = "spec"
-anchor = "| 140 + 20·`n` | end kind at the last section, a `Double Value Object` |"
-
-[[record.gap]]
-offset = 144
-size = 24
-note = "Other feature fields."
-
-[[record.field]]
-name = "first_value"
-offset = 168
-type = "u32"
-source = "spec"
-anchor = "| 168 + 20·`n` | value for the first section, a `Double Value Object` |"
-
-[[record.gap]]
-offset = 172
+parsed_by = "crates/cadmpeg-codec-solidedge/src/extents/open_join.rs"
+section = "6.7"
+anchor = "The short form has 64 bytes"
 size = 64
-note = "Other feature fields."
 
 [[record.field]]
-name = "last_value"
-offset = 236
-type = "u32"
+name = "prefix"
+offset = 0
+type = "bytes[12]"
+value = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]
 source = "spec"
-anchor = "| 236 + 20·`n` | value for the last section, a `Double Value Object` |"
-
-[[record.gap]]
-offset = 240
-size = 176
-note = "Other feature fields."
+anchor = "12 zero bytes come before the box"
 
 [[record.field]]
-name = "part"
-offset = 416
-type = "u32"
+name = "low"
+offset = 12
+type = "f64[3]"
 source = "spec"
-anchor = "| 416 + 20·`n` | a `CLSID_JMPart` object, or `0` |"
+anchor = "three `f64`: least x, y and z"
+
+[[record.field]]
+name = "high"
+offset = 36
+type = "f64[3]"
+source = "spec"
+anchor = "three `f64`: greatest x, y and z"
+
+[[record.field]]
+name = "suffix"
+offset = 60
+type = "bytes[4]"
+value = [0x00, 0x00, 0x00, 0x00]
+source = "spec"
+anchor = "four zero bytes follow it"
