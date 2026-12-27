@@ -55,12 +55,14 @@ pub(crate) fn decode(
     decode_over_routes(ctx, token, root, families::ROUTES, &mut refusal)
 }
 
-struct MergeIdentityCollector<'a, 'b, 'c> {
+type MapId<'a> = dyn FnMut(&str) -> Result<String, CodecError> + 'a;
+
+struct EntityIds<'a, 'b, 'c> {
     ctx: &'a DecodeContext<'b>,
-    map: &'c mut dyn FnMut(&str) -> Result<String, CodecError>,
+    map: &'a mut MapId<'c>,
 }
 
-impl cadmpeg_ir::document::EntityRewrite for MergeIdentityCollector<'_, '_, '_> {
+impl cadmpeg_ir::document::EntityRewrite for EntityIds<'_, '_, '_> {
     type Error = CodecError;
 
     fn rewrite<T: cadmpeg_ir::schema::rewrite::typed::RewriteIdentities>(
@@ -71,22 +73,26 @@ impl cadmpeg_ir::document::EntityRewrite for MergeIdentityCollector<'_, '_, '_> 
     }
 }
 
-struct WireMergeRewrite<'a, 'b> {
-    ctx: &'a DecodeContext<'b>,
-    ids: std::collections::BTreeMap<String, String>,
-}
-
-impl cadmpeg_ir::document::EntityRewrite for WireMergeRewrite<'_, '_> {
-    type Error = CodecError;
-
-    fn rewrite<T: cadmpeg_ir::schema::rewrite::typed::RewriteIdentities>(
-        &mut self,
-        entity: T,
-    ) -> Result<T, Self::Error> {
-        cadmpeg_ir::schema::rewrite::identities(self.ctx, entity, |id| {
-            Ok(self.ids.get(id).cloned().unwrap_or_else(|| id.to_owned()))
-        })
-    }
+/// Passes each id of the records and annotations of `output` through `map`.
+fn map_ids(
+    ctx: &DecodeContext<'_>,
+    output: &mut families::FamilyOutput,
+    map: &mut MapId<'_>,
+) -> Result<(), CodecError> {
+    let geometry = std::mem::take(&mut output.ir.geometry);
+    let model = std::mem::take(&mut output.ir.model);
+    let mut entities = EntityIds { ctx, map };
+    output
+        .ir
+        .geometry
+        .extend_rewritten(geometry, &mut entities)?;
+    output.ir.model.extend_rewritten(model, &mut entities)?;
+    let unknowns = std::mem::take(&mut output.unknowns);
+    output.unknowns = cadmpeg_ir::schema::rewrite::identities(ctx, unknowns, &mut *map)?;
+    output
+        .annotations
+        .map_ids(map)?
+        .map_err(CodecError::malformed)
 }
 
 fn merge_standard_with_wire(
@@ -97,26 +103,10 @@ fn merge_standard_with_wire(
     let vertices = standard.ir.geometry.vertices.len();
     let points = standard.ir.geometry.points.len();
     let mut occupied = BTreeSet::new();
-    let mut collect = |id: &str| {
+    map_ids(ctx, &mut standard, &mut |id| {
         occupied.insert(id.to_owned());
         Ok(id.to_owned())
-    };
-    cadmpeg_ir::schema::rewrite::identities(ctx, standard.ir.geometry.clone(), &mut collect)?;
-    cadmpeg_ir::document::Model::default().extend_rewritten(
-        standard.ir.model.clone(),
-        &mut MergeIdentityCollector {
-            ctx,
-            map: &mut collect,
-        },
-    )?;
-    for unknown in &standard.unknowns {
-        cadmpeg_ir::schema::rewrite::identities(ctx, unknown.clone(), &mut collect)?;
-    }
-    standard
-        .annotations
-        .clone()
-        .map_ids(&mut collect)?
-        .map_err(CodecError::malformed)?;
+    })?;
     let mut ids = std::collections::BTreeMap::new();
     fallback.ir.geometry.curves.retain(|curve| {
         if let Some(existing) = standard
@@ -139,7 +129,7 @@ fn merge_standard_with_wire(
     let mut annotations = cadmpeg_ir::annotations::AnnotationBuilder::resume(fallback.annotations);
     annotations.retain_exactness(|id| !shared_curves.contains(id));
     fallback.annotations = annotations.build();
-    let mut allocate = |id: &str| {
+    map_ids(ctx, &mut fallback, &mut |id| {
         if let Some(target) = ids.get(id) {
             return Ok(target.clone());
         }
@@ -155,42 +145,14 @@ fn merge_standard_with_wire(
         occupied.insert(target.clone());
         ids.insert(id.to_owned(), target.clone());
         Ok(target)
-    };
-    cadmpeg_ir::schema::rewrite::identities(ctx, fallback.ir.geometry.clone(), &mut allocate)?;
-    cadmpeg_ir::document::Model::default().extend_rewritten(
-        fallback.ir.model.clone(),
-        &mut MergeIdentityCollector {
-            ctx,
-            map: &mut allocate,
-        },
-    )?;
-    for unknown in &fallback.unknowns {
-        cadmpeg_ir::schema::rewrite::identities(ctx, unknown.clone(), &mut allocate)?;
+    })?;
+    for loss in &mut fallback.report.losses {
+        cadmpeg_ir::unknown::part::rescope_give_up(loss, |id| {
+            Ok(ids.get(id).map_or_else(|| id.to_owned(), String::clone))
+        })?;
     }
-    fallback
-        .annotations
-        .clone()
-        .map_ids(&mut allocate)?
-        .map_err(CodecError::malformed)?;
-    let mut rewrite = WireMergeRewrite { ctx, ids };
-    standard
-        .ir
-        .geometry
-        .extend_rewritten(fallback.ir.geometry, &mut rewrite)?;
-    standard
-        .ir
-        .model
-        .extend_rewritten(fallback.ir.model, &mut rewrite)?;
-    fallback
-        .annotations
-        .map_ids(|id| {
-            Ok(rewrite
-                .ids
-                .get(id)
-                .cloned()
-                .unwrap_or_else(|| id.to_owned()))
-        })?
-        .map_err(CodecError::malformed)?;
+    standard.ir.geometry.append(fallback.ir.geometry);
+    standard.ir.model.append(fallback.ir.model);
     standard
         .annotations
         .append(fallback.annotations)
@@ -199,21 +161,7 @@ fn merge_standard_with_wire(
     standard.report.notes.extend(fallback.report.notes);
 
     standard.report.transfer = fallback.report.transfer;
-    for unknown in fallback.unknowns {
-        standard
-            .unknowns
-            .push(cadmpeg_ir::schema::rewrite::identities(
-                ctx,
-                unknown,
-                |id| {
-                    Ok(rewrite
-                        .ids
-                        .get(id)
-                        .cloned()
-                        .unwrap_or_else(|| id.to_owned()))
-                },
-            )?);
-    }
+    standard.unknowns.extend(fallback.unknowns);
     standard.given_up.extend(fallback.given_up);
     standard.admitted_model_entities += fallback.admitted_model_entities;
     if vertices > 0 || points > 0 {
