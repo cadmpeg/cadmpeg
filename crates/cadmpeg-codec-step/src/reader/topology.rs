@@ -3140,7 +3140,12 @@ fn build_one(
         let mut face_ids = vec![];
         let mut shell_poly_edges = Vec::new();
         let mut repeats_face = false;
-        let mut shell_unstated = false;
+        let mut shell_unstated = exchange.given_up().iter().any(|statement| {
+            statement
+                .lost
+                .iter()
+                .any(|&(record, _)| record == shell_step)
+        });
         let solid = root.partial("MANIFOLD_SOLID_BREP").is_some()
             || root.partial("BREP_WITH_VOIDS").is_some()
             || root.partial("FACETED_BREP").is_some();

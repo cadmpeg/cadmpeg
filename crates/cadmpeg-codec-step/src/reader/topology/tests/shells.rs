@@ -969,6 +969,56 @@ fn missing_edge_in_closed_shell_keeps_valid_faces_and_marks_shell() {
         ir.geometry.faces,
         result.report().losses
     );
+    assert_eq!(ir.geometry.faces.len(), 1);
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.message.contains("#30 entry #92")));
+}
+
+#[test]
+fn undecoded_edge_in_closed_shell_keeps_partial_face_and_marks_shell() {
+    let second_face = SECOND_TRIANGLE_FACE.replace(
+        "#86=EDGE_CURVE('',#73,#74,#83,.T.);",
+        "#86=EDGE_CURVE('',#73,#74,#83);",
+    );
+    let result = decode_patched(
+        AP214_SHEET,
+        &[
+            (
+                "#30=OPEN_SHELL('',(#29));",
+                "#30=CLOSED_SHELL('',(#29,#92));",
+            ),
+            (
+                "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
+                "#31=MANIFOLD_SOLID_BREP('box',#30);",
+            ),
+        ],
+        &second_face,
+    );
+    let ir = result.ir();
+    assert_eq!(ir.geometry.bodies.len(), 1);
+    assert_eq!(
+        ir.geometry.bodies[0].kind,
+        cadmpeg_ir::topology::BodyKind::Solid
+    );
+    assert_eq!(
+        ir.geometry.shells.len(),
+        2,
+        "shells={:#?}",
+        ir.geometry.shells
+    );
+    assert!(
+        ir.geometry
+            .shells
+            .iter()
+            .all(|shell| shell.unstated == Some(cadmpeg_ir::topology::Unstated::Members)),
+        "shells={:#?} faces={:#?} losses={:#?}",
+        ir.geometry.shells,
+        ir.geometry.faces,
+        result.report().losses
+    );
     assert_eq!(ir.geometry.faces.len(), 2);
     assert!(ir.geometry.faces.iter().any(|face| {
         matches!(

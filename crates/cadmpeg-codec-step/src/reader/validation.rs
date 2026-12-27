@@ -38,6 +38,7 @@ enum Stated {
     SheetCentroid([f64; 3]),
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct ValidationSources<'a> {
     pub(super) input: &'a [u8],
     pub(super) exchange: &'a Exchange,

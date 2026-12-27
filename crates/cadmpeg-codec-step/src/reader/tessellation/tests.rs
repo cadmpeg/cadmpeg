@@ -792,25 +792,29 @@ fn non_finite_tessellation_coordinates_omit_dependents_and_retain_source() {
 
 #[test]
 fn nested_repositioned_tessellation_overflow_drops_item_not_file() {
-    let result = decode_tessellation(
-        &[(
-            "#8=TESSELLATED_SHAPE_REPRESENTATION('complex mesh',(#7),#2);",
-            "#8=TESSELLATED_SHAPE_REPRESENTATION('complex mesh',(#90),#2);",
-        )],
+    let extra = format!(
         "#80=CARTESIAN_POINT('',(1.0E308,0.,0.));\n\
          #81=DIRECTION('',(0.,0.,1.));\n\
          #82=DIRECTION('',(1.,0.,0.));\n\
          #83=AXIS2_PLACEMENT_3D('',#80,#81,#82);\n\
          #90=(GEOMETRIC_REPRESENTATION_ITEM() REPOSITIONED_TESSELLATED_ITEM(#83) REPRESENTATION_ITEM('outer') TESSELLATED_GEOMETRIC_SET((#91)) TESSELLATED_ITEM());\n\
-         #91=(GEOMETRIC_REPRESENTATION_ITEM() REPOSITIONED_TESSELLATED_ITEM(#83) REPRESENTATION_ITEM('inner') TESSELLATED_GEOMETRIC_SET((#7)) TESSELLATED_ITEM());\n",
+         #91=(GEOMETRIC_REPRESENTATION_ITEM() REPOSITIONED_TESSELLATED_ITEM(#83) REPRESENTATION_ITEM('inner') TESSELLATED_GEOMETRIC_SET((#7)) TESSELLATED_ITEM());\n{}",
+        crate::test_support::exchange::product_chain(95, "nested", 8),
+    );
+    let result = decode_tessellation(
+        &[(
+            "#8=TESSELLATED_SHAPE_REPRESENTATION('complex mesh',(#7),#2);",
+            "#8=TESSELLATED_SHAPE_REPRESENTATION('complex mesh',(#90),#2);",
+        )],
+        &extra,
     );
     assert!(!result.ir().geometry.bodies.is_empty());
     assert!(
-        result
-            .report()
-            .losses
-            .iter()
-            .any(|loss| loss.message.contains("#91")),
+        has_loss(
+            &result.report().losses,
+            StepLossCode::TessellationPlacementUnresolved.kind(),
+            &["#91"],
+        ),
         "losses={:#?}",
         result.report().losses
     );
