@@ -1062,10 +1062,8 @@ fn surface_owned_body_components(
     unowned_face_ids: &BTreeSet<u32>,
 ) -> Option<OwnedBodyComponents> {
     use crate::surface::owners::SurfaceOwner;
-    let mut visible_row_counts = BTreeMap::<u32, usize>::new();
-    for row in &scan.surfaces.rows {
-        *visible_row_counts.entry(row.id).or_default() += 1;
-    }
+    let visible_rows =
+        cadmpeg_core::decode::unique_btree_index(scan.surfaces.rows.iter().map(|row| (row.id, ())));
     let mut owners = BTreeMap::<u32, Option<SurfaceOwner>>::new();
     for row in &scan.surfaces.row_owners {
         owners
@@ -1087,8 +1085,8 @@ fn surface_owned_body_components(
         .collect();
     let unique_datum_cylinders =
         crate::uniqueness::UniqueById::new(&scan.planes.datum_cylinders, |cylinder| cylinder.id);
-    let face_is_non_body_row = |face: u32| match visible_row_counts.get(&face).copied() {
-        Some(1) => matches!(
+    let face_is_non_body_row = |face: u32| match visible_rows.get(&face) {
+        Some(Some(())) => matches!(
             owners.get(&face).copied(),
             Some(Some(SurfaceOwner::Quilt(_)))
         ),
@@ -1133,10 +1131,7 @@ fn surface_owned_body_components(
             continue;
         }
         let faces = component.face_ids();
-        if faces
-            .iter()
-            .all(|face| !visible_row_counts.contains_key(face))
-        {
+        if faces.iter().all(|face| !visible_rows.contains_key(face)) {
             let retained = if faces.iter().all(|face| face_is_non_body_row(*face)) {
                 &mut non_body_faces
             } else {
@@ -1157,7 +1152,7 @@ fn surface_owned_body_components(
         let mut carrier_sources = BTreeSet::new();
         let mut body_owned_sources = BTreeSet::new();
         for face in &faces_to_own {
-            let row_face = if visible_row_counts.contains_key(face) {
+            let row_face = if visible_rows.contains_key(face) {
                 Some(*face)
             } else {
                 twin_partners.get(face).copied()
@@ -1180,10 +1175,9 @@ fn surface_owned_body_components(
                 None if inferred_wires && admitted_sources.is_empty() => continue,
                 None => return None,
             };
-            let (Some(1), Some(owner)) = (
-                visible_row_counts.get(&row_face).copied(),
-                owners.get(&row_face).copied(),
-            ) else {
+            let (Some(Some(())), Some(owner)) =
+                (visible_rows.get(&row_face), owners.get(&row_face).copied())
+            else {
                 return None;
             };
             match owner {
