@@ -3,6 +3,7 @@
 use super::decode_under_limits;
 use super::support::{install_definitions, static_definition};
 use crate::chunks::ArchiveVersion;
+use crate::loss::RhinoLossCode;
 use crate::test_support::test_dump::{
     instance_reference_payload, object_record_with_payload, point_payload, scan_with_objects,
     set_identity, transform, INSTANCE_REFERENCE_CLASS, MESH_CLASS, POINT_CLASS,
@@ -142,5 +143,11 @@ fn an_insert_places_the_geometry_beside_an_annotation_a_dimension_and_a_detail()
             [cadmpeg_ir::math::Point3::new(11.0, 2.0, 3.0)],
             "{class}"
         );
+        let unplaced = result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code == RhinoLossCode::ReferenceAnnotationNotPlaced.kind());
+        assert_eq!(unplaced.count(), 1, "{class}");
     }
 }
