@@ -101,7 +101,7 @@ impl DefinitionCatalog {
                         .as_ref()
                         .is_none_or(|expected| expected == *schema)
                 });
-            if let Some((schema, category)) = matches.next() {
+            if let Some(&(schema, category)) = matches.next() {
                 if matches.next().is_none() {
                     appearance.schema = Some(schema.to_owned());
                     appearance.category = category.map(str::to_owned);
