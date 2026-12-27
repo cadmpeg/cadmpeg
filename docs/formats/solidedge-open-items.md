@@ -919,7 +919,7 @@ bytes, operand entries and trailing value block.
 
 **Need.** Save a chamfer of each of the two types with one edge set, with two and with three, with a different reference face for each set.
 
-### DR-TODO. Close-corner wall selections and contour end controls
+### DR-5497. Close-corner wall selections and contour end controls
 
 **Question.** Which persistent references name both wall edges of a close
 corner, and which directions do the contour miter side codes select?
