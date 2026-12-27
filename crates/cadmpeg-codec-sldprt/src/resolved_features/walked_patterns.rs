@@ -2,10 +2,10 @@
 //! §2.3).
 
 use crate::sole::sole;
-use crate::stored::NATIVE_TO_IR;
+use crate::stored::millimetres;
 use std::collections::HashMap;
 
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
@@ -52,11 +52,7 @@ pub(crate) fn walked_circular(
         .collect::<Option<Vec<_>>>()
         .filter(|seeds| !seeds.is_empty());
     let axis = pattern.axis.and_then(|(tail, _)| {
-        let origin = FinitePoint3::new(Point3::new(
-            tail[1] * NATIVE_TO_IR,
-            tail[2] * NATIVE_TO_IR,
-            tail[3] * NATIVE_TO_IR,
-        ))?;
+        let origin = millimetres([tail[1], tail[2], tail[3]])?;
         let raw = Vector3::new(tail[4], tail[5], tail[6]);
         if (raw.dot(raw) - 1.0).abs() > EPS_UNIT_DIRECTION {
             return None;
