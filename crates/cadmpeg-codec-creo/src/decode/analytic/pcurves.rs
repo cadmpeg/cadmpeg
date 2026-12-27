@@ -18,15 +18,13 @@ use cadmpeg_ir::math::planar::circle;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::{AnnotationBuilder, Exactness};
+use cadmpeg_ir::AnnotationBuilder;
 
 use crate::container::ContainerScan;
 
-use super::super::native::annotate;
 use super::super::surfaces::intersection_resolve::{
     curve_contains_points, curve_contains_stored_sample,
 };
-
 use super::super::surfaces::intersections::carrier_intersection_curve;
 use super::carriers::{placed_carriers, surface_carrier};
 use super::edges::{
@@ -39,7 +37,6 @@ use super::pcurve_geometry::revolved_curve_pcurve;
 use super::planes::point_on_carrier;
 use super::stored_samples::{chart_point, paired_points, EPS_STORED_SAMPLE};
 use super::vertices::{finite_model_point, model_points_agree, model_points_agree_within};
-use crate::plane::PlaneEquation;
 use crate::vecmath::{dot, points_agree_within};
 
 macro_rules! require_some {
