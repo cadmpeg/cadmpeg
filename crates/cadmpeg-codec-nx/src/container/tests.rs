@@ -336,6 +336,34 @@ fn extref_record_rejects_declared_count_below_two() {
 }
 
 #[test]
+fn extref_record_parses_all_entries_when_declared_count_exceeds_two() {
+    let mut p = crate::test_support::test_streams::external_reference_stream();
+    // Build a second entry right after record 6's first entry (bytes 57..96).
+    let entry_1 = p[57..96].to_vec();
+    let mut entry_2 = entry_1.clone();
+    // Change entry 2's four id_slots to [1, 2, 3, 0].
+    for (slot_idx, slot) in [1_u32, 2, 3, 0].into_iter().enumerate() {
+        let start = 1 + slot_idx * 4;
+        entry_2[start..start + 4].copy_from_slice(&slot.to_le_bytes());
+    }
+    // Insert entry_2 before the closing marker byte at index 96 and bump declared_count 2 -> 3.
+    p[55..57].copy_from_slice(&3_u16.to_be_bytes());
+    p.splice(96..96, entry_2);
+    let records = super::parse_extref_records(&p);
+    assert_eq!(
+        records.len(),
+        2,
+        "must parse both entries of declared_count=3"
+    );
+    assert_eq!(records[0].entry_ordinal, 0);
+    assert_eq!(records[0].id_slots, [0, 1, 2, 3]);
+    assert_eq!(records[0].offset, 51);
+    assert_eq!(records[1].entry_ordinal, 1);
+    assert_eq!(records[1].id_slots, [1, 2, 3, 0]);
+    assert_eq!(records[1].offset, 90);
+}
+
+#[test]
 fn a_directory_path_holds_the_stream_names_of_an_embedded_ole_document() {
     let names = [
         "/Root/UG_PART/UG_PART",

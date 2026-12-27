@@ -1074,8 +1074,8 @@ fn int32_cdp2(
         }
         let code_bit_len = usize::try_from(read_u32(bytes, 5)?).ok()?;
         let code_byte_len = code_bit_len.div_ceil(32).checked_mul(4)?;
-        let code_words = bytes.get(9..9 + code_byte_len)?;
-        let mut cursor = 9 + code_byte_len;
+        let mut cursor = 9_usize.checked_add(code_byte_len)?;
+        let code_words = bytes.get(9..cursor)?;
         if codec == 1 {
             let values = if decode_values {
                 decode_bitlength(code_words, code_bit_len, value_count)?

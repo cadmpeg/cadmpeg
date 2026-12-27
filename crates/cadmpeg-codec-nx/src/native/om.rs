@@ -2550,6 +2550,9 @@ pub(super) struct ExternalReferenceIndexedRecord {
     id: String,
     /// Record type from the external-reference directory.
     record_id: u32,
+    /// Zero-based entry ordinal within the record (`0` for the first entry).
+    #[serde(skip)]
+    entry_ordinal: usize,
     /// Exact serialized record length.
     byte_len: u64,
     /// SHA-256 of the exact serialized record bytes.
@@ -2574,6 +2577,9 @@ pub(super) struct ExternalReferenceRecord {
     pub(super) id: String,
     /// Record type from the external-reference directory.
     record_id: u32,
+    /// Zero-based entry ordinal within the record (`0` for the first entry).
+    #[serde(skip)]
+    entry_ordinal: usize,
     /// Count declared before the four ID slots.
     declared_count: u16,
     /// Four uninterpreted little-endian ID slots.
@@ -2819,10 +2825,17 @@ pub(super) fn external_reference_records(
     let parsed = container.external_reference_records();
     let mut output = Vec::new();
     for (entry, record) in parsed {
-        let id = format!(
-            "nx:external-reference-record:{}#{}",
-            entry.name, record.record_id
-        );
+        let id = if record.entry_ordinal == 0 {
+            format!(
+                "nx:external-reference-record:{}#{}",
+                entry.name, record.record_id
+            )
+        } else {
+            format!(
+                "nx:external-reference-record:{}#{}-{}",
+                entry.name, record.record_id, record.entry_ordinal
+            )
+        };
         let entry_offset = entry.file_span().map_or(0, |(offset, _)| offset);
         let source_offset = entry_offset
             .checked_add(cadmpeg_core::decode::u64_from_index(record.offset))
@@ -2832,6 +2845,7 @@ pub(super) fn external_reference_records(
         output.push(ExternalReferenceRecord {
             id,
             record_id: record.record_id,
+            entry_ordinal: record.entry_ordinal,
             declared_count: record.declared_count,
             id_slots: record.id_slots,
             handles: record.handles,
@@ -2850,6 +2864,7 @@ pub(super) fn external_reference_indexed_records(
     let decoded_by_key = cadmpeg_core::decode::unique_index(
         decoded
             .iter()
+            .filter(|record| record.entry_ordinal == 0)
             .map(|record| ((record.source_entry.as_str(), record.record_id), record)),
     );
     let parsed = container.external_reference_indexed_records();

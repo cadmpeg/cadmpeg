@@ -466,7 +466,13 @@ fn attach_records(
     if model.is_empty() && !has_object_sections {
         return Ok(History::default());
     }
-    attach_rm_appearances(ir, model, annotations, losses)?;
+    attach_rm_appearances(
+        ir,
+        &model.om.rm_display_color_assignments,
+        &model.om.part_color_definitions,
+        annotations,
+        losses,
+    )?;
     let display_jt_tessellations = display_jt_tessellations(
         ctx,
         &DisplayJtTessellationInputs {
@@ -651,14 +657,14 @@ struct RmSourceColorBinding {
     source_offset: u64,
 }
 
-fn attach_rm_appearances(
+pub(super) fn attach_rm_appearances(
     ir: &mut CadIr,
-    model: &crate::native::model::NativeModel,
+    assignments: &[RmDisplayColorAssignment],
+    color_definitions: &[crate::native::om::PartColorDefinition],
     annotations: &mut AnnotationBuilder,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let (source_bindings, conflicts) =
-        resolve_rm_source_color_bindings_with_conflicts(&model.om.rm_display_color_assignments);
+    let (source_bindings, conflicts) = resolve_rm_source_color_bindings_with_conflicts(assignments);
     if conflicts != 0 {
         losses.push(NxLossCode::DisplayColorUnresolved.note(format!(
             "{conflicts} RMFastLoad source object(s) have conflicting display-color assignments and were withheld."
@@ -669,7 +675,7 @@ fn attach_rm_appearances(
     }
     let annotation_stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
     let mut appearances = BTreeMap::<String, AppearanceId>::new();
-    let definitions = index_last_by_id(&model.om.part_color_definitions, |d| d.id.as_str());
+    let definitions = index_last_by_id(color_definitions, |d| d.id.as_str());
     let mut missing_definitions = 0_usize;
     for binding in source_bindings {
         let Some(&definition) = definitions.get(binding.color_definition.as_str()) else {

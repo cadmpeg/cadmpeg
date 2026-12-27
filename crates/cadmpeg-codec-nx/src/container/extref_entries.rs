@@ -56,39 +56,55 @@ fn entry_prefix<'a>(view: &mut View<'a>) -> Option<([u32; 4], &'a [u8])> {
     Some((slots, handle_bytes))
 }
 
-pub(super) type FirstExtrefEntry<'a> = (u16, [u32; 4], &'a [u8], usize, usize);
-
-pub(super) fn first_entry(record: &[u8]) -> Option<FirstExtrefEntry<'_>> {
-    let mut view = View::over_retained(record);
-    let (declared_count, _) = record_header(&mut view)?;
-    let (slots, handle_bytes) = entry_prefix(&mut view)?;
-    let prefix_byte_len = view.position();
-    Some((
-        declared_count,
-        slots,
-        handle_bytes,
-        prefix_byte_len,
-        view.unread().len(),
-    ))
+pub(super) struct ParsedExtrefEntry<'a> {
+    pub(super) entry_offset: usize,
+    pub(super) id_slots: [u32; 4],
+    pub(super) handle_bytes: &'a [u8],
+    pub(super) prefix_byte_len: usize,
+    pub(super) tail_byte_len: usize,
 }
 
-pub(super) fn record_entries(record: &[u8]) -> Option<Vec<[u32; 4]>> {
+pub(super) fn parse_record(record: &[u8]) -> Option<(u16, Vec<ParsedExtrefEntry<'_>>)> {
     let mut view = View::over_retained(record);
-    let (_, declared) = record_header(&mut view)?;
+    let (declared_count, declared) = record_header(&mut view)?;
     let bounded = view.counted(u64::try_from(declared).ok()?, handle_set::LEN)?;
     let mut entries = Vec::with_capacity(bounded.get());
-    for _ in 0..declared {
-        let (slots, _) = entry_prefix(&mut view)?;
+    for entry_ordinal in 0..declared {
+        let entry_start = view.position();
+        let entry_offset = if entry_ordinal == 0 {
+            0
+        } else {
+            entry_start.checked_sub(handle_set::MARKER_A)?
+        };
+        let (id_slots, handle_bytes) = entry_prefix(&mut view)?;
+        let tail_start = view.position();
         while let Some(&lead) = view.unread().first() {
             if lead == ENTRY_MARKER {
                 break;
             }
             view.skip(tail_token_len(lead)?)?;
         }
-        entries.push(slots);
+        let tail_end = view.position();
+        entries.push(ParsedExtrefEntry {
+            entry_offset,
+            id_slots,
+            handle_bytes,
+            prefix_byte_len: tail_start.checked_sub(entry_offset)?,
+            tail_byte_len: tail_end.checked_sub(tail_start)?,
+        });
     }
     match view.unread() {
-        [] | [ENTRY_MARKER] => Some(entries),
+        [] | [ENTRY_MARKER] => Some((declared_count, entries)),
         _ => None,
     }
+}
+
+pub(super) fn record_entries(record: &[u8]) -> Option<Vec<[u32; 4]>> {
+    Some(
+        parse_record(record)?
+            .1
+            .into_iter()
+            .map(|entry| entry.id_slots)
+            .collect(),
+    )
 }

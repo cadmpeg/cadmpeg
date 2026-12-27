@@ -779,6 +779,43 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                     )
                     .unwrap()
                 );
+                // B:D07/nx-cylindrical-face-extraction#2: chamfer cone inner circle
+                // differing from bore radius by roundoff within linear_tolerance still matches.
+                let mut inner_roundoff = chamfered.clone();
+                for curve in &mut inner_roundoff.geometry.curves {
+                    if !curve.id.as_str().contains("#cone-curve-") {
+                        continue;
+                    }
+                    let CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)) =
+                        &mut curve.geometry
+                    else {
+                        continue;
+                    };
+                    if (circle.radius().get() - 2.55).abs() < 1.0e-6 {
+                        let center = circle.center().get();
+                        let axis = circle.frame().axis().as_raw();
+                        let ref_dir = circle.frame().reference().as_raw();
+                        *circle = cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+                            center,
+                            *axis,
+                            *ref_dir,
+                            circle.radius().get() + 1.0e-15,
+                        )
+                        .unwrap();
+                    }
+                }
+                assert_eq!(
+                    simple_hole_chamfers(
+                        default_ctx,
+                        &HoleGeometry::new(&inner_roundoff),
+                        &templates,
+                        &outputs
+                    )
+                    .unwrap()
+                    .len(),
+                    2,
+                    "chamfer cone inner circle differing by 1e-15 must match bore radius"
+                );
                 let mut sheet = chamfered.clone();
                 sheet.geometry.bodies[0].kind = BodyKind::Sheet;
                 assert!(simple_hole_chamfers(

@@ -984,8 +984,8 @@ impl NativeModel {
         );
         let feature_input_block_identity_groups =
             feature_input_block_identity_groups(&feature_input_blocks);
-        let display_jt_indices = display_jt_indices(ctx, container)?;
         let mut display_jt_unread = DisplayJtUnreadReasons::default();
+        let display_jt_indices = display_jt_indices(ctx, container, &mut display_jt_unread)?;
         let display_jt_documents =
             display_jt_documents(ctx, container, &display_jt_indices, &mut display_jt_unread)?;
         let mut jt_inflations = super::display_jt::DisplayJtInflations::default();
@@ -996,16 +996,25 @@ impl NativeModel {
             &display_jt_documents,
             &mut display_jt_unread,
         )?;
-        let display_jt_shape_lod_elements =
-            display_jt_shape_lod_elements(ctx, container, &display_jt_segments)?;
-        let display_jt_tri_strip_lod_headers =
-            display_jt_tri_strip_lod_headers(ctx, container, &display_jt_shape_lod_elements)?;
+        let display_jt_shape_lod_elements = display_jt_shape_lod_elements(
+            ctx,
+            container,
+            &display_jt_segments,
+            &mut display_jt_unread,
+        )?;
+        let display_jt_tri_strip_lod_headers = display_jt_tri_strip_lod_headers(
+            ctx,
+            container,
+            &display_jt_shape_lod_elements,
+            &mut display_jt_unread,
+        )?;
         let jt_work_bound = ArithmeticWorkBound::default();
         let display_jt_initial_face_degree_symbols = display_jt_initial_face_degree_symbols(
             ctx,
             &jt_work_bound,
             container,
             &display_jt_shape_lod_elements,
+            &mut display_jt_unread,
         )?;
         let DisplayJtTopologyArrays {
             sequences: display_jt_topology_packet_sequences,
@@ -1017,12 +1026,14 @@ impl NativeModel {
             container,
             &display_jt_shape_lod_elements,
             &display_jt_initial_face_degree_symbols,
+            &mut display_jt_unread,
         )?;
         let display_jt_vertex_coordinates = display_jt_vertex_coordinates(
             ctx,
             &jt_work_bound,
             container,
             &display_jt_coordinate_array_headers,
+            &mut display_jt_unread,
         )?;
         let display_jt_vertex_normals = display_jt_vertex_normals(
             ctx,
@@ -1031,6 +1042,7 @@ impl NativeModel {
             &display_jt_vertex_records_headers,
             &display_jt_coordinate_array_headers,
             &display_jt_vertex_coordinates,
+            &mut display_jt_unread,
         )?;
         let display_jt_vertex_colors = display_jt_vertex_colors(
             ctx,
@@ -1039,7 +1051,7 @@ impl NativeModel {
             &display_jt_vertex_records_headers,
             &display_jt_coordinate_array_headers,
             &display_jt_vertex_coordinates,
-            &display_jt_vertex_normals,
+            (&display_jt_vertex_normals, &mut display_jt_unread),
         )?;
         let display_jt_vertex_texture_coordinates = display_jt_vertex_texture_coordinates(
             ctx,
@@ -1052,6 +1064,7 @@ impl NativeModel {
                 normals: &display_jt_vertex_normals,
                 colors: &display_jt_vertex_colors,
             },
+            &mut display_jt_unread,
         )?;
         let display_jt_vertex_flags = display_jt_vertex_flags(
             ctx,
@@ -1065,11 +1078,13 @@ impl NativeModel {
                 colors: &display_jt_vertex_colors,
                 texture_coordinates: &display_jt_vertex_texture_coordinates,
             },
+            &mut display_jt_unread,
         )?;
         let display_jt_polygon_meshes = display_jt_polygon_meshes(
             ctx,
             &display_jt_topology_packet_sequences,
             &display_jt_coordinate_array_headers,
+            &mut display_jt_unread,
         )?;
         let (display_jt_compressed_elements, display_jt_compressed_element_sequences) =
             display_jt_compressed_element_sequences(
@@ -1077,18 +1092,21 @@ impl NativeModel {
                 ctx,
                 container,
                 &display_jt_segments,
+                &mut display_jt_unread,
             )?;
         let display_jt_string_property_atoms = display_jt_string_property_atoms(
             &mut jt_inflations,
             ctx,
             container,
             &display_jt_segments,
+            &mut display_jt_unread,
         )?;
         let display_jt_shape_lod_bindings = display_jt_shape_lod_bindings(
             &mut jt_inflations,
             ctx,
             container,
             &display_jt_segments,
+            &mut display_jt_unread,
         )?;
         let display_jt_base_node_data = display_jt_base_node_data(
             &mut jt_inflations,
@@ -1096,6 +1114,7 @@ impl NativeModel {
             container,
             &display_jt_segments,
             &display_jt_documents,
+            &mut display_jt_unread,
         )?;
         let display_jt_group_node_data = display_jt_group_node_data(
             &mut jt_inflations,
@@ -1103,6 +1122,7 @@ impl NativeModel {
             container,
             &display_jt_segments,
             &display_jt_documents,
+            &mut display_jt_unread,
         )?;
         let display_jt_instance_nodes = display_jt_instance_nodes(
             &mut jt_inflations,
@@ -1110,6 +1130,7 @@ impl NativeModel {
             container,
             &display_jt_segments,
             &display_jt_documents,
+            &mut display_jt_unread,
         )?;
         let display_jt_geometric_transform_attributes = display_jt_geometric_transform_attributes(
             &mut jt_inflations,
@@ -1117,6 +1138,7 @@ impl NativeModel {
             container,
             &display_jt_segments,
             &display_jt_documents,
+            &mut display_jt_unread,
         )?;
         let display_jt_material_attributes = display_jt_material_attributes(
             &mut jt_inflations,
@@ -1124,6 +1146,7 @@ impl NativeModel {
             container,
             &display_jt_segments,
             &display_jt_documents,
+            &mut display_jt_unread,
         )?;
         let display_jt_partition_nodes = display_jt_partition_nodes(
             &mut jt_inflations,
@@ -1131,6 +1154,7 @@ impl NativeModel {
             container,
             &display_jt_segments,
             &display_jt_documents,
+            &mut display_jt_unread,
         )?;
         let display_jt_range_lod_nodes = display_jt_range_lod_nodes(
             &mut jt_inflations,
@@ -1138,6 +1162,7 @@ impl NativeModel {
             container,
             &display_jt_segments,
             &display_jt_documents,
+            &mut display_jt_unread,
         )?;
         let display_jt_tri_strip_shape_nodes = display_jt_tri_strip_shape_nodes(
             &mut jt_inflations,
@@ -1145,6 +1170,7 @@ impl NativeModel {
             container,
             &display_jt_segments,
             &display_jt_documents,
+            &mut display_jt_unread,
         )?;
         drop(jt_inflations);
         let feature_datum_csys_constructions =

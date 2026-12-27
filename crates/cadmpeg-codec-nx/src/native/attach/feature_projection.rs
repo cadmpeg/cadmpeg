@@ -13,6 +13,7 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{AxisValue, FrameValue, PlaneValue};
 use cadmpeg_ir::document::{CadIr, ProceduralOwners};
+use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
@@ -29,7 +30,7 @@ use cadmpeg_ir::topology::{
 };
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::Tolerances;
-use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
+use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3, UnitVector3};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) struct SolidBodyIndex<'a> {
@@ -231,10 +232,6 @@ fn last_surfaces(surfaces: &[Surface]) -> BTreeMap<&SurfaceId, &Surface> {
         .iter()
         .map(|surface| (&surface.id, surface))
         .collect()
-}
-
-fn axes_parallel(first: Vector3, second: Vector3, angular_tolerance: f64) -> bool {
-    first.cross(second).norm().atan2(first.dot(second).abs()) <= angular_tolerance
 }
 
 pub(super) fn selection_indices_native(indices: impl Iterator<Item = u32>) -> String {
@@ -610,19 +607,22 @@ pub(super) fn block_placement(
             continue;
         };
         let origin = plane_surface.origin().get();
+        let origin_vec = Vector3::new(origin.x, origin.y, origin.z);
         let normal = canonical_normal(*plane_surface.frame().axis(), angular_tolerance)?;
-        let offset = normal.dot(Vector3::new(origin.x, origin.y, origin.z));
+        let normal_unit = UnitVector3::normalized(normal)?;
 
-        let existing = bands
-            .iter_mut()
-            .find(|band| axes_parallel(band.normal, normal, angular_tolerance));
+        let existing = bands.iter_mut().find(|band| {
+            UnitVector3::normalized(band.normal)
+                .and_then(|b| parallel::directions(b, normal_unit, angular_tolerance.sin()))
+                .is_some()
+        });
 
         if let Some(band) = existing {
-            band.offsets.push(offset);
+            band.offsets.push(band.normal.dot(origin_vec));
         } else {
             bands.push(PlaneBand {
                 normal,
-                offsets: vec![offset],
+                offsets: vec![normal.dot(origin_vec)],
             });
         }
     }
@@ -1748,7 +1748,12 @@ pub(super) fn circular_loop_geometry(
         let axis = canonical_axis(*axis, angular_tolerance)?;
         if let Some((previous_center, previous_axis, previous_radius)) = witness {
             if (radius - previous_radius).abs() > linear_tolerance
-                || !axes_parallel(axis, previous_axis, angular_tolerance)
+                || parallel::directions(
+                    UnitVector3::normalized(axis)?,
+                    UnitVector3::normalized(previous_axis)?,
+                    angular_tolerance.sin(),
+                )
+                .is_none()
                 || Vector3::new(
                     center.x - previous_center.x,
                     center.y - previous_center.y,
@@ -1817,7 +1822,12 @@ pub(super) fn cylindrical_face_witnesses(
             let (center, circle_axis, circle_radius) =
                 circular_loop_geometry(carriers, loop_id, linear_tolerance, angular_tolerance)?;
             if (circle_radius - radius).abs() > linear_tolerance
-                || !axes_parallel(axis, circle_axis, angular_tolerance)
+                || parallel::directions(
+                    UnitVector3::normalized(axis)?,
+                    UnitVector3::normalized(circle_axis)?,
+                    angular_tolerance.sin(),
+                )
+                .is_none()
                 || Vector3::new(
                     center.x - origin.x,
                     center.y - origin.y,
@@ -1892,7 +1902,10 @@ pub(super) fn plane_annulus_witness(
         let Some(normal) = canonical_axis(*normal, angular_tolerance) else {
             continue;
         };
-        if !axes_parallel(normal, axis, angular_tolerance)
+        if UnitVector3::normalized(normal)
+            .zip(UnitVector3::normalized(axis))
+            .and_then(|(a, b)| parallel::directions(a, b, angular_tolerance.sin()))
+            .is_none()
             || (Vector3::new(
                 origin.x - line_origin.x,
                 origin.y - line_origin.y,
@@ -1917,7 +1930,10 @@ pub(super) fn plane_annulus_witness(
                 valid = false;
                 break;
             };
-            if !axes_parallel(circle_axis, normal, angular_tolerance)
+            if UnitVector3::normalized(circle_axis)
+                .zip(UnitVector3::normalized(normal))
+                .and_then(|(a, b)| parallel::directions(a, b, angular_tolerance.sin()))
+                .is_none()
                 || (Vector3::new(
                     center.x - origin.x,
                     center.y - origin.y,
@@ -1988,7 +2004,10 @@ pub(super) fn counterbore_cylinders(
                 (second, first)
             };
             if large.radius - small.radius <= linear_tolerance
-                || !axes_parallel(small.axis, large.axis, angular_tolerance)
+                || UnitVector3::normalized(small.axis)
+                    .zip(UnitVector3::normalized(large.axis))
+                    .and_then(|(a, b)| parallel::directions(a, b, angular_tolerance.sin()))
+                    .is_none()
                 || Vector3::new(
                     large.line_origin.x - small.line_origin.x,
                     large.line_origin.y - small.line_origin.y,
@@ -2122,8 +2141,18 @@ fn blind_bore_cylinder(
                 continue;
             };
             if (circle_radius - cylinder.radius).abs() > linear_tolerance
-                || !axes_parallel(circle_axis, normal, angular_tolerance)
-                || !axes_parallel(normal, cylinder.axis, angular_tolerance)
+                || parallel::directions(
+                    UnitVector3::normalized(circle_axis)?,
+                    UnitVector3::normalized(normal)?,
+                    angular_tolerance.sin(),
+                )
+                .is_none()
+                || parallel::directions(
+                    UnitVector3::normalized(normal)?,
+                    UnitVector3::normalized(cylinder.axis)?,
+                    angular_tolerance.sin(),
+                )
+                .is_none()
                 || Vector3::new(
                     center.x - cylinder.line_origin.x,
                     center.y - cylinder.line_origin.y,
@@ -2287,7 +2316,11 @@ pub(super) fn simple_hole_chamfers(
             for (ordinal, bore) in bores.iter().enumerate() {
                 let bore_origin = bore.line_origin;
                 let bore_axis = bore.axis;
-                if !axes_parallel(*axis, bore_axis, angular_tolerance) {
+                if UnitVector3::normalized(*axis)
+                    .zip(UnitVector3::normalized(bore_axis))
+                    .and_then(|(a, b)| parallel::directions(a, b, angular_tolerance.sin()))
+                    .is_none()
+                {
                     continue;
                 }
                 let delta = Vector3::new(

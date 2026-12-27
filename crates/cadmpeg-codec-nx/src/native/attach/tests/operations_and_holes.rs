@@ -647,6 +647,41 @@ fn nx_block_placement_requires_native_dimensions_and_unique_axes() {
             placement(&ir, dimensions, std::slice::from_ref(&output)),
             Some(cadmpeg_ir::transform::Transform::identity())
         );
+
+        // Two opposite faces whose normals straddle canonical_normal's threshold
+        // receive opposite signs (+n and -n). Offsets must both use the band normal.
+        let mut straddling = ir.clone();
+        straddling.tolerances.angular = cadmpeg_ir::scalar::PositiveAngle::new(1.0e-10).unwrap();
+        let y_planes = straddling
+            .geometry
+            .surfaces
+            .iter_mut()
+            .filter_map(|surface| {
+                let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) =
+                    &mut surface.geometry
+                else {
+                    return None;
+                };
+                (plane.frame().axis().as_raw().y.abs() > 0.5).then_some(plane)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(y_planes.len(), 2);
+        let y_specs = [
+            (10.0_f64, Vector3::new(1.0001e-10, -1.0, 0.0)),
+            (30.0_f64, Vector3::new(0.9999e-10, -1.0, 0.0)),
+        ];
+        for (plane, (y_coord, normal)) in y_planes.into_iter().zip(y_specs) {
+            *plane = cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                cadmpeg_ir::math::Point3::new(0.0, y_coord, 0.0),
+                normal,
+                Vector3::new(0.0, 0.0, 1.0),
+            )
+            .unwrap();
+        }
+        assert!(
+            placement(&straddling, dimensions, std::slice::from_ref(&output)).is_some(),
+            "opposite faces straddling canonical_normal threshold must produce valid band extent"
+        );
         assert_eq!(
             block(&ir, dimensions, &[]),
             Some((output.clone(), cadmpeg_ir::transform::Transform::identity()))

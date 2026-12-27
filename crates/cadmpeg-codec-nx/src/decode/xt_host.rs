@@ -75,6 +75,7 @@ pub(super) struct NxXtHost<'a, 'scan> {
     body_colors: BTreeMap<BodyId, Color>,
     face_colors: BTreeMap<FaceId, Option<Color>>,
     selection_applied: bool,
+    pruned_streams: bool,
     carriers_unpruned: bool,
     attributes: Vec<StreamAttributes>,
     groups: Vec<StreamGroups>,
@@ -105,6 +106,7 @@ impl<'a, 'scan> NxXtHost<'a, 'scan> {
             body_colors: BTreeMap::new(),
             face_colors: BTreeMap::new(),
             selection_applied: false,
+            pruned_streams: false,
             carriers_unpruned: false,
             attributes: Vec::new(),
             groups: Vec::new(),
@@ -200,7 +202,13 @@ impl<'a, 'scan> NxXtHost<'a, 'scan> {
                 live.insert(stream.ordinal);
             }
         }
-        let groups = std::mem::take(&mut self.groups);
+        let (groups, withheld_groups): (Vec<_>, Vec<_>) = if self.pruned_streams {
+            std::mem::take(&mut self.groups)
+                .into_iter()
+                .partition(|stream| live.contains(&stream.ordinal))
+        } else {
+            (std::mem::take(&mut self.groups), Vec::new())
+        };
         let labels: BTreeMap<usize, String> = live
             .iter()
             .copied()
@@ -230,6 +238,12 @@ impl<'a, 'scan> NxXtHost<'a, 'scan> {
         attach_groups(ir, NX_PROFILES, &labels, groups, &BTreeMap::new())?;
         self.attach_losses
             .extend(crate::loss::attribute_fact_losses(&unresolved));
+        if !withheld_groups.is_empty() {
+            self.attach_losses.push(NxLossCode::AttributeRecordUnresolved.note(format!(
+                "Withheld Parasolid GROUP records from {} stream(s) whose bodies were pruned by active-body selection.",
+                withheld_groups.len()
+            )));
+        }
         Ok(())
     }
 }
@@ -407,6 +421,7 @@ impl XtHostHooks for NxXtHost<'_, '_> {
         if !membership_selection {
             let withheld = withhold_plain_history_images(ir, &self.scan.streams);
             if withheld != 0 {
+                self.pruned_streams = true;
                 self.carriers_unpruned = true;
                 self.selection_losses
                     .push(NxLossCode::PlainHistoryImagesWithheld.note(format!(
@@ -426,6 +441,7 @@ impl XtHostHooks for NxXtHost<'_, '_> {
             );
         }
         self.selection_applied = applied;
+        self.pruned_streams |= applied;
         self.carriers_unpruned |= applied;
         Ok(())
     }

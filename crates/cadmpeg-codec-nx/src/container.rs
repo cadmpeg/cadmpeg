@@ -746,6 +746,7 @@ const PART_EXTERNAL_REFERENCES: &str = "/Root/UG_PART/ExternalReferences";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ExtrefRecord {
     pub(crate) record_id: u32,
+    pub(crate) entry_ordinal: usize,
     pub(crate) offset: usize,
     pub(crate) declared_count: u16,
     pub(crate) id_slots: [u32; 4],
@@ -854,22 +855,28 @@ fn parse_extref_records(payload: &[u8]) -> Vec<ExtrefRecord> {
         .filter_map(|record| {
             let end = record.offset.checked_add(record.byte_len)?;
             let bytes = payload.get(record.offset..end)?;
-            let (declared_count, id_slots, handle_bytes, _prefix_len, tail_byte_len) =
-                extref_entries::first_entry(bytes)?;
-            let mut handles = Vec::new();
-            for token in handle_bytes.as_chunks::<5>().0 {
-                handles.push(View::u32_be_at(token, 1)?);
+            let (declared_count, entries) = extref_entries::parse_record(bytes)?;
+            let mut out = Vec::with_capacity(entries.len());
+            for (entry_ordinal, entry) in entries.into_iter().enumerate() {
+                let mut handles = Vec::new();
+                for token in entry.handle_bytes.as_chunks::<5>().0 {
+                    handles.push(View::u32_be_at(token, 1)?);
+                }
+                let handles = ExtrefHandles::new(handles).ok()?;
+                let offset = record.offset.checked_add(entry.entry_offset)?;
+                out.push(ExtrefRecord {
+                    record_id: record.record_id,
+                    entry_ordinal,
+                    offset,
+                    declared_count,
+                    id_slots: entry.id_slots,
+                    handles,
+                    tail_byte_len: entry.tail_byte_len,
+                });
             }
-            let handles = ExtrefHandles::new(handles).ok()?;
-            Some(ExtrefRecord {
-                record_id: record.record_id,
-                offset: record.offset,
-                declared_count,
-                id_slots,
-                handles,
-                tail_byte_len,
-            })
+            Some(out)
         })
+        .flatten()
         .collect()
 }
 
