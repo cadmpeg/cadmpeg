@@ -318,14 +318,16 @@ parameter-space B-curve?
 
 **Known.** `parasolid.md` §6.4 gives the SP_CURVE and TRIMMED_CURVE records.
 Such a trim interval can leave the knot domain by more than `1e-6` of the
-domain width. The decoder continues the end span as its line to the interval
+domain width. Where whole domain widths move that of a ring EDGE into the domain
+and its moved ends are `point_1` and `point_2`, it states the moved interval.
+For any other interval the decoder continues the end span as its line to the interval
 end. It restates the B-curve with one new end knot pair and one new end pole
 on that line at each extended end, keeps every serialized knot and pole, and
 covers every trim interval that references the B-curve.
 
-**Need.** A tolerant edge with a linear pcurve whose trim interval leaves the
-knot domain, transmitted with and without the pcurve cache. Compare the
-model-space edge ends with the extended end span of the pcurve.
+**Need.** A tolerant edge with a linear pcurve whose trim interval crosses an
+end of the knot domain, transmitted with and without the pcurve cache. Compare
+the model-space edge ends with the extended end span of the pcurve.
 
 **Conflict.** None.
 

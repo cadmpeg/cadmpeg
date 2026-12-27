@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Assembly presentation records.
 
-use std::cell::LazyCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::{json, CodecError};
@@ -17,8 +16,8 @@ use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{PickTarget, Picked, StepRef, Witness};
 use cadmpeg_ir::display::{DisplayIndex, Look};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::Surface;
-use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId, SurfaceId};
+use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::products::{NestedOverride, Presence, ProductDefinition};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
@@ -486,6 +485,7 @@ pub(super) fn joint_record(
     let flip = joint.opposed(&placement) != Some(true);
     let mut record = json!({"id": id, "name": name, "a": a?, "b": b?, "flip": flip});
     let mut unwritten = joint.native_options.clone();
+    let mut unwritten_limits = 0_usize;
     match &joint.kind {
         JointKind::Parallel => record["kind"] = json!("parallel"),
         JointKind::Perpendicular => record["kind"] = json!("perpendicular"),
@@ -539,22 +539,19 @@ pub(super) fn joint_record(
                 Some(Dimension::Literal(v)) => v.get(),
                 _ => return Err(bound()),
             };
-            let mut ranges = limits
-                .iter()
-                .map(|limit| limit_record(limit, along, angle))
-                .collect::<Option<BTreeMap<_, _>>>()
-                .ok_or_else(|| {
-                    refuse("has a limit without two literal ends, which has no record")
-                })?;
+            let mut ranges = BTreeMap::new();
+            for limit in limits {
+                match limit_record(limit, along, angle) {
+                    Some((freedom, range)) if freedoms.contains(&freedom) => {
+                        ranges.insert(freedom, range);
+                    }
+                    _ => unwritten_limits += 1,
+                }
+            }
             let limits: Vec<_> = freedoms
                 .iter()
                 .map(|freedom| ranges.remove(freedom).unwrap_or(Value::Null))
                 .collect();
-            if !ranges.is_empty() {
-                return Err(refuse(
-                    "limits a motion that it does not leave, which has no record",
-                ));
-            }
             record["kind"] = json!(kind);
             record["offset_xy"] = json!([length(&offset.x)?, length(&offset.y)?]);
             record["offset"] = json!(along);
@@ -571,11 +568,14 @@ pub(super) fn joint_record(
         }
         _ => return Err(refuse("is of a kind that has no record")),
     }
-    let loss = (!unwritten.is_empty()).then(|| {
-        let options: Vec<_> = unwritten.keys().map(CodecName::as_str).collect();
+    let loss = (!unwritten.is_empty() || unwritten_limits > 0).then(|| {
+        let mut omitted: Vec<_> = unwritten.keys().map(CodecName::to_string).collect();
+        if unwritten_limits > 0 {
+            omitted.push(format!("{unwritten_limits} limits"));
+        }
         SolidcraftLossCode::WriterJointOptionOmitted.note(format!(
-            "The writer omits the options {} of joint {name}. No joint record states them.",
-            options.join(", ")
+            "The writer omits {} of joint {name}. No joint record states them.",
+            omitted.join(", ")
         ))
     });
     Ok((record, loss))
@@ -625,10 +625,7 @@ pub(super) fn appearances(ir: &CadIr, lineage: &Lineage) -> Appearances {
             None => omitted.push(body.id.as_str()),
         }
     }
-    let surfaces = LazyCell::new(|| -> BTreeMap<_, _> {
-        let surfaces = ir.geometry.surfaces.iter();
-        surfaces.map(|surface| (&surface.id, surface)).collect()
-    });
+    let records = TopologyRecords::new(&ir.geometry);
     let mut faces = Vec::new();
     for face in &ir.geometry.faces {
         let bound = display.bindings(&face.id);
@@ -637,7 +634,7 @@ pub(super) fn appearances(ir: &CadIr, lineage: &Lineage) -> Appearances {
         let Some(look) = display.stated(&face.id).and_then(|look| look_record(&look)) else {
             continue;
         };
-        match named_face(ir, lineage, &surfaces, face) {
+        match named_face(ir, lineage, &records, face) {
             Some(named) => faces.push(
                 json!({"body": named.body, "point": named.point, "name": named.name, "look": look}),
             ),
@@ -679,7 +676,7 @@ pub(super) fn appearances(ir: &CadIr, lineage: &Lineage) -> Appearances {
 fn named_face(
     ir: &CadIr,
     lineage: &Lineage,
-    surfaces: &BTreeMap<&SurfaceId, &Surface>,
+    records: &TopologyRecords<'_>,
     face: &Face,
 ) -> Option<ResolvedFace> {
     let entry = ir
@@ -688,7 +685,7 @@ fn named_face(
         .entries()
         .get(&EntityRef::Face(face.id.clone()))?;
     let mut pick = Picked::new(PickTarget::Entity(entry.name.clone()?));
-    let surface = surfaces.get(&face.surface)?;
+    let surface = records.surfaces(face.surface.as_str())?;
     pick.witness = Some(Witness::of_face(face, &surface.geometry));
     super::references::resolve_face(ir, lineage, &pick, None).ok()
 }

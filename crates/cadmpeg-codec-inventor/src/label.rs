@@ -2,7 +2,9 @@
 //! Feature labels: the name, the class, and the participants of a feature,
 //! and the linked header that joins a label to its owner.
 
-use cadmpeg_core::decode::{DecodeContext, View};
+use std::collections::HashMap;
+
+use cadmpeg_core::decode::{unique_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::native::bytes::NativeBytes;
 use serde::{Deserialize, Serialize};
@@ -235,6 +237,17 @@ pub(crate) fn parse_label(
 }
 
 pub(crate) type PmDcFeatureLabel = Located<PmDcFeatureLabelPayload>;
+
+/// The labels by segment token and ordinal of the record that owns them; `None`
+/// where a record owns two.
+pub(crate) fn labels_by_owner(
+    labels: &[PmDcFeatureLabel],
+) -> HashMap<(&str, u32), Option<&PmDcFeatureLabel>> {
+    unique_index(labels.iter().filter_map(|label| {
+        let owner = label.header.owner.record_ordinal()?;
+        Some(((label.identity.segment_token.as_str(), owner), label))
+    }))
+}
 
 impl RecordPayload for PmDcFeatureLabelPayload {
     const KIND: &'static str = "feature-label";

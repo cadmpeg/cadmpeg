@@ -131,7 +131,7 @@ fn path_keys(path: &[u8]) -> Option<Vec<DesignOccurrenceKey>> {
     let mut at = count_at + 4;
     let mut keys = Vec::new();
     for _ in 0..count {
-        let (key, after) = occurrence_key_text(path, at).ok().flatten()?;
+        let (key, after) = occurrence_key_text(path, at)?;
         keys.push(key);
         at = after;
     }

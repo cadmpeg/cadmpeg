@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use super::cell_content::formula::{Origin, Path};
 use super::is_spreadsheet;
 use crate::native::{ObjectRecord, PropertyRecord};
+use crate::property_type::{link_form, LinkForm};
 
 pub(crate) struct Names<'a> {
     by_id: HashMap<&'a str, &'a ObjectRecord>,
@@ -118,14 +119,8 @@ impl<'a> Names<'a> {
         name: &str,
     ) -> Option<(&'a PropertyRecord, &'a ObjectRecord)> {
         let property = self.property(object, name)?;
-        let single = matches!(
-            property.type_name.as_str(),
-            "App::PropertyLink"
-                | "App::PropertyLinkChild"
-                | "App::PropertyLinkGlobal"
-                | "App::PropertyLinkHidden"
-                | "App::PropertyXLink"
-        );
+        let single = property.type_name == "App::PropertyXLink"
+            || link_form(&property.type_name) == Some(LinkForm::Link);
         if !single || refused(property) {
             return None;
         }
@@ -159,19 +154,13 @@ impl<'a> Named<'a, '_> {
 pub(crate) fn refused(property: &PropertyRecord) -> bool {
     property.values().iter().any(|value| {
         let empty = |key: &str| value.attributes.get(key).is_some_and(String::is_empty);
-        match (property.type_name.as_str(), value.tag.as_str()) {
-            ("App::PropertyXLink", "XLink") => {
+        match value.tag.as_str() {
+            "XLink" if property.type_name == "App::PropertyXLink" => {
                 empty("name")
                     || value.attributes.contains_key("sub")
                     || value.attributes.contains_key("count")
             }
-            (
-                "App::PropertyLink"
-                | "App::PropertyLinkChild"
-                | "App::PropertyLinkGlobal"
-                | "App::PropertyLinkHidden",
-                "Link",
-            ) => empty("value"),
+            "Link" if link_form(&property.type_name) == Some(LinkForm::Link) => empty("value"),
             _ => false,
         }
     })

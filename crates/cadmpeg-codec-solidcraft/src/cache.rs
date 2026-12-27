@@ -30,7 +30,7 @@ use cadmpeg_ir::design::evaluation::{
     BaseChain, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
 use cadmpeg_ir::design::ids::EvaluationId;
-use cadmpeg_ir::design::names::{GenerationRole, NameEntry, NameKind, TopoName};
+use cadmpeg_ir::design::names::{NameEntry, TopoName};
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position, RecordRef};
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::ids::{BodyId, IdentityKey, ProductDefinitionId};
@@ -598,13 +598,7 @@ pub(crate) fn decode_evaluations(
                             next_names.insert(
                                 EntityRef::Body(id),
                                 NameEntry {
-                                    name: Some(TopoName::Generated {
-                                        kind: NameKind::Body,
-                                        feature: maker_id,
-                                        role: Some(GenerationRole::Body),
-                                        generator: None,
-                                        index: Some(*index),
-                                    }),
+                                    name: Some(TopoName::made_body(maker_id, Some(*index))),
                                     ..NameEntry::new()
                                 },
                             );

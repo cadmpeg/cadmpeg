@@ -12,6 +12,7 @@ use cadmpeg_container::compound::{
 };
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Confidence;
 use cadmpeg_ir::report::loss::LossNote;
@@ -102,18 +103,14 @@ pub(crate) struct DocStreams<'s, 'a> {
     opened: Rc<RefCell<BTreeSet<CompoundStreamId>>>,
 }
 
-fn readable<'a>(
+fn open_stream<'a>(
     ctx: &DecodeContext<'a>,
     snapshot: &CompoundSnapshot<'a>,
     opened: &RefCell<BTreeSet<CompoundStreamId>>,
     entry: &CompoundStreamEntry,
 ) -> Result<Option<View<'a>>, CodecError> {
     opened.borrow_mut().insert(entry.id());
-    match snapshot.open(ctx, entry) {
-        Ok(stream) => Ok(Some(stream)),
-        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
-        Err(_) => Ok(None),
-    }
+    readable(snapshot.open(ctx, entry))
 }
 
 impl<'s, 'a> DocStreams<'s, 'a> {
@@ -141,7 +138,7 @@ impl<'s, 'a> DocStreams<'s, 'a> {
         }
         let opened = Rc::default();
         let name = match snapshot.stream(FAMILY_INFO) {
-            Some(entry) => readable(ctx, snapshot, &opened, entry)?
+            Some(entry) => open_stream(ctx, snapshot, &opened, entry)?
                 .and_then(|stream| family::active_name(stream.window())),
             None => None,
         };
@@ -161,7 +158,7 @@ impl<'s, 'a> DocStreams<'s, 'a> {
         let mut member = None;
         if let (Some(name), Some(_)) = (&name, &prefix) {
             let table = match snapshot.stream(family::MEMBERS_PATH) {
-                Some(entry) => readable(ctx, snapshot, &opened, entry)?
+                Some(entry) => open_stream(ctx, snapshot, &opened, entry)?
                     .and_then(|stream| family::select(stream.window(), name)),
                 None => None,
             };
@@ -248,7 +245,7 @@ impl<'s, 'a> DocStreams<'s, 'a> {
         path: &str,
     ) -> Result<Option<View<'a>>, CodecError> {
         match self.stream(path) {
-            Some(entry) => readable(ctx, self.snapshot, &self.opened, entry),
+            Some(entry) => open_stream(ctx, self.snapshot, &self.opened, entry),
             None => Ok(None),
         }
     }
@@ -366,10 +363,8 @@ pub(crate) fn is_drawing<'a>(
     let Some(entry) = snapshot.stream(TYPE_TABLE_STREAM) else {
         return Ok(false);
     };
-    let bytes = match snapshot.open(ctx, entry) {
-        Ok(bytes) => bytes,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => return Ok(false),
+    let Some(bytes) = readable(snapshot.open(ctx, entry))? else {
+        return Ok(false);
     };
     Ok(TypeTable::parse(bytes.window()).is_some_and(|types| types.has_class("JSheets Object")))
 }

@@ -10,7 +10,6 @@ use crate::presentation::{
     PmGraphicsStyleCollection, PresentationInventory, RenderingStyleExtension,
 };
 use crate::record_identity::Located;
-use crate::rse::RecordReferenceTargets;
 
 #[track_caller]
 fn assert_first_entity_refused(inventory: &mut PresentationInventory<'_>, operation: &str) {
@@ -50,12 +49,7 @@ fn presentation_default_native_record_refuses_entity_limit_before_creation() {
     );
     let mut inventory = PresentationInventory {
         default_styles: vec![style],
-        rendering_styles: Vec::new(),
-        graphics_faces: Vec::new(),
-        graphics_style_collections: Vec::new(),
-        graphics_primary_color_styles: Vec::new(),
-        issues: Vec::new(),
-        reference_targets: RecordReferenceTargets::default(),
+        ..PresentationInventory::default()
     };
     assert_first_entity_refused(&mut inventory, "admit Inventor native default style");
 }
@@ -66,7 +60,6 @@ fn presentation_other_native_records_refuse_entity_limits_before_creation() {
     let token = cadmpeg_ir::ids::IdentityKey::encode_segment("segment");
     let reference = PmDcReference::new(1, false).expect("test reference index fits 31 bits");
     let mut inventory = PresentationInventory {
-        default_styles: Vec::new(),
         rendering_styles: vec![Located::new(
             PmAppRenderingStyle {
                 segment_version_major: 17,
@@ -144,8 +137,7 @@ fn presentation_other_native_records_refuse_entity_limits_before_creation() {
             token.clone(),
             1,
         )],
-        issues: Vec::new(),
-        reference_targets: RecordReferenceTargets::default(),
+        ..PresentationInventory::default()
     };
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
@@ -186,7 +178,6 @@ fn rendering_conversion_issue_refuses_entity_limit_before_creation() {
     let bytes = [];
     let token = cadmpeg_ir::ids::IdentityKey::encode_segment("segment");
     let mut inventory = PresentationInventory {
-        default_styles: Vec::new(),
         rendering_styles: vec![Located::new(
             PmAppRenderingStyle {
                 segment_version_major: 17,
@@ -209,11 +200,7 @@ fn rendering_conversion_issue_refuses_entity_limit_before_creation() {
             token.clone(),
             1,
         )],
-        graphics_faces: Vec::new(),
-        graphics_style_collections: Vec::new(),
-        graphics_primary_color_styles: Vec::new(),
-        issues: Vec::new(),
-        reference_targets: RecordReferenceTargets::default(),
+        ..PresentationInventory::default()
     };
     assert_first_entity_refused(&mut inventory, "admit Inventor rendering conversion issue");
     assert_eq!(inventory.issues.len(), 1);

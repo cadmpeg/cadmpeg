@@ -45,6 +45,7 @@ pub mod rib;
 pub mod scope;
 pub mod scope_joint;
 pub mod scope_layout;
+mod scope_owners;
 pub mod sheet_metal;
 pub mod silhouette_split;
 pub mod split_face;

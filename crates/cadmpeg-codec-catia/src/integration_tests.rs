@@ -9,9 +9,7 @@ use std::io::Cursor;
 
 use cadmpeg_core::decode::InspectOptions;
 use cadmpeg_ir::codec::{Codec, Confidence, DecodeOptions};
-use cadmpeg_ir::geometry::{
-    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
-};
+use cadmpeg_ir::geometry::{CurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::report::{loss::LossCategory, Severity};
 
 use crate::test_support::test_a5a8::a8_catpart;
@@ -234,12 +232,14 @@ fn e5_pipeline_uses_the_coherent_record_stream_over_the_nested_spine() {
 
     let result = decode(bytes);
     assert!(result.report().geometry_transferred());
-    assert!(result.ir().geometry.curves.iter().any(|curve| {
-        matches!(
-            curve.geometry,
-            CurveGeometry::Solved(SolvedCurveGeometry::Circle(_))
-        )
-    }));
+    let [surface] = result.ir().geometry.surfaces.as_slice() else {
+        panic!("one carrier");
+    };
+    assert!(matches!(
+        surface.geometry,
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(_))
+    ));
+    assert!(result.ir().geometry.curves.is_empty());
     assert!(result.report().notes.iter().any(|note| note.contains("E5")));
     assert_valid(&result);
 }

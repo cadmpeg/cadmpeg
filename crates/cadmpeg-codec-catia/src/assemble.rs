@@ -81,26 +81,30 @@ pub(crate) fn annotate(
 }
 
 pub(crate) fn try_topology<T>(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    admission: &mut crate::admission::FamilyEntityAdmission<'_, '_>,
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder,
     pending_unknowns: &[UnknownRecord],
     transfer: impl FnOnce(
+        &mut crate::admission::FamilyEntityAdmission<'_, '_>,
         &mut CadIr,
         &mut AnnotationBuilder<cadmpeg_ir::annotations::TransactionStorage>,
     ) -> Result<Option<T>, cadmpeg_core::CodecError>,
 ) -> Result<Option<T>, cadmpeg_core::CodecError> {
     let mut trial = ir.clone();
     let mut trial_annotations = annotations.copy_transaction();
-    let Some(transferred) = transfer(&mut trial, &mut trial_annotations)? else {
-        return Ok(None);
-    };
-    if !neutral_model_is_admissible(ctx, &mut trial, pending_unknowns)? {
-        return Ok(None);
+    let transferred = admission.attempt(|admission| {
+        let Some(transferred) = transfer(admission, &mut trial, &mut trial_annotations)? else {
+            return Ok(None);
+        };
+        let kept = neutral_model_is_admissible(admission.context(), &mut trial, pending_unknowns)?;
+        Ok(kept.then_some(transferred))
+    })?;
+    if transferred.is_some() {
+        *ir = trial;
+        *annotations = trial_annotations.into_retained();
     }
-    *ir = trial;
-    *annotations = trial_annotations.into_retained();
-    Ok(Some(transferred))
+    Ok(transferred)
 }
 
 pub(crate) fn give_up_faces<F: Into<cadmpeg_ir::ids::Identity>>(
@@ -125,11 +129,11 @@ pub(crate) fn neutral_model_is_admissible(
     pending_unknowns: &[UnknownRecord],
 ) -> Result<bool, cadmpeg_core::CodecError> {
     ir.finalize();
-    cadmpeg_ir::admits_with_additional_native_identities(
+    cadmpeg_check::validate::admit::admits_with_additional_native_identities(
         ctx,
         ir,
         pending_unknowns.iter().map(|record| record.id().as_str()),
-        cadmpeg_ir::CATIA_ADMISSION,
+        cadmpeg_check::validate::admit::DRAFT_CORE,
     )
 }
 
@@ -139,12 +143,12 @@ pub(crate) fn inadmissible_faces(
     pending_unknowns: &[UnknownRecord],
 ) -> Result<Option<BTreeSet<FaceId>>, cadmpeg_core::CodecError> {
     ir.finalize();
-    let report = cadmpeg_ir::validate::admit::admit_with_native_unknowns(
+    let report = cadmpeg_check::validate::admit::admit_with_native_unknowns(
         ctx,
         ir,
         ("catia", pending_unknowns),
         None,
-        cadmpeg_ir::CATIA_ADMISSION,
+        cadmpeg_check::validate::admit::DRAFT_CORE,
     )??;
     if report.is_ok() {
         return Ok(None);
@@ -1289,7 +1293,7 @@ mod route_tests {
                 ),
             ));
         }
-        let unsorted = cadmpeg_ir::validate::validate_neutral_with_additional_native_identities(
+        let unsorted = cadmpeg_check::validate::validate_neutral_with_additional_native_identities(
             &ir,
             std::iter::empty(),
         )
@@ -1309,7 +1313,7 @@ mod route_tests {
                 .collect::<Vec<_>>(),
             ["catia:test:curve#10", "catia:test:curve#9"]
         );
-        let sorted = cadmpeg_ir::validate::validate_neutral_with_additional_native_identities(
+        let sorted = cadmpeg_check::validate::validate_neutral_with_additional_native_identities(
             &ir,
             std::iter::empty(),
         )

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::loss::F3dLossCode;
-use crate::test_support::placement_construction::{placement, primitive_scope};
+use crate::test_support::placement_construction::{placement, primitive_scope, reflected};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
@@ -58,30 +58,27 @@ fn named_cylinder_reports_unbound_placement() {
 }
 
 #[test]
-fn named_cylinder_version_eight_reflection_keeps_dimensions_unplaced() {
-    let mut placement = placement();
-    placement.type_version = 8;
-    let mut matrix = placement.fields.matrix.unwrap();
-    let mut rows = matrix.value.rows();
-    for row in &mut rows {
-        row[0] = -row[0];
+fn a_named_cylinder_whose_placement_is_a_reflection_keeps_dimensions_unplaced() {
+    for version in [8, 9, 16] {
+        let mut placement = reflected(placement());
+        placement.type_version = version;
+        let mut scope = scope();
+        let losses = super::bind(std::slice::from_mut(&mut scope), &[placement]);
+        assert_eq!(
+            losses.iter().map(|loss| &loss.code).collect::<Vec<_>>(),
+            [&F3dLossCode::CylinderPlacementUnbound.kind()],
+            "version {version}"
+        );
+        let cadmpeg_f3d_native::records::feature::scope::DesignScopePayload::CylinderPrimitive(
+            Some(cylinder),
+        ) = scope.payload()
+        else {
+            panic!("expected cylinder");
+        };
+        assert!(cylinder.transform.is_none(), "version {version}");
+        assert_eq!(cylinder.height.get(), 2.6);
+        assert_eq!(cylinder.diameter.get(), 0.5);
     }
-    matrix.value = rows.try_into().unwrap();
-    placement.fields.matrix = Some(matrix);
-    let mut scope = scope();
-    assert_eq!(
-        super::bind(std::slice::from_mut(&mut scope), &[placement]).len(),
-        1
-    );
-    let cadmpeg_f3d_native::records::feature::scope::DesignScopePayload::CylinderPrimitive(Some(
-        cylinder,
-    )) = scope.payload()
-    else {
-        panic!("expected cylinder");
-    };
-    assert!(cylinder.transform.is_none());
-    assert_eq!(cylinder.height.get(), 2.6);
-    assert_eq!(cylinder.diameter.get(), 0.5);
 }
 
 #[test]

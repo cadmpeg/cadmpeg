@@ -24,6 +24,7 @@ pub(crate) mod named_carrier;
 pub(crate) mod object_frames;
 mod offset_record;
 pub(crate) mod owner_numeric_tail;
+mod parameter_map;
 mod reference_chain;
 pub(crate) mod scan;
 mod spline_record;
@@ -39,39 +40,6 @@ pub(crate) struct FamilyOutput {
     pub(crate) given_up: Vec<cadmpeg_ir::unknown::part::GivenUpPart>,
     pub(crate) admitted_model_entities: u64,
     pub(crate) face_families: crate::face_family::FaceFamilies,
-}
-
-pub(crate) struct FamilyEntityAdmission<'a, 'b> {
-    ctx: &'a DecodeContext<'b>,
-    admitted: u64,
-}
-
-impl<'a, 'b> FamilyEntityAdmission<'a, 'b> {
-    pub(crate) fn new(ctx: &'a DecodeContext<'b>) -> Self {
-        Self { ctx, admitted: 0 }
-    }
-
-    pub(crate) fn context(&self) -> &DecodeContext<'b> {
-        self.ctx
-    }
-
-    pub(crate) fn charge(&mut self) -> Result<(), CodecError> {
-        self.charge_count(1, "admit CATIA family model entity")
-    }
-
-    pub(crate) fn charge_count(
-        &mut self,
-        count: u64,
-        operation: &'static str,
-    ) -> Result<(), CodecError> {
-        self.ctx.charge_entities(count, operation)?;
-        self.admitted += count;
-        Ok(())
-    }
-
-    pub(crate) fn admitted(&self) -> u64 {
-        self.admitted
-    }
 }
 
 /// The positions of the nodes that the compact meshes of a file store.

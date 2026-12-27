@@ -3,12 +3,12 @@ use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::test_support::service_decode_context;
 
-use super::super::body_reach::tests::{add_curve, id, placed_composite, twin};
 use super::{placed_records, stretch_tolerances, BodyCopies, SharedRecord};
 use crate::document::Topology;
 use crate::examples::unit_cube;
 use crate::ids::CoedgeId;
 use crate::scalar::PositiveLength;
+use crate::test_support::topology::{add_curve, id, placed_composite, twin};
 use crate::topology::body_reach::{is_self_contained, BodyIndex, ReachedIds, UsedRecord};
 use crate::topology::{radial_rings, Body, LoopBoundary, LoopRing};
 use crate::transform::Transform;

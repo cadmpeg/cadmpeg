@@ -18,28 +18,6 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 ## 1. External resources
 
-### ER-01. AP242 Edition 4 without a dialect row or schema variant
-
-**Question.** Is AP242 Edition 4 an intended CADIR exchange grammar, and which
-`FILE_SCHEMA` identifier selects it?
-
-**Known.** `step.md` §6 lists the supported schema identifiers through AP242
-Edition 3 (`{ 1 0 10303 442 4 1 4 }`).
-`crates/cadmpeg-codec-step/src/options.rs:73-86` defines `StepSchema` through
-`Ap242Edition3` with no Edition 4 variant, and
-`crates/cadmpeg-codec-step/src/dialect.rs:252-261` maps the Edition 1
-through 3 object identifiers and the ISO/TS 10303-442:2018 identifier
-(`442 2`, as Edition 2) to rows. An Edition 4 declaration
-(`{ 1 0 10303 442 7 1 4 }`) therefore classifies as `Unknown` and is read
-with the nearest-strategy grammar. `step.md` §1 names the Edition 4 object
-identifier as a Part 28 derivation input. `docs/evaluations.toml` declares no
-Edition 4 dialect.
-
-**Need.** An Edition 4 source is decoded with a grammar no row declares for
-it. The answer either adds the Edition 4 row, schema variant, and evaluation,
-or records Edition 4 as out of scope, marking future sources at the
-nearest-strategy fallback.
-
 ### ER-06. AP242 edition of the ISO/TS 10303-442:2018 module identifier
 
 **Question.** Which AP242 edition does a `FILE_SCHEMA` identifier with the
@@ -56,39 +34,21 @@ the decode report carries the loss.
 entity vocabulary. The answer either confirms the Edition 2 row or gives the
 module its own row and write target.
 
-### ER-02. `step:ap242-e3` as the weakest supported row
+### ER-02. No external evaluation for `step:ap242-e3`
 
-**Question.** Does an AP242 Edition 3 source decode to the Edition 3 grammar
-it declares?
+**Question.** Does `step:ap242-e3` reach the full read level across real AP242
+Edition 3 files?
 
-**Known.** `crates/cadmpeg-registry/docs/dialect-support.toml` records
-`step:ap242-e3` as read `detected`: no fixture in
-`crates/cadmpeg-codec-step/tests/fixtures/` declares the Edition 3 schema, and
-no evaluation in `docs/evaluations.toml` declares `step:ap242-e3`. The write
-cell is `verified` only through `explicit_ap242_e3` arms that export other
-rows' sources to an Edition 3 target. Four encode goldens freeze those arms;
-no golden freezes a decode of an Edition 3 source.
+**Known.** `crates/cadmpeg-codec-step/tests/fixtures/ap242_e3_solid.p21`
+declares `{ 1 0 10303 442 4 1 4 }` and its golden
+`tests/golden/decode/ap242_e3_solid.json` pins `step:ap242-e3` at `L3` in
+`crates/cadmpeg-registry/docs/dialect-support.toml`. The write cell is
+`verified` through the `explicit_ap242_e3` arms of the encode goldens.
+No evaluation in `docs/evaluations.toml` declares `step:ap242-e3`.
 
-**Need.** Every other verified read row has a declaring fixture and an
-evaluation. The answer adds an Edition 3 fixture, its golden, and its
-evaluation, or lowers the row until that evidence exists so the matrix marks
-it apart from verified rows.
-
-### ER-03. Encode goldens cover 4 of 19 fixtures
-
-**Question.** Do the unwitnessed export paths transfer every carrier they
-admit?
-
-**Known.** `crates/cadmpeg-codec-step/tests/fixtures/` holds 19 exchange
-fixtures. `tests/golden/encode/` freezes 4 of them (`ap203_sheet`,
-`ap214_sheet`, `ap242_geometry`, `ap242_minimal`); the remaining 15, including
-the assembly, mapped-assembly, occurrence, presentation, PMI, tessellation,
-geometric-set, and vertex-loop populations, have no frozen export artifact.
-
-**Need.** An export drop or carrier change on an uncovered fixture alters
-emitted files without breaking a golden. The answer records which export
-branches lack a frozen witness and adds the missing goldens, or records the
-coverage boundary so a passing suite reads as a bounded proof.
+**Need.** A recorded evaluation of real Edition 3 files in
+`docs/evaluations.toml` is needed before raising the row past its committed
+fixture floor.
 
 ### ER-4065. Negative object identifier components in legacy `FILE_SCHEMA` declarations
 
@@ -185,7 +145,7 @@ relation is a `PcurveUse` field of a `Coedge`
 relation stays keyless. `Exactness`
 (`crates/cadmpeg-ir/src/provenance.rs:427-437`) holds `ByteExact`, `Derived`,
 `Inferred`, and `Unknown`. An admitted relation transfers the source value as-is with its global
-invariant unproved; `Exactness` offers no transferred-unproved value. `ModelDraft::exactness` (`crates/cadmpeg-ir/src/draft.rs:502-509`)
+invariant unproved; `Exactness` offers no transferred-unproved value. `ModelDraft::exactness` (`crates/cadmpeg-check/src/draft.rs:488-495`)
 writes an entity value only. `crates/cadmpeg-codec-step/src/reader/mod.rs:610-618`
 builds `SourceFidelity::new(decode_digest)` and records `Exactness::Derived`
 for `csg.value.derived` entities only; admitted pcurve relations carry no

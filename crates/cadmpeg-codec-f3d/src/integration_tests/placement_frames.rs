@@ -28,7 +28,7 @@ fn frame(placement: Placement) -> Option<FrameValue> {
 
 fn read(placement: Placement) -> (Option<FrameValue>, bool) {
     let result = decode(f3d_with_placement(&synthetic_geometry_smbh(), placement));
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+    let validation = cadmpeg_check::validate::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     let features = &result.ir().design.features;
     assert!(
@@ -226,7 +226,7 @@ fn a_joint_origin_carrier_with_the_identity_marker_states_the_identity_frame() {
         &include_bytes!("../../../../corpus/f3d/occurrence_carriers_gating_attributes.f3z")[..],
     ] {
         let result = decode(archive.to_vec());
-        let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+        let validation = cadmpeg_check::validate::validate_neutral(result.ir()).unwrap();
         assert!(validation.is_ok(), "{validation:#?}");
         let findings = crate::test_support::with_decode_context(|ctx| {
             crate::validate::validate_native(ctx, result.ir()).unwrap()

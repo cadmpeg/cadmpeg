@@ -24,6 +24,7 @@ use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::{AnnotationBuilder, CadIr, Exactness};
 
+use crate::closed_shell::Triangle;
 use crate::face_family::FaceFamilies;
 use crate::families::standard::fbb::{self, FbbFaceRun, EDGE_DELIMITER};
 use crate::families::standard::records::{surface_prefixes, AnalyticSurfaceKind};
@@ -674,8 +675,6 @@ pub(super) fn dot(left: [f64; 3], right: [f64; 3]) -> f64 {
     left[0] * right[0] + left[1] * right[1] + left[2] * right[2]
 }
 
-type Triangle = [[f64; 3]; 3];
-
 fn area_vector([a, b, c]: &Triangle) -> [f64; 3] {
     cross(sub(*b, *a), sub(*c, *a))
 }
@@ -843,7 +842,7 @@ mod tests {
         assert_eq!(ir.geometry.coedges.len(), 24);
         cadmpeg_ir::examples::add_document_root(&mut ir);
         ir.finalize();
-        let report = cadmpeg_ir::validate_neutral(&ir).expect("neutral validation");
+        let report = cadmpeg_check::validate::validate_neutral(&ir).expect("neutral validation");
         assert!(report.is_ok(), "{:?}", report.findings);
         assert_eq!(report.error_count(), 0);
         assert_eq!(report.warning_count(), 0);

@@ -42,7 +42,8 @@ fn enlarge_pipeline_resolves_the_owning_class_without_inventing_face_roles() {
     ));
     assert!(extend.method.is_none());
     let (mut ir, _report, fidelity) = result.into_parts();
-    let validation = cadmpeg_ir::validate_neutral_with_source_fidelity(&ir, &fidelity).unwrap();
+    let validation =
+        cadmpeg_check::validate::validate_neutral_with_source_fidelity(&ir, &fidelity).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     crate::test_support::with_decode_context(|ctx| {
         assert!(native_findings(ctx, &ir).is_empty());

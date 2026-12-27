@@ -44,7 +44,7 @@ impl ProfileIndex<'_> {
         let Some(entity) = self.by_id.get(id) else {
             return false;
         };
-        if entity.sketch != sketch.id || entity.construction {
+        if entity.sketch != sketch.id || entity.is_construction() {
             return false;
         }
         contains_entity(profile, &sketch.id, id)

@@ -10,7 +10,9 @@ use super::{e5_lift_chart_point, line_nurbs, plane_surface};
 use crate::families::e5::decode::{
     e5_occurrence_range, e5_stored_pcurve_reversed, E5OccurrenceSite, E5_ENDPOINT_MATCH_TOLERANCE,
 };
-use crate::families::e5::graph::{E5BoundEntry, E5Bounds, E5Edge, E5Pcurve, E5Topology};
+use crate::families::e5::graph::{
+    E5BoundEntry, E5Bounds, E5Edge, E5Pcurve, E5PcurveKind, E5Topology,
+};
 use crate::families::e5::records::E5Surface;
 use crate::families::e5::support::E5EdgeSupport;
 use crate::test_support::test_b5::{finite, finite_pair};
@@ -21,11 +23,13 @@ use std::collections::BTreeMap;
 use std::f64::consts::{PI, TAU};
 
 fn half_rim(named: [Option<u32>; 2]) -> (E5Topology, E5Surface) {
-    let line = E5Pcurve::Line {
+    let line = E5Pcurve {
         surface: 1,
-        origin: finite_pair([0.0, 0.0]),
-        direction: finite_pair([1.0, 0.0]),
         range: finite_pair([0.0, PI]),
+        kind: E5PcurveKind::Line {
+            origin: finite_pair([0.0, 0.0]),
+            direction: finite_pair([1.0, 0.0]),
+        },
     };
     let bound = |representation: Option<u32>, parameter| E5Bounds {
         entries: representation
@@ -152,10 +156,7 @@ fn an_inverted_edge_end_takes_the_turn_inside_the_stored_range() {
     let ends = [Point3::new(-1.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)];
     for (native, end) in [([PI, 2.5 * PI], TAU), ([-0.5 * PI, PI], 0.0)] {
         let (mut topology, surface) = half_rim([Some(20), None]);
-        let Some(E5Pcurve::Line { range, .. }) = topology.pcurves.get_mut(&20) else {
-            panic!("line fixture");
-        };
-        *range = finite_pair(native);
+        topology.pcurves.get_mut(&20).expect("line fixture").range = finite_pair(native);
         let occurrence = crate::test_support::with_service_context(|ctx| {
             e5_occurrence_range(
                 ctx,

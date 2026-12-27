@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use cadmpeg_check::validate::PmiContexts;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::drawings::{
     Drawing, DrawingDefinition, DrawingId, DrawingSet, Placed, ProjectionGroup, Sheet, SheetSize,
@@ -15,7 +16,6 @@ use cadmpeg_ir::pmi::PmiTarget;
 use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::scalar::{Angle, PositiveReal};
-use cadmpeg_ir::validate::PmiContexts;
 use cadmpeg_ir::CadIr;
 
 use super::charges::{Charged, Charges};
