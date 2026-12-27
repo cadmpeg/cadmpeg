@@ -5,6 +5,7 @@
 use super::{has_brep_topology, is_decoder_free_geometry_body};
 use crate::loss::IgesLossCode;
 use cadmpeg_ir::ids::{BodyId, EdgeId, RegionId, ShellId};
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::owners::loop_bodies;
 use cadmpeg_ir::topology::{Body, BodyKind, Region, Shell};
@@ -165,10 +166,7 @@ pub(super) fn unjoined_open_shells(
     }
     let faces = geometry.body_owners().of_faces(&geometry.faces);
     let body_of_loop = loop_bodies(&faces, &geometry.loops);
-    let mut edges = BTreeMap::new();
-    for edge in &geometry.edges {
-        edges.entry(&edge.id).or_insert(edge);
-    }
+    let records = TopologyRecords::new(geometry);
     let mut uses = BTreeMap::<EdgeId, usize>::new();
     let mut copies = Vec::new();
     let mut shared = BTreeSet::new();
@@ -179,7 +177,7 @@ pub(super) fn unjoined_open_shells(
         if *count == 1 {
             continue;
         }
-        let edge = edges.get(&coedge.edge).copied()?;
+        let edge = records.edges(coedge.edge.as_str())?;
         let mut copy = edge.clone();
         copy.id = EdgeId::try_from(format!("{}{RESTATED}{count}", edge.id)).ok()?;
         coedge.edge = copy.id.clone();

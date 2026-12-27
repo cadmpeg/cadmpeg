@@ -689,14 +689,11 @@ pub fn validated_support_uv_endpoint_witnesses(
     pending: &[PendingExt11SupportUv],
     validated_lanes: &BTreeSet<(ProceduralCurveId, usize)>,
 ) -> EndpointWitnesses {
-    let mut procedural_by_id = BTreeMap::new();
-    for procedural in &ir.geometry.procedural_curves {
-        procedural_by_id.insert(&procedural.id, procedural);
-    }
+    let records = TopologyRecords::new(&ir.geometry);
     let owners = ir.geometry.procedural_curve_owners();
     let mut witnesses: EndpointWitnesses = BTreeMap::new();
     for (procedural_id, samples, _, _) in pending {
-        let Some(procedural) = procedural_by_id.get(procedural_id).copied() else {
+        let Some(procedural) = records.procedural_curves(procedural_id.as_str()) else {
             continue;
         };
         let Some(owner) = owners.get(procedural.id.as_str()) else {

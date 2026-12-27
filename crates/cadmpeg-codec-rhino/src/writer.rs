@@ -1499,18 +1499,7 @@ fn prepare_write(
         }
     }
     let mut tolerant_vertices = Vec::new();
-    let points_by_id = ir
-        .geometry
-        .points
-        .iter()
-        .rev()
-        .take(if point_bodies.is_empty() {
-            0
-        } else {
-            usize::MAX
-        })
-        .map(|p| (&p.id, p))
-        .collect::<std::collections::HashMap<_, _>>();
+    let topology = TopologyRecords::new(&ir.geometry);
     for scope in &point_bodies {
         let body = scope.body;
         let mut style = materials.object_style(
@@ -1519,7 +1508,7 @@ fn prepare_write(
             body.visible,
         );
         style.idef_member = product_plan.is_idef_body(body.id.as_str());
-        let built = point_group(&points_by_id, scope).and_then(|group| {
+        let built = point_group(&topology, scope).and_then(|group| {
             let name = written_name(body.name.as_deref());
             let bbox = product::BBox::from_points(group.points.iter().copied());
             let record = if let [point] = group.points.as_slice() {
@@ -3108,14 +3097,14 @@ struct PointGroup {
 }
 
 fn point_group(
-    by_id: &std::collections::HashMap<&cadmpeg_ir::ids::PointId, &cadmpeg_ir::topology::Point>,
+    records: &TopologyRecords<'_>,
     scope: &PointScope<'_>,
 ) -> Result<PointGroup, CodecError> {
     let body = scope.body;
     let mut points = Vec::new();
     for vertex in &scope.vertices {
-        let point = by_id
-            .get(&vertex.point)
+        let point = records
+            .points(vertex.point.as_str())
             .ok_or_else(|| {
                 CodecError::malformed(format_args!("point {} is missing", vertex.point.as_str()))
             })?

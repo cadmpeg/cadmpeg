@@ -127,7 +127,10 @@ impl<'a> CompoundIndex<'a> {
         }
     }
 
-    fn joint(&self, curve: &'a Curve) -> Option<Joint<'a>> {
+    fn joint<'c>(&self, curve: &'c Curve) -> Option<Joint<'c>>
+    where
+        'a: 'c,
+    {
         if let CurveGeometry::Procedural {
             construction,
             cache:
@@ -137,7 +140,7 @@ impl<'a> CompoundIndex<'a> {
             if let Some(ProceduralCurveDefinition::Compound(compound)) = self
                 .records
                 .procedural_curves(construction.as_str())
-                .map(ProceduralCurve::definition)
+                .map(cadmpeg_ir::geometry::ProceduralCurve::definition)
             {
                 return Some(Joint::Compound(compound));
             }

@@ -192,9 +192,9 @@ fn prepare_tolerant_edges(ir: &cadmpeg_ir::CadIr) -> TolerantEdgePrep<'_> {
     }
 }
 
-struct ReplacedAgreementCheck<'a> {
+struct ReplacedAgreementCheck<'a, 'ir> {
     ir: &'a cadmpeg_ir::CadIr,
-    prep: &'a TolerantEdgePrep<'a>,
+    prep: &'a TolerantEdgePrep<'ir>,
     replaced_pairs: &'a [(usize, usize)],
     sampled_fits: &'a [cadmpeg_ir::ids::EdgeId],
     context: &'a DecodeContext<'a>,
@@ -225,7 +225,7 @@ fn check_replaced_agreements(
 }
 
 fn check_replaced_agreements_on(
-    check: &ReplacedAgreementCheck<'_>,
+    check: &ReplacedAgreementCheck<'_, '_>,
     document: &mut cadmpeg_ir::CadIr,
     recovered_edges: &mut std::collections::HashSet<cadmpeg_ir::ids::EdgeId>,
     workers: usize,

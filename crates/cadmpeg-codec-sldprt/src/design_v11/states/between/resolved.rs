@@ -632,7 +632,7 @@ impl<'a> Resolve<'a> {
 
     fn diagnose_edge_witness(&self, edge_id: &EdgeId) -> &'static str {
         let records = self.records();
-        let Some(edge) = records.edge_by_id.get(edge_id) else {
+        let Some(edge) = records.records.edges(edge_id.as_str()) else {
             return "the resolved edge is not in the stored input state";
         };
         let curve_id = match &edge.carrier {
@@ -641,7 +641,7 @@ impl<'a> Resolve<'a> {
                 return "the resolved edge carries no curve";
             }
         };
-        let Some(curve) = records.curves.get(curve_id).copied() else {
+        let Some(curve) = records.records.curves(curve_id.as_str()) else {
             return "the resolved edge's carrier curve is not in the stored input state";
         };
         if curve.geometry.solved().is_none() {

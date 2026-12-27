@@ -108,11 +108,11 @@ pub(super) fn covered_pcurve_uses(ir: &CadIr) -> Cow<'_, CadIr> {
         let Some(range) = FiniteVector::new([low, high]) else {
             return;
         };
-        if pcurves.contains_key(id.as_str()) {
+        if records.pcurves(id.as_str()).is_some() {
             return;
         }
-        let Some(copy) = pcurves
-            .get(source)
+        let Some(copy) = records
+            .pcurves(source)
             .map(|pcurve| over(pcurve, id.clone(), range))
         else {
             return;

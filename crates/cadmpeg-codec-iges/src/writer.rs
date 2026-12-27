@@ -2982,7 +2982,7 @@ fn write_pole_uses(
         let entity = match pole_use_entity(face, pcurve_use) {
             CarrierEntity::Stored => pcurve_indices.get(id).copied(),
             CarrierEntity::ReversedCopy => {
-                let pcurve = records.pcurves.get(id).copied().ok_or_else(|| {
+                let pcurve = records.records.pcurves(id).ok_or_else(|| {
                     CodecError::malformed(format_args!(
                         "IGES pole-vertex use references missing pcurve {id}"
                     ))
