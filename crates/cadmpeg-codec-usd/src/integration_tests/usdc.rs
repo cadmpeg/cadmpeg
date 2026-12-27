@@ -211,7 +211,7 @@ fn a_crate_layer_is_the_crate_layer_of_the_written_text() {
     for (name, ir) in models {
         let text = crate::test_support::encode_bytes(&ir, TargetRequest::Explicit("usda-1.0"));
         let from_text = crate::test_support::with_context(&text, |ctx| {
-            let layer = crate::text::grammar::parse_layer(ctx, &text).expect("parse");
+            let layer = crate::test_support::parse_layer(ctx, &text).expect("parse");
             crate::usdc::write::write(&layer).expect("write").0
         });
         let written = crate::test_support::encode_bytes(&ir, TargetRequest::Explicit("usdc"));
@@ -224,7 +224,7 @@ fn a_field_with_no_crate_form_is_left_out_and_named() {
     use crate::text::syntax::{AttributeField, PropertySpec};
     let text = "#usda 1.0\ndef Xform \"A\"\n{\n    float a = AnimationBlock\n    double b.spline = {\n        1: 0,\n    }\n    float c = 2\n}\n";
     let (bytes, left_out) = crate::test_support::with_context(text.as_bytes(), |ctx| {
-        let layer = crate::text::grammar::parse_layer(ctx, text.as_bytes()).expect("parse");
+        let layer = crate::test_support::parse_layer(ctx, text.as_bytes()).expect("parse");
         crate::usdc::write::write(&layer).expect("write")
     });
     assert_eq!(left_out, ["/A.a default", "/A.b spline"]);
@@ -251,7 +251,7 @@ fn a_field_with_no_crate_form_is_left_out_and_named() {
 fn a_representation_with_an_unused_bit_is_refused() {
     let text = "#usda 1.0\ndef Xform \"A\"\n{\n    double value.timeSamples = {\n        0: 1.5,\n    }\n}\n";
     let mut bytes = crate::test_support::with_context(text.as_bytes(), |ctx| {
-        let layer = crate::text::grammar::parse_layer(ctx, text.as_bytes()).expect("parse");
+        let layer = crate::test_support::parse_layer(ctx, text.as_bytes()).expect("parse");
         crate::usdc::write::write(&layer).expect("write").0
     });
     let value = bytes

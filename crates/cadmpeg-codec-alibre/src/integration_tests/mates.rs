@@ -201,10 +201,9 @@ fn pick(connector: &JointConnector) -> &Picked {
 
 fn occurrence_path(ir: &cadmpeg_ir::CadIr, name: &str) -> PickContext {
     PickContext::Occurrence(cadmpeg_ir::design::selection::OccurrencePath(vec![
-        cadmpeg_ir::design::selection::PathStep {
-            occurrence: StepRef::Occurrence(named(ir, name).id.clone()),
-            configuration: None,
-        },
+        cadmpeg_ir::design::selection::PathStep::new(StepRef::Occurrence(
+            named(ir, name).id.clone(),
+        )),
     ]))
 }
 

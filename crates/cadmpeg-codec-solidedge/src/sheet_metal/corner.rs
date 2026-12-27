@@ -15,11 +15,11 @@ use cadmpeg_ir::scalar::FiniteReal;
 
 use super::{code_of, millimetres, option_key};
 use crate::extents::FeatureSlots;
-use crate::extents::ScalarSlot::{Double, Measure};
 use crate::feature_list::{project_part_functions, Listed};
 use crate::layout::corner_slots;
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, TypeTable};
+use crate::slots::ScalarSlot::{Double, Measure};
 
 const FUNCTION: &str = "JMCloseCornerAssocFunction";
 
