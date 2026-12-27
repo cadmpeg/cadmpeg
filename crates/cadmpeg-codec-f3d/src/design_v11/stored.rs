@@ -22,6 +22,7 @@ use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 pub(super) mod consumed;
 
 const UNREAD_BODIES: &str = "the bodies of the base feature";
+const UNREAD_PLACEMENT: &str = "the placement of the moved bodies";
 
 fn bodies(bodies: Vec<BodyId>) -> FeatureOperation {
     FeatureOperation::Stored {
@@ -98,6 +99,9 @@ pub(super) fn base(
         })
         .collect::<Option<Vec<_>>>()?;
     source.unread.push(UNREAD_BODIES);
+    if stored.moved_bodies().iter().any(|body| body.unplaced) {
+        source.unread.push(UNREAD_PLACEMENT);
+    }
     Some(FeatureOperation::Native {
         kind: cadmpeg_ir::design::names::CodecName::new(
             &cadmpeg_ir::codec_id!("f3d"),
@@ -138,7 +142,7 @@ fn moved(
         None => Some(Transform::identity()),
     };
     if transform.is_none() {
-        source.unread.push("the placement of the moved bodies");
+        source.unread.push(UNREAD_PLACEMENT);
     }
     let picks = moved
         .iter()

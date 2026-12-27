@@ -15,6 +15,7 @@ use crate::design::decode::body_consumers::{
 use crate::design::decode::body_reference_tails::{for_each_selection, is_selection_type};
 use crate::design::decode::scopes::parameter_scope::payload_prologue;
 use crate::design::decode::scopes::shared_frames::{rigid_transform_at, zeros};
+use crate::layout::assembly_wide_operand_path_locator as wide;
 use crate::layout::body_consumer_browser_node_prefix as node_prefix;
 use crate::layout::timeline_body_owner_marked_prefix as header;
 use crate::metastream::{primary_record_frames, MetaStream, PrimaryRecordFrame};
@@ -119,13 +120,20 @@ pub(in crate::design::decode::scopes) fn move_groups(
     let bytes = root.window();
     let frames = record_frames(meta, bytes)?;
     let nodes = selected_nodes(root, meta, &frames);
-    let locators = entities_of(meta, |guid| {
-        OPERAND_PATH_LOCATOR_TYPE_GUID.eq_ignore_ascii_case(guid)
-    });
-    let locator = |record: u64| {
-        let frame = frames.get(&record).filter(|_| locators.contains(&record))?;
-        locator_placement(bytes, *frame)
-    };
+    let locators = meta
+        .types
+        .iter()
+        .filter(|registered| registered.is_type(OPERAND_PATH_LOCATOR_TYPE_GUID))
+        .flat_map(|registered| {
+            let version = registered.version;
+            registered
+                .entities
+                .values()
+                .map(move |record| (*record, version))
+        })
+        .collect::<HashMap<_, _>>();
+    let locator =
+        |record: u64| locator_placement(bytes, *frames.get(&record)?, *locators.get(&record)?);
     let groups = entities_of(meta, |guid| {
         OPERAND_GROUP_TYPE_GUID.eq_ignore_ascii_case(guid)
     })
@@ -181,9 +189,10 @@ fn placement(
     }
 }
 
+const ZERO_RUN: usize = 10;
+
 /// A view after the indexed header and the ten zero bytes of a record.
 fn after_header(bytes: &[u8], frame: PrimaryRecordFrame) -> Option<(&[u8], View<'_>)> {
-    const ZERO_RUN: usize = 10;
     let bytes = bytes.get(..frame.member_end)?;
     let mut view = View::over_retained(bytes);
     view.seek(frame.start.checked_add(header::ZERO_RUN_9)?)?;
@@ -194,11 +203,28 @@ fn after_header(bytes: &[u8], frame: PrimaryRecordFrame) -> Option<(&[u8], View<
 /// The paste object that an occurrence locator names, and the placement that
 /// the locator stores: the reference to the occurrence, an identity flag with
 /// a matrix where it is `0`, the object, the path wrapper, and the path end.
+/// Version 3 adds a zero byte before the object, and version 5 also a prefix
+/// before the occurrence.
 fn locator_placement(
     bytes: &[u8],
     frame: PrimaryRecordFrame,
+    version: u32,
 ) -> Option<(u64, SketchPlacementMatrix)> {
     let (bytes, mut view) = after_header(bytes, frame)?;
+    let gap = match version {
+        2 => 0,
+        3 => 1,
+        5 => {
+            zeros(&mut view, wide::PREFIX_WORD - wide::ZERO_RUN_28 - ZERO_RUN)?;
+            view.skip(wide::ZERO_RUN_13 - wide::PREFIX_WORD)?;
+            zeros(
+                &mut view,
+                wide::NONZERO_RECORD_REFERENCE - wide::ZERO_RUN_13,
+            )?;
+            1
+        }
+        _ => return None,
+    };
     local_reference(bytes, &mut view)?;
     let placement = match view.u8()? {
         1 => SketchPlacementMatrix::IDENTITY,
@@ -209,6 +235,7 @@ fn locator_placement(
         }
         _ => return None,
     };
+    zeros(&mut view, gap)?;
     let object = local_reference(bytes, &mut view)?;
     local_reference(bytes, &mut view)?;
     view.skip(size_of::<u32>())?;

@@ -724,6 +724,7 @@ fn a_moved_body_without_a_placement_keeps_its_source() {
     };
     assert!(native_options.contains_key(&cadmpeg_ir::codec_name!("f3d:moved_body_suffixes")));
     assert!(!native_options.contains_key(&cadmpeg_ir::codec_name!("f3d:moved_body_transforms_cm")));
+    assert!(unbound.lost("the placement of the moved bodies"));
 
     let stated = bound(document, &["b"], &[(8, "b")]).stated();
     let FeatureOperation::Stored {

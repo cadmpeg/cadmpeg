@@ -54,11 +54,11 @@ impl Stream {
         }
     }
 
-    fn record(&mut self, type_guid: &str, record: u32, body: &[u8]) {
+    fn record(&mut self, type_guid: &str, version: u32, record: u32, body: &[u8]) {
         let id = u64::from(record);
         self.meta
             .types
-            .push(design_type(type_guid, None, 1, "Fusion", vec![id]));
+            .push(design_type(type_guid, None, version, "Fusion", vec![id]));
         self.meta.records.push(primary_record(id, self.bytes.len()));
         let tag = [
             b'3',
@@ -81,13 +81,29 @@ impl Stream {
             }
         }
         body.extend_from_slice(&[0; 8]);
-        self.record(OPERAND_GROUP_TYPE_GUID, 39, &body);
+        self.record(OPERAND_GROUP_TYPE_GUID, 1, 39, &body);
     }
 
     /// A locator that names the object `object` and stores the X offset
     /// `offset`, or the identity flag.
     fn locator(&mut self, record: u32, object: u64, offset: Option<f64>, end: &[u8]) {
+        self.locator_of(2, record, object, offset, end);
+    }
+
+    fn locator_of(
+        &mut self,
+        version: u32,
+        record: u32,
+        object: u64,
+        offset: Option<f64>,
+        end: &[u8],
+    ) {
         let mut body = Vec::new();
+        if version == 5 {
+            body.extend_from_slice(&[0; 18]);
+            body.extend_from_slice(&3_u32.to_le_bytes());
+            body.extend_from_slice(&[0; 13]);
+        }
         push_reference_u64(&mut body, 70);
         body.push(u8::from(offset.is_none()));
         for row in offset
@@ -99,10 +115,13 @@ impl Stream {
                 body.extend_from_slice(&value.to_le_bytes());
             }
         }
+        if version != 2 {
+            body.push(0);
+        }
         push_reference_u64(&mut body, object);
         push_reference_u64(&mut body, 71);
         body.extend_from_slice(end);
-        self.record(OPERAND_PATH_LOCATOR_TYPE_GUID, record, &body);
+        self.record(OPERAND_PATH_LOCATOR_TYPE_GUID, version, record, &body);
     }
 
     fn moves(&self) -> MoveGroups {
@@ -150,6 +169,29 @@ fn a_body_group_names_its_source_and_the_placements_of_two_occurrences() {
 }
 
 #[test]
+fn each_version_of_a_locator_stores_its_placement() {
+    for version in [2, 3, 5] {
+        for (target, source, equal) in [
+            (None, None, true),
+            (Some(3.0), Some(3.0), true),
+            (Some(3.0), None, false),
+        ] {
+            let mut stream = Stream::new();
+            stream.group([Some(37), Some(38)]);
+            stream.locator_of(version, 37, OBJECT, target, &[1, 0, 0, 0, 0, 0]);
+            stream.locator_of(version, 38, OBJECT, source, &[1, 0, 0, 0, 0, 0]);
+            let group = stream.moves().group(39).expect("the group");
+            let object = OBJECT;
+            assert_eq!(
+                group.placement,
+                Placement::Between { object, equal },
+                "{version}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_body_group_with_null_locator_slots_keeps_its_body_in_place() {
     for (slots, placement) in [
         ([None, None], Placement::Kept),
@@ -171,7 +213,7 @@ fn a_removal_scope_removes_the_body_of_its_group() {
     stream.group([None, None]);
     let mut body = Vec::new();
     push_reference_u64(&mut body, 39);
-    stream.record(REMOVE_BODY_TYPE_GUID, 45, &body);
+    stream.record(REMOVE_BODY_TYPE_GUID, 1, 45, &body);
     let moves = stream.moves();
     assert_eq!(moves.removed(45), Some(50));
     assert_eq!(moves.removed(39), None);
