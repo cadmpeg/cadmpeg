@@ -29,19 +29,6 @@ pub(super) fn is_scene_type(type_name: Option<&str>) -> bool {
     type_name == Some("PhysicsScene")
 }
 
-pub(super) fn joint_freedom(kind: crate::schema::physics::JointType) -> Freedom {
-    use crate::schema::physics::JointType;
-    match kind {
-        JointType::Prismatic | JointType::Distance => Freedom::Linear,
-        JointType::Revolute
-        | JointType::Spherical
-        | JointType::Fixed
-        | JointType::Generic
-        | JointType::Gear
-        | JointType::RackPinion => Freedom::Angular,
-    }
-}
-
 impl super::Builder<'_, '_, '_, '_> {
     pub(super) fn physx(
         &mut self,
@@ -51,7 +38,9 @@ impl super::Builder<'_, '_, '_, '_> {
         freedom: Option<Freedom>,
     ) {
         let authored = prim.api_schemas();
-        for schema in crate::schema::physx::applied(prim) {
+        let applied = crate::schema::physx::applied(prim);
+        let carried = crate::schema::physx::Carried::by(&applied);
+        for schema in applied {
             let (base, _) = crate::schema::physx::split(schema);
             if !crate::schema::physx::holder(base).is_some_and(|holder| holders.contains(&holder)) {
                 continue;
@@ -59,11 +48,12 @@ impl super::Builder<'_, '_, '_, '_> {
             let Some(solver) = crate::schema::physx::solver(base) else {
                 continue;
             };
-            let values = crate::schema::physx::read(prim, schema, freedom, &mut self.issues);
+            let values =
+                crate::schema::physx::read(self.stage, prim, schema, freedom, &mut self.issues);
             if values.is_empty() && !authored.contains(schema) {
                 continue;
             }
-            for name in crate::schema::physx::uncarried(prim, schema) {
+            for name in crate::schema::physx::uncarried(prim, schema, &carried) {
                 self.tallies
                     .solver_properties
                     .push(format!("{}.{name}", prim.path));
@@ -90,10 +80,10 @@ impl super::Builder<'_, '_, '_, '_> {
             .filter(|value| value.is_finite() && *value >= 0.0)
             .and_then(|value| NonNegativeReal::new(value * scale));
         self.ir.model.physics_scenes.push(PhysicsScene {
-            id: id.clone(),
-            name: Some(prim.name.clone()),
+            name: Some(prim.display_name().to_owned()),
             gravity_direction,
             gravity_magnitude,
+            ..PhysicsScene::new(id.clone())
         });
         self.admit("usd_physics_scene")?;
         self.physx(
@@ -209,11 +199,13 @@ impl super::Builder<'_, '_, '_, '_> {
                 }
             }
             self.ir.model.solver_settings.push(SolverSettings {
-                id: crate::ids::solver_settings(&pending.path, &pending.schema),
-                solver: pending.solver.to_owned(),
-                schema: pending.schema,
-                target: target.into(),
                 values,
+                ..SolverSettings::new(
+                    crate::ids::solver_settings(&pending.path, &pending.schema),
+                    pending.solver.to_owned(),
+                    pending.schema,
+                    target.into(),
+                )
             });
             self.admit("usd_solver_settings")?;
         }

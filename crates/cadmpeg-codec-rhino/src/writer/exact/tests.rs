@@ -306,3 +306,18 @@ fn a_placed_and_trimmed_circle_has_a_spline_in_both_directions() {
     let error = pcurve_spline(&placed, [0.0, TAU + 0.5]).expect_err("more than one revolution");
     assert!(error.contains("exceeds one revolution"), "{error}");
 }
+
+#[test]
+fn pieces_meet_by_the_distance_of_their_ends() {
+    let from =
+        |start: Point3| HomogeneousSpline::line(start, Point3::new(1.0, 1.0, 1.0), [1.0, 2.0]);
+    let first = HomogeneousSpline::line(Point3::new(-1.0, 0.0, 0.0), uv(0.0, 0.0), [0.0, 1.0]);
+    for (step, meets) in [(0.5e-9, true), (0.8e-9, false)] {
+        let start = Point3::new(step, step, step);
+        assert_eq!(
+            super::joined(first.clone(), from(start)).is_ok(),
+            meets,
+            "{step} along each axis"
+        );
+    }
+}

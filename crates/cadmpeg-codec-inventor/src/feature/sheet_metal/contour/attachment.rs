@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 use std::collections::{HashMap, HashSet};
 
-use cadmpeg_asm::history::materialize_record_table;
+use cadmpeg_asm::history::materialize_record_refs;
 use cadmpeg_core::decode::{unique_index, work_units, DecodeContext, WorkBudget};
+use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 
 use super::{attachment_edges, AttachmentEdges};
@@ -88,9 +89,11 @@ pub(super) fn read(
         if !work.charge_by(work_units(versions.len())) {
             return Err(Cut::Bounded);
         }
-        let Some(table) =
-            materialize_record_table(versions, |revision| stream.archive.get(&revision))
-        else {
+        let Some(table) = materialize_record_refs(
+            versions,
+            |slot| versions.contains_key(&slot),
+            |revision| stream.archive.get(&revision),
+        ) else {
             return Ok(());
         };
         for plate in candidates {
@@ -98,12 +101,10 @@ pub(super) fn read(
             let Some(selectors) = selectors.get(token) else {
                 continue;
             };
-            let selected =
-                match historical::selected(ctx, &table, stream.subtypes, selectors, schema) {
-                    Ok(selected) => selected,
-                    Err(error @ CodecError::ResourceLimit(_)) => return Err(error.into()),
-                    Err(_) => continue,
-                };
+            let selected = historical::selected(ctx, &table, stream.subtypes, selectors, schema);
+            let Some(selected) = readable(selected)? else {
+                continue;
+            };
             let Some(mut attachment) = attachment_edges(
                 plate,
                 |reference| {

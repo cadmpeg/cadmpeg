@@ -1,5 +1,7 @@
 //! Sketch marker record decoding and profile point coordinates.
 
+mod admission;
+
 use super::bindings::spatial_relation_manager_ranges;
 use super::curves::slot_curve_and_center_indices;
 use super::endpoints::{
@@ -22,6 +24,8 @@ use super::sketch_lists::{
     curve_form, kind_offset, point_coordinates, shorter_head_marker, spatial_form, CurveForm,
     FramedCurve, ListedRecord, SketchRecordLists, SpatialForm, SPATIAL_POINT_MASKS,
 };
+use crate::sole::{sole, unanimous_by};
+use crate::stored::{self, triple};
 
 use super::{
     is_class_token, LEGACY_EXTENDED_SKETCH_MARKER, LEGACY_SKETCH_MARKER, SKETCH_MARKER,
@@ -329,10 +333,7 @@ pub(crate) fn spatial_sketches(
                 candidates.push((lane, vertices));
             }
         }
-        let agreeing = candidates.first().filter(|(_, first)| {
-            let mut others = candidates.iter().map(|(_, vertices)| vertices);
-            others.all(|vertices| vertices == first)
-        });
+        let agreeing = unanimous_by(&candidates, |(_, left), (_, right)| left == right);
         if let Some((lane, vertices)) = agreeing {
             if vertices
                 .chunks_exact(2)
@@ -610,7 +611,7 @@ fn spatial_marker_construction(payload: &[u8], offset: usize) -> Option<bool> {
     Some(View::u16_le_at(record, head::SELECTOR)? & 8 != 0)
 }
 
-pub(super) fn marker_spatial_coordinate_offset(payload: &[u8], offset: usize) -> Option<usize> {
+pub(crate) fn marker_spatial_coordinate_offset(payload: &[u8], offset: usize) -> Option<usize> {
     if current_indexed_spatial_xyz_point(payload, offset) {
         return offset.checked_add(spatial_xyz::COORDINATES);
     }
@@ -927,19 +928,13 @@ fn marker_spatial_coordinates(payload: &[u8], offset: usize) -> Option<Point3> {
 }
 
 fn marker_spatial_point(payload: &[u8], coordinate_offset: usize) -> Option<Point3> {
-    const NATIVE_TO_IR: f64 = 1000.0;
-    let coordinate = |offset: usize| {
-        let value = View::f64_le_at(payload, offset)?;
-        (value == 0.0 || value.is_normal()).then_some(value * NATIVE_TO_IR)
-    };
-    Some(Point3::new(
-        coordinate(coordinate_offset)?,
-        coordinate(coordinate_offset + 8)?,
-        coordinate(coordinate_offset + 16)?,
-    ))
+    triple(payload, coordinate_offset)?
+        .iter()
+        .all(|value| *value == 0.0 || value.is_normal())
+        .then(|| stored::point(payload, coordinate_offset))?
 }
 
-pub(super) fn spatial_relation_marker_coordinates(payload: &[u8], offset: usize) -> Option<Point3> {
+pub(crate) fn spatial_relation_marker_coordinates(payload: &[u8], offset: usize) -> Option<Point3> {
     if let Some(point) = marker_spatial_coordinates(payload, offset) {
         return Some(point);
     }
@@ -960,45 +955,21 @@ pub(super) fn spatial_relation_marker_coordinates(payload: &[u8], offset: usize)
     {
         return None;
     }
-    let tagged_offsets = [56usize, 64]
-        .into_iter()
-        .filter_map(|relative| {
-            let tag = offset.checked_add(relative)?;
-            (payload.get(tag..tag + 2) == Some(&[0x0e, 0x00])).then_some(tag.checked_add(2)?)
-        })
-        .collect::<Vec<_>>();
-    let [coordinate_offset] = tagged_offsets.as_slice() else {
-        return None;
-    };
-    if !(0..3).all(|index| {
-        View::f64_le_at(payload, coordinate_offset + index * 8)
-            .is_some_and(|value| value == 0.0 || value.is_normal())
-    }) {
-        return None;
-    }
-    let coordinate =
-        |relative| Some(View::f64_le_at(payload, coordinate_offset + relative)? * 1000.0);
-    Some(Point3::new(coordinate(0)?, coordinate(8)?, coordinate(16)?))
+    let coordinate_offset = sole([56usize, 64].into_iter().filter_map(|relative| {
+        let tag = offset.checked_add(relative)?;
+        (payload.get(tag..tag + 2) == Some(&[0x0e, 0x00])).then_some(tag.checked_add(2)?)
+    }))?;
+    marker_spatial_point(payload, coordinate_offset)
 }
 
 pub(super) fn spatial_vertex_coordinates(payload: &[u8]) -> Vec<FinitePoint3> {
-    let offsets = spatial_vertex_offsets(payload);
-    let mut vertices = Vec::new();
-    for offset in offsets {
-        let Some(point) = View::f64_le_at(payload, offset + 45)
-            .zip(View::f64_le_at(payload, offset + 53))
-            .zip(View::f64_le_at(payload, offset + 61))
-            .map(|((x, y), z)| Point3::new(x, y, z))
-            .and_then(FinitePoint3::new)
-        else {
-            continue;
-        };
-        vertices.push(point);
-    }
-    vertices
+    spatial_vertex_offsets(payload)
+        .into_iter()
+        .filter_map(|offset| FinitePoint3::new(Point3::from(triple(payload, offset + 45)?)))
+        .collect()
 }
 
-pub(super) fn spatial_vertex_offsets(payload: &[u8]) -> Vec<usize> {
+pub(crate) fn spatial_vertex_offsets(payload: &[u8]) -> Vec<usize> {
     let mut offsets = Vec::new();
     let finder = memchr::memmem::Finder::new(SPATIAL_VERTEX_PREFIX);
     let mut cursor = 0usize;
@@ -2303,17 +2274,15 @@ fn opposite_corner_inline_arc_coordinates(
             FiniteVector::from([start_components[0], end_components[1]]),
         ),
     ];
-    let mut centers = candidates
-        .into_iter()
-        .filter_map(|(candidate_corner, center)| {
-            (same_dimension_length(candidate_corner[0], corner[0])
-                && same_dimension_length(candidate_corner[1], corner[1]))
-            .then_some(center)
-        });
-    let center = centers.next()?;
-    if centers.next().is_some() {
-        return None;
-    }
+    let center = sole(
+        candidates
+            .into_iter()
+            .filter_map(|(candidate_corner, center)| {
+                (same_dimension_length(candidate_corner[0], corner[0])
+                    && same_dimension_length(candidate_corner[1], corner[1]))
+                .then_some(center)
+            }),
+    )?;
     validated_inline_arc_coordinates(center, start, end)
 }
 
@@ -3572,14 +3541,14 @@ pub(super) fn current_reverse_incidence_endpoint_offsets(
                 .or_insert(ReverseIncidenceOffsets::One(marker.offset()));
         }
     }
-    let mut candidates = by_selector
-        .into_values()
-        .filter_map(|offsets| match offsets {
-            ReverseIncidenceOffsets::Pair(pair) => Some(pair),
-            ReverseIncidenceOffsets::One(_) | ReverseIncidenceOffsets::Many => None,
-        });
-    let endpoints = candidates.next()?;
-    candidates.next().is_none().then_some(endpoints)
+    sole(
+        by_selector
+            .into_values()
+            .filter_map(|offsets| match offsets {
+                ReverseIncidenceOffsets::Pair(pair) => Some(pair),
+                ReverseIncidenceOffsets::One(_) | ReverseIncidenceOffsets::Many => None,
+            }),
+    )
 }
 
 fn linked_profile_vertex(payload: &[u8], offset: usize) -> bool {

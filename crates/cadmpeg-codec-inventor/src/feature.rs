@@ -1953,6 +1953,13 @@ const NATIVE_CLASSES: &[([u8; 16], &str)] = &[
     ),
     (
         [
+            0xe0, 0xd1, 0x68, 0xd9, 0xd4, 0x11, 0xe2, 0x35, 0x00, 0x00, 0x41, 0x8c, 0x74, 0x73,
+            0x65, 0x64,
+        ],
+        "Rib",
+    ),
+    (
+        [
             0xe6, 0xda, 0x3f, 0x26, 0x92, 0x4b, 0x5d, 0xab, 0x8e, 0x1b, 0xc5, 0xa9, 0x3f, 0xea,
             0xd7, 0xde,
         ],
@@ -3014,17 +3021,8 @@ pub(crate) fn project(
         .iter()
         .filter(|item| item.neutral && history.placement(item.record).is_none())
         .count();
-    let ordinal_counts = projected.iter().map(|item| item.node.ordinal).fold(
-        HashMap::<u64, usize>::new(),
-        |mut counts, ordinal| {
-            *counts.entry(ordinal).or_default() += 1;
-            counts
-        },
-    );
-    let duplicate_ordinals = ordinal_counts
-        .into_iter()
-        .filter_map(|(ordinal, count)| (count > 1).then_some(ordinal))
-        .collect::<HashSet<_>>();
+    let duplicate_ordinals =
+        cadmpeg_core::decode::repeated_keys(projected.iter().map(|item| item.node.ordinal));
     projected.retain(|item| {
         let keep = !duplicate_ordinals.contains(&item.node.ordinal);
         if !keep && item.neutral {

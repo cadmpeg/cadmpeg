@@ -253,9 +253,8 @@ fn normal_and_split_edges_keep_the_coedge_interval_until_spline_emission() {
             .filter(|coedge| coedge.edge == edge_id)
         {
             coedge.pcurves.push(cadmpeg_ir::topology::PcurveUse {
-                pcurve: pcurve.clone(),
-                isoparametric: None,
                 parameter_range: Some(DirectedParameterRange::new([-1.0, 0.0]).unwrap()),
+                ..cadmpeg_ir::topology::PcurveUse::new(pcurve.clone())
             });
         }
         let mut builder = super::super::Builder::new(
@@ -269,6 +268,7 @@ fn normal_and_split_edges_keep_the_coedge_interval_until_spline_emission() {
         if split {
             let shells = ir
                 .geometry
+                .child_lists()
                 .complete_shells(&ir.geometry.regions[0])
                 .expect("a complete region");
             builder.split_non_manifold_edges(shells);
@@ -518,9 +518,8 @@ fn spline_pcurve_uses_the_active_edge_interval_at_a_tolerant_vertex() {
         ir.geometry.coedges[index]
             .pcurves
             .push(cadmpeg_ir::topology::PcurveUse {
-                pcurve,
-                isoparametric: None,
                 parameter_range: Some(DirectedParameterRange::new([0.25, 0.75]).unwrap()),
+                ..cadmpeg_ir::topology::PcurveUse::new(pcurve)
             });
         let mut builder = super::super::Builder::new(
             &ir,
@@ -682,9 +681,8 @@ fn reflected_conic_emission_uses_a_rational_spline() {
         });
     for coedge in ir.geometry.coedges.iter_mut().filter(|c| c.edge == edge_id) {
         coedge.pcurves.push(cadmpeg_ir::topology::PcurveUse {
-            pcurve: pcurve_id.clone(),
-            isoparametric: None,
             parameter_range: Some(DirectedParameterRange::new([0.0, TAU]).unwrap()),
+            ..cadmpeg_ir::topology::PcurveUse::new(pcurve_id.clone())
         });
     }
     let mut builder = super::super::Builder::new(

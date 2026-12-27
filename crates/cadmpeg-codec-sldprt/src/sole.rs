@@ -7,6 +7,11 @@ pub(crate) fn sole<T>(items: impl IntoIterator<Item = T>) -> Option<T> {
     items.next().is_none().then_some(first)
 }
 
+/// The one item of `items` that `holds` accepts.
+pub(crate) fn sole_in<T>(items: &[T], holds: impl Fn(&T) -> bool) -> Option<&T> {
+    sole(items.iter().filter(|item| holds(item)))
+}
+
 pub(crate) fn unanimous<T: PartialEq>(items: impl IntoIterator<Item = T>) -> Option<T> {
     unanimous_by(items, T::eq)
 }

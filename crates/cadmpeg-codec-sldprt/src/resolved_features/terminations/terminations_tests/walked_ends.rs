@@ -2,12 +2,13 @@
 
 use super::*;
 use crate::carchive::reader::{WalkedEndSpec, WalkedEndTarget, WalkedEntity};
-use crate::resolved_features::extrusion_start::WalkedStartTags;
+use crate::design_read::WalkedStartTags;
 use crate::resolved_features::profiles::ExactProfiles;
 use crate::resolved_features::terminations::{
     after_end, end_spec, extrusion_end_specs, reversed_end_specs, single_face_reference,
     FaceCondition, FaceReference, SecondEnd, Termination,
 };
+use crate::test_support::carchive::walk_of;
 
 const KIND_AT: usize = 60;
 
@@ -73,21 +74,18 @@ fn extrusion(
         sketch_entities: Vec::new(),
     };
     let mut exact = ExactProfiles::default();
-    exact.insert_end_specs(
-        &lane.id,
-        targets
-            .iter()
-            .map(|target| WalkedEndSpec {
-                header: KIND_AT - 16,
-                kind_at: KIND_AT + gap,
-                end: 200,
-                target: target.clone(),
-                marks: [0; 3],
-                references: None,
-                direction: None,
-            })
-            .collect(),
-    );
+    walk_of(&mut exact, &lane.id).end_specs = targets
+        .iter()
+        .map(|target| WalkedEndSpec {
+            header: KIND_AT - 16,
+            kind_at: KIND_AT + gap,
+            end: 200,
+            target: target.clone(),
+            marks: [0; 3],
+            references: None,
+            direction: None,
+        })
+        .collect();
     (histories, lane, WalkedStartTags::of(&exact))
 }
 
@@ -100,16 +98,13 @@ fn the_reversal_of_a_walked_end_stands_in_its_header() {
             foreign: None,
         };
         let (histories, lane, walked) = extrusion(1, 4, gap, &[Some(face)]);
-        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
         let lanes = std::slice::from_ref(&lane);
-        let spec = extrusion_end_specs(&ctx, &histories, lanes, &walked)
-            .unwrap()
+        let spec = extrusion_end_specs(&histories, lanes, &walked)
             .remove("extrusion")
             .unwrap();
         assert!(matches!(spec.termination, Some(Termination::Face { .. })));
         assert_eq!(spec.reversed, Some(true));
-        let anchors = reversed_end_specs(&ctx, &histories, lanes, &walked)
-            .unwrap()
+        let anchors = reversed_end_specs(&histories, lanes, &walked)
             .remove("extrusion")
             .unwrap();
         let [anchor] = anchors.as_slice() else {
@@ -117,8 +112,7 @@ fn the_reversal_of_a_walked_end_stands_in_its_header() {
         };
         assert_eq!(anchor.offset + end_spec::REVERSAL, KIND_AT - 6);
         let unwalked = WalkedStartTags::default();
-        assert!(reversed_end_specs(&ctx, &histories, lanes, &unwalked)
-            .unwrap()
+        assert!(reversed_end_specs(&histories, lanes, &unwalked)
             .get("extrusion")
             .is_none_or(Vec::is_empty));
     }
@@ -176,15 +170,12 @@ fn two_walked_directions_take_their_references_in_order() {
             references: Some(references),
             direction: None,
         };
-        exact.insert_end_specs(&lane.id, vec![spec]);
-        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        walk_of(&mut exact, &lane.id).end_specs = vec![spec];
         let spec = extrusion_end_specs(
-            &ctx,
             &histories,
             std::slice::from_ref(&lane),
             &WalkedStartTags::of(&exact),
         )
-        .unwrap()
         .remove("extrusion")
         .expect("the extrusion's end spec");
         assert!(

@@ -337,18 +337,18 @@ fn state_validation_rejects_an_unresolved_evaluation() {
     ir.design
         .evaluations
         .push(cadmpeg_ir::design::evaluation::Evaluation {
-            id: id.clone(),
-            scope,
-            configuration: None,
-            of: cadmpeg_ir::design::refs::Evaluated::State(Position::After(Member::Feature(
-                mint::<FeatureId>("inventor:design:feature#extrude"),
-            ))),
-            status: EvaluationStatus::Current,
             content: Some(cadmpeg_ir::design::evaluation::StateContent {
-                base: cadmpeg_ir::design::evaluation::StateBase::Evaluation(id),
+                base: cadmpeg_ir::design::evaluation::StateBase::Evaluation(id.clone()),
                 delta: cadmpeg_ir::design::evaluation::StateDelta::default(),
             }),
-            native_ref: None,
+            ..cadmpeg_ir::design::evaluation::Evaluation::new(
+                id,
+                scope,
+                cadmpeg_ir::design::refs::Evaluated::State(Position::After(Member::Feature(
+                    mint::<FeatureId>("inventor:design:feature#extrude"),
+                ))),
+                EvaluationStatus::Current,
+            )
         });
     assert_eq!(state_findings(&ir), 1);
 }
@@ -391,7 +391,10 @@ fn reports_feature_output_only_when_no_design_state_names_it() {
     };
     let mut losses = Vec::new();
     omissions::charge(
-        cadmpeg_ir::codec::Codec::native_token(&crate::InventorCodec),
+        (
+            &cadmpeg_core::decode::ResourceLimits::default(),
+            cadmpeg_ir::codec::Codec::native_token(&crate::InventorCodec),
+        ),
         &ir,
         reads,
         (std::slice::from_ref(&result), &bodies),
@@ -409,6 +412,69 @@ fn reports_feature_output_only_when_no_design_state_names_it() {
     assert_eq!(losses.len(), 1);
     assert_eq!(losses[0].code, code);
     assert!(losses[0].message.contains(body.as_str()));
+    let mut stored = ir.ir.clone();
+    let mut delta = cadmpeg_ir::design::evaluation::StateDelta::default();
+    delta.records.bodies.push(cadmpeg_ir::topology::Body::new(
+        body.clone(),
+        cadmpeg_ir::topology::BodyKind::Solid,
+    ));
+    let start = cadmpeg_ir::design::evaluation::Evaluation {
+        content: Some(cadmpeg_ir::design::evaluation::StateContent {
+            base: cadmpeg_ir::design::evaluation::StateBase::Empty,
+            delta,
+        }),
+        ..cadmpeg_ir::design::evaluation::Evaluation::new(
+            mint("inventor:design:evaluation#start"),
+            ir.model.product_definitions[0].id.clone(),
+            cadmpeg_ir::design::refs::Evaluated::State(Position::Start(mint(
+                "inventor:design:container#timeline",
+            ))),
+            EvaluationStatus::Current,
+        )
+    };
+    let mut after = start.clone();
+    after.id = mint("inventor:design:evaluation#result");
+    after.of = cadmpeg_ir::design::refs::Evaluated::State(Position::After(Member::Feature(
+        node.id.clone(),
+    )));
+    after.content = Some(cadmpeg_ir::design::evaluation::StateContent {
+        base: cadmpeg_ir::design::evaluation::StateBase::Evaluation(start.id.clone()),
+        delta: cadmpeg_ir::design::evaluation::StateDelta::default(),
+    });
+    stored.design.evaluations.extend([start, after]);
+    let held = crate::feature::history_bodies::HeldBody {
+        id: mint("inventor:native:held#result"),
+        feature: node.id.clone(),
+        role: crate::feature::history_bodies::Role::Result,
+        result_key_absent: false,
+        slot: body.clone(),
+        ordinal: 0,
+        identifier: 0,
+        stated: true,
+    };
+    for (max_state_chain_depth, unread) in [(2, 0), (1, 1)] {
+        losses.clear();
+        omissions::charge(
+            (
+                &cadmpeg_core::decode::ResourceLimits {
+                    max_state_chain_depth,
+                    ..cadmpeg_core::decode::ResourceLimits::default()
+                },
+                cadmpeg_ir::codec::Codec::native_token(&crate::InventorCodec),
+            ),
+            &stored,
+            reads,
+            (std::slice::from_ref(&result), &bodies),
+            std::slice::from_ref(&held),
+            omissions::ResultKeys {
+                history: &[],
+                body_keys: &[],
+                sole_part_key: None,
+            },
+            &mut losses,
+        );
+        assert_eq!(losses.len(), unread, "{max_state_chain_depth}");
+    }
     ir.ir.design.features[0].definition.operation = FeatureOperation::Stored {
         bodies: Some(vec![body]),
         tessellations: Vec::new(),
@@ -418,7 +484,10 @@ fn reports_feature_output_only_when_no_design_state_names_it() {
     };
     losses.clear();
     omissions::charge(
-        cadmpeg_ir::codec::Codec::native_token(&crate::InventorCodec),
+        (
+            &cadmpeg_core::decode::ResourceLimits::default(),
+            cadmpeg_ir::codec::Codec::native_token(&crate::InventorCodec),
+        ),
         &ir,
         reads,
         (std::slice::from_ref(&result), &bodies),
@@ -436,7 +505,10 @@ fn reports_feature_output_only_when_no_design_state_names_it() {
         .edges
         .push(cadmpeg_core::text::NonBlankString::new("edge-1").expect("edge"));
     omissions::charge(
-        cadmpeg_ir::codec::Codec::native_token(&crate::InventorCodec),
+        (
+            &cadmpeg_core::decode::ResourceLimits::default(),
+            cadmpeg_ir::codec::Codec::native_token(&crate::InventorCodec),
+        ),
         &ir,
         reads,
         (&[missing], &bodies),

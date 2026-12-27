@@ -4,8 +4,8 @@
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_ir::design::dimension::ParameterRef;
-use cadmpeg_ir::design::edit::{cache_value, evaluate, EvalError, Value};
 use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, ExpressionToken, Neutral, Node};
+use cadmpeg_ir::design::expr_eval::{cache_value, evaluate, EvalError, Value};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition};
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::report::loss::LossNote;

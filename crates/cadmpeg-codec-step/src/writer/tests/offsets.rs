@@ -22,14 +22,13 @@ fn offset(ir: &mut CadIr, support: SurfaceId, distance: f64) -> Surface {
         )),
         None,
     ));
-    Surface {
-        id: SurfaceId::mint(format!("test:model:surface#offset-{index}")).unwrap(),
-        geometry: SurfaceGeometry::Procedural {
+    Surface::new(
+        SurfaceId::mint(format!("test:model:surface#offset-{index}")).unwrap(),
+        SurfaceGeometry::Procedural {
             construction,
             cache: None,
         },
-        source_object: None,
-    }
+    )
 }
 
 fn swept_subset(ir: &mut CadIr, index: usize) -> Surface {
@@ -55,14 +54,12 @@ fn swept_subset(ir: &mut CadIr, index: usize) -> Surface {
         origin.z - 2.0 * reference.z - 3.0 * direction.z,
     );
     let directrix = CurveId::mint(format!("test:model:curve#sweep-{index}")).unwrap();
-    ir.geometry.curves.push(Curve {
-        id: directrix.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+    ir.geometry.curves.push(Curve::new(
+        directrix.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
             LineCurve::try_new(shifted, reference).unwrap(),
         )),
-        parameter_range: None,
-        source_object: None,
-    });
+    ));
     ir.geometry
         .add_procedural_surface(
             &support,
@@ -92,14 +89,13 @@ fn swept_subset(ir: &mut CadIr, index: usize) -> Surface {
         ),
         None,
     ));
-    Surface {
-        id: SurfaceId::mint(format!("test:model:surface#subset-{index}")).unwrap(),
-        geometry: SurfaceGeometry::Procedural {
+    Surface::new(
+        SurfaceId::mint(format!("test:model:surface#subset-{index}")).unwrap(),
+        SurfaceGeometry::Procedural {
             construction,
             cache: None,
         },
-        source_object: None,
-    }
+    )
 }
 
 #[test]
@@ -204,14 +200,12 @@ fn a_tangent_extended_offset_of_a_linear_sweep_is_written_as_an_offset() {
     let reference = *plane.frame().reference().as_raw();
     let direction = *plane.frame().binormal().as_raw();
     let directrix = CurveId::mint("test:model:curve#directrix".to_owned()).unwrap();
-    ir.geometry.curves.push(Curve {
-        id: directrix.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+    ir.geometry.curves.push(Curve::new(
+        directrix.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
             LineCurve::try_new(origin, reference).unwrap(),
         )),
-        parameter_range: None,
-        source_object: None,
-    });
+    ));
     let support = ir.geometry.surfaces[0].id.clone();
     ir.geometry
         .add_procedural_surface(
@@ -251,9 +245,9 @@ fn nested_offsets_follow_the_written_support_normal() {
 
     let mut ir = CadIr::empty();
     let support = SurfaceId::mint("test:model:surface#sphere").unwrap();
-    ir.geometry.surfaces.push(Surface {
-        id: support.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
+    ir.geometry.surfaces.push(Surface::new(
+        support.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
             SphereSurface::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
@@ -262,8 +256,7 @@ fn nested_offsets_follow_the_written_support_normal() {
             )
             .unwrap(),
         )),
-        source_object: None,
-    });
+    ));
     let inner = offset(&mut ir, support, -2.0);
     let outer = offset(&mut ir, inner.id.clone(), -3.0);
     ir.geometry.surfaces.extend([inner, outer]);
@@ -308,14 +301,13 @@ fn subset_endpoint_order_supplies_missing_senses() {
         None,
     );
     ir.geometry.surfaces.push(support);
-    ir.geometry.surfaces.push(Surface {
-        id: SurfaceId::mint("test:model:surface#subset").unwrap(),
-        geometry: SurfaceGeometry::Procedural {
+    ir.geometry.surfaces.push(Surface::new(
+        SurfaceId::mint("test:model:surface#subset").unwrap(),
+        SurfaceGeometry::Procedural {
             construction: construction.id.clone(),
             cache: None,
         },
-        source_object: None,
-    });
+    ));
     ir.geometry.procedural_surfaces.push(construction);
     ir.finalize();
     let (bytes, report) = written_step(&ir, StepSchema::Ap214);

@@ -209,7 +209,8 @@ End-of-ACIS-data\n";
             crate::nurbs::core::surface_cache_resolving_refs(
                 ctx,
                 &parsed.records[0].tokens,
-                &table
+                &table,
+                crate::nurbs::core::SurfaceCacheFit::OnConstruction
             )
             .is_some(),
             "fallback must still recover solved NURBS cache"
@@ -337,7 +338,7 @@ End-of-ACIS-data\n";
         .unwrap();
         assert!(matches!(
             decoded.construction,
-            crate::nurbs::proc_curve::ProceduralCurveConstruction::Intersection(_, false)
+            crate::nurbs::proc_curve::ProceduralCurveConstruction::Intersection(_, None)
         ));
         let (pcurve, _) = crate::nurbs::proc_curve::pcurve_for_selector_with_construction(
             ctx,
@@ -406,6 +407,69 @@ End-of-ACIS-data\n";
         .get();
         assert!(start.distance(Point3::new(0.0, 0.0, 5.0)) < 1.0e-9, "start={start:?}");
         assert!(end.distance(Point3::new(0.0, 10.0, 5.0)) < 1.0e-9, "end={end:?}");
+    })
+    .unwrap();
+}
+
+#[test]
+fn unstamped_acis5_ruled_two_section_skinsur_and_parcur_decode() {
+    use cadmpeg_ir::math::Point3;
+    let eval_ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let source = "500 0 1 0\n\
+7 Unknown 13 ACIS 5.0.1 NT 24 Wed Jun 16 13:55:18 1999\n\
+1 1e-6 1e-10\n\
+spline-surface $-1 forward { skinsur FALSE ISO SKIN 2 \
+-1 -1 -1 -1 0 straight 0 0 0 1 0 0 F 0 F 10 0 0 0 null_surface 0 8 null_law \
+-1 -1 -1 -1 1 straight 0 0 5 1 0 0 F 0 F 10 0 0 0 null_surface 0 8 null_law \
+0 full nubs 1 1 open open none none 2 2 0 1 10 1 0 1 1 1 \
+0 0 0 10 0 0 0 0 5 10 0 5 0.001 0 0 0 0 0 0 } I I I I #\n\
+intcurve-curve $-1 forward { parcur summary 2 0 1 0.001 OPEN \
+spline forward { ref 0 } I I I I null_surface \
+nubs 1 open 2 0 1 1 1 0 0 0 1 nullbs I I 0 0 0 surf1 } I I #\n\
+End-of-ACIS-data\n";
+    crate::test_support::with_service_context(source.as_bytes(), |ctx| {
+        let parsed = crate::sat::parse(ctx, source.as_bytes()).unwrap();
+        let table = crate::nurbs::toks::SubtypeTable::from_records(&parsed.records);
+        let decoded = crate::nurbs::proc_surface::procedural_surface_resolving_refs(
+            ctx,
+            &parsed.records[0].tokens,
+            &table,
+        )
+        .expect("skinsur should decode")
+        .unwrap();
+        assert!(matches!(
+            decoded.definition(),
+            crate::nurbs::proc_surface::DecodedProceduralSurfaceDefinition::Ruled { .. }
+        ));
+        let isoline = crate::nurbs::proc_curve::par_int_cur_isoline(
+            ctx,
+            &parsed.records[1].tokens,
+            Some(&table),
+        )
+        .expect("parcur on skinsur should decode")
+        .unwrap();
+        let start = cadmpeg_ir::eval::decode::curve_point_solved(
+            &eval_ctx,
+            &cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(isoline.clone()),
+            0.0,
+        )
+        .unwrap()
+        .get();
+        let end = cadmpeg_ir::eval::decode::curve_point_solved(
+            &eval_ctx,
+            &cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(isoline),
+            1.0,
+        )
+        .unwrap()
+        .get();
+        assert!(
+            start.distance(Point3::new(0.0, 0.0, 0.0)) < 1.0e-9,
+            "start={start:?}"
+        );
+        assert!(
+            end.distance(Point3::new(0.0, 0.0, 5.0)) < 1.0e-9,
+            "end={end:?}"
+        );
     })
     .unwrap();
 }

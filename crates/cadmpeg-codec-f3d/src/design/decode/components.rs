@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Decode local component-occurrence carriers and their stored placements.
 
+use crate::design::decode::scopes::shared_frames::zeros_in;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
 
@@ -11,7 +12,7 @@ use cadmpeg_ir::unknown::part::{Cause, GivenUpRecord};
 use crate::container::ContainerScan;
 use crate::design::decode::record::{GivenUpFrame, RecordFrame};
 use crate::loss::named_records::NamedRecords;
-use crate::metastream::{next_indexed_record_offset, RecordIndex};
+use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets, RecordIndex};
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 use cadmpeg_f3d_native::bytes::property_block::{PropertyBlock, PropertyValue};
 use cadmpeg_f3d_native::records::scene::ROOT_INSTANCE_NAME;
@@ -79,9 +80,7 @@ pub(crate) fn decode_component_occurrences(
         let scope = cadmpeg_f3d_native::ids::native_scope(&entry.name);
         let (frames, typed_frames, poses, path_carriers, source_entities, unadmitted_paths) =
             if let Some(meta) = super::meta::metadata_for_bulk_stream(scan, &entry.name)? {
-                let meta_name = meta_stream_name(&entry.name);
-                let magic =
-                    crate::metastream::serializer_magic(scan.entry_bytes(&meta_name)?, &meta_name)?;
+                let magic = scan.serializer_magic(&entry.name)?;
                 let index = RecordIndex::new(bytes, &meta)?;
                 (
                     index.frames().to_vec(),
@@ -123,11 +122,12 @@ pub(crate) fn decode_component_occurrences(
             .iter()
             .map(|frame| (frame.start, frame.member_end))
             .collect::<std::collections::BTreeMap<_, _>>();
-        let mut admitted = admitted_stream_occurrences(
+        let offsets = scan.design_record_offsets(&entry.name)?;
+        let mut admitted = admitted_stream_occurrences_with_offsets(
             ctx,
             bytes,
             &entry.name,
-            &frame_ends,
+            (&frame_ends, Some(&offsets)),
             &source_entities,
             &primary,
             &typed_primary,
@@ -217,15 +217,6 @@ pub(crate) fn decode_component_occurrences(
     })
 }
 
-pub(super) fn meta_stream_name(bulk_stream: &str) -> String {
-    format!(
-        "{}MetaStream.dat",
-        bulk_stream
-            .strip_suffix("BulkStream.dat")
-            .unwrap_or_default()
-    )
-}
-
 struct AdmittedOccurrences {
     occurrences: Vec<DesignComponentOccurrence>,
     recognized: std::collections::BTreeSet<(u64, u64)>,
@@ -234,6 +225,7 @@ struct AdmittedOccurrences {
     superseded: NamedRecords,
 }
 
+#[cfg(test)]
 fn admitted_stream_occurrences(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -243,6 +235,30 @@ fn admitted_stream_occurrences(
     primary: &std::collections::BTreeSet<(u64, u64)>,
     typed_primary: &std::collections::BTreeSet<(u64, u64)>,
 ) -> Result<AdmittedOccurrences, CodecError> {
+    admitted_stream_occurrences_with_offsets(
+        ctx,
+        bytes,
+        stream,
+        (frame_ends, None),
+        source_entities,
+        primary,
+        typed_primary,
+    )
+}
+
+fn admitted_stream_occurrences_with_offsets(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+    stream: &str,
+    framing: (
+        &std::collections::BTreeMap<usize, usize>,
+        Option<&IndexedRecordOffsets>,
+    ),
+    source_entities: &std::collections::BTreeSet<u64>,
+    primary: &std::collections::BTreeSet<(u64, u64)>,
+    typed_primary: &std::collections::BTreeSet<(u64, u64)>,
+) -> Result<AdmittedOccurrences, CodecError> {
+    let (frame_ends, offsets) = framing;
     let DiscoveredOccurrences {
         mut occurrences,
         ends,
@@ -251,6 +267,7 @@ fn admitted_stream_occurrences(
         bytes,
         &cadmpeg_f3d_native::ids::native_scope(stream),
         frame_ends,
+        offsets,
     );
     let frame = |occurrence: &DesignComponentOccurrence| {
         let start = usize::try_from(occurrence.byte_offset()).ok()?;
@@ -312,15 +329,20 @@ fn discover_occurrences(
     bytes: &[u8],
     scope: &str,
     frame_ends: &std::collections::BTreeMap<usize, usize>,
+    offsets: Option<&IndexedRecordOffsets>,
 ) -> DiscoveredOccurrences {
+    let next_offset = |pos: usize| match offsets {
+        Some(idx) => idx.next_offset(pos),
+        None => next_indexed_record_offset(bytes, pos),
+    };
     let mut occurrences = Vec::new();
     let mut ends = std::collections::BTreeMap::new();
     let mut at = 0;
-    while let Some(start) = next_indexed_record_offset(bytes, at) {
+    while let Some(start) = next_offset(at) {
         let end = frame_ends
             .get(&start)
             .copied()
-            .or_else(|| next_indexed_record_offset(bytes, start.checked_add(1)?));
+            .or_else(|| next_offset(start.checked_add(1)?));
         if let Some((occurrence, end)) = end.and_then(|end| {
             exact_component_occurrence_frame(bytes, start, end, scope)
                 .or_else(|| attributed_component_occurrence_frame(ctx, bytes, start, end, scope))
@@ -412,7 +434,7 @@ fn occurrence_source_entities(
     meta.types
         .iter()
         .filter(|row| {
-            row.type_guid.as_str().eq_ignore_ascii_case(
+            row.is_type(
                 cadmpeg_f3d_native::records::feature::assembly_features::OCCURRENCE_SOURCE_TYPE_GUID,
             )
         })
@@ -756,6 +778,8 @@ where
     })
 }
 
+/// Keep the first of the frames that state one occurrence alike. Frames that
+/// state one occurrence key differently are no occurrence.
 fn drop_repeated_occurrence_keys<'s, F>(
     occurrences: &mut Vec<DesignComponentOccurrence>,
     out: &mut DroppedFrames<'_, F>,
@@ -766,16 +790,34 @@ where
     let key = |occurrence: &DesignComponentOccurrence| {
         occurrence.occurrence_guid.as_str().to_ascii_lowercase()
     };
-    let mut counts = std::collections::BTreeMap::<String, usize>::new();
-    for occurrence in occurrences.iter() {
-        *counts.entry(key(occurrence)).or_default() += 1;
-    }
+    let mut first = std::collections::BTreeMap::<String, DesignComponentOccurrence>::new();
+    let mut contested = std::collections::BTreeSet::new();
+    let repeated = take_where(occurrences, |occurrence| {
+        use std::collections::btree_map::Entry;
+        match first.entry(key(occurrence)) {
+            Entry::Vacant(entry) => {
+                entry.insert(occurrence.clone());
+                false
+            }
+            Entry::Occupied(entry) if entry.get().states_as(occurrence) => true,
+            Entry::Occupied(entry) => {
+                contested.insert(entry.key().clone());
+                false
+            }
+        }
+    });
+    out.give_up(&repeated, Cause::Undecoded, |ids| {
+        format!(
+            "{} local component-occurrence frame(s) repeat an earlier frame of their Design stream, which stands: {ids}.",
+            repeated.len(),
+        )
+    })?;
     let dropped = take_where(occurrences, |occurrence| {
-        counts.get(&key(occurrence)).is_some_and(|&count| count > 1)
+        contested.contains(&key(occurrence))
     });
     out.give_up(&dropped, Cause::Undecoded, |ids| {
         format!(
-            "{} local component-occurrence frame(s) state an occurrence key that another frame of their Design stream also states, so none of them is an occurrence: {ids}.",
+            "{} local component-occurrence frame(s) state an occurrence key that another frame of their Design stream states otherwise, so none of them is an occurrence: {ids}.",
             dropped.len(),
         )
     })
@@ -812,8 +854,6 @@ pub(crate) fn superseded_occurrences_loss(
     })
 }
 
-// resource-cap: MAX_OCCURRENCE_ATTRIBUTES = 2
-const MAX_OCCURRENCE_ATTRIBUTES: usize = 16;
 #[cfg(test)]
 fn attributed_component_occurrence(
     bytes: &[u8],
@@ -893,9 +933,6 @@ fn parse_attributed_component_occurrence_frame(
     let component_record_index = component.0;
     let properties = PropertyBlock::read(frame, marker_at)?;
     let mut at = properties.end();
-    if properties.count() > MAX_OCCURRENCE_ATTRIBUTES {
-        return None;
-    }
     let mut attributes = ctx
         .alloc_filled(
             properties.count(),
@@ -911,21 +948,24 @@ fn parse_attributed_component_occurrence_frame(
             name: property.key.to_owned(),
             value: match property.value {
                 PropertyValue::Bool(value) => DesignOccurrenceAttributeValue::Bool(value),
-                PropertyValue::Text(text) => DesignOccurrenceAttributeValue::Text(
-                    std::str::from_utf8(text)
-                        .ok()
-                        .filter(|text| {
-                            text.bytes()
-                                .all(|byte| byte.is_ascii_graphic() || byte == b' ')
-                        })?
-                        .to_owned(),
-                ),
+                PropertyValue::Text(text) => std::str::from_utf8(text)
+                    .ok()
+                    .filter(|text| {
+                        text.bytes()
+                            .all(|byte| byte.is_ascii_graphic() || byte == b' ')
+                    })
+                    .map_or(DesignOccurrenceAttributeValue::Unread, |text| {
+                        DesignOccurrenceAttributeValue::Text(text.to_owned())
+                    }),
                 PropertyValue::WideText(text) => {
                     DesignOccurrenceAttributeValue::InternedText(text.to_owned_string())
                 }
-                PropertyValue::Unsigned(_) | PropertyValue::Real(_) | PropertyValue::Reference => {
-                    return None;
-                }
+                PropertyValue::Unsigned(value) => DesignOccurrenceAttributeValue::Unsigned(value),
+                PropertyValue::Real(value) => cadmpeg_ir::scalar::FiniteReal::new(value).map_or(
+                    DesignOccurrenceAttributeValue::Unread,
+                    DesignOccurrenceAttributeValue::Real,
+                ),
+                PropertyValue::Reference => DesignOccurrenceAttributeValue::Unread,
             },
         };
     }
@@ -1345,10 +1385,10 @@ impl FixedFrameShape {
         } - shape.short_key_bytes();
         shape.source = match frame.get(source_at)? {
             0 => None,
-            1 if frame
-                .get(source_at + MARKED_U64..source_at + SOURCE_REFERENCE_BYTES)?
-                .iter()
-                .all(|byte| *byte == 0) =>
+            1 if zeros_in(
+                frame,
+                source_at + MARKED_U64..source_at + SOURCE_REFERENCE_BYTES,
+            ) =>
             {
                 Some(std::num::NonZeroU64::new(View::u64_le_at(
                     frame,
@@ -1603,9 +1643,7 @@ fn component_reference<'a>(bytes: &'a [u8], at: &mut usize) -> Option<(u64, Opti
         return None;
     };
     if inline_type.is_some_and(|guid| {
-        !guid.eq_ignore_ascii_case(
-            cadmpeg_f3d_native::records::feature::occurrence_transfer::COMPONENT_TYPE,
-        )
+        !guid.eq_ignore_ascii_case(cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID)
     }) {
         return None;
     }
@@ -1971,9 +2009,9 @@ pub(crate) fn decode_local_components(
             frames
                 .iter()
                 .filter(|frame| {
-                    frame.design_type.type_guid.as_str().eq_ignore_ascii_case(
-                        cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID,
-                    )
+                    frame
+                        .design_type
+                        .is_type(cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID)
                 })
                 .map(|frame| {
                     (
@@ -1985,15 +2023,10 @@ pub(crate) fn decode_local_components(
         );
         let root_frames = frames.iter().filter(|frame| {
             frame.design_type.module == "Component"
-                && frame
-                    .design_type
-                    .type_guid
-                    .as_str()
-                    .eq_ignore_ascii_case(OCCURRENCE_PLACEMENT_TYPE_GUID)
+                && frame.design_type.is_type(OCCURRENCE_PLACEMENT_TYPE_GUID)
         });
         components.bind_roots(bytes, root_frames.map(|frame| (frame.start, frame.end)));
-        let meta_name = meta_stream_name(&entry.name);
-        let magic = crate::metastream::serializer_magic(scan.entry_bytes(&meta_name)?, &meta_name)?;
+        let magic = scan.serializer_magic(&entry.name)?;
         let index = RecordIndex::new(bytes, &meta)?;
         components.unadmitted_paths = crate::xref::unread_component_paths(&index, Some(magic));
         components.stored_paths = crate::xref::stored_component_paths(&index);
@@ -2699,13 +2732,12 @@ mod tests {
         assert_ne!(upper, sourced);
         let (offsets, _) = admitted(&[&upper, &plain], &[]);
         assert_eq!(offsets, [after_sourced]);
-        // Two frames of the other form still refuse each other.
+        // The first of two like frames of the other form stands.
         let (offsets, texts) = admitted(&[&plain, &sourced, &plain], &[]);
-        assert!(offsets.is_empty());
-        assert_eq!(texts.len(), 3);
+        assert_eq!((offsets, texts.len()), (vec![0], 2));
         // Sourced frames follow the key rules among themselves.
         let (offsets, _) = admitted(&[&sourced, &sourced], &[]);
-        assert!(offsets.is_empty());
+        assert_eq!(offsets, [0]);
         let (offsets, _) = admitted(&[&sourced, &sourced], &[21]);
         assert_eq!(offsets, [after_sourced]);
         // Another key leaves both frames, in the order of the stream.
@@ -2984,7 +3016,7 @@ mod tests {
         bytes.extend_from_slice(&[0; 8]);
         bytes.push(1);
         bytes.extend_from_slice(&1_u32.to_le_bytes());
-        let kind = cadmpeg_f3d_native::records::feature::occurrence_transfer::COMPONENT_TYPE;
+        let kind = cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID;
         typed_reference(&mut bytes, 10, kind);
         bytes.extend_from_slice(&[0; 5]);
         bytes.extend_from_slice(&1_u32.to_le_bytes());

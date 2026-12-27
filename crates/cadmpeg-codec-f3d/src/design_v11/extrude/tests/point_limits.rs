@@ -192,16 +192,12 @@ fn a_sketch_point_ends_the_travel_as_a_pick_of_its_sketch() {
         position: None,
     };
     let held = SketchEntity::<Spatial> {
-        id: entity.clone(),
-        sketch: SpatialSketchId::mint("f3d:model:spatial-sketch#1").unwrap(),
-        definition: EntityDefinition::Free(SpatialCurve::Point(at(-8.0))),
-        roles: Vec::new(),
-        construction: None,
-        centerline: None,
-        native: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
         native_ref: cadmpeg_ir::native::native_record_id(SKETCH_POINT.to_owned()),
+        ..SketchEntity::<Spatial>::new(
+            entity.clone(),
+            SpatialSketchId::mint("f3d:model:spatial-sketch#1").unwrap(),
+            EntityDefinition::Free(SpatialCurve::Point(at(-8.0))),
+        )
     };
     let sketched = |stored| {
         let mut document =

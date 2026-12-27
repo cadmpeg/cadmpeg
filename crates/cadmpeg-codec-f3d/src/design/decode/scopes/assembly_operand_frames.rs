@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact assembly operand frames, including as-built frames.
 
+use super::shared_frames::zeros_in;
 use crate::layout::assembly_compact_wide_limit_owner_run as limit_run;
 use crate::layout::assembly_compact_wide_scope as compact_wide;
 use cadmpeg_core::decode::{u64_from_index, View};
@@ -174,15 +175,15 @@ pub(super) fn exact_assembly_operand_frames(
         crate::design::assembly::AssemblyOperandFrameVariant::Wide
     ) {
         if bytes.get(start + wide_scope::WIDE_MARKER) != Some(&1)
-            || bytes
-                .get(start + wide_scope::ZERO_RUN_21..start + wide_scope::FRAME_SENSE)?
-                .iter()
-                .any(|byte| *byte != 0)
+            || !zeros_in(
+                bytes,
+                start + wide_scope::ZERO_RUN_21..start + wide_scope::FRAME_SENSE,
+            )
             || !matches!(bytes.get(start + wide_scope::FRAME_SENSE), Some(0 | 1))
-            || bytes
-                .get(start + wide_scope::ZERO_RUN_26..start + frame_offsets.0)?
-                .iter()
-                .any(|byte| *byte != 0)
+            || !zeros_in(
+                bytes,
+                start + wide_scope::ZERO_RUN_26..start + frame_offsets.0,
+            )
             || bytes.get(start + 48..start + 55)? != [0; 7]
             || bytes.get(start + 270..start + 277)? != [0; 7]
         {

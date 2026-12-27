@@ -33,17 +33,15 @@ fn written(ir: &CadIr) -> Vec<LossNote> {
 
 fn push_line(ir: &mut CadIr, id: &str) -> CurveId {
     let id = CurveId::mint(id).unwrap();
-    ir.geometry.curves.push(Curve {
-        id: id.clone(),
-        parameter_range: None,
-        source_object: None,
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+    ir.geometry.curves.push(Curve::new(
+        id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
             cadmpeg_ir::geometry::analytic::LineCurve::new(
                 cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
                 cadmpeg_ir::units::UnitVector3::normalized(Vector3::new(1.0, 0.0, 0.0)).unwrap(),
             ),
         )),
-    });
+    ));
     id
 }
 
@@ -142,22 +140,23 @@ fn extended_offset(support: SurfaceId) -> ProceduralSurfaceDefinition {
 fn push_support(ir: &mut CadIr, geometry: Option<SurfaceGeometry>) -> SurfaceId {
     let id = SurfaceId::mint(SUPPORT).unwrap();
     let geometry = geometry.unwrap_or_else(|| ir.geometry.surfaces[0].geometry.clone());
-    ir.geometry.surfaces.push(Surface {
-        id: id.clone(),
-        geometry,
-        source_object: None,
-    });
+    ir.geometry
+        .surfaces
+        .push(Surface::new(id.clone(), geometry));
     id
 }
 
 fn assert_carrier(losses: &[LossNote], id: &str, construction_only: bool) {
-    let quoted = format!("'{id}'");
+    let names = |message: &str| {
+        let ids = message.rsplit(": ").next();
+        ids.is_some_and(|ids| ids.split(", ").any(|named| named == id))
+    };
     let named: Vec<_> = losses
         .iter()
         .filter(|loss| {
             (loss.code == StepLossCode::GeometryCarrierNotWritten.kind()
                 || loss.code == StepLossCode::GeometryConstructionCarrierNotWritten.kind())
-                && loss.message.contains(&quoted)
+                && names(&loss.message)
         })
         .map(|loss| loss.severity)
         .collect();
@@ -236,11 +235,10 @@ fn a_support_of_a_geometric_set_member_is_construction_only() {
     use cadmpeg_ir::topology::{Body, BodyKind, Face, FaceLoops, Region, Sense, Shell};
     let mut ir = CadIr::empty();
     let owner = SurfaceId::mint("test:model:surface#member").unwrap();
-    ir.geometry.surfaces.push(Surface {
-        id: owner.clone(),
-        geometry: SurfaceGeometry::Solved(crate::test_support::curve_bounded::unit_square_patch()),
-        source_object: None,
-    });
+    ir.geometry.surfaces.push(Surface::new(
+        owner.clone(),
+        SurfaceGeometry::Solved(crate::test_support::curve_bounded::unit_square_patch()),
+    ));
     let support = push_support(
         &mut ir,
         Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
@@ -258,31 +256,20 @@ fn a_support_of_a_geometric_set_member_is_construction_only() {
     let shell = ShellId::mint("test:model:shell#member").unwrap();
     let region = RegionId::mint("test:model:region#member").unwrap();
     let body = BodyId::mint("test:model:body#member").unwrap();
-    ir.geometry.faces.push(Face {
-        id: FaceId::mint("test:model:face#member").unwrap(),
-        shell: shell.clone(),
-        surface: owner,
-        sense: Sense::Forward,
-        loops: FaceLoops::unspecified(Vec::new()),
-        name: None,
-        color: None,
-        tolerance: None,
-    });
+    ir.geometry.faces.push(Face::new(
+        FaceId::mint("test:model:face#member").unwrap(),
+        shell.clone(),
+        owner,
+        Sense::Forward,
+        FaceLoops::unspecified(Vec::new()),
+    ));
     ir.geometry
         .shells
         .push(Shell::new(shell.clone(), region.clone()));
     ir.geometry
         .regions
         .push(Region::new(region, body.clone(), vec![shell]));
-    ir.geometry.bodies.push(Body {
-        id: body,
-        kind: BodyKind::Sheet,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
+    ir.geometry.bodies.push(Body::new(body, BodyKind::Sheet));
     ir.finalize();
     assert_carrier(&written(&ir), SUPPORT, true);
 }
@@ -334,18 +321,19 @@ fn curves_of_a_surface_whose_face_is_omitted_stay_a_warning() {
 fn push_circle(ir: &mut CadIr, id: &str, z: f64, radius: f64) -> CurveId {
     let id = CurveId::mint(id).unwrap();
     ir.geometry.curves.push(Curve {
-        id: id.clone(),
         parameter_range: IncreasingParameterInterval::new([0.0, TAU]),
-        source_object: None,
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-            CircleCurve::try_new(
-                Point3::new(0.0, 0.0, z),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-                radius,
-            )
-            .unwrap(),
-        )),
+        ..Curve::new(
+            id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+                CircleCurve::try_new(
+                    Point3::new(0.0, 0.0, z),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                    radius,
+                )
+                .unwrap(),
+            )),
+        )
     });
     id
 }
@@ -395,11 +383,9 @@ fn curves_of_a_sampled_support_of_a_written_trim_stay_a_warning() {
     let mut ir = CadIr::empty();
     let support = push_unsolved_ruled(&mut ir);
     let owner = SurfaceId::mint("test:model:surface#trim").unwrap();
-    ir.geometry.surfaces.push(Surface {
-        id: owner.clone(),
-        geometry: plane,
-        source_object: None,
-    });
+    ir.geometry
+        .surfaces
+        .push(Surface::new(owner.clone(), plane));
     construct(
         &mut ir,
         &owner,
@@ -437,13 +423,14 @@ fn a_source_of_a_sampled_curve_stays_a_warning() {
         },
     );
     ir.geometry.curves.push(Curve {
-        id: CurveId::mint("test:model:curve#sheared").unwrap(),
         parameter_range: IncreasingParameterInterval::new([0.0, 1.0]),
-        source_object: None,
-        geometry: CurveGeometry::Procedural {
-            construction: construction.id.clone(),
-            cache: None,
-        },
+        ..Curve::new(
+            CurveId::mint("test:model:curve#sheared").unwrap(),
+            CurveGeometry::Procedural {
+                construction: construction.id.clone(),
+                cache: None,
+            },
+        )
     });
     ir.geometry.procedural_curves.push(construction);
     let losses = written(&ir);
@@ -505,10 +492,11 @@ fn curves_of_a_support_of_an_omitted_face_stay_a_warning() {
 
 fn independent() -> SourceObjectAssociation {
     SourceObjectAssociation {
-        format: cadmpeg_ir::codec_id!("fcstd"),
         geometry_role: Some(cadmpeg_ir::SourceGeometryRole::Independent),
-        object_id: cadmpeg_core::nonblank_literal!("authored"),
-        instance_path: Vec::new(),
+        ..SourceObjectAssociation::new(
+            cadmpeg_ir::codec_id!("fcstd"),
+            cadmpeg_core::nonblank_literal!("authored"),
+        )
     }
 }
 
@@ -532,10 +520,11 @@ fn an_independent_source_of_a_curve_that_is_not_written_stays_a_warning() {
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
     let source = CurveId::mint(FIRST).unwrap();
     ir.geometry.curves.push(Curve {
-        id: source.clone(),
-        parameter_range: None,
         source_object: Some(independent()),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
+        ..Curve::new(
+            source.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
+        )
     });
     let edge_curve = ir.geometry.edges[0].curve().unwrap().clone();
     ir.geometry

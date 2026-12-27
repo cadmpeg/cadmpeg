@@ -461,11 +461,10 @@ fn recorded_entity(
 
 fn stored_operand(operand: &NativeOperand) -> StoredOperand<'_> {
     StoredOperand {
-        kind: &operand.kind,
         field: Some(&operand.field),
-        role: None,
         index: Some(operand.index),
         record: operand.record.as_deref(),
+        ..StoredOperand::new(&operand.kind)
     }
 }
 

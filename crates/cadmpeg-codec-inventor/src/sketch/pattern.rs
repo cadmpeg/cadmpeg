@@ -20,6 +20,8 @@ use cadmpeg_ir::design::ops::sketch::{
     Operand, Planar, PlanarCurve, SketchPattern, SketchPatternAxis, SketchPatternDirection,
     SketchPatternInstance, SketchPatternLayout, SketchRelation,
 };
+use cadmpeg_ir::math::planar::same_circle;
+use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::FiniteReal;
 
 use super::read::ReadEntity;
@@ -261,30 +263,28 @@ fn transfer_one<'a>(
         sketch: line.sketch.clone(),
         relation: SketchRelation::Pattern(Box::new(SketchPattern {
             seeds: ids(&seeds)?,
-            layout: SketchPatternLayout::Linear {
-                directions: vec![SketchPatternAxis {
-                    direction: Some(SketchPatternDirection::Along {
-                        line: Operand::Entity(line.id.clone()),
-                        reversed: Some(reversed),
-                    }),
-                    spacing: Spacing::Pitch {
-                        count: Some(Dimension::Literal(u32::try_from(placed.len()).ok()?)),
-                        pitch: Some(Dimension::Parameter(spacing_parameter)),
-                    },
-                    sides: None,
-                }],
-            },
             instances: placed[1..]
                 .iter()
                 .zip(1..)
                 .map(|(members, index)| {
                     Some(SketchPatternInstance {
-                        index: InstanceIndex(vec![index]),
                         entities: ids(members)?,
-                        suppressed: None,
+                        ..SketchPatternInstance::new(InstanceIndex(vec![index]))
                     })
                 })
                 .collect::<Option<Vec<_>>>()?,
+            ..SketchPattern::new(SketchPatternLayout::Linear {
+                directions: vec![SketchPatternAxis {
+                    direction: Some(SketchPatternDirection::Along {
+                        line: Operand::Entity(line.id.clone()),
+                        reversed: Some(reversed),
+                    }),
+                    ..SketchPatternAxis::new(Spacing::Pitch {
+                        count: Some(Dimension::Literal(u32::try_from(placed.len()).ok()?)),
+                        pitch: Some(Dimension::Parameter(spacing_parameter)),
+                    })
+                }],
+            })
         })),
     })
 }
@@ -353,8 +353,12 @@ fn moved(seed: &ReadEntity, copy: &ReadEntity, by: [f64; 2]) -> bool {
                 ..
             },
         ) => {
-            near([from.u, from.v], [to.u, to.v])
-                && (from_radius.get() - to_radius.get()).abs() <= TOLERANCE_MM
+            let from = Point2::new(from.u + by[0], from.v + by[1]);
+            same_circle(
+                (from, from_radius.get()),
+                (to.get(), to_radius.get()),
+                TOLERANCE_MM,
+            )
         }
         _ => false,
     }

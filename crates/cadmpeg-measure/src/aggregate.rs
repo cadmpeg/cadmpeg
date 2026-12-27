@@ -14,7 +14,7 @@
 //! members. Every point of such a member lies on the entity, so the lower
 //! bound lies inside the entity's tight box.
 
-use crate::face::box_value;
+use crate::edges::box_value;
 use crate::geom::Aabb;
 use crate::reason::UnavailableReason;
 use crate::value::{

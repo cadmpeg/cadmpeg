@@ -206,15 +206,9 @@ fn measure_shells<'ir>(
             body.clone(),
             vec![shell.clone()],
         ));
-        records.bodies.push(Body {
-            id: body.clone(),
-            kind: BodyKind::Solid,
-            transform: None,
-            name: None,
-            color: None,
-            visible: None,
-            unstated: None,
-        });
+        records
+            .bodies
+            .push(Body::new(body.clone(), BodyKind::Solid));
         owners.insert(shell, (body, region));
     }
     for shell in &mut records.shells {

@@ -171,8 +171,11 @@ pub fn subd(data: &[u8]) {
         data,
         1..data.len(),
         selected_archive(data[0]),
-        crate::settings::MillimeterScale::IDENTITY,
-        id,
+        crate::subd::SubdDecodeOptions {
+            writer_version: None,
+            scale: crate::settings::MillimeterScale::IDENTITY,
+            id,
+        },
     );
 }
 

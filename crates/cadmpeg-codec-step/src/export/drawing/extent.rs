@@ -10,11 +10,11 @@ use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::ids::{BodyId, EdgeId};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::products::{Occurrence, Presence, ProductDefinition};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition};
 use cadmpeg_ir::topology::Face;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::CadIr;
 
+use super::super::instances::ProductGraph;
 use super::super::Builder;
 
 const SAMPLES: u32 = 16;
@@ -107,21 +107,18 @@ pub(super) struct Extents<'a> {
 }
 
 impl<'a> Extents<'a> {
-    pub(super) fn new(ir: &'a CadIr) -> Self {
-        let presence = Presence::new(ir);
+    /// Measures the definitions as `graph` writes them.
+    pub(super) fn new(graph: &'a ProductGraph<'_>) -> Self {
         Self {
-            definitions: ir
-                .model
-                .product_definitions
+            definitions: graph
+                .definitions
                 .iter()
-                .map(|definition| (definition.id.as_str(), definition))
+                .map(|definition| (definition.id.as_str(), &**definition))
                 .collect(),
-            occurrences: ir
-                .model
+            occurrences: graph
                 .occurrences
                 .iter()
-                .filter(|occurrence| presence.absence(&[occurrence]).is_none())
-                .map(|occurrence| (occurrence.id.as_str(), occurrence))
+                .map(|occurrence| (occurrence.id.as_str(), &**occurrence))
                 .collect(),
             bodies: HashMap::new(),
             contents: HashMap::new(),
@@ -135,7 +132,7 @@ impl<'a> Extents<'a> {
 
     pub(super) fn of_bodies(
         &mut self,
-        b: &Builder<'a>,
+        b: &Builder<'_>,
         bodies: impl IntoIterator<Item = &'a str>,
     ) -> Option<Bounds> {
         let mut bounds = Bounds::EMPTY;
@@ -148,7 +145,7 @@ impl<'a> Extents<'a> {
         Some(bounds)
     }
 
-    pub(super) fn of_definition(&mut self, b: &Builder<'a>, id: &'a str) -> Option<Bounds> {
+    pub(super) fn of_definition(&mut self, b: &Builder<'_>, id: &'a str) -> Option<Bounds> {
         let mut open = HashSet::new();
         let mut path = vec![id];
         while let Some(id) = path.last().copied() {
@@ -174,7 +171,7 @@ impl<'a> Extents<'a> {
         occurrences.filter_map(|id| self.occurrences.get(id.as_str()).copied())
     }
 
-    fn content(&mut self, b: &Builder<'a>, id: &'a str) -> Option<Bounds> {
+    fn content(&mut self, b: &Builder<'_>, id: &'a str) -> Option<Bounds> {
         let definition = self.definition(id)?;
         let bodies = definition.bodies.iter().map(BodyId::as_str);
         let mut bounds = self.of_bodies(b, bodies)?;
@@ -190,19 +187,22 @@ fn of_body(b: &Builder<'_>, id: &str, refusal: &mut Option<ResourceLimit>) -> Op
     let body = b.bodies.get(id).copied()?;
     let mut bounds = Bounds::EMPTY;
     let mut edges = HashSet::new();
-    for region in b.children.complete_body_regions(&body.id)? {
-        for shell in b.children.complete_shells(region)? {
-            let shell = b.shells.get(shell.as_str()).copied()?;
-            if shell.subds().next().is_some() {
-                return None;
-            }
-            edges.extend(shell.wire_edges().map(EdgeId::as_str));
-            for vertex in shell.free_vertices() {
-                vertex_bounds(b, vertex.as_str(), &mut bounds)?;
-            }
-            for face in b.children.complete_shell_faces(&shell.id)? {
-                face_bounds(b, face, &mut edges, &mut bounds)?;
-            }
+    for shell in b
+        .children
+        .complete_body_shells(&body.id)?
+        .into_iter()
+        .flatten()
+    {
+        let shell = b.shells.get(shell.as_str()).copied()?;
+        if shell.subds().next().is_some() {
+            return None;
+        }
+        edges.extend(shell.wire_edges().map(EdgeId::as_str));
+        for vertex in shell.free_vertices() {
+            vertex_bounds(b, vertex.as_str(), &mut bounds)?;
+        }
+        for face in b.children.stated_shell_faces(&shell.id) {
+            face_bounds(b, face, &mut edges, &mut bounds)?;
         }
     }
     for edge in edges {
@@ -225,7 +225,7 @@ fn face_bounds<'a>(
     edges: &mut HashSet<&'a str>,
     bounds: &mut Bounds,
 ) -> Option<()> {
-    let mut uses = HashMap::<&str, usize>::new();
+    let mut uses = HashMap::<&str, Option<()>>::new();
     for id in face.loops.stated() {
         let boundary = b.loops.get(id.as_str()).copied()?;
         for vertex in boundary.vertices() {
@@ -233,10 +233,10 @@ fn face_bounds<'a>(
         }
         for coedge in boundary.coedges() {
             let edge = b.coedges.get(coedge.as_str()).copied()?.edge.as_str();
-            *uses.entry(edge).or_default() += 1;
+            cadmpeg_core::decode::insert_unique(&mut uses, edge, ());
         }
     }
-    let covered = uses.iter().all(|(edge, uses)| {
+    let covered = uses.iter().all(|(edge, single)| {
         let curve = b.edges.get(edge).and_then(|edge| edge.curve());
         let curve = curve.and_then(|curve| b.curves.get(curve.as_str()));
         let pole = curve.is_none_or(|curve| {
@@ -245,7 +245,7 @@ fn face_bounds<'a>(
                 Some(SolvedCurveGeometry::Degenerate(_))
             )
         });
-        pole || *uses > 1
+        pole || single.is_none()
     });
     edges.extend(uses.into_keys());
     let surface = b.surfaces.get(face.surface.as_str())?;
@@ -349,7 +349,11 @@ fn carrier_bounds<'a>(
             }
             range
         }
-        _ => return None,
+        SolvedCurveGeometry::Parabola(_)
+        | SolvedCurveGeometry::Hyperbola(_)
+        | SolvedCurveGeometry::Composite { .. }
+        | SolvedCurveGeometry::Transformed(_) => Some(range?),
+        SolvedCurveGeometry::Unknown { .. } => return None,
     };
     Some((Some(curve), range))
 }

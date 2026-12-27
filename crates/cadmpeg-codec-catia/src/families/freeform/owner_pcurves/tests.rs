@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{attach, replaceable};
-use crate::families::FamilyEntityAdmission;
+use crate::admission::FamilyEntityAdmission;
 use crate::test_support::test_b2::b2_frame;
 use crate::test_support::test_geometry::{circle_curve, line_pcurve, sphere_surface, xy_plane};
 use crate::wire::records::consolidated_records;
@@ -133,34 +133,32 @@ fn fixture() -> CadIr {
                     .expect("source tag"),
             ),
         ));
-        ir.geometry.vertices.push(Vertex {
-            id: vertex,
-            point,
-            tolerance: None,
-        });
+        ir.geometry.vertices.push(Vertex::new(vertex, point));
     }
     let curve = CurveId::mint("catia:test:curve#edge").expect("curve id");
     ir.geometry.curves.push(Curve {
-        id: curve.clone(),
-        parameter_range: None,
-        geometry: circle_curve(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            RADIUS,
-        ),
         source_object: Some(crate::assemble::cgm_source("edge-support", 7).expect("source tag")),
+        ..Curve::new(
+            curve.clone(),
+            circle_curve(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                RADIUS,
+            ),
+        )
     });
     let edge = EdgeId::mint("catia:test:edge#one").expect("edge id");
     ir.geometry.edges.push(Edge {
-        id: edge.clone(),
         ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
             ir.geometry.vertices[0].id.clone(),
             ir.geometry.vertices[1].id.clone(),
         )),
-        carrier: cadmpeg_ir::topology::EdgeCarrier::new(Some(curve), Some([0.28, 0.74]))
-            .expect("curve interval"),
-        tolerance: None,
+        ..Edge::new(
+            edge.clone(),
+            cadmpeg_ir::topology::EdgeCarrier::new(Some(curve), Some([0.28, 0.74]))
+                .expect("curve interval"),
+        )
     });
     for side in 0..2 {
         let surface = SurfaceId::mint(format!("catia:test:surface#{side}")).expect("surface id");
@@ -178,23 +176,19 @@ fn fixture() -> CadIr {
             xy_plane(Point3::new(0.0, 0.0, 0.0))
         };
         ir.geometry.surfaces.push(Surface {
-            id: surface.clone(),
-            geometry,
             source_object: Some(
                 crate::assemble::cgm_source("carrier", if side == 0 { 8 } else { 10 })
                     .expect("face tag"),
             ),
+            ..Surface::new(surface.clone(), geometry)
         });
-        ir.geometry.faces.push(Face {
-            id: face.clone(),
-            shell: ShellId::mint("catia:test:shell#one").expect("shell id"),
+        ir.geometry.faces.push(Face::new(
+            face.clone(),
+            ShellId::mint("catia:test:shell#one").expect("shell id"),
             surface,
-            sense: Sense::Forward,
-            loops: FaceLoops::unspecified(vec![owner_loop.clone()]),
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+            Sense::Forward,
+            FaceLoops::unspecified(vec![owner_loop.clone()]),
+        ));
         ir.geometry.loops.push(Loop {
             id: owner_loop.clone(),
             face,
@@ -202,20 +196,17 @@ fn fixture() -> CadIr {
                 LoopRing::new(vec![coedge.clone()], Vec::new()).expect("ring"),
             ),
         });
-        ir.geometry.coedges.push(Coedge {
-            id: coedge.clone(),
+        ir.geometry.coedges.push(Coedge::new(
+            coedge.clone(),
             owner_loop,
-            edge: edge.clone(),
-            radial_next: CoedgeId::mint(format!("catia:test:coedge#{}", 1 - side))
-                .expect("radial id"),
-            sense: if side == 0 {
+            edge.clone(),
+            CoedgeId::mint(format!("catia:test:coedge#{}", 1 - side)).expect("radial id"),
+            if side == 0 {
                 Sense::Forward
             } else {
                 Sense::Reversed
             },
-            pcurves: Vec::new(),
-            use_curve: None,
-        });
+        ));
     }
     ir
 }
@@ -234,11 +225,7 @@ fn add_existing(
     });
     ir.geometry.coedges[0]
         .pcurves
-        .push(cadmpeg_ir::topology::PcurveUse {
-            pcurve: id.clone(),
-            isoparametric: None,
-            parameter_range: None,
-        });
+        .push(cadmpeg_ir::topology::PcurveUse::new(id.clone()));
     crate::assemble::annotate(
         annotations,
         &id,
@@ -467,7 +454,7 @@ fn sphere_chart_scales_positions_and_both_derivative_channels_in_the_native_gaug
     };
     let geometry = super::super::consolidated_jet_pcurve(
         &jet,
-        &super::super::ConsolidatedCarrierChart::Sphere { sphere: &sphere },
+        &super::super::ConsolidatedCarrierChart::Scaled(sphere.chart()),
         &mut crate::nurbs::LaneRefusals::new(),
     )
     .expect("scaled jet");

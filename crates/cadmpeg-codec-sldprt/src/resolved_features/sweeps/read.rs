@@ -1,6 +1,6 @@
 use super::super::is_class_token;
 use super::super::selections::component_profile_path_record_at;
-use crate::carchive::declaration::declaration_at;
+use crate::declaration::declaration_at;
 use crate::layout::{
     sweep_component_suffix as suffix, sweep_component_tail as tail, sweep_options as options,
     sweep_reference_blob_prefix as blob, sweep_reference_blob_trailer as footer,
@@ -16,12 +16,6 @@ pub(super) struct Operand {
     pub(super) source: Option<u32>,
     pub(super) radius_mm: Option<f64>,
     pub(super) header_assumed: bool,
-}
-
-impl Operand {
-    pub(super) fn stated(&self) -> (Option<u32>, Option<f64>) {
-        (self.source, self.radius_mm)
-    }
 }
 
 pub(in crate::resolved_features) fn class_body(

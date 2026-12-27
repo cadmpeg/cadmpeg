@@ -9,10 +9,6 @@ use crate::layout::identity_reference_header as header;
 const REF_TRAILER_BEFORE_10000: usize = 4;
 const REFERENCE_HOP_LIMIT: u32 = 4096;
 
-const MARKER: [u8; 16] = [
-    0x7d, 0xc3, 0x94, 0x25, 0xad, 0x49, 0xb2, 0x54, 0x7d, 0xc3, 0x94, 0x25, 0xad, 0x49, 0xb2, 0x54,
-];
-
 pub(super) fn identity_reference_at(r: &Reader<'_>, at: usize) -> bool {
     r.pu32(at + header::FORM).ok() == Some(header::FORM_VALUE)
         && r.pu32(at + header::ZERO_WORD).ok() == Some(header::ZERO_WORD_VALUE)
@@ -116,7 +112,7 @@ fn guid_at(r: &Reader<'_>, at: usize) -> bool {
 pub(crate) fn ref_(r: &mut Reader<'_>) -> Res<V> {
     let face = r.last_class().is_some_and(|c| &*c == "moFaceRef_c");
     let h = r.p;
-    let pushed = if face && !r.eq(h, &[2, 0, 0, 0]) && r.eq(h + 20, &MARKER) {
+    let pushed = if face && !r.eq(h, &[2, 0, 0, 0]) && r.eq(h + 20, &header::MARKER_VALUE) {
         if let Some(&(_, start)) = r.open.last() {
             r.begin_face_ref(start, h + 20);
             true
@@ -126,7 +122,8 @@ pub(crate) fn ref_(r: &mut Reader<'_>) -> Res<V> {
     } else {
         false
     };
-    let edge = r.last_class().is_some_and(|c| &*c == "moEdgeRef_c") && r.eq(h + 20, &MARKER);
+    let edge =
+        r.last_class().is_some_and(|c| &*c == "moEdgeRef_c") && r.eq(h + 20, &header::MARKER_VALUE);
     let [mut from, _] = r.hop_marks();
     let result = ref_inner(r, &mut from);
     if edge && result.is_ok() {
@@ -142,7 +139,7 @@ pub(crate) fn ref_(r: &mut Reader<'_>) -> Res<V> {
 const EDGE_IDENTITY_ENTRY: u32 = 4;
 
 pub(crate) fn marker_at(r: &Reader<'_>, body: usize) -> bool {
-    r.eq(body + 20, &MARKER)
+    r.eq(body + 20, &header::MARKER_VALUE)
 }
 
 fn ref_inner(r: &mut Reader<'_>, from: &mut usize) -> Res<V> {
@@ -153,7 +150,7 @@ fn ref_inner(r: &mut Reader<'_>, from: &mut usize) -> Res<V> {
     let kind2 = r.eq(h, &[2, 0, 0, 0])
         || super::feature::isclass(r, h + VERTEX_HEADER, &["moVertexRef_c"])?;
     r.skip(if kind2 { VERTEX_HEADER } else { 38 });
-    if !r.eq(h + 20, &MARKER) {
+    if !r.eq(h + 20, &header::MARKER_VALUE) {
         return Err(bad("no marker"));
     }
     let cnt = r.pu32(h + 8)?;

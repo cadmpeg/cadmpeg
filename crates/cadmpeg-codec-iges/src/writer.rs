@@ -9,7 +9,7 @@ use crate::card::write::CardWriter;
 use crate::directory::{integer_field, render_field};
 use crate::entities::curve_conversion::{ANGULAR_TOLERANCE, TURN_ARCS};
 use crate::entities::geometry::{
-    classify_control_point_plane, curve_is_line, spline_endpoints_coincide, spline_plane_tolerance,
+    classify_control_point_plane, curve_is_line, distance_coincides, spline_plane_tolerance,
     ControlPointPlane,
 };
 use crate::entities::surfaces::surface_boundary_is_closed;
@@ -191,8 +191,8 @@ fn body(
         let mut body = ExportBody::new(
             bytes,
             EntityCensus {
-                basis: CensusBasis::TargetRecords,
                 counts: cadmpeg_ir::CensusKey::count_map(counts),
+                ..EntityCensus::new(CensusBasis::TargetRecords)
             },
             write_path,
             coverage,
@@ -1221,7 +1221,7 @@ fn reject_owned_wire_topology(index: &TopologyIndex<'_>) -> Result<(), Unwritten
         .filter(|body| body.kind == BodyKind::Wire)
     {
         named(body.id.as_str(), || {
-            let regions = complete_regions(ir, &body.id)?;
+            let regions = complete_regions(index, &body.id)?;
             if regions.is_empty() {
                 return Err(CodecError::malformed(format_args!(
                     "IGES wire body {} has no region",
@@ -1233,7 +1233,7 @@ fn reject_owned_wire_topology(index: &TopologyIndex<'_>) -> Result<(), Unwritten
             let mut edge_ids = BTreeSet::new();
             let mut vertex_owners = BTreeMap::new();
             for region in regions {
-                let region_shells = complete_shells(ir, region)?;
+                let region_shells = complete_shells(index, region)?;
                 if region_shells.is_empty() {
                     return Err(CodecError::malformed(format_args!(
                         "IGES wire region {} has no shell",
@@ -1523,19 +1523,28 @@ fn ensure_version_support(
     Ok(())
 }
 
-fn complete_shells<'r>(ir: &CadIr, region: &'r Region) -> Result<&'r [ShellId], CodecError> {
-    ir.geometry.complete_shells(region).ok_or_else(|| {
-        CodecError::NotImplemented(format!(
-            "IGES writer does not write region {}, which does not state every shell or face",
-            region.id
-        ))
-    })
+fn complete_shells<'ir>(
+    index: &TopologyIndex<'ir>,
+    region: &'ir Region,
+) -> Result<&'ir [ShellId], CodecError> {
+    index
+        .model
+        .child_lists()
+        .complete_shells(region)
+        .ok_or_else(|| {
+            CodecError::NotImplemented(format!(
+                "IGES writer does not write region {}, which does not state every shell or face",
+                region.id
+            ))
+        })
 }
 
-fn complete_regions<'r>(ir: &'r CadIr, body: &BodyId) -> Result<Vec<&'r Region>, CodecError> {
-    ir.geometry
+fn complete_regions<'a, 'ir>(
+    index: &'a TopologyIndex<'ir>,
+    body: &BodyId,
+) -> Result<&'a [&'ir Region], CodecError> {
+    (index.model.child_lists())
         .complete_body_regions(body)
-        .map(Iterator::collect)
         .ok_or_else(|| {
             CodecError::NotImplemented(format!(
                 "IGES writer does not write body {body}, which does not state every region"
@@ -1601,13 +1610,8 @@ fn has_brep_topology(ir: &CadIr) -> bool {
     }) {
         return true;
     }
-    let mut edge_use_counts = BTreeMap::new();
-    for coedge in &ir.geometry.coedges {
-        *edge_use_counts
-            .entry(coedge.edge.as_str())
-            .or_insert(0_usize) += 1;
-    }
-    if edge_use_counts.values().any(|count| *count > 1) {
+    let used_edges = ir.geometry.coedges.iter().map(|coedge| &coedge.edge);
+    if !cadmpeg_core::decode::repeated_keys(used_edges).is_empty() {
         return true;
     }
     if ir.geometry.bodies.iter().any(|body| {
@@ -1620,11 +1624,8 @@ fn has_brep_topology(ir: &CadIr) -> bool {
     }) {
         return true;
     }
-    let mut shell_face_counts = BTreeMap::new();
-    for face in &ir.geometry.faces {
-        *shell_face_counts.entry(&face.shell).or_insert(0_usize) += 1;
-    }
-    shell_face_counts.values().any(|count| *count > 1)
+    let face_shells = ir.geometry.faces.iter().map(|face| &face.shell);
+    !cadmpeg_core::decode::repeated_keys(face_shells).is_empty()
 }
 
 const NAMED_CARRIERS: usize = 3;
@@ -1883,7 +1884,7 @@ fn validate_brep_topology<'a>(
                 ))
                 .into());
             }
-            let regions = complete_regions(ir, &body.id)?;
+            let regions = complete_regions(index, &body.id)?;
             let [region] = regions[..] else {
                 return Err(CodecError::NotImplemented(format!(
                     "IGES B-rep writer requires one region per body ({})",
@@ -1891,7 +1892,7 @@ fn validate_brep_topology<'a>(
                 ))
                 .into());
             };
-            let region_shells = complete_shells(ir, region)?;
+            let region_shells = complete_shells(index, region)?;
             if region_shells.is_empty() {
                 return Err(CodecError::malformed(format_args!(
                     "IGES region {} is not a nonempty region of body {}",
@@ -2178,16 +2179,12 @@ fn validate_brep_topology<'a>(
         .iter()
         .filter(|region| supported_body_ids.contains(&region.body))
         .count();
-    let supported_shell_count = ir
-        .geometry
-        .shells
-        .iter()
-        .filter(|shell| {
-            ir.geometry.regions.iter().any(|region| {
-                supported_body_ids.contains(&region.body)
-                    && region.stated_shells().any(|listed| listed == &shell.id)
-            })
-        })
+    let listed_shells = (ir.geometry.regions.iter())
+        .filter(|region| supported_body_ids.contains(&region.body))
+        .flat_map(Region::stated_shells)
+        .collect::<std::collections::BTreeSet<_>>();
+    let supported_shell_count = (ir.geometry.shells.iter())
+        .filter(|shell| listed_shells.contains(&shell.id))
         .count();
     if owned_regions.len() != supported_region_count
         || owned_shells.len() != supported_shell_count
@@ -2506,7 +2503,7 @@ fn brep_entities(
                 .ok_or_else(|| {
                     CodecError::malformed(format_args!("IGES body {body_id} has no region"))
                 })?;
-            let shells = complete_shells(ir, region)?
+            let shells = complete_shells(index, region)?
                 .iter()
                 .map(|shell_id| {
                     index.shells.get(shell_id.as_str()).copied().ok_or_else(|| {
@@ -2901,7 +2898,7 @@ fn brep_entities(
             }
             if body.kind == BodyKind::Solid {
                 let (exterior_shell, void_shells) =
-                    solid_shell_roles(region, complete_shells(ir, region)?)?;
+                    solid_shell_roles(region, complete_shells(index, region)?)?;
                 let mut parameters = format!(
                     "{},1,{}",
                     reference_marker(shell_indices[exterior_shell.as_str()]),
@@ -3663,6 +3660,7 @@ fn topology_entities(
         indices.insert(boundary.loop_.id.as_str().to_owned(), index);
     }
 
+    let owners = ir.geometry.body_owners();
     for face in &faces {
         named(face.id.as_str(), || {
             let surface_index = surface_indices[face.surface.as_str()];
@@ -3727,11 +3725,9 @@ fn topology_entities(
                 }
             }
             parameters.push(';');
-            let body = index
-                .shells
-                .get(face.shell.as_str())
-                .and_then(|shell| index.regions.get(shell.region.as_str()))
-                .and_then(|region| index.bodies.get(region.body.as_str()))
+            let body = owners
+                .of_face(face)
+                .and_then(|body| index.bodies.get(body.as_str()))
                 .copied()
                 .ok_or_else(|| {
                     CodecError::malformed(format_args!(
@@ -3858,21 +3854,22 @@ fn validate_trimmed_sheet_topology<'a>(
         .iter()
         .map(|body| body.id.clone())
         .collect::<std::collections::BTreeSet<_>>();
-    let supported_region_ids = ir
+    let supported_region_count = ir
         .geometry
         .regions
         .iter()
         .filter(|region| supported_body_ids.contains(&region.body))
-        .map(|region| region.id.clone())
-        .collect::<std::collections::BTreeSet<_>>();
+        .count();
+    let owners = ir.geometry.body_owners();
     let supported_shell_count = ir
         .geometry
         .shells
         .iter()
-        .filter(|shell| supported_region_ids.contains(&shell.region))
+        .filter_map(|shell| owners.of_shell(&shell.id))
+        .filter(|body| supported_body_ids.contains(*body))
         .count();
     if supported_bodies.len() != ir.geometry.faces.len()
-        || supported_region_ids.len() != ir.geometry.faces.len()
+        || supported_region_count != ir.geometry.faces.len()
         || supported_shell_count != ir.geometry.faces.len()
     {
         let geometry = &ir.geometry;
@@ -3895,9 +3892,9 @@ fn validate_trimmed_sheet_topology<'a>(
                     .faces
                     .iter()
                     .filter(|face| {
-                        !geometry.shells.iter().any(|shell| {
-                            shell.id == face.shell && supported_region_ids.contains(&shell.region)
-                        })
+                        !owners
+                            .of_face(face)
+                            .is_some_and(|body| supported_body_ids.contains(body))
                     })
                     .map(|face| face.id.as_str()),
             )
@@ -3916,15 +3913,15 @@ fn validate_trimmed_sheet_topology<'a>(
             continue;
         }
         named(body.id.as_str(), || {
-            let regions = complete_regions(ir, &body.id)?;
-            let ([region], BodyKind::Sheet) = (&regions[..], body.kind) else {
+            let regions = complete_regions(index, &body.id)?;
+            let ([region], BodyKind::Sheet) = (regions, body.kind) else {
                 return Err(CodecError::NotImplemented(format!(
                     "IGES semantic writer only encodes single-face sheet body {}",
                     body.id
                 ))
                 .into());
             };
-            let [shell_id] = complete_shells(ir, region)? else {
+            let [shell_id] = complete_shells(index, region)? else {
                 return Err(CodecError::malformed(format_args!(
                     "IGES region {} is not owned by body {} with one shell",
                     region.id, body.id
@@ -8111,9 +8108,8 @@ fn state_spline_claims(
                         ControlPointPlane::NonPlanar | ControlPointPlane::NoUniquePlane => None,
                     },
                 );
-                let closed = endpoint_distance.is_some_and(|distance| {
-                    spline_endpoints_coincide(distance, minimum_resolution)
-                });
+                let closed = endpoint_distance
+                    .is_some_and(|distance| distance_coincides(distance, minimum_resolution));
                 let normal_fields = normal
                     .map_or([0.0; 3], |normal| [normal.x, normal.y, normal.z])
                     .into_iter()
@@ -8351,31 +8347,15 @@ fn placement(origin: Point3, x_axis: Vector3, y_axis: Vector3) -> Result<Placeme
 }
 
 fn rigid_placement(transform: cadmpeg_ir::transform::Transform) -> Option<Placement> {
-    let rows = transform.affine_rows();
-    let reflected = if transform.is_proper_rigid() {
-        false
-    } else {
-        let mut mirrored = rows;
-        for row in &mut mirrored {
-            row[2] = -row[2];
+    const EPS_RIGID_PLACEMENT: f64 = 1.0e-9;
+    let reflected = transform.rigid_mirrored(EPS_RIGID_PLACEMENT)?;
+    let raw = transform.affine_rows();
+    let mut rows = [[FiniteReal::ZERO; 4]; 3];
+    for (dst, src) in rows.iter_mut().zip(raw) {
+        for (slot, value) in dst.iter_mut().zip(src) {
+            *slot = FiniteReal::new(value)?;
         }
-        if !cadmpeg_ir::transform::Transform::affine(mirrored)?.is_proper_rigid() {
-            return None;
-        }
-        true
-    };
-    let rows = rows
-        .iter()
-        .map(|row| {
-            row.iter()
-                .map(|value| FiniteReal::new(*value))
-                .collect::<Option<Vec<_>>>()?
-                .try_into()
-                .ok()
-        })
-        .collect::<Option<Vec<[FiniteReal; 4]>>>()?
-        .try_into()
-        .ok()?;
+    }
     Some(Placement { rows, reflected })
 }
 

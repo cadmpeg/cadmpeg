@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Errors returned by codec parsing and resource enforcement.
 
-use crate::decode::{ResourceLimit, SourceLocation};
-use crate::dialect::DialectLayers;
+pub(crate) mod resource;
+
+use self::resource::{ResourceLimit, SourceLocation};
+use crate::dialect::{DialectLayers, DuplicateDialectLayer};
 use crate::target::TargetRefusal;
 
 /// Errors a codec can raise.
@@ -98,6 +100,20 @@ impl CodecError {
     }
 }
 
+/// The value that `read` gives. `None` where the source is damaged. A resource
+/// limit is no damage and stays an error.
+///
+/// # Errors
+///
+/// Returns the [`CodecError::ResourceLimit`] of `read`.
+pub fn readable<T>(read: Result<T, CodecError>) -> Result<Option<T>, CodecError> {
+    match read {
+        Ok(value) => Ok(Some(value)),
+        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
+        Err(_) => Ok(None),
+    }
+}
+
 impl From<TargetRefusal> for CodecError {
     fn from(refusal: TargetRefusal) -> Self {
         Self::UnsupportedTarget(Box::new(refusal))
@@ -110,5 +126,11 @@ impl From<TargetRefusal> for CodecError {
 impl From<crate::text::NamedEntryError> for CodecError {
     fn from(refused: crate::text::NamedEntryError) -> Self {
         Self::malformed(refused)
+    }
+}
+
+impl From<DuplicateDialectLayer> for CodecError {
+    fn from(DuplicateDialectLayer(layer): DuplicateDialectLayer) -> Self {
+        Self::malformed(format_args!("duplicate dialect layer key: {layer:?}"))
     }
 }

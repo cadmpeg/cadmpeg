@@ -36,9 +36,6 @@ fn generic_tag_attribute(
     groups: Vec<AttributeValue>,
 ) -> SourceAttribute {
     SourceAttribute {
-        id: "f3d:brep:attribute#1".try_into().expect("valid identity"),
-        target: target.into(),
-        name: "ATTRIB_CUSTOM-attrib".into(),
         values: [
             AttributeValue::String("generic_tag_attrib_def".into()),
             AttributeValue::Integer(versions.0),
@@ -51,19 +48,26 @@ fn generic_tag_attribute(
         .chain(groups)
         .map(Some)
         .collect(),
+        ..SourceAttribute::new(
+            "f3d:brep:attribute#1".try_into().expect("valid identity"),
+            target.into(),
+            "ATTRIB_CUSTOM-attrib".into(),
+        )
     }
 }
 
 /// An attribute of `target` that stores the pick values `values`.
 fn tracking_attribute(target: AttributeTarget, values: &[i64]) -> SourceAttribute {
     SourceAttribute {
-        id: "f3d:brep:attribute#1".try_into().expect("valid identity"),
-        target: target.into(),
-        name: "ATTRIB_CUSTOM-attrib".into(),
         values: std::iter::once(AttributeValue::String("FPM_tracked_attrib_def".into()))
             .chain(values.iter().copied().map(AttributeValue::Integer))
             .map(Some)
             .collect(),
+        ..SourceAttribute::new(
+            "f3d:brep:attribute#1".try_into().expect("valid identity"),
+            target.into(),
+            "ATTRIB_CUSTOM-attrib".into(),
+        )
     }
 }
 
@@ -227,15 +231,7 @@ fn brep_qualification_rewrites_owned_ids_and_cross_references() {
     let region = RegionId::mint("f3d:brep:entity#2").expect("identity grammar");
     let mut brep = Brep {
         asm: AsmBrep {
-            bodies: vec![Body {
-                id: body.clone(),
-                kind: BodyKind::default(),
-                transform: None,
-                name: None,
-                color: None,
-                visible: None,
-                unstated: None,
-            }],
+            bodies: vec![Body::new(body.clone(), BodyKind::default())],
             regions: vec![Region::new(region, body.clone(), Vec::new())],
 
             body_native_keys: vec![BodyNativeKey {
@@ -287,14 +283,11 @@ fn brep_qualification_rewrites_owned_ids_and_cross_references() {
 
 #[test]
 fn body_key_retention_keeps_only_the_selected_connected_graph() {
-    let body = |index| Body {
-        id: BodyId::mint(format!("f3d:brep:entity#{index}")).expect("identity grammar"),
-        kind: BodyKind::default(),
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
+    let body = |index| {
+        Body::new(
+            BodyId::mint(format!("f3d:brep:entity#{index}")).expect("identity grammar"),
+            BodyKind::default(),
+        )
     };
     let native_key = |index, key| BodyNativeKey {
         source_namespace: cadmpeg_asm::brep::records::identity::NativeRecordNamespace::new(
@@ -354,14 +347,11 @@ fn body_key_retention_keeps_only_the_selected_connected_graph() {
 
 #[test]
 fn body_key_retention_preserves_derived_links_for_reachable_targets() {
-    let body = |index| Body {
-        id: BodyId::mint(format!("f3d:brep:entity#{index}")).expect("identity grammar"),
-        kind: BodyKind::default(),
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
+    let body = |index| {
+        Body::new(
+            BodyId::mint(format!("f3d:brep:entity#{index}")).expect("identity grammar"),
+            BodyKind::default(),
+        )
     };
     let native_key = |index, key| BodyNativeKey {
         source_namespace: cadmpeg_asm::brep::records::identity::NativeRecordNamespace::new(
@@ -462,6 +452,7 @@ fn body_key_retention_preserves_derived_links_for_reachable_targets() {
         ],
         sketch_region_bodies_omitted: crate::loss::named_records::NamedRecords::default(),
         ordinal_blobs: std::collections::BTreeSet::new(),
+        contested_selectors: crate::loss::named_records::NamedRecords::default(),
     };
 
     let past = with_context(|ctx| {

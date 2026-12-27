@@ -232,12 +232,9 @@ fn sew_owner_group<'entry>(
 
     for component in components {
         if component.len() == 1 {
-            let idx = component[0];
-            if !face_has_sewn_edge(&ws, idx) {
-                if let Some(snap) = snapshot_slots[idx].take() {
-                    output.push(SewnGroup::Single(snap.into_staged()?));
-                    continue;
-                }
+            if let Some(snap) = snapshot_slots[component[0]].take() {
+                output.push(SewnGroup::Single(snap.into_staged()?));
+                continue;
             }
         }
         output.push(build_multi_group(
@@ -443,7 +440,7 @@ fn collect_c0_kink_points(
         while idx < knots.len() {
             let knot = knots[idx];
             let mut mult = 1;
-            while idx + mult < knots.len() && (knots[idx + mult] - knot).abs() <= eps_t {
+            while idx + mult < knots.len() && knots[idx + mult] == knot {
                 mult += 1;
             }
             if mult >= degree && knot > t0 + eps_t && knot < t1 - eps_t {
@@ -488,11 +485,7 @@ fn split_edges_at_shared_vertices(
     let mut split_points: Vec<Point3> = ws.points.values().map(|p| p.position().get()).collect();
     split_points.extend(collect_c0_kink_points(ws, carrier_index, ctx)?);
 
-    split_points.sort_by(|a, b| {
-        a.x.total_cmp(&b.x)
-            .then_with(|| a.y.total_cmp(&b.y))
-            .then_with(|| a.z.total_cmp(&b.z))
-    });
+    split_points.sort_by(|a, b| super::point_order(*a, *b));
     let mut dedup_points = Vec::<Point3>::with_capacity(split_points.len());
     for pt in split_points {
         let low = dedup_points.partition_point(|e| e.x < pt.x - EPS_POINT_DEDUP_MM);
@@ -693,9 +686,8 @@ impl EdgeSplit {
             ws.vertices.insert(
                 vertex.clone(),
                 Vertex {
-                    id: vertex.clone(),
-                    point,
                     tolerance,
+                    ..Vertex::new(vertex.clone(), point)
                 },
             );
             break_vertices.push(vertex);
@@ -732,22 +724,22 @@ impl EdgeSplit {
             ws.edges.insert(
                 edge_id.clone(),
                 Edge {
-                    id: edge_id.clone(),
-                    carrier,
                     ends: Some(EdgeEnds::new(vertices[0].clone(), vertices[1].clone())),
                     tolerance,
+                    ..Edge::new(edge_id.clone(), carrier)
                 },
             );
             ws.coedges.insert(
                 coedge_id.clone(),
                 Coedge {
-                    id: coedge_id.clone(),
-                    owner_loop: coedge.owner_loop.clone(),
-                    edge: edge_id.clone(),
-                    radial_next: coedge_id.clone(),
-                    sense: coedge.sense,
                     pcurves: slices.next().unwrap_or_default(),
-                    use_curve: None,
+                    ..Coedge::new(
+                        coedge_id.clone(),
+                        coedge.owner_loop.clone(),
+                        edge_id.clone(),
+                        coedge_id.clone(),
+                        coedge.sense,
+                    )
                 },
             );
             ws.coedge_by_edge.insert(edge_id, coedge_id.clone());
@@ -956,9 +948,9 @@ fn pcurves_between(
         }
         if let Ok(range) = DirectedParameterRange::new([start, end]) {
             uses.push(PcurveUse {
-                pcurve: segment.pcurve_use.pcurve.clone(),
                 isoparametric: segment.pcurve_use.isoparametric,
                 parameter_range: Some(range),
+                ..PcurveUse::new(segment.pcurve_use.pcurve.clone())
             });
         }
     }
@@ -1473,23 +1465,6 @@ fn connected_face_components(ws: &SewingWorkspace<'_>) -> Vec<Vec<usize>> {
     disjoint_set::groups(&disjoint_set::labels(ws.face_slots.len(), uses))
 }
 
-fn face_has_sewn_edge(ws: &SewingWorkspace<'_>, face_idx: usize) -> bool {
-    for lp_id in &ws.face_slots[face_idx].loop_ids {
-        if let Some(lp) = ws.loops.get(lp_id) {
-            if let LoopBoundary::Ring(ring) = &lp.boundary {
-                for ce_id in ring.coedges() {
-                    if let Some(ce) = ws.coedges.get(ce_id) {
-                        if ce.radial_next != *ce_id {
-                            return true;
-                        }
-                    }
-                }
-            }
-        }
-    }
-    false
-}
-
 fn build_multi_group<'entry>(
     ws: &mut SewingWorkspace<'entry>,
     component: &[usize],
@@ -1743,11 +1718,7 @@ fn component_signed_volume(
             return Ok(None);
         }
     }
-    Ok(if volume.is_flat() {
-        None
-    } else {
-        volume.signed()
-    })
+    Ok(volume.signed())
 }
 
 fn inside_curved_face(
@@ -1874,15 +1845,7 @@ fn assemble_component_draft(
         .regions
         .push(Region::new(region_id, body_id.clone(), vec![shell_id]));
     ctx.charge_entities(1, "iges_geometry_trimming")?;
-    draft.geometry_mut().bodies.push(Body {
-        id: body_id,
-        kind,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
+    draft.geometry_mut().bodies.push(Body::new(body_id, kind));
     draft.model_mut().finalize();
     Ok(draft)
 }

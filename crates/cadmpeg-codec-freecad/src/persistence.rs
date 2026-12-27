@@ -6,7 +6,6 @@ use std::collections::{HashMap, HashSet};
 use cadmpeg_core::decode::tree::XmlDocument;
 use cadmpeg_core::CodecError;
 
-use crate::container::unique_section;
 use crate::native::{
     DynamicPropertyMeta, ExtensionRecord, LinkTarget, LinkTargetWire, ObjectRecord, PropertyFamily,
     PropertyRecord, ValueRecord,
@@ -1087,6 +1086,21 @@ fn required_attr<'a>(node: roxmltree::Node<'a, '_>, name: &str) -> Result<&'a st
 
 fn bool_attr(value: Option<&str>) -> Option<bool> {
     value.map(|value| matches!(value, "1" | "true" | "True" | "TRUE"))
+}
+
+pub(crate) fn unique_section<'a, 'input>(
+    root: roxmltree::Node<'a, 'input>,
+    tag: &str,
+) -> Result<Option<roxmltree::Node<'a, 'input>>, CodecError> {
+    let mut sections = root.children().filter(|node| node.has_tag_name(tag));
+    let first = sections.next();
+    if sections.next().is_some() {
+        Err(CodecError::malformed(format_args!(
+            "Document.xml has duplicate {tag} sections"
+        )))
+    } else {
+        Ok(first)
+    }
 }
 
 #[cfg(test)]

@@ -1126,11 +1126,8 @@ fn generated_f3d_rewrites_ref_form_pcurve_geometry_and_offset() {
                 .expect("finite non-negative fixture tolerance"),
         ),
     };
-    mixed.geometry.coedges[1].pcurves = vec![cadmpeg_ir::topology::PcurveUse {
-        pcurve: inline.id.clone(),
-        isoparametric: None,
-        parameter_range: None,
-    }];
+    mixed.geometry.coedges[1].pcurves =
+        vec![cadmpeg_ir::topology::PcurveUse::new(inline.id.clone())];
     mixed.geometry.pcurves.push(inline);
     let mut mixed_bytes = Vec::new();
     F3dCodec

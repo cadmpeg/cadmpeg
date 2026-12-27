@@ -7,14 +7,16 @@ use super::{
     PlaneFrame, PARALLEL_CAP,
 };
 use crate::design::extrude_travel::ExtrudeTravel;
-use crate::design::geometry::{atomic_sketch_regions, atomic_sketch_regions_cached};
+use crate::design::geometry::atomic_sketch_regions;
+use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::profile_select::{ResolvedProfileSelection, ScopedExtrudeProfileResolution};
 use crate::design::profiles::PlanarProfileRef;
 use crate::design::sketches::{Sketch, SketchGeometry};
 use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::history_records::body_index::CompleteBodyIndex;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
-use cadmpeg_f3d_native::history_records::sole_relation_members;
+use cadmpeg_f3d_native::history_records::keyed_rows::KeyedRows;
 use cadmpeg_f3d_native::history_records::{
     AsmHistoricalEnvelope, AsmHistoricalTopology, AsmHistoricalTransition,
 };
@@ -23,6 +25,7 @@ use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::planar::segment::PlanarSegment;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::topology::BodyKind;
 
 const STRAIGHT_EDGE: f64 = 1.0e-9;
 // resource-cap: MAX_JOIN_ENVELOPE_COMPARISONS = 4
@@ -123,57 +126,15 @@ fn rectangle(cap: &Cap, span: (f64, f64), tolerance: f64) -> Option<(Box3, Vec<P
     .then_some((Box3 { low, high }, sides))
 }
 
-pub(super) fn body_faces(topology: &AsmHistoricalTopology, body: i64) -> Option<Vec<i64>> {
-    for rows in [
-        &topology.body_regions,
-        &topology.region_shells,
-        &topology.shell_faces,
-    ] {
-        let mut seen = FastSet::default();
-        if rows
-            .iter()
-            .flat_map(|row| &row.member_refs)
-            .any(|member| !seen.insert(*member))
-        {
-            return None;
-        }
-    }
-    let mut faces = Vec::new();
-    for &region in sole_relation_members(&topology.body_regions, body)? {
-        for &shell in sole_relation_members(&topology.region_shells, region)? {
-            faces.extend(sole_relation_members(&topology.shell_faces, shell)?);
-        }
-    }
-    Some(faces)
-}
-
 fn affected_body(topology: &AsmHistoricalTopology, faces: &[i64]) -> Option<i64> {
+    let index = CompleteBodyIndex::new(topology);
     let mut matching = topology.bodies.iter().filter(|body| {
-        body_faces(topology, **body)
+        index
+            .sole_owner_body_faces(**body)
             .is_some_and(|owned| faces.iter().all(|face| owned.contains(face)))
     });
     let body = *matching.next()?;
     matching.next().is_none().then_some(body)
-}
-
-fn closed(topology: &AsmHistoricalTopology, body: i64) -> bool {
-    let Some(faces) = body_faces(topology, body) else {
-        return false;
-    };
-    let index = HistoricalTopologyIndex::new(topology);
-    let mut edges = FastMap::default();
-    for face in faces {
-        let Some(loops) = oriented_loops(&index, face) else {
-            return false;
-        };
-        if loops.is_empty() {
-            return false;
-        }
-        for (edge, _, _) in loops.into_iter().flatten() {
-            *edges.entry(edge).or_insert(0usize) += 1;
-        }
-    }
-    !edges.is_empty() && edges.values().all(|count| *count == 2)
 }
 
 fn same_edge_geometry(
@@ -226,21 +187,8 @@ fn same_edge_geometry(
         {
             return false;
         }
-        let Some(normal) = plane.normal.unit() else {
+        let Some(frame) = PlaneFrame::of_plane(plane.origin, plane.normal) else {
             return false;
-        };
-        let Some(u) = normal
-            .cross(Vector3::new(1.0, 0.0, 0.0))
-            .unit()
-            .or_else(|| normal.cross(Vector3::new(0.0, 1.0, 0.0)).unit())
-        else {
-            return false;
-        };
-        let frame = PlaneFrame {
-            origin: plane.origin,
-            normal,
-            u,
-            v: normal.cross(u),
         };
         let read = |index: &HistoricalTopologyIndex<'_>, cache: &mut FaceLoopCache| {
             let loops = cache
@@ -280,20 +228,10 @@ fn unchanged_faces_agree(
     body: i64,
     tolerance: f64,
 ) -> bool {
-    fn grouped<T>(
-        rows: &cadmpeg_f3d_native::history_records::SharedVec<T>,
-        key: impl Fn(&T) -> i64,
-    ) -> FastMap<i64, Vec<&T>> {
-        let mut groups = FastMap::<_, Vec<_>>::default();
-        for row in rows {
-            groups.entry(key(row)).or_default().push(row);
-        }
-        groups
-    }
-    let Some(faces) = body_faces(before, body) else {
+    let Some(faces) = CompleteBodyIndex::new(before).sole_owner_body_faces(body) else {
         return false;
     };
-    let Some(result_faces) = body_faces(after, body) else {
+    let Some(result_faces) = CompleteBodyIndex::new(after).sole_owner_body_faces(body) else {
         return false;
     };
     let set = |slots: &[i64]| slots.iter().copied().collect::<FastSet<_>>();
@@ -325,18 +263,13 @@ fn unchanged_faces_agree(
         HistoricalTopologyIndex::new(before),
         HistoricalTopologyIndex::new(after),
     ];
-    let face_surfaces =
-        [before, after].map(|topology| grouped(&topology.face_surfaces, |row| row.entity));
-    let surface_planes =
-        [before, after].map(|topology| grouped(&topology.surface_planes, |row| row.surface));
+    let face_surfaces = [before, after].map(|topology| KeyedRows::new(&topology.face_surfaces));
+    let surface_planes = [before, after].map(|topology| KeyedRows::new(&topology.surface_planes));
     let surface_cylinders =
-        [before, after].map(|topology| grouped(&topology.surface_cylinders, |row| row.surface));
-    let face_envelopes =
-        [before, after].map(|topology| grouped(&topology.face_envelopes, |row| row.entity));
-    let vertex_points =
-        [before, after].map(|topology| grouped(&topology.vertex_points, |row| row.entity));
-    let point_positions =
-        [before, after].map(|topology| grouped(&topology.point_positions, |row| row.point));
+        [before, after].map(|topology| KeyedRows::new(&topology.surface_cylinders));
+    let face_envelopes = [before, after].map(|topology| KeyedRows::new(&topology.face_envelopes));
+    let vertex_points = [before, after].map(|topology| KeyedRows::new(&topology.vertex_points));
+    let point_positions = [before, after].map(|topology| KeyedRows::new(&topology.point_positions));
     let mut before_loops = FastMap::default();
     let mut after_loops = FastMap::default();
     for face in faces {
@@ -346,61 +279,26 @@ fn unchanged_faces_agree(
         if !remaining.contains(&face) {
             return false;
         }
-        let Some(binding) = unique(face_surfaces[0].get(&face).into_iter().flatten().copied())
-        else {
+        let Some(binding) = face_surfaces[0].sole(face) else {
             return false;
         };
-        let plane = unique(
-            surface_planes[0]
-                .get(&binding.carrier)
-                .into_iter()
-                .flatten()
-                .copied(),
-        );
-        let cylinder = unique(
-            surface_cylinders[0]
-                .get(&binding.carrier)
-                .into_iter()
-                .flatten()
-                .copied(),
-        );
+        let plane = surface_planes[0].sole(binding.carrier);
+        let cylinder = surface_cylinders[0].sole(binding.carrier);
         if (plane.is_none() && cylinder.is_none())
             || surface_planes[0]
-                .get(&binding.carrier)
-                .into_iter()
-                .flatten()
-                .copied()
-                .ne(surface_planes[1]
-                    .get(&binding.carrier)
-                    .into_iter()
-                    .flatten()
-                    .copied())
+                .each(binding.carrier)
+                .ne(surface_planes[1].each(binding.carrier))
             || surface_cylinders[0]
-                .get(&binding.carrier)
-                .into_iter()
-                .flatten()
-                .copied()
-                .ne(surface_cylinders[1]
-                    .get(&binding.carrier)
-                    .into_iter()
-                    .flatten()
-                    .copied())
+                .each(binding.carrier)
+                .ne(surface_cylinders[1].each(binding.carrier))
         {
             return false;
         }
         if !stable(binding.carrier)
-            || face_surfaces[1]
-                .get(&face)
-                .into_iter()
-                .flatten()
-                .copied()
-                .ne(face_surfaces[0].get(&face).into_iter().flatten().copied())
+            || face_surfaces[1].each(face).ne(face_surfaces[0].each(face))
             || face_envelopes[1]
-                .get(&face)
-                .into_iter()
-                .flatten()
-                .copied()
-                .ne(face_envelopes[0].get(&face).into_iter().flatten().copied())
+                .each(face)
+                .ne(face_envelopes[0].each(face))
         {
             return false;
         }
@@ -447,27 +345,15 @@ fn unchanged_faces_agree(
                     return false;
                 };
                 for vertex in [edge.start_vertex, edge.end_vertex] {
-                    let Some(point) =
-                        unique(vertex_points[0].get(&vertex).into_iter().flatten().copied())
-                    else {
+                    let Some(point) = vertex_points[0].sole(vertex) else {
                         return false;
                     };
                     if vertex_points[0]
-                        .get(&vertex)
-                        .into_iter()
-                        .flatten()
-                        .copied()
-                        .ne(vertex_points[1].get(&vertex).into_iter().flatten().copied())
+                        .each(vertex)
+                        .ne(vertex_points[1].each(vertex))
                         || point_positions[0]
-                            .get(&point.carrier)
-                            .into_iter()
-                            .flatten()
-                            .copied()
-                            .ne(point_positions[1]
-                                .get(&point.carrier)
-                                .into_iter()
-                                .flatten()
-                                .copied())
+                            .each(point.carrier)
+                            .ne(point_positions[1].each(point.carrier))
                     {
                         return false;
                     }
@@ -527,11 +413,14 @@ fn filled(
     prism: Box3,
     tolerance: f64,
 ) -> bool {
-    let Some(faces) = body_faces(topology, body) else {
+    let bodies = CompleteBodyIndex::new(topology);
+    if bodies.complete_solid_kind(body) != Some(BodyKind::Solid) {
+        return false;
+    }
+    let Some(faces) = bodies.sole_owner_body_faces(body) else {
         return false;
     };
     let index = HistoricalTopologyIndex::new(topology);
-    let mut edges = FastMap::default();
     for face in faces {
         let Some(bounds) = face_envelope(topology, &index, face) else {
             return false;
@@ -545,17 +434,8 @@ fn filled(
         {
             return false;
         }
-        let Some(loops) = oriented_loops(&index, face) else {
-            return false;
-        };
-        if loops.is_empty() {
-            return false;
-        }
-        for (edge, _, _) in loops.into_iter().flatten() {
-            *edges.entry(edge).or_insert(0usize) += 1;
-        }
     }
-    !edges.is_empty() && edges.values().all(|count| *count == 2)
+    true
 }
 
 struct PlaneEdges {
@@ -720,22 +600,13 @@ fn outside_agrees(
             }) {
                 Some(index) => index,
                 None => {
-                    let Some(u) = normal
-                        .cross(Vector3::new(1.0, 0.0, 0.0))
-                        .unit()
-                        .or_else(|| normal.cross(Vector3::new(0.0, 1.0, 0.0)).unit())
-                    else {
+                    let Some(frame) = PlaneFrame::of_plane(plane.origin, plane.normal) else {
                         return false;
                     };
                     planes.push(PlaneEdges {
                         origin: plane.origin,
-                        normal,
-                        frame: PlaneFrame {
-                            origin: plane.origin,
-                            normal,
-                            u,
-                            v: normal.cross(u),
-                        },
+                        normal: frame.normal(),
+                        frame,
                         pieces: [Vec::new(), Vec::new()],
                         unchanged: [FastSet::default(), FastSet::default()],
                     });
@@ -980,7 +851,7 @@ pub(in crate::design::profile_select) fn candidate(
         return Ok(None);
     };
     if affected_body(after, &after_changed) != Some(body)
-        || !closed(before, body)
+        || CompleteBodyIndex::new(before).complete_solid_kind(body) != Some(BodyKind::Solid)
         || !unchanged_faces_agree(before, after, transition, body, tolerance)
     {
         return Ok(None);
@@ -997,7 +868,7 @@ pub(in crate::design::profile_select) fn candidate(
     let Some(initial_sampled) = sample_regions(&initial, tolerance, &work) else {
         return Ok(None);
     };
-    let Some(regions) = atomic_sketch_regions_cached(
+    let Some(regions) = atomic_sketch_regions(
         sketch,
         resolution.entities,
         tolerance,
@@ -1010,7 +881,7 @@ pub(in crate::design::profile_select) fn candidate(
     let Some(sampled) = sample_regions(&regions, tolerance, &work) else {
         return Ok(None);
     };
-    if work.assumed_flags().into_iter().any(|flag| flag) {
+    if work.assumed() != ProfileNotes::NONE {
         return Ok(None);
     }
     let mut found = None;

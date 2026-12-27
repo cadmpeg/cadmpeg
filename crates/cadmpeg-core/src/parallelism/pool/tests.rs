@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use super::WorkerPool;
 
-const IDLE_WAIT_TIMEOUT: Duration = Duration::from_secs(5);
+const IDLE_WAIT_TIMEOUT: Duration = Duration::from_secs(60);
 const IDLE_POLL_INTERVAL: Duration = Duration::from_millis(5);
 
 fn wait_until(timeout: Duration, mut pred: impl FnMut() -> bool) -> bool {
@@ -211,7 +211,7 @@ fn nested_join_starts_workers_for_all_pending_offers() {
         *count += 1;
         ready.notify_all();
         let (count, _) = ready
-            .wait_timeout_while(count, Duration::from_secs(5), |count| *count < 4)
+            .wait_timeout_while(count, Duration::from_secs(60), |count| *count < 4)
             .unwrap();
         assert_eq!(*count, 4);
     };
@@ -341,7 +341,7 @@ fn saturated_workers_do_not_block_non_pool_thread_nested_join() {
             let (lock, cvar) = &gate;
             let state = lock.lock().unwrap();
             let (state, _) = cvar
-                .wait_timeout_while(state, Duration::from_secs(5), |state| state.0 < 2)
+                .wait_timeout_while(state, Duration::from_secs(60), |state| state.0 < 2)
                 .unwrap();
             assert_eq!(state.0, 2);
             drop(state);

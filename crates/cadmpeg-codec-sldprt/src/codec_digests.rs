@@ -14,14 +14,7 @@ use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::source_fidelity::CodecDigests;
 use cadmpeg_ir::CadIr;
 
-pub(crate) const KEYS: [&str; 6] = [
-    "brep_local_sha256",
-    crate::writer::LINEAR_TOLERANCE_LOCAL_DIGEST_ATTRIBUTE,
-    crate::writer::PMI_LOCAL_DIGEST_ATTRIBUTE,
-    crate::writer::SWOBJECTS_LOCAL_DIGEST_ATTRIBUTE,
-    crate::writer::SWOBJECTS_MATERIAL_LOCAL_DIGEST_ATTRIBUTE,
-    crate::writer::SWOBJECTS_METADATA_IDENTITY_LOCAL_DIGEST_ATTRIBUTE,
-];
+use crate::writer::digests::LocalDigest;
 
 pub(crate) fn move_to_sidecar(decoded: &mut Decoded) -> Result<(), CodecError> {
     let digests = take(&mut decoded.ir)?;
@@ -34,8 +27,8 @@ fn take(ir: &mut CadIr) -> Result<CodecDigests, CodecError> {
     let Some(source) = ir.source.as_mut() else {
         return Ok(digests);
     };
-    for key in KEYS {
-        if let Some((key, value)) = source.attributes.remove_entry(key) {
+    for digest in LocalDigest::ALL {
+        if let Some((key, value)) = source.attributes.remove_entry(&digest.key()) {
             let digest = sha256(&key, value)?;
             digests.insert(key, digest);
         }
@@ -49,8 +42,4 @@ fn sha256(key: &NonBlankString, value: String) -> Result<Sha256Digest, CodecErro
             "SLDPRT codec digest {key} is no SHA-256 digest"
         ))
     })
-}
-
-pub(crate) fn baseline<'a>(digests: &'a CodecDigests, key: &str) -> Option<&'a str> {
-    digests.get(key).map(Sha256Digest::as_str)
 }

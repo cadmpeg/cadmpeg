@@ -58,12 +58,9 @@ fn swept_face(
 ) -> CadIr {
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("a cube");
     let model = &mut ir.geometry;
-    model.curves.push(Curve {
-        parameter_range: None,
-        id: directrix(),
-        geometry: CurveGeometry::Solved(curve),
-        source_object: None,
-    });
+    model
+        .curves
+        .push(Curve::new(directrix(), CurveGeometry::Solved(curve)));
     let construction =
         ProceduralSurfaceId::mint("test:model:construction#side").expect("identity grammar");
     model.procedural_surfaces.push(ProceduralSurface::new(
@@ -95,11 +92,7 @@ fn with_first_pcurve(mut ir: CadIr, pcurve: PcurveGeometry, range: [f64; 2]) -> 
         .find(|coedge| coedge.owner_loop == *owner)
         .expect("a coedge");
     let id = PcurveId::mint("test:model:pcurve#0").expect("identity grammar");
-    coedge.pcurves = vec![PcurveUse {
-        pcurve: id.clone(),
-        isoparametric: None,
-        parameter_range: None,
-    }];
+    coedge.pcurves = vec![PcurveUse::new(id.clone())];
     model.pcurves = vec![Pcurve {
         id,
         geometry: pcurve,
@@ -299,11 +292,7 @@ fn over_the_face_surface(
         cache: surface.geometry.solved().cloned(),
     };
     let geometry = std::mem::replace(&mut surface.geometry, over);
-    model.surfaces.push(Surface {
-        id: support.clone(),
-        geometry,
-        source_object: None,
-    });
+    model.surfaces.push(Surface::new(support.clone(), geometry));
     model.procedural_surfaces.push(ProceduralSurface::new(
         construction,
         definition(support),
@@ -470,9 +459,8 @@ fn at_a_pole(mut ir: CadIr) -> CadIr {
         .find(|coedge| !coedge.pcurves.is_empty())
         .expect("a curve on the face");
     let pole = AnchoredVertexUse {
-        vertex: model.vertices[0].id.clone(),
-        after: coedge.id.clone(),
         pcurves: std::mem::take(&mut coedge.pcurves),
+        ..AnchoredVertexUse::new(model.vertices[0].id.clone(), coedge.id.clone())
     };
     let boundary = model
         .loops

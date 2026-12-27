@@ -720,11 +720,8 @@ pub(crate) fn project_with_states(
                 }
                 let current = (!bodiless || (retain_member_scopes && !prefix.is_empty()))
                     .then(|| CurrentState {
-                        at,
                         bodies: bodies.into_iter().collect(),
-                        poses: BTreeMap::new(),
-                        status: EvaluationStatus::Current,
-                        native_ref: None,
+                        ..CurrentState::new(at, EvaluationStatus::Current)
                     })
                     .into_iter()
                     .collect();
@@ -994,6 +991,7 @@ pub(crate) fn project_with_states(
                     },
                     head_consumed: &projection.head_consumed,
                 },
+                &ctx.policy().limits,
                 &mut marks,
                 losses,
             )?;
@@ -1020,6 +1018,7 @@ pub(crate) fn project_with_states(
                 ir,
                 records,
                 Some(&root.definition),
+                &ctx.policy().limits,
                 &mut marks,
                 losses,
             );
@@ -1091,35 +1090,22 @@ fn drop_pre_state_records(records: &mut Records) {
 }
 
 pub(crate) fn mark_incomplete_scopes(ir: &mut CadIr, losses: &mut Vec<LossNote>) {
-    let spans = ir.spanned_definitions_of_scopes();
-    for scope in &mut ir.design.scopes {
-        let Some(span) = spans.get(scope.definition.as_str()) else {
-            continue;
-        };
-        let listed = scope
-            .current
-            .iter()
-            .flat_map(|state| &state.bodies)
-            .chain(&scope.unproduced)
-            .collect::<BTreeSet<_>>();
-        let missing = ir
-            .model
-            .product_definitions
-            .iter()
-            .filter(|definition| span.contains(definition.id.as_str()))
-            .filter(|definition| {
-                definition.id == scope.definition || matches!(definition.storage, Storage::Embedded)
-            })
-            .flat_map(ProductDefinition::listed_bodies)
-            .filter(|body| !listed.contains(body))
-            .map(BodyId::as_str)
-            .collect::<BTreeSet<_>>();
+    let unplaced = ir
+        .unplaced_bodies_of_scopes()
+        .into_iter()
+        .map(|bodies| bodies.into_iter().cloned().collect::<Vec<_>>())
+        .collect::<Vec<_>>();
+    for (scope, missing) in ir.design.scopes.iter_mut().zip(unplaced) {
         if !missing.is_empty() && scope.unstated.is_none() {
             scope.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
             losses.push(F3dLossCode::HistoryStatesUnread.note(format!(
                 "scope {}: the stored states do not establish production of bodies {}.",
                 scope.definition,
-                missing.into_iter().collect::<Vec<_>>().join(", ")
+                missing
+                    .iter()
+                    .map(BodyId::as_str)
+                    .collect::<Vec<_>>()
+                    .join(", ")
             )));
         }
     }

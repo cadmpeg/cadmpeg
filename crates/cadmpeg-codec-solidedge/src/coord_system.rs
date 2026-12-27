@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! User coordinate systems (`CLSID_JMCoordinateSystem`, `docs/formats/solidedge.md` §8.2).
 
-use std::collections::BTreeMap;
-
 use cadmpeg_ir::design::construction::{kinds, Construction, FrameValue};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -14,8 +12,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::Unstated;
 
-use crate::feature_list::CSYS_CLASS;
-use crate::feature_list::{feature_id, feature_indices, Kind, Listed};
+use crate::feature_list::{feature_id, feature_indices, keep_native, Kind, Listed, CSYS_CLASS};
 use crate::loss::SolidEdgeLossCode;
 use crate::placement::placement;
 use crate::proxy::counted_name_end;
@@ -134,10 +131,8 @@ pub(crate) fn project(
         match frame(&object) {
             Ok(built) => {
                 feature.definition.operation = FeatureOperation::Datum(Box::new(Datum {
-                    element: DatumElement::Frame(built),
-                    link: None,
                     native_options,
-                    source_settings: BTreeMap::new(),
+                    ..Datum::new(DatumElement::Frame(built))
                 }));
                 losses.push(
                     SolidEdgeLossCode::FeatureCsysConstructionAssumed.note(format!(
@@ -148,16 +143,7 @@ pub(crate) fn project(
                 );
             }
             Err(reason) => {
-                if let Some(kind) = CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), CSYS_CLASS)
-                {
-                    feature.definition.operation = FeatureOperation::Native {
-                        kind,
-                        marker: None,
-                        native_options,
-                        source_settings: BTreeMap::new(),
-                    };
-                }
-                feature.unstated = Some(Unstated::Members);
+                keep_native(feature, CSYS_CLASS, native_options);
                 losses.push(
                     SolidEdgeLossCode::FeatureCsysUnread
                         .note(format!("coordinate system {:#x}: {reason}", entry.object)),
@@ -254,27 +240,9 @@ mod tests {
             kind: Kind::Other(CSYS_CLASS.to_owned()),
             suppressed: None,
         }];
-        let mut ir = CadIr::empty();
-        ir.design
-            .features
-            .push(cadmpeg_ir::design::feature::Feature {
-                id: feature_id(10),
-                name: None,
-                suppressed: None,
-                definition: cadmpeg_ir::design::feature::FeatureDefinition {
-                    operation: FeatureOperation::unresolved(
-                        cadmpeg_ir::design::feature::OperationFamily::Datum,
-                    ),
-                    assembly: None,
-                    refine: None,
-                    fuzzy_tolerance: None,
-                },
-                placement: None,
-                component: None,
-                driven_by: None,
-                unstated: None,
-                native_ref: None,
-            });
+        let operation =
+            FeatureOperation::unresolved(cadmpeg_ir::design::feature::OperationFamily::Datum);
+        let mut ir = crate::test_support::design_of([(10, operation)]);
         let mut losses = Vec::new();
         project(&cluster, &types, &listed, &mut ir, &mut losses);
         let FeatureOperation::Datum(datum) = &ir.design.features[0].definition.operation else {

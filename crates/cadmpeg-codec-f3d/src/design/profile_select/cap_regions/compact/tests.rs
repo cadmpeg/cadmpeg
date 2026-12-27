@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{bounded_lateral_cylinder_cap, bounded_lateral_ellipse, PlanarSegment, PlaneFrame};
+use super::{
+    bounded_lateral_cylinder_cap, bounded_lateral_ellipse, HistoricalTopologyIndex, PlanarSegment,
+    PlaneFrame,
+};
 use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides, TravelStart};
+use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 use crate::test_support::extrusion::distance;
 use crate::test_support::history::{plane_faces, PlaneFace};
@@ -76,7 +80,7 @@ fn lateral_ellipse_certificate_bounds_the_complete_carrier_and_its_projection() 
         end: Point2::new(2.0, 0.0),
     }];
     assert!(bounded_lateral_ellipse(
-        &topology,
+        &HistoricalTopologyIndex::new(&topology),
         1,
         7,
         &frame,
@@ -85,7 +89,7 @@ fn lateral_ellipse_certificate_bounds_the_complete_carrier_and_its_projection() 
         TOLERANCE
     ));
     assert!(!bounded_lateral_ellipse(
-        &topology,
+        &HistoricalTopologyIndex::new(&topology),
         1,
         7,
         &frame,
@@ -98,7 +102,7 @@ fn lateral_ellipse_certificate_bounds_the_complete_carrier_and_its_projection() 
         end: Point2::new(0.5, 0.0),
     }];
     assert!(!bounded_lateral_ellipse(
-        &topology,
+        &HistoricalTopologyIndex::new(&topology),
         1,
         7,
         &frame,
@@ -541,7 +545,7 @@ fn a_lateral_edge_cut_by_a_transverse_cylinder_is_bounded_on_its_branch() {
     };
     let bounded = |topology: &AsmHistoricalTopology, height: f64, travel: (f64, f64)| {
         bounded_lateral_cylinder_cap(
-            topology,
+            &HistoricalTopologyIndex::new(topology),
             1,
             7,
             &frame,
@@ -595,10 +599,7 @@ fn run_intersect(
     operation: DesignExtrudeOperation,
     named: &[&str],
     sweep: (TravelStart, bool, TravelSides),
-) -> (
-    Option<PlanarProfileRef>,
-    crate::design::geometry::AssumedFlags,
-) {
+) -> (Option<PlanarProfileRef>, ProfileNotes) {
     run_intersect_with_gaps(lines, before, after, operation, named, sweep, &[])
 }
 
@@ -610,10 +611,7 @@ fn run_intersect_with_gaps(
     named: &[&str],
     sweep: (TravelStart, bool, TravelSides),
     gaps: &[i64],
-) -> (
-    Option<PlanarProfileRef>,
-    crate::design::geometry::AssumedFlags,
-) {
+) -> (Option<PlanarProfileRef>, ProfileNotes) {
     use crate::design::geometry::ProfileGeometryWork;
     use crate::design::profile_select::ScopedExtrudeProfileResolution;
     use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
@@ -722,7 +720,7 @@ fn run_intersect_with_gaps(
             &named,
         )
         .unwrap();
-        (selected, work.assumed_flags())
+        (selected, work.assumed())
     })
 }
 

@@ -12,9 +12,9 @@ use super::{
 };
 use crate::layout::operation_table_header as header;
 use crate::loss::named_records::NamedRecords;
+use cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID;
 use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence;
 
-const ROOT_COMPONENT_TYPE_GUID: &str = "E03784ED-5E19-4E14-B9F2-3B07017018CD";
 const ACT_INSTANCE_TYPE_GUID: &str = "96E1B59A-1989-4493-AA92-67E6072135F6";
 pub(crate) const TYPE_GUID: &str = "549FBB80-B890-473E-A5C0-415D3D9BF4E6";
 const POSE_TRANSLATION_MM: f64 = 1.0e-4;
@@ -238,7 +238,7 @@ fn parse_header(body: &[u8], form: TableForm) -> Option<TableHeader> {
     }
     let (source_root_record_index, root_type) = reference.into_local()?;
     if source_root_record_index == 0
-        || root_type.is_some_and(|guid| !guid.eq_ignore_ascii_case(ROOT_COMPONENT_TYPE_GUID))
+        || root_type.is_some_and(|guid| !guid.eq_ignore_ascii_case(COMPONENT_GUID))
     {
         return None;
     }
@@ -340,23 +340,24 @@ pub(crate) fn read(
     for entry in scan.entries.iter().filter(|entry| {
         scan.is_design_stream(entry, cadmpeg_core::container::ContainerRole::Bulkstream)
     }) {
-        let Some(prefix) = entry.name.strip_suffix("BulkStream.dat") else {
+        let Some(meta_entry) = scan.paired_meta(&entry.name) else {
             continue;
         };
-        let meta_name = format!("{prefix}MetaStream.dat");
-        if !scan.entries.iter().any(|entry| entry.name == meta_name) {
-            continue;
-        }
-        let meta = scan.parsed_metastream(&meta_name)?;
-        if !meta.types.iter().any(|entry| {
-            entry.module == "Fusion" && entry.type_guid.as_str().eq_ignore_ascii_case(TYPE_GUID)
-        }) {
+        let meta = scan.parsed_metastream(&meta_entry.name)?;
+        if !meta
+            .types
+            .iter()
+            .any(|entry| entry.module == "Fusion" && entry.is_type(TYPE_GUID))
+        {
             continue;
         }
         let mut types = BTreeMap::new();
-        for (ordinal, ty) in meta.types.iter().enumerate().filter(|(_, ty)| {
-            ty.module == "Fusion" && ty.type_guid.as_str().eq_ignore_ascii_case(TYPE_GUID)
-        }) {
+        for (ordinal, ty) in meta
+            .types
+            .iter()
+            .enumerate()
+            .filter(|(_, ty)| ty.module == "Fusion" && ty.is_type(TYPE_GUID))
+        {
             for &entity in ty.entities.values() {
                 types
                     .entry(entity)
@@ -449,22 +450,14 @@ fn stream_numbers(
     name: &str,
     numbers: &mut BTreeMap<u32, Option<u64>>,
 ) -> Result<(), CodecError> {
-    let Some(prefix) = name.strip_suffix("BulkStream.dat") else {
+    let Some(meta_entry) = scan.paired_meta(name) else {
         return Ok(());
     };
-    let meta_name = format!("{prefix}MetaStream.dat");
-    if !scan.entries.iter().any(|entry| entry.name == meta_name) {
-        return Ok(());
-    }
-    let meta = scan.parsed_metastream(&meta_name)?;
+    let meta = scan.parsed_metastream(&meta_entry.name)?;
     let instances = meta
         .types
         .iter()
-        .filter(|ty| {
-            ty.type_guid
-                .as_str()
-                .eq_ignore_ascii_case(ACT_INSTANCE_TYPE_GUID)
-        })
+        .filter(|ty| ty.is_type(ACT_INSTANCE_TYPE_GUID))
         .flat_map(|ty| ty.entities.values().copied())
         .collect::<std::collections::BTreeSet<_>>();
     let bytes = scan.entry_bytes(name)?;
@@ -602,10 +595,7 @@ fn matches_pose(pose: &cadmpeg_f3d_native::records::xref::XrefOperationPose, tar
     parse(&pose.frame_bytes).is_some_and(|parsed| {
         parsed.target_record_index == target
             && carrier_index(&pose.frame_bytes) == Some(pose.carrier_record_index)
-            && pose.transform.map_or(
-                IDENTITY_ROWS,
-                cadmpeg_f3d_native::records::xref::XrefPlacementTransform::rows,
-            ) == parsed.matrix
+            && super::pose_rows(pose.transform) == parsed.matrix
     })
 }
 

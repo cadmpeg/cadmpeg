@@ -64,6 +64,8 @@ pub struct Evaluation {
     pub native_ref: Option<Identity>,
 }
 
+arena_record!(Evaluation, DesignEvaluation, id);
+
 /// A stored state: its base with a delta applied.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -76,8 +78,8 @@ pub struct StateContent {
     pub delta: StateDelta,
 }
 
-/// The status of stored solved values.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
+/// The status of stored solved values, in order of severity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -88,6 +90,18 @@ pub enum EvaluationStatus {
     Stale,
     /// The source records a failure to compute the values.
     Failed,
+}
+
+impl EvaluationStatus {
+    /// The status as the wire names it.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Current => "current",
+            Self::Stale => "stale",
+            Self::Failed => "failed",
+        }
+    }
 }
 
 /// The state a delta applies to. Bases form a forest: no evaluation is its own
@@ -213,18 +227,6 @@ impl StateDelta {
                 .map(|key| (key.clone(), None)),
         );
         entries
-    }
-
-    /// The topology delta that turns `base` into `state`, including the
-    /// procedural carriers and constructions needed to write changed records.
-    #[must_use]
-    pub fn between_topologies(state: &Topology, base: &Topology) -> Self {
-        let (records, removed) = super::edit::states::difference(state, base);
-        Self {
-            records,
-            removed,
-            ..Self::default()
-        }
     }
 }
 
