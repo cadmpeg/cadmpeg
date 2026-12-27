@@ -7,10 +7,11 @@
 //! does not state, stays unresolved and adds `feature.extent-unread`. Stored
 //! lengths are metres; the design states millimetres.
 
+mod open_join;
 mod open_side;
 mod sheet_cut;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::construction::{
@@ -1051,6 +1052,12 @@ pub(crate) fn project(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
+    let legacy_storage = types.has_legacy_feature_storage();
+    let active_older = listed
+        .iter()
+        .filter(|entry| legacy_storage && entry.suppressed == Some(false))
+        .map(|entry| entry.object)
+        .collect::<BTreeSet<_>>();
     let sketch_indices = ir
         .design
         .sketches
@@ -1168,8 +1175,12 @@ pub(crate) fn project(
                         crate::sketches::profile_is_closed_complete(cluster, types, *profile)
                     });
                 if let FeatureOperation::Extrude(extrude) = &mut operation {
+                    let ends = open_join::extrusion_ends(extrude.span.as_ref());
                     let target = &mut extrude.native_options;
-                    open_side::state(side, object.id, !cut, target, losses);
+                    let open = open_side::state(side, object.id, !cut, target, losses);
+                    if open && !cut && active_older.contains(&object_id) {
+                        open_join::state(object, &run, ends, target, losses);
+                    }
                 }
                 if profile_side_unread {
                     losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
@@ -1283,8 +1294,12 @@ pub(crate) fn project(
                             let profiles = stored.as_slice();
                             let side =
                                 open_side::read(ir, cluster, types, object, end, profiles, &run);
+                            let ends = open_join::revolution_ends(definition.span.as_ref());
                             let target = &mut definition.native_options;
-                            open_side::state(side, object.id, true, target, losses);
+                            let open = open_side::state(side, object.id, true, target, losses);
+                            if open && !cut && active_older.contains(&object_id) {
+                                open_join::state(object, &run, ends, target, losses);
+                            }
                         }
                         (operation, false)
                     },

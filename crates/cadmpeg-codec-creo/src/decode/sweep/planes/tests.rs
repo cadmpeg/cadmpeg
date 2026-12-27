@@ -22,6 +22,68 @@ use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::NonZeroLength;
 
+fn end_cap_scan() -> crate::container::ContainerScan<'static> {
+    let mut scan = crate::container::scan_bytes_ok(crate::test_support::build_prt(
+        "extent",
+        &[
+            ("AllFeatur", Vec::new()),
+            ("VisibGeom", b"srf_array\0\xf8\x01\xe3\x20\x22\x07\x01\x00\x00\x48\x00\x00\xe4\x2f\x00\x00\xe4\x48\x00\x00\xe4\x48\x00\x00\x2f\x00\x00\xe4\x48\x00\x00\xe3\x0f\x18\xe5\x0f\x18\xe5\x0f\x18\xe4\x48\x00\x00\xe3".to_vec()),
+        ],
+    ));
+    scan.features.entity_tables.push(feature_entity_table(
+        7,
+        29,
+        vec![
+            table_entry(31, 204, None),
+            table_entry(32, 203, None),
+            table_entry(33, 200, Some(4)),
+        ],
+    ));
+    scan.features.section_transforms.push(
+        crate::placement::FeatureSectionTransform::new(
+            70,
+            Some(7),
+            [0.0, 0.0, -10.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            0,
+        )
+        .expect("placed section"),
+    );
+    scan
+}
+
+#[test]
+fn end_cap_at_stored_depth_orients_a_sweep_without_a_start_face() {
+    let scan = end_cap_scan();
+    assert_eq!(
+        super::end_cap_travel(&scan, 7, 8.0, false),
+        Some([0.0, 0.0, 1.0])
+    );
+    assert_eq!(
+        super::end_cap_travel(&scan, 7, 8.0, true),
+        Some([0.0, 0.0, 1.0])
+    );
+}
+
+#[test]
+fn end_cap_at_another_distance_or_with_ambiguous_ownership_is_unread() {
+    let mut scan = end_cap_scan();
+    assert_eq!(super::end_cap_travel(&scan, 7, 3.0, false), None);
+    let transform = scan
+        .features
+        .section_transforms
+        .first()
+        .expect("frame")
+        .clone();
+    scan.features.section_transforms.push(transform);
+    assert_eq!(super::end_cap_travel(&scan, 7, 8.0, false), None);
+    scan.features.section_transforms.pop();
+    let row = scan.surfaces.rows.first().expect("end row").clone();
+    scan.surfaces.nonvisible_rows.push(row);
+    assert_eq!(super::end_cap_travel(&scan, 7, 8.0, false), None);
+}
+
 fn expected_linear_plane_extent() -> (ExtrudeExtent, [f64; 3]) {
     (
         ExtrudeExtent::OneSided(NonZeroLength::new(8.0).expect("nonzero length fixture")),
