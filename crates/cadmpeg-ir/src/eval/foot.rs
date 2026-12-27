@@ -43,6 +43,24 @@ pub enum FootAxis {
     Around(ParameterInterval),
 }
 
+/// The share of a domain within which a parameter is at an end of it.
+const END_SHARE: f64 = 1e-9;
+
+/// The other end of the domain `[low, high]` for a parameter at one end of it,
+/// none for a parameter between them. On a surface that closes on itself both
+/// ends are one seam, and a search that stops at one goes on from the other.
+#[must_use]
+pub fn other_end([low, high]: [f64; 2], value: f64) -> Option<f64> {
+    let slack = END_SHARE * (high - low).abs().max(1.0);
+    if (value - high).abs() <= slack {
+        Some(low)
+    } else if (value - low).abs() <= slack {
+        Some(high)
+    } else {
+        None
+    }
+}
+
 impl FootAxis {
     /// The axis from the first to the second of `ends`, a free one where they
     /// are not finite and in order.

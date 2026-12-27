@@ -74,6 +74,7 @@ mod native;
 mod nurbs;
 mod object_graph;
 mod operation;
+mod offset_nurbs;
 mod places;
 mod pmi;
 mod presentation;
