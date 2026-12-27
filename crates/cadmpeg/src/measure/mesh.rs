@@ -321,4 +321,35 @@ mod tests {
         assert!(reason.contains("fallback +Z normal"), "{reason}");
         assert!(reason.contains("sense reversed"), "{reason}");
     }
+
+    #[test]
+    fn write_tsv_preserves_full_deviation_precision() {
+        let deviation = 1.234_567_890_123_456_e-4_f64;
+        let report = super::MeshReport {
+            chord: 0.01,
+            angle: 0.25,
+            faces: vec![super::FaceMeshRow {
+                body: "test:model:body#0".to_owned(),
+                face: "test:model:face#0".to_owned(),
+                status: MeshStatus::Meshed,
+                triangles: 1,
+                vertices: 3,
+                max_boundary_deviation: Some(deviation),
+                reason: None,
+            }],
+            summary: super::MeshSummary {
+                total_faces: 1,
+                meshed: 1,
+                exhausted: 0,
+                refused: 0,
+                total_triangles: 1,
+                total_vertices: 3,
+            },
+        };
+        let mut buf = Vec::new();
+        super::write_tsv(&mut buf, &report).unwrap();
+        let text = String::from_utf8(buf).unwrap();
+        let expected = deviation.to_string();
+        assert!(text.contains(&expected), "expected {expected} in:\n{text}");
+    }
 }

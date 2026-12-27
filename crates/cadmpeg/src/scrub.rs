@@ -59,3 +59,52 @@ pub(crate) fn run(args: &ScrubArgs) -> anyhow::Result<ExitCode> {
     file.write_all(&output)?;
     Ok(ExitCode::from(u8::from(!report.clean)))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{run, ScrubArgs};
+
+    #[test]
+    fn scrub_rejects_aliased_paths_before_reading() {
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("input.sldprt");
+        let aliased_input = dir.path().join(".").join("input.sldprt");
+        let report = dir.path().join("report.json");
+        let out = dir.path().join("out.sldprt");
+        let aliased_out = dir.path().join(".").join("out.sldprt");
+        std::fs::write(&input, b"not-a-compound-file").unwrap();
+
+        let err = run(&ScrubArgs {
+            file: input.clone(),
+            output: aliased_input,
+            report: report.clone(),
+        })
+        .unwrap_err();
+        assert!(
+            err.to_string().contains("refusing to overwrite input"),
+            "{err:#}"
+        );
+
+        let err = run(&ScrubArgs {
+            file: input.clone(),
+            output: aliased_out,
+            report: out.clone(),
+        })
+        .unwrap_err();
+        assert!(
+            err.to_string().contains("resolve to the same path"),
+            "{err:#}"
+        );
+        assert!(!out.exists());
+
+        std::fs::write(&out, b"existing").unwrap();
+        let err = run(&ScrubArgs {
+            file: input,
+            output: out.clone(),
+            report,
+        })
+        .unwrap_err();
+        assert!(err.to_string().contains("exists"), "{err:#}");
+        assert_eq!(std::fs::read(&out).unwrap(), b"existing");
+    }
+}

@@ -222,3 +222,70 @@ fn a_fragment_check_refuses_the_flags_of_a_native_read() {
         assert_eq!(error.kind(), clap::error::ErrorKind::ArgumentConflict);
     }
 }
+
+#[test]
+fn repro_rejects_input_modified_after_check_report() {
+    let directory = tempfile::tempdir().unwrap();
+    let input = directory.path().join("model.json");
+    let report = directory.path().join("report.json");
+    let output = directory.path().join("bundle.json");
+    let mut document = cadmpeg_ir::examples::unit_cube().unwrap();
+    document.geometry.points[0].set_position(Point3::new(50.0, 0.0, 0.0).try_into().unwrap());
+    std::fs::write(&input, json::to_vec(&document).unwrap()).unwrap();
+    let cli = crate::Cli::try_parse_from([
+        "cadmpeg",
+        "check",
+        input.to_str().unwrap(),
+        "--report",
+        report.to_str().unwrap(),
+    ])
+    .unwrap();
+    let crate::Command::Check {
+        file,
+        input_format,
+        decode,
+        json: json_out,
+        report: report_file,
+        ..
+    } = cli.command
+    else {
+        panic!("check command expected");
+    };
+    let catalog = InputCatalog::with_builtins();
+    let _ = crate::commands::check_cmd(
+        &catalog,
+        &file,
+        input_format.input_format,
+        &decode,
+        json_out,
+        report_file.0.as_ref(),
+    );
+    let validation = cadmpeg_check::validate::validate_neutral(&document).unwrap();
+    let index = validation
+        .findings
+        .iter()
+        .position(|finding| finding.check == Check::GeometricConsistency)
+        .unwrap();
+    let clean = cadmpeg_ir::examples::unit_cube().unwrap();
+    std::fs::write(&input, json::to_vec(&clean).unwrap()).unwrap();
+    let cli = crate::Cli::try_parse_from([
+        "cadmpeg",
+        "repro",
+        "--report",
+        report.to_str().unwrap(),
+        "--finding",
+        &index.to_string(),
+        "-o",
+        output.to_str().unwrap(),
+    ])
+    .unwrap();
+    let crate::Command::Repro(args) = cli.command else {
+        panic!("repro command expected");
+    };
+    let err = crate::repro::run(&catalog, &args).unwrap_err();
+    let message = format!("{err:#}");
+    assert!(
+        message.contains("changed") || message.contains("digest") || message.contains("sha256"),
+        "{message}"
+    );
+}
