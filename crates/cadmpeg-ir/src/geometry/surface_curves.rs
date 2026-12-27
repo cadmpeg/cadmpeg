@@ -348,12 +348,16 @@ pub struct SurfaceCurveCacheFirstSchema<F> {
 impl<F: JsonSchema> JsonSchema for SurfaceCurveCacheFirst<F> {
     fn schema_name() -> std::borrow::Cow<'static, str> {
         let flags = F::schema_name();
-        let flags = match flags.as_ref() {
-            "boolean" => "SingleFlag",
-            "ParametricSurfaceCurveFlags" => "ParametricFlags",
-            other => other,
-        };
-        format!("SurfaceCurveCacheFirst_{flags}").into()
+        crate::schema_name_mapped(
+            "SurfaceCurveCacheFirst",
+            &[(
+                flags.as_ref(),
+                &[
+                    ("boolean", "SingleFlag"),
+                    ("ParametricSurfaceCurveFlags", "ParametricFlags"),
+                ],
+            )],
+        )
     }
     fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
         SurfaceCurveCacheFirstSchema::<F>::json_schema(generator)

@@ -135,8 +135,25 @@ impl<P: Copy + Into<[f64; N]>, const N: usize> PointGrid<P, N> {
             return [0; N];
         }
         point.map(|coordinate| {
-            let step = ((coordinate + offset) / width).floor();
-            truncate_f64_to_i64(step).unwrap_or(step.to_bits().cast_signed())
+            let sum = coordinate + offset;
+            let step = if sum.is_finite() {
+                (sum / width).floor()
+            } else {
+                (coordinate / width + offset / width).floor()
+            };
+            if let Some(cell) = truncate_f64_to_i64(step) {
+                return cell;
+            }
+            let base = (coordinate / width).floor();
+            if truncate_f64_to_i64(base).is_some() {
+                if step.is_sign_negative() {
+                    i64::MIN
+                } else {
+                    i64::MAX
+                }
+            } else {
+                base.to_bits().cast_signed()
+            }
         })
     }
 }

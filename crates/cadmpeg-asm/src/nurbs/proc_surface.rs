@@ -3547,6 +3547,9 @@ fn comp_spl_sur(toks: &[Token]) -> Option<DecodedProceduralSurface> {
     cur.take_surface_block()?;
     let cache_fit_tolerance = cur.take_fit_tolerance();
     let parameters = cur.take_float_array()?;
+    if parameters.is_empty() {
+        return None;
+    }
     let mut components = Vec::new();
     for parameter in parameters {
         components.push(cadmpeg_ir::geometry::procedural_curves::CompoundComponent {

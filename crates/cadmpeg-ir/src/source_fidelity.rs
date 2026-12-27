@@ -209,8 +209,10 @@ impl DecodeSidecar {
                 left_out: Some(&fidelity.cadir_stubs),
             },
         };
-        crate::hash::finite_json::write_canonical_json_erased(
+        crate::hash::finite_json::write_json_erased(
             crate::hash::finite_json::admission::CanonicalAdmission::unlimited(),
+            crate::hash::finite_json::JsonFloats::Canonical,
+            None,
             writer,
             &|serializer| sidecar.serialize(serializer),
         )
