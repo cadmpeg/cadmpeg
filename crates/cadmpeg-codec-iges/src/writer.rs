@@ -170,7 +170,6 @@ mod covered_uses;
 mod degrade;
 mod dispositions;
 use degrade::{named, naming, Unwritten};
-mod end_gaps;
 mod exact;
 mod mixed_shells;
 mod placement;
@@ -848,10 +847,7 @@ fn written_part(
         },
         &mut range_losses,
     )?;
-    let (closed, gap_losses) =
-        end_gaps::end_gaps_as_tolerances(ctx, ranged.as_ref()).map_err(CodecError::from)?;
-    range_losses.extend(gap_losses);
-    let lowering = cadmpeg_lower::subset_lowering::lower_subset_curves(closed.as_ref(), |curve| {
+    let lowering = cadmpeg_lower::subset_lowering::lower_subset_curves(ranged.as_ref(), |curve| {
         curve
             .geometry
             .solved()
