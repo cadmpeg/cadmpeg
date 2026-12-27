@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Faces whose edges meet after curves replace straight edges.
 
-use cadmpeg_ir::math::array::{add, cross, dot, scale, segment_distance, sub};
+use cadmpeg_ir::math::array::{add, cross, distance, dot, scale, segment_distance, sub};
 
 use super::curved::FIT_TOLERANCE_MM;
 use super::edges::{cubic, EdgeCurve};
@@ -16,6 +16,12 @@ const CLEARANCE_MM: f64 = 2.0 * FIT_TOLERANCE_MM;
 
 /// Angle between the samples of an arc.
 const ARC_STEP: f64 = 0.1;
+
+/// The samples of each cubic of a spline.
+const CUBIC_STEPS: u32 = 8;
+
+/// The distance from a common corner within which two edges can be close.
+const CORNER_MM: f64 = 20.0 * FIT_TOLERANCE_MM;
 
 struct Piece {
     from: V3,
@@ -63,7 +69,11 @@ fn points(curve: &EdgeCurve, from: V3, to: V3) -> Vec<V3> {
                     let share = here / (here + next);
                     add(scale(two, 1.0 - share), scale(poles[3 + 2 * piece], share))
                 };
-                points.extend([cubic([start, one, two, end], 0.5), end]);
+                points.extend((1..CUBIC_STEPS).map(|step| {
+                    let t = f64::from(step) / f64::from(CUBIC_STEPS);
+                    cubic([start, one, two, end], t)
+                }));
+                points.push(end);
                 start = end;
             }
             points.pop();
@@ -71,6 +81,44 @@ fn points(curve: &EdgeCurve, from: V3, to: V3) -> Vec<V3> {
     }
     points.push(to);
     points
+}
+
+/// Points along the edge of the run `index`, from its start to its end.
+pub(super) fn along(run_set: &RunSet, mesh: &Mesh, index: usize) -> Result<Vec<V3>, MeshBrepError> {
+    let run = run_set.runs.slot(index)?;
+    let partner = to_usize(run.partner)?;
+    let (from, to) = (
+        *mesh.pos.slot(to_usize(run.start)?)?,
+        *mesh.pos.slot(to_usize(run.end)?)?,
+    );
+    if partner < index {
+        let mut along = points(&run_set.runs.slot(partner)?.curve, to, from);
+        along.reverse();
+        return Ok(along);
+    }
+    Ok(points(&run.curve, from, to))
+}
+
+fn beside(point: V3, line: &[V3]) -> bool {
+    line.windows(2)
+        .any(|pair| segment_distance(point, pair[0], pair[1]) < FIT_TOLERANCE_MM)
+}
+
+/// Whether two neighbours in a ring run along each other: a curve that comes
+/// back to a straight edge away from their corners, or two edges with no room
+/// between them.
+fn grazes(one: &[V3], next: &[V3], both_corners: bool) -> bool {
+    if both_corners && one.iter().all(|&p| beside(p, next)) {
+        return true;
+    }
+    let (curve, line) = match (one.len(), next.len()) {
+        (2, 3..) => (next, one),
+        (3.., 2) => (one, next),
+        _ => return false,
+    };
+    curve
+        .iter()
+        .any(|&p| line.iter().all(|&corner| distance(p, corner) > CORNER_MM) && beside(p, line))
 }
 
 fn crosses(a: &Piece, b: &Piece, normal: V3) -> bool {
@@ -136,23 +184,13 @@ pub(super) fn clashing(
         let region = regions.list.slot(index)?;
         let mut pieces = Vec::new();
         let mut beside = Vec::new();
-        let mut curved = false;
+        let (mut curved, mut grazed) = (false, false);
         for (ring, runs) in rings.iter().enumerate() {
+            let mut edges = Vec::with_capacity(runs.len());
             for (place, &run) in runs.iter().enumerate() {
                 let run_at = to_usize(run)?;
                 let run = run_set.runs.slot(run_at)?;
-                let partner = to_usize(run.partner)?;
-                let (from, to) = (
-                    *mesh.pos.slot(to_usize(run.start)?)?,
-                    *mesh.pos.slot(to_usize(run.end)?)?,
-                );
-                let along = if partner < run_at {
-                    let mut along = points(&run_set.runs.slot(partner)?.curve, to, from);
-                    along.reverse();
-                    along
-                } else {
-                    points(&run.curve, from, to)
-                };
+                let along = along(run_set, mesh, run_at)?;
                 let bent = along.len() > 2;
                 curved |= bent;
                 if let Some(&first) = run.along_curved.first() {
@@ -168,7 +206,13 @@ pub(super) fn clashing(
                     place,
                     curved: bent,
                 }));
+                edges.push(along);
             }
+            let pairs = edges.iter().zip(edges.iter().cycle().skip(1));
+            grazed |= edges.len() > 1
+                && pairs
+                    .into_iter()
+                    .any(|(one, next)| grazes(one, next, edges.len() == 2));
         }
         if !curved {
             continue;
@@ -177,7 +221,7 @@ pub(super) fn clashing(
             .carrier()
             .normal(pieces.first().map_or(region.origin, |piece| piece.from))
             .unwrap_or(region.normal);
-        if clash(&mut pieces, rings, normal) {
+        if grazed || clash(&mut pieces, rings, normal) {
             beside.push(to_u32(index)?);
             for side in beside {
                 if regions.curved(side) {

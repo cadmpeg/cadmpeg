@@ -23,7 +23,6 @@ use cadmpeg_ir::topology::{
 };
 use cadmpeg_ir::units::FinitePoint3;
 
-use super::curved::FIT_TOLERANCE_MM;
 use super::edges::EdgeCurve;
 use super::geom::{to_u32, to_usize, Slot, NONE, V3};
 use super::loops::Loops;
@@ -214,6 +213,10 @@ fn surface(shape: &Shape, frame: Option<(V3, V3)>) -> Result<SolvedSurfaceGeomet
     })
 }
 
+/// The distance of a curve from a surface as a multiple of the one at its
+/// samples.
+const BETWEEN_SAMPLES: f64 = 1.25;
+
 /// How far the geometry lies from the surfaces of the faces around it.
 struct Offsets {
     vertices: Vec<f64>,
@@ -244,7 +247,14 @@ impl Offsets {
                     *slot = slot.max(distance);
                 }
                 // Both runs of an edge hold the greater distance.
-                let along = at_start.max(at_end).max(at_middle);
+                let mut along = at_start.max(at_end).max(at_middle);
+                let points = super::clash::along(run_set, mesh, index)?;
+                if points.len() > 2 {
+                    let farthest = (points.into_iter())
+                        .map(|point| carrier.distance(point).abs())
+                        .fold(at_start.max(at_end), f64::max);
+                    along = BETWEEN_SAMPLES * farthest;
+                }
                 for side in [index, to_usize(run.partner)?] {
                     let slot = offsets.runs.slot_mut(side)?;
                     *slot = slot.max(along);
@@ -402,11 +412,7 @@ fn emit_inner(
             .push(Curve::new(curve_id.clone(), CurveGeometry::Solved(curve)));
         geometry.edges.push(Edge {
             ends: Some(EdgeEnds::new(start_id, end_id)),
-            tolerance: match (run.tolerance, &run.curve) {
-                (Some(tolerance), _) => PositiveLength::new(tolerance.max(FIT_TOLERANCE_MM)),
-                (None, EdgeCurve::Line) => stated(*offsets.runs.slot(index)?),
-                (None, _) => PositiveLength::new(FIT_TOLERANCE_MM),
-            },
+            tolerance: stated((run.tolerance.unwrap_or(0.0)).max(*offsets.runs.slot(index)?)),
             ..Edge::new(
                 edge_id.clone(),
                 EdgeCarrier::new(Some(curve_id), Some(range)).map_err(model_error)?,
