@@ -12,6 +12,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::decode::DecodePolicy;
 use cadmpeg_ir::eval::decode::{curve_point_solved, pcurve_uv, surface_point_solved};
 use cadmpeg_ir::examples::{add_document_root, unit_cube};
+use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -886,4 +887,59 @@ fn each_coordinate_of_an_edge_end_lies_within_the_tolerance_of_the_edge() {
     assert!(written_at([0.0, 0.0, 0.0]));
     assert!(written_at([0.009, 0.009, 0.0]));
     assert!(!written_at([0.02, 0.0, 0.0]));
+}
+
+/// A receiver takes points within Global field 19 as one point, so one coarse
+/// parameter curve must not raise it for the whole file.
+#[test]
+fn a_wide_face_or_fit_tolerance_leaves_the_resolution_of_the_file() {
+    const WIDE: f64 = 10.0;
+    for version in [IgesVersion::V5_1, IgesVersion::V5_3] {
+        for on_face in [false, true] {
+            for (shift, omitted) in [
+                ([0.0, 0.0], false),
+                ([0.005, 0.005], false),
+                ([0.009, 0.009], true),
+                ([0.5, 0.5], true),
+            ] {
+                let mut ir = first_face_sheet(cube_with_pcurves(false));
+                let coarse = &mut ir.geometry.pcurves[0];
+                let PcurveGeometry::Line(line) = &coarse.geometry else {
+                    panic!("a parameter line");
+                };
+                let origin = line.origin().get();
+                coarse.geometry = PcurveGeometry::Line(
+                    LinePcurve::try_new(
+                        Point2::new(origin.u + shift[0], origin.v + shift[1]),
+                        *line.direction().as_raw(),
+                    )
+                    .expect("a unit direction"),
+                );
+                let fit = (!on_face).then(|| FitTolerance::try_new(WIDE).expect("a tolerance"));
+                coarse.metadata = PcurveMetadata::general(None, coarse.parameter_range(), fit);
+                if on_face {
+                    ir.geometry.faces[0].tolerance = cadmpeg_ir::scalar::PositiveLength::new(WIDE);
+                }
+                ir.finalize();
+                let case = format!("{version:?} {on_face} {shift:?}");
+                let (losses, bytes) = written(&ir, version);
+                assert!(
+                    charged(&losses, "iges/writer.face-omitted").is_empty(),
+                    "{case}: {losses:#?}"
+                );
+                let read = decoded_with(&bytes, &[]);
+                assert_eq!(read.geometry.faces.len(), 1, "{case}");
+                assert!(read.tolerances.linear.get() <= 0.01, "{case}");
+                // A trimmed plane face gets computed curves for the whole
+                // boundary. A loop of a B-rep face has one curve less.
+                let omitted = usize::from(omitted && version == IgesVersion::V5_3);
+                assert_eq!(read.geometry.pcurves.len(), 4 - omitted, "{case}");
+                assert_eq!(
+                    charged(&losses, "iges/writer.pcurve-omitted").len(),
+                    omitted,
+                    "{case}: {losses:#?}"
+                );
+            }
+        }
+    }
 }

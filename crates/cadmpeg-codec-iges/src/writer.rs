@@ -833,11 +833,12 @@ fn written_part(
     let (covered, undrawn) =
         with_redrawn_pcurves(EvaluationAdmission::Write(ctx), covered).map_err(CodecError::from)?;
     let formed = unwritable_uses::omit_formless_uses(covered.as_ref(), brep);
-    let dissimilar = placement::dissimilar_supports(formed.ir.as_ref());
-    let signed = signed_supports(formed.ir.as_ref());
+    let near = unwritable_uses::omit_apart_uses(ctx, formed.ir.as_ref(), brep)?;
+    let dissimilar = placement::dissimilar_supports(near.ir.as_ref());
+    let signed = signed_supports(near.ir.as_ref());
     let admitted =
         |surface: &str| !brep || dissimilar.contains(surface) || signed.contains(surface);
-    let covered = covered_uses::pcurves_by_chart(formed.ir.as_ref(), admitted, !brep);
+    let covered = covered_uses::pcurves_by_chart(near.ir.as_ref(), admitted, !brep);
     let (covered, classification_losses) = if brep {
         (Cow::Borrowed(covered.as_ref()), Vec::new())
     } else {
@@ -855,6 +856,7 @@ fn written_part(
         .losses
         .into_iter()
         .chain(formed.losses)
+        .chain(near.losses)
         .filter(|(coedge, _)| without_pcurve.contains(coedge))
         .map(|(_, loss)| loss)
         .collect::<Vec<_>>();
@@ -872,7 +874,13 @@ fn written_part(
     } else {
         exact::forward_supports(forward.as_ref())
     };
-    let ir = oriented.as_ref();
+    // A body transform can widen a gap.
+    let placed_near = if brep {
+        unwritable_uses::omit_apart_uses(ctx, oriented.as_ref(), brep)?
+    } else {
+        unwritable_uses::WritableUses::unchanged(oriented.as_ref())
+    };
+    let ir = placed_near.ir.as_ref();
     let index = TopologyIndex::new(ir);
     reject_unsupported_model(&index)?;
     reject_owned_wire_topology(&index)?;
@@ -887,6 +895,9 @@ fn written_part(
     losses.extend(omitted_pcurves);
     losses.extend(pole_losses);
     losses.extend(unwritable_losses);
+    losses.extend(near.vertex_losses);
+    losses.extend(placed_near.losses.into_iter().map(|(_, loss)| loss));
+    losses.extend(placed_near.vertex_losses);
     losses.extend(placement_losses);
     losses.extend(wire_losses);
     losses.extend(unbounded_analytic);
@@ -1984,6 +1995,28 @@ fn coedge_orientation<'a, 'c>(
     }
 }
 
+/// As [`coedge_orientation`], for a use of `vertex` in `loop_`.
+fn vertex_orientation<'a, 'c>(
+    ctx: &'c DecodeContext<'c>,
+    index: &'a TopologyIndex<'a>,
+    (face, surface): (&cadmpeg_ir::topology::Face, &'a Surface),
+    loop_: &'a Loop,
+    vertex: &cadmpeg_ir::topology::Vertex,
+) -> Result<PcurveOrientationContext<'a, 'c>, CodecError> {
+    let position = point_position(index, &vertex.point)?.get();
+    Ok(PcurveOrientationContext {
+        ctx,
+        index,
+        surface: &surface.geometry,
+        natural_start: position,
+        natural_end: position,
+        direction: UseDirection::traversed(Sense::Forward),
+        tolerance: vertex_allowance(index, face, vertex),
+        owner: loop_.id.as_str(),
+        coedge: None,
+    })
+}
+
 fn retain_used<'a, T, U: Ord + std::borrow::Borrow<str>>(
     records: &BTreeMap<&'a str, &'a T>,
     used: &BTreeSet<U>,
@@ -2193,18 +2226,8 @@ fn validate_brep_topology<'a>(
                                     format_args!("loop {}", loop_.id),
                                 )?;
                                 used.vertices.insert(vertex.id.as_str().to_owned());
-                                let position = point_position(index, &vertex.point)?.get();
-                                let orientation = PcurveOrientationContext {
-                                    ctx,
-                                    index,
-                                    surface: &surface.geometry,
-                                    natural_start: position,
-                                    natural_end: position,
-                                    direction: UseDirection::traversed(Sense::Forward),
-                                    tolerance: vertex_allowance(index, face, vertex),
-                                    owner: loop_.id.as_str(),
-                                    coedge: None,
-                                };
+                                let orientation =
+                                    vertex_orientation(ctx, index, (face, surface), loop_, vertex)?;
                                 validate_brep_pcurve_uses(&orientation, pcurves)?;
                             }
                         }
@@ -5002,6 +5025,15 @@ fn evaluated<T, P>(result: Result<T, EvaluationFailure<P>>) -> Result<Option<T>,
     }
 }
 
+/// The distances within which a parameter-curve chain meets its edge.
+struct Reach {
+    /// The largest tolerance that applies.
+    stated: f64,
+    /// The part of `stated` that Global field 19 covers. A reader takes points
+    /// that lie farther apart as two points.
+    written: f64,
+}
+
 struct PcurveOrientationContext<'a, 'c> {
     ctx: &'c DecodeContext<'c>,
     index: &'a TopologyIndex<'a>,
@@ -5025,7 +5057,33 @@ impl<'a> PcurveOrientationContext<'a, '_> {
         if uses.is_empty() {
             return Ok(traversal);
         }
-        let tolerance = uses
+        let mapped = self.map(uses)?;
+        let reach = self.reach(uses)?;
+        match self.end_order(&mapped, reach.written) {
+            Some(EndOrder::Along) => Ok(traversal),
+            Some(EndOrder::Against) => Ok(traversal.reversed()),
+            Some(EndOrder::Either) => Ok(self.closed_chain_direction(uses)?.unwrap_or(traversal)),
+            None => Err(CodecError::malformed(format_args!(
+                "IGES {} pcurve chain endpoints disagree with its directed support edge",
+                self.owner
+            ))),
+        }
+    }
+
+    /// Whether the chain meets its edge or vertex only within a tolerance that
+    /// Global field 19 does not cover.
+    fn lies_apart(&self, uses: &[PcurveUse]) -> Result<bool, CodecError> {
+        let reach = self.reach(uses)?;
+        if reach.written >= reach.stated {
+            return Ok(false);
+        }
+        let mapped = self.map(uses)?;
+        Ok(self.end_order(&mapped, reach.written).is_none()
+            && self.end_order(&mapped, reach.stated).is_some())
+    }
+
+    fn reach(&self, uses: &[PcurveUse]) -> Result<Reach, CodecError> {
+        let stated = uses
             .iter()
             .filter_map(|use_| {
                 self.index
@@ -5035,24 +5093,24 @@ impl<'a> PcurveOrientationContext<'a, '_> {
             })
             .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get)
             .fold(self.tolerance, f64::max);
-        let mapped = self.map(uses)?;
-        let (directed_start, directed_end) = if traversal == Sense::Forward {
+        let written = if stated > least_resolution(self.index.ir) {
+            stated.min(minimum_resolution_for_output(self.ctx, self.index)?)
+        } else {
+            stated
+        };
+        Ok(Reach { stated, written })
+    }
+
+    fn end_order(&self, mapped: &[(Point3, Point3)], reach: f64) -> Option<EndOrder> {
+        let (start, end) = if self.direction.traversal == Sense::Forward {
             (self.natural_start, self.natural_end)
         } else {
             (self.natural_end, self.natural_start)
         };
-        match EndOrder::of(
-            pcurve_chain_matches(&mapped, directed_start, directed_end, tolerance),
-            pcurve_chain_matches(&mapped, directed_end, directed_start, tolerance),
-        ) {
-            Some(EndOrder::Along) => Ok(traversal),
-            Some(EndOrder::Against) => Ok(traversal.reversed()),
-            Some(EndOrder::Either) => Ok(self.closed_chain_direction(uses)?.unwrap_or(traversal)),
-            None => Err(CodecError::malformed(format_args!(
-                "IGES {} pcurve chain endpoints disagree with its directed support edge",
-                self.owner
-            ))),
-        }
+        EndOrder::of(
+            pcurve_chain_matches(mapped, start, end, reach),
+            pcurve_chain_matches(mapped, end, start, reach),
+        )
     }
 
     fn closed_chain_direction(&self, uses: &[PcurveUse]) -> Result<Option<Sense>, CodecError> {
@@ -5300,33 +5358,50 @@ fn use_runs_backward(pcurve_use: &PcurveUse) -> bool {
     })
 }
 
+/// Whether the chain runs from `expected_start` to `expected_end` without a gap
+/// wider than `reach` or the rounding of the coordinates. The gap is a
+/// distance, as Global field 19 is.
 fn pcurve_chain_matches(
     mapped: &[(Point3, Point3)],
     expected_start: Point3,
     expected_end: Point3,
-    tolerance: f64,
+    reach: f64,
 ) -> bool {
+    let meets = |left: Point3, right: Point3| {
+        left.distance(right) <= reach.max(coordinate_rounding(left, right))
+    };
     mapped
         .first()
-        .is_some_and(|(start, _)| same_point(*start, expected_start, tolerance))
+        .is_some_and(|(start, _)| meets(*start, expected_start))
         && mapped
             .last()
-            .is_some_and(|(_, end)| same_point(*end, expected_end, tolerance))
-        && mapped
-            .windows(2)
-            .all(|pair| same_point(pair[0].1, pair[1].0, tolerance))
+            .is_some_and(|(_, end)| meets(*end, expected_end))
+        && mapped.windows(2).all(|pair| meets(pair[0].1, pair[1].0))
+}
+
+/// The rounding of coordinates of the size of `left` and `right`.
+fn coordinate_rounding(left: Point3, right: Point3) -> f64 {
+    point_coordinate_scale(left).max(point_coordinate_scale(right))
+        * WRITER_ENDPOINT_RELATIVE_TOLERANCE
 }
 
 /// Whether two points are one point of the written file: each coordinate
 /// agrees within `tolerance`, or within the rounding of coordinates of their
 /// size.
 fn same_point(left: Point3, right: Point3, tolerance: f64) -> bool {
-    let scale = [left, right].map(point_coordinate_scale);
-    let rounding = scale[0].max(scale[1]) * WRITER_ENDPOINT_RELATIVE_TOLERANCE;
-    let agree = |left: f64, right: f64| (left - right).abs() <= rounding.max(tolerance);
+    let bound = coordinate_rounding(left, right).max(tolerance);
+    let agree = |left: f64, right: f64| (left - right).abs() <= bound;
     agree(left.x, right.x) && agree(left.y, right.y) && agree(left.z, right.z)
 }
 
+/// The least Global field 19 of a file that states `ir`.
+fn least_resolution(ir: &CadIr) -> f64 {
+    cadmpeg_ir::units::binding_allowance(ir.tolerances.linear, &[])
+}
+
+/// The distance that the ends of all edges need. A face tolerance and a fit
+/// tolerance are not part of it: a reader takes points within Global field 19
+/// as one point in the whole file, and those tolerances speak of one face.
 fn generated_minimum_resolution(
     ctx: &DecodeContext<'_>,
     index: &TopologyIndex<'_>,
@@ -5343,15 +5418,7 @@ fn generated_minimum_resolution(
                 .iter()
                 .filter_map(|vertex| vertex.tolerance),
         )
-        .chain(ir.geometry.faces.iter().filter_map(|face| face.tolerance))
         .map(cadmpeg_ir::scalar::PositiveLength::get)
-        .chain(
-            ir.geometry
-                .pcurves
-                .iter()
-                .filter_map(Pcurve::fit_tolerance)
-                .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
-        )
         .fold(cadmpeg_ir::units::COINCIDENCE_TOLERANCE, f64::max);
     let endpoint_scale = generated_endpoint_coordinate_scale(ctx, index)?;
     Ok(topology_tolerance.max(endpoint_scale * WRITER_ENDPOINT_RELATIVE_TOLERANCE))
@@ -5361,8 +5428,11 @@ fn minimum_resolution_for_output(
     ctx: &DecodeContext<'_>,
     index: &TopologyIndex<'_>,
 ) -> Result<f64, CodecError> {
-    let generated = generated_minimum_resolution(ctx, index)?;
-    Ok(generated.max(index.ir.tolerances.linear.get()))
+    if let Some(resolution) = index.resolution.get() {
+        return Ok(*resolution);
+    }
+    let resolution = generated_minimum_resolution(ctx, index)?.max(least_resolution(index.ir));
+    Ok(*index.resolution.get_or_init(|| resolution))
 }
 
 /// The charge for a written field 19 that does not state the source

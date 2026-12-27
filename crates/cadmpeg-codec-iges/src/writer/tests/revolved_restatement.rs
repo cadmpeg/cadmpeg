@@ -1083,6 +1083,15 @@ fn a_pole_edge_within_a_tolerance_in_force_is_written_as_a_use_of_its_vertex() {
             2,
             "{owner}"
         );
+        // The tolerance of one face or curve does not raise Global field 19,
+        // so the vertex use goes without the curve that needs it.
+        let covered = !matches!(owner, "face" | "parameter curve");
+        assert_eq!(read.tolerances.linear.get() >= WIDE, covered, "{owner}");
+        assert_eq!(
+            charged(&losses, "iges/writer.pcurve-omitted").is_empty(),
+            covered,
+            "{owner}: {losses:#?}"
+        );
     }
 }
 

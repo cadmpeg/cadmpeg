@@ -11,6 +11,7 @@ use cadmpeg_ir::topology::{Body, Coedge, Edge, Face, Loop, Point, Shell, Vertex}
 use cadmpeg_ir::units::binding_allowance;
 use cadmpeg_ir::CadIr;
 use std::collections::BTreeMap;
+use std::sync::OnceLock;
 
 pub(super) trait ModelRecords {
     /// The model that holds the records.
@@ -94,6 +95,8 @@ pub(super) struct TopologyIndex<'ir> {
     pub(super) pcurves: BTreeMap<&'ir str, &'ir Pcurve>,
     /// The support of the first face that uses each parameter curve.
     pub(super) pcurve_supports: BTreeMap<&'ir str, &'ir SurfaceId>,
+    /// The Global field 19 of the model, once it is computed.
+    pub(super) resolution: OnceLock<f64>,
 }
 
 impl<'ir> TopologyIndex<'ir> {
@@ -114,6 +117,7 @@ impl<'ir> TopologyIndex<'ir> {
             surfaces: first_by_id(&geometry.surfaces),
             pcurves: first_by_id(&geometry.pcurves),
             pcurve_supports: BTreeMap::new(),
+            resolution: OnceLock::new(),
         };
         let mut supports = BTreeMap::new();
         for face in &geometry.faces {
