@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+id = "dae"
+name = "COLLADA"
+scopes = ["dae"]
+codec = "ColladaCodec"
+extensions = ["dae"]

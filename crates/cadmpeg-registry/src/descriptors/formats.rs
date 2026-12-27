@@ -8,6 +8,17 @@ reader!(
     &["3dxml"],
     || Box::new(cadmpeg_codec_3dxml::ThreeDxmlCodec)
 );
+#[cfg(feature = "3mf")]
+writable!(
+    THREE_MF,
+    THREE_MF_OUTPUT,
+    cadmpeg_ir::format_id!("3mf"),
+    &["3mf"],
+    || Box::new(cadmpeg_codec_3mf::ThreeMfCodec),
+    &["3mf"],
+    super::OutputPhysics::Binary,
+    || Box::new(cadmpeg_codec_3mf::ThreeMfCodec)
+);
 #[cfg(feature = "alibre")]
 reader!(
     ALIBRE,
@@ -36,6 +47,10 @@ reader!(
     &["prt", "asm", "drw"],
     || Box::new(cadmpeg_codec_creo::CreoCodec)
 );
+#[cfg(feature = "dae")]
+reader!(DAE, cadmpeg_ir::format_id!("dae"), &["dae"], || Box::new(
+    cadmpeg_codec_dae::ColladaCodec
+));
 #[cfg(feature = "dgn")]
 reader!(DGN, cadmpeg_ir::format_id!("dgn"), &["dgn"], || Box::new(
     cadmpeg_codec_dgn::DgnCodec
@@ -77,6 +92,13 @@ writable!(
     super::OutputPhysics::Binary,
     || Box::new(cadmpeg_codec_freecad::FcstdCodec)
 );
+#[cfg(feature = "gltf")]
+reader!(
+    GLTF,
+    cadmpeg_ir::format_id!("gltf"),
+    &["gltf", "glb"],
+    || Box::new(cadmpeg_codec_gltf::GltfCodec)
+);
 #[cfg(feature = "iges")]
 writable!(
     IGES,
@@ -107,6 +129,28 @@ reader!(JT, cadmpeg_ir::format_id!("jt"), &["jt"], || Box::new(
 reader!(NX, cadmpeg_ir::format_id!("nx"), &["prt"], || Box::new(
     cadmpeg_codec_nx::NxCodec
 ));
+#[cfg(feature = "obj")]
+writable!(
+    OBJ,
+    OBJ_OUTPUT,
+    cadmpeg_ir::format_id!("obj"),
+    &["obj"],
+    || Box::new(cadmpeg_codec_obj::ObjCodec),
+    &["obj"],
+    super::OutputPhysics::Text,
+    || Box::new(cadmpeg_codec_obj::ObjCodec)
+);
+#[cfg(feature = "off")]
+writable!(
+    OFF,
+    OFF_OUTPUT,
+    cadmpeg_ir::format_id!("off"),
+    &["off"],
+    || Box::new(cadmpeg_codec_off::OffCodec),
+    &["off"],
+    super::OutputPhysics::Text,
+    || Box::new(cadmpeg_codec_off::OffCodec)
+);
 #[cfg(feature = "plasticity")]
 reader!(
     PLASTICITY,
@@ -118,6 +162,17 @@ reader!(
 reader!(PLN, cadmpeg_ir::format_id!("pln"), &["pln", "pla"], || {
     Box::new(cadmpeg_codec_pln::PlnCodec)
 });
+#[cfg(feature = "ply")]
+writable!(
+    PLY,
+    PLY_OUTPUT,
+    cadmpeg_ir::format_id!("ply"),
+    &["ply"],
+    || Box::new(cadmpeg_codec_ply::PlyCodec),
+    &["ply"],
+    super::OutputPhysics::Binary,
+    || Box::new(cadmpeg_codec_ply::PlyCodec)
+);
 #[cfg(feature = "prc")]
 reader!(PRC, cadmpeg_ir::format_id!("prc"), &["prc", "pdf"], || {
     Box::new(cadmpeg_codec_prc::PrcCodec)
@@ -191,6 +246,17 @@ reader!(
     &["par", "psm", "asm", "dft"],
     || Box::new(cadmpeg_codec_solidedge::SolidEdgeCodec)
 );
+#[cfg(feature = "stl")]
+writable!(
+    STL,
+    STL_OUTPUT,
+    cadmpeg_ir::format_id!("stl"),
+    &["stl"],
+    || Box::new(cadmpeg_codec_stl::StlCodec),
+    &["stl"],
+    super::OutputPhysics::Binary,
+    || Box::new(cadmpeg_codec_stl::StlCodec)
+);
 #[cfg(feature = "vwx")]
 reader!(VWX, cadmpeg_ir::format_id!("vwx"), &["vwx"], || Box::new(
     cadmpeg_codec_vwx::VwxCodec
@@ -225,6 +291,8 @@ reader!(
 pub(crate) static FORMAT_DESCRIPTORS: &[&super::FormatDescriptor] = &[
     #[cfg(feature = "3dxml")]
     &THREE_DXML,
+    #[cfg(feature = "3mf")]
+    &THREE_MF,
     #[cfg(feature = "alibre")]
     &ALIBRE,
     #[cfg(feature = "catia")]
@@ -233,6 +301,8 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&super::FormatDescriptor] = &[
     &CATIAV4,
     #[cfg(feature = "creo")]
     &CREO,
+    #[cfg(feature = "dae")]
+    &DAE,
     #[cfg(feature = "dgn")]
     &DGN,
     #[cfg(feature = "dwg")]
@@ -245,6 +315,8 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&super::FormatDescriptor] = &[
     &F3D,
     #[cfg(feature = "fcstd")]
     &FCSTD,
+    #[cfg(feature = "gltf")]
+    &GLTF,
     #[cfg(feature = "iges")]
     &IGES,
     #[cfg(feature = "inventor")]
@@ -255,12 +327,18 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&super::FormatDescriptor] = &[
     &JT,
     #[cfg(feature = "nx")]
     &NX,
+    #[cfg(feature = "obj")]
+    &OBJ,
+    #[cfg(feature = "off")]
+    &OFF,
     #[cfg(feature = "onshape")]
     &super::ONSHAPE,
     #[cfg(feature = "plasticity")]
     &PLASTICITY,
     #[cfg(feature = "pln")]
     &PLN,
+    #[cfg(feature = "ply")]
+    &PLY,
     #[cfg(feature = "prc")]
     &PRC,
     #[cfg(feature = "pvz")]
@@ -287,6 +365,8 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&super::FormatDescriptor] = &[
     &SOLIDEDGE,
     #[cfg(feature = "step")]
     &super::STEP,
+    #[cfg(feature = "stl")]
+    &STL,
     #[cfg(feature = "usd")]
     &super::USD,
     #[cfg(feature = "vwx")]

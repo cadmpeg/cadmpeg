@@ -15,24 +15,30 @@ rust-version.workspace = true
 default = [
   # generated: default formats
   "3dxml",
+  "3mf",
   "alibre",
   "catia",
   "catiav4",
   "creo",
+  "dae",
   "dgn",
   "dwg",
   "dxf",
   "edrawings",
   "f3d",
   "fcstd",
+  "gltf",
   "iges",
   "inventor",
   "ironcad",
   "jt",
   "nx",
+  "obj",
+  "off",
   "onshape",
   "plasticity",
   "pln",
+  "ply",
   "prc",
   "pvz",
   "rhino",
@@ -46,6 +52,7 @@ default = [
   "solidcraft",
   "solidedge",
   "step",
+  "stl",
   "usd",
   "vwx",
   "wire",
@@ -55,24 +62,30 @@ default = [
 ]
 # generated: format features
 3dxml = ["_reader", "dep:cadmpeg-codec-3dxml"]
+3mf = ["_binary", "dep:cadmpeg-codec-3mf"]
 alibre = ["_reader", "dep:cadmpeg-codec-alibre"]
 catia = ["_reader", "dep:cadmpeg-codec-catia"]
 catiav4 = ["_reader", "dep:cadmpeg-codec-catiav4"]
 creo = ["_reader", "dep:cadmpeg-codec-creo"]
+dae = ["_reader", "dep:cadmpeg-codec-dae"]
 dgn = ["_reader", "dep:cadmpeg-codec-dgn"]
 dwg = ["_reader", "dep:cadmpeg-codec-dwg"]
 dxf = ["_reader", "dep:cadmpeg-codec-dxf"]
 edrawings = ["_reader", "dep:cadmpeg-codec-edrawings"]
 f3d = ["_binary", "dep:cadmpeg-codec-f3d"]
 fcstd = ["_binary", "dep:cadmpeg-codec-freecad"]
+gltf = ["_reader", "dep:cadmpeg-codec-gltf"]
 iges = ["_writer", "dep:cadmpeg-codec-iges"]
 inventor = ["_reader", "dep:cadmpeg-codec-inventor"]
 ironcad = ["_reader", "dep:cadmpeg-codec-ironcad"]
 jt = ["_reader", "dep:cadmpeg-codec-jt"]
 nx = ["_reader", "dep:cadmpeg-codec-nx"]
+obj = ["_writer", "dep:cadmpeg-codec-obj"]
+off = ["_writer", "dep:cadmpeg-codec-off"]
 onshape = ["_reader", "dep:cadmpeg-codec-onshape", "step"]
 plasticity = ["_reader", "dep:cadmpeg-codec-plasticity"]
 pln = ["_reader", "dep:cadmpeg-codec-pln"]
+ply = ["_binary", "dep:cadmpeg-codec-ply"]
 prc = ["_reader", "dep:cadmpeg-codec-prc"]
 pvz = ["_reader", "dep:cadmpeg-codec-pvz"]
 rhino = ["_binary", "dep:cadmpeg-codec-rhino"]
@@ -86,6 +99,7 @@ slvs = ["_reader", "dep:cadmpeg-codec-slvs"]
 solidcraft = ["_binary", "dep:cadmpeg-codec-solidcraft"]
 solidedge = ["_reader", "dep:cadmpeg-codec-solidedge"]
 step = ["_writer", "dep:cadmpeg-codec-step"]
+stl = ["_binary", "dep:cadmpeg-codec-stl"]
 usd = ["_writer", "dep:cadmpeg-codec-usd"]
 vwx = ["_reader", "dep:cadmpeg-codec-vwx"]
 wire = ["_reader", "dep:cadmpeg-codec-wire"]
@@ -103,27 +117,34 @@ cadmpeg-core.workspace = true
 cadmpeg-container.workspace = true
 cadmpeg-ir.workspace = true
 cadmpeg-measure.workspace = true
+cadmpeg-mesh.workspace = true
 serde_json.workspace = true
 # generated: format crates
 cadmpeg-codec-3dxml = { workspace = true, optional = true }
+cadmpeg-codec-3mf = { workspace = true, optional = true }
 cadmpeg-codec-alibre = { workspace = true, optional = true }
 cadmpeg-codec-catia = { workspace = true, optional = true }
 cadmpeg-codec-catiav4 = { workspace = true, optional = true }
 cadmpeg-codec-creo = { workspace = true, optional = true }
+cadmpeg-codec-dae = { workspace = true, optional = true }
 cadmpeg-codec-dgn = { workspace = true, optional = true }
 cadmpeg-codec-dwg = { workspace = true, optional = true }
 cadmpeg-codec-dxf = { workspace = true, optional = true }
 cadmpeg-codec-edrawings = { workspace = true, optional = true }
 cadmpeg-codec-f3d = { workspace = true, optional = true }
 cadmpeg-codec-freecad = { workspace = true, optional = true }
+cadmpeg-codec-gltf = { workspace = true, optional = true }
 cadmpeg-codec-iges = { workspace = true, optional = true }
 cadmpeg-codec-inventor = { workspace = true, optional = true }
 cadmpeg-codec-ironcad = { workspace = true, optional = true }
 cadmpeg-codec-jt = { workspace = true, optional = true }
 cadmpeg-codec-nx = { workspace = true, optional = true }
+cadmpeg-codec-obj = { workspace = true, optional = true }
+cadmpeg-codec-off = { workspace = true, optional = true }
 cadmpeg-codec-onshape = { workspace = true, optional = true }
 cadmpeg-codec-plasticity = { workspace = true, optional = true }
 cadmpeg-codec-pln = { workspace = true, optional = true }
+cadmpeg-codec-ply = { workspace = true, optional = true }
 cadmpeg-codec-prc = { workspace = true, optional = true }
 cadmpeg-codec-pvz = { workspace = true, optional = true }
 cadmpeg-codec-rhino = { workspace = true, optional = true }
@@ -137,6 +158,7 @@ cadmpeg-codec-slvs = { workspace = true, optional = true }
 cadmpeg-codec-solidcraft = { workspace = true, optional = true }
 cadmpeg-codec-solidedge = { workspace = true, optional = true }
 cadmpeg-codec-step = { workspace = true, optional = true }
+cadmpeg-codec-stl = { workspace = true, optional = true }
 cadmpeg-codec-usd = { workspace = true, optional = true }
 cadmpeg-codec-vwx = { workspace = true, optional = true }
 cadmpeg-codec-wire = { workspace = true, optional = true }

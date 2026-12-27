@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+id = "obj"
+name = "Wavefront OBJ"
+scopes = ["obj"]
+codec = "ObjCodec"
+extensions = ["obj"]
+
+[write]
+extensions = ["obj"]
+binary = false

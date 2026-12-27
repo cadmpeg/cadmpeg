@@ -113,6 +113,7 @@ Each format has an integer level on the support ladder (L0 to L9). Run `cadmpeg 
 | [Creo Parametric `.prt`](docs/format-support.md#creo-parametric-prt)                                                 | L1    | Opened         | No    |
 | [Siemens JT `.jt`](docs/format-support.md#siemens-jt-jt)                                                             | L1    | Opened         | No    |
 | [3DXML (`.3dxml`)](docs/format-support.md#3dxml-3dxml)                                                               | L0    | Parsed         | No    |
+| [3MF `.3mf`](docs/format-support.md#3mf-3mf)                                                                         | L0    | Parsed         | Yes   |
 | [Ansys SpaceClaim and Discovery](docs/format-support.md#ansys-spaceclaim-and-discovery)                              | L0    | Parsed         | No    |
 | [AutoCAD `.dwg`](docs/format-support.md#autocad-dwg)                                                                 | L0    | Parsed         | No    |
 | [AutoCAD `.dxf`](docs/format-support.md#autocad-dxf)                                                                 | L0    | Parsed         | No    |
@@ -120,12 +121,18 @@ Each format has an integer level on the support ladder (L0 to L9). Run `cadmpeg 
 | [Autodesk Revit `.rvt` and `.rfa`](docs/format-support.md#autodesk-revit-rvt-and-rfa)                                | L0    | Parsed         | No    |
 | [Bentley MicroStation `.dgn`](docs/format-support.md#bentley-microstation-dgn)                                       | L0    | Parsed         | No    |
 | [CATIA V4 `.model` and `.exp`](docs/format-support.md#catia-v4-model-and-exp)                                        | L0    | Parsed         | No    |
+| [COLLADA `.dae`](docs/format-support.md#collada-dae)                                                                 | L0    | Parsed         | No    |
+| [glTF 2.0 `.gltf` and `.glb`](docs/format-support.md#gltf-20-gltf-and-glb)                                           | L0    | Parsed         | No    |
 | [Graphisoft ArchiCAD `.pln` and `.pla`](docs/format-support.md#graphisoft-archicad-pln-and-pla)                      | L0    | Parsed         | No    |
+| [OFF `.off`](docs/format-support.md#off-off)                                                                         | L0    | Parsed         | Yes   |
 | [Parasolid transmit files](docs/format-support.md#parasolid-transmit-files)                                          | L0    | Parsed         | Yes   |
 | [Plasticity `.plasticity`](docs/format-support.md#plasticity-plasticity)                                             | L0    | Parsed         | No    |
 | [PRC and 3D PDF `.prc` and `.pdf`](docs/format-support.md#prc-and-3d-pdf-prc-and-pdf)                                | L0    | Parsed         | No    |
 | [SketchUp `.skp`](docs/format-support.md#sketchup-skp)                                                               | L0    | Parsed         | No    |
 | [SolveSpace `.slvs`](docs/format-support.md#solvespace-slvs)                                                         | L0    | Parsed         | No    |
+| [Stanford PLY `.ply`](docs/format-support.md#stanford-ply-ply)                                                       | L0    | Parsed         | Yes   |
+| [STL `.stl`](docs/format-support.md#stl-stl)                                                                         | L0    | Parsed         | Yes   |
+| [Wavefront OBJ `.obj`](docs/format-support.md#wavefront-obj-obj)                                                     | L0    | Parsed         | Yes   |
 | [ZW3D `.z3`, `.z3prt`, and `.z3asm`](docs/format-support.md#zw3d-z3-z3prt-and-z3asm)                                 | L0    | Parsed         | No    |
 
 <!-- /generated: capability-lines -->

@@ -170,6 +170,7 @@ Replaying or patching retained records marked `untyped` emits `export:source.car
 | `cadmpeg-ir` | `CadIr` v11 data model, validation, diff, codec/encoder traits, reports, and source-fidelity sidecars. |
 | `cadmpeg-lower` | Lowering that every writer shares: freeze boundaries, parameter tables, edits of retained sources, and restated edge ranges, parameter-space curves, and subset curves. It depends on no codec. The sealed `Encoder` contract stays in `cadmpeg-ir`. |
 | `cadmpeg-measure` | Geometric measurement oracle and ID-free geometric diffing. |
+| `cadmpeg-mesh` | Triangle meshes that the mesh file codecs share: collection of the shown meshes, joining of vertices, and faceted B-rep. |
 | `cadmpeg-tessellate` | Display tessellation and derived parameter-space boundary traces for B-rep faces. |
 | `cadmpeg-core` | Decode budgets, arenas, views, container entries, checked conversions, text/JSON helpers, and `CodecError`. |
 | `cadmpeg-derive` | `DeserializeName`, `DeserializeTagged`, and `StructuralOrd` proc-macros for wire types. |
@@ -180,18 +181,24 @@ Replaying or patching retained records marked `untyped` emits `export:source.car
 | `cadmpeg-layout-tables` | Typed access to generated binary layout tables. |
 | `cadmpeg-test-features` | Dependency features that let a per-crate test build reuse a workspace build. It has no code and is not a workspace member. |
 | `cadmpeg-test-support` | Shared fixtures, admissibility builders, depth checks, and golden helpers. |
+| `cadmpeg-codec-3mf` | 3MF decode and core writing. |
 | `cadmpeg-codec-alibre` | Alibre Design `.AD_PRT`/`.AD_SMP` compound, ACIS body, and `STEP_DATA` history decode; `.AD_ASM` assembly expansion. |
 | `cadmpeg-codec-catia` | CATIA V5 `.CATPart` `V5_CFV2` inspection and decode. |
 | `cadmpeg-codec-creo` | PTC Creo `.prt` PSB inspection and decode. |
+| `cadmpeg-codec-dae` | COLLADA `.dae` decode. |
 | `cadmpeg-codec-edrawings` | SolidWorks eDrawings `.eprt`/`.easm` ZIP/HSF inspection and faceted B-rep decode. |
 | `cadmpeg-codec-f3d` | Autodesk Fusion `.f3d`/`.f3z` decode, parallel member composition, patching, and synthesis. |
 | `cadmpeg-f3d-native` | Internal Autodesk Fusion `.f3d` native record, construction-history, identifier, byte-reading, and arena serialization types for `cadmpeg-codec-f3d`. |
 | `cadmpeg-codec-freecad` | FreeCAD `.FCStd` decode, retained-document patching, and schema-4 synthesis of bodies, product structure, and supported parametric histories. |
+| `cadmpeg-codec-gltf` | glTF 2.0 `.gltf`/`.glb` decode. |
 | `cadmpeg-codec-iges` | IGES Fixed/Compressed ASCII and Binary decode, replay, and Fixed ASCII writing. |
 | `cadmpeg-codec-inventor` | Autodesk Inventor `.ipt`/`.iam` CFB/RSe, ASM/ACIS body, assembly, and design decode. |
 | `cadmpeg-codec-ironcad` | IronCAD `.ics` scene decode. |
 | `cadmpeg-codec-nx` | Siemens NX `.prt` `SPLMSSTR`/CFB, Parasolid, Display JT, and object-model decode. |
+| `cadmpeg-codec-obj` | Wavefront OBJ decode and writing. |
+| `cadmpeg-codec-off` | OFF decode and writing. |
 | `cadmpeg-codec-onshape` | Offline Onshape bundle v1 decode. |
+| `cadmpeg-codec-ply` | Stanford PLY decode and binary writing. |
 | `cadmpeg-codec-pvz` | PTC Creo View `.pvz` package, `.pvs` structure, and `.ol` exact/tessellated decode. |
 | `cadmpeg-codec-rhino` | Rhino `.3dm` decode and versioned source-less writing (archives 50 through 80). |
 | `cadmpeg-codec-sat` | Bare ASM/ACIS `.sat`/`.smt`/`.smb`/`.sab` stream decode. |
@@ -199,6 +206,7 @@ Replaying or patching retained records marked `untyped` emits `export:source.car
 | `cadmpeg-codec-solidcraft` | SolidCraft `.sc`/`.solidcraft` decode, verbatim replay, parameter patching, and source-less parametric synthesis. |
 | `cadmpeg-codec-solidedge` | Solid Edge `.par`/`.psm`/`.asm` compound and Parasolid decode. |
 | `cadmpeg-codec-step` | STEP Part 21 (AP203/AP214/AP242) decode and semantic writing. |
+| `cadmpeg-codec-stl` | STL decode and writing, binary and ASCII. |
 | `cadmpeg-codec-usd` | OpenUSD USDA/USDC/USDZ decode, composition, physics, materials, and writing. |
 | `cadmpeg-codec-xt` | Standalone Parasolid `.x_b` and `.x_t` transmit-file decode through the shared XT driver, and `.x_b` writing. |
 | `cadmpeg-fuzz` | Nightly `cargo-fuzz` targets (excluded from default workspace). |

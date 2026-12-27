@@ -42,6 +42,21 @@ pub enum Format {
     /// Parasolid transmit file `.x_b`.
     #[cfg(feature = "xt")]
     Xt,
+    /// STL triangle mesh.
+    #[cfg(feature = "stl")]
+    Stl,
+    /// Wavefront OBJ triangle mesh.
+    #[cfg(feature = "obj")]
+    Obj,
+    /// 3MF package.
+    #[cfg(feature = "3mf")]
+    ThreeMf,
+    /// Stanford PLY triangle mesh.
+    #[cfg(feature = "ply")]
+    Ply,
+    /// OFF triangle mesh.
+    #[cfg(feature = "off")]
+    Off,
 }
 
 impl Format {
@@ -73,6 +88,16 @@ impl Format {
             Self::Solidcraft,
             #[cfg(feature = "xt")]
             Self::Xt,
+            #[cfg(feature = "stl")]
+            Self::Stl,
+            #[cfg(feature = "obj")]
+            Self::Obj,
+            #[cfg(feature = "3mf")]
+            Self::ThreeMf,
+            #[cfg(feature = "ply")]
+            Self::Ply,
+            #[cfg(feature = "off")]
+            Self::Off,
         ]
         .into_iter()
     }

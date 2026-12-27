@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+id = "3mf"
+name = "3MF"
+scopes = ["3mf"]
+codec = "ThreeMfCodec"
+extensions = ["3mf"]
+
+[write]
+extensions = ["3mf"]
+binary = true

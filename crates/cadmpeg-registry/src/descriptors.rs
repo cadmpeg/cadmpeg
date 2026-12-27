@@ -344,6 +344,16 @@ impl Format {
             Self::Solidcraft => (&SOLIDCRAFT, &SOLIDCRAFT_OUTPUT),
             #[cfg(feature = "xt")]
             Self::Xt => (&formats::XT, &formats::XT_OUTPUT),
+            #[cfg(feature = "stl")]
+            Self::Stl => (&formats::STL, &formats::STL_OUTPUT),
+            #[cfg(feature = "obj")]
+            Self::Obj => (&formats::OBJ, &formats::OBJ_OUTPUT),
+            #[cfg(feature = "3mf")]
+            Self::ThreeMf => (&formats::THREE_MF, &formats::THREE_MF_OUTPUT),
+            #[cfg(feature = "ply")]
+            Self::Ply => (&formats::PLY, &formats::PLY_OUTPUT),
+            #[cfg(feature = "off")]
+            Self::Off => (&formats::OFF, &formats::OFF_OUTPUT),
         }
     }
 }

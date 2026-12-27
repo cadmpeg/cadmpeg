@@ -24,24 +24,30 @@ default = [
   "cadmpeg-registry/default",
   # generated: default formats
   "3dxml",
+  "3mf",
   "alibre",
   "catia",
   "catiav4",
   "creo",
+  "dae",
   "dgn",
   "dwg",
   "dxf",
   "edrawings",
   "f3d",
   "fcstd",
+  "gltf",
   "iges",
   "inventor",
   "ironcad",
   "jt",
   "nx",
+  "obj",
+  "off",
   "onshape",
   "plasticity",
   "pln",
+  "ply",
   "prc",
   "pvz",
   "rhino",
@@ -55,6 +61,7 @@ default = [
   "solidcraft",
   "solidedge",
   "step",
+  "stl",
   "usd",
   "vwx",
   "wire",
@@ -68,24 +75,30 @@ default = [
 # encoding. Direct codec dependencies are needed only by CLI tests.
 # generated: format features
 3dxml = ["cadmpeg-registry/3dxml"]
+3mf = ["cadmpeg-registry/3mf"]
 alibre = ["cadmpeg-registry/alibre"]
 catia = ["cadmpeg-registry/catia", "dep:cadmpeg-codec-catia"]
 catiav4 = ["cadmpeg-registry/catiav4"]
 creo = ["cadmpeg-registry/creo", "dep:cadmpeg-codec-creo"]
+dae = ["cadmpeg-registry/dae"]
 dgn = ["cadmpeg-registry/dgn"]
 dwg = ["cadmpeg-registry/dwg"]
 dxf = ["cadmpeg-registry/dxf"]
 edrawings = ["cadmpeg-registry/edrawings"]
 f3d = ["cadmpeg-registry/f3d", "dep:cadmpeg-codec-f3d"]
 fcstd = ["cadmpeg-registry/fcstd", "dep:cadmpeg-codec-freecad"]
+gltf = ["cadmpeg-registry/gltf"]
 iges = ["cadmpeg-registry/iges", "dep:cadmpeg-codec-iges"]
 inventor = ["cadmpeg-registry/inventor"]
 ironcad = ["cadmpeg-registry/ironcad"]
 jt = ["cadmpeg-registry/jt"]
 nx = ["cadmpeg-registry/nx", "dep:cadmpeg-codec-nx"]
+obj = ["cadmpeg-registry/obj"]
+off = ["cadmpeg-registry/off"]
 onshape = ["cadmpeg-registry/onshape", "step"]
 plasticity = ["cadmpeg-registry/plasticity"]
 pln = ["cadmpeg-registry/pln"]
+ply = ["cadmpeg-registry/ply"]
 prc = ["cadmpeg-registry/prc"]
 pvz = ["cadmpeg-registry/pvz"]
 rhino = ["cadmpeg-registry/rhino", "dep:cadmpeg-codec-rhino"]
@@ -99,6 +112,7 @@ slvs = ["cadmpeg-registry/slvs"]
 solidcraft = ["cadmpeg-registry/solidcraft"]
 solidedge = ["cadmpeg-registry/solidedge"]
 step = ["cadmpeg-registry/step", "dep:cadmpeg-codec-step"]
+stl = ["cadmpeg-registry/stl"]
 usd = ["cadmpeg-registry/usd"]
 vwx = ["cadmpeg-registry/vwx"]
 wire = ["cadmpeg-registry/wire"]
