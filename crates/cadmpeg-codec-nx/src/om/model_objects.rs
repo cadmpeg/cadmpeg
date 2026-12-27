@@ -96,7 +96,7 @@ impl ExtLinkTable {
     pub(crate) fn parse(section: &[u8]) -> Option<Self> {
         let rows = super::state_counter::read_trailing_row_table::<
             _,
-            { super::state_counter::COUNTER_WIDEST_ROW },
+            { super::state_counter::COUNTER_WINDOW },
         >(
             section,
             |slice, at| {

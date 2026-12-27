@@ -5,7 +5,7 @@ use super::compact::CompactIndexAtom;
 use super::discriminators::OperationStateCounterKind;
 use super::state_index::{read_framed_row, StateIndexToken};
 
-pub(super) const COUNTER_WIDEST_ROW: usize = 11;
+pub(super) const COUNTER_WINDOW: usize = 12;
 
 pub(super) fn read_counter_row(
     bytes: &[u8],
@@ -43,7 +43,7 @@ pub(super) fn read_counter_row(
     ))
 }
 
-pub(super) fn read_trailing_row_table<Row, const WIDEST_ROW: usize>(
+pub(super) fn read_trailing_row_table<Row, const WINDOW: usize>(
     bytes: &[u8],
     read_row: impl Fn(&[u8], usize) -> Option<(Row, usize)>,
     valid_end: impl Fn(usize) -> bool,
@@ -54,7 +54,7 @@ pub(super) fn read_trailing_row_table<Row, const WIDEST_ROW: usize>(
         end: usize,
     }
 
-    let mut runs = [None::<Run>; WIDEST_ROW + 1];
+    let mut runs = [None::<Run>; WINDOW];
     let mut best: Option<(usize, Run)> = None;
     for at in (0..bytes.len()).rev() {
         let run = read_row(bytes, at).and_then(|(_, width)| {
@@ -172,7 +172,7 @@ impl StateCounterMap {
         // resource-cap: MAX_COUNTER_TAIL_BYTES = 1
         const MAX_COUNTER_TAIL_BYTES: usize = 64;
 
-        let mut rows = read_trailing_row_table::<_, COUNTER_WIDEST_ROW>(
+        let mut rows = read_trailing_row_table::<_, COUNTER_WINDOW>(
             bytes,
             |slice, at| read_counter_row(slice, at, base_offset),
             |end| bytes.len() - end <= MAX_COUNTER_TAIL_BYTES,

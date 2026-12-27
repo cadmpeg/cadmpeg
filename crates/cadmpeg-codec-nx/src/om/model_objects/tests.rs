@@ -5,6 +5,8 @@ use cadmpeg_ir::units::Tolerances;
 
 use super::*;
 
+const OM_SECTION_PREFIX: [u8; 8] = [0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00];
+
 fn encode_om_f64(value: f64) -> Vec<u8> {
     if value == 0.0 {
         return vec![if value.is_sign_negative() { 0x80 } else { 0x00 }];

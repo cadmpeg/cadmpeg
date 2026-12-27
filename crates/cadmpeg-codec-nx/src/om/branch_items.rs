@@ -76,10 +76,10 @@ pub(crate) struct BranchFrame<L> {
     pub(crate) end: usize,
 }
 
-pub(crate) fn read_branch_frame<L>(
-    payload: &[u8],
+pub(crate) fn read_branch_frame<'a, L>(
+    payload: &'a [u8],
     at: usize,
-    read_lane: impl FnOnce(&[u8], usize, u8) -> Option<(L, usize)>,
+    read_lane: impl FnOnce(&'a [u8], usize, u8) -> Option<(L, usize)>,
 ) -> Option<BranchFrame<L>> {
     let mode = *payload.get(at)?;
     let (members, cursor) = BranchItems::read(payload, at + 1)?;
