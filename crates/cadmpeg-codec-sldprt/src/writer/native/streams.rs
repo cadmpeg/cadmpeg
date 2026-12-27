@@ -2,6 +2,7 @@
 //! The XML streams and fixed-form streams of a generated part
 //! (`docs/formats/sldprt.md` §2 `KeyWords`, §8.2).
 
+use crate::parasolid::MILLIMETRES_PER_METRE;
 use cadmpeg_core::xml::{push_xml, XmlPlace};
 
 use super::{ids, Facts, Feature, MATERIAL_NAME, TIME_STAMP};
@@ -288,8 +289,6 @@ pub(super) fn keywords(facts: &Facts<'_>) -> Vec<u8> {
     payload.extend_from_slice(xml.as_bytes());
     payload
 }
-
-pub(crate) const MILLIMETRES_PER_METRE: f64 = 1000.0;
 
 /// `swXmlContents/Features`: the `swSolidWorks` document listing the file,
 /// its model and its configuration. The `swVersion` attribute is left out:

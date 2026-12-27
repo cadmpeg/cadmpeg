@@ -84,11 +84,9 @@ fn ramp(fields: &mut Fields<'_, '_>, operation: &mut Operation) {
         kind: method.map(|method| Choice {
             value: Some(method),
             parameters: fields.held(&["Method"]),
+            ..Choice::new()
         }),
-        angle,
-        helix_diameter: None,
-        helix_taper: None,
-        start_above: None,
+        ..PlungeStrategy::new(angle, None, None, None)
     });
     if fields.option("RampFeedRate") == Some("Custom") {
         if let Some(feed) = fields.dimension("CustomFeedRate", Feed::new) {
@@ -157,6 +155,7 @@ fn lead_in_out(fields: &mut Fields<'_, '_>, operation: &mut Operation) {
     operation.leads = Some(Leads {
         entry: Some(lead(fields, entry)),
         exit: Some(lead(fields, exit)),
+        ..Leads::new()
     });
     let stay_down = fields.boolean("KeepToolDown");
     let stay_down_distance = fields.dimension("RetractThreshold", nonnegative);
@@ -172,13 +171,7 @@ fn lead_in_out(fields: &mut Fields<'_, '_>, operation: &mut Operation) {
 fn lead(fields: &mut Fields<'_, '_>, names: &Names) -> Lead {
     let mut lead = Lead {
         enabled: fields.boolean(names.enabled),
-        arc_radius: None,
-        arc_sweep: None,
-        line_length: None,
-        vertical_radius: None,
-        line_turn: None,
-        from_axis: None,
-        helical: None,
+        ..Lead::new(None, None, None, None)
     };
     let Some(style) = fields.option(names.style) else {
         if fields.property(names.style).is_some() {
@@ -261,6 +254,7 @@ fn lead(fields: &mut Fields<'_, '_>, names: &Names) -> Lead {
         } else {
             BTreeSet::new()
         },
+        ..Choice::new()
     });
     if lead.line_turn.is_some() {
         fields.take(names.style);
@@ -302,20 +296,16 @@ fn tags(fields: &mut Fields<'_, '_>, operation: &mut Operation) {
         fields.take("Disabled");
     }
     if !points.is_empty() {
-        operation.geometry.push(ProcessGeometry {
-            role: GeometryRole::Native(role.clone()),
-            source: selection::points(points),
-            slot: None,
-            combine: None,
-        });
+        operation.geometry.push(ProcessGeometry::new(
+            GeometryRole::Native(role.clone()),
+            selection::points(points),
+        ));
     }
     if !off.is_empty() {
-        operation.geometry.push(ProcessGeometry {
-            role: GeometryRole::Exclude,
-            source: selection::points(off),
-            slot: None,
-            combine: None,
-        });
+        operation.geometry.push(ProcessGeometry::new(
+            GeometryRole::Exclude,
+            selection::points(off),
+        ));
     }
     let square = fields.number("Angle") == Some(90.0)
         && fields.number("Radius") == Some(0.0)
@@ -331,8 +321,7 @@ fn tags(fields: &mut Fields<'_, '_>, operation: &mut Operation) {
         operation.technology.tabs = Some(Tabs {
             height,
             width,
-            shape: chosen(TabShape::Rectangular),
-            placement: TabPlacement::Native(role),
+            ..Tabs::new(chosen(TabShape::Rectangular), TabPlacement::Native(role))
         });
     } else {
         fields.charge("a tab with sloped or rounded sides has no form in the record");
