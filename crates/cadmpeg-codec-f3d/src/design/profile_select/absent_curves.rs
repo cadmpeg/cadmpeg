@@ -11,7 +11,7 @@ use crate::container::ContainerScan;
 use crate::design::decode::operands::tracked_curves::{bind_tracked_curves, TrackedCurve};
 use crate::design::extrusions::{AbsentProfileCurves, Extrusion};
 use crate::design::geometry::counted_incidence::named_pieces::members_of_whole_curves;
-use crate::design::geometry::ring_assumptions::RingAssumptions;
+use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::geometry::{arrangement_regions_matching_member_rings, ProfileGeometryWork};
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 use crate::design::sketch_curves::{CurveName, SketchCurveIndex};
@@ -529,7 +529,7 @@ fn enclosed(
     let Some(selected) = selected? else {
         return Ok(None);
     };
-    if assumed || selected.assumptions != RingAssumptions::NONE {
+    if assumed || selected.assumptions != ProfileNotes::NONE {
         return Ok(None);
     }
     Ok(sole_region(
@@ -576,7 +576,7 @@ pub(super) fn from_outlines(
     let mut areas = Vec::new();
     let mut outlined = false;
     for region in &stored.regions {
-        let assumed = resolution.profile_work.assumed_flags();
+        let assumed = resolution.profile_work.assumed();
         let mut parts = Vec::new();
         for loops in &region.further {
             match area(loops)? {
@@ -591,7 +591,7 @@ pub(super) fn from_outlines(
             return Ok(None);
         }
         if parts.is_empty() {
-            resolution.profile_work.set_assumed_flags(assumed);
+            resolution.profile_work.set_assumed(assumed);
             outlined |= !region.further.is_empty();
             let outline = if leaves_out_inner_curves(region, &held) {
                 area(&region.first)?

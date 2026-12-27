@@ -63,8 +63,8 @@ use super::typed_relations::{
     current_undetailed_bounded_curve_is_line, marker_curve_endpoint_markers,
 };
 use super::{is_class_token, SKETCH_POINT_TOLERANCE};
-use crate::carchive::word::{CLASS_TAG_BIT, LONG_CLASS_TAG_BIT, LONG_TAG_WORD};
 use crate::carchive::Walk;
+use crate::classification::FeatureInputRelationFamily;
 use crate::classification::{native_object_class, NativeClassKind};
 use crate::design_read::nodes::{Node, Profile, Role};
 use crate::design_read::relations::SketchConstraint;
@@ -73,12 +73,11 @@ use crate::design_read::sketches::{
     SketchGeometryKind, SketchPlacement, SketchProfiles, SketchTextSize,
 };
 use crate::history::project::sketch::{BlockInPlane, BlockPlane, BLOCK_PROFILE_SKETCH_KEY};
-use crate::records::{
-    FeatureInputLane, FeatureInputRelationFamily, SketchInputEntity, SketchInputKind,
-};
+use crate::records::{FeatureInputLane, SketchInputEntity, SketchInputKind};
 use crate::sole;
 use crate::sole::sole;
 use crate::stored::NATIVE_TO_IR;
+use crate::word::{CLASS_TAG_BIT, LONG_CLASS_TAG_BIT, LONG_TAG_WORD};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
@@ -4948,6 +4947,7 @@ mod detached_legacy_sketch_tests {
         HeldMarkerGeometry, MarkerSketchEntities, SketchBlockInstancePlacement,
         SketchBlockProfileInput, SortedOffsets,
     };
+    use crate::classification::FeatureInputRelationFamily;
     use crate::design_read::nodes::{Node, Role};
     use crate::design_read::sketches::Sketch;
     use crate::design_read::sketches::SketchEntity;
@@ -4961,9 +4961,7 @@ mod detached_legacy_sketch_tests {
     use crate::records::ObjectId;
     use crate::records::SketchInputEntity;
     use crate::records::SketchInputKind;
-    use crate::records::{
-        Feature, FeatureHistory, FeatureInputRelationFamily, FeatureInputRelationInstance,
-    };
+    use crate::records::{Feature, FeatureHistory, FeatureInputRelationInstance};
     use crate::stored::NATIVE_TO_IR;
     use crate::test_support::history::bare_feature;
     use crate::test_support::history::bare_lane;

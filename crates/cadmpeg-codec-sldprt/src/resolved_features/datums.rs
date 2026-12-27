@@ -8,10 +8,11 @@ use super::reference_geometry::{
     coordinate_systems, reference_axes, reference_planes, reference_points,
 };
 use super::stream_votes::StreamVotes;
-use crate::classification::{classify, FeatureClass};
+use crate::classification::FeatureClass;
 use crate::history::classify::{HistoryMetadata, HistoryRoles, PrincipalPlanes};
 use crate::history::literals::{format_length_mm, parse_dimension_display_length};
 use crate::history::project::{feature_ordinal, neutral_feature_id, source_ordered};
+use crate::records::classify;
 use crate::records::{Feature, FeatureHistory, FeatureInputLane};
 use cadmpeg_core::decode::unique_index;
 use cadmpeg_core::text::NamedCount;

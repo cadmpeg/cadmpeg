@@ -114,6 +114,11 @@ impl SketchGeometry {
         }
     }
 
+    /// The box of [`PlanarCurve::bounds`], also for an arc that runs clockwise.
+    pub(crate) fn bounds(&self) -> Option<[Point2; 2]> {
+        neutral_curve(self.curve()?).bounds()
+    }
+
     /// The bounded line or circular arc, in its stored direction. `None` for
     /// every other geometry, a full circle included.
     pub(crate) fn segment(&self) -> Option<PlanarSegment> {
@@ -134,6 +139,20 @@ impl SketchGeometry {
                 end_angle: end.get(),
             }),
             _ => None,
+        }
+    }
+
+    /// The bounded line or circular arc, with a full circle as an arc of a whole
+    /// turn from the angle zero.
+    pub(crate) fn whole_segment(&self) -> Option<PlanarSegment> {
+        match self.curve()? {
+            PlanarCurve::Circle { center, radius } => Some(PlanarSegment::Arc {
+                center: center.get(),
+                radius: *radius,
+                start_angle: 0.0,
+                end_angle: std::f64::consts::TAU,
+            }),
+            _ => self.segment(),
         }
     }
 
@@ -1121,8 +1140,28 @@ pub(crate) fn text_admits(text: &SketchText) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::SketchFrame;
+    use super::{SketchFrame, SketchGeometry};
+    use cadmpeg_ir::design::ops::sketch::PlanarCurve;
     use cadmpeg_ir::math::{Point2, Point3, Vector3};
+    use cadmpeg_ir::scalar::{Angle, PositiveLength};
+    use cadmpeg_ir::units::FinitePoint2;
+    use std::f64::consts::PI;
+
+    #[test]
+    fn the_box_of_an_arc_is_the_same_in_both_directions() {
+        for [start, end] in [[0.0, PI], [PI, 0.0]] {
+            let arc = SketchGeometry::Curve(PlanarCurve::Arc {
+                center: FinitePoint2::new(Point2::new(1.0, 2.0)).unwrap(),
+                radius: PositiveLength::new(2.0).unwrap(),
+                start: Angle::new(start).unwrap(),
+                end: Angle::new(end).unwrap(),
+            });
+            let wanted = [Point2::new(-1.0, 2.0), Point2::new(3.0, 4.0)];
+            for (found, wanted) in arc.bounds().unwrap().into_iter().zip(wanted) {
+                assert!((found.u - wanted.u).hypot(found.v - wanted.v) < 1.0e-12);
+            }
+        }
+    }
 
     #[test]
     fn a_placed_point_projects_to_its_sketch_coordinates() {

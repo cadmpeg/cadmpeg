@@ -958,6 +958,7 @@ pub(crate) fn parse_payloads(
 }
 
 pub(crate) mod pipeline;
+pub(crate) mod topology_transfer;
 
 pub(crate) fn parsed_carrier_census(
     ctx: &DecodeContext<'_>,
@@ -1710,7 +1711,7 @@ fn append_text_curve(
                 .geometry
                 .solved()
                 .and_then(|basis| {
-                    crate::topology_transfer::normalize_occt_curve_range(
+                    crate::brep::topology_transfer::normalize_occt_curve_range(
                         basis,
                         Some(*parameter_range),
                     )

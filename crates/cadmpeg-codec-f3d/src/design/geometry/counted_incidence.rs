@@ -5,23 +5,25 @@ pub(in crate::design) mod named_pieces;
 
 use super::curve_pieces::CurvePieces;
 use super::{
-    point_distance, sketch_geometry_point, ArrangementCurveKind, ArrangementRing, CodecError,
-    Point2, ProfileGeometryWork,
+    collinear_line_segments, on_same_circle, point_distance, sketch_geometry_point,
+    ArrangementCurveKind, ArrangementRing, CodecError, Point2, ProfileGeometryWork,
+    FULL_CIRCLE_SPAN_TOLERANCE,
 };
+use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::sketches::{SketchEntity, SketchEntityUse, SketchGeometry};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::nurbs::crossings::PlanarSpans;
 use cadmpeg_ir::math::planar::segment::{spans_cover, PlanarSegment};
-use cadmpeg_ir::math::planar::{circle_touch, line_circle_touch, line_projection_parameter};
+use cadmpeg_ir::math::planar::{
+    circle_touch, line_circle_touch, line_projection_parameter, same_circle,
+};
 use cadmpeg_ir::units::FinitePoint2;
 use std::collections::HashSet;
 use std::f64::consts::TAU;
 
 type CountedMembers = Vec<(SketchEntityUse, [u32; 2])>;
-
-const FULL_CIRCLE_SPAN_TOLERANCE: f64 = 1.0e-9;
 
 const MIN_PARAMETER_SPAN_TOLERANCE: f64 = 1.0e-9;
 
@@ -140,7 +142,7 @@ fn ring_holds_with_seams(
         .and_then(|count| count.checked_add(members.len().checked_mul(members.len())?))
         .is_some_and(|count| work.arrangement.charge_by(count))
     {
-        work.arrangement_skipped.set(true);
+        work.note(ProfileNotes::ARRANGEMENT_SKIPPED);
         return Ok(false);
     }
     let mut entries = Vec::new();
@@ -362,7 +364,7 @@ pub(in crate::design) fn members_of_lengthened_lines(
         .checked_mul(ring.len())
         .is_some_and(|count| work.arrangement.charge_by(count))
     {
-        work.arrangement_skipped.set(true);
+        work.note(ProfileNotes::ARRANGEMENT_SKIPPED);
         return None;
     }
     let mut curves = Vec::<(&SketchEntity, PlanarSegment)>::new();
@@ -371,7 +373,7 @@ pub(in crate::design) fn members_of_lengthened_lines(
             continue;
         }
         let curve = work.find_entity(entities, &use_.entity)?;
-        curves.push((curve, full_segment(curve)?));
+        curves.push((curve, curve.geometry.whole_segment()?));
     }
     let mut members = ring.to_vec();
     let mut lengthened = false;
@@ -545,19 +547,6 @@ fn whole_circle(segment: &PlanarSegment) -> Option<(Point2, f64)> {
     }
 }
 
-fn full_segment(entity: &SketchEntity) -> Option<PlanarSegment> {
-    if matches!(
-        entity.geometry,
-        SketchGeometry::Curve(PlanarCurve::Nurbs(_))
-    ) {
-        return None;
-    }
-    match ArrangementCurveKind::of(entity)? {
-        ArrangementCurveKind::Analytic(segment) => Some(segment),
-        ArrangementCurveKind::Nurbs { .. } => None,
-    }
-}
-
 fn end_points_on(
     curve: &PlanarSegment,
     other: &PlanarSegment,
@@ -582,52 +571,29 @@ fn collect_coincident_cuts(
     cuts: &mut Vec<Point2>,
     circle_seams: &mut Vec<Point2>,
 ) -> bool {
-    match (left, right) {
-        (
-            PlanarSegment::Line { start: a0, end: a1 },
-            PlanarSegment::Line { start: b0, end: b1 },
-        ) => {
-            let len = point_distance(*a0, *a1);
-            if len <= tolerance {
+    let (start, end) = right.ends();
+    match right {
+        PlanarSegment::Line { .. } => {
+            if collinear_line_segments(left, right, tolerance).is_none() {
                 return false;
             }
-            let line_dist = |p: Point2| {
-                ((p.u - a0.u) * (a1.v - a0.v) - (p.v - a0.v) * (a1.u - a0.u)).abs() / len
-            };
-            if line_dist(*b0) <= tolerance && line_dist(*b1) <= tolerance {
-                cuts.push(*b0);
-                cuts.push(*b1);
+        }
+        PlanarSegment::Arc {
+            start_angle,
+            end_angle,
+            ..
+        } => {
+            if !on_same_circle(left, right, tolerance) {
+                return false;
+            }
+            if (end_angle - start_angle).abs() >= TAU - FULL_CIRCLE_SPAN_TOLERANCE {
+                circle_seams.push(start);
                 return true;
             }
-            false
         }
-        (
-            PlanarSegment::Arc {
-                center: c1,
-                radius: r1,
-                ..
-            },
-            PlanarSegment::Arc {
-                center: c2,
-                radius: r2,
-                start_angle,
-                end_angle,
-            },
-        ) => {
-            if point_distance(*c1, *c2) <= tolerance && (r1.get() - r2.get()).abs() <= tolerance {
-                let (start, end) = right.ends();
-                if (end_angle - start_angle).abs() >= TAU - FULL_CIRCLE_SPAN_TOLERANCE {
-                    circle_seams.push(start);
-                } else {
-                    cuts.push(start);
-                    cuts.push(end);
-                }
-                return true;
-            }
-            false
-        }
-        _ => false,
     }
+    cuts.extend([start, end]);
+    true
 }
 
 type SpanOverlap = ([f64; 2], [f64; 2]);
@@ -696,9 +662,11 @@ pub(super) fn coincident_interval_overlap(
                 },
             ),
         ) => {
-            if point_distance(center.get(), oc.get()) > tolerance
-                || (radius.get() - or.get()).abs() > tolerance
-            {
+            if !same_circle(
+                (center.get(), radius.get()),
+                (oc.get(), or.get()),
+                tolerance,
+            ) {
                 return Ok(Vec::new());
             }
             let c = center.get();
