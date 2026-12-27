@@ -2151,3 +2151,145 @@ refusal = "no-framing-grammar"
 reason = """
 `dxf:unknown` means no ASCII or binary AutoCAD DXF framing matched.
 Detection returns Confidence::No and the forced codec path returns WrongFormat"""
+
+# --------------------------------------------------------------------------
+# pln
+# --------------------------------------------------------------------------
+
+[format.pln]
+level = 0
+scored = [
+  "pln:rof-fdb-v2",
+  "pln:legacy",
+]
+
+[[support]]
+dialect = "pln:rof-fdb-v2"
+read = "detected"
+write = "none"
+reason = "Content detection, 32-byte ROF FDB header parsing, 16-byte-aligned BL block and multi-chunk QuickLZ 1.5.0 level-1 ZBLK container traversal, embedded PNG and preview-cache JPEG inventory, and explicit pending database losses. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "pln:legacy"
+read = "detected"
+write = "none"
+reason = "Content detection for legacy MM/mm/WW ArchiCAD headers with explicit pending decode losses. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "pln:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`pln:unknown` means no Graphisoft ArchiCAD PLN/PLA header identity matched.
+Detection returns Confidence::No and the forced codec path returns WrongFormat"""
+
+# --------------------------------------------------------------------------
+# slvs
+# --------------------------------------------------------------------------
+
+[format.slvs]
+level = 0
+scored = ["slvs:rev-a"]
+
+[[support]]
+dialect = "slvs:rev-a"
+read = "detected"
+write = "none"
+reason = "Content detection for SolveSpaceREVa, bounded Group/Param/Request/Entity/Constraint/Style/Surface/Curve record framing, metadata and external link asset extraction, analytic line/circle/arc entity curve validation in millimeters, and explicit pending losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "slvs:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`slvs:unknown` means no SolveSpaceREVa header identity matched.
+Detection returns Confidence::No and the forced codec path returns WrongFormat"""
+
+[format.ifc]
+level = 0
+scored = [
+  "ifc:ifc2x3",
+  "ifc:ifc4",
+  "ifc:ifc4x1",
+  "ifc:ifc4x2",
+  "ifc:ifc4x3",
+]
+
+[[support]]
+dialect = "ifc:ifc2x3"
+read = "detected"
+write = "none"
+reason = "Content detection, Part 21 header extraction, spatial/unit/entity inventory, and explicit pending losses for IFC2X3. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "ifc:ifc4"
+read = "detected"
+write = "none"
+reason = "Content detection, Part 21 header extraction, spatial/unit/entity inventory, and explicit pending losses for IFC4. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "ifc:ifc4x1"
+read = "detected"
+write = "none"
+reason = "Content detection, Part 21 header extraction, spatial/unit/entity inventory, and explicit pending losses for IFC4X1. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "ifc:ifc4x2"
+read = "detected"
+write = "none"
+reason = "Content detection, Part 21 header extraction, spatial/unit/entity inventory, and explicit pending losses for IFC4X2. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "ifc:ifc4x3"
+read = "detected"
+write = "none"
+reason = "Content detection, Part 21 header extraction, spatial/unit/entity inventory, and explicit pending losses for IFC4X3. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "ifc:ifcxml"
+read = "refused"
+write = "none"
+refusal = "alternate-encoding-no-grammar"
+reason = "`ifc:ifcxml` is refused before decoding in `cadmpeg-codec-ifc` (`dialect::refuse_ifcxml`) because XML serialization has no reader grammar."
+
+[[support]]
+dialect = "ifc:unknown"
+read = "unclassified-recovered"
+write = "none"
+reason = "`ifc:unknown` admits IFC Part 21 exchanges with an unrecognized or missing `FILE_SCHEMA` using the `ifc:ifc4x3` Part 21 grammar and reports `ifc/schema.unknown`."
+# cgr
+# --------------------------------------------------------------------------
+
+[format.cgr]
+level = 0
+scored = [
+  "cgr:v5-cfv2",
+  "cgr:v5-cfv2-nested",
+  "cgr:v5-cfv2-bagrep",
+]
+
+[[support]]
+dialect = "cgr:v5-cfv2"
+read = "detected"
+write = "none"
+reason = "Content detection, outer V5_CFV2 stream directory inspection, CATPropertySets and CATPreview metadata extraction, FINJPL storage properties, opaque SceneGraph signature/zlib inventory, and explicit pending losses. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "cgr:v5-cfv2-nested"
+read = "detected"
+write = "none"
+reason = "Content detection, outer V5_CFV2 stream directory inspection, nested V5_CFV2 SceneGraph store inventory, metadata extraction, and explicit pending losses. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "cgr:v5-cfv2-bagrep"
+read = "detected"
+write = "none"
+reason = "Content detection, outer V5_CFV2 stream directory inspection, bounded A3 FF BagRep/3DRep scene-tree walk, metadata extraction, and explicit pending losses. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "cgr:unknown"
+read = "unclassified-recovered"
+write = "none"
+reason = "A V5_CFV2 input whose outer directory is truncated, unreadable, or lacks a standalone CGR layout is recovered under cgr:unknown with explicit directory and noncanonical losses when opened with forced codec selection."

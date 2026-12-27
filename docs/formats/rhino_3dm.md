@@ -2517,8 +2517,8 @@ tolerances and of the distances from the position to those endpoints. An edge
 tolerance is the largest model-space tolerance of the trims on the edge.
 
 A boundary of type `-1` gives a loop without a role in CADIR. A permutation of
-another length than its trims pairs none of them; CADIR reports it and keeps
-each trim on its own edge.
+another length than its trims, also an empty one, pairs none of them; CADIR
+reports it and keeps each trim on its own edge.
 
 A face that does not read is given up alone, with a loss. Its mated trims keep
 their places in the shell permutation, and an edge curve that one of them stores
@@ -2601,7 +2601,10 @@ minor >= 2:  linetype referenced index i32
 minor >= 3:  plot color, plot weight f64
 minor >= 4:  bool locked
 minor >= 5:  layer UUID
-minor >= 6:  parent UUID, bool expanded
+minor >= 6:  parent UUID, bool expanded (only when writer version > 200505110;
+             opennurbs_layer.cpp:779 notes that files written at 200505110 may
+             carry invalid parent/expanded fields, so minor version alone cannot
+             establish presence without the writer-version stamp)
 minor >= 7:  [rendering attributes](#84-rendering-attributes)
 minor >= 8:  display-material UUID
 minor == 9:   two obsolete u8 style fields
@@ -2905,10 +2908,16 @@ selected via `MaterialSource`; `opennurbs_3dm_attributes.h:146-148`), and 3
 parent color for an instance-definition member (resolved from the parent
 reference's attributes, or the parent's layer per-viewport color when the
 parent also uses `color_from_layer`; `opennurbs_3dm_attributes.cpp:2508-2523`)
-or layer color for another object. When the decoder lacks the material or
-parent attributes at object-attribute resolution time, those two sources remain
-unresolved with a scan diagnostic. Other values retain the raw selector, leave
-neutral color unset, and emit a typed degradation loss.
+or layer color for another object. When an object selects `color_from_material`,
+the decoder reads the material table lazily and resolves the diffuse color of
+the material indexed by `material_source` (`0` layer `render_material_index`,
+`1` object `material_index`, `3` parent for a definition member or layer
+otherwise). A missing or ambiguous material index, or a `color_from_parent` /
+`material_from_parent` reference on a definition member inspected outside an
+instance placement, remains unresolved with a diagnostic; during instance
+expansion, `color_from_parent` inherits the parent reference's effective color.
+Other values retain the raw selector, leave neutral color unset, and emit a
+typed degradation loss.
 
 A nil object UUID means that the record stores no identity. CADIR decision: the
 source order and offset of the record then key the object, without a loss.
@@ -3027,9 +3036,9 @@ The decoder states the two apart. The `visible` flag of a body, a mesh, or the
 binding of a free carrier is the object's flag, and is false where an instance
 reference that the object is decoded through is hidden by its own flag or its
 layer. The layer's flag is the `visible` flag of the presentation layer that
-lists the item. Objects that share a UUID and differ in their display are on no
-presentation layer, and the `visible` flag of an object with a shared UUID is
-also false where its own layer is hidden.
+lists the item. Each object is on its own layer, also where it shares its UUID
+with another object. The `visible` flag of an object with a shared UUID is also
+false where its own layer is hidden.
 Each color, material, linetype, plot color, and plot weight uses the object
 value only when its selector selects the object; otherwise it uses the layer or
 document value.
@@ -3801,6 +3810,8 @@ the expected channel byte count. Minor gates are:
 minor >= 2: i32 packed texture rotation
 minor >= 3: texture-mapping UUID, compressed surface parameters (2×f64/vertex)
 minor >= 4 and writer version >= 200606010:
+  (opennurbs_mesh.cpp:2694 requires the writer-version stamp; minor version
+  alone cannot distinguish pre-cutoff from post-cutoff tail layouts)
   anonymous mapping tag
   minor >= 5: manifold, oriented, solid bytes
   minor >= 6: ngon-present byte and optional ngon chunk
@@ -4188,8 +4199,16 @@ i32 face material channel
 ```
 
 An explicit neutral outer or inner boundary role selects loop type 1 or 2.
-When the role is unspecified, the first loop of a face is outer and the other
-loops are inner.
+When a face states a single loop with an unspecified role, that sole boundary
+is outer (type 1). When a face states multiple loops and any role is unspecified, the writer
+determines the unique outer loop from parameter-space strict containment (area,
+bounding box, point-in-polygon, and non-intersecting boundary checks), or for
+a non-planar two-loop tube band whose two single-coedge loops span the full
+surface `u` domain at distinct constant `v` values places the lower-`v` ring
+first. It orders that outer loop first in `face.m_li`, writes the other loops
+as inner (type 2), and never falls back to neutral list order. A multi-loop
+face whose outer loop cannot be uniquely determined from parameter-space
+containment is refused.
 
 A band is a face on a cylinder or a cone whose coedges carry no pcurve. Its
 two loops are stated in full. Each loop is one closed edge on a circle about
@@ -4405,11 +4424,18 @@ written as that class in V4: a capped or multi-profile value is translated to
 
 Source validity requires a positive profile count and a profile object, a
 finite nonzero path, `0 <= trim[0] < trim[1] <= 1`, a unit `up` perpendicular
-to the path, and unit present miter normals whose local-Z component is greater
+to the path (both within the square root of the double-precision epsilon,
+`1.490116119385e-8`), and unit present miter normals whose local-Z component is greater
 than `1/64`. A nil profile wrapper is readable, but it yields profile count
 zero and is source-invalid. CADIR retains that bounded source record instead
 of admitting typed extrusion geometry. A typed extrusion also requires the
 profile to have an exact NURBS representation and to lie in the profile plane.
+
+The path domain and `transposed` state the parameters of the side surface and do
+not change its shape. CADIR states each side surface with the profile along U
+and the path along V over `[0, 1]`, the parameters of its extrusion
+construction. With unequal miters the end profile is not a translation of the
+start profile, and CADIR states the side surface as a ruled NURBS surface alone.
 
 Miter vectors are serialized even when their presence flags are false. Minor
 1 appends `i32 profile count`. Minor 2 appends bottom and top cap booleans.
@@ -4433,16 +4459,18 @@ analysis mesh object
 null object
 ```
 
-The first two objects are null or `ON_Mesh`; a non-null wrong class rejects the
-optional cache. The third object is consumed and discarded. A null object
+The first two objects are null or `ON_Mesh`; a non-null wrong class empties the
+slot. The third object is consumed and discarded. A null object
 wrapper is an `OPENNURBS_CLASS` long chunk containing only a class-UUID child
 whose UUID is nil; it has no class-data or class-end child. A non-null nested
 mesh carries the section 7.2.3 userdata item, and its accepted double vertices
 are transferred to the mesh tessellation before document-unit scaling. The
 cache reader consumes these three slots and skips any remaining bytes through
 the bounded userdata payload end. The cache is display data and does not alter
-analytic extrusion geometry. A malformed cache is discarded while the
-extrusion remains admissible.
+analytic extrusion geometry. A slot that does not hold a readable mesh is
+empty and charges `brep.mesh-cache-degraded`; the other slots stand. A cache
+whose framing does not read is discarded. The extrusion remains admissible in
+both cases.
 If an admitted nested mesh has a recognized userdata item whose payload is
 rejected, the failure is local to that item: the mesh slot remains a typed
 tessellation, no n-gon grouping is admitted, and the cache remains admitted.
@@ -4465,6 +4493,11 @@ For minor below 1, profile count defaults to one when a profile exists and
 zero otherwise. For minor below 2, closed outer profiles default both caps to
 true; otherwise both defaults are false. The mesh cache is display data and is
 not analytic extrusion geometry.
+
+CADIR states a capped extrusion as one body with one shell: a lateral face for
+each profile and a plane face for each cap. Two caps make the body a solid, one
+cap makes it a sheet. A lateral face has its seam where the profile starts. An
+extrusion without caps gives its lateral surfaces and no body.
 
 A multiple-profile extrusion stores a polycurve whose segment count is the
 profile count. Profile segments are closed and contain one outer segment
@@ -6944,7 +6977,11 @@ f64 angle tolerance in radians
 
 Length-unit codes are 0 none, 1 microns, 2 millimeters, 3 centimeters,
 4 meters, 5 kilometers, 6 microinches, 7 mils, 8 inches, 9 feet, and 10
-miles. The version-1 reader also accepts these legacy presentation records:
+miles. CADIR reads the lengths as millimetres and charges
+`geometry.length-unit-assumed` where the code is 0 or unknown, or where the
+record is absent or does not read.
+
+The version-1 reader also accepts these legacy presentation records:
 
 ```text
 long TCODE_NAMED_CPLANE
@@ -7998,7 +8035,9 @@ stubs of the other part kinds have no links.
 An instance expansion that a member stops is rejected as a whole, and the
 reference stays as its product occurrence. A definition member that does not
 decode is given up once as an `object-record` part when no expansion that the
-document keeps decodes it. A member that the instance entity bound refuses
+document keeps decodes it. An annotation, a dimension, or a detail that is a
+definition member is in no expansion: the expansion holds the other members,
+and the member charges `reference.annotation-not-placed` once. A member that the instance entity bound refuses
 stays as its object record.
 
 The cause of the give-up selects the charge of the part:

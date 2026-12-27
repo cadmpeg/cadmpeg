@@ -25,7 +25,7 @@ use crate::canonical::{Carrier, Sources};
 use crate::context::{Eval, Work};
 use crate::extent::{
     angular_sweep, axial_range, boundary_parameter_ranges, parameter_ranges, sphere_extent,
-    torus_sweep,
+    torus_sweep, ExtentTarget,
 };
 use crate::failure::{settle, Measure, Missing, Outcome};
 use crate::flux::{
@@ -612,7 +612,7 @@ impl<'ir> FaceInput<'_, 'ir> {
                 },
             ),
             (chart, region) => {
-                let boundary_edges = self.boundary_aabb(&coedges, &boundary);
+                let boundary_edges = self.boundary_aabb(face, &coedges, &boundary);
                 let mut samples = [None, None];
                 let mut dual = false;
                 if let (Ok(chart @ Chart::Nurbs(_)), Ok(region), Ok(boundary), Ok((edges, error))) =
@@ -735,6 +735,8 @@ impl<'ir> FaceInput<'_, 'ir> {
                 eval,
                 &ExtentInput {
                     id,
+                    owners,
+                    face,
                     chart: &chart,
                     boundary: &boundary,
                     region: &region,
@@ -1140,6 +1142,7 @@ impl<'ir> FaceInput<'_, 'ir> {
 
     fn boundary_aabb(
         &self,
+        face: &Face,
         coedges: &[&'ir cadmpeg_ir::topology::Coedge],
         boundary: &Outcome<Boundary<'ir>>,
     ) -> Result<(Option<Aabb>, f64), Missing> {
@@ -1149,6 +1152,9 @@ impl<'ir> FaceInput<'_, 'ir> {
             aabb = Some(aabb.map_or(other, |aabb| aabb.union(other)));
         };
         for coedge in coedges {
+            if FaceFrame::is_seam(self.owners, face, coedge) {
+                continue;
+            }
             let Some(edge) = self.edges.get(coedge.edge.as_str()) else {
                 continue;
             };
@@ -1188,7 +1194,7 @@ impl<'ir> FaceInput<'_, 'ir> {
             tau_b,
             alpha,
         } = basis;
-        let (edges, numeric_error) = match self.boundary_aabb(coedges, boundary) {
+        let (edges, numeric_error) = match self.boundary_aabb(face, coedges, boundary) {
             Ok(found) => found,
             Err(missing) => return (Readings::single(missing.quantity()), [None, None]),
         };
@@ -1467,6 +1473,8 @@ struct BoxBasis {
 
 struct ExtentInput<'a, 'ir> {
     id: &'a str,
+    owners: &'a Owners<'a, 'ir>,
+    face: &'ir Face,
     chart: &'a Outcome<Chart<'ir>>,
     boundary: &'a Outcome<Boundary<'ir>>,
     region: &'a Outcome<Region>,
@@ -1689,10 +1697,10 @@ fn extent_quantities(
     Ok(extents)
 }
 
-fn sphere_readings(
+fn sphere_readings<'ir>(
     eval: &Eval<'_, '_>,
-    input: &ExtentInput<'_, '_>,
-    chart: &Chart<'_>,
+    input: &ExtentInput<'_, 'ir>,
+    chart: &Chart<'ir>,
     radius: f64,
 ) -> Result<(Readings<Range>, Readings<Sweep>), ResourceLimit> {
     let id = input.id;
@@ -1720,11 +1728,15 @@ fn sphere_readings(
         let found = settle(
             sphere_extent(
                 eval,
-                chart,
-                &boundary.resolved,
-                &closed.membership,
-                complement,
-                tolerance,
+                &ExtentTarget {
+                    owners: input.owners,
+                    face: input.face,
+                    chart,
+                    resolved: &boundary.resolved,
+                    membership: &closed.membership,
+                    complement,
+                    tolerance,
+                },
             )
             .map_err(|failure| failure.at(id)),
         )?;
@@ -1773,10 +1785,10 @@ fn sphere_readings(
     ))
 }
 
-fn torus_readings(
+fn torus_readings<'ir>(
     eval: &Eval<'_, '_>,
-    input: &ExtentInput<'_, '_>,
-    chart: &Chart<'_>,
+    input: &ExtentInput<'_, 'ir>,
+    chart: &Chart<'ir>,
     major: f64,
     minor: f64,
 ) -> Result<Readings<Sweep>, ResourceLimit> {
@@ -1799,11 +1811,15 @@ fn torus_readings(
             match settle(
                 torus_sweep(
                     eval,
-                    chart,
-                    &boundary.resolved,
-                    &closed.membership,
-                    complement,
-                    tolerance,
+                    &ExtentTarget {
+                        owners: input.owners,
+                        face: input.face,
+                        chart,
+                        resolved: &boundary.resolved,
+                        membership: &closed.membership,
+                        complement,
+                        tolerance,
+                    },
                 )
                 .map_err(|failure| failure.at(id)),
             )? {

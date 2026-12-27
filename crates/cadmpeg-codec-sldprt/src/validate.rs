@@ -182,7 +182,7 @@ pub(crate) fn validate_native(
         .feature_histories
         .iter()
         .flat_map(|history| &history.features)
-        .zip(expected_classes)
+        .zip(expected_classes.classes)
     {
         if feature.input_class.as_deref() != expected_class {
             findings.push(Finding {

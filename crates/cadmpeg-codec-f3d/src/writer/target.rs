@@ -2,6 +2,7 @@
 //! F3D target resolution, preservation dispatch, and export reporting.
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext};
+use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::kept_source::{new_or_patched, KeptSource};
 use cadmpeg_ir::codec::write::target::ResolvedWrite;
@@ -170,10 +171,8 @@ pub(crate) fn with_source_native<'c: 'a, 'a>(
             .all(cadmpeg_f3d_native::history_records::AsmHistory::holds_state_headers_only)
     };
     if maybe_compacted {
-        let baseline = match source.decoded(ctx, token) {
-            Ok(baseline) => baseline,
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-            Err(_) => return Ok(None),
+        let Some(baseline) = readable(source.decoded(ctx, token))? else {
+            return Ok(None);
         };
         let Some(baseline) = crate::writer::primitives::f3d_native(ctx, token, baseline.ir())?
         else {
@@ -199,10 +198,8 @@ pub(crate) fn with_source_native<'c: 'a, 'a>(
         native.store(ctx, ir.native.own_mut(token))?;
         return Ok(Some(ir));
     }
-    let scan = match source.scan(ctx) {
-        Ok(scan) => scan,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => return Ok(None),
+    let Some(scan) = readable(source.scan(ctx))? else {
+        return Ok(None);
     };
     let mut native = cadmpeg_f3d_native::native::F3dNative::load_inner(ctx, namespace)?;
     crate::history::restore_state_children(ctx, scan, &mut native.asm_histories)?;

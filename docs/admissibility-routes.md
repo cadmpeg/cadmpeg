@@ -1,6 +1,6 @@
 # Admissibility routes
 
-Admissibility routes are internal decoder and encoder admission gates that run named rule subsets from [`validate/admit.rs`](../crates/cadmpeg-ir/src/validate/admit.rs) on candidate or in-progress IR. Full validation runs at the application boundary (`cadmpeg check` and `convert`), combining `validate_neutral`, source-fidelity checks, registered native validators, and bounded measurement findings.
+Admissibility routes are internal decoder and encoder admission gates that run named rule subsets from [`validate/admit.rs`](../crates/cadmpeg-check/src/validate/admit.rs) on candidate or in-progress IR. Full validation runs at the application boundary (`cadmpeg check` and `convert`), combining `validate_neutral`, source-fidelity checks, registered native validators, and bounded measurement findings.
 
 ## Container metadata recovery
 
@@ -39,18 +39,18 @@ A successful decode does not by itself establish valid IR. Application validatio
 
 ## Shared core (`DRAFT_CORE`)
 
-Every finding carries `Finding.rule` (`[<codec>/]<area>.<detail>`). `DRAFT_CORE` lists the model-class rule names that a decoder may test candidates against (CADIR v11 [section 3.3](cadir-v11.md#33-partial-decode)): rules from `Identity`, `ReferentialIntegrity`, `NativeLinks`, `CoedgePairing`, `ShellTopology`, `WireTopology`, `CarrierReachability`, `ParameterDomain`, and `GeometricConsistency` outside the design layer. Unlisted rules and design-layer findings never refuse a candidate unless explicitly added in [`validate/admit.rs`](../crates/cadmpeg-ir/src/validate/admit.rs). Run `python3 scripts/name-validation-rules.py --admission` to list current rule names.
+Every finding carries `Finding.rule` (`[<codec>/]<area>.<detail>`). `DRAFT_CORE` lists the model-class rule names that a decoder may test candidates against (CADIR v11 [section 3.3](cadir-v11.md#33-partial-decode)): rules from `Identity`, `ReferentialIntegrity`, `NativeLinks`, `CoedgePairing`, `ShellTopology`, `WireTopology`, `CarrierReachability`, `ParameterDomain`, and `GeometricConsistency` outside the design layer. Unlisted rules and design-layer findings never refuse a candidate unless explicitly added in [`validate/admit.rs`](../crates/cadmpeg-check/src/validate/admit.rs). Run `python3 scripts/name-validation-rules.py --admission` to list current rule names.
 
-API: `cadmpeg_ir::validate::admit::{admit, admit_with_annotations, admit_with_additional_native_identities, Admission}`.
+API: `cadmpeg_check::validate::admit::{admit, admit_with_annotations, admit_with_additional_native_identities, Admission}`.
 
 ## Per-route subsets
 
 | Route | Policy | Notes |
 | --- | --- | --- |
 | F3D result body | Core via `admit_closed_topology` | Single closed history-state body; failure emits `feature.history-body-undecoded`. |
-| Rhino draft | `RHINO_DRAFT` (core + annotation rules) | Pre-finalize (arena order excluded). |
-| Rhino instance | `RHINO_INSTANCE` (core) | Pre-finalize; no mid-expansion finalize. |
-| CATIA admission | `CATIA_ADMISSION` (core) | Finalize first; pending native identities passed via helper. |
+| Rhino draft | `ANNOTATED_DRAFT` (core + annotation rules) | Pre-finalize (arena order excluded). |
+| Rhino instance | `DRAFT_CORE` (core) | Pre-finalize; no mid-expansion finalize. |
+| CATIA admission | `DRAFT_CORE` (core) | Finalize first; pending native identities passed via helper. |
 | Solid Edge partition | Core via `admit` | Finalize first; each partition alone, before it joins the document. A refused partition is a given-up part. |
 | IGES projection check | Full `validate_neutral` | Non-refusing; each Error becomes `iges/projection.invalid`. |
 

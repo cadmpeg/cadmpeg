@@ -21,7 +21,7 @@ fn a_thicken_states_the_rounded_corners_that_its_body_has() {
             &DecodeOptions::default(),
         )
         .expect("decode the corpus file");
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+    let validation = cadmpeg_check::validate::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     let ir = wire(result.ir());
     let thicken = operation(feature(&ir, "Thicken1"), "thicken");

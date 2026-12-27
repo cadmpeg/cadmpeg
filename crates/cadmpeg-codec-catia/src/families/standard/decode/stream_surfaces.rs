@@ -5,38 +5,25 @@ use std::collections::{BTreeSet, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::geometry::blends::{
-    RollingBallJetDerivative, RollingBallJetSite, RollingBallJetStation, RollingBallJetStations,
-};
 use cadmpeg_ir::geometry::placement::{placed_curve, placed_surface};
-use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
-use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
+use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::IncreasingParameterInterval;
-use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
 use super::{
-    standard_surface_evidence, StandardEvidenceStore, StandardRollingBallSource,
-    StandardSurfaceEvidence, StandardSurfaceProcedure,
+    standard_surface_evidence, StandardEvidenceStore, StandardSurfaceEvidence,
+    StandardSurfaceProcedure,
 };
-use crate::families::b5::graph::surface_copy::{
-    surface_copies_from_frames, CopiedBase, SurfaceCopy,
-};
-use crate::families::b5::graph::{
-    closure, targeted_geometry_graph_from_frames, targeted_surfaces_from_frames, B5Graph, B5Surface,
-};
+use crate::families::b5::graph::surface_copy::{CopiedBase, SurfaceCopy};
+use crate::families::b5::graph::{closure, targeted_geometry_graph_from_frames, B5Graph};
 use crate::families::b5::transfer::{
-    resolved_surface_carrier, resolved_surface_carrier_in_graph, ResolvedExtrusionDirectrix,
-    ResolvedExtrusionSupport, ResolvedExtrusionSurface, ResolvedOffsetSupport,
-    ResolvedPcurveSurface,
+    ResolvedExtrusionDirectrix, ResolvedExtrusionSupport, ResolvedExtrusionSurface,
+    ResolvedOffsetSupport,
 };
 use crate::families::object_frames::{object_stream_frames, ObjectFrame};
 use crate::nurbs::LaneRefusals;
-
-type AdmittedStation = RollingBallJetStation<FiniteReal, FiniteVector3, FinitePoint3>;
 
 pub(super) fn add_bound_surfaces(
     ctx: &DecodeContext<'_>,
@@ -46,56 +33,28 @@ pub(super) fn add_bound_surfaces(
     bindings: &[(u32, u32)],
     refusal: &mut LaneRefusals,
 ) -> Result<Option<B5Graph>, CodecError> {
-    let requested = bindings.iter().map(|&(_, surface)| surface).collect();
-    let targeted = targeted_surfaces_from_frames(stream, &requested, frames, refusal)?;
-    let graph = targeted_geometry_graph_from_frames(ctx, stream, frames, refusal)?;
+    let Some(graph) = targeted_geometry_graph_from_frames(ctx, stream, frames, refusal)? else {
+        return Ok(None);
+    };
     for &(tag, surface_id) in bindings {
-        let Some(surface) = targeted.get(&surface_id) else {
-            continue;
-        };
-        if let Some(evidence) =
-            object_surface_evidence(ctx, graph.as_ref(), Some(surface), surface_id, refusal)?
-        {
+        if let Some(evidence) = standard_surface_evidence(ctx, &graph, surface_id, refusal)? {
             store.add(tag, evidence);
+            if graph.is_copied_surface(surface_id) {
+                copied.insert(tag);
+            }
         }
     }
-    let mut open = Vec::new();
     for &(tag, surface_id) in bindings {
         if store.surfaces.contains_key(&tag) {
             continue;
         }
-        match object_surface_evidence(ctx, graph.as_ref(), None, surface_id, refusal)? {
-            Some(evidence) => store.add(tag, evidence),
-            None => open.push((tag, surface_id)),
-        }
-    }
-    if open.is_empty() {
-        return Ok(graph);
-    }
-    let copies = surface_copies_from_frames(stream, frames);
-    open.retain(|(_, surface_id)| copies.contains_key(surface_id));
-    let bases = open
-        .iter()
-        .filter_map(|(_, surface_id)| match copies[surface_id].base {
-            CopiedBase::Surface(base) => Some(base),
-            CopiedBase::Ruled(_) => None,
-        })
-        .collect::<HashSet<_>>();
-    if open.is_empty() {
-        return Ok(graph);
-    }
-    let targeted = targeted_surfaces_from_frames(stream, &bases, frames, refusal)?;
-    for (tag, surface_id) in open {
-        let copy = &copies[&surface_id];
-        let base = match &copy.base {
-            CopiedBase::Surface(base) => {
-                object_surface_evidence(ctx, graph.as_ref(), targeted.get(base), *base, refusal)?
-            }
-            CopiedBase::Ruled(surface) => Some(StandardSurfaceEvidence::Geometry(
-                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface.as_ref().clone())),
-            )),
+        let Some(copy) = graph.surface_copies.get(&surface_id) else {
+            continue;
         };
-        let Some(base) = base else {
+        let CopiedBase::Surface(base) = copy.base else {
+            continue;
+        };
+        let Some(base) = standard_surface_evidence(ctx, &graph, base, refusal)? else {
             continue;
         };
         if let Some(evidence) = copied_evidence(ctx, base, copy, surface_id)? {
@@ -103,7 +62,7 @@ pub(super) fn add_bound_surfaces(
             copied.insert(tag);
         }
     }
-    Ok(graph)
+    Ok(Some(graph))
 }
 
 pub(super) fn add_cross_run_surfaces(
@@ -136,43 +95,6 @@ pub(super) fn add_cross_run_surfaces(
     Ok(())
 }
 
-fn object_surface_evidence(
-    ctx: &DecodeContext<'_>,
-    graph: Option<&B5Graph>,
-    surface: Option<&B5Surface>,
-    surface_id: u32,
-    refusal: &mut LaneRefusals,
-) -> Result<Option<StandardSurfaceEvidence>, CodecError> {
-    if let Some(graph) = graph {
-        if let Some(evidence) = standard_surface_evidence(ctx, graph, surface_id, refusal)? {
-            return Ok(Some(evidence));
-        }
-    }
-    let Some(surface) = surface else {
-        return Ok(None);
-    };
-    let carrier = match graph {
-        Some(graph) => resolved_surface_carrier_in_graph(ctx, graph, surface_id, refusal)?
-            .map(|(carrier, _)| carrier),
-        None => None,
-    };
-    let carrier = match carrier {
-        Some(carrier) => Some(carrier),
-        None => resolved_surface_carrier(surface)?,
-    };
-    Ok(carrier.map(|carrier| match carrier {
-        ResolvedPcurveSurface::Geometry(geometry) => StandardSurfaceEvidence::Geometry(geometry),
-        ResolvedPcurveSurface::RollingBall {
-            carrier_object_id,
-            definition,
-        } => StandardSurfaceEvidence::Procedure(StandardSurfaceProcedure::RollingBall {
-            carrier_object_id,
-            definition: Box::new(*definition),
-            source: StandardRollingBallSource::ObjectStreamA8,
-        }),
-    }))
-}
-
 fn copied_evidence(
     ctx: &DecodeContext<'_>,
     base: StandardSurfaceEvidence,
@@ -185,25 +107,6 @@ fn copied_evidence(
             .map(|geometry| StandardSurfaceEvidence::Geometry(SurfaceGeometry::Solved(geometry))));
     }
     let procedure = match procedure {
-        Some(StandardSurfaceProcedure::RollingBall {
-            definition, source, ..
-        }) => {
-            let ProceduralSurfaceDefinition::RollingBallJet(jet) = *definition else {
-                return Ok(None);
-            };
-            jet.stations()
-                .iter()
-                .map(|station| copied_station(station, copy.scale, copy.placement))
-                .collect::<Option<Vec<_>>>()
-                .and_then(|stations| {
-                    RollingBallJetStations::from_parts(jet.degree(), stations).ok()
-                })
-                .map(|jet| StandardSurfaceProcedure::RollingBall {
-                    carrier_object_id: surface_id,
-                    definition: Box::new(ProceduralSurfaceDefinition::RollingBallJet(jet)),
-                    source,
-                })
-        }
         Some(StandardSurfaceProcedure::Offset {
             support:
                 ResolvedOffsetSupport::Geometry(SurfaceGeometry::Solved(
@@ -312,43 +215,6 @@ fn copied_geometry(
         .and_then(|geometry| placed_surface(copy.placement, &geometry)))
 }
 
-fn copied_station(
-    station: &AdmittedStation,
-    scale: PositiveReal,
-    placement: Transform,
-) -> Option<AdmittedStation> {
-    let point = |point: FinitePoint3| placement.apply_point(point.scaled(scale)?.get());
-    let vector = |vector: FiniteVector3| {
-        let vector = vector.get();
-        placement.apply_vector(cadmpeg_ir::math::Vector3::new(
-            vector.x * scale.get(),
-            vector.y * scale.get(),
-            vector.z * scale.get(),
-        ))
-    };
-    let derivative = |derivative: &RollingBallJetDerivative<FiniteReal, FiniteVector3>| {
-        Some(RollingBallJetDerivative {
-            first_limit: vector(derivative.first_limit)?,
-            second_limit: vector(derivative.second_limit)?,
-            center: vector(derivative.center)?,
-            angle: derivative.angle,
-        })
-    };
-    let site = &station.site;
-    Some(RollingBallJetStation {
-        knot: station.knot,
-        multiplicity: station.multiplicity,
-        site: RollingBallJetSite {
-            first_limit: point(site.first_limit)?,
-            second_limit: point(site.second_limit)?,
-            center: point(site.center)?,
-            angle: site.angle,
-            first_derivative: derivative(&site.first_derivative)?,
-            second_derivative: derivative(&site.second_derivative)?,
-        },
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use crate::test_support::test_geometry::plane;
@@ -356,11 +222,12 @@ mod tests {
 
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
     use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::scalar::PositiveReal;
+    use cadmpeg_ir::transform::Transform;
 
     use super::{
-        copied_evidence, CopiedBase, PositiveReal, ResolvedExtrusionDirectrix,
-        ResolvedExtrusionSupport, ResolvedExtrusionSurface, StandardSurfaceEvidence,
-        StandardSurfaceProcedure, SurfaceCopy, Transform,
+        copied_evidence, CopiedBase, ResolvedExtrusionDirectrix, ResolvedExtrusionSupport,
+        ResolvedExtrusionSurface, StandardSurfaceEvidence, StandardSurfaceProcedure, SurfaceCopy,
     };
     use crate::families::standard::decode::standard_object_evidence_with_selected_faces;
     use crate::test_support::test_a5a8::a8_freeform_curve_stream;

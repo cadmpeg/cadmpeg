@@ -249,7 +249,7 @@ fn datum_axis_plane_and_point_decoders_enforce_geometry_invariants() {
         axis_obj.extend_from_slice(&encode_om_f64(s));
     }
     axis_obj.extend_from_slice(&DATUM_AXIS_SUFFIX);
-    let axis = parse_datum_axis(&axis_obj, &tolerances).expect("datum axis");
+    let axis = parse_datum_axis(&axis_obj, 1.0, &tolerances).expect("datum axis");
     assert_eq!(axis.origin.get(), Point3::new(1.0, 2.0, 3.0));
     assert!((Vector3::from(axis.direction).y - 1.0).abs() < 1e-12);
 
@@ -259,7 +259,7 @@ fn datum_axis_plane_and_point_decoders_enforce_geometry_invariants() {
     for s in [0.0, 0.0, 0.0, 0.0, 0.0, 1.0] {
         plane_07_no_suffix.extend_from_slice(&encode_om_f64(s));
     }
-    assert!(parse_datum_axis(&plane_07_no_suffix, &tolerances).is_none());
+    assert!(parse_datum_axis(&plane_07_no_suffix, 1.0, &tolerances).is_none());
 
     // Model section with matrix at idx 0, valid DatumPlane at idx 1, mismatched DatumPlane at idx 2, Point at idx 3.
     let mat_xy = encode_matrix(&[0x02], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
@@ -301,15 +301,15 @@ fn datum_axis_plane_and_point_decoders_enforce_geometry_invariants() {
     assert_eq!(table.len(), 4);
     assert_eq!(table.index_by_oid(20), Some(1));
 
-    let plane = parse_datum_plane(&table, 1, &tolerances).expect("valid datum plane");
+    let plane = parse_datum_plane(&table, 1, 1.0, &tolerances).expect("valid datum plane");
     assert_eq!(plane.origin.get(), Point3::new(0.0, 0.0, 5.0));
     assert!((Vector3::from(plane.normal).z - 1.0).abs() < 1e-12);
     assert!((Vector3::from(plane.x_axis).x - 1.0).abs() < 1e-12);
 
-    assert!(parse_datum_plane(&table, 2, &tolerances).is_none());
+    assert!(parse_datum_plane(&table, 2, 1.0, &tolerances).is_none());
 
     let (pt_bytes, _) = table.object(table.index_by_oid(40).unwrap()).unwrap();
-    let pt = parse_model_point(pt_bytes).expect("point");
+    let pt = parse_model_point(pt_bytes, 1.0).expect("point");
     assert_eq!(pt.get(), Point3::new(4.0, -5.0, 6.5));
 }
 
@@ -414,7 +414,8 @@ fn sketch_projection_decodes_plane_curves_handles_flipped_arc_and_refuses_off_pl
     );
     let spans = scan_om_sections(&bytes, 0);
     let table = ModelObjectTable::parse(spans[0]).expect("table");
-    let resolved = parse_sketch_from_tol_csys(&table, 10, &tolerances).expect("resolved sketch");
+    let resolved =
+        parse_sketch_from_tol_csys(&table, 10, 1.0, &tolerances).expect("resolved sketch");
 
     assert_eq!(resolved.name.as_deref(), Some("SKETCH_000"));
     assert_eq!(resolved.plane.origin.get(), Point3::new(0.0, 0.0, 10.0));
@@ -538,7 +539,7 @@ fn csys_direction_axis_spline_and_section_sketch_refs_decode_and_refuse_invalid(
     for s in [1.0, 2.0, 3.0, 0.0, 1.0, 0.0] {
         axis_obj.extend_from_slice(&encode_om_f64(s));
     }
-    let axis = parse_axis_object(&axis_obj).expect("axis object");
+    let axis = parse_axis_object(&axis_obj, 1.0).expect("axis object");
     assert_eq!(axis.origin.get(), Point3::new(1.0, 2.0, 3.0));
     assert!((Vector3::from(axis.direction).y - 1.0).abs() < 1e-12);
 
@@ -619,15 +620,15 @@ fn csys_direction_axis_spline_and_section_sketch_refs_decode_and_refuse_invalid(
     let spans = scan_om_sections(&bytes, 0);
     let table = ModelObjectTable::parse(spans[0]).expect("model table");
 
-    let frame = parse_datum_csys_object(&table, 1, &tolerances).expect("csys frame");
+    let frame = parse_datum_csys_object(&table, 1, 1.0, &tolerances).expect("csys frame");
     assert_eq!(frame.origin.get(), Point3::new(10.0, -20.0, 30.0));
     assert!((Vector3::from(frame.z_axis).z - 1.0).abs() < 1e-12);
 
     let (spline_bytes, _) = table.object(2).unwrap();
-    let parsed_spline = parse_model_spline(spline_bytes).expect("polynomial spline");
+    let parsed_spline = parse_model_spline(spline_bytes, 1.0).expect("polynomial spline");
     assert_eq!(parsed_spline.degree, 2);
     assert_eq!(parsed_spline.poles.len(), 3);
-    assert!(parse_model_spline(table.object(3).unwrap().0).is_none());
+    assert!(parse_model_spline(table.object(3).unwrap().0, 1.0).is_none());
 
     assert_eq!(parse_section_sketch_refs(&table, 5), vec![30, 40, 30]);
     assert_eq!(parse_section_sketch_refs(&table, 6), vec![20]);
@@ -740,7 +741,7 @@ fn ellipse_periodic_spline_included_arc_direction_v2_and_empty_sketch_decode() {
     let table = ModelObjectTable::parse(spans[0]).expect("model table");
 
     // Included-curve arc decodes cleanly.
-    let arc = parse_model_arc(&table, 1, table.object(1).unwrap().0).expect("included arc");
+    let arc = parse_model_arc(&table, 1, table.object(1).unwrap().0, 1.0).expect("included arc");
     assert!((arc.radius - 5.0).abs() < 1e-12);
 
     let origin = Point3::new(0.0, 0.0, 0.0);
@@ -749,7 +750,8 @@ fn ellipse_periodic_spline_included_arc_direction_v2_and_empty_sketch_decode() {
         Vector3::new(0.0, 1.0, 0.0),
         Vector3::new(0.0, 0.0, 1.0),
     ];
-    let el_full = parse_model_ellipse(&table, 2, table.object(2).unwrap().0).expect("full ellipse");
+    let el_full =
+        parse_model_ellipse(&table, 2, table.object(2).unwrap().0, 1.0).expect("full ellipse");
     let proj_full = project_ellipse(el_full, origin, basis, tolerances.linear.get())
         .expect("projected full ellipse");
     assert!(matches!(
@@ -758,7 +760,7 @@ fn ellipse_periodic_spline_included_arc_direction_v2_and_empty_sketch_decode() {
     ));
 
     let el_swap =
-        parse_model_ellipse(&table, 3, table.object(3).unwrap().0).expect("swapped ellipse");
+        parse_model_ellipse(&table, 3, table.object(3).unwrap().0, 1.0).expect("swapped ellipse");
     let proj_swap = project_ellipse(el_swap, origin, basis, tolerances.linear.get())
         .expect("projected swapped ellipse");
     match proj_swap {
@@ -774,9 +776,9 @@ fn ellipse_periodic_spline_included_arc_direction_v2_and_empty_sketch_decode() {
         other => panic!("expected partial ellipse, got {other:?}"),
     }
 
-    assert!(parse_model_ellipse(&table, 4, table.object(4).unwrap().0).is_none());
+    assert!(parse_model_ellipse(&table, 4, table.object(4).unwrap().0, 1.0).is_none());
 
-    let parsed_per = parse_model_spline(table.object(5).unwrap().0).expect("periodic spline");
+    let parsed_per = parse_model_spline(table.object(5).unwrap().0, 1.0).expect("periodic spline");
     assert_eq!(parsed_per.degree, 2);
     assert_eq!(parsed_per.poles.len(), 4);
 

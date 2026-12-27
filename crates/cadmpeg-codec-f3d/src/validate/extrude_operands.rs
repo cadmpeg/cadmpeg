@@ -157,13 +157,8 @@ pub(super) fn validate_extrude_parameter_operands(ctx: &Ctx, findings: &mut Vec<
                 continue;
             };
             let parameter_kind_count = |source_kind: &str| {
-                native
-                    .design_parameter_owners
-                    .iter()
-                    .filter(|owner| {
-                        design_stream(owner.id()) == native_stream
-                            && owner.scope_record_index() == scope.record_index
-                    })
+                scope
+                    .owners_among(&native.design_parameter_owners)
                     .filter_map(|owner| {
                         parameters_by_index.get(&(native_stream, owner.parameter_record_index()))
                     })
@@ -171,13 +166,8 @@ pub(super) fn validate_extrude_parameter_operands(ctx: &Ctx, findings: &mut Vec<
                     .count()
             };
             let parameter_kind_values = |source_kind: &'static str| {
-                native
-                    .design_parameter_owners
-                    .iter()
-                    .filter(|owner| {
-                        design_stream(owner.id()) == native_stream
-                            && owner.scope_record_index() == scope.record_index
-                    })
+                scope
+                    .owners_among(&native.design_parameter_owners)
                     .filter_map(|owner| {
                         parameters_by_index.get(&(native_stream, owner.parameter_record_index()))
                     })
@@ -192,14 +182,13 @@ pub(super) fn validate_extrude_parameter_operands(ctx: &Ctx, findings: &mut Vec<
                 &records::feature::fixed_parameters::DesignFixedExtrudeScalar,
             >| {
                 let lane_is_owner = lane.is_some_and(|lane| {
-                    native.design_parameter_owners.iter().any(|owner| {
-                        design_stream(owner.id()) == native_stream
-                            && owner.scope_record_index() == scope.record_index
-                            && owner.record_index() == lane.record_index
-                            && parameters_by_index
+                    scope
+                        .owners_at(lane.record_index, &native.design_parameter_owners)
+                        .any(|owner| {
+                            parameters_by_index
                                 .get(&(native_stream, owner.parameter_record_index()))
                                 .is_some_and(|parameter| parameter.source_kind() == source_kind)
-                    })
+                        })
                 });
                 parameter_kind_count(source_kind) + usize::from(lane.is_some() && !lane_is_owner)
             };
@@ -346,13 +335,7 @@ pub(super) fn validate_extrude_parameter_operands(ctx: &Ctx, findings: &mut Vec<
                         && !prologue.direction_reversed()
                         && through_all::taper_parameters_match(
                             scope,
-                            native
-                                .design_parameter_owners
-                                .iter()
-                                .filter(|owner| {
-                                    design_stream(owner.id()) == native_stream
-                                        && owner.scope_record_index() == scope.record_index
-                                })
+                            scope.owners_among(&native.design_parameter_owners)
                                 .filter_map(|owner| {
                                     parameters_by_index
                                         .get(&(native_stream, owner.parameter_record_index()))

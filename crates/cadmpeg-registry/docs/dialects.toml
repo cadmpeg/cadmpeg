@@ -2539,3 +2539,144 @@ unknown_kind = "detect-unreachable"
 title = "Input outside AutoCAD DXF framing"
 discriminants = { framing = "any other input" }
 witness = "code:crates/cadmpeg-codec-dxf/src/stream.rs"
+
+# --------------------------------------------------------------------------
+# Graphisoft ArchiCAD (.pln, .pla)
+# --------------------------------------------------------------------------
+# Modern ArchiCAD 17+ project (.pln) and archive (.pla) files open with the
+# 8-byte ASCII signature `ROF FDB ` followed by a 24-byte header and a stream
+# of 16-byte-aligned `BL` blocks and QuickLZ 1.5.0 level-1 compressed `ZBLK`
+# super-blocks (PRONOM fmt/1913). Legacy ArchiCAD 6-9 files open with `MM`,
+# `mm`, or `WW` followed by an `ArchiCAD` header marker (PRONOM fmt/1955).
+[format.pln]
+complete = false
+
+[[dialect]]
+id = "pln:rof-fdb-v2"
+title = "Graphisoft ArchiCAD ROF FDB v2 project or archive (ArchiCAD 17+)"
+discriminants = { magic = "ROF FDB ", container = "16-byte-aligned BL and QuickLZ ZBLK stream" }
+witness = "spec:docs/formats/pln.md"
+
+[[dialect]]
+id = "pln:legacy"
+title = "Graphisoft ArchiCAD legacy project or archive (ArchiCAD 6-9)"
+discriminants = { magic = "MM, mm, or WW with ArchiCAD header marker" }
+witness = "spec:docs/formats/pln.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection returns `Confidence::No` and a forced
+# decode or inspect returns `CodecError::WrongFormat` for every input outside
+# `pln:rof-fdb-v2` and `pln:legacy`.
+id = "pln:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input outside Graphisoft ArchiCAD PLN/PLA container signatures"
+discriminants = { container = "any other input" }
+witness = "code:crates/cadmpeg-codec-pln/src/container.rs"
+
+# --------------------------------------------------------------------------
+# SolveSpace (.slvs)
+# --------------------------------------------------------------------------
+# A SolveSpace .slvs file opens with the 3-byte prefix 0xB1 0xB2 0xB3 followed
+# by the ASCII signature `SolveSpaceREVa` and a line terminator (LF or CRLF).
+[format.slvs]
+complete = false
+
+[[dialect]]
+id = "slvs:rev-a"
+title = "SolveSpace text format (SolveSpaceREVa)"
+discriminants = { header = "SolveSpaceREVa", revision = "a" }
+witness = "spec:docs/formats/slvs.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection returns `Confidence::No` and a forced
+# decode or inspect returns `CodecError::WrongFormat` for every input outside
+# `slvs:rev-a`.
+id = "slvs:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input outside the SolveSpaceREVa identity"
+discriminants = { header = "any other input" }
+witness = "code:crates/cadmpeg-codec-slvs/src/parser.rs"
+
+# =============================================================================
+# Industry Foundation Classes (.ifc, .ifczip)
+# =============================================================================
+[format.ifc]
+complete = false
+
+[[dialect]]
+id = "ifc:ifc2x3"
+title = "IFC2X3 / IFC2X3_TC1 Part 21 exchange"
+discriminants = { magic = "ISO-10303-21;", file_schema_identifier = "IFC2X3 or IFC2X3_TC1" }
+witness = "spec:docs/formats/ifc.md"
+
+[[dialect]]
+id = "ifc:ifc4"
+title = "IFC4 / IFC4 ADD1 / ADD2 / ADD2 TC1 Part 21 exchange"
+discriminants = { magic = "ISO-10303-21;", file_schema_identifier = "IFC4, IFC4_ADD1, IFC4_ADD2, or IFC4_ADD2_TC1" }
+witness = "spec:docs/formats/ifc.md"
+
+[[dialect]]
+id = "ifc:ifc4x1"
+title = "IFC4X1 Part 21 exchange"
+discriminants = { magic = "ISO-10303-21;", file_schema_identifier = "IFC4X1" }
+witness = "spec:docs/formats/ifc.md"
+
+[[dialect]]
+id = "ifc:ifc4x2"
+title = "IFC4X2 Part 21 exchange"
+discriminants = { magic = "ISO-10303-21;", file_schema_identifier = "IFC4X2" }
+witness = "spec:docs/formats/ifc.md"
+
+[[dialect]]
+id = "ifc:ifc4x3"
+title = "IFC4X3 / IFC4X3 ADD1 / ADD2 / TC1 Part 21 exchange"
+discriminants = { magic = "ISO-10303-21;", file_schema_identifier = "IFC4X3, IFC4X3_ADD1, IFC4X3_ADD2, or IFC4X3_TC1" }
+witness = "spec:docs/formats/ifc.md"
+
+[[dialect]]
+id = "ifc:ifcxml"
+title = "ifcXML encoding (ISO 16739 XML serialization)"
+discriminants = { root_element = "ifcXML or uos with an IFC XML namespace" }
+witness = "code:crates/cadmpeg-codec-ifc/src/container.rs"
+
+[[dialect]]
+id = "ifc:unknown"
+unknown_kind = "recovered-residual"
+title = "IFC Part 21 exchange with an unrecognized or missing FILE_SCHEMA"
+discriminants = { magic = "ISO-10303-21;", file_schema_identifier = "any other IFC* or absent identifier" }
+witness = "code:crates/cadmpeg-codec-ifc/src/dialect.rs"
+# CATIA Graphical Representation (.cgr)
+# --------------------------------------------------------------------------
+# A standalone CATIA V5 .cgr file opens with the V5_CFV2\0 signature and a
+# CATIA_V5 CB0001\0 outer stream directory cataloguing SceneGraph without Data
+# or MainDataStream. Its SceneGraph logical stream carries a nested V5_CFV2
+# store, an A3 FF BagRep/3DRep scene tree, or an opaque/other payload.
+[format.cgr]
+complete = false
+
+[[dialect]]
+id = "cgr:v5-cfv2"
+title = "CATIA V5 standalone CGR (opaque SceneGraph)"
+discriminants = { magic = "V5_CFV2\\0", outer_streams = "SceneGraph without Data or MainDataStream", scene_graph = "opaque or other payload" }
+witness = "spec:docs/formats/cgr.md"
+
+[[dialect]]
+id = "cgr:v5-cfv2-nested"
+title = "CATIA V5 standalone CGR (nested V5_CFV2 SceneGraph)"
+discriminants = { magic = "V5_CFV2\\0", outer_streams = "SceneGraph without Data or MainDataStream", scene_graph = "nested V5_CFV2\\0 stream store" }
+witness = "spec:docs/formats/cgr.md"
+
+[[dialect]]
+id = "cgr:v5-cfv2-bagrep"
+title = "CATIA V5 standalone CGR (A3 FF BagRep SceneGraph)"
+discriminants = { magic = "V5_CFV2\\0", outer_streams = "SceneGraph without Data or MainDataStream", scene_graph = "A3 FF BagRep/3DRep scene tree" }
+witness = "spec:docs/formats/cgr.md"
+
+[[dialect]]
+# Forced opens on V5_CFV2\0 inputs whose outer directory is unreadable or does
+# not catalogue SceneGraph without Data/MainDataStream recover under cgr:unknown.
+id = "cgr:unknown"
+unknown_kind = "recovered-residual"
+title = "CATIA V5 container with unreadable or non-CGR outer directory"
+discriminants = { magic = "V5_CFV2\\0", outer_streams = "unreadable or non-CGR directory" }
+witness = "code:crates/cadmpeg-codec-cgr/src/container.rs"

@@ -728,7 +728,7 @@ fn document_pipeline_retains_configurations_attributes_external_links_and_opaque
             );
         }
     }
-    let validation = cadmpeg_ir::validate_neutral_with_source_fidelity(
+    let validation = cadmpeg_check::validate::validate_neutral_with_source_fidelity(
         document.ir(),
         document.source_fidelity(),
     )

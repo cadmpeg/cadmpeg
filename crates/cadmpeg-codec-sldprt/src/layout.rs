@@ -409,20 +409,12 @@ pub(crate) mod current_extended_zero_tail_92_profile_curve {
     pub(crate) const NATIVE_KIND: usize = 17;
     /// Offset of `profile_locus` (`bytes[4]`). Spec §2.
     pub(crate) const PROFILE_LOCUS: usize = 23;
-    /// Stated value of `profile_locus` (`bytes[4]`). Spec §2.
-    pub(crate) const PROFILE_LOCUS_VALUE: [u8; 4] = [0x04, 0x00, 0x02, 0x00];
     /// Offset of `role` (`u16`, little-endian). Spec §2.
     pub(crate) const ROLE: usize = 27;
-    /// Stated value of `role` (`u16`). Spec §2.
-    pub(crate) const ROLE_VALUE: u16 = 0x0001;
     /// Offset of `state` (`u16`, little-endian). Spec §2.
     pub(crate) const STATE: usize = 29;
-    /// Stated value of `state` (`u16`). Spec §2.
-    pub(crate) const STATE_VALUE: u16 = 0x0001;
     /// Offset of `selector` (`bytes[8]`). Spec §2.
     pub(crate) const SELECTOR: usize = 31;
-    /// Stated value of `selector` (`bytes[8]`). Spec §2.
-    pub(crate) const SELECTOR_VALUE: [u8; 8] = [0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00];
     /// Offset of `state_scalar` (`f64`, little-endian). Spec §2.
     pub(crate) const STATE_SCALAR: usize = 48;
     /// Stated value of `state_scalar` (`f64`). Spec §2.
@@ -436,14 +428,6 @@ pub(crate) mod current_extended_zero_tail_92_profile_curve {
     pub(crate) const ENDPOINT_FIRST: usize = 64;
     /// Offset of `endpoint_second` (`u16`, little-endian). Spec §2.
     pub(crate) const ENDPOINT_SECOND: usize = 66;
-    /// Offset of `endpoint_selector` (`u32`, little-endian). Spec §2.
-    pub(crate) const ENDPOINT_SELECTOR: usize = 68;
-    /// Stated value of `endpoint_selector` (`u32`). Spec §2.
-    pub(crate) const ENDPOINT_SELECTOR_VALUE: u32 = 0x0000_0001;
-    /// Offset of `signed_selector` (`f64`, little-endian). Spec §2.
-    pub(crate) const SIGNED_SELECTOR: usize = 72;
-    /// Stated value of `signed_selector` (`f64`). Spec §2.
-    pub(crate) const SIGNED_SELECTOR_VALUE: f64 = -1.0;
     /// Offset of `zero_tail` (`bytes[12]`). Spec §2.
     pub(crate) const ZERO_TAIL: usize = 80;
     /// Stated value of `zero_tail` (`bytes[12]`). Spec §2.
@@ -462,16 +446,8 @@ pub(crate) mod current_extended_zero_tail_92_profile_curve {
 pub(crate) mod extended_wide_104_profile_curve {
     /// Record length in bytes. Spec §2.
     pub(crate) const LEN: usize = 104;
-    /// Offset of `state_value` (`f64`, little-endian). Spec §2.
-    pub(crate) const STATE_VALUE: usize = 48;
-    /// Offset of `zero_endpoint_prefix` (`bytes[8]`). Spec §2.
-    pub(crate) const ZERO_ENDPOINT_PREFIX: usize = 56;
     /// Offset of `endpoint_first` (`u16`, little-endian). Spec §2.
     pub(crate) const ENDPOINT_FIRST: usize = 64;
-    /// Offset of `endpoint_selector` (`u32`, little-endian). Spec §2.
-    pub(crate) const ENDPOINT_SELECTOR: usize = 68;
-    /// Offset of `signed_selector` (`f64`, little-endian). Spec §2.
-    pub(crate) const SIGNED_SELECTOR: usize = 72;
     /// Offset of `zero_trailer_prefix` (`bytes[8]`). Spec §2.
     pub(crate) const ZERO_TRAILER_PREFIX: usize = 80;
     /// Offset of `trailer_tag0` (`bytes[4]`). Spec §2.
@@ -540,8 +516,6 @@ pub(crate) mod legacy_wide_104_profile_roster_curve {
 pub(crate) mod extended_geometry_104_indexed_arc {
     /// Record length in bytes. Spec §2.
     pub(crate) const LEN: usize = 104;
-    /// Offset of `state_value` (`f64`, little-endian). Spec §2.
-    pub(crate) const STATE_VALUE: usize = 48;
     /// Offset of `endpoint_first` (`u16`, little-endian). Spec §2.
     pub(crate) const ENDPOINT_FIRST: usize = 56;
     /// Offset of `endpoint_selector` (`u32`, little-endian). Spec §2.
@@ -568,47 +542,10 @@ pub(crate) mod extended_geometry_104_indexed_arc {
 /// The repeated radial index and the center index at +76 are zero-based positions in the points of the feature.
 /// ```
 pub(crate) mod current_profile_104_indexed_circle {
-    /// Offset of `profile_locus` (`bytes[4]`). Spec §2.
-    pub(crate) const PROFILE_LOCUS: usize = 23;
-    /// Stated value of `profile_locus` (`bytes[4]`). Spec §2.
-    pub(crate) const PROFILE_LOCUS_VALUE: [u8; 4] = [0x04, 0x00, 0x02, 0x00];
-    /// Offset of `state` (`u16`, little-endian). Spec §2.
-    pub(crate) const STATE: usize = 29;
-    /// Stated value of `state` (`u16`). Spec §2.
-    pub(crate) const STATE_VALUE: u16 = 0x0001;
-    /// Offset of `selector` (`bytes[8]`). Spec §2.
-    pub(crate) const SELECTOR: usize = 31;
-    /// Stated value of `selector` (`bytes[8]`). Spec §2.
-    pub(crate) const SELECTOR_VALUE: [u8; 8] = [0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00];
-    /// Offset of `state_scalar` (`f64`, little-endian). Spec §2.
-    pub(crate) const STATE_SCALAR: usize = 48;
-    /// Stated value of `state_scalar` (`f64`). Spec §2.
-    pub(crate) const STATE_SCALAR_VALUE: f64 = 1.0;
     /// Offset of `radial_index` (`u16`, little-endian). Spec §2.
     pub(crate) const RADIAL_INDEX: usize = 56;
     /// Offset of `radial_index_repeat` (`u16`, little-endian). Spec §2.
     pub(crate) const RADIAL_INDEX_REPEAT: usize = 58;
-    /// Offset of `endpoint_selector` (`u32`, little-endian). Spec §2.
-    pub(crate) const ENDPOINT_SELECTOR: usize = 60;
-    /// Stated value of `endpoint_selector` (`u32`). Spec §2.
-    pub(crate) const ENDPOINT_SELECTOR_VALUE: u32 = 0x0000_0001;
-    /// Offset of `signed_radius_selector` (`f64`, little-endian). Spec §2.
-    pub(crate) const SIGNED_RADIUS_SELECTOR: usize = 64;
-    /// Stated value of `signed_radius_selector` (`f64`). Spec §2.
-    pub(crate) const SIGNED_RADIUS_SELECTOR_VALUE: f64 = -1.0;
-    /// Offset of `arc_selector` (`i32`, little-endian). Spec §2.
-    pub(crate) const ARC_SELECTOR: usize = 72;
-    /// Offset of `reference_sentinels` (`bytes[16]`). Spec §2.
-    pub(crate) const REFERENCE_SENTINELS: usize = 78;
-    /// Stated value of `reference_sentinels` (`bytes[16]`). Spec §2.
-    pub(crate) const REFERENCE_SENTINELS_VALUE: [u8; 16] = [
-        0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff,
-        0xff,
-    ];
-    /// Offset of `terminator` (`u16`, little-endian). Spec §2.
-    pub(crate) const TERMINATOR: usize = 94;
-    /// Stated value of `terminator` (`u16`). Spec §2.
-    pub(crate) const TERMINATOR_VALUE: u16 = 0x0000;
 }
 
 /// Byte offsets for the `extended_profile_104_indexed_arc` record.
@@ -625,16 +562,6 @@ pub(crate) mod extended_profile_104_indexed_arc {
     pub(crate) const SELECTOR: usize = 31;
     /// Offset of `state_value` (`f64`, little-endian). Spec §2.
     pub(crate) const STATE_VALUE: usize = 48;
-    /// Offset of `endpoint_selector` (`u32`, little-endian). Spec §2.
-    pub(crate) const ENDPOINT_SELECTOR: usize = 60;
-    /// Offset of `signed_radius_selector` (`f64`, little-endian). Spec §2.
-    pub(crate) const SIGNED_RADIUS_SELECTOR: usize = 64;
-    /// Offset of `arc_selector` (`i32`, little-endian). Spec §2.
-    pub(crate) const ARC_SELECTOR: usize = 72;
-    /// Offset of `reference_sentinels` (`bytes[16]`). Spec §2.
-    pub(crate) const REFERENCE_SENTINELS: usize = 78;
-    /// Offset of `terminator` (`u16`, little-endian). Spec §2.
-    pub(crate) const TERMINATOR: usize = 94;
 }
 
 /// Byte offsets for the `extended_profile_terminal_102_indexed_arc` record.
@@ -647,8 +574,6 @@ pub(crate) mod extended_profile_104_indexed_arc {
 pub(crate) mod extended_profile_terminal_102_indexed_arc {
     /// Record length in bytes. Spec §2.
     pub(crate) const LEN: usize = 102;
-    /// Offset of `profile_locus` (`bytes[4]`). Spec §2.
-    pub(crate) const PROFILE_LOCUS: usize = 23;
     /// Offset of `zero_tail` (`bytes[8]`). Spec §2.
     pub(crate) const ZERO_TAIL: usize = 94;
 }
@@ -677,10 +602,6 @@ pub(crate) mod compact_legacy_140_relation_display_curve {
     pub(crate) const NATIVE_KIND: usize = 17;
     /// Stated value of `native_kind` (`u32`). Spec §2.
     pub(crate) const NATIVE_KIND_VALUE: u32 = 0x0000_0001;
-    /// Offset of `profile_locus` (`bytes[4]`). Spec §2.
-    pub(crate) const PROFILE_LOCUS: usize = 23;
-    /// Stated value of `profile_locus` (`bytes[4]`). Spec §2.
-    pub(crate) const PROFILE_LOCUS_VALUE: [u8; 4] = [0x04, 0x00, 0x02, 0x00];
     /// Offset of `role` (`u16`, little-endian). Spec §2.
     pub(crate) const ROLE: usize = 27;
     /// Stated value of `role` (`u16`). Spec §2.
@@ -699,16 +620,6 @@ pub(crate) mod compact_legacy_140_relation_display_curve {
     pub(crate) const STATE_SCALAR_VALUE: f64 = 1.0;
     /// Offset of `endpoint_first` (`u16`, little-endian). Spec §2.
     pub(crate) const ENDPOINT_FIRST: usize = 56;
-    /// Offset of `endpoint_second` (`u16`, little-endian). Spec §2.
-    pub(crate) const ENDPOINT_SECOND: usize = 58;
-    /// Offset of `endpoint_selector` (`u32`, little-endian). Spec §2.
-    pub(crate) const ENDPOINT_SELECTOR: usize = 60;
-    /// Stated value of `endpoint_selector` (`u32`). Spec §2.
-    pub(crate) const ENDPOINT_SELECTOR_VALUE: u32 = 0x0000_0001;
-    /// Offset of `signed_selector` (`f64`, little-endian). Spec §2.
-    pub(crate) const SIGNED_SELECTOR: usize = 64;
-    /// Stated value of `signed_selector` (`f64`). Spec §2.
-    pub(crate) const SIGNED_SELECTOR_VALUE: f64 = -1.0;
     /// Offset of `continuation_padding` (`bytes[48]`). Spec §2.
     pub(crate) const CONTINUATION_PADDING: usize = 72;
     /// Offset of `continuation_kind` (`u16`, little-endian). Spec §2.
@@ -746,10 +657,6 @@ pub(crate) mod extended_selector44_indexed_line_continuation {
     pub(crate) const ENDPOINT_FIRST: usize = 56;
     /// Offset of `endpoint_second` (`u16`, little-endian). Spec §2.
     pub(crate) const ENDPOINT_SECOND: usize = 58;
-    /// Offset of `endpoint_selector` (`u32`, little-endian). Spec §2.
-    pub(crate) const ENDPOINT_SELECTOR: usize = 60;
-    /// Offset of `signed_selector` (`f64`, little-endian). Spec §2.
-    pub(crate) const SIGNED_SELECTOR: usize = 64;
     /// Offset of `continuation_body` (`bytes[12]`). Spec §2.
     pub(crate) const CONTINUATION_BODY: usize = 72;
 }
@@ -788,8 +695,6 @@ pub(crate) mod extended_selector44_indexed_line_control_terminal {
 pub(crate) mod legacy_140_single_incidence_profile_point {
     /// Record length in bytes. Spec §2.
     pub(crate) const LEN: usize = 140;
-    /// Offset of `state_value` (`f64`, little-endian). Spec §2.
-    pub(crate) const STATE_VALUE: usize = 48;
     /// Offset of `coordinate_tag` (`bytes[2]`). Spec §2.
     pub(crate) const COORDINATE_TAG: usize = 56;
     /// Offset of `coordinate_first` (`f64`, little-endian). Spec §2.
@@ -826,14 +731,6 @@ pub(crate) mod legacy_144_single_incidence_profile_point {
     pub(crate) const ZERO_PREFIX: usize = 21;
     /// Offset of `profile_locus` (`bytes[4]`). Spec §2.
     pub(crate) const PROFILE_LOCUS: usize = 23;
-    /// Offset of `zero_state` (`u16`, little-endian). Spec §2.
-    pub(crate) const ZERO_STATE: usize = 29;
-    /// Offset of `selector` (`bytes[8]`). Spec §2.
-    pub(crate) const SELECTOR: usize = 31;
-    /// Offset of `zero_state_prefix` (`bytes[9]`). Spec §2.
-    pub(crate) const ZERO_STATE_PREFIX: usize = 39;
-    /// Offset of `state_value` (`f64`, little-endian). Spec §2.
-    pub(crate) const STATE_VALUE: usize = 48;
     /// Offset of `coordinate_tag` (`bytes[2]`). Spec §2.
     pub(crate) const COORDINATE_TAG: usize = 56;
     /// Offset of `coordinate_first` (`f64`, little-endian). Spec §2.
@@ -864,14 +761,8 @@ pub(crate) mod legacy_144_single_incidence_profile_point {
 pub(crate) mod extended_geometry_locus_96_construction_line {
     /// Record length in bytes. Spec §2.
     pub(crate) const LEN: usize = 96;
-    /// Offset of `state_value` (`f64`, little-endian). Spec §2.
-    pub(crate) const STATE_VALUE: usize = 48;
     /// Offset of `endpoint_first` (`u16`, little-endian). Spec §2.
     pub(crate) const ENDPOINT_FIRST: usize = 56;
-    /// Offset of `zero_endpoint_prefix` (`bytes[4]`). Spec §2.
-    pub(crate) const ZERO_ENDPOINT_PREFIX: usize = 60;
-    /// Offset of `signed_selector` (`f64`, little-endian). Spec §2.
-    pub(crate) const SIGNED_SELECTOR: usize = 64;
     /// Offset of `zero_selector_trailer` (`bytes[8]`). Spec §2.
     pub(crate) const ZERO_SELECTOR_TRAILER: usize = 72;
     /// Offset of `tail_tag` (`bytes[4]`). Spec §2.
@@ -904,34 +795,16 @@ pub(crate) mod compact_legacy_96_profile_roster_curve {
     pub(crate) const SHARED_SELECTOR_VALUE: f32 = -1.0;
     /// Offset of `native_kind` (`u32`, little-endian). Spec §2.
     pub(crate) const NATIVE_KIND: usize = 17;
-    /// Stated value of `native_kind` (`u32`). Spec §2.
-    pub(crate) const NATIVE_KIND_VALUE: u32 = 0x0000_0001;
     /// Offset of `profile_locus` (`bytes[4]`). Spec §2.
     pub(crate) const PROFILE_LOCUS: usize = 23;
-    /// Offset of `role` (`u16`, little-endian). Spec §2.
-    pub(crate) const ROLE: usize = 27;
-    /// Stated value of `role` (`u16`). Spec §2.
-    pub(crate) const ROLE_VALUE: u16 = 0x0001;
-    /// Stated value of `state_at_29` (`u16`). Spec §2.
-    pub(crate) const STATE_AT_29_VALUE: u16 = 0x0000;
     /// Offset of `selector` (`bytes[8]`). Spec §2.
     pub(crate) const SELECTOR: usize = 31;
     /// Offset of `state_value` (`f64`, little-endian). Spec §2.
     pub(crate) const STATE_VALUE: usize = 48;
-    /// Stated value of `state_value` (`f64`). Spec §2.
-    pub(crate) const STATE_VALUE_VALUE: f64 = 1.0;
     /// Offset of `endpoint_first` (`u16`, little-endian). Spec §2.
     pub(crate) const ENDPOINT_FIRST: usize = 56;
     /// Offset of `endpoint_second` (`u16`, little-endian). Spec §2.
     pub(crate) const ENDPOINT_SECOND: usize = 58;
-    /// Offset of `zero_endpoint_prefix` (`bytes[4]`). Spec §2.
-    pub(crate) const ZERO_ENDPOINT_PREFIX: usize = 60;
-    /// Stated value of `zero_endpoint_prefix` (`bytes[4]`). Spec §2.
-    pub(crate) const ZERO_ENDPOINT_PREFIX_VALUE: [u8; 4] = [0x00, 0x00, 0x00, 0x00];
-    /// Offset of `signed_selector` (`f64`, little-endian). Spec §2.
-    pub(crate) const SIGNED_SELECTOR: usize = 64;
-    /// Stated value of `signed_selector` (`f64`). Spec §2.
-    pub(crate) const SIGNED_SELECTOR_VALUE: f64 = -1.0;
     /// Offset of `zero_selector_trailer` (`bytes[10]`). Spec §2.
     pub(crate) const ZERO_SELECTOR_TRAILER: usize = 72;
     /// Stated value of `zero_selector_trailer` (`bytes[10]`). Spec §2.
@@ -975,42 +848,18 @@ pub(crate) mod compact_legacy_84_construction_line {
     pub(crate) const SHARED_SELECTOR: usize = 13;
     /// Offset of `native_kind` (`u32`, little-endian). Spec §2.
     pub(crate) const NATIVE_KIND: usize = 17;
-    /// Stated value of `native_kind` (`u32`). Spec §2.
-    pub(crate) const NATIVE_KIND_VALUE: u32 = 0x0000_0002;
     /// Offset of `profile_locus` (`bytes[4]`). Spec §2.
     pub(crate) const PROFILE_LOCUS: usize = 23;
-    /// Offset of `role` (`u16`, little-endian). Spec §2.
-    pub(crate) const ROLE: usize = 27;
-    /// Stated value of `role` (`u16`). Spec §2.
-    pub(crate) const ROLE_VALUE: u16 = 0x0002;
-    /// Offset of `state_at_29` (`u16`, little-endian). Spec §2.
-    pub(crate) const STATE_AT_29: usize = 29;
-    /// Stated value of `state_at_29` (`u16`). Spec §2.
-    pub(crate) const STATE_AT_29_VALUE: u16 = 0x0000;
     /// Offset of `selector` (`bytes[8]`). Spec §2.
     pub(crate) const SELECTOR: usize = 31;
     /// Offset of `state_value` (`f64`, little-endian). Spec §2.
     pub(crate) const STATE_VALUE: usize = 48;
-    /// Stated value of `state_value` (`f64`). Spec §2.
-    pub(crate) const STATE_VALUE_VALUE: f64 = 1.0;
     /// Offset of `endpoint_first` (`u16`, little-endian). Spec §2.
     pub(crate) const ENDPOINT_FIRST: usize = 56;
     /// Offset of `endpoint_second` (`u16`, little-endian). Spec §2.
     pub(crate) const ENDPOINT_SECOND: usize = 58;
-    /// Offset of `zero_endpoint_prefix` (`bytes[4]`). Spec §2.
-    pub(crate) const ZERO_ENDPOINT_PREFIX: usize = 60;
-    /// Stated value of `zero_endpoint_prefix` (`bytes[4]`). Spec §2.
-    pub(crate) const ZERO_ENDPOINT_PREFIX_VALUE: [u8; 4] = [0x00, 0x00, 0x00, 0x00];
-    /// Offset of `signed_selector` (`f64`, little-endian). Spec §2.
-    pub(crate) const SIGNED_SELECTOR: usize = 64;
-    /// Stated value of `signed_selector` (`f64`). Spec §2.
-    pub(crate) const SIGNED_SELECTOR_VALUE: f64 = -1.0;
     /// Offset of `trailer_state` (`bytes[4]`). Spec §2.
     pub(crate) const TRAILER_STATE: usize = 72;
-    /// Offset of `identity_first` (`u32`, little-endian). Spec §2.
-    pub(crate) const IDENTITY_FIRST: usize = 76;
-    /// Offset of `identity_second` (`u32`, little-endian). Spec §2.
-    pub(crate) const IDENTITY_SECOND: usize = 80;
 }
 
 /// Byte offsets for the `compact_legacy_84_coordinate_roster_curve` record.
@@ -1095,20 +944,12 @@ pub(crate) mod compact_legacy_68_profile_variant_curve {
 pub(crate) mod compact_legacy_90_geometry_line {
     /// Record length in bytes. Spec §2.
     pub(crate) const LEN: usize = 90;
-    /// Offset of `geometry_locus` (`bytes[4]`). Spec §2.
-    pub(crate) const GEOMETRY_LOCUS: usize = 19;
-    /// Offset of `role` (`u16`, little-endian). Spec §2.
-    pub(crate) const ROLE: usize = 23;
     /// Offset of `state` (`u16`, little-endian). Spec §2.
     pub(crate) const STATE: usize = 25;
     /// Offset of `endpoint_first` (`u16`, little-endian). Spec §2.
     pub(crate) const ENDPOINT_FIRST: usize = 42;
     /// Offset of `endpoint_second` (`u16`, little-endian). Spec §2.
     pub(crate) const ENDPOINT_SECOND: usize = 44;
-    /// Offset of `selector_value` (`u32`, little-endian). Spec §2.
-    pub(crate) const SELECTOR_VALUE: usize = 46;
-    /// Offset of `signed_selector` (`f64`, little-endian). Spec §2.
-    pub(crate) const SIGNED_SELECTOR: usize = 50;
     /// Offset of `tail_value` (`u32`, little-endian). Spec §2.
     pub(crate) const TAIL_VALUE: usize = 58;
     /// Offset of `sentinel_cells` (`i32[4]`, little-endian). Spec §2.
@@ -1227,8 +1068,6 @@ pub(crate) mod compact_legacy_code_two_profile_point {
 pub(crate) mod compact_legacy_terminal_diameter_circle {
     /// Record length in bytes. Spec §2.
     pub(crate) const LEN: usize = 121;
-    /// Offset of `geometry_locus` (`bytes[4]`). Spec §2.
-    pub(crate) const GEOMETRY_LOCUS: usize = 19;
     /// Offset of `state` (`u16`, little-endian). Spec §2.
     pub(crate) const STATE: usize = 25;
     /// Offset of `zero_selector_prefix` (`bytes[4]`). Spec §2.
@@ -1241,8 +1080,6 @@ pub(crate) mod compact_legacy_terminal_diameter_circle {
     pub(crate) const RADIAL_SENTINEL: usize = 44;
     /// Offset of `selector_value` (`u32`, little-endian). Spec §2.
     pub(crate) const SELECTOR_VALUE: usize = 46;
-    /// Offset of `signed_selector` (`f64`, little-endian). Spec §2.
-    pub(crate) const SIGNED_SELECTOR: usize = 50;
     /// Offset of `zero_trailer` (`bytes[44]`). Spec §2.
     pub(crate) const ZERO_TRAILER: usize = 58;
     /// Offset of `terminal_state` (`u16`, little-endian). Spec §2.
@@ -1271,26 +1108,14 @@ pub(crate) mod current_geometry_locus_arc_handle_point {
     pub(crate) const SHARED_SELECTOR: usize = 13;
     /// Offset of `native_kind` (`u32`, little-endian). Spec §2.
     pub(crate) const NATIVE_KIND: usize = 17;
-    /// Stated value of `native_kind` (`u32`). Spec §2.
-    pub(crate) const NATIVE_KIND_VALUE: u32 = 0x0000_0000;
     /// Offset of `zero_locus_prefix` (`bytes[2]`). Spec §2.
     pub(crate) const ZERO_LOCUS_PREFIX: usize = 21;
     /// Offset of `geometry_locus` (`bytes[4]`). Spec §2.
     pub(crate) const GEOMETRY_LOCUS: usize = 23;
-    /// Offset of `role` (`u16`, little-endian). Spec §2.
-    pub(crate) const ROLE: usize = 27;
-    /// Stated value of `role` (`u16`). Spec §2.
-    pub(crate) const ROLE_VALUE: u16 = 0x0001;
-    /// Offset of `zero_state` (`bytes[2]`). Spec §2.
-    pub(crate) const ZERO_STATE: usize = 29;
-    /// Offset of `selector` (`bytes[8]`). Spec §2.
-    pub(crate) const SELECTOR: usize = 31;
     /// Offset of `zero_before_state_value` (`bytes[9]`). Spec §2.
     pub(crate) const ZERO_BEFORE_STATE_VALUE: usize = 39;
     /// Offset of `state_value` (`f64`, little-endian). Spec §2.
     pub(crate) const STATE_VALUE: usize = 48;
-    /// Stated value of `state_value` (`f64`). Spec §2.
-    pub(crate) const STATE_VALUE_VALUE: f64 = 1.0;
     /// Offset of `zero_before_coordinate` (`bytes[8]`). Spec §2.
     pub(crate) const ZERO_BEFORE_COORDINATE: usize = 56;
     /// Offset of `coordinate_tag` (`bytes[2]`). Spec §2.
@@ -2851,8 +2676,6 @@ pub(crate) mod current_indexed_spatial_xyz_point_prefix {
     pub(crate) const SENTINEL: usize = 13;
     /// Offset of `native_kind` (`u32`, little-endian). Spec §2.
     pub(crate) const NATIVE_KIND: usize = 17;
-    /// Offset of `profile_locus` (`bytes[4]`). Spec §2.
-    pub(crate) const PROFILE_LOCUS: usize = 23;
     /// Offset of `profile_role` (`u16`, little-endian). Spec §2.
     pub(crate) const PROFILE_ROLE: usize = 27;
     /// Offset of `selector` (`bytes[8]`). Spec §2.

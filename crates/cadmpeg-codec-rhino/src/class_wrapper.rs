@@ -9,8 +9,9 @@ use crate::chunks::{
     FramingError,
 };
 use crate::layout::class_uuid_chunk_body as class_uuid_body;
-use crate::loss::Diagnostics;
+use crate::loss::{Diagnostics, RhinoLossCode};
 use crate::wire::{uuid, Uuid, ANONYMOUS};
+use cadmpeg_ir::report::loss::LossNote;
 
 const OPENNURBS_CLASS: u32 = 0x0002_7ffa;
 pub(crate) const CLASS_USERDATA: u32 = 0x0002_7ffd;
@@ -162,6 +163,22 @@ pub(crate) fn userdata_records<D: Userdata>(
                 }
         })
         .map(|(record, _, _)| record)
+}
+
+/// The loss of an object that holds more than one user-data record of a class,
+/// of which the reader uses the one that `winner` names.
+pub(crate) fn repeated_userdata(
+    descriptors: &[UserdataDescriptor],
+    class_uuid: Uuid,
+    object: impl std::fmt::Display,
+    winner: &str,
+) -> Option<LossNote> {
+    let count = userdata_records(descriptors, class_uuid, class_uuid, UserdataSource::Any).count();
+    (count > 1).then(|| {
+        RhinoLossCode::DuplicateRecordResolved.note(format_args!(
+            "{object} has {count} matching userdata records; {winner}"
+        ))
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

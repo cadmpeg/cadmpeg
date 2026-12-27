@@ -26,7 +26,7 @@ use super::direct_face::{
     DesignOffsetFacesOperation, DesignShellOperation, DesignThickenOperation,
 };
 use super::emboss::DesignEmbossConstruction;
-use super::extrude::limit_face::DesignExtrudeLimitFace;
+use super::extrude::limit_face::{DesignExtrudeLimitFace, DesignExtrudeLimitVertex};
 use super::extrude::opposed_normal::DesignExtrudeOpposedNormal;
 use super::extrude::profile_places::DesignProfilePlaces;
 use super::extrude::{
@@ -2280,6 +2280,7 @@ fn extrude_scope_is_absent(extrude: Option<&DesignExtrudeScope>) -> bool {
                 && extrude.extrude_native_profiles.is_none()
                 && extrude.join_consumed_bodies.is_none()
                 && extrude.extrude_limit_faces.is_empty()
+                && extrude.extrude_limit_vertices.is_empty()
                 && extrude.extrude_opposed_normal.is_none()
                 && extrude.extrude_profile_places.is_empty()
                 && extrude.extrude_profile_faces.is_empty()
@@ -2378,6 +2379,9 @@ pub struct DesignExtrudeScope {
     /// The faces of other components that end sides of the Extrude.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extrude_limit_faces: Vec<DesignExtrudeLimitFace>,
+    /// The vertices of other occurrences that end sides of the Extrude.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extrude_limit_vertices: Vec<DesignExtrudeLimitVertex>,
     /// The stored profile normal, where the Sketch has the opposite z axis.
     #[serde(
         default,
@@ -4525,33 +4529,6 @@ impl DesignParameterScope {
             .take(index_from_u32(ordinal))
             .any(|record| self.unclosed_construction_operand_groups.contains(record))
     }
-    pub fn names_owner(&self, owner: &crate::records::parameters::DesignParameterOwner) -> bool {
-        self.record_index == owner.scope_record_index()
-            && self
-                .reference_members
-                .values()
-                .any(|record_index| *record_index == owner.record_index())
-    }
-    pub fn owners_at<'s, 'a: 's>(
-        &'s self,
-        record_index: u32,
-        owners: &'a [crate::records::parameters::DesignParameterOwner],
-    ) -> impl Iterator<Item = &'a crate::records::parameters::DesignParameterOwner> + 's {
-        let stream = crate::ids::native_stream(&self.id);
-        let scope_record_index = self.record_index;
-        owners.iter().filter(move |owner| {
-            owner.record_index() == record_index
-                && owner.scope_record_index() == scope_record_index
-                && crate::ids::native_stream(owner.id()) == stream
-        })
-    }
-    pub fn sole_owner_at<'a>(
-        &self,
-        record_index: u32,
-        owners: &'a [crate::records::parameters::DesignParameterOwner],
-    ) -> Option<&'a crate::records::parameters::DesignParameterOwner> {
-        super::scope_layout::sole(self.owners_at(record_index, owners))
-    }
     pub fn payload(&self) -> &DesignScopePayload {
         &self.payload
     }
@@ -5143,6 +5120,11 @@ impl DesignParameterScope {
     pub fn extrude_limit_faces(&self) -> &[DesignExtrudeLimitFace] {
         self.extrude()
             .map_or(&[], |extrude| extrude.extrude_limit_faces.as_slice())
+    }
+
+    pub fn extrude_limit_vertices(&self) -> &[DesignExtrudeLimitVertex] {
+        self.extrude()
+            .map_or(&[], |extrude| extrude.extrude_limit_vertices.as_slice())
     }
 
     pub fn extrude_opposed_normal(&self) -> Option<DesignExtrudeOpposedNormal> {

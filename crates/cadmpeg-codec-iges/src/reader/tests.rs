@@ -281,7 +281,7 @@ fn an_invalid_projection_keeps_the_document_and_names_each_finding() {
     })
     .expect("validation runs");
 
-    let errors = cadmpeg_ir::validate_neutral(&ir)
+    let errors = cadmpeg_check::validate::validate_neutral(&ir)
         .expect("validation runs")
         .error_count();
     assert_eq!(

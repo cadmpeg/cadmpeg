@@ -604,6 +604,9 @@ pub(in super::super) fn build_ir(
         &mut transfer_losses,
         &mut source_carriers,
     )?;
+    transfer_losses.extend(
+        super::super::analytic::pcurves::unresolved_pcurve_chart_losses(scan, &source_carriers),
+    );
     let mut given_up = super::super::assembly::give_up_unread_tables(ctx, scan)?;
     super::super::drawing::transfer_drawing(
         ctx,
