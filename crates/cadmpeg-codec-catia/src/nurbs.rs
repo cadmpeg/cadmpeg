@@ -350,13 +350,13 @@ impl LaneRefusals {
 
     pub(crate) fn push_sampled_endpoint_station_inferred(
         &mut self,
-        incidence: usize,
-        map: usize,
+        incidence: impl std::fmt::Display,
+        map: impl std::fmt::Display,
         parameter: f64,
     ) {
         self.notes.push(
             crate::loss::CatiaLossCode::TopologyEndpointStationReadingInferred.note(format!(
-                "For incidence allocation {incidence} and map allocation {map}, interpolated endpoint parameter {parameter} between adjacent native map samples."
+                "For incidence {incidence} and map {map}, interpolated endpoint parameter {parameter} between adjacent native map samples."
             )),
         );
     }

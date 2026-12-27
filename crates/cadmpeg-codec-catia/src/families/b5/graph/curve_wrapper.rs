@@ -12,6 +12,7 @@ use super::{
 };
 use crate::families::b5::parameter_map::{self, SampledParameterMap};
 use crate::families::parameter_map::{interpolated_image, site_image, AffineMap};
+use crate::nurbs::LaneRefusals;
 use crate::wire::bytes::read_f64_array;
 use crate::wire::tokens::counted_refs;
 
@@ -98,19 +99,27 @@ impl SecondParameter {
         }
     }
 
-    fn at(&self, parameter: f64) -> Option<f64> {
-        let value = match &self.map {
-            ParameterMap::Affine(map) => map.preimage(parameter),
-            ParameterMap::Sampled(pairs) => site_image(pairs.iter().copied(), parameter)
-                .or_else(|| interpolated_image(pairs.iter().copied(), parameter))?,
+    /// The second parameter at `parameter`, and whether it lies between two
+    /// stored sites.
+    fn at(&self, parameter: f64) -> Option<(f64, bool)> {
+        let (value, interpolated) = match &self.map {
+            ParameterMap::Affine(map) => (map.preimage(parameter), false),
+            ParameterMap::Sampled(pairs) => {
+                let pairs = || pairs.iter().copied();
+                match site_image(pairs(), parameter) {
+                    Some(image) => (image, false),
+                    None => (interpolated_image(pairs(), parameter)?, true),
+                }
+            }
         };
         let [lower, upper] = self.range;
         let nearest = value.clamp(lower, upper);
-        Some(if (value - nearest).abs() <= self.tolerance {
+        let value = if (value - nearest).abs() <= self.tolerance {
             nearest
         } else {
             value
-        })
+        };
+        Some((value, interpolated))
     }
 }
 
@@ -142,6 +151,7 @@ pub(super) fn complete_incidences(
     by_id: &HashMap<u32, &B5Record>,
     pcurves: &BTreeMap<u32, B5Pcurve>,
     incidences: &mut BTreeMap<u32, B5ParameterIncidence>,
+    refusal: &mut LaneRefusals,
 ) {
     for edge in edges.values() {
         let Some(wrapper) = by_id
@@ -192,11 +202,17 @@ pub(super) fn complete_incidences(
                         wrapper.first,
                         (station.parameter, station.control),
                     )?;
-                    first_arc_lane(
-                        *second,
-                        pcurves.get(second),
-                        FiniteReal::new(map.at(parameter.get())?)?,
-                    )
+                    let (image, interpolated) = map.at(parameter.get())?;
+                    let lane =
+                        first_arc_lane(*second, pcurves.get(second), FiniteReal::new(image)?)?;
+                    if interpolated {
+                        refusal.push_sampled_endpoint_station_inferred(
+                            format_args!("object {incidence}"),
+                            format_args!("object {}", edge.support),
+                            image,
+                        );
+                    }
+                    Some(lane)
                 });
             if first_lane.is_none() {
                 lanes.push(station);
@@ -224,7 +240,13 @@ fn first_arc_lane(
 
 #[cfg(test)]
 mod tests {
-    use super::{B5Record, CurveWrapper};
+    use super::{
+        complete_incidences, B5Edge, B5IncidenceLane, B5ParameterIncidence, B5Record, CurveWrapper,
+    };
+    use crate::families::b5::graph::B5EdgeTerminalControl;
+    use crate::nurbs::LaneRefusals;
+    use cadmpeg_ir::scalar::FiniteReal;
+    use std::collections::{BTreeMap, HashMap};
 
     fn sampled(co: [f64; 3], active: [f64; 2], repeated_fit: f64, terminal: u8) -> Vec<u8> {
         let mut scalars = vec![0x82, 0x81, 0x82, 0x81, 0x15];
@@ -269,5 +291,54 @@ mod tests {
             .map(|scalars| admitted(&scalars)),
             [false; 5]
         );
+    }
+
+    #[test]
+    fn a_station_between_two_sites_of_the_map_is_reported() {
+        let number = |value| FiniteReal::new(value).expect("finite");
+        let wrapper = B5Record {
+            offset: 0,
+            family: 0xb5,
+            class: 0x25,
+            object_id: 40,
+            payload: sampled([0.0, 1.0, 4.0], [0.0, 2.0], 0.01, 1),
+        };
+        let edge = B5Edge {
+            object_id: 30,
+            support: 40,
+            vertices: [60, 61],
+            parameter_incidences: [50, 51],
+            terminal_control: B5EdgeTerminalControl::Control01,
+        };
+        let mut incidences = [(50, 1.5), (51, 2.0)]
+            .map(|(object_id, parameter)| {
+                let lanes = vec![B5IncidenceLane {
+                    curve: 40,
+                    parameter: number(parameter),
+                    control: 1,
+                }];
+                (object_id, B5ParameterIncidence { object_id, lanes })
+            })
+            .into();
+        let mut refusal = LaneRefusals::new();
+        complete_incidences(
+            &BTreeMap::from([(30, edge)]),
+            &HashMap::from([(40, &wrapper)]),
+            &BTreeMap::new(),
+            &mut incidences,
+            &mut refusal,
+        );
+        let second = |incidence: u32| {
+            let lanes = &incidences[&incidence].lanes;
+            lanes.last().map(|lane| (lane.curve, lane.parameter.get()))
+        };
+        assert_eq!([50, 51].map(second), [Some((2, 2.5)), Some((2, 4.0))]);
+        let notes = refusal.take_notes();
+        assert_eq!(notes.len(), 1);
+        assert_eq!(
+            notes[0].code,
+            crate::loss::CatiaLossCode::TopologyEndpointStationReadingInferred.kind()
+        );
+        assert!(notes[0].message.contains("object 50"));
     }
 }

@@ -257,7 +257,11 @@ impl<'a, F: Fn(usize, AllocationReference) -> Option<usize>> StationLookup<'a, F
             return None;
         };
         let parameter = interpolated_image(samples.pairs(), t)?;
-        refusal.push_sampled_endpoint_station_inferred(incidence, map, parameter);
+        refusal.push_sampled_endpoint_station_inferred(
+            format_args!("allocation {incidence}"),
+            format_args!("allocation {map}"),
+            parameter,
+        );
         Some(parameter)
     }
 
