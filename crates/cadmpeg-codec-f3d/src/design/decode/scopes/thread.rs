@@ -6,9 +6,10 @@ use crate::layout::marked_thread_hole_companion_flags as marked_flags;
 use crate::layout::thread_construction_scalars as scalars;
 use crate::layout::thread_direct_scope_prefix as direct_prefix;
 use crate::layout::thread_hole_companion_tail as companion_tail;
-use crate::layout::thread_owner_marked_scope_prefix as owner_prefix;
 use cadmpeg_core::decode::View;
-use cadmpeg_f3d_native::bytes::{lp_utf16_bounded, take_reference, Reference};
+use cadmpeg_f3d_native::bytes::{
+    empty_prologue_end, lp_utf16_bounded, take_reference, zeros_in, Reference,
+};
 use cadmpeg_f3d_native::records::feature::scope;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::feature::thread;
@@ -328,17 +329,8 @@ fn table_groups(
 
 /// The angle between the flanks and the offset of the side byte.
 fn thread_prologue(record: &[u8]) -> Option<(thread::DesignThreadAngle, usize)> {
-    let (angle_at, side_at) =
-        if record.get(direct_prefix::ZERO_RUN_10..direct_prefix::ANGLE)? == [0; 10] {
-            (direct_prefix::ANGLE, direct_prefix::SIDE)
-        } else if record.get(owner_prefix::ZERO_RUN_9..owner_prefix::OWNER_MARKER)? == [0; 9]
-            && View::u32_le_at(record, owner_prefix::OWNER_MARKER) == Some(1)
-            && record.get(owner_prefix::SEPARATOR) == Some(&0)
-        {
-            (owner_prefix::ANGLE, owner_prefix::SIDE)
-        } else {
-            return None;
-        };
+    let angle_at = empty_prologue_end(record, 0)?;
+    let side_at = angle_at + (direct_prefix::SIDE - direct_prefix::ANGLE);
     let angle = thread::DesignThreadAngle::new(View::f64_le_at(record, angle_at)?)?;
     Some((angle, side_at))
 }
@@ -522,10 +514,7 @@ fn thread_tail(record: &[u8], record_offset: u64, mut at: usize, hole: bool) -> 
     tail.hand = Some(if right { Hand::Right } else { Hand::Left });
     tail.complete = !unread && !tail.owner_unread;
     at += 1;
-    let zero_block = at
-        .checked_add(GROUP_LIST_ZERO_BLOCK)
-        .and_then(|end| record.get(at..end))
-        .is_some_and(|block| block == [0; GROUP_LIST_ZERO_BLOCK]);
+    let zero_block = zeros_in(record, at..at + GROUP_LIST_ZERO_BLOCK);
     if zero_block {
         at += GROUP_LIST_ZERO_BLOCK;
     } else {

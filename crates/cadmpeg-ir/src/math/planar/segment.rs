@@ -13,6 +13,7 @@ use std::cmp::Ordering;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 const EPS_FULL_TURN: f64 = 1.0e-9;
+const EPS_SWEEP: f64 = 1.0e-12;
 
 /// The error of a crossing in units of the radius, and the depth of a chord
 /// that counts as a tangent in units of the distance from the origin.
@@ -449,7 +450,8 @@ fn gap(a: Point2, b: Point2) -> f64 {
     (a.u - b.u).portable_hypot(a.v - b.v)
 }
 
-pub(crate) fn on_circle(center: Point2, radius: f64, angle: f64) -> Point2 {
+/// The point of the circle at `angle`.
+pub fn on_circle(center: Point2, radius: f64, angle: f64) -> Point2 {
     let (sin, cos) = angle.portable_sin_cos();
     Point2::new(center.u + radius * cos, center.v + radius * sin)
 }
@@ -507,6 +509,27 @@ pub fn angle_in_sweep(angle: f64, start: f64, end: f64, slack: f64) -> bool {
         start - angle
     };
     (from_start + slack).rem_euclid(TAU) <= sweep + 2.0 * slack
+}
+
+/// Whether two parts of circles about one center have a common angle, within
+/// `slack`. A part runs from its first angle to its second, or is the whole
+/// circle where it has none. An arc without a sweep has no angle.
+pub fn sweeps_share_an_angle(
+    first: Option<[f64; 2]>,
+    second: Option<[f64; 2]>,
+    slack: f64,
+) -> bool {
+    let has_sweep =
+        |ends: Option<[f64; 2]>| ends.is_none_or(|[start, end]| (end - start).abs() > EPS_SWEEP);
+    let has_end_of = |ends: Option<[f64; 2]>, other: Option<[f64; 2]>| match (ends, other) {
+        (Some([start, end]), Some(other)) => other
+            .into_iter()
+            .any(|angle| angle_in_sweep(angle, start, end, slack)),
+        _ => true,
+    };
+    has_sweep(first)
+        && has_sweep(second)
+        && (has_end_of(first, second) || has_end_of(second, first))
 }
 
 /// The sweep in `[0, 2π]` of the arc that runs counterclockwise from the angle

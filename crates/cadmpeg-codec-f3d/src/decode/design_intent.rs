@@ -1745,19 +1745,21 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     );
     let profile_work = crate::design::geometry::ProfileGeometryWork::new();
     let sketch_resolution = crate::design::profile_select::SketchProfileResolution {
-        profile_curves: &design.design_profile_curve_selections,
         entities: &prereqs.design_entity_headers,
-        entity_selection_operands: &design.design_entity_selection_operands,
-        placements: &design.design_sketch_placements,
-        curve_identities: &design.sketch_curve_identities,
-        sketches: &sketches.planar,
-        sketch_entities: &sketches.entities,
-        spatial_sketches: &sketches.spatial,
-        spatial_sketch_entities: &sketches.spatial_entities,
         histories: &design.asm_histories,
         scope_histories: &scope_histories,
         linear_tolerance: geometry.tolerances.linear.get(),
         angular_tolerance: geometry.tolerances.angular.get(),
+        paths: crate::design::profile_select::EntitySelectionPathResolution {
+            profile_curves: &design.design_profile_curve_selections,
+            operands: &design.design_entity_selection_operands,
+            placements: &design.design_sketch_placements,
+            curve_identities: &design.sketch_curve_identities,
+            sketches: &sketches.planar,
+            sketch_entities: &sketches.entities,
+            spatial_sketches: &sketches.spatial,
+            spatial_sketch_entities: &sketches.spatial_entities,
+        },
     };
     let bound = crate::design::profile_select::bind_sketch_selections_parallel(
         ctx,
@@ -1897,15 +1899,17 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
                 members: &design.design_extrude_selection_members,
                 sketches: &sketches.planar,
                 curve_resolution: &crate::design::profile_select::SketchCurveSelectionResolution {
-                    profile_curves: &design.design_profile_curve_selections,
                     groups: &design.design_construction_operand_groups,
-                    operands: &design.design_entity_selection_operands,
-                    placements: &design.design_sketch_placements,
-                    curve_identities: &design.sketch_curve_identities,
-                    sketches: &sketches.planar,
-                    sketch_entities: &sketches.entities,
-                    spatial_sketches: &sketches.spatial,
-                    spatial_sketch_entities: &sketches.spatial_entities,
+                    paths: crate::design::profile_select::EntitySelectionPathResolution {
+                        profile_curves: &design.design_profile_curve_selections,
+                        operands: &design.design_entity_selection_operands,
+                        placements: &design.design_sketch_placements,
+                        curve_identities: &design.sketch_curve_identities,
+                        sketches: &sketches.planar,
+                        sketch_entities: &sketches.entities,
+                        spatial_sketches: &sketches.spatial,
+                        spatial_sketch_entities: &sketches.spatial_entities,
+                    },
                 },
                 resolution: crate::design::profile_select::ExtrudeProfileResolution {
                     entities: &sketches.entities,
