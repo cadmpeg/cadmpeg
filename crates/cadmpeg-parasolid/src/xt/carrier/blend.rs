@@ -2257,7 +2257,7 @@ fn blend_surface_frame_with_index_and_budget_and_options(
     Ok(blend_section_frame_with_index_and_budget_and_options(
         index,
         surface,
-        u,
+        (u, SectionOrder::OfBlend),
         depth,
         allow_offset_contact,
         contact_seeds,
@@ -2278,7 +2278,7 @@ fn blend_section_start_with_index_and_budget(
         if let Some((_, start)) = blend_section_frame_with_index_and_budget_and_options(
             index,
             surface,
-            u,
+            (u, SectionOrder::OfBlend),
             depth,
             allow_offset_contact,
             &mut contact_seeds,
@@ -2287,11 +2287,33 @@ fn blend_section_start_with_index_and_budget(
             return Ok(start);
         }
     }
+    let settled = settled_section_start(index, surface, depth, geometry_budget)?;
+    let mut cache = geometry_budget.blend_frame_cache().borrow_mut();
+    if let Some(start) = settled {
+        cache.note_section_order_read(surface, start);
+    }
+    Ok(settled
+        .or_else(|| cache.section_start(surface))
+        .unwrap_or_else(|| {
+            cache
+                .section_orders_assumed
+                .insert(surface.as_str().to_owned());
+            0
+        }))
+}
+
+/// The rail order of a blend that its sections state together.
+fn settled_section_start(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    surface: &SurfaceId,
+    depth: usize,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<Option<usize>, cadmpeg_core::decode::ResourceLimit> {
     let settled = geometry_budget
         .blend_frame_cache()
         .borrow_mut()
         .settled_section_start(surface);
-    let settled = match settled {
+    Ok(match settled {
         Some(SettledRailOrder::Read(start)) => Some(start),
         Some(SettledRailOrder::Unread) => None,
         None => {
@@ -2305,19 +2327,7 @@ fn blend_section_start_with_index_and_budget(
                 );
             settled
         }
-    };
-    let mut cache = geometry_budget.blend_frame_cache().borrow_mut();
-    if let Some(start) = settled {
-        cache.note_section_order_read(surface, start);
-    }
-    Ok(settled
-        .or_else(|| cache.section_start(surface))
-        .unwrap_or_else(|| {
-            cache
-                .section_orders_assumed
-                .insert(surface.as_str().to_owned());
-            0
-        }))
+    })
 }
 
 pub(super) fn blend_support_section_boundary_with_index_and_budget(
@@ -2335,10 +2345,22 @@ fn section_start_support(first: Vector3, second: Vector3, tangent: Vector3) -> u
     usize::from(first.cross(second).dot(tangent) > 0.0)
 }
 
+/// Which contacts decide the support of the first rail of a section.
+#[derive(Clone, Copy)]
+enum SectionOrder {
+    /// The contacts of the section.
+    OfContacts,
+    /// The contacts solved from the supports, where the solve has them.
+    OfSolvedContacts,
+    /// The contacts of the section, or, where the solved ones disagree with
+    /// them, the rail order of the blend.
+    OfBlend,
+}
+
 fn blend_section_frame_with_index_and_budget_and_options(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     surface: &SurfaceId,
-    u: f64,
+    (u, order): (f64, SectionOrder),
     depth: usize,
     allow_offset_contact: bool,
     contact_seeds: &mut BlendContactSeedCache,
@@ -2402,7 +2424,16 @@ fn blend_section_frame_with_index_and_budget_and_options(
         let [Some(first), Some(second)] = directions else {
             return Ok(None);
         };
-        let start = section_start_support(first.rail, second.rail, *tangent.as_raw());
+        let of_contacts = section_start_support(first.contact, second.contact, *tangent.as_raw());
+        let of_solved = section_start_support(first.solved, second.solved, *tangent.as_raw());
+        let start = match order {
+            SectionOrder::OfSolvedContacts => of_solved,
+            SectionOrder::OfBlend if of_solved != of_contacts => {
+                settled_section_start(index, surface, depth, geometry_budget)?
+                    .unwrap_or(of_contacts)
+            }
+            SectionOrder::OfBlend | SectionOrder::OfContacts => of_contacts,
+        };
         let (first, second) = if start == 0 {
             (first.contact, second.contact)
         } else {
@@ -2447,11 +2478,11 @@ struct BallContactQuery<'inputs> {
 /// The directions from a ball centre to its contact with one support.
 struct SectionContact {
     contact: Vector3,
-    /// The direction that decides which support has the first rail. A row of a
-    /// coarse spine lies off the ball, and beside the point where the two rails
-    /// meet it can lie beyond the other contact. The contact solved from the
-    /// support decides there, where it exists.
-    rail: Vector3,
+    /// The contact solved from the support, where a row of a coarse spine
+    /// gives `contact` off the ball and the solve has a contact. Beside the
+    /// point where the two rails meet, such a row can lie beyond the contact
+    /// with the other support.
+    solved: Vector3,
 }
 
 fn section_contact_with_index_and_budget(
@@ -2467,7 +2498,7 @@ fn section_contact_with_index_and_budget(
     };
     let both = |direction| SectionContact {
         contact: direction,
-        rail: direction,
+        solved: direction,
     };
     let spine_lane = spine_contact_point_with_index_and_budget_and_options(
         index,
@@ -2496,7 +2527,7 @@ fn section_contact_with_index_and_budget(
     if touches_ball(index, query.spine, (query.center, query.radius), point) {
         return Ok(unit(point).map(|contact| SectionContact {
             contact,
-            rail: solved.unwrap_or(contact),
+            solved: solved.unwrap_or(contact),
         }));
     }
     Ok(solved.or_else(|| unit(point)).map(both))
@@ -5229,7 +5260,7 @@ const RAIL_ORDER_STATIONS: usize = 8;
 fn blend_rail_start_with_index_and_budget(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     surface: &SurfaceId,
-    stations: &[f64],
+    (stations, order): (&[f64], SectionOrder),
     depth: usize,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<usize>, cadmpeg_core::decode::ResourceLimit> {
@@ -5241,7 +5272,7 @@ fn blend_rail_start_with_index_and_budget(
             if let Some((_, start)) = blend_section_frame_with_index_and_budget_and_options(
                 index,
                 surface,
-                *station,
+                (*station, order),
                 depth,
                 allow_offset_contact,
                 &mut contact_seeds,
@@ -5285,13 +5316,27 @@ fn blend_rail_start_at_points(
             stations.push(station);
         }
     }
-    let start =
-        blend_rail_start_with_index_and_budget(index, surface, &stations, depth, &geometry_budget)?;
+    let start = blend_rail_start_with_index_and_budget(
+        index,
+        surface,
+        (&stations, SectionOrder::OfContacts),
+        depth,
+        &geometry_budget,
+    )?;
     if start.is_some() {
         return Ok(start);
     }
     let nodes = coarse_spine_nodes_between(index, spine, &stations);
-    blend_rail_start_with_index_and_budget(index, surface, &nodes, depth, &geometry_budget)
+    // The frame cache of a budget holds one order per section.
+    let geometry_budget =
+        GeometryWorkBudget::from_context(ctx, super::geometry_work::MAX_ADAPTIVE_GEOMETRY_WORK);
+    blend_rail_start_with_index_and_budget(
+        index,
+        surface,
+        (&nodes, SectionOrder::OfSolvedContacts),
+        depth,
+        &geometry_budget,
+    )
 }
 
 /// The nodes of a spine between the outermost of `stations`, where the spine

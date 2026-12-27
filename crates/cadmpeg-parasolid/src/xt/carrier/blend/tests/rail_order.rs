@@ -588,6 +588,27 @@ fn a_coarse_spine_states_the_rail_order_at_its_nodes_where_its_sections_disagree
     });
 }
 
+#[test]
+fn a_section_whose_row_disagrees_with_the_solved_contact_takes_the_rail_order_of_its_blend() {
+    crate::test_support::with_decode_context(|ctx| {
+        let ir = blend_on_a_coarse_spine();
+        let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+        let budget = super::super::GeometryWorkBudget::from_context(
+            ctx,
+            super::super::MAX_ADAPTIVE_GEOMETRY_WORK,
+        );
+        let boundary = super::super::blend_support_section_boundary_with_index_and_budget(
+            &index,
+            &id!(SurfaceId, "blend"),
+            0,
+            1.0,
+            &budget,
+        )
+        .unwrap();
+        assert_eq!(boundary, 0.0);
+    });
+}
+
 fn rail_pcurve(s: f64) -> cadmpeg_ir::geometry::pcurve::PcurveGeometry {
     row_pcurve([s, s])
 }
