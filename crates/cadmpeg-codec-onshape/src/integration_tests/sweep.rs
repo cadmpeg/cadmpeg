@@ -101,16 +101,28 @@ fn plain_sweep_resolves_profile_path_order_and_dependencies() {
 }
 
 #[test]
-fn unsupported_sweep_options_retain_native_with_named_loss() {
-    for (key, value) in [
-        ("profileControl", json!("LOCK_FACES")),
-        ("profileControl", json!("LOCK_DIRECTION")),
-        ("bodyType", json!("SURFACE")),
-        ("hasTwist", json!(true)),
-        ("hasScale", json!(true)),
-        ("extendToFullPath", json!(true)),
-        ("trimEnds", json!(true)),
-        ("unlistedControl", json!(false)),
+fn each_sweep_option_without_a_typed_form_charges_a_loss_that_names_it() {
+    let refused = "sweep.not-supported";
+    let unread = "history.parameter-not-projected";
+    for (key, value, code, named) in [
+        ("profileControl", json!("LOCK_FACES"), refused, "lockFaces"),
+        (
+            "profileControl",
+            json!("LOCK_DIRECTION"),
+            refused,
+            "lockDirectionQuery",
+        ),
+        ("bodyType", json!("SURFACE"), refused, "bodyType"),
+        ("hasTwist", json!(true), unread, "hasTwist"),
+        (
+            "hasScale",
+            json!(true),
+            "history.design-operation-unresolved",
+            "scaleFactor",
+        ),
+        ("extendToFullPath", json!(true), unread, "extendToFullPath"),
+        ("trimEnds", json!(true), unread, "trimEnds"),
+        ("unlistedControl", json!(false), unread, "unlistedControl"),
     ] {
         let bytes = review::edit(&sweep_bundle("NEW", Some("NONE")), |path, source| {
             if path.ends_with("/features.json") {
@@ -131,8 +143,9 @@ fn unsupported_sweep_options_retain_native_with_named_loss() {
                 .report()
                 .losses
                 .iter()
-                .any(|loss| loss.code.to_string() == "onshape/sweep.not-supported"),
-            "{key}"
+                .any(|loss| loss.code.local_code() == code && loss.message.contains(named)),
+            "{key}: {:?}",
+            result.report().losses
         );
         review::validate(result);
     }
@@ -179,7 +192,7 @@ fn malformed_sweep_parameters_retain_native_with_history_loss() {
 }
 
 #[test]
-fn sweep_lock_queries_retain_native_with_named_loss() {
+fn a_sweep_lock_query_that_no_control_uses_is_named() {
     for key in ["lockFaces", "lockDirectionQuery"] {
         let bytes = review::edit(&sweep_bundle("NEW", Some("NONE")), |path, source| {
             if path.ends_with("/features.json") {
@@ -194,9 +207,12 @@ fn sweep_lock_queries_retain_native_with_named_loss() {
             }
         });
         let result = review::decode(&bytes);
-        assert!(result.report().losses.iter().any(|l| l.code.to_string()
-            == "onshape/sweep.not-supported"
-            && l.message.contains(key)));
+        assert!(result
+            .report()
+            .losses
+            .iter()
+            .any(|l| l.code.local_code() == "history.parameter-not-projected"
+                && l.message.contains(key)));
         review::validate(result);
     }
 }

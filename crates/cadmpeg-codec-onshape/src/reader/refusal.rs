@@ -8,9 +8,6 @@ pub(crate) enum Control {
     Draft,
     SecondDirection,
     SecondDirectionDraft,
-    SweepBoolean,
-    SweepProfile,
-    SweepScale,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,7 +19,6 @@ pub(crate) enum Cause {
     BodyFaceProfile,
     Axis,
     State,
-    SweepOperands,
     BooleanBodies,
     PathBudget,
     NegativeAngle,

@@ -81,9 +81,7 @@ pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
             .axis(source.record, "axis")?;
         source.usage.account(&["axis"]);
         let angle = source.quantity("angle", Angle::new)?;
-        features::parameter(source.record, "equalSpace")
-            .map_err(|_| super::Refusal::form("equalSpace is absent"))?;
-        let equal = source.flag("equalSpace")?;
+        let equal = source.required_flag("equalSpace")?;
         let count = count(source, "instanceCount")?;
         if source.flag("isCentered")? {
             return Err(super::Refusal::form(

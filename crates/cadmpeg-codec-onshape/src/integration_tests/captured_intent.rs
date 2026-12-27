@@ -645,7 +645,7 @@ fn local_variable_tables_and_studio_references_and_timeline_barriers() {
         err.report()
             .losses
             .iter()
-            .any(|l| OnshapeLossCode::ExternalReferenceMismatch.matches(l)),
+            .any(|l| l.code.local_code() == "history.variable-table-mismatch"),
         "{:?}",
         err.report().losses
     );
@@ -693,12 +693,12 @@ fn variables(result: &cadmpeg_ir::codec::DecodeResult) -> Vec<(String, Option<u3
     variables
 }
 
-fn losses(result: &cadmpeg_ir::codec::DecodeResult, code: OnshapeLossCode) -> Vec<&str> {
+fn losses<'r>(result: &'r cadmpeg_ir::codec::DecodeResult, code: &str) -> Vec<&'r str> {
     result
         .report()
         .losses
         .iter()
-        .filter(|loss| code.matches(loss))
+        .filter(|loss| loss.code.local_code() == code)
         .map(|loss| loss.message.as_str())
         .collect()
 }
@@ -723,7 +723,7 @@ fn a_table_row_that_does_not_read_costs_only_that_variable() {
         .collect();
     assert_eq!(names, ["local_a", "local_b", "studio_a", "studio_b"]);
     assert_eq!(variables(&result)[1].1, Some(6));
-    let malformed = losses(&result, OnshapeLossCode::RecordMalformed);
+    let malformed = losses(&result, "record.malformed");
     for prefix in ["local", "studio"] {
         for row in ["text", "flag", "list", "other"] {
             let subject = format!("subject: {prefix}_{row}");
@@ -766,19 +766,19 @@ fn a_named_studio_variable_that_the_table_does_not_list_is_reported() {
         ))
     };
     let listed = decode(&["a"]);
-    assert!(losses(&listed, OnshapeLossCode::ExternalMemberMissing).is_empty());
+    assert!(losses(&listed, "history.variable-table-missing").is_empty());
 
     let partial = decode(&["a", "gone"]);
     assert_eq!(variables(&partial)[0].0, "a");
     assert_eq!(variables(&partial).len(), 1);
-    let missing = losses(&partial, OnshapeLossCode::ExternalMemberMissing);
+    let missing = losses(&partial, "history.variable-table-missing");
     assert_eq!(missing.len(), 1, "{missing:?}");
     assert!(missing[0].ends_with("subject: gone"), "{missing:?}");
     review::validate(partial);
 
     let none = decode(&["gone"]);
     assert!(variables(&none).is_empty());
-    let missing = losses(&none, OnshapeLossCode::ExternalMemberMissing);
+    let missing = losses(&none, "history.variable-table-missing");
     assert_eq!(missing.len(), 2, "{missing:?}");
     assert!(
         missing[1].contains("binds none of its variables: gone"),
@@ -793,18 +793,15 @@ fn a_later_reference_binds_a_name_that_an_earlier_one_refuses() {
         |name: &str, kind: &str, value: f64| json!({"name": name, "type": kind, "value": value});
     let kept = row("kept", "LENGTH", 0.001);
     for (earlier, code) in [
-        (json!([kept]), OnshapeLossCode::ExternalMemberMissing),
-        (
-            json!([kept, row("gone", "MASS", 1.0)]),
-            OnshapeLossCode::RecordMalformed,
-        ),
+        (json!([kept]), "history.variable-table-missing"),
+        (json!([kept, row("gone", "MASS", 1.0)]), "record.malformed"),
         (
             json!([
                 kept,
                 row("gone", "LENGTH", 0.003),
                 row("gone", "LENGTH", 0.004)
             ]),
-            OnshapeLossCode::VariableAmbiguous,
+            "history.variable-ambiguous",
         ),
     ] {
         let bytes = edit_members(&fixture("plate-fillet"), |members| {
@@ -904,7 +901,7 @@ fn an_assigned_variable_keeps_the_table_row_that_does_not_read() {
         }
     });
     let result = review::decode(&bytes);
-    let malformed = losses(&result, OnshapeLossCode::RecordMalformed);
+    let malformed = losses(&result, "record.malformed");
     assert_eq!(malformed.len(), 1, "{malformed:?}");
     assert_eq!(
         variables(&result),
@@ -1410,7 +1407,7 @@ fn a_part_of_a_studio_without_names_selects_no_variable() {
     );
     let result = review::decode(&bytes);
     assert_eq!(variables(&result), []);
-    let malformed = losses(&result, OnshapeLossCode::RecordMalformed);
+    let malformed = losses(&result, "record.malformed");
     assert_eq!(malformed.len(), 1, "{malformed:?}");
     assert!(malformed[0].contains("variableNames"), "{malformed:?}");
     review::validate(result);
@@ -1434,7 +1431,7 @@ fn an_unreadable_studio_variable_name_is_reported_beside_the_named_ones() {
         );
         let result = review::decode(&bytes);
         assert_eq!(variables(&result).len(), 1);
-        let malformed = losses(&result, OnshapeLossCode::RecordMalformed);
+        let malformed = losses(&result, "record.malformed");
         assert_eq!(malformed.len(), 1, "{malformed:?}");
         assert!(malformed[0].contains("entry 1"), "{malformed:?}");
         review::validate(result);
@@ -1451,7 +1448,7 @@ fn a_reference_that_binds_nothing_names_a_few_variables_and_counts_the_rest() {
         &json!({"variables":rows}),
         None,
     ));
-    let malformed = losses(&result, OnshapeLossCode::RecordMalformed);
+    let malformed = losses(&result, "record.malformed");
     let whole: Vec<_> = malformed
         .iter()
         .filter(|loss| loss.contains("binds none"))
