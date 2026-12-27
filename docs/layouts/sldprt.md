@@ -4154,7 +4154,7 @@ Native ZIP EOCD header, including substituted signature. Its count and both dire
 Spec §8 · layout: byte offsets · size: 6 B
 
 Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/carchive/declaration.rs`
+- `crates/cadmpeg-codec-sldprt/src/declaration.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
