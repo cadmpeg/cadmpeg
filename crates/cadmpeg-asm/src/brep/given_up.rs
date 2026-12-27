@@ -319,27 +319,15 @@ pub(super) fn face_children<'g>(
     children.reach(face.ref_at(7), |k| {
         k.is_analytic_surface() || k == RecordKind::Spline
     });
-    let mut next_loop = face.ref_at(4);
-    while let Some(loop_index) = next_loop {
-        let Some(lp) = children
-            .owned(loop_index, |k| k == RecordKind::Loop)
-            .filter(|lp| lp.ref_at(5) == Some(face_index))
-        else {
-            break;
-        };
-        if !children.first_reach(loop_index, lp) {
-            break;
-        }
-        let mut next_coedge = lp.ref_at(4);
-        while let Some(coedge_index) = next_coedge {
-            let Some(coedge) = children
-                .owned(coedge_index, RecordKind::is_coedge)
-                .filter(|coedge| coedge.ref_at(8) == Some(loop_index))
-            else {
-                break;
-            };
+    let Ok(()) = super::topology::walk_face_coedges::<std::convert::Infallible>(
+        face_index,
+        face,
+        |idx| graph.record(idx),
+        |idx| graph.kind(idx),
+        |loop_index, lp| Ok(children.first_reach(loop_index, lp)),
+        |coedge_index, coedge| {
             if !children.first_reach(coedge_index, coedge) {
-                break;
+                return Ok(false);
             }
             children.reach(coedge_pcurve_ref(coedge), |k| k == RecordKind::Pcurve);
             if let Some(edge) = children.reach(coedge.ref_at(6), RecordKind::is_edge) {
@@ -352,10 +340,9 @@ pub(super) fn face_children<'g>(
                     }
                 }
             }
-            next_coedge = coedge.ref_at(3);
-        }
-        next_loop = lp.ref_at(3);
-    }
+            Ok(true)
+        },
+    );
     children.reached
 }
 

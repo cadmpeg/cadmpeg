@@ -428,12 +428,12 @@ fn walk_single_face_agrees_with_face_children_on_mismatched_loop_owner() {
         "loop $-1 -1 $-1 $-1 $12 $4 #",
     );
     let brep = decode(&source, DecodePurpose::Model);
-    let loop_9 = brep
-        .loops
-        .iter()
-        .find(|lp| lp.id.as_str() == "f3d:brep:entity#9");
     assert!(
-        loop_9.is_none_or(|lp| lp.face.as_str() != "f3d:brep:entity#3"),
-        "loop 9 claims owner face 4 but was emitted under face 3: {loop_9:?}"
+        !brep
+            .loops
+            .iter()
+            .any(|lp| lp.id.as_str() == "f3d:brep:entity#9"),
+        "loop 9 claims owner face 4 (not face 3) and must not be walked from face 3: {:?}",
+        brep.loops
     );
 }

@@ -4469,13 +4469,17 @@ pub(super) fn emit_loops_dense(
                 continue;
             }
             let face = records[face_pos].as_ref();
+            let face_index = view.indices[face_pos];
             visited.next_epoch();
             let mut loop_ref = face.ref_at(4);
             while let Some(li) = loop_ref {
                 let Some(lp_pos) = view.pos_of(li) else {
                     break;
                 };
-                if !visited.insert(lp_pos) || view.kinds[lp_pos] != RecordKind::Loop {
+                if !visited.insert(lp_pos)
+                    || view.kinds[lp_pos] != RecordKind::Loop
+                    || records[lp_pos].as_ref().ref_at(5) != Some(face_index)
+                {
                     break;
                 }
                 if reach.has(lp_pos, R_LOOP) {

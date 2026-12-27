@@ -1388,77 +1388,69 @@ impl LiveSlotGraph {
         let mut dangling_pcurve_count = 0_usize;
         let mut walk_ordinal = 0_usize;
 
-        let mut loop_ref = face.ref_at(4);
-        while let Some(li) = loop_ref {
-            if self.kind(li) != Some(RecordKind::Loop) || !seen_loops.insert(li) {
-                break;
-            }
-            loops.push(li);
-            let Some(lp_rec) = self.record(li) else {
-                break;
-            };
-            if let Some(first_ce) = lp_rec.ref_at(4) {
-                let mut ce_ref = Some(first_ce);
-                while let Some(ci) = ce_ref {
-                    if !self.kind(ci).is_some_and(RecordKind::is_coedge) || !seen_coedges.insert(ci)
-                    {
-                        break;
-                    }
-                    coedges.push(ci);
-                    let Some(ce_rec) = self.record(ci) else {
-                        break;
-                    };
-                    let edge_ref = ce_rec.ref_at(6);
-                    let pc_ref = coedge_pcurve_ref(ce_rec);
-                    if let Some(pc) = pc_ref {
-                        if self.record(pc).is_some() {
-                            pcurve_uses.push((
-                                pc,
-                                PcurveUseSite {
-                                    face_slot,
-                                    walk_ordinal,
-                                    coedge_slot: ci,
-                                    edge_slot: edge_ref,
-                                    surface_slot: Some(surf_ref),
-                                },
-                            ));
-                        } else {
-                            dangling_pcurve_count += 1;
-                        }
-                    }
-                    if let Some(ei) = edge_ref {
-                        if self.kind(ei).is_some_and(RecordKind::is_edge) {
-                            edge_uses.push((
-                                ei,
-                                EdgeFaceUse {
-                                    face_slot,
-                                    walk_ordinal,
-                                    coedge_slot: ci,
-                                    surface_slot: Some(surf_ref),
-                                    pcurve_slot: pc_ref,
-                                },
-                            ));
-                            if seen_edges.insert(ei) {
-                                edges.push(ei);
-                                self.collect_edge_endpoints(
-                                    ei,
-                                    &mut seen_vertices,
-                                    &mut vertices,
-                                    &mut seen_points,
-                                    &mut points,
-                                );
-                            }
-                        }
-                    }
-                    walk_ordinal += 1;
-                    ce_ref = ce_rec.ref_at(3);
-                    if ce_ref == Some(first_ce) {
-                        break;
+        let Ok(()) = crate::brep::topology::walk_face_coedges::<std::convert::Infallible>(
+            face_slot,
+            face,
+            |idx| self.record(idx),
+            |idx| self.kind(idx),
+            |li, _| {
+                if !seen_loops.insert(li) {
+                    return Ok(false);
+                }
+                loops.push(li);
+                Ok(true)
+            },
+            |ci, ce_rec| {
+                if !seen_coedges.insert(ci) {
+                    return Ok(false);
+                }
+                coedges.push(ci);
+                let edge_ref = ce_rec.ref_at(6);
+                let pc_ref = coedge_pcurve_ref(ce_rec);
+                if let Some(pc) = pc_ref {
+                    if self.record(pc).is_some() {
+                        pcurve_uses.push((
+                            pc,
+                            PcurveUseSite {
+                                face_slot,
+                                walk_ordinal,
+                                coedge_slot: ci,
+                                edge_slot: edge_ref,
+                                surface_slot: Some(surf_ref),
+                            },
+                        ));
+                    } else {
+                        dangling_pcurve_count += 1;
                     }
                 }
-            }
-            loop_ref = lp_rec.ref_at(3);
-        }
+                if let Some(ei) = edge_ref {
+                    if self.kind(ei).is_some_and(RecordKind::is_edge) {
+                        edge_uses.push((
+                            ei,
+                            EdgeFaceUse {
+                                face_slot,
+                                walk_ordinal,
+                                coedge_slot: ci,
+                                surface_slot: Some(surf_ref),
+                                pcurve_slot: pc_ref,
+                            },
+                        ));
+                        if seen_edges.insert(ei) {
+                            edges.push(ei);
+                            self.collect_edge_endpoints(
+                                ei,
+                                &mut seen_vertices,
+                                &mut vertices,
+                                &mut seen_points,
+                                &mut points,
+                            );
+                        }
+                    }
+                }
+                walk_ordinal += 1;
+                Ok(true)
+            },
+        );
 
         FaceWalkSummary {
             kept: true,
