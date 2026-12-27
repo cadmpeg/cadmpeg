@@ -16,7 +16,7 @@ use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength, PositiveLength};
 
 use super::contour::side::thickness_side;
 use super::contour_controls::Reader;
-use super::{option_key, VariableObjects};
+use super::{governing_rule, governing_rule_id, option_key, VariableObjects};
 use crate::extents::{
     named_of_class, optional_slot, positive_length, profile_selection, slot, FeatureSlots,
 };
@@ -243,7 +243,7 @@ fn flange(
         }
         radius
     });
-    let has_rule = !ir.design.sheet_metal_rules.is_empty();
+    let has_rule = governing_rule(ir).is_some();
     let follows_method = reader.method(true, variables, has_rule);
     let value = reader.double(slots::NEUTRAL_FACTOR, "neutral factor");
     if let Some(value) = reader.take(value).and_then(FiniteReal::new) {
@@ -292,7 +292,7 @@ fn flange(
         Ok(None) => assumptions.push("the missing corner-treatment object is read as no treatment"),
         Err(reason) => reader.unread.push(reason),
     }
-    let rule = ir.design.sheet_metal_rules.first().filter(|_| {
+    let rule = governing_rule_id(ir).filter(|_| {
         follows_method
             || reader.follows(slots::RELIEF_WIDTH, variables[super::RELIEF_WIDTH])
             || reader.follows(slots::RELIEF_LENGTH, variables[super::RELIEF_LENGTH])
@@ -314,7 +314,7 @@ fn flange(
                 ..BendSpec::new()
             },
             vertex_bends: Vec::new(),
-            rule: rule.map(|rule| rule.id.clone()),
+            rule,
         }),
         assumptions,
     ))
@@ -354,10 +354,12 @@ pub(crate) fn project(
                 options: NativeOptions::new(),
                 unread: Vec::new(),
                 native: Vec::new(),
+                allowance: None,
             };
             let operation = match flange(&mut reader, variables, alone, ir) {
                 Ok((mut sheet, assumed)) => {
                     sheet.native_options = reader.options;
+                    sheet.allowance = reader.allowance;
                     for reason in assumed {
                         losses.push(
                             SolidEdgeLossCode::SheetMetalContourFlangeAttachmentAssumed

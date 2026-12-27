@@ -22,6 +22,7 @@ serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
+cadmpeg-check.workspace = true
 cadmpeg-test-features.workspace = true
 cadmpeg-test-support.workspace = true
 

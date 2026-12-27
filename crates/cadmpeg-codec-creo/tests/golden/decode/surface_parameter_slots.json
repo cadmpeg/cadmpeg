@@ -749,7 +749,7 @@
             "namespace": "creo"
           }
         },
-        "message": "1 unique VisibGeom surface row(s) were not transferred as carriers and remain structural namespace records (torus_or_sphere=1).",
+        "message": "Unique VisibGeom surface rows were not transferred as carriers and remain structural namespace records: torus_or_sphere [7]",
         "severity": "warning"
       },
       {

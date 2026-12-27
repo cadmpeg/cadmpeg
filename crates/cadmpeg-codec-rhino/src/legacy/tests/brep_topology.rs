@@ -89,7 +89,7 @@ fn v1_legacy_face_decodes_complete_brep_topology() {
     assert_eq!(geometry.surfaces.len(), 1);
     assert_eq!(wire::coverage(result.report())["legacy_v1_breps"], 1);
     let report =
-        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(report.is_ok(), "{report:?}");
 }
 
@@ -108,7 +108,7 @@ fn v1_legacy_shell_decodes_nested_faces() {
     assert_eq!(result.ir().geometry.faces.len(), 1);
     assert_eq!(wire::coverage(result.report())["legacy_v1_breps"], 1);
     let report =
-        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(report.is_ok(), "{report:?}");
 }
 
@@ -136,7 +136,7 @@ fn v1_shell_gives_up_only_the_faces_that_do_not_read() {
                 .filter(|loss| loss.code.local_code() == RhinoLossCode::TopologyBrepFallback.code())
                 .count();
             assert_eq!(given_up, 1, "{case}: {:?}", result.report());
-            let report = cadmpeg_ir::validate::validate_neutral(result.ir())
+            let report = cadmpeg_check::validate::validate_neutral(result.ir())
                 .expect("validate the neutral model");
             assert!(report.is_ok(), "{case}: {report:?}");
         }
@@ -236,7 +236,7 @@ fn v1_neighbours_of_a_dropped_face_keep_their_shared_edges() {
                 loss.code.local_code() == RhinoLossCode::TopologyBrepFallback.code()
             });
         assert_eq!(given_up.count(), losses, "{case}: {:?}", result.report());
-        let report = cadmpeg_ir::validate::validate_neutral(result.ir())
+        let report = cadmpeg_check::validate::validate_neutral(result.ir())
             .expect("validate the neutral model");
         assert!(report.is_ok(), "{case}: {report:?}");
     }
@@ -696,7 +696,7 @@ fn v1_two_face_shared_edge_witness_checks_sense_and_radial_order() {
         assert_eq!(pair[0].sense, expected_s0);
         assert_eq!(pair[1].sense, expected_s1);
         let report =
-            cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate neutral model");
+            cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate neutral model");
         assert!(report.is_ok(), "{report:?}");
         assert!(
             !report.findings.iter().any(|finding| {
@@ -729,8 +729,8 @@ fn v1_two_face_shared_edge_witness_checks_sense_and_radial_order() {
         &legacy_shell_archive_with(&[f0, f1], &[1, 0]),
         "inconsistent V1 two-face shared edge",
     );
-    let report =
-        cadmpeg_ir::validate::validate_neutral(inconsistent.ir()).expect("validate neutral model");
+    let report = cadmpeg_check::validate::validate_neutral(inconsistent.ir())
+        .expect("validate neutral model");
     assert!(
         report.findings.iter().any(|finding| {
             finding.rule.as_str() == "topology.two-member-radial-ring-equal-coedge"

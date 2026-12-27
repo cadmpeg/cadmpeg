@@ -12,7 +12,7 @@ use crate::process::state::{ProcessBase, ProcessState};
 use crate::products::{ListedContent, ProductDefinition, RepresentationContent};
 use crate::CadIr;
 
-pub(crate) type ListedBodies = BTreeSet<(ProductDefinitionId, BodyId)>;
+pub type ListedBodies = BTreeSet<(ProductDefinitionId, BodyId)>;
 
 pub(crate) fn listed_contents(
     definition: &ProductDefinition,
@@ -259,7 +259,8 @@ impl CadIr {
     /// The listed bodies that a stored state holds and gives to the definition
     /// that lists them: by the state's owner entry, else to the definition
     /// that lists the body in its `bodies`, else to the scope's (§5.4).
-    pub(crate) fn stored_listed_bodies(&self) -> ListedBodies {
+    #[doc(hidden)]
+    pub fn stored_listed_bodies(&self) -> ListedBodies {
         let definitions = &self.model.product_definitions;
         let listed: BTreeSet<(&ProductDefinitionId, &BodyId)> = definitions
             .iter()

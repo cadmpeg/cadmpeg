@@ -11,7 +11,6 @@ pub(crate) mod project;
 
 use self::classify::classless_builtin_node;
 use cadmpeg_core::graph::follow;
-use std::collections::HashSet;
 use std::ops::ControlFlow;
 
 use crate::classification::are_variants;
@@ -23,12 +22,13 @@ use crate::records::{
 };
 use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::{ArenaClass, DecodeContext};
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::Exactness;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 fn keyed_attributes<'name, 'value>(
     losses: &mut Vec<LossNote>,
@@ -699,6 +699,8 @@ pub(crate) struct DesignClasses {
     pub(crate) scene: HashMap<u32, String>,
     pub(crate) walked: WalkedClasses,
     pub(crate) configured: HashMap<u32, String>,
+    /// The records whose bound class is an assumption.
+    pub(crate) assumed: HashSet<String>,
 }
 
 impl DesignClasses {
@@ -760,8 +762,14 @@ impl DesignClasses {
     }
 }
 
-pub(crate) fn enrich_design_classes(histories: &mut [FeatureHistory], classes: &DesignClasses) {
+/// Complete the classes of the records, and name the records whose class stays
+/// an assumption: no object with a class confirms it.
+pub(crate) fn enrich_design_classes(
+    histories: &mut [FeatureHistory],
+    classes: &DesignClasses,
+) -> NamedCount {
     classes.bind_objects(histories);
+    let mut assumed = NamedCount::default();
     for history in histories {
         let mut by_token = HashMap::<String, Option<String>>::new();
         for feature in &history.features {
@@ -774,11 +782,22 @@ pub(crate) fn enrich_design_classes(histories: &mut [FeatureHistory], classes: &
             .iter_mut()
             .filter(|feature| feature.input_class.is_none() && !feature.kind.is_empty())
         {
-            feature.input_class = by_token.get(&feature.kind).cloned().flatten().or_else(|| {
-                (feature.kind == DETAIL_FOLDER_TOKEN).then(|| DETAIL_FOLDER_CLASS.into())
-            });
+            feature.input_class = by_token.get(&feature.kind).cloned().flatten();
+            if feature.input_class.is_some() {
+                assumed.push(&feature.name);
+            } else if feature.kind == DETAIL_FOLDER_TOKEN {
+                feature.input_class = Some(DETAIL_FOLDER_CLASS.into());
+            }
+        }
+        for feature in &history.features {
+            if classes.assumed.contains(&feature.id)
+                && classes.walked.of(feature) != feature.input_class.as_ref()
+            {
+                assumed.push(&feature.name);
+            }
         }
     }
+    assumed
 }
 
 fn drop_shared_object_classes(features: &mut [crate::records::Feature]) {

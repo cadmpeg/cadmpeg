@@ -51,7 +51,8 @@ macro_rules! arenas {
     )*};
 }
 
-pub(crate) fn of_model<'a>(model: &'a Model, found: &mut dyn FnMut(&'a str, &'a Identity)) {
+#[doc(hidden)]
+pub fn of_model<'a>(model: &'a Model, found: &mut dyn FnMut(&'a str, &'a Identity)) {
     arenas!(model, found;
         pmi,
         presentation_layers,
@@ -67,7 +68,8 @@ fn of_bindings<'a>(model: &'a Model, found: &mut dyn FnMut(&'a str, &'a Identity
     arenas!(model, found; appearance_bindings);
 }
 
-pub(crate) fn of_design<'a>(design: &'a Design, found: &mut dyn FnMut(&'a str, &'a Identity)) {
+#[doc(hidden)]
+pub fn of_design<'a>(design: &'a Design, found: &mut dyn FnMut(&'a str, &'a Identity)) {
     for scope in &design.scopes {
         for target in scope
             .current
@@ -107,7 +109,8 @@ pub(crate) fn of_design<'a>(design: &'a Design, found: &mut dyn FnMut(&'a str, &
     );
 }
 
-pub(crate) fn of_process<'a>(process: &'a Process, found: &mut dyn FnMut(&'a str, &'a Identity)) {
+#[doc(hidden)]
+pub fn of_process<'a>(process: &'a Process, found: &mut dyn FnMut(&'a str, &'a Identity)) {
     arenas!(process, found; setups, operations, tools, presets, programs);
     for setup in &process.setups {
         let mut pending: Vec<&Step> = setup.steps.iter().rev().collect();

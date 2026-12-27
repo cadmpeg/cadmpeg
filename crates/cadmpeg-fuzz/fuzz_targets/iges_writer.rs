@@ -101,7 +101,7 @@ fuzz_target!(|data: &[u8]| {
     let decoded = codec
         .decode(&mut decode, &DecodeOptions::default())
         .expect("writer output must decode");
-    assert!(cadmpeg_ir::validate_neutral(decoded.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
         .expect("validate the neutral model")
         .is_ok());
     if attached_unknown {
@@ -152,7 +152,7 @@ fuzz_target!(|data: &[u8]| {
         let edited = codec
             .decode(&mut edited_decode, &DecodeOptions::default())
             .expect("edited writer output must decode");
-        assert!(cadmpeg_ir::validate_neutral(edited.ir())
+        assert!(cadmpeg_check::validate::validate_neutral(edited.ir())
             .expect("validate the neutral model")
             .is_ok());
     }

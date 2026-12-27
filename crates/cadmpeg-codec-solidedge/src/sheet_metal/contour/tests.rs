@@ -4,7 +4,7 @@
 use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
-use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
+use cadmpeg_ir::design::ops::sheet_metal::{BendAllowance, SheetMetalKind};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions, Thickness, WallSide};
 
 use crate::test_support::{kind_document, variable_table, Member2d, Operand, ProfileFrame, Slot};
@@ -387,12 +387,27 @@ fn base_contour_methods_keep_the_selected_value_without_changing_folded_operands
         } else {
             assert!((length(options, name).unwrap() - expected).abs() <= EPS_VALUE);
         }
-        assert!(
-            matches!(&result.ir().design.features[0].definition.operation,FeatureOperation::SheetMetal(sheet) if matches!(sheet.kind,SheetMetalKind::ContourFlange {extent:Some(_),..}))
-        );
-        assert!(codes(&result)
-            .iter()
-            .any(|code| code == "sheet-metal.bend-value-unstated"));
+        let FeatureOperation::SheetMetal(sheet) =
+            &result.ir().design.features[0].definition.operation
+        else {
+            panic!("expected sheet metal");
+        };
+        assert!(matches!(
+            sheet.kind,
+            SheetMetalKind::ContourFlange {
+                extent: Some(_),
+                rule: None,
+                ..
+            }
+        ));
+        match &sheet.allowance {
+            Some(BendAllowance::KFactor(Dimension::Literal(factor))) => {
+                assert_eq!(method, 0);
+                assert!((factor.get() - expected).abs() <= EPS_VALUE);
+            }
+            Some(BendAllowance::Equations(_)) => assert_ne!(method, 0),
+            other => panic!("expected the bend allowance of method {method}: {other:?}"),
+        }
     }
 }
 
@@ -490,12 +505,7 @@ fn base_contour_document_method_requires_both_corresponding_variable_relations()
             panic!("expected contour flange");
         };
         assert_eq!(rule.is_some(), target == 1008);
-        assert_eq!(
-            codes(&result)
-                .iter()
-                .any(|code| code == "sheet-metal.bend-value-unstated"),
-            target != 1008
-        );
+        assert_eq!(sheet.allowance.is_some(), target != 1008);
     }
 }
 

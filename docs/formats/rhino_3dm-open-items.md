@@ -475,7 +475,7 @@ relationship.
 model grows?
 
 **Known.** `decode.rs:637` calls `try_admit_append`, which uses
-`AdmittedState` (`crates/cadmpeg-ir/src/validate/admit/incremental.rs`) with
+`AdmittedState` (`crates/cadmpeg-check/src/validate/admit/incremental.rs`) with
 hashed identity lookup (`FastBuildHasher`) to validate independent appended
 graphs without re-validating the accumulated document. History records also
 bypass full-model re-validation by writing directly into the document.

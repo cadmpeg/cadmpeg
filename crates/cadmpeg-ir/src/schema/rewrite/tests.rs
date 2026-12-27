@@ -48,8 +48,10 @@ fn id(key: &str) -> PointId {
 #[test]
 fn generic_unknown_links_share_the_typed_identity_rewrite_boundary() {
     let record = crate::NativeUnknownRecord {
-        id: crate::ids::UnknownId::mint("test:model:unknown#source").unwrap(),
         links: vec![crate::ids::Identity::new("test:model:point#a").unwrap()],
+        ..crate::NativeUnknownRecord::new(
+            crate::ids::UnknownId::mint("test:model:unknown#source").unwrap(),
+        )
     };
     let rewritten = json::to_value(
         identities(

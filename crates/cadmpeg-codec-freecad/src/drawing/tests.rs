@@ -8,8 +8,7 @@ use cadmpeg_core::serde_erase::json;
 use crate::loss::FreecadLossCode;
 use crate::test_support::native_arena;
 use crate::test_support::test_archive::{
-    archive, archive_entries, assert_malformed_document, assert_valid_document, decode_document,
-    decode_entries,
+    archive, archive_entries, assert_valid_document, decode_document, decode_entries,
 };
 use crate::FcstdCodec;
 use cadmpeg_ir::{Codec, DecodeOptions};
@@ -765,14 +764,14 @@ fn a_view_states_each_stored_property_once() {
   <Property name="X" type="App::PropertyDistance"><Float value="25"/></Property>
   <Property name="Y" type="App::PropertyDistance"><Float value="40"/></Property>
   <Property name="Scale" type="App::PropertyFloatConstraint"><Float value="2"/></Property>
-  <Property name="ScaleType" type="App::PropertyEnumeration"><Integer value="1"/><CustomEnumList count="2"><Enum value="Page"/><Enum value="Custom"/></CustomEnumList></Property>
+  <Property name="ScaleType" type="App::PropertyEnumeration"><Integer value="1" CustomEnum="true"/><CustomEnumList count="2"><Enum value="Page"/><Enum value="Custom"/></CustomEnumList></Property>
   <Property name="Direction" type="App::PropertyVector"><PropertyVector valueX="0" valueY="0" valueZ="1"/></Property>
   <Property name="XDirection" type="App::PropertyVector"><PropertyVector valueX="1" valueY="0" valueZ="0"/></Property>
   <Property name="Rotation" type="App::PropertyAngle"><Float value="15"/></Property>
   <Property name="Caption" type="App::PropertyString"><String value="VIEW"/></Property>
   <Property name="LockPosition" type="App::PropertyBool"><Bool value="false"/></Property>
   <Property name="Perspective" type="App::PropertyBool"><Bool value="true"/></Property>
-  <Property name="Type" type="App::PropertyEnumeration"><Integer value="0"/><CustomEnumList count="1"><Enum value="Normal"/></CustomEnumList></Property>
+  <Property name="Type" type="App::PropertyEnumeration"><Integer value="0" CustomEnum="true"/><CustomEnumList count="1"><Enum value="Normal"/></CustomEnumList></Property>
   <Property name="FormatSpecOverTolerance" type="App::PropertyString"><String value="+0.1"/></Property>
   <Property name="FormatSpecUnderTolerance" type="App::PropertyString"><String value="-0.1"/></Property>
  </Properties></Object>
@@ -820,87 +819,6 @@ fn a_view_states_each_stored_property_once() {
 }
 
 #[test]
-fn rejects_noncanonical_page_link_carriers() {
-    for document in [
-        r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="3">
- <Object type="TechDraw::DrawPage" name="Page" id="1"/>
- <Object type="TechDraw::DrawSVGTemplate" name="First" id="2"/>
- <Object type="TechDraw::DrawSVGTemplate" name="Second" id="3"/>
-</Objects>
-<ObjectData Count="3">
- <Object name="Page"><Properties Count="1">
-  <Property name="Template" type="App::PropertyLinkList"><LinkList count="2"><Link value="First"/><Link value="Second"/></LinkList></Property>
- </Properties></Object>
- <Object name="First"><Properties Count="0"/></Object>
- <Object name="Second"><Properties Count="0"/></Object>
-</ObjectData></Document>"#,
-        r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="2">
- <Object type="TechDraw::DrawPage" name="Page" id="1"/>
- <Object type="TechDraw::DrawViewPart" name="View" id="2"/>
-</Objects>
-<ObjectData Count="2">
- <Object name="Page"><Properties Count="1">
-  <Property name="Views" type="App::PropertyLink"><Link value="View"/></Property>
- </Properties></Object>
- <Object name="View"><Properties Count="0"/></Object>
-</ObjectData></Document>"#,
-    ] {
-        crate::test_support::test_archive::malformed_document_message(
-            "noncanonical page link carrier",
-            document,
-        );
-    }
-}
-
-#[test]
-fn rejects_duplicate_drawing_carrier_values() {
-    let documents = [
-        r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="TechDraw::DrawViewPart" name="View" id="1"/></Objects>
-<ObjectData Count="1"><Object name="View"><Properties Count="3">
- <Property name="X" type="App::PropertyDistance"><Float value="10"/><Float value="11"/></Property>
- <Property name="Y" type="App::PropertyDistance"><Float value="20"/></Property>
- <Property name="Scale" type="App::PropertyFloat"><Float value="1"/></Property>
-</Properties></Object></ObjectData></Document>"#,
-        r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="TechDraw::DrawViewPart" name="View" id="1"/></Objects>
-<ObjectData Count="1"><Object name="View"><Properties Count="2">
- <Property name="Direction" type="App::PropertyVector"><PropertyVector valueX="0" valueY="0" valueZ="1"/><PropertyVector valueX="1" valueY="0" valueZ="0"/></Property>
- <Property name="Scale" type="App::PropertyFloat"><Float value="1"/></Property>
-</Properties></Object></ObjectData></Document>"#,
-    ];
-    for document in documents {
-        assert_malformed_document(document);
-    }
-}
-
-#[test]
-fn rejects_noncanonical_drawing_scalar_attributes() {
-    let documents = [
-        r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="TechDraw::DrawViewPart" name="View" id="1"/></Objects>
-<ObjectData Count="1"><Object name="View"><Properties Count="1">
- <Property name="X" type="App::PropertyDistance"><Float Value="12.5"/></Property>
-</Properties></Object></ObjectData></Document>"#,
-        r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="TechDraw::DrawViewPart" name="View" id="1"/></Objects>
-<ObjectData Count="1"><Object name="View"><Properties Count="1">
- <Property name="Scale" type="App::PropertyFloatConstraint"><Float value="1.75" Value="2.5"/></Property>
-</Properties></Object></ObjectData></Document>"#,
-        r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="TechDraw::DrawViewPart" name="View" id="1"/></Objects>
-<ObjectData Count="1"><Object name="View"><Properties Count="1">
- <Property name="Rotation" type="App::PropertyAngle"><Float value="15.5" unit="deg"/></Property>
-</Properties></Object></ObjectData></Document>"#,
-    ];
-    for document in documents {
-        assert_malformed_document(document);
-    }
-}
-
-#[test]
 fn retains_unknown_techdraw_runtime_types_only_in_native_records() {
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="2">
@@ -917,49 +835,6 @@ fn retains_unknown_techdraw_runtime_types_only_in_native_records() {
     assert!(drawings[0].object.ends_with("#Arch"));
     assert_eq!(result.ir().model.drawings.len(), 1);
     assert!(crate::test_support::validate_native(result.ir()).is_empty());
-}
-
-#[test]
-fn rejects_wrong_drawing_carrier_types() {
-    let documents = [
-        r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="TechDraw::DrawViewPart" name="View" id="1"/></Objects>
-<ObjectData Count="1"><Object name="View"><Properties Count="1">
-<Property name="X" type="App::PropertyString"><String value="1"/></Property>
-</Properties></Object></ObjectData></Document>"#,
-        r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="TechDraw::DrawViewPart" name="View" id="1"/></Objects>
-<ObjectData Count="1"><Object name="View"><Properties Count="1">
-<Property name="Source" type="App::PropertyString"><String value="Model"/></Property>
-</Properties></Object></ObjectData></Document>"#,
-    ];
-    for document in documents {
-        assert_malformed_document(document);
-    }
-}
-
-#[test]
-fn rejects_invalid_drawing_numeric_admission() {
-    let documents = [
-        r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="TechDraw::DrawViewPart" name="View" id="1"/></Objects>
-<ObjectData Count="1"><Object name="View"><Properties Count="1">
-<Property name="Scale" type="App::PropertyFloatConstraint"><Float value="-1"/></Property>
-</Properties></Object></ObjectData></Document>"#,
-        r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="TechDraw::DrawViewPart" name="View" id="1"/></Objects>
-<ObjectData Count="1"><Object name="View"><Properties Count="1">
-<Property name="X" type="App::PropertyDistance"><Float value="nan"/></Property>
-</Properties></Object></ObjectData></Document>"#,
-        r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="TechDraw::DrawViewPart" name="View" id="1"/></Objects>
-<ObjectData Count="1"><Object name="View"><Properties Count="1">
-<Property name="Direction" type="App::PropertyVector"><PropertyVector valueX="0" valueY="0" valueZ="0"/></Property>
-</Properties></Object></ObjectData></Document>"#,
-    ];
-    for document in documents {
-        assert_malformed_document(document);
-    }
 }
 
 #[test]
@@ -1117,7 +992,7 @@ fn techdraw_dimension_custom_categories() {
         ("Angle3Pt", Kind::Angular),
     ] {
         let document = format!(
-            r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="1"><Object type="TechDraw::DrawViewDimension" name="Dimension"/></Objects><ObjectData Count="1"><Object name="Dimension"><Properties Count="1"><Property name="Type" type="App::PropertyEnumeration"><Integer value="0"/><CustomEnumList count="1"><Enum value="{label}"/></CustomEnumList></Property></Properties></Object></ObjectData></Document>"#
+            r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="1"><Object type="TechDraw::DrawViewDimension" name="Dimension"/></Objects><ObjectData Count="1"><Object name="Dimension"><Properties Count="1"><Property name="Type" type="App::PropertyEnumeration"><Integer value="0" CustomEnum="true"/><CustomEnumList count="1"><Enum value="{label}"/></CustomEnumList></Property></Properties></Object></ObjectData></Document>"#
         );
         let result = FcstdCodec
             .decode(

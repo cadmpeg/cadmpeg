@@ -256,17 +256,13 @@ the opaque prefix and name-extension fields.
 
 **Note.** The automation interface requires additional selections for alternate flange kinds. The attempted legacy creation route fails before saving.
 
-### DR-1056. Base contour flange control code
+### DR-1056. Base contour flange corner relief
 
-**Question.** What does the code at base contour offset 292 control?
+**Question.** Which slot of §15.5 states the corner relief of a base contour flange?
 
-**Known.** The base contour flange stores code `57` at offset 292. The later
-slots state the miter controls of §15.5. The base feature omits the four
-bend-relief and corner-relief slots of the attached contour layout.
+**Known.** The slots from offset 292 on hold the code `57`, whose meaning is not known, and the miter and bend-method fields of §15.5. The attached contour flange (§15.8) stores its bend-relief and corner-relief fields between these; the base contour flange stores no such slots.
 
-**Need.** Save a base contour flange with one control changed per save.
-Compare the code at offset 292 with the miter and bend-method objects.
-
+**Need.** A base contour flange with a different corner relief. The interface that creates a base contour flange has no relief argument.
 
 ### DR-1102. Member record fields and activation in larger families
 
@@ -497,9 +493,17 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 **Question.** Which stored fields carry the unread sheet-metal rule parameters, bend methods, relief controls, and secondary flange/hem/contour-flange/corner operands?
 
-**Known.** The contour-flange bend-method and miter slots are stated in §15.5 and §15.8. Exact document-variable relations select the rule values. Close-corner relief slots are stated in §15.7. Unresolved sheet-metal fields include native miter and corner treatments, corner wall references, sheet-metal rule operands, bend operands, base-tab operands, flange options and hem options (`sheet-metal.rule-unread`, `bend-method-unread`, `bend-operand-unread`, `bend-value-unstated`, `relief-unstated`, `base-tab-unread`, `flange-field-unread`, `hem-field-unread`, `contour-flange-unread`, and `corner-field-unread`).
+**Known.** The contour-flange bend-method and miter slots are stated in §15.5 and §15.8. Exact document-variable relations select the rule values. Unresolved sheet-metal fields include native miter and corner treatments, sheet-metal rule operands, bend operands, base-tab operands, flange options and hem options (`sheet-metal.rule-unread`, `bend-method-unread`, `bend-operand-unread`, `bend-value-unstated`, `relief-unstated`, `base-tab-unread`, `flange-field-unread`, `hem-field-unread`, `contour-flange-unread`, and `corner-field-unread`). A close corner states a `CornerSeam` when its selection names two edges (§15.7). Not known are which seam form closure `103` is, which wall overlaps with closure `104`, which length the relief size is, and which entities the selection of the corner names in general.
 
 **Need.** Save a baseline sheet-metal part with one base tab, flange, hem, contour flange, and corner treatment, then save one variant per changed rule or feature option (bend method, bend allowance/deduction, relief type, flange width/offset, hem style, corner break). Compare the changed slots in the sheet-metal rule and function objects.
+
+### DR-5497. Contour flange end controls
+
+**Question.** Which directions do the miter side codes of a contour flange select, and what do its unread slots hold?
+
+**Known.** The miter side codes are `1` and `2`; the type and angle fields of each end state the two end controls (§15.5, §15.8). An attached contour flange stores a scalar at offset 856 and codes at offsets 320, 600, 628, 712 and 772 that are not read.
+
+**Need.** Save a contour flange with the miter side of one end changed, then with its cut type changed. Compare the end fields.
 
 ### DR-4065E. Unread secondary and tertiary unit settings
 
@@ -781,7 +785,8 @@ Extend the neutral IR if projected model-edge keypoints must be stated.
 
 **Question.** Which field encodes the angular sector of a sketch `CLSID_JDim`
 dimension of kind `3`, what does dimension kind `9` measure, what do linear
-orientation bits `0x05` equal to `0x05` in byte 11 mean, and how should hole
+orientation bits `0x05` equal to `0x05` in byte 11 mean, does byte 15 state
+the diameter form in kind `5` and without a trailing value, and how should hole
 diameters and concentric radial differences be represented in the neutral IR?
 
 **Known.** Section 5.5 defines the operand list, axis flags and value offsets
@@ -795,7 +800,11 @@ unread. Concentric radial-difference dimensions (offset 12 equal to `1` or bit
 `0x80` of offset 11 set) measure `|r1 - r2|`, which has no unambiguous neutral
 IR representation and stays unread. Kind `9` stores half the trailing value
 (consistent with a doubled distance across a revolution axis) but lacks
-sufficient designs to settle. Driving and driven state stay open in DR-1099. A
+sufficient designs to settle. Bit `0x01` of byte 15 tells whether the header
+value of a diameter is the radius. This agrees with the trailing value of kind
+`4`, where few records have the bit clear. It is inferred for kind `5` and for
+records without a trailing value (`parameters.diameter-assumed`). Driving and
+driven state stay open in DR-1099. A
 named `Name Manager object` entry links to a profile `CLSID_JDim` by its object
 identifier, and the decoder binds matching sketch dimension constraints to
 those parameters.
@@ -803,7 +812,8 @@ those parameters.
 **Need.** Save a base sketch with two intersecting lines and one circle. Save
 one variant for each angular sector placement (minor, supplementary and reflex)
 without moving the lines. Save a copy with a hole diameter dimension and a
-diagonal linear dimension whose orientation bits are `0x05`. Compare the header
+diagonal linear dimension whose orientation bits are `0x05`. Save a copy with a
+radius and a diameter display of the circle in kind `5`. Compare the header
 bytes, operand entries and trailing value block.
 
 ### DR-4527. Thread feature pitch, hand, modeled state, and direction code
@@ -925,24 +935,6 @@ bytes, operand entries and trailing value block.
 **Known.** A chamfer of type `41` stores its edge sets 20 bytes apart and one setback after them (§7.4).
 
 **Need.** Save a chamfer of each of the two types with one edge set, with two and with three, with a different reference face for each set.
-
-### DR-5497. Close-corner wall selections and contour end controls
-
-**Question.** Which persistent references name both wall edges of a close
-corner, and which directions do the contour miter side codes select?
-
-**Known.** A close corner names one sheet-edge topology proxy at function-name
-end plus 68. CADIR requires a pair of wall-edge selections for a corner seam.
-The closure codes are `103` and `104`. The contour miter side codes are `1`
-and `2`; the paired type and angle fields state the two end controls. An
-attached contour stores an additional scalar at offset 856 whose role is
-not established. Codes at attached offsets 320, 600, 628, 712 and 772 are
-not read. Base contour offset 292 stores `57`.
-
-**Need.** Save a closed corner with one adjacent bend changed per save.
-Compare the proxy references and persistent names. Save a contour flange
-with one end's miter side changed, then its cut type changed. Compare the
-end fields and the corner gap with unequal bend angles.
 
 ### DR-5426. `Attachments` stream of a drawing
 

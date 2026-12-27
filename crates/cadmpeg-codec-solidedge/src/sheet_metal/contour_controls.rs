@@ -3,6 +3,7 @@
 
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::ops::sheet_metal::BendAllowance;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal};
@@ -10,7 +11,6 @@ use cadmpeg_ir::scalar::{Angle, FiniteReal};
 use super::{code_of, millimetres, option_key, VariableObjects};
 use crate::extents::{optional_slot, slot, FeatureSlots};
 use crate::layout::{attached_contour_slots as attached, contour_slots as base, standard_relation};
-use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::slots::ScalarSlot::Double;
 
@@ -22,6 +22,8 @@ pub(super) struct Reader<'a, 'b> {
     pub(super) options: NativeOptions,
     pub(super) unread: Vec<String>,
     pub(super) native: Vec<LossNote>,
+    /// The bend allowance of a feature that does not follow the document.
+    pub(super) allowance: Option<BendAllowance>,
 }
 
 impl Reader<'_, '_> {
@@ -135,9 +137,14 @@ impl Reader<'_, '_> {
             && self.follows(method_at, variables[super::BEND_METHOD])
             && self.follows(after, variables[variable]);
         if !inherited {
-            self.native.push(SolidEdgeLossCode::SheetMetalBendValueUnstated.note(
-                "the contour flange sets its bend method or selected value; native options retain the override of the document allowance",
-            ));
+            self.allowance = self
+                .double(method_at, "bend_method")
+                .ok()
+                .and_then(|method| super::allowance(method, value));
+            if self.allowance.is_none() {
+                self.unread
+                    .push(format!("the {name} {value} gives no bend allowance"));
+            }
         }
         inherited
     }

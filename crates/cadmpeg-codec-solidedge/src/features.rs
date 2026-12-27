@@ -978,7 +978,10 @@ fn timeline(
         }
         let (operation, unmapped) = operation(&entry.kind)?;
         if let Some(name) = unmapped.filter(|name| {
-            name != "JMPartCopyFunction" && !crate::stored_body::is_handled(&entry.kind)
+            !matches!(
+                name.as_str(),
+                "JMPartCopyFunction" | "JMCloseCornerAssocFunction"
+            ) && !crate::stored_body::is_handled(&entry.kind)
         }) {
             losses.push(SolidEdgeLossCode::FeatureKindUnknown.note(format!(
                 "feature object {:#x} is of kind {name}, which has no operation family; it is \
@@ -1055,8 +1058,8 @@ fn item_names(bytes: &[u8], wanted: &BTreeSet<u32>) -> BTreeMap<u32, String> {
         let Some(id) = View::u32_le_at(bytes, end).filter(|id| wanted.contains(id)) else {
             continue;
         };
-        let Some(name) =
-            crate::utf16le(text).and_then(|text| text.strip_suffix('\0').map(str::to_owned))
+        let Some(name) = cadmpeg_core::decode::utf16le(text)
+            .and_then(|text| text.strip_suffix('\0').map(str::to_owned))
         else {
             continue;
         };

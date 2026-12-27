@@ -955,6 +955,7 @@ pub(crate) enum F3dLossCode {
     PcurveUndecoded,
     BlendSupportPartial,
     HelixAxisAssumed,
+    IntersectionWayAssumed,
     BodyMapSelectorsOrdinalAssumed,
     BodyLinkLengthAssumed,
     SolvedRecordUntyped,
@@ -2173,6 +2174,7 @@ impl F3dLossCode {
             Self::PcurveUndecoded => "geometry.pcurve-undecoded",
             Self::BlendSupportPartial => "geometry.blend-support-partial",
             Self::HelixAxisAssumed => "geometry.helix-axis-assumed",
+            Self::IntersectionWayAssumed => "geometry.intersection-way-assumed",
             Self::BodyMapSelectorsOrdinalAssumed => "geometry.body-map-selectors-ordinal-assumed",
             Self::BodyLinkLengthAssumed => "geometry.body-link-length-assumed",
             Self::SolvedRecordUntyped => "geometry.solved-record-untyped",
@@ -3075,6 +3077,7 @@ impl F3dLossCode {
             | Self::PcurveUndecoded
             | Self::BlendSupportPartial
             | Self::HelixAxisAssumed
+            | Self::IntersectionWayAssumed
             | Self::BodyMapSelectorsOrdinalAssumed
             | Self::BodyLinkLengthAssumed
             | Self::SolvedRecordUntyped
@@ -3981,6 +3984,7 @@ impl F3dLossCode {
             | Self::MeshSurfaceSentinel => LossTaxonomy::CarrierSummary,
             Self::VertexToleranceWidened
             | Self::HelixAxisAssumed
+            | Self::IntersectionWayAssumed
             | Self::TsplineSharpListAssumed
             | Self::BodyMapSelectorsOrdinalAssumed
             | Self::BodyLinkLengthAssumed
@@ -4910,6 +4914,7 @@ mod tests {
                 "geometry.pcurve-undecoded",
                 "geometry.blend-support-partial",
                 "geometry.helix-axis-assumed",
+                "geometry.intersection-way-assumed",
                 "geometry.body-map-selectors-ordinal-assumed",
                 "geometry.body-link-length-assumed",
                 "geometry.solved-record-untyped",

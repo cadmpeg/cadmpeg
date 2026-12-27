@@ -7,7 +7,9 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::ops::sheet_metal::{ReliefShape, SheetMetal, SheetMetalKind};
+use cadmpeg_ir::design::ops::sheet_metal::{
+    BendAllowance, ReliefShape, SheetMetal, SheetMetalKind,
+};
 use cadmpeg_ir::design::options::{NativeOption, Thickness, WallSide};
 use cadmpeg_ir::topology::Unstated;
 
@@ -196,7 +198,11 @@ fn attached_contour_explicit_method_selects_only_its_value_and_keeps_the_overrid
         let result = decode(&slots, Some(edge()), true, &[]);
         integer(&result, "bend_method", i64::from(code));
         assert!(option(&result, name).is_some());
-        assert!(loss(&result, "sheet-metal.bend-value-unstated"));
+        match &sheet(&result).allowance {
+            Some(BendAllowance::KFactor(_)) => assert_eq!(code, 0),
+            Some(BendAllowance::Equations(_)) => assert_ne!(code, 0),
+            other => panic!("expected the bend allowance of method {code}: {other:?}"),
+        }
     }
 }
 #[test]
@@ -219,7 +225,7 @@ fn attached_contour_document_values_require_the_exact_relation_target() {
         let relief = bend.relief.as_ref().unwrap();
         assert_eq!(relief.width.is_none(), variable == 1006);
         assert!(relief.depth.is_none());
-        assert!(!loss(&result, "sheet-metal.bend-value-unstated"));
+        assert!(sheet(&result).allowance.is_none());
     }
 }
 #[test]

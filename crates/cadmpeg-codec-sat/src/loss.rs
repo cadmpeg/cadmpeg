@@ -30,6 +30,7 @@ pub(crate) enum SatLossCode {
     GeometryProceduralCurveApproximated,
     GeometryPcurveUndecoded,
     GeometryHelixAxisAssumed,
+    GeometryIntersectionWayAssumed,
     GeometrySupportChartUnresolved,
     VertexToleranceUnresolved,
     EdgeToleranceUnresolved,
@@ -63,6 +64,7 @@ impl SatLossCode {
             Self::GeometryProceduralCurveApproximated => "geometry.procedural-curve-approximated",
             Self::GeometryPcurveUndecoded => "geometry.pcurve-undecoded",
             Self::GeometryHelixAxisAssumed => "geometry.helix-axis-assumed",
+            Self::GeometryIntersectionWayAssumed => "geometry.intersection-way-assumed",
             Self::GeometrySupportChartUnresolved => "geometry.support-chart-unresolved",
             Self::VertexToleranceUnresolved => "vertex.tolerance-unresolved",
             Self::EdgeToleranceUnresolved => "edge.tolerance-unresolved",
@@ -94,6 +96,7 @@ impl SatLossCode {
             | Self::GeometryProceduralCurveApproximated
             | Self::GeometryPcurveUndecoded
             | Self::GeometryHelixAxisAssumed
+            | Self::GeometryIntersectionWayAssumed
             | Self::GeometrySupportChartUnresolved
             | Self::EdgeToleranceUnresolved
             | Self::VertexToleranceUnresolved
@@ -130,7 +133,9 @@ impl SatLossCode {
             Self::GeometryProceduralCurveUndecoded | Self::GeometryProceduralCurveApproximated => {
                 LossTaxonomy::ProceduralReduced
             }
-            Self::GeometryHelixAxisAssumed => LossTaxonomy::DecodeDiagnostic,
+            Self::GeometryHelixAxisAssumed | Self::GeometryIntersectionWayAssumed => {
+                LossTaxonomy::DecodeDiagnostic
+            }
             Self::SourceDialectUnverified => LossTaxonomy::SourceDialectUnverified,
             Self::TopologyFaceBoundaryUnstated | Self::TopologyFacesNotEmitted => {
                 LossTaxonomy::TopologyNotTransferred
@@ -229,6 +234,7 @@ mod tests {
                 "geometry.procedural-curve-approximated",
                 "geometry.pcurve-undecoded",
                 "geometry.helix-axis-assumed",
+                "geometry.intersection-way-assumed",
                 "geometry.support-chart-unresolved",
                 "vertex.tolerance-unresolved",
                 "edge.tolerance-unresolved",
