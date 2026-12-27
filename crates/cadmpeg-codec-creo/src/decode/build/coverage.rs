@@ -635,4 +635,55 @@ mod tests {
             ]
         );
     }
+
+    #[test]
+    fn incomplete_shell_wall_and_flange_increment_incomplete_feature_coverage() {
+        let records = [
+            (
+                "creo:model:feature#10",
+                Operation::Shell {
+                    removed: crate::decode::operation::Faces::Unread,
+                    removed_from_reference: false,
+                    thickness: None,
+                    side: None,
+                },
+            ),
+            (
+                "creo:model:feature#11",
+                Operation::Wall {
+                    profile: crate::decode::operation::Profile::Unread,
+                    thickness: None,
+                },
+            ),
+            ("creo:model:feature#12", Operation::Flange { angle: None }),
+        ]
+        .map(|(id, operation)| {
+            FeatureRecord::new(
+                cadmpeg_ir::design::ids::FeatureId::mint(id).expect("feature id"),
+                operation,
+            )
+        });
+        let mut coverage = cadmpeg_ir::report::decode::Coverage::default();
+        let mut losses = Vec::new();
+        collect_feature_coverage(
+            &crate::test_support::empty_container_scan(),
+            &records,
+            0,
+            &mut coverage,
+            &mut losses,
+        );
+        let incomplete_total = coverage
+            .get(&crate::coverage::TRANSFERRED_INCOMPLETE_RECOGNIZED_FEATURE_COUNT)
+            .copied()
+            .unwrap_or(0)
+            + coverage
+                .get(&crate::coverage::TRANSFERRED_INCOMPLETE_SURFACE_OPERATION_FEATURE_COUNT)
+                .copied()
+                .unwrap_or(0)
+            + coverage
+                .get(&crate::coverage::TRANSFERRED_INCOMPLETE_OTHER_CONSTRUCTION_FEATURE_COUNT)
+                .copied()
+                .unwrap_or(0);
+        assert_eq!(incomplete_total, 3);
+    }
 }

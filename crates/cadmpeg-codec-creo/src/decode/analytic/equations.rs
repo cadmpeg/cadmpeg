@@ -1843,4 +1843,19 @@ mod tests {
         assert_eq!(cut(TANGENT_CIRCLE_RADIUS - 16.0 * last_bit).len(), 2);
         assert!(cut(TANGENT_CIRCLE_RADIUS + 16.0 * last_bit).is_empty());
     }
+
+    #[test]
+    fn solve_planes_scales_residual_to_coordinate_magnitude() {
+        let target = [1.0e10, 1.0e10, 1.0e10];
+        let normals = [[1.0_f64, 0.3, -0.2], [-0.4, 1.0, 0.5], [0.2, -0.7, 1.0]]
+            .map(|normal| crate::vecmath::normalize(normal).expect("unit normal"));
+        let planes = normals.map(|normal| PlaneEquation {
+            origin: target,
+            normal,
+        });
+        let solved = super::solve_planes(&planes).expect("large-coordinate plane intersection");
+        for (actual, expected) in solved.into_iter().zip(target) {
+            assert!((actual - expected).abs() <= 1.0e-9 * expected.abs());
+        }
+    }
 }

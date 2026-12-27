@@ -108,3 +108,56 @@ fn sampled_periodic_conic_range_accepts_a_non_midpoint_interior_sample() {
     assert!(range[0].abs() < 1.0e-9);
     assert!((range[1] - std::f64::consts::PI).abs() < 1.0e-9);
 }
+
+#[test]
+fn sampled_periodic_conic_range_accepts_single_available_face() {
+    use cadmpeg_ir::geometry::analytic::{CircleCurve, PlaneSurface};
+    use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+    use cadmpeg_ir::math::Vector3;
+
+    let plane = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        PlaneSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .expect("plane"),
+    ));
+    let surfaces = [Surface::new(
+        SurfaceId::mint("creo:visibgeom:surface#10").expect("surface identity"),
+        plane,
+    )];
+    let record = crate::curve::TwoChartPcurveSamples {
+        curve_id: 7,
+        faces: [10, 11],
+        samples: [[2.0, 0.0], [0.0, 2.0], [-2.0, 0.0]]
+            .iter()
+            .map(|&point| [point; 2])
+            .collect(),
+        offset: 0,
+    };
+    let mut geometry = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+        CircleCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            2.0,
+        )
+        .expect("circle"),
+    ));
+    let points = [[2.0, 0.0, 0.0], [-2.0, 0.0, 0.0]];
+    let range = crate::decode::with_service_context(|ctx| {
+        super::sampled_pcurve_periodic_conic_parameter_range(
+            ctx,
+            &[&record],
+            &mut geometry,
+            &surfaces,
+            points,
+            &SourceUnitCarriers::default(),
+        )
+    })
+    .expect("sampled conic range")
+    .expect("upper semicircle range from single face");
+    assert!(range[0].abs() < 1.0e-9);
+    assert!((range[1] - std::f64::consts::PI).abs() < 1.0e-9);
+}

@@ -545,3 +545,147 @@ fn numerical_followup_fc05_tangency_is_relative_to_radius() {
         }
     }
 }
+
+#[test]
+fn point_on_carrier_scales_plane_and_floors_origin_apex_cone() {
+    use super::super::point_on_carrier;
+    use crate::decode::analytic::equations::{CarrierEquation, ConeEquation};
+
+    let target = [1.0e10, 1.0e10, 1.0e10];
+    let normal = crate::vecmath::normalize([1.0, 0.3, -0.2]).expect("unit normal");
+    let shifted = [target[0] + 1.0e-5, target[1], target[2]];
+    assert!(point_on_carrier(
+        shifted,
+        CarrierEquation::Plane(PlaneEquation {
+            origin: target,
+            normal,
+        })
+    ));
+
+    let apex_cone = ConeEquation::new(
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
+        0.0,
+        1.0,
+        std::f64::consts::FRAC_PI_4,
+    )
+    .expect("apex cone");
+    assert!(point_on_carrier(
+        [1.0e-14, 0.0, 0.0],
+        CarrierEquation::Cone(apex_cone)
+    ));
+}
+
+#[test]
+fn solve_carriers_merges_near_equal_points_at_large_coordinates() {
+    use super::super::solve_carriers_with_diagnostics;
+    use crate::decode::analytic::equations::CarrierEquation;
+
+    let target = [1.0e10, 1.0e10, 1.0e10];
+    let normals = [
+        [1.0_f64, 0.3, -0.2],
+        [-0.4, 1.0, 0.5],
+        [0.2, -0.7, 1.0],
+        [0.6, 0.6, -0.5],
+    ]
+    .map(|normal| crate::vecmath::normalize(normal).expect("unit normal"));
+    let carriers: Vec<_> = normals
+        .into_iter()
+        .map(|normal| {
+            CarrierEquation::Plane(PlaneEquation {
+                origin: target,
+                normal,
+            })
+        })
+        .collect();
+    let (point, diagnostics) =
+        crate::decode::with_service_context(|ctx| solve_carriers_with_diagnostics(ctx, &carriers))
+            .expect("solve carriers");
+    assert_eq!(diagnostics.unique_solutions, 1);
+    assert!(point.is_some());
+}
+
+#[test]
+fn contradicted_stored_frame_branches_are_not_committed() {
+    let mut scan = crate::test_support::empty_container_scan();
+    scan.planes.local_systems.push(PlaneLocalSystem {
+        surface_id: 1,
+        body: Vec::new(),
+        slots: [
+            Some(0.8),
+            Some(0.0),
+            Some(-0.6),
+            Some(0.0),
+            Some(0.0),
+            Some(0.0),
+            Some(0.6),
+            Some(0.0),
+            Some(0.8),
+            Some(0.0),
+            Some(0.0),
+            Some(0.0),
+        ],
+        layout: Some(crate::scalar::PlaneSupportFrameLayout::DirectNormalTriples),
+        classification: LocalSystemClassification::Unclassified,
+        row_offset: 0,
+        offset: 1,
+    });
+    let options = stored_parameter_normal_candidates(&scan.planes.local_systems[0])
+        .expect("two plane branches");
+    let branch_a = options.0[0];
+    let branch_b = options.0[1];
+    let fixed = |origin, normal, u_axis| PlaneCandidate {
+        equation: PlaneEquation { origin, normal },
+        chart: Some(PlaneChart {
+            origin,
+            normal,
+            u_axis,
+        }),
+        offset: 0,
+    };
+    let pt_a = super::super::plane_chart_point(branch_a, [1.0, 0.0]).expect("a");
+    let pt_b = super::super::plane_chart_point(branch_b, [1.0, 0.0]).expect("b");
+    let mut candidates = std::collections::BTreeMap::new();
+    candidates.insert(1, options.0[..options.1].to_vec());
+    // z = pt_a.z contains branch A's [1,0]..[1,1] segment and excludes branch B's.
+    candidates.insert(
+        2,
+        vec![fixed([0.0, 0.0, pt_a.z], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0])],
+    );
+    // z = pt_b.z contains branch B's [1,0]..[1,1] segment and excludes branch A's.
+    candidates.insert(
+        3,
+        vec![fixed([0.0, 0.0, pt_b.z], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0])],
+    );
+    scan.curves.pcurves.push(crate::curve::PcurveEndpoints {
+        curve_id: 10,
+        faces: [std::num::NonZeroU32::new(1), std::num::NonZeroU32::new(2)],
+        face_0_endpoints: [[1.0, 0.0], [1.0, 1.0]],
+        face_1_endpoints: [[0.0, 0.0], [0.0, 1.0]],
+        offset: 10,
+    });
+    scan.curves.pcurves.push(crate::curve::PcurveEndpoints {
+        curve_id: 11,
+        faces: [std::num::NonZeroU32::new(1), std::num::NonZeroU32::new(3)],
+        face_0_endpoints: [[1.0, 0.0], [1.0, 1.0]],
+        face_1_endpoints: [[0.0, 0.0], [0.0, 1.0]],
+        offset: 11,
+    });
+    let before = candidates[&1].len();
+    select_stored_frame_branches(&scan, &mut candidates, &std::collections::BTreeMap::new())
+        .expect("select stored frame branches");
+    assert_eq!(before, 2);
+    assert!(
+        candidates[&1].len() != 1,
+        "contradicted branch must not be committed"
+    );
+}
+
+#[test]
+fn fc05_branch_witness_rejects_missing_cap_ordinate() {
+    let mut scan = fc05_witness_scan();
+    scan.curves.fc05_circles[0].cap_ordinate_row_frame = None;
+    let witnesses = super::super::fc05_cylinder_branch_witnesses(&scan);
+    assert!(witnesses.is_empty());
+}
