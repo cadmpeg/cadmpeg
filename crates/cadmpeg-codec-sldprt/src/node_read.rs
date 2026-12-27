@@ -14,7 +14,10 @@ use crate::records::{Feature, FeatureHistory, FeatureInputLane};
 use crate::resolved_features::component_paths::{adjacent_extrusion_profiles, sketch_block_hosts};
 use crate::resolved_features::datums::{Datums, OffsetReference, Plane as DatumPlane};
 use crate::resolved_features::reference_geometry::sketch_block_placement;
+use crate::resolved_features::scalars::named_lanes;
+use crate::resolved_features::scalars::NamedLane;
 use crate::resolved_features::terminations::sweep_reference_paths;
+use crate::sole::sole;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::units::OrthogonalPlaneFrame;
@@ -47,6 +50,7 @@ pub(crate) fn read(
             history,
             datums,
             lanes,
+            named_lanes: std::cell::OnceCell::new(),
             natives,
             ids,
             principal_planes: PrincipalPlanes::new(&history.features),
@@ -96,6 +100,7 @@ struct Lookup<'a> {
     history: &'a FeatureHistory,
     datums: &'a Datums,
     lanes: &'a [FeatureInputLane],
+    named_lanes: std::cell::OnceCell<Vec<NamedLane<'a>>>,
     natives: HashMap<String, &'a str>,
     ids: HashMap<String, FeatureId>,
     principal_planes: PrincipalPlanes<'a>,
@@ -138,7 +143,11 @@ impl Lookup<'_> {
                         .properties
                         .get("BlockOrigin")
                         .and_then(|value| crate::history::literals::parse_point3_mm(value)),
-                    placement: sketch_block_placement(feature, self.history, self.lanes),
+                    placement: sketch_block_placement(
+                        feature,
+                        self.history,
+                        self.named_lanes.get_or_init(|| named_lanes(self.lanes)),
+                    ),
                 });
             }
             _ => {}
@@ -216,15 +225,16 @@ impl Lookup<'_> {
         if let Some(source) = feature.properties.get("Profile") {
             return self.record(source);
         }
-        let mut children = feature
-            .properties
-            .get("DissectableChildren")
-            .into_iter()
-            .flat_map(|children| children.split(','))
-            .map(str::trim)
-            .filter(|source| !source.is_empty());
-        match (children.next(), children.next()) {
-            (Some(source), None) => self.record(source),
+        match sole(
+            feature
+                .properties
+                .get("DissectableChildren")
+                .into_iter()
+                .flat_map(|children| children.split(','))
+                .map(str::trim)
+                .filter(|source| !source.is_empty()),
+        ) {
+            Some(source) => self.record(source),
             _ => Profile::Unread,
         }
     }

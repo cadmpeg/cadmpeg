@@ -738,5 +738,14 @@ impl<'a> LaneObjects<'a> {
     }
 }
 
+/// A stream with the index of its object names.
+pub(crate) type NamedLane<'a> = (&'a FeatureInputLane, FeatureObjectNames<'a>);
+
+pub(crate) fn named_lanes(lanes: &[FeatureInputLane]) -> Vec<NamedLane<'_>> {
+    lanes
+        .iter()
+        .map(|lane| (lane, FeatureObjectNames::new(&lane.names)))
+        .collect()
+}
 #[cfg(test)]
 mod scalars_tests;

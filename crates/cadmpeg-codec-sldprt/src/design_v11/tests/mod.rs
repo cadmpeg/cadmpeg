@@ -116,8 +116,16 @@ fn objects<'a>(
     lanes: &'a [crate::records::FeatureInputLane],
 ) -> super::read::objects::Objects<'a> {
     let ctx = service_decode_context();
-    super::read::objects::Objects::read(&ctx, &[], histories, lanes, None, witnessed(), None)
-        .unwrap()
+    super::read::objects::Objects::read(
+        &ctx,
+        &[],
+        histories,
+        lanes,
+        (None, None),
+        witnessed(),
+        &crate::resolved_features::stream_votes::StreamVotes::default(),
+    )
+    .unwrap()
 }
 
 pub(super) fn no_ids() -> super::Persistent<'static> {

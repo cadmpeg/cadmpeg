@@ -305,9 +305,14 @@ fn decode_uses_relation_units_for_boolean_shaped_dimensions() {
 
 #[test]
 fn decode_uses_relation_units_for_bare_integer_angles() {
-    let source =
-        sldprt_with_tagged_compact_relation(&triangle_body(), "sgAnglDim", [[0xda, 0x8d]; 2]);
-    assert_sketch_dimension_reads(source, "25", 0.025);
+    let angle = 25f64.to_radians();
+    let source = sldprt_with_tagged_compact_relation_scalar(
+        &triangle_body(),
+        "sgAnglDim",
+        [[0xda, 0x8d]; 2],
+        angle,
+    );
+    assert_sketch_dimension_reads(source, "25", angle);
 }
 
 #[test]

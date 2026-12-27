@@ -5,6 +5,11 @@
 //! ...), which take an absolute offset: a range past the end compares unequal
 //! rather than failing, while an index past the end fails.
 
+use crate::word::word_at;
+use crate::word::Word;
+use crate::word::CLASS_TAG_BIT;
+use crate::word::LONG_CLASS_TAG_BIT;
+use crate::word::LONG_TAG_WORD;
 use cadmpeg_core::text::lower_hex;
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
@@ -19,7 +24,7 @@ use crate::axis_tail::AxisTail;
 use crate::declaration::declaration_at;
 use crate::framed_string::{text_range, utf16_units, MARKER};
 use crate::layout::stream_end_trailer;
-use crate::word::{word_at, Word, CLASS_TAG_BIT, LONG_CLASS_TAG_BIT, LONG_TAG_WORD};
+use crate::sole::sole;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Stop {
@@ -137,6 +142,14 @@ pub(crate) struct Scale {
     pub(crate) factors: [f64; 3],
     pub(crate) center: ScaleCenter,
     pub(crate) bodies: Option<Vec<u32>>,
+}
+
+impl Scale {
+    /// Whether three numbers state scale factors. A negative factor reflects;
+    /// zero, a subnormal number and a number that is not finite are no factor.
+    pub(crate) fn is_stated(factors: [f64; 3]) -> bool {
+        factors.into_iter().all(f64::is_normal)
+    }
 }
 
 /// The point a `moScale_c` object scales about, by its center word
@@ -491,11 +504,7 @@ impl WalkedFaceHop {
 
 fn only_in<'a, T>(kept: &'a [(usize, T)], span: &std::ops::Range<usize>) -> Option<&'a T> {
     let first = kept.partition_point(|(at, _)| *at < span.start);
-    let mut held = kept[first..].iter().take_while(|(at, _)| *at < span.end);
-    match (held.next(), held.next()) {
-        (Some((_, entry)), None) => Some(entry),
-        _ => None,
-    }
+    sole(kept[first..].iter().take_while(|(at, _)| *at < span.end)).map(|(_, entry)| entry)
 }
 
 const FACE_IDENTITY_SUFFIX: &str = "SurfIdRep_c";
@@ -1803,13 +1812,12 @@ impl<'b> Reader<'b> {
                             head = head.get("n");
                         }
                         head.get("name").as_str().and_then(|name| {
-                            let mut matching = self.positions.iter().filter(|(_, at)| {
+                            let matching = self.positions.iter().filter(|(_, at)| {
                                 self.names
                                     .get(at)
                                     .is_some_and(|candidate| candidate == name)
                             });
-                            let (&index, _) = matching.next()?;
-                            matching.next().is_none().then_some(index)
+                            sole(matching).map(|(&index, _)| index)
                         })
                     }
                     Ptr::Null => None,
@@ -2681,8 +2689,7 @@ impl<'b> Reader<'b> {
         };
         let read = self.trace.iter().rev();
         let inside = read.take_while(|object| object.at > at);
-        let mut lengths = inside.filter(|object| &*object.class == "moLengthParameter_c");
-        let length = lengths.next().filter(|_| lengths.next().is_none());
+        let length = sole(inside.filter(|object| &*object.class == "moLengthParameter_c"));
         let Some(name) = length
             .and_then(|object| self.names.get(&object.at))
             .cloned()

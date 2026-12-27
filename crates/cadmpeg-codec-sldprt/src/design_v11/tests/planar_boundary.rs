@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::test_support::carchive::walk_of;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation as Operation};
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::names::NativeNameValue;
@@ -148,10 +149,10 @@ fn walked_boundary(
     let name = lane.names.iter().find(|name| name.value == "Surface1");
     let at = usize::try_from(name.unwrap().offset).unwrap();
     let mut exact = ExactProfiles::default();
-    exact.insert_children(&lane.id, vec![(10, children)]);
+    walk_of(&mut exact, &lane.id).feature_children = vec![(10, children)];
     let entities = entities.into_iter().enumerate();
     let entities = entities.map(|(index, entity)| (at + 1 + index, entity));
-    exact.insert_entities(&lane.id, entities.collect());
+    walk_of(&mut exact, &lane.id).entities = entities.collect();
     let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
     objects.witnessed.exact_profiles = &exact;
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();

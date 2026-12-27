@@ -167,12 +167,11 @@ fn a_face_takes_the_root_sign_of_its_record() {
                     .expect("finite point"),
                 None,
             ));
-            ir.geometry.vertices.push(Vertex {
-                id: cadmpeg_ir::ids::VertexId::mint(format!("catia:test:vertex#{index}"))
+            ir.geometry.vertices.push(Vertex::new(
+                cadmpeg_ir::ids::VertexId::mint(format!("catia:test:vertex#{index}"))
                     .expect("vertex id"),
                 point,
-                tolerance: None,
-            });
+            ));
         }
         assert!(crate::test_support::with_service_context(|ctx| {
             super::transferred(

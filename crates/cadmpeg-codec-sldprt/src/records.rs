@@ -10,6 +10,7 @@ use crate::classification::FeatureInputClassRole;
 use crate::classification::FeatureInputRelationFamily;
 use crate::classification::NativeClassKind;
 use crate::classification::PrincipalPlane;
+use crate::sole::unanimous;
 use cadmpeg_core::text::is_decimal_digits;
 use cadmpeg_ir::native::bytes::NativeBytes;
 
@@ -662,6 +663,12 @@ impl FeatureInputLane {
         self.id
             .rsplit_once('#')
             .map_or(self.id.as_str(), |(_, key)| key)
+    }
+
+    /// Whether this is the stream of the configuration in `slot`.
+    pub(crate) fn is_of(&self, slot: Option<usize>) -> bool {
+        let own = self.configuration.as_deref();
+        slot.is_some() && own.and_then(|own| own.parse().ok()) == slot
     }
 }
 
@@ -2333,41 +2340,13 @@ pub(crate) fn variable_fillet_dimension_index_for_feature(
     suffix.parse().ok()
 }
 
-pub(crate) fn feature_object_name<'a>(
-    feature: &Feature,
-    lane: &'a FeatureInputLane,
-) -> Option<&'a FeatureInputName> {
-    if let Some(source_id) = feature.source_value() {
-        let mut matches = lane
-            .names
-            .iter()
-            .filter(|name| name.object_id.and_then(ObjectId::value) == Some(source_id));
-        if let Some(first) = matches.next() {
-            let others = matches.collect::<Vec<_>>();
-            if others.is_empty() {
-                return Some(first);
-            }
-            let mut named = std::iter::once(first)
-                .chain(others)
-                .filter(|name| name.value == feature.name);
-            let found = named.next()?;
-            return named.next().is_none().then_some(found);
-        }
-    }
-    let mut matches = lane.names.iter().filter(|name| name.value == feature.name);
-    let first = matches.next()?;
-    matches.next().is_none().then_some(first)
-}
-
 pub(crate) fn classify(feature: &Feature) -> Option<FeatureClass> {
     let evidence = [
         classify_input_class(feature.input_class.as_deref()),
         classify_xml_element(&feature.xml_tag),
         classify_type_token(&feature.kind),
     ];
-    let mut classes = evidence.into_iter().flatten();
-    let first = classes.next()?;
-    classes.all(|class| class == first).then_some(first)
+    unanimous(evidence.into_iter().flatten())
 }
 
 pub(crate) fn principal_plane(feature: &Feature) -> Option<PrincipalPlane> {

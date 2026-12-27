@@ -17,6 +17,9 @@ pub(super) const EPS_HELIX_CURVE_RADIUS: f64 = 1.0e-9;
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "HelixPathConstructionWire")]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct HelixPathConstruction {
     pub(super) angle_range: FiniteVector<2>,
     pub(super) center: FinitePoint3,
@@ -196,6 +199,9 @@ impl TryFrom<HelixPathConstructionWire> for HelixPathConstruction {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "HelixCurveConstructionWire")]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct HelixCurveConstruction {
     pub(super) angle_range: FiniteVector<2>,
     pub(super) center: FinitePoint3,
@@ -420,6 +426,9 @@ impl HelixCurveConstruction {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "HelixCircleProfileWire")]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct HelixCircleProfile {
     pub(super) angle: FiniteReal,
     pub(super) radius: FiniteReal,
@@ -469,6 +478,9 @@ impl TryFrom<HelixCircleProfileWire> for HelixCircleProfile {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "HelixLineProfileWire")]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct HelixLineProfile {
     pub(super) direction: FiniteVector3,
 }
@@ -520,6 +532,8 @@ impl TryFrom<HelixLineProfileWire> for HelixLineProfile {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
 pub enum HelixSurfaceProfile {
     /// Circular profile swept along the helix.
     Circle(HelixCircleProfile),
@@ -531,6 +545,9 @@ pub enum HelixSurfaceProfile {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "HelixSurfaceConstructionWire")]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct HelixSurfaceConstruction {
     pub(super) angle_range: FiniteVector<2>,
     pub(super) dimension_range: FiniteVector<2>,

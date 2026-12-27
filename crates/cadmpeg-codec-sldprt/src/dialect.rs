@@ -76,6 +76,7 @@ use crate::container::stated_walk_version;
 use crate::container::storage_sw_versions;
 use crate::container::{ContainerScan, Section};
 use crate::loss::SldprtLossCode;
+use crate::sole::unanimous_by;
 use cadmpeg_core::dialect::{Admission, DialectId, DialectLayers, DialectMatch};
 use cadmpeg_core::target::TargetDescriptor;
 use cadmpeg_core::CodecError;
@@ -364,14 +365,12 @@ pub(crate) fn walk_version(scan: &ContainerScan<'_>, config: &[u8]) -> Option<u3
 }
 
 pub(crate) fn storage_sw_version<'a>(scan: &'a ContainerScan<'_>) -> Option<&'a str> {
-    let versions = storage_sw_versions(scan);
-    let first = versions.first()?.1;
-    let row = crate::dialect::SldprtDialect::from_declaration(Some(first));
-    (row != crate::dialect::SldprtDialect::Unknown
-        && versions.iter().all(|(_, version)| {
-            crate::dialect::SldprtDialect::from_declaration(Some(version)) == row
-        }))
-    .then_some(first)
+    let row = |version: &str| SldprtDialect::from_declaration(Some(version));
+    let versions = storage_sw_versions(scan)
+        .into_iter()
+        .map(|(_, version)| version);
+    unanimous_by(versions, |a, b| row(a) == row(b))
+        .filter(|version| row(version) != SldprtDialect::Unknown)
 }
 
 #[cfg(test)]

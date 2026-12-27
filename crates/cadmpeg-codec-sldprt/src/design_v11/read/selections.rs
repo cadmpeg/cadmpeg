@@ -24,6 +24,7 @@ use crate::resolved_features::projections::{
 use crate::resolved_features::scalars::{FeatureObjectNames, FeatureObjects};
 use crate::resolved_features::selections::{component_vector_at, component_vector_markers};
 use crate::resolved_features::side_generators::LaneTagClasses;
+use crate::resolved_features::stream_votes::StreamVotes;
 use crate::resolved_features::terminations::{compact_surface_selection_value, WalkedFace};
 use crate::sole;
 use cadmpeg_core::decode::u64_from_index;
@@ -63,14 +64,12 @@ impl Hops {
             {
                 continue;
             }
-            let slot = slot(lane);
             let declared = scan
-                .filter(|_| slot.is_some())
                 .into_iter()
                 .flat_map(ContainerScan::sections)
                 .filter(|section| {
                     section.name().is_some_and(|name| {
-                        is_configuration(name) && configuration_index(name) == slot
+                        is_configuration(name) && lane.is_of(configuration_index(name))
                     })
                 })
                 .flat_map(|section| schema_one_declarations(section.payload()))
@@ -134,10 +133,6 @@ impl Hops {
     }
 }
 
-fn slot(lane: &FeatureInputLane) -> Option<usize> {
-    lane.configuration.as_deref()?.parse().ok()
-}
-
 pub(in crate::design_v11) struct StoredEdges<'a> {
     pub(in crate::design_v11) edges: Vec<Stored<'a>>,
     pub(in crate::design_v11) native: String,
@@ -164,10 +159,7 @@ impl Read<'_> {
     }
 
     fn lane(&self, stored: impl Fn(&FeatureInputLane) -> bool) -> Option<&FeatureInputLane> {
-        let active = self
-            .lanes
-            .iter()
-            .find(|lane| self.hops.active.is_some() && slot(lane) == self.hops.active);
+        let active = self.lanes.iter().find(|lane| lane.is_of(self.hops.active));
         active
             .filter(|lane| stored(lane))
             .or_else(|| self.lanes.iter().find(|lane| stored(lane)))
@@ -184,20 +176,12 @@ impl Read<'_> {
             let stated = modes.filter(|mode| *mode != records::BodyRetention::Unresolved);
             stated.collect::<Vec<_>>()
         };
-        let all: Vec<_> = self.lanes.iter().flat_map(modes).collect();
-        let first = *all.first()?;
-        let agreed = |modes: &[records::BodyRetention]| {
-            let first = *modes.first()?;
-            modes.iter().all(|mode| *mode == first).then_some(first)
-        };
-        if all.iter().all(|mode| *mode == first) {
-            return Some(first);
-        }
-        let mut lanes = self.lanes.iter();
-        let active =
-            lanes.find(|lane| self.hops.active.is_some() && slot(lane) == self.hops.active);
-        let active = active.and_then(|lane| agreed(&modes(lane)));
-        Some(active.unwrap_or(records::BodyRetention::Unresolved))
+        let of_lane = |lane| modes(lane).into_iter().map(move |mode| (lane, Some(mode)));
+        let all: Vec<_> = self.lanes.iter().flat_map(of_lane).collect();
+        all.first()?;
+        let votes = StreamVotes::new(self.hops.active);
+        let mode = votes.decided(&all).copied();
+        Some(mode.unwrap_or(records::BodyRetention::Unresolved))
     }
 
     pub(in crate::design_v11) fn seeds(
@@ -215,9 +199,7 @@ impl Read<'_> {
             lists.filter(|list| list.pattern.as_deref() == Some(record.name.as_str()))
         };
         let lane = self.lane(|lane| lists(lane).next().is_some())?;
-        let mut lists = lists(lane);
-        let list = lists.next()?;
-        lists.next().is_none().then_some((lane, list))
+        sole::sole(lists(lane)).map(|list| (lane, list))
     }
 
     pub(in crate::design_v11) fn walked_sweep(
@@ -244,12 +226,12 @@ impl Read<'_> {
         record: &records::Feature,
     ) -> Option<&records::Feature> {
         let base = crate::history::bind::sketch_alias_base_name(&record.name)?;
-        let mut named = self
-            .histories
-            .iter()
-            .flat_map(|history| &history.features)
-            .filter(|record| record.name == base);
-        named.next().filter(|_| named.next().is_none())
+        sole::sole(
+            self.histories
+                .iter()
+                .flat_map(|history| &history.features)
+                .filter(|record| record.name == base),
+        )
     }
 
     pub(in crate::design_v11) fn sweep_chain(
@@ -343,10 +325,10 @@ impl Read<'_> {
             return 0;
         };
         let exact = self.objects.witnessed.exact_profiles;
-        let Some(active) = self.active_slot() else {
-            return 0;
-        };
-        let lanes = self.lanes.iter().filter(|lane| slot(lane) == Some(active));
+        let lanes = self
+            .lanes
+            .iter()
+            .filter(|lane| lane.is_of(self.active_slot()));
         let points = lanes.map(|lane| exact.drilled_points(&lane.id, source).len());
         points.max().unwrap_or(0)
     }
@@ -1161,17 +1143,8 @@ fn matching_path_hops<'a>(
     path: &[FeatureInputComponentPathEntry],
     candidates: impl Iterator<Item = (&'a [FeatureInputComponentPathEntry], &'a [Vec<u32>])>,
 ) -> &'a [Vec<u32>] {
-    let mut matches = candidates
-        .filter(|(candidate, hops)| *candidate == path && !hops.is_empty())
-        .map(|(_, hops)| hops);
-    let Some(first) = matches.next() else {
-        return &[];
-    };
-    if matches.all(|hops| hops == first) {
-        first
-    } else {
-        &[]
-    }
+    let matches = candidates.filter(|(candidate, hops)| *candidate == path && !hops.is_empty());
+    sole::unanimous(matches.map(|(_, hops)| hops)).unwrap_or_default()
 }
 
 fn meeting_faces(
@@ -1188,11 +1161,11 @@ fn meeting_faces(
     if ends.len() != end_references.len() {
         return None;
     }
-    let mut named = ends
-        .iter()
-        .zip(end_references)
-        .filter(|(_, reference)| reference.as_slice() == vertex);
-    let (end, _) = named.next().filter(|_| named.next().is_none())?;
+    let (end, _) = sole::sole(
+        ends.iter()
+            .zip(end_references)
+            .filter(|(_, reference)| reference.as_slice() == vertex),
+    )?;
     Some([first.clone(), second.clone(), end.clone()])
 }
 
@@ -1205,14 +1178,13 @@ fn chain_curves<'l>(
     sketch: &records::Feature,
 ) -> Option<Vec<&'l str>> {
     let curves = chain.iter().map(|identifier| {
-        let mut named = lane.sketch_entities.iter().filter(|marker| {
+        sole::sole(lane.sketch_entities.iter().filter(|marker| {
             marker.feature_ref.as_deref() == Some(sketch.id.as_str())
                 && crate::resolved_features::sketch_lists::chain_identifier(
                     &lane.native_payload,
                     marker.offset(),
                 ) == Some(*identifier)
-        });
-        named.next().filter(|_| named.next().is_none())
+        }))
     });
     curves
         .map(|marker| marker.map(crate::records::SketchInputEntity::id))

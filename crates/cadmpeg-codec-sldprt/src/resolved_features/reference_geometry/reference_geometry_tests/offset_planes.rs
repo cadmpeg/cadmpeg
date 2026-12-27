@@ -1,10 +1,14 @@
 use crate::classification::PrincipalPlane;
 use crate::records::{Feature, FeatureInputLane, FeatureInputName, FeatureSource, ObjectId};
 use crate::resolved_features::curves::{sketch_plane_frames, SketchPlaneUAxisSource};
-use crate::resolved_features::datums::{Datums, Plane};
+use crate::resolved_features::datums::{Datums, Plane, PlaneFace};
+use crate::resolved_features::stream_votes::StreamVotes;
+use crate::test_support::history::history;
+use crate::test_support::records::history_feature;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
+use cadmpeg_test_support::bytes::push_fields;
 use std::collections::BTreeMap;
 
 const EPS_VALUE: f64 = 1.0e-9;
@@ -212,7 +216,13 @@ fn stored_offset_plane(
         features: vec![plane],
     }];
     let mut datums = Datums {
-        planes: super::super::reference_planes(&histories, &[lane], unit).unwrap(),
+        planes: super::super::reference_planes(
+            &histories,
+            &[lane],
+            unit,
+            &mut StreamVotes::default(),
+        )
+        .unwrap(),
         ..Datums::default()
     };
     datums.state_distances(&mut histories);
@@ -247,4 +257,45 @@ fn offset_plane_rejects_a_stored_value_its_display_does_not_show() {
     assert!((plane.d1.unwrap().get() - 6.0).abs() <= EPS_VALUE);
     assert!((distance - 6.0).abs() <= EPS_VALUE);
     assert!(plane.displayed);
+}
+
+/// The record of a legacy alias that names the face `identity` of object 31.
+fn face_alias(identity: u32) -> Vec<u8> {
+    let mut record = Vec::new();
+    push_fields(&mut record, "23 81 u32:2 00*39 ff*16 00*8 u32:2");
+    record.extend_from_slice(&identity.to_le_bytes());
+    push_fields(
+        &mut record,
+        "00 00 03 00 00 00 01 00*7 u32:31 00*4 u32:3 00*4 c7 cf ff ff c7 cf ff ff",
+    );
+    record
+}
+
+#[test]
+fn streams_that_name_one_face_at_other_places_agree() {
+    let stream = |id: &str, pad: usize, identity| {
+        let mut lane = offset_plane_lane([0.0, 0.0, 0.006], Some(0.006));
+        lane.id = id.into();
+        let mut payload = lane.native_payload.to_vec();
+        payload.resize(payload.len() + pad, 0x33);
+        payload.extend(face_alias(identity));
+        lane.native_payload = payload.into();
+        lane
+    };
+    for (second, assumed) in [(7, false), (8, true)] {
+        let lanes = [stream("0", 4, 7), stream("1", 12, second)];
+        let histories = [history(vec![Feature {
+            source_id: FeatureSource::from_value(9),
+            input_class: Some("moRefPlane_c".into()),
+            ..history_feature("plane", "Plane9", "Plane", None)
+        }])];
+        let mut votes = StreamVotes::default();
+        let planes = super::super::reference_planes(&histories, &lanes, None, &mut votes).unwrap();
+        let face = PlaneFace::Alias {
+            identity: 7,
+            owner: 31,
+        };
+        assert_eq!(planes["plane"].face, Some(face));
+        assert_eq!(votes.loss().is_some(), assumed);
+    }
 }

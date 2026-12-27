@@ -9,6 +9,7 @@
 
 use crate::ascii_case::contains_ascii_case_insensitive;
 use crate::parasolid::WRAPPED_PAYLOAD_MAGIC;
+use crate::sole::sole;
 use cadmpeg_core::container::{CompressionMethod, ContainerRole, EntryStorage, VerbatimLabel};
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -2059,12 +2060,9 @@ pub(crate) fn active_configuration_position(
     let active_name = attribute("sw_configuration_name").map(String::as_str);
     let active_index = attribute("active_parasolid_block")
         .and_then(|section| crate::container::configuration_index(section));
-    let unique = |matches: &mut dyn Iterator<Item = usize>| {
-        matches.next().filter(|_| matches.next().is_none())
-    };
     if let Some(name) = active_name {
-        return unique(
-            &mut configurations
+        return sole(
+            configurations
                 .iter()
                 .enumerate()
                 .filter(|(_, (candidate, _))| {
@@ -2080,8 +2078,8 @@ pub(crate) fn active_configuration_position(
     }
     if let Some(index) = active_index {
         let index = u32::try_from(index).ok()?;
-        return unique(
-            &mut configurations
+        return sole(
+            configurations
                 .iter()
                 .enumerate()
                 .filter(|(_, (_, candidate))| *candidate == Some(index))

@@ -161,8 +161,7 @@ fn point_line_projection_uses_the_resolved_point_when_marker_frames_are_ambiguou
         std::slice::from_ref(&feature),
         std::slice::from_ref(&parameter),
         std::slice::from_ref(&lane),
-    )
-    .unwrap();
+    );
     let solver_line = entities
         .iter()
         .find(|entity| entity.geometry_ref.as_deref() == Some("feature-native:solver-line:1"))

@@ -997,13 +997,15 @@ fn operation(
             stored.prefix.as_ref(),
             source,
         )),
-        DesignScopePayload::SurfaceStitch(stored) => Some(surfaces::stitch(stored, source)),
+        DesignScopePayload::SurfaceStitch(stored) => {
+            Some(surfaces::stitch(stored.as_ref(), source))
+        }
         DesignScopePayload::UnStitch(stored) => Some(surfaces::unstitch(stored.as_ref(), source)),
         DesignScopePayload::SurfaceExtend(Some(stored)) => Some(surfaces::extend(stored, source)),
         DesignScopePayload::SurfaceUntrim(stored) => {
             Some(surfaces::untrim(stored.as_ref(), source))
         }
-        DesignScopePayload::SurfaceRuled(stored) => Some(surfaces::ruled(stored, source)),
+        DesignScopePayload::SurfaceRuled(Some(stored)) => Some(surfaces::ruled(stored, source)),
         DesignScopePayload::SurfaceTrim => Some(surfaces::trim(source)),
         DesignScopePayload::SilhouetteSplit(Some(stored)) => {
             Some(surfaces::silhouette(stored, source))

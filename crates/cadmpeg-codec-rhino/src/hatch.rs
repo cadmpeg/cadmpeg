@@ -9,7 +9,9 @@ use cadmpeg_core::decode::View;
 use crate::mesh::MeshExpand;
 
 use crate::chunks::{checked_count_bytes, chunk_at, ArchiveVersion, FramingError};
-use crate::class_wrapper::{parse_class_wrapper, ClassUserdata, UserdataDescriptor};
+use crate::class_wrapper::{
+    parse_class_wrapper, userdata_records, ClassUserdata, UserdataDescriptor, UserdataSource,
+};
 use crate::curves::{DecodedCurve, DecodedGeometry};
 use crate::geometry_error::GeometryError;
 use crate::settings::{scaled_coordinate, CoordinateLane, MillimeterScale, Plane};
@@ -301,11 +303,12 @@ pub(crate) fn apply_userdata(
     let mut last_basepoint = None;
     let mut errors = Vec::new();
     let mut first_gradient = None;
-    for extra in userdata
-        .iter()
-        .filter_map(UserdataDescriptor::known)
-        .filter(|value| value.class_uuid == V5_HATCH_EXTRA && value.item_uuid == V5_HATCH_EXTRA)
-    {
+    for extra in userdata_records(
+        userdata,
+        V5_HATCH_EXTRA,
+        V5_HATCH_EXTRA,
+        UserdataSource::Any,
+    ) {
         match parse_userdata(data, extra, archive, scale) {
             Ok(basepoint) => last_basepoint = Some(basepoint),
             Err(error) => errors.push(error),

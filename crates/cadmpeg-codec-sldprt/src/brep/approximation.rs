@@ -109,17 +109,17 @@ struct ModelLookups<'a> {
     procedural_curves: std::collections::HashMap<
         &'a str,
         &'a cadmpeg_ir::geometry::ProceduralCurve,
-        cadmpeg_ir::index::FastBuildHasher,
+        cadmpeg_ir::identity_hash::FastBuildHasher,
     >,
     surfaces: std::collections::HashMap<
         &'a cadmpeg_ir::ids::SurfaceId,
         &'a cadmpeg_ir::geometry::Surface,
-        cadmpeg_ir::index::FastBuildHasher,
+        cadmpeg_ir::identity_hash::FastBuildHasher,
     >,
     surface_stamps: std::collections::HashMap<
         &'a cadmpeg_ir::ids::SurfaceId,
         Option<SupportStamp>,
-        cadmpeg_ir::index::FastBuildHasher,
+        cadmpeg_ir::identity_hash::FastBuildHasher,
     >,
 }
 
@@ -302,7 +302,7 @@ impl ApproximationCounts {
             DirectedParameterRange, ProceduralCurveDefinition, SupportPcurve,
         };
         use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SurfaceGeometry};
-        use cadmpeg_ir::index::FastBuildHasher;
+        use cadmpeg_ir::identity_hash::FastBuildHasher;
         use cadmpeg_ir::topology::ParameterInterval;
         use cadmpeg_parasolid::xt::emitted::replay_solves::FitWorkers;
 
@@ -450,7 +450,7 @@ impl ApproximationCounts {
     pub(super) fn boundary_pcurves(&mut self, model: &cadmpeg_ir::document::Topology) {
         use std::collections::HashMap;
 
-        use cadmpeg_ir::index::FastBuildHasher;
+        use cadmpeg_ir::identity_hash::FastBuildHasher;
 
         let procedural_curves: HashMap<_, _, FastBuildHasher> = model
             .procedural_curves
@@ -466,13 +466,13 @@ impl ApproximationCounts {
         procedural_curves: &std::collections::HashMap<
             &'a str,
             &'a cadmpeg_ir::geometry::ProceduralCurve,
-            cadmpeg_ir::index::FastBuildHasher,
+            cadmpeg_ir::identity_hash::FastBuildHasher,
         >,
     ) {
         use std::collections::{HashMap, HashSet};
 
         use cadmpeg_ir::geometry::{procedural_curves::ProceduralCurveDefinition, CurveGeometry};
-        use cadmpeg_ir::index::FastBuildHasher;
+        use cadmpeg_ir::identity_hash::FastBuildHasher;
         use cadmpeg_parasolid::xt::emitted::fit::FIT_TOLERANCE_MM;
         let curve_chart_tolerances: HashMap<_, f64, FastBuildHasher> = model
             .curves

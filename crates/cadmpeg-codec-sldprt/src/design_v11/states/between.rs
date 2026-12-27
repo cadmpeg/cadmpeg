@@ -58,6 +58,7 @@ use crate::loss::SldprtLossCode;
 use crate::records::{FeatureHistory, FeatureInputLane};
 use crate::resolved_features::hops::face_list_prefix;
 use crate::rollback::{StoredMarks, StoredSite};
+use crate::sole::sole;
 
 use self::hole_start::CurrentFaces;
 use self::join::{FeatureIndex, Joined, Prefix};
@@ -642,7 +643,7 @@ fn configuration_site<'a>(
             ))
         })
     };
-    let mut matches = partitions().filter(|(section, indexed)| {
+    let matches = partitions().filter(|(section, indexed)| {
         if records.bodies.is_empty() {
             *indexed
         } else {
@@ -653,10 +654,7 @@ fn configuration_site<'a>(
                 .all(|body| body.id.as_str().ends_with(&tail))
         }
     });
-    let site = matches
-        .next()
-        .filter(|_| matches.next().is_none())
-        .map(|(section, _)| section);
+    let site = sole(matches).map(|(section, _)| section);
     let has_unjoined_history = site.is_none()
         && partitions().any(|(section, indexed)| {
             let key = section.site_key();
@@ -995,14 +993,9 @@ impl Reader<'_, '_> {
                 output,
             )
         };
-        if available > 0 {
-            let pool_workers = requested.min(available);
-            return cadmpeg_core::parallelism::join_pool(pool_workers, &worker_task, || {
-                run_driver(scout)
-            });
-        }
+        // Tests that run side by side share the pool, so it can be empty.
         #[cfg(test)]
-        if cadmpeg_core::parallelism() == 1 {
+        if available < requested {
             return std::thread::scope(|scope| {
                 for _ in 0..requested {
                     if std::thread::Builder::new()
@@ -1013,6 +1006,12 @@ impl Reader<'_, '_> {
                         break;
                     }
                 }
+                run_driver(scout)
+            });
+        }
+        if available > 0 {
+            let pool_workers = requested.min(available);
+            return cadmpeg_core::parallelism::join_pool(pool_workers, &worker_task, || {
                 run_driver(scout)
             });
         }
@@ -1188,7 +1187,8 @@ impl Reader<'_, '_> {
                     .extend(found.hole_start_carriers);
                 output.between.corner_solids.extend(found.corner_solids);
             }
-            let mut held = HashSet::with_hasher(cadmpeg_ir::index::FastBuildHasher::default());
+            let mut held =
+                HashSet::with_hasher(cadmpeg_ir::identity_hash::FastBuildHasher::default());
             topology_ids(&content.delta.records, |record| {
                 held.insert(record.as_str());
             });

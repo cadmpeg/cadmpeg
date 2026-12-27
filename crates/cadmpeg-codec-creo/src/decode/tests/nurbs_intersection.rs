@@ -135,10 +135,9 @@ fn source_ir() -> CadIr {
         ),
     ]);
     let y = 5.0_f64.sqrt();
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: CurveId::mint("creo:visibgeom:curve#10".to_string()).expect("identity grammar"),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+    ir.geometry.curves.push(Curve::new(
+        CurveId::mint("creo:visibgeom:curve#10".to_string()).expect("identity grammar"),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
             NurbsCurve::from_lanes(
                 1,
                 vec![0.0, 0.0, 1.0, 1.0],
@@ -148,8 +147,7 @@ fn source_ir() -> CadIr {
             )
             .expect("valid intersection witness curve"),
         )),
-        source_object: None,
-    });
+    ));
     ir
 }
 

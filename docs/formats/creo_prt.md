@@ -602,7 +602,7 @@ Each record grammar defines the DICT lane for its scalar slots. A decoder must n
 
 #### World-coordinate tokens
 
-World-coordinate tokens normally occupy eight bytes. Their final seven bytes hold the IEEE mantissa and low exponent. In the chart bounds, outline corners and local-system origin of positional plane and cylinder rows, `2d <tail7>` reconstructs `40 <tail7>` and `46 <tail7>` reconstructs `c0 <tail7>`, the same signs as in `crv_array` pcurve bodies (§4.1). A field-specific compact world lane stores a negative coordinate as `2d <tail6>`, reconstructed as `C0 <tail6> 00`. The enclosing field frame distinguishes the seven-byte and eight-byte forms; the surface family does not.
+World-coordinate tokens normally occupy eight bytes. Their final seven bytes hold the IEEE mantissa and low exponent. In the chart bounds, outline corners and local-system origin of positional plane, cylinder and cone rows, `2d <tail7>` reconstructs `40 <tail7>` and `46 <tail7>` reconstructs `c0 <tail7>`, the same signs as in `crv_array` pcurve bodies (§4.1). A field-specific compact world lane stores a negative coordinate as `2d <tail6>`, reconstructed as `C0 <tail6> 00`. The enclosing field frame distinguishes the seven-byte and eight-byte forms; the surface family does not.
 
 #### Constants and cache references
 
@@ -705,6 +705,11 @@ the streams are read (CADIR §2.2). Each later row is read and not stated, and
 is charged one `creo/container.surface-row-repeated` loss that names the row
 id and gives the row's stream and offset. The repeated id still types
 no positional surface from either row.
+In one stream, bytes inside a row body can also read as a row header with the
+`geom_id` of a row. A row starts at the start of its frame or after an `e3`, so
+the one reading that starts there is the row. Where two or more readings with
+one `geom_id` start there, none of them defines a row, and the frame is charged
+one `creo/container.surface-row-repeated` loss.
 A nonzero `next_geom_ptr` may reference a rowless face use, so materialization of
 its target is not a row-acceptance condition.
 Plane envelope and post-envelope local-system bodies use the same grammar for
@@ -1437,8 +1442,7 @@ extent interval lies inside the carrier coordinate extrema within scaled
 `1e-4` tolerance; a coordinate parallel to the carrier axis has stored
 endpoints equal to the carrier endpoints within scaled `1e-9` tolerance. A frame
 either production admits is admitted, and the complete-rotation frame wins
-when both do. A frame neither admits is refused, and each production that
-recognized the body records its own loss. An inline body that the
+when both do. A frame neither admits is refused, with one loss for the row. An inline body that the
 complete-rotation production refuses is still given to the coordinate-axis
 production. A quarter-turn or positive-lower-bound bend envelope followed by
 such a matrix is read first by its own production; a frame that production
@@ -1603,7 +1607,9 @@ seven-scalar second-diameter-and-extent frame. The selector and auxiliary value
 do not contribute geometry. The prefixed-control form begins with the five-byte
 control field `eb ba <payload3>`, followed by the one-scalar first-diameter
 frame, literal `12`, and the seven-scalar second-diameter-and-extent frame. The
-control field does not contribute geometry. A replay body may append one
+control field does not contribute geometry. It exists only as part of this
+complete layout. In any other body the next scalar can follow `eb ba`, `ec ba`
+or `ed ba` directly. A replay body may append one
 complete reference encoded as `f7 <reference-id>` after the last scalar frame;
 that reference does not alter the envelope. The diameter endpoints are distinct. Exactly one
 coordinate span between the extent endpoints equals their absolute difference.
@@ -1736,17 +1742,12 @@ square-radial invariants do not also hold. If both the single-diameter and
 square-radial forms satisfy their invariants, neither form defines the carrier.
 
 Cylinder prototype local systems are parameter templates; their terminal
-triples do not establish model-space origins. A named cone prototype whose
-`local_sys` field contains the complete support-apex body and whose
-`half_angle` field contains exactly one positive angle is different. Its
-support directions, apex coordinate, axis sign, reference direction, and
-half-angle have the same model-space semantics as the positional cone suffix
-below. The named prototype therefore defines the carrier of its uniquely
-associated first surface row. A standard named cone prototype with a complete
-twelve-slot `local_sys f9 04 03` body also defines that carrier: columns zero,
+triples do not establish model-space origins. A named cone prototype with a
+complete twelve-slot `local_sys f9 04 03` body and exactly one `half_angle`
+defines the carrier of its uniquely associated first surface row: columns zero,
 one, and two are the reference, transverse, and signed axis directions of a
 right-handed orthonormal frame, slots nine through eleven are the apex, and the
-unique positive finite `half_angle` in `(0, pi/2)` is the cone half-angle.
+positive finite `half_angle` in `(0, pi/2)` is the cone half-angle.
 Other cylinder and cone prototypes require a positional construction or feature
 placement.
 
@@ -1772,15 +1773,10 @@ complete admitted construction. An unresolved origin image does not select
 model zero or a point on a principal axis. Multiple distinct complete
 constructions do not define one carrier.
 
-A support-apex cone operand stores nine support scalar slots, one signed
-axis-coordinate scalar, one complete model-reference image, three opaque
-bytes, one seven-byte positive-DICT half-angle in radians, and `e3`, in that
-order. The half-angle terminates this operand, not necessarily the surface
-row. Scalar and reference images own any `e3` within their payloads. A scalar
-immediately before `e3` does not select this production without all preceding
-operand fields. The complete support and apex construction must define one
-placed carrier. Distinct complete readings must agree on that carrier; angle
-agreement alone does not establish it.
+The half-angle terminates the local-system operand, not necessarily the
+surface row. A scalar immediately before `e3` is no half-angle without all
+preceding operand fields. The axis sense is the stored third direction; the
+sign of an apex coordinate does not select it.
 
 A planar-envelope positional cone has an axis parallel to model Y and a
 reference direction along positive model X. It stores positive outer and inner
@@ -1945,7 +1941,12 @@ as native data and does not create an analytic carrier.
 When one scalar image has several lane interpretations, apply these envelope
 and outline tests to every interpretation. Discard interpretations that fail
 the carrier witness. Admit the carrier only when the surviving interpretations
-produce one equivalent carrier.
+produce one equivalent carrier. A frame that is not orthonormal or whose radius
+or half-angle is not in its domain is not an interpretation.
+CADIR decision: the decoder tests a bounded number of interpretations of one
+row. When it stops at that bound, a later interpretation could disagree, so the
+row keeps its bytes as native data and charges
+`creo/geometry.inline-frame-readings-capped`.
 
 The local-system-suffix form has no envelope witness. Its stored origin,
 normalized first direction, normalized frame axis, and family suffix define
@@ -3044,7 +3045,8 @@ normal = normalize(cross(first, second))
 The remaining support triple can be zero or nonzero. A second equal-scale
 orthogonal pair makes the frame ambiguous. A residual magnitude between
 `1e-9` and `1e-6` is not a zero triple and leaves the frame unresolved.
-`outline f9 02 03` stores two XYZ corners. In these positional scalar lanes,
+`outline f9 02 03` stores two XYZ corners. It supplies the extent of a plane
+row whose positional body has no complete envelope. In these positional scalar lanes,
 `73` and `bb` each begin a seven-byte scalar token. Equal six-byte tails
 give opposite values with equal magnitude. A preceding standalone `18` leaves
 the complete scalar token unread.

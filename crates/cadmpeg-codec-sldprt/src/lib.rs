@@ -125,6 +125,7 @@ mod rollback;
 pub mod scrub;
 mod sheet_classes;
 mod sole;
+mod stored;
 mod swift;
 mod tessellation;
 mod validate;

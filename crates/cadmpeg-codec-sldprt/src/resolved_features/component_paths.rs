@@ -7,6 +7,7 @@ use crate::design_read::nodes::{Node, Role};
 use crate::layout::component_edge_type_signature as signature;
 use crate::records::is_dissected_profile_feature;
 use crate::records::{FeatureInputComponentPathEntry, FeatureInputEdgeSelection, FeatureInputLane};
+use crate::sole::unanimous;
 use cadmpeg_core::decode::View;
 use std::collections::{HashMap, HashSet};
 
@@ -458,14 +459,11 @@ pub(crate) fn project_dissected_sketches(
         {
             continue;
         }
-        let mut owners = node
+        let owners = node
             .references
             .iter()
             .filter(|reference| planar.contains(*reference));
-        let Some(owner) = owners.next() else {
-            continue;
-        };
-        if owners.all(|other| other == owner) {
+        if let Some(owner) = unanimous(owners) {
             node.role = Role::Dissected(owner.clone());
         }
     }
