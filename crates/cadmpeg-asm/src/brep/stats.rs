@@ -18,6 +18,7 @@ pub(crate) const CACHED_SURFACE_UNTYPED: &str = "cached-procedural-surface-untyp
 
 pub(crate) const SURFACE_FIELDS_UNPROJECTED: &str = "procedural-surface-fields-unprojected";
 
+pub(crate) const INTERSECTION_WAY_ASSUMED: &str = "intersection-curve-way-assumed";
 pub(crate) const SUPPORT_PCURVE_DROPPED: &str = "procedural-surface-support-pcurve-dropped";
 
 /// Counts used to construct the B-rep loss report.

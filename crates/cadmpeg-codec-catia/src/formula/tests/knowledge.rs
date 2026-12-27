@@ -29,7 +29,7 @@ fn decode(stream: FormulaStream) -> DecodeResult {
     let decoded = CatiaCodec
         .decode(&mut Cursor::new(stream.finish()), &DecodeOptions::default())
         .expect("decode a synthetic part");
-    assert!(cadmpeg_ir::validate::validate_neutral(decoded.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
         .expect("validate the part")
         .is_ok());
     decoded

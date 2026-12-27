@@ -200,21 +200,13 @@ pub(super) fn choices<T>(value: T, read: T) -> Vec<Choice<T>> {
 }
 
 fn picked(key: u32) -> Picked {
-    Picked {
-        target: PickTarget::Entity(TopoName::Generated {
-            kind: NameKind::Face,
-            feature: id::<FeatureId>("feature", key),
-            role: None,
-            generator: None,
-            index: None,
-        }),
-        context: None,
-        native: None,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
-    }
+    Picked::new(PickTarget::Entity(TopoName::Generated {
+        kind: NameKind::Face,
+        feature: id::<FeatureId>("feature", key),
+        role: None,
+        generator: None,
+        index: None,
+    }))
 }
 
 pub(super) fn selection<O: MemberOrder>() -> Selection<O> {

@@ -239,3 +239,16 @@ pub(crate) fn primitive_scope(
         .unwrap();
     scope
 }
+
+/// `placement` with the first basis column of its matrix turned around.
+pub(crate) fn reflected(
+    mut placement: cadmpeg_f3d_native::records::placement_construction::DesignPlacementConstruction,
+) -> cadmpeg_f3d_native::records::placement_construction::DesignPlacementConstruction {
+    let matrix = placement.fields.matrix.as_mut().expect("a stored matrix");
+    let mut rows = matrix.value.rows();
+    for row in &mut rows {
+        row[0] = -row[0];
+    }
+    matrix.value = rows.try_into().expect("orthonormal columns");
+    placement
+}

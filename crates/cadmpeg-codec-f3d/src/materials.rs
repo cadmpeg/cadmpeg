@@ -45,9 +45,9 @@ use cadmpeg_protein::{
 use crate::container::ContainerScan;
 use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
-use cadmpeg_f3d_native::bytes::zero_fill_to;
 use cadmpeg_f3d_native::bytes::{
-    is_guid_prefix, local_reference_target, lp_utf16_bounded, skip_lp_u32_bytes, take_lp_utf8,
+    is_guid_prefix, local_reference_target, lp_utf16_bounded, push_lp_text, skip_lp_u32_bytes,
+    take_lp_utf8, zero_fill_to,
 };
 use cadmpeg_f3d_native::records::presentation::{
     APPEARANCE_LIBRARY_ID, GUID_LEN, MODERN_APPEARANCE_LIBRARY_IDS as APPEARANCE_LIBRARY_ID_PAIR,
@@ -104,7 +104,7 @@ pub(crate) fn encode_protein(appearance: &Appearance) -> Result<Vec<u8>, CodecEr
         name,
         appearance.library_id.as_deref().unwrap_or(NO_ASSET_LIB_ID),
     ] {
-        push_lp(&mut logical, value)?;
+        push_lp_text(&mut logical, value)?;
     }
     let value_block = logical.len();
     match schema {
@@ -151,20 +151,20 @@ pub(crate) fn encode_protein(appearance: &Appearance) -> Result<Vec<u8>, CodecEr
     }
     let instance = page_logical(&logical)?;
     let mut catalog = RECORD_MARKER.to_vec();
-    push_lp(&mut catalog, schema)?;
+    push_lp_text(&mut catalog, schema)?;
     catalog.push(0);
-    push_lp(&mut catalog, name)?;
-    push_lp(&mut catalog, name)?;
+    push_lp_text(&mut catalog, name)?;
+    push_lp_text(&mut catalog, name)?;
     catalog.extend_from_slice(&2_u32.to_le_bytes());
-    push_lp(
+    push_lp_text(
         &mut catalog,
         appearance.category.as_deref().unwrap_or("Generated"),
     )?;
-    push_lp(&mut catalog, "Default")?;
-    push_lp(&mut catalog, "")?;
+    push_lp_text(&mut catalog, "Default")?;
+    push_lp_text(&mut catalog, "")?;
     catalog.extend_from_slice(&0_u32.to_le_bytes());
     catalog.extend_from_slice(&1_u32.to_le_bytes());
-    push_lp(&mut catalog, "")?;
+    push_lp_text(&mut catalog, "")?;
     let catalog = page_logical(&catalog)?;
     let options = cadmpeg_container::member_options(zip::CompressionMethod::Stored);
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -184,14 +184,6 @@ pub(crate) fn encode_protein(appearance: &Appearance) -> Result<Vec<u8>, CodecEr
             CodecError::malformed(format_args!("cannot finish Protein asset: {error}"))
         })?
         .into_inner())
-}
-
-fn push_lp(out: &mut Vec<u8>, value: &str) -> Result<(), CodecError> {
-    let length = u32::try_from(value.len())
-        .map_err(|_| CodecError::Malformed("Protein string exceeds u32::MAX".into()))?;
-    out.extend_from_slice(&length.to_le_bytes());
-    out.extend_from_slice(value.as_bytes());
-    Ok(())
 }
 
 fn write_color(out: &mut [u8], offset: usize, color: Option<Color>) -> Result<(), CodecError> {

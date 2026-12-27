@@ -4,10 +4,10 @@
 
 use std::io::Cursor;
 
+use cadmpeg_check::validate::validate_neutral;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::topology::{BodyKind, FaceLoops};
-use cadmpeg_ir::validate::validate_neutral;
 use cadmpeg_ir::CadIr;
 use cadmpeg_parasolid::test_support::transmit::{
     circle_wire_stream, finish_transmit_stream, WireCircle,

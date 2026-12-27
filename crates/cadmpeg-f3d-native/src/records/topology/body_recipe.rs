@@ -510,6 +510,10 @@ pub struct DesignComponentBody {
     pub brep_source: String,
     /// The body slot.
     pub slot: i64,
+    /// The body browser node of the selection names the body, and its recipe
+    /// names none.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub named_by_node: bool,
 }
 
 /// Construction-operand group record and member position.
