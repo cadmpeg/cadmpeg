@@ -171,6 +171,39 @@ pub struct FeatureVisit<'a> {
     pub(crate) budget: &'a ScanBudget<'a>,
 }
 
+/// Releases retained bytes that were not kept or were dropped on error.
+pub(crate) struct RetainedLease<'a> {
+    budget: &'a ScanBudget<'a>,
+    bytes: u64,
+}
+
+impl<'a> RetainedLease<'a> {
+    pub(crate) fn empty(budget: &'a ScanBudget<'a>) -> Self {
+        Self { budget, bytes: 0 }
+    }
+
+    pub(crate) fn keep(&mut self, bytes: u64) {
+        self.bytes -= bytes.min(self.bytes);
+    }
+
+    pub(crate) fn adopt(&mut self, bytes: u64) {
+        debug_assert!(self.bytes.checked_add(bytes).is_some());
+        self.bytes += bytes;
+    }
+
+    pub(crate) fn keep_all(&mut self) {
+        self.bytes = 0;
+    }
+}
+
+impl Drop for RetainedLease<'_> {
+    fn drop(&mut self) {
+        if self.bytes > 0 {
+            self.budget.release_retained(self.bytes);
+        }
+    }
+}
+
 impl<'a> ScanBudget<'a> {
     /// Starts an empty meter.
     pub fn new(limits: ScanLimits, clock: &'a dyn ScanClock) -> Self {
@@ -210,12 +243,18 @@ impl<'a> ScanBudget<'a> {
         self.refusal.borrow().clone()
     }
 
+    fn exhaust_spaces(&self) -> StopReason {
+        self.refuse(StopReason::Unsupported(
+            "scan address spaces are exhausted".into(),
+        ))
+    }
+
     /// Registers a retained member in a distinct session address space.
     pub fn view<'b>(&self, bytes: &'b [u8]) -> Result<View<'b>, StopReason> {
         self.check()?;
         let index = self.next_space.get();
         self.next_space
-            .set(index.checked_add(1).ok_or(StopReason::RetainedBytes)?);
+            .set(index.checked_add(1).ok_or_else(|| self.exhaust_spaces())?);
         Ok(View::over_space(bytes, SpaceId::from_index(index)))
     }
 
@@ -225,7 +264,7 @@ impl<'a> ScanBudget<'a> {
             .space
             .index()
             .checked_add(1)
-            .ok_or(StopReason::RetainedBytes)?;
+            .ok_or_else(|| self.exhaust_spaces())?;
         self.next_space.set(self.next_space.get().max(next));
         Ok(())
     }
@@ -269,6 +308,14 @@ impl<'a> ScanBudget<'a> {
     pub fn release_retained(&self, bytes: u64) {
         let current = self.retained.get();
         self.retained.set(current - bytes.min(current));
+    }
+    /// Charges retained storage and returns a guard that releases any unkept bytes on drop.
+    pub(crate) fn retain_lease(&self, bytes: u64) -> Result<RetainedLease<'_>, StopReason> {
+        self.retain(bytes)?;
+        Ok(RetainedLease {
+            budget: self,
+            bytes,
+        })
     }
     /// Charges one feature visit before reading its listing record.
     pub fn feature(&self) -> Result<FeatureVisit<'_>, StopReason> {

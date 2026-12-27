@@ -569,3 +569,16 @@ fn a_tangent_far_from_the_origin_has_no_pair_of_crossings() {
     );
     assert!(crossings(&circle, chord).is_empty());
 }
+
+#[test]
+fn chord_crossings_keeps_crossing_rounded_just_outside_arc_end() {
+    let start_angle = 0.3_f64;
+    let end_angle = 1.2_f64;
+    let arc = arc_of((0.0, 0.0), 1.0, start_angle, end_angle);
+    let slightly_before_start = on_circle(Point2::new(0.0, 0.0), 1.0, start_angle - 1.0e-15);
+    let chord = (
+        Point2::new(0.0, 0.0),
+        Point2::new(slightly_before_start.u * 2.0, slightly_before_start.v * 2.0),
+    );
+    assert_eq!(crossings(&arc, chord).len(), 1);
+}

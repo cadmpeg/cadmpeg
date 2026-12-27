@@ -454,8 +454,7 @@ fn decode_transfers_embedded_tolerant_coedge_use_curves() {
     }));
 }
 
-#[test]
-fn decode_frames_history_less_stream_whose_final_record_ends_at_eof() {
+fn smbh_whose_final_record_ends_at_eof() -> Vec<u8> {
     // A history-less `.smb` stream has no `delta_state` boundary and its final
     // `End-of-ASM-data` record ends at EOF without the `0x11` terminator.
     let mut smbh = synthetic_geometry_smbh();
@@ -469,7 +468,12 @@ fn decode_frames_history_less_stream_whose_final_record_ends_at_eof() {
     }
     t_ident(&mut smbh, "data");
     assert!(cadmpeg_asm::asm_header::solved_record_limit(&smbh).is_none());
+    smbh
+}
 
+#[test]
+fn decode_frames_history_less_stream_whose_final_record_ends_at_eof() {
+    let smbh = smbh_whose_final_record_ends_at_eof();
     let decoded = crate::test_support::native_fixture::decode_full_with_options(
         &f3d_with_smbh_and_protein(&smbh),
         &DecodeOptions::default(),
@@ -478,6 +482,37 @@ fn decode_frames_history_less_stream_whose_final_record_ends_at_eof() {
     assert_eq!(decoded.ir().geometry.faces.len(), 1);
     assert_eq!(decoded.ir().geometry.edges.len(), 3);
     assert_eq!(decoded.ir().geometry.vertices.len(), 3);
+}
+
+#[test]
+fn an_edit_patches_a_stream_whose_final_record_ends_at_eof() {
+    let decode = |bytes: Vec<u8>| -> EditableDecodeResult {
+        crate::test_support::native_fixture::decode_full_with_options(
+            &bytes,
+            &DecodeOptions::default(),
+        )
+        .expect("history-less stream must decode")
+        .into()
+    };
+    let decoded = decode(f3d_with_smbh_and_protein(
+        &smbh_whose_final_record_ends_at_eof(),
+    ));
+    let mut edited = decoded.ir().clone();
+    let moved = edited.geometry.points[0].position().get();
+    let moved = cadmpeg_ir::math::Point3::new(moved.x + 1.0, moved.y, moved.z);
+    edited.geometry.points[0].set_position(
+        cadmpeg_ir::units::FinitePoint3::new(moved).expect("a finite position is a point"),
+    );
+    let mut patched = Vec::new();
+    let path =
+        crate::test_support::plan_inherited_write(&edited, decoded.source_fidelity(), &mut patched)
+            .expect("an edit of a decoded file");
+    assert!(
+        matches!(path, cadmpeg_ir::report::export::WritePath::Patched { .. }),
+        "{path:?}"
+    );
+    let written = decode(patched);
+    assert_eq!(written.ir().geometry.points[0].position().get(), moved);
 }
 
 #[test]

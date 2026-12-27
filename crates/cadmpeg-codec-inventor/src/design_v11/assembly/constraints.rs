@@ -45,18 +45,17 @@ use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::CadIr;
 
 use crate::assembly::constraints::{
-    ConstraintNode, ConstraintSide, GeometryCopy, EXPLICIT_REFERENCE_FLAG, JOINT_OPPOSED_BIT,
-    KIND_ANGLE, KIND_CYLINDRICAL, KIND_FLUSH, KIND_INSERT, KIND_MATE, KIND_PROJECTED, KIND_RIGID,
+    ConstraintNode, ConstraintSide, EXPLICIT_REFERENCE_FLAG, JOINT_OPPOSED_BIT, KIND_ANGLE,
+    KIND_CYLINDRICAL, KIND_FLUSH, KIND_INSERT, KIND_MATE, KIND_PROJECTED, KIND_RIGID,
     KIND_ROTATIONAL, OPPOSED_OR_UNDIRECTED_FLAG, ROLE_ANGLE, ROLE_LENGTH,
 };
 use crate::compact_matrix::CompactMatrix;
 use crate::loss::InventorLossCode;
-use crate::units::{point_mm, MM_PER_CM};
+use crate::native::AssemblyConstraintGeometryRecord as GeometryCopy;
+use crate::units::{point_mm, EPS_COARSE as SENSE_TOLERANCE, EPS_EXACT, MM_PER_CM};
 
-const SENSE_TOLERANCE: f64 = 1e-6;
 const PARALLEL_SINE: f64 = 0.001_414_213_208_819_660_2;
 const OFFSET_TOLERANCE: f64 = 1e-4;
-const ANGLE_TOLERANCE: f64 = 1e-9;
 // resource-cap: MAX_LOSS_EXAMPLES = 4
 const MAX_LOSS_EXAMPLES: usize = 3;
 
@@ -534,34 +533,33 @@ fn in_mm(point: [f64; 3]) -> [f64; 3] {
     point.map(|value| value * MM_PER_CM)
 }
 
+fn finite_point_mm(point: [f64; 3], label: &str) -> Result<FinitePoint3, String> {
+    FinitePoint3::new(point_mm(&point)).ok_or_else(|| format!("the {label} is not finite"))
+}
+
+fn unit_vector(vector: [f64; 3], label: &str) -> Result<UnitVector3, String> {
+    UnitVector3::normalized(Vector3::new(vector[0], vector[1], vector[2]))
+        .ok_or_else(|| format!("the {label} is zero or not finite"))
+}
+
 fn plane_value(origin: [f64; 3], normal: [f64; 3], u: [f64; 3]) -> Result<PlaneValue, String> {
-    let origin = FinitePoint3::new(point_mm(&origin))
-        .ok_or_else(|| "the plane origin is not finite".to_owned())?;
-    let normal = UnitVector3::normalized(Vector3::new(normal[0], normal[1], normal[2]))
-        .ok_or_else(|| "the plane normal is zero or not finite".to_owned())?;
-    let x_axis = UnitVector3::normalized(Vector3::new(u[0], u[1], u[2]))
-        .ok_or_else(|| "the plane u axis is zero or not finite".to_owned())?;
     Ok(PlaneValue {
-        origin,
-        normal,
-        x_axis,
+        origin: finite_point_mm(origin, "plane origin")?,
+        normal: unit_vector(normal, "plane normal")?,
+        x_axis: unit_vector(u, "plane u axis")?,
     })
 }
 
 fn axis_value(point: [f64; 3], direction: [f64; 3]) -> Result<AxisValue, String> {
-    let origin = FinitePoint3::new(point_mm(&point))
-        .ok_or_else(|| "the axis point is not finite".to_owned())?;
-    let direction = UnitVector3::normalized(Vector3::new(direction[0], direction[1], direction[2]))
-        .ok_or_else(|| "the axis direction is zero or not finite".to_owned())?;
-    Ok(AxisValue { origin, direction })
+    Ok(AxisValue {
+        origin: finite_point_mm(point, "axis point")?,
+        direction: unit_vector(direction, "axis direction")?,
+    })
 }
 
 fn direction_value(direction: [f64; 3]) -> Result<UnitVector3, String> {
-    UnitVector3::normalized(Vector3::new(direction[0], direction[1], direction[2]))
-        .ok_or_else(|| "the direction is zero or not finite".to_owned())
+    unit_vector(direction, "direction")
 }
-
-const ZERO_OFFSET_TOLERANCE: f64 = 1e-9;
 
 fn mate_pair(
     node: &ConstraintNode<'_>,
@@ -621,7 +619,7 @@ fn line_pair(
     placed: &[SidePlacement<'_>; 2],
     value: f64,
 ) -> Result<(JointKind, Option<Alignment>), Failure> {
-    if value.abs() > ZERO_OFFSET_TOLERANCE {
+    if value.abs() > EPS_EXACT {
         return Err(operands_native(format!("a line mate states the offset {value}")).into());
     }
     if node.turned(1) && !node.turned(0) {
@@ -733,10 +731,34 @@ fn finite_angle(value: f64) -> Result<Angle, Rejection> {
 }
 
 fn check_half_turn(value: f64) -> Result<(), Rejection> {
-    if value.abs() > std::f64::consts::PI + ANGLE_TOLERANCE {
+    if value.abs() > std::f64::consts::PI + EPS_EXACT {
         return Err(operands_native(format!(
             "the angle {value} rad exceeds one half turn"
         )));
+    }
+    Ok(())
+}
+
+fn alignment(aligned: bool) -> Alignment {
+    if aligned {
+        Alignment::Aligned
+    } else {
+        Alignment::Opposed
+    }
+}
+
+fn verify_pair(
+    node: &ConstraintNode<'_>,
+    placed: &[SidePlacement<'_>; 2],
+    constraint: &str,
+    sides_match: bool,
+    verify: impl FnOnce(SidePlacement<'_>, SidePlacement<'_>) -> Result<(), Failure>,
+) -> Result<(), Failure> {
+    if !sides_match {
+        return Err(wrong_sides(constraint, placed).into());
+    }
+    if !node.suppressed() {
+        verify(placed[0], placed[1])?;
     }
     Ok(())
 }
@@ -747,26 +769,20 @@ fn plane_pair(
     value: f64,
     flush: bool,
 ) -> Result<(JointKind, Option<Alignment>), Failure> {
-    let [first, second] = placed;
-    let (GeometryCopy::Plane { .. }, GeometryCopy::Plane { .. }) =
-        (&first.0.geometry, &second.0.geometry)
-    else {
-        let constraint = if flush { "a flush" } else { "a mate" };
-        return Err(wrong_sides(constraint, placed).into());
-    };
-    if !node.suppressed() {
-        verify_planes(*first, *second, value, flush)?;
-    }
+    let constraint = if flush { "a flush" } else { "a mate" };
+    let sides_match = matches!(
+        (&placed[0].0.geometry, &placed[1].0.geometry),
+        (GeometryCopy::Plane { .. }, GeometryCopy::Plane { .. })
+    );
+    verify_pair(node, placed, constraint, sides_match, |first, second| {
+        verify_planes(first, second, value, flush)
+    })?;
     let offset = finite_offset(value)?;
     Ok((
         JointKind::Coincident {
             offset: Some(Dimension::Literal(offset)),
         },
-        Some(if flush {
-            Alignment::Aligned
-        } else {
-            Alignment::Opposed
-        }),
+        Some(alignment(flush)),
     ))
 }
 
@@ -775,26 +791,20 @@ fn insert_pair(
     placed: &[SidePlacement<'_>; 2],
     value: f64,
 ) -> Result<(JointKind, Option<Alignment>), Failure> {
-    let [first, second] = placed;
-    let (GeometryCopy::Circle { .. }, GeometryCopy::Circle { .. }) =
-        (&first.0.geometry, &second.0.geometry)
-    else {
-        return Err(wrong_sides("an insert", placed).into());
-    };
+    let sides_match = matches!(
+        (&placed[0].0.geometry, &placed[1].0.geometry),
+        (GeometryCopy::Circle { .. }, GeometryCopy::Circle { .. })
+    );
     let opposed = node.flags & OPPOSED_OR_UNDIRECTED_FLAG != 0;
-    if !node.suppressed() {
-        verify_circles(*first, *second, value, opposed)?;
-    }
+    verify_pair(node, placed, "an insert", sides_match, |first, second| {
+        verify_circles(first, second, value, opposed)
+    })?;
     let offset = finite_offset(value)?;
     Ok((
         JointKind::Insert {
             offset: Some(Dimension::Literal(offset)),
         },
-        Some(if opposed {
-            Alignment::Opposed
-        } else {
-            Alignment::Aligned
-        }),
+        Some(alignment(!opposed)),
     ))
 }
 
@@ -803,21 +813,25 @@ fn angle_pair(
     placed: &[SidePlacement<'_>; 2],
     value: f64,
 ) -> Result<(JointKind, Option<Alignment>), Failure> {
-    let [first, second] = placed;
-    let (GeometryCopy::Direction { .. }, GeometryCopy::Direction { .. }) =
-        (&first.0.geometry, &second.0.geometry)
-    else {
+    let sides_match = matches!(
+        (&placed[0].0.geometry, &placed[1].0.geometry),
+        (
+            GeometryCopy::Direction { .. },
+            GeometryCopy::Direction { .. }
+        )
+    );
+    if !sides_match {
         return Err(wrong_sides("an angle", placed).into());
-    };
+    }
     check_half_turn(value)?;
-    if !node.suppressed() {
+    verify_pair(node, placed, "an angle", true, |first, second| {
         verify_directions(
-            *first,
-            *second,
+            first,
+            second,
             value,
             node.flags & OPPOSED_OR_UNDIRECTED_FLAG != 0,
-        )?;
-    }
+        )
+    })?;
     let angle = finite_angle(value)?;
     Ok((
         JointKind::Angle {
@@ -924,46 +938,40 @@ fn placed_line_at(
     Ok((placed_point(transform, point).into(), direction))
 }
 
-fn placed_plane(side: SidePlacement<'_>) -> Result<(Point3, UnitVector3), Failure> {
-    let (geometry, transform, turned) = placed_geometry(side)?;
-    let GeometryCopy::Plane { origin, u, v } = geometry else {
-        return Err(operands_native("the side is not a plane").into());
-    };
-    placed_line_at(
-        &transform,
-        *origin,
-        cross(*u, *v),
-        turned,
-        "a placed plane normal is zero or not finite",
-    )
+enum PlacedAxisKind {
+    Plane,
+    Line,
+    Circle,
 }
 
-fn placed_line(side: SidePlacement<'_>) -> Result<(Point3, UnitVector3), Failure> {
+fn placed_axis(
+    side: SidePlacement<'_>,
+    kind: PlacedAxisKind,
+) -> Result<(Point3, UnitVector3), Failure> {
     let (geometry, transform, turned) = placed_geometry(side)?;
-    let GeometryCopy::Line { point, direction } = geometry else {
-        return Err(operands_native("the side is not a line").into());
+    let (point, direction, refusal) = match (kind, geometry) {
+        (PlacedAxisKind::Plane, GeometryCopy::Plane { origin, u, v }) => (
+            *origin,
+            cross(*u, *v),
+            "a placed plane normal is zero or not finite",
+        ),
+        (PlacedAxisKind::Line, GeometryCopy::Line { point, direction }) => (
+            *point,
+            *direction,
+            "a placed line direction is zero or not finite",
+        ),
+        (PlacedAxisKind::Circle, GeometryCopy::Circle { centre, normal, .. }) => (
+            *centre,
+            *normal,
+            "a placed circle normal is zero or not finite",
+        ),
+        (PlacedAxisKind::Plane, _) => return Err(operands_native("the side is not a plane").into()),
+        (PlacedAxisKind::Line, _) => return Err(operands_native("the side is not a line").into()),
+        (PlacedAxisKind::Circle, _) => {
+            return Err(operands_native("the side is not a circle").into())
+        }
     };
-    placed_line_at(
-        &transform,
-        *point,
-        *direction,
-        turned,
-        "a placed line direction is zero or not finite",
-    )
-}
-
-fn placed_circle(side: SidePlacement<'_>) -> Result<(Point3, UnitVector3), Failure> {
-    let (geometry, transform, turned) = placed_geometry(side)?;
-    let GeometryCopy::Circle { centre, normal, .. } = geometry else {
-        return Err(operands_native("the side is not a circle").into());
-    };
-    placed_line_at(
-        &transform,
-        *centre,
-        *normal,
-        turned,
-        "a placed circle normal is zero or not finite",
-    )
+    placed_line_at(&transform, point, direction, turned, refusal)
 }
 
 fn placed_direction_of(side: SidePlacement<'_>) -> Result<[f64; 3], Failure> {
@@ -1000,7 +1008,10 @@ fn verify_planes(
     value: f64,
     flush: bool,
 ) -> Result<(), Failure> {
-    let (first, second) = (placed_plane(first)?, placed_plane(second)?);
+    let (first, second) = (
+        placed_axis(first, PlacedAxisKind::Plane)?,
+        placed_axis(second, PlacedAxisKind::Plane)?,
+    );
     let wanted = if flush {
         Sense::Forward
     } else {
@@ -1025,8 +1036,8 @@ fn verify_line_plane(
     line: SidePlacement<'_>,
     value: f64,
 ) -> Result<(), Failure> {
-    let (origin, normal) = placed_plane(plane)?;
-    let (point, direction) = placed_line(line)?;
+    let (origin, normal) = placed_axis(plane, PlacedAxisKind::Plane)?;
+    let (point, direction) = placed_axis(line, PlacedAxisKind::Line)?;
     if direction.as_raw().dot(*normal.as_raw()).abs() > PARALLEL_SINE {
         return Err(not_satisfied(
             "the placed line is not parallel to the plane".to_owned(),
@@ -1047,7 +1058,10 @@ fn verify_lines(
     second: SidePlacement<'_>,
     opposed: bool,
 ) -> Result<(), Failure> {
-    let (first, second) = (placed_line(first)?, placed_line(second)?);
+    let (first, second) = (
+        placed_axis(first, PlacedAxisKind::Line)?,
+        placed_axis(second, PlacedAxisKind::Line)?,
+    );
     let Some((sense, across)) = parallel::lines(first, second, PARALLEL_SINE) else {
         return Err(not_satisfied(
             "the placed line directions are not parallel".to_owned(),
@@ -1075,7 +1089,10 @@ fn verify_circles(
     value: f64,
     opposed: bool,
 ) -> Result<(), Failure> {
-    let (first, second) = (placed_circle(first)?, placed_circle(second)?);
+    let (first, second) = (
+        placed_axis(first, PlacedAxisKind::Circle)?,
+        placed_axis(second, PlacedAxisKind::Circle)?,
+    );
     let Some((sense, across)) = parallel::lines(first, second, PARALLEL_SINE) else {
         return Err(not_satisfied(
             "the placed circle axes are not parallel".to_owned(),
@@ -1306,20 +1323,15 @@ fn frame_value(
     y_axis: [f64; 3],
     z_axis: [f64; 3],
 ) -> Result<FrameValue, String> {
-    let origin = FinitePoint3::new(point_mm(&origin))
-        .ok_or_else(|| "the frame origin is not finite".to_owned())?;
+    let origin = finite_point_mm(origin, "frame origin")?;
     if !orthonormal(x_axis, y_axis, z_axis) {
         return Err("the frame axes are not a right-handed orthonormal frame".to_owned());
     }
-    let axis = |vector: [f64; 3]| {
-        UnitVector3::normalized(Vector3::new(vector[0], vector[1], vector[2]))
-            .ok_or_else(|| "the frame axis is zero or not finite".to_owned())
-    };
     Ok(FrameValue {
         origin,
-        x_axis: axis(x_axis)?,
-        y_axis: axis(y_axis)?,
-        z_axis: axis(z_axis)?,
+        x_axis: unit_vector(x_axis, "frame axis")?,
+        y_axis: unit_vector(y_axis, "frame axis")?,
+        z_axis: unit_vector(z_axis, "frame axis")?,
     })
 }
 
@@ -1457,10 +1469,7 @@ fn verify_frames(
     if kind == ProjectedKind::Rigid {
         let turn = dot(cross(second.x_axis, first.x_axis), second.z_axis)
             .atan2(dot(second.x_axis, first.x_axis));
-        if !turn.is_finite()
-            || (turn.abs() > SENSE_TOLERANCE
-                && (turn.abs() - std::f64::consts::TAU).abs() > SENSE_TOLERANCE)
-        {
+        if !turn.is_finite() || turn.abs() > SENSE_TOLERANCE {
             return Err(not_satisfied(
                 "the placed frames are turned about z".to_owned(),
             ));

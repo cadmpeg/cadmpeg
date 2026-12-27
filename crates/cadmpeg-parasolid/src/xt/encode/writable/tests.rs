@@ -282,6 +282,44 @@ fn an_edge_on_an_opaque_curve_states_no_curve() {
 }
 
 #[test]
+fn an_edge_on_the_offset_of_an_ellipse_states_a_fitted_curve() {
+    use cadmpeg_ir::eval::admission::EvaluationAdmission;
+
+    let mut ir = cube();
+    let [low, high] = ir.geometry.edges[0]
+        .param_range()
+        .expect("a bounded edge")
+        .get();
+    let owner = cadmpeg_test_support::cacheless::state_first_edge_as_an_ellipse_offset(&mut ir);
+    let writable = writable_model(&ir).expect("the model is writable");
+    assert_eq!(writable.fitted_curves, [owner.to_string()]);
+    assert!(writable.opaque.edge_curves.is_empty());
+    assert!(writable.reduced.is_empty());
+    let written = writable
+        .ir
+        .geometry
+        .curves
+        .iter()
+        .find(|curve| curve.id == owner)
+        .expect("the edge keeps its curve");
+    let index = cadmpeg_ir::index::ModelIndex::build(&ir);
+    for share in [0.0, 0.3, 0.5, 0.9, 1.0] {
+        let at = low + (high - low) * share;
+        let expected = cadmpeg_ir::eval::model_curve_point_by_id(
+            EvaluationAdmission::Standard,
+            &index,
+            &owner,
+            at,
+        )
+        .expect("the offset has a point");
+        let found = super::curve_point(&written.geometry, at)
+            .expect("no refusal")
+            .expect("the fitted curve has a point");
+        assert!(found.get().distance(expected.get()) <= ir.tolerances.linear.get());
+    }
+}
+
+#[test]
 fn a_face_on_an_opaque_surface_is_omitted_and_its_solid_states_a_sheet() {
     use cadmpeg_ir::topology::BodyKind;
     let mut ir = cube();

@@ -2023,7 +2023,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         linear_tolerance: geometry.tolerances.linear.get(),
         angular_tolerance: geometry.tolerances.angular.get(),
     };
-    let bound_faces = crate::history::limit_face::bind(&extrusions, &sketches.planar, &mut limits);
+    let bound_faces = crate::history::limit_face::bind(&extrusions, &sketches.planar, &mut limits)?;
     losses.extend(crate::history::start_face::bind(
         &extrusions,
         &sketches.planar,
