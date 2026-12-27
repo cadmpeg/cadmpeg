@@ -1146,7 +1146,7 @@ fn attempt_deferred(
             Some(((stream.to_owned(), suffix), body.cloned()))
         })
         .collect::<stored_consumed::PairBodies>();
-    let unbound = output_states::unbound(records, scope, &pairs);
+    let unbound = output_states::unbound(records, scope, &pairs, walk.scope_histories);
     let read = match read {
         Ok(Ok(())) => current_base_deferred(&local, ir, scope, &mut items)
             .map(|()| Ok(()))
@@ -1242,7 +1242,7 @@ fn attempt(
             Some(((stream.to_owned(), suffix), body.cloned()))
         })
         .collect::<stored_consumed::PairBodies>();
-    let unbound = output_states::unbound(records, scope, &pairs);
+    let unbound = output_states::unbound(records, scope, &pairs, walk.scope_histories);
     let read = match read {
         Ok(Ok(())) => current_base(&local, ir, scope, &mut evaluations).map(|()| Ok(())),
         other => other,

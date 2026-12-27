@@ -210,8 +210,8 @@ fn suffixes_that_no_pair_names_stay_native_where_the_state_adds_another_count() 
 const UNSTATED: &str = "the design operation states neither the controls of its scope nor the 1 records that the scope lists.";
 
 /// The operation of `base` once the states of `ir` give its bodies, and the
-/// losses. The bodies `consumed` are those of its changed slots that are not
-/// current.
+/// losses. The bodies `consumed` are those that its states insert and that are
+/// not current.
 fn run_derived(
     operation: FeatureOperation,
     states: &[(&str, &[&str])],
@@ -222,8 +222,12 @@ fn run_derived(
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    let consumed = consumed.iter().map(|key| body(key)).collect();
-    let unbound = [(id("base"), Unbound::Derived(consumed))].into();
+    let consumed = consumed.iter().map(|key| body(key)).collect::<Vec<_>>();
+    let derived = Unbound::Derived {
+        changed: consumed.clone(),
+        inserted: consumed,
+    };
+    let unbound = [(id("base"), derived)].into();
     let inferred = inferred.iter().map(|key| id(key)).collect();
     let mut losses = ["before", "base"].map(|key| native_loss(&id(key))).to_vec();
     let not_current = (&PairBodies::new(), &unbound, &inferred);
@@ -267,7 +271,7 @@ fn a_derived_base_states_the_consumed_bodies_that_the_state_after_it_adds() {
             &["a", "b"][..],
             &["a", "b"][..],
         ),
-        // The scope also changes a body of the state before it.
+        // The state before the feature holds one of the bodies.
         (
             &[("before", &["x"][..]), ("base", &["x", "a"][..])][..],
             &["x", "a"][..],
@@ -307,7 +311,7 @@ fn a_derived_base_stays_native_where_the_states_do_not_prove_its_bodies() {
             &["a"][..],
             &[][..],
         ),
-        // The state adds a body that the scope does not change.
+        // The state adds a body that the scope does not insert.
         (&[("base", &["a", "b"][..])][..], &["a"][..], &[][..]),
         // The history of the feature is an inference.
         (&[("base", &["a"][..])][..], &["a"][..], &["base"][..]),

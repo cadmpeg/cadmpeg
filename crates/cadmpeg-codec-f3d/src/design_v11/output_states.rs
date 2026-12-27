@@ -14,9 +14,11 @@ use cadmpeg_ir::CadIr;
 use super::records::Records;
 use super::states::Scope;
 use super::stored::consumed::{PairBodies, ScopeBodies};
+use crate::history::body_closures::stable_ref;
 use crate::history::feature_outputs::{UNBOUND_BINDING, UNBOUND_SLOTS};
 use crate::loss::F3dLossCode;
-use cadmpeg_f3d_native::records::feature::derived_base::is_derived_base;
+use cadmpeg_f3d_native::records::feature::derived_base::{derived_base_group, is_derived_base};
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
 #[cfg(test)]
 mod tests;
@@ -33,17 +35,22 @@ pub(super) enum Unbound {
     /// current.
     Base(Vec<BodyId>),
     /// The bodies of the changed slots of a derived base scope that no current
-    /// body has.
-    Derived(Vec<BodyId>),
+    /// body has, and those of them that the states of the scope insert.
+    Derived {
+        changed: Vec<BodyId>,
+        inserted: Vec<BodyId>,
+    },
 }
 
 /// The bodies of each feature of `scope` that `feature.output-body-unbound`
-/// can report. `pairs` holds the bodies that the body-map pairs select. A
-/// feature whose history is an inference is left out.
+/// can report. `pairs` holds the bodies that the body-map pairs select, and
+/// `scope_histories` the history of each parameter scope. A feature whose
+/// history is an inference is left out.
 pub(super) fn unbound(
     records: &Records,
     scope: &Scope,
     pairs: &PairBodies,
+    scope_histories: &HashMap<String, String>,
 ) -> BTreeMap<FeatureId, Unbound> {
     let features = scope
         .items
@@ -68,12 +75,40 @@ pub(super) fn unbound(
                 }
                 Unbound::Base(bodies)
             } else if is_derived_base(parameters) && parameters.derived_base_source.is_none() {
-                Unbound::Derived(parameters.unbound_outputs.clone())
+                Unbound::Derived {
+                    changed: parameters.unbound_outputs.clone(),
+                    inserted: inserted_outputs(records, parameters, scope_histories),
+                }
             } else {
                 Unbound::Slots(parameters.unbound_outputs.clone())
             };
             Some(((*feature).clone(), unbound))
         })
+        .collect()
+}
+
+/// The bodies of `parameters.unbound_outputs` that the states of its derived
+/// base group insert. The other ones are revisions of earlier bodies.
+fn inserted_outputs(
+    records: &Records,
+    parameters: &DesignParameterScope,
+    scope_histories: &HashMap<String, String>,
+) -> Vec<BodyId> {
+    let group = derived_base_group(parameters, &records.design_parameter_scopes)
+        .unwrap_or_else(|| vec![parameters]);
+    let inserted = group
+        .into_iter()
+        .filter_map(|scope| {
+            let bound = scope_histories.get(&scope.id);
+            records.body_slots.inserted(scope, bound)
+        })
+        .flatten()
+        .collect::<BTreeSet<_>>();
+    parameters
+        .unbound_outputs
+        .iter()
+        .filter(|body| stable_ref(body.as_str()).is_some_and(|slot| inserted.contains(&slot)))
+        .cloned()
         .collect()
 }
 
@@ -112,11 +147,14 @@ impl StatedOutputs {
                 continue;
             };
             let states = states.get_or_insert_with(|| ScopeBodies::new(ctx, ir, scope));
-            let (Unbound::Slots(bodies) | Unbound::Base(bodies) | Unbound::Derived(bodies)) =
-                unbound;
+            let (Unbound::Slots(bodies)
+            | Unbound::Base(bodies)
+            | Unbound::Derived {
+                changed: bodies, ..
+            }) = unbound;
             let held = states.held_after(at, &bodies.iter().collect());
             let held = match unbound {
-                Unbound::Slots(_) | Unbound::Derived(_) if held > 0 => Stated::Slots(held),
+                Unbound::Slots(_) | Unbound::Derived { .. } if held > 0 => Stated::Slots(held),
                 Unbound::Base(bodies) if held == bodies.len() => Stated::Base,
                 _ => continue,
             };

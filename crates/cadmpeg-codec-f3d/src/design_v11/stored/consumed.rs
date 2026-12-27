@@ -141,8 +141,8 @@ struct Found {
 enum Results<'a> {
     /// The body entity suffixes of a Base Feature.
     Suffixes(Vec<u64>),
-    /// The bodies that a derived base feature states, and those of its changed
-    /// slots that are not current.
+    /// The bodies that a derived base feature states, and those that its states
+    /// insert and that are not current.
     Derived(&'a [BodyId], &'a [BodyId]),
 }
 
@@ -151,7 +151,10 @@ impl<'a> Results<'a> {
         if let Some(suffixes) = suffixes(operation) {
             return Some(Self::Suffixes(suffixes));
         }
-        let Some(Unbound::Derived(consumed)) = unbound else {
+        let Some(Unbound::Derived {
+            inserted: consumed, ..
+        }) = unbound
+        else {
             return None;
         };
         let stated: &[BodyId] = match operation {

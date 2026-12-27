@@ -5,9 +5,10 @@ use cadmpeg_ir::design::ids::ConfigurationId;
 
 use super::*;
 use crate::design::feature_project::paste_copy::tests::paste_scope;
+use crate::design_v11::records::BodySlotIndex;
 use crate::test_support::stored_states::{base, body, document, id};
 use cadmpeg_f3d_native::records::feature::derived_base::DesignDerivedBaseSource;
-use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
 use cadmpeg_f3d_native::records::identity::Located;
 
 fn slots(feature: &str, count: usize) -> LossNote {
@@ -74,7 +75,10 @@ fn a_slot_whose_body_the_state_after_the_feature_holds_is_not_reported() {
         let left = noted(&held, unbound, &[], &[slots(feature, keys.len())]);
         assert_eq!(left, Vec::from_iter(expected), "{keys:?}");
     }
-    let unbound = Unbound::Derived(bodies(&["a", "c"]));
+    let unbound = Unbound::Derived {
+        changed: bodies(&["a", "c"]),
+        inserted: Vec::new(),
+    };
     let left = noted(&held, unbound, &[], &[slots(feature, 2)]);
     assert_eq!(left, [unstated(feature, 1)]);
     // A slot whose id is not known has no body in the states.
@@ -170,7 +174,7 @@ fn read(
         .iter()
         .map(|(suffix, key)| ((stream.clone(), *suffix), Some(body(key))))
         .collect();
-    unbound(&records, &scope, &pairs).remove(&id("base"))
+    unbound(&records, &scope, &pairs, &HashMap::new()).remove(&id("base"))
 }
 
 #[test]
@@ -202,10 +206,10 @@ fn the_records_give_the_consumed_bodies_of_a_derived_base() {
         .unwrap();
         assert!(read(derived.clone(), &[], &[]).is_none());
         derived.unbound_outputs = bodies(&["a"]);
-        let Some(Unbound::Derived(found)) = read(derived.clone(), &[], &[]) else {
+        let Some(Unbound::Derived { changed, inserted }) = read(derived.clone(), &[], &[]) else {
             panic!("expected the bodies")
         };
-        assert_eq!(found, bodies(&["a"]));
+        assert_eq!((changed, inserted), (bodies(&["a"]), Vec::new()));
         let located = |value| Located { value, offset: 0 };
         derived.derived_base_source = Some(DesignDerivedBaseSource {
             parameter_body: located(1),
@@ -217,6 +221,39 @@ fn the_records_give_the_consumed_bodies_of_a_derived_base() {
         });
         let found = read(derived, &[], &[]);
         assert!(matches!(found, Some(Unbound::Slots(_))));
+    }
+}
+
+#[test]
+fn a_body_that_a_derived_base_revises_is_not_one_that_it_inserts() {
+    let history =
+        crate::test_support::history::state_pair("f3d:BREP.part.smbh:asm-history#1", 11, 10);
+    let mut derived = DesignParameterScope::try_empty(
+        "f3d:Design/BulkStream.dat:design-parameter-scope#11",
+        DesignFeatureKind::native("Derived Base Feature"),
+        11,
+    )
+    .unwrap();
+    crate::test_support::history::set_history_state(&mut derived, 11);
+    derived.unbound_outputs = bodies(&["3", "4"]);
+    let mut slots = BodySlotIndex::build(&[history], &[], &[], None);
+    // A state before the pair inserts body 3, and the scope revises it.
+    slots.histories[0].states[0].inserted = vec![3];
+    slots.histories[0].states[1].inserted = vec![4];
+    let records = Records {
+        body_slots: slots,
+        ..Default::default()
+    };
+    let bound = |history: &str| HashMap::from([(derived.id.clone(), history.to_owned())]);
+    for (histories, expected) in [
+        (HashMap::new(), &["4"][..]),
+        (bound("f3d:BREP.part.smbh:asm-history#1"), &["4"][..]),
+        (bound("f3d:BREP.other.smbh:asm-history#2"), &[][..]),
+    ] {
+        assert_eq!(
+            inserted_outputs(&records, &derived, &histories),
+            bodies(expected)
+        );
     }
 }
 
