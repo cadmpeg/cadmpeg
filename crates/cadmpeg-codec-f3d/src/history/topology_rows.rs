@@ -15,7 +15,7 @@ use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::Point3;
 use std::collections::{BTreeMap, BTreeSet};
 
-const EPS_CONE_SLOPE: f64 = 1.0e-9;
+pub(super) const EPS_CONE_SLOPE: f64 = 1.0e-9;
 
 pub(super) fn surface_of_face(topology: &AsmHistoricalTopology, face: i64) -> Option<i64> {
     sole(

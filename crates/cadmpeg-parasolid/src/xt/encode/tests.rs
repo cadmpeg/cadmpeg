@@ -115,7 +115,7 @@ fn a_reversed_torus_states_a_negative_major_radius_that_reads_back_reversed() {
         true,
     );
     let geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(reversed));
-    let (_, values) = surface_values(
+    let values = surface_values(
         &geometry,
         surface_reference(&SolvedSurfaceGeometry::Torus(reversed)),
         0.001,
