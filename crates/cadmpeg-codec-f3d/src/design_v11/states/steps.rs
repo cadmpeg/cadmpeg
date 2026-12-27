@@ -1899,12 +1899,14 @@ fn owners_of_compact<'t, P: ArenaRecord + Clone, R: ArenaRecord + Clone>(
     if procedurals.is_empty() {
         return Ok(Vec::new());
     }
-    let stated: FastMap<&str, ()> = cadmpeg_core::decode::unique_entries(
+    let mut stated = FastMap::<&str, Option<()>>::default();
+    cadmpeg_core::decode::extend_unique(
+        &mut stated,
         held.iter()
             .filter_map(|edit| Some((construction(edit.resolve(global_held))?, ()))),
     );
     if procedurals.iter().all(|procedural| {
-        stated.contains_key(procedural.resolve(global_procedurals).record_identity())
+        stated.get(procedural.resolve(global_procedurals).record_identity()) == Some(&Some(()))
     }) {
         return Ok(Vec::new());
     }
@@ -1921,7 +1923,7 @@ fn owners_of_compact<'t, P: ArenaRecord + Clone, R: ArenaRecord + Clone>(
     let mut out = Vec::new();
     for procedural in procedurals {
         let id = procedural.resolve(global_procedurals).record_identity();
-        if stated.contains_key(id) {
+        if stated.get(id) == Some(&Some(())) {
             continue;
         }
         let Some((key, owner)) = owners.get(id).copied().flatten() else {

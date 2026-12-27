@@ -234,7 +234,7 @@ impl<'a> Planner<'a> {
             cadmpeg_core::decode::repeated_keys(instances.filter_map(
                 |instance| match &instance.part {
                     PartTarget::Body(body) => Some(body),
-                    _ => None,
+                    PartTarget::Assembly(_) => None,
                 },
             ));
         let mut shared = Vec::new();

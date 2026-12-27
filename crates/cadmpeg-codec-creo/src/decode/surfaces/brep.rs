@@ -1545,7 +1545,10 @@ fn resolve_planar_loop_circle_ranges(
         );
     }
     let multi_loop_faces = cadmpeg_core::decode::repeated_keys(
-        scan.topology.loops.iter().filter_map(|lp| lp.face_id()),
+        scan.topology
+            .loops
+            .iter()
+            .filter_map(crate::topology::Loop::face_id),
     );
     let mut candidate_curves = BTreeSet::new();
     for lp in &scan.topology.loops {

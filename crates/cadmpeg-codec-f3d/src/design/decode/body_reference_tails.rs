@@ -371,7 +371,7 @@ pub(crate) fn decode(
                     (|| -> Result<DesignBodyReferenceTail, CodecError> {
                         DesignBodyReferenceTail::try_from(DesignBodyReferenceTailWire {
                             id: super::text::design_record_id(
-                                &bulk_name,
+                                bulk_name,
                                 ":design-body-reference-tail#",
                                 u64_from_index(frame.start),
                             ),
@@ -390,7 +390,7 @@ pub(crate) fn decode(
                     &mut result.given_up,
                     cadmpeg_ir::unknown::part::Cause::Unreadable,
                     crate::design::decode::record::RecordFrame::new(
-                        &bulk_name,
+                        bulk_name,
                         frame.start,
                         frame.end,
                     ),

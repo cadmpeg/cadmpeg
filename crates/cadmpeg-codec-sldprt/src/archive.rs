@@ -431,19 +431,22 @@ struct StreamIndex<'p> {
     tags: Vec<Vec<usize>>,
     openings: FastMap<&'p [u8], Vec<usize>>,
     feature_openings: FastMap<&'p [u8], Vec<usize>>,
-    single_openings: FastMap<&'p [u8], ()>,
+    single_openings: FastMap<&'p [u8], Option<()>>,
     site_openings: FastMap<&'p [u8], &'p str>,
 }
 
 impl<'p> StreamIndex<'p> {
     fn new(payload: &'p [u8], features: &'p [u8]) -> Self {
         let declarations = class_declarations(payload).collect::<Vec<_>>();
-        let single_openings: FastMap<&[u8], ()> = cadmpeg_core::decode::unique_entries(
+        let mut single_openings = FastMap::default();
+        cadmpeg_core::decode::extend_unique(
+            &mut single_openings,
             declarations
                 .iter()
                 .map(|declaration| (opening(payload, declaration.body()), ())),
         );
-        let unique = |bytes: &[u8]| single_openings.contains_key(bytes) && distinct_bytes(bytes);
+        let unique =
+            |bytes: &[u8]| single_openings.get(bytes) == Some(&Some(())) && distinct_bytes(bytes);
         let mut site_openings = FastMap::default();
         let mut openings = FastMap::<&[u8], Vec<usize>>::default();
         for declaration in &declarations {
@@ -637,7 +640,7 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
         let bytes = opening(self.payload, found.body());
         let mut index = self.next;
         let mut confirmed = false;
-        if self.index.single_openings.contains_key(bytes) && distinct_bytes(bytes) {
+        if self.index.single_openings.get(bytes) == Some(&Some(())) && distinct_bytes(bytes) {
             let readings = self.readings(found.body(), index)?;
             if readings.get(&0).is_some_and(|count| *count > 0) {
                 confirmed = true;
@@ -890,7 +893,7 @@ impl<'p, 'a, 'c> Walker<'p, 'a, 'c> {
                 return Ok(());
             }
             let bytes = opening(self.payload, body);
-            if self.index.single_openings.contains_key(bytes)
+            if self.index.single_openings.get(bytes) == Some(&Some(()))
                 && distinct_bytes(bytes)
                 && self.recurrences(old, body, bytes)? > self.recurrences(target, body, bytes)?
             {

@@ -228,7 +228,7 @@ pub(crate) fn decode(
                     continue;
                 }
                 let id = super::text::design_record_id(
-                    &bulk_name,
+                    bulk_name,
                     ":design-placement-construction#",
                     u64_from_index(frame.start),
                 );
@@ -237,7 +237,7 @@ pub(crate) fn decode(
                     &mut result.given_up,
                     cadmpeg_ir::unknown::part::Cause::Unreadable,
                     crate::design::decode::record::RecordFrame::new(
-                        &bulk_name,
+                        bulk_name,
                         frame.start,
                         frame.end,
                     ),
