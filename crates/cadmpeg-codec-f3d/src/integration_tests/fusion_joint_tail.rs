@@ -232,3 +232,23 @@ fn the_light_bulb_of_a_joint_with_a_suppressed_timeline_item_reaches_its_feature
         .iter()
         .any(|loss| loss.code == crate::loss::F3dLossCode::AssemblyJointStateNative.kind()));
 }
+
+#[test]
+fn tmp_probe() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../corpus/f3d");
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        let bytes = std::fs::read(&path).unwrap();
+        eprintln!("TMPFILE {name} {}", bytes.len());
+        let result = F3dCodec.decode(&mut Cursor::new(&bytes[..]), &DecodeOptions::default());
+        if let Ok(result) = result {
+            for loss in &result.report().losses {
+                let code = format!("{:?}", loss.code);
+                if code.contains("assembly") || code.contains("chamfer") {
+                    eprintln!("TMPLOSS {name} {code}");
+                }
+            }
+        }
+    }
+}

@@ -146,6 +146,7 @@ pub(in crate::design::decode::scopes) fn bind<'c>(
             offset,
         });
     if bound.joint_reference.is_some() && valid_alignment(scope, &bound, types, owners) {
+        eprintln!("TMPBIND scope {} joint {}", scope.id, grammar.joint);
         *alignment = bound;
     }
     Ok(())

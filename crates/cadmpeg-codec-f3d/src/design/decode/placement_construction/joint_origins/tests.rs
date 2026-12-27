@@ -71,3 +71,25 @@ fn a_frame_needs_one_carrier_that_the_scope_and_the_carrier_agree_on() {
         "a version without a known JointOrigin form"
     );
 }
+
+#[test]
+fn an_inferred_axis_of_the_carrier_is_an_assumption_of_the_frame() {
+    let code = "TMP";
+    let mut plain = scope(DesignFeatureKind::JointOrigin, vec![CARRIER]);
+    let losses = super::bind(std::slice::from_mut(&mut plain), &[carrier()]);
+    assert!(!format!("{losses:?}").contains("inferred"));
+    for axis in ["x", "z"] {
+        let mut inferred = carrier();
+        match axis {
+            "x" => inferred.fields.inferred_x_axis.value = 1,
+            _ => inferred.fields.inferred_z_axis.value = 1,
+        }
+        let mut scope = scope(DesignFeatureKind::JointOrigin, vec![CARRIER]);
+        let losses = super::bind(std::slice::from_mut(&mut scope), &[inferred]);
+        assert!(scope.joint_origin_frame().is_some());
+        assert!(
+            format!("{losses:?}").contains("inferred"),
+            "{axis} {code}: {losses:?}"
+        );
+    }
+}
