@@ -126,17 +126,15 @@ impl<const N: usize> Primvar<N> {
             return Err(());
         }
         let indices = format!("{name}:indices");
-        if !stated(&indices) {
-            if values.is_empty() {
-                return Ok(None);
-            }
-        } else {
+        if stated(&indices) {
             values = integers(prim, &indices, issues)
                 .ok_or(())?
                 .iter()
                 .map(|at| values.get(index(*at)?).copied())
                 .collect::<Option<_>>()
                 .ok_or(())?;
+        } else if values.is_empty() {
+            return Ok(None);
         }
         let interpolation = if prim.attribute_metadata(name, "interpolation").is_none() {
             unauthored

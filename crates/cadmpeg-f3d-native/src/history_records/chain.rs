@@ -2538,7 +2538,7 @@ impl AsmHistory {
     /// Place in the newest-first `order` of the state at `index`.
     fn chain_rank(&self, order: &[usize], index: usize) -> Option<usize> {
         let ranks = self.materialized.ranks.get_or_init(|| {
-            let mut ranks = vec![0; order.len()];
+            let mut ranks = order.to_vec();
             for (rank, &index) in order.iter().enumerate() {
                 ranks[index] = rank;
             }
