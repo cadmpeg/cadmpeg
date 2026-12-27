@@ -465,6 +465,31 @@ An index that names several files, and an archive with several Part 21 members
 and neither of the first two roots, are refused with the names of those files.
 An archive with no root is not a STEP package. An encrypted root is refused.
 
+Callers that need to inspect or choose among declared roots use
+`StepCodec::list_archive_roots`, `StepCodec::inspect_root`, and
+`StepCodec::decode_root`. `list_archive_roots` returns an `ArchiveRoots` value
+whose `source` identifies whether the source is a single stream, an Annex A.4
+archive (`ISO-10303.p21`), a `stpa.ini` index, or a scanned archive. For ZIP
+archives, it reads only the archive directory, `stpa.ini` when present, and
+bounded leading prefixes of the declared roots under `InspectOptions::limits`,
+classifying each member as Part 21, AP242 BO-Model XML, AP242 Domain Model XML,
+recognized-but-unsupported Part 28 XML or Part 26 HDF5, unrecognized, missing,
+or unreadable. Repeated root names in `stpa.ini` are separated into
+`ArchiveRoots::duplicates`.
+
+Without a selected root, `inspect` and `decode` keep the ambiguity refusal for
+multi-root archives (`NotImplemented`), while refusing repeated names in
+`stpa.ini` as malformed and missing sole roots as malformed. With a selected
+root name, `inspect_root` and `decode_root` enforce the same archive safety
+and resource limits, resolve relative `REFERENCE` and `ANCHOR` URIs from the
+selected root's directory, keep unselected roots out of the selected product
+tree, and report each excluded declared root with `step/container.root-excluded`
+(naming both the excluded and selected roots). Requesting an unsafe path, a
+name not declared as a root, a declared root absent from the archive, or a root
+from an archive whose `stpa.ini` repeats names returns `Malformed`; requesting
+a recognized but unsupported encoding returns `UnsupportedDialect`; calling
+`inspect_root` or `decode_root` on a bare or GZIP stream returns `WrongFormat`.
+
 A Part 21 ZIP container uses PKZIP 2.04g compression. It admits stored and
 Deflate entries. PKZIP 2.04g excludes encryption, Unicode filename support,
 and Deflate64. The archive may contain multiple exchange files, directories,
