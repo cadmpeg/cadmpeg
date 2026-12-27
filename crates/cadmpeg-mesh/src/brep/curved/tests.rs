@@ -226,31 +226,26 @@ fn a_prism_and_a_shape_of_no_known_surface_stay_plane() {
 }
 
 #[test]
-fn debug_stl() {
-    let Ok(path) = std::env::var("DBG_STL") else {
-        return;
-    };
-    let bytes = std::fs::read(path).unwrap();
-    let mut positions = Vec::new();
-    let mut triangles = Vec::new();
-    for rec in bytes[84..].chunks_exact(50) {
-        let mut t = [0u32; 3];
-        for k in 0..3 {
-            let f = |j: usize| {
-                f64::from(f32::from_le_bytes(
-                    rec[12 + k * 12 + j * 4..][..4].try_into().unwrap(),
-                ))
-            };
-            t[k] = positions.len() as u32;
-            positions.push([f(0), f(1), f(2)]);
-        }
-        triangles.push(t);
-    }
-    let s = std::time::Instant::now();
-    let (_, summary) = recognized(&(positions, triangles));
-    eprintln!(
-        "DBG total {:?} curved {}",
-        s.elapsed(),
-        summary.curved_faces
-    );
+fn a_capsule_keeps_its_cylinder_between_two_spheres() {
+    let mut section: Vec<[f64; 2]> = (0..=12)
+        .map(|k| {
+            let (sin, cos) = (FRAC_PI_2 * step(k, 12)).sin_cos();
+            [5.0 * sin, 5.0 - 5.0 * cos]
+        })
+        .collect();
+    let upper: Vec<[f64; 2]> = section.iter().rev().map(|&[r, z]| [r, 40.0 - z]).collect();
+    section.extend(upper);
+    section[0][0] = 0.0;
+    let (ir, summary) = recognized(&turned(&section, 48));
+    assert_eq!(summary.faces, summary.curved_faces);
+    let found = surfaces(&ir);
+    let spheres = found
+        .iter()
+        .filter(|s| matches!(s, SolvedSurfaceGeometry::Sphere(s) if close(s.radius().get(), 5.0)))
+        .count();
+    let cylinders = found
+        .iter()
+        .filter(|s| matches!(s, SolvedSurfaceGeometry::Cylinder(c) if close(c.radius().get(), 5.0)))
+        .count();
+    assert_eq!((spheres, cylinders, found.len()), (4, 2, 6));
 }

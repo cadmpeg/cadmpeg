@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Curves between two surfaces.
 
-use super::{fit, EdgeCurve, FIT_TOLERANCE_MM};
+use super::{fit, near, EdgeCurve, FIT_TOLERANCE_MM};
 use crate::brep::shape::Shape;
 
 const UPRIGHT: Shape = Shape::Cylinder {
@@ -51,4 +51,23 @@ fn an_edge_that_leaves_a_surface_has_no_curve() {
         fit(&chain, [&UPRIGHT, &flat]),
         Some(EdgeCurve::Arc { radius, .. }) if (radius - 10.0).abs() < 1.0e-9
     ));
+}
+
+#[test]
+fn an_edge_beside_a_curve_states_its_distance() {
+    let flat = Shape::Plane {
+        origin: [0.0; 3],
+        normal: [0.0, 0.0, 1.0],
+    };
+    let chord = |angle: f64| {
+        [
+            [10.0, 0.0, 0.0],
+            [10.0 * angle.cos(), 10.0 * angle.sin(), 0.0],
+        ]
+    };
+    let Some((EdgeCurve::Line, distance)) = near(&chord(0.08), [&UPRIGHT, &flat]) else {
+        panic!("a line near the cylinder")
+    };
+    assert!((distance - 10.0 * (1.0 - 0.04_f64.cos())).abs() < 1.0e-6);
+    assert!(near(&chord(0.2), [&UPRIGHT, &flat]).is_none());
 }

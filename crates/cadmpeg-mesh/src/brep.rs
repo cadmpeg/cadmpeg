@@ -114,7 +114,7 @@ pub const MAX_POSITIONS: usize = 15_000_000;
 
 /// Most triangles of a mesh whose curved faces are searched. A larger one is
 /// often a scan and keeps its plane faces.
-// resource-cap: MAX_RECOGNIZED_TRIANGLES = 200000
+// resource-cap: MAX_RECOGNIZED_TRIANGLES = 4
 const MAX_RECOGNIZED_TRIANGLES: usize = 200_000;
 
 const PLANE_DISTANCE_TOLERANCE_MM: f64 = 0.001;
