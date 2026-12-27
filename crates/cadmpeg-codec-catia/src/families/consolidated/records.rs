@@ -1041,9 +1041,7 @@ pub(crate) fn consolidated_compact_edge_endpoints_from_records(
     allocation_scopes.push(Vec::new());
     let mut allocation_locations = HashMap::new();
     for (index, record) in records.iter().enumerate() {
-        if ends_allocation_group(data, record)
-            || (index > 0 && !records_are_contiguous(&records[index - 1..=index]))
-        {
+        if index > 0 && !records_are_contiguous(&records[index - 1..=index]) {
             allocation_scopes.push(Vec::new());
         }
         if record.family() == ConsolidatedFamily::B && matches!(record.class(), 0x5d | 0x5e) {
