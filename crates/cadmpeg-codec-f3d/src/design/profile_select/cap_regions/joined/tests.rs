@@ -194,6 +194,10 @@ fn block(section: &[(i64, i64, (f64, f64))]) -> AsmHistoricalTopology {
         });
     }
     topology.shell_faces = vec![relation(3, topology.faces.to_vec())].into();
+    topology.vertices.sort_unstable();
+    topology.points.sort_unstable();
+    topology.vertex_points.sort_by_key(|r| r.entity);
+    topology.point_positions.sort_by_key(|r| r.point);
     topology.faces.sort_unstable();
     topology.surfaces.sort_unstable();
     topology.loops.sort_unstable();

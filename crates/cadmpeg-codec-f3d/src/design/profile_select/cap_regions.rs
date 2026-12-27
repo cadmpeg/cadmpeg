@@ -1527,11 +1527,6 @@ impl<'a> HistoricalTopologyIndex<'a> {
         self.surface_planes.at_most_one(surface)
     }
 
-    fn surface_cylinders(&self, surface: i64) -> Option<Vec<&'a AsmHistoricalCylinder>> {
-        let rows = self.surface_cylinders.each(surface).collect::<Vec<_>>();
-        (!rows.is_empty()).then_some(rows)
-    }
-
     pub(super) fn face_loops(&self, face: i64) -> Result<Option<&'a [i64]>, Several> {
         self.points.boundaries().face_loops(face)
     }
@@ -1540,19 +1535,11 @@ impl<'a> HistoricalTopologyIndex<'a> {
         self.points.boundaries().loop_coedges(loop_id)
     }
 
-    fn coedge_by_id(&self, coedge: i64) -> Result<Option<&'a AsmHistoricalCoedge>, Several> {
-        self.points.boundaries().coedge(coedge)
-    }
-
     fn edge_curve(
         &self,
         edge: i64,
     ) -> Result<Option<&'a AsmHistoricalOptionalCarrierBinding>, Several> {
         self.edge_curves.at_most_one(edge)
-    }
-
-    fn edge_vertices(&self, edge: i64) -> Result<Option<&'a AsmHistoricalEdge>, Several> {
-        self.points.edge_vertices(edge)
     }
 
     fn curve_axis(&self, curve: i64) -> Result<Option<&'a AsmHistoricalCurveAxis>, Several> {
