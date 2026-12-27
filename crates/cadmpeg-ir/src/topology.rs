@@ -229,7 +229,7 @@ entity_schema!(Body, Body);
 /// A connected region of a body.
 ///
 /// Its shell list is read through [`Region::stated_shells`] or
-/// [`crate::document::Topology::complete_shells`], so every reader states
+/// [`ChildLists::complete_shells`], so every reader states
 /// whether it accepts a region whose shells are not all stated.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -651,7 +651,8 @@ impl<'a> ChildLists<'a> {
     }
 
     /// The faces of `shell` where it states every face; `None` where the shell
-    /// is marked. A face of the list may still be partial.
+    /// is marked (§5.6, Unstated children). A face of the list may still be
+    /// partial: its [`FaceLoops::boundary`] says so.
     #[must_use]
     pub fn complete_shell_faces(&self, shell: &ShellId) -> Option<&[&'a Face]> {
         (!self.marked_shells.contains(shell)).then(|| self.stated_shell_faces(shell))
@@ -663,8 +664,17 @@ impl<'a> ChildLists<'a> {
         self.regions.get(body).map_or(&[], Vec::as_slice)
     }
 
+    /// Every face of the shells that the regions of `body` state, for
+    /// reference walks.
+    pub fn stated_body_faces<'b>(&'b self, body: &BodyId) -> impl Iterator<Item = &'a Face> + 'b {
+        (self.stated_body_regions(body).iter())
+            .flat_map(|region| region.stated_shells())
+            .flat_map(|shell| self.stated_shell_faces(shell))
+            .copied()
+    }
+
     /// The regions of `body` where it states every region; `None` where the
-    /// body is marked.
+    /// body is marked (§5.6, Unstated children).
     #[must_use]
     pub fn complete_body_regions(&self, body: &BodyId) -> Option<&[&'a Region]> {
         (!self.marked_bodies.contains(body)).then(|| self.stated_body_regions(body))
@@ -687,6 +697,15 @@ impl<'a> ChildLists<'a> {
                         .all(|face| !face.loops.is_partial())
             });
         complete.then_some(region.shells.as_slice())
+    }
+
+    /// The [`Self::complete_shells`] of each region of `body`, where the body
+    /// states every region, shell, face and loop.
+    #[must_use]
+    pub fn complete_body_shells(&self, body: &BodyId) -> Option<Vec<&'a [ShellId]>> {
+        (self.complete_body_regions(body)?.iter())
+            .map(|region| self.complete_shells(region))
+            .collect()
     }
 }
 

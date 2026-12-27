@@ -4,7 +4,6 @@
 //! design", and the records of "Records of a sketch-and-extrude design" that
 //! it names). Every reference is a same-segment reference in the plain form.
 
-use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::{BTreeSet, HashMap};
 
 use cadmpeg_core::CodecError;
@@ -13,8 +12,6 @@ use cadmpeg_ir::codec::write::record_residual_unavailable;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::topology::owners::loop_bodies;
-use cadmpeg_ir::topology::ShellMember;
 
 use super::frames::DesignRecords;
 use super::history::{HEAD_STATE, ROOT_STATE};
@@ -90,44 +87,17 @@ pub(super) fn persistent_id(preceding: usize) -> Result<u64, CodecError> {
 pub(super) fn plan(target: &CadIr, items: usize) -> Result<BaseFeaturePlan<'_>, CodecError> {
     let geometry = &target.geometry;
     let children = geometry.child_lists();
-    let records = TopologyRecords::new(geometry);
     let mut bodies = Vec::new();
     let mut ordinals = HashMap::new();
     for (ordinal, body) in geometry.bodies.iter().enumerate() {
-        let mut faces = Vec::new();
-        let mut edges = BTreeSet::<&EdgeId>::new();
-        for region in children.stated_body_regions(&body.id) {
-            for shell in region.stated_shells() {
-                faces.extend(
-                    children
-                        .stated_shell_faces(shell)
-                        .iter()
-                        .map(|face| &face.id),
-                );
-                edges.extend(
-                    records
-                        .shells(shell.as_str())
-                        .into_iter()
-                        .flat_map(|shell| {
-                            shell.members.iter().filter_map(|member| match member {
-                                ShellMember::WireEdge { id } => Some(id),
-                                ShellMember::FreeVertex { .. } | ShellMember::Subd { .. } => None,
-                            })
-                        }),
-                );
-            }
-        }
+        let faces = children.stated_body_faces(&body.id).map(|face| &face.id);
+        let faces = faces.collect();
         ordinals.insert(&body.id, ordinal);
-        bodies.push((body, faces, edges));
+        bodies.push((body, faces, BTreeSet::<&EdgeId>::new()));
     }
-    let faces = geometry.body_owners().of_faces(&geometry.faces);
-    let body_of_loop = loop_bodies(&faces, &geometry.loops);
-    for coedge in &geometry.coedges {
-        let body = body_of_loop
-            .get(&coedge.owner_loop)
-            .and_then(|body| ordinals.get(*body));
-        if let Some(&body) = body {
-            bodies[body].2.insert(&coedge.edge);
+    for (body, edge) in geometry.body_edges() {
+        if let Some(&ordinal) = ordinals.get(body) {
+            bodies[ordinal].2.insert(edge);
         }
     }
     Ok(BaseFeaturePlan {

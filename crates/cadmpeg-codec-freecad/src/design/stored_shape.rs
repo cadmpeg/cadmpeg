@@ -8,7 +8,6 @@ use std::collections::{HashMap, HashSet};
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::topology::owners::loop_bodies;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FinitePoint3;
 
@@ -37,7 +36,6 @@ impl<'a> StoredShapes<'a> {
                 shape.faces += 1;
             }
         }
-        let loops = loop_bodies(&faces, &geometry.loops);
         let records = TopologyRecords::new(geometry);
         let positions = geometry
             .vertices
@@ -57,22 +55,12 @@ impl<'a> StoredShapes<'a> {
             .filter_map(|body| Some((body.id.as_str(), body.transform?)))
             .collect::<HashMap<_, _>>();
 
-        let of_coedges = geometry.coedges.iter().filter_map(|coedge| {
-            let body = loops.get(&coedge.owner_loop)?;
-            Some((body.as_str(), coedge.edge.as_str()))
-        });
-        let of_wires = geometry.shells.iter().flat_map(|shell| {
-            let body = owners.of_shell(&shell.id).map(BodyId::as_str);
-            shell
-                .wire_edges()
-                .filter_map(move |edge| Some((body?, edge.as_str())))
-        });
-        let of_edges = of_coedges.chain(of_wires).flat_map(|(body, edge)| {
+        let of_edges = geometry.body_edges().flat_map(|(body, edge)| {
             records
-                .edges(edge)
+                .edges(edge.as_str())
                 .into_iter()
                 .flat_map(cadmpeg_ir::topology::Edge::vertices)
-                .map(move |vertex| (body, vertex.as_str()))
+                .map(move |vertex| (body.as_str(), vertex.as_str()))
         });
         let free = geometry.shells.iter().flat_map(|shell| {
             let body = owners.of_shell(&shell.id).map(BodyId::as_str);

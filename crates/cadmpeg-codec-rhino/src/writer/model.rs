@@ -469,12 +469,8 @@ impl<'a> WritableModel<'a> {
                 "Brep writing requires one shell with one carrier for each face and edge".into(),
             ));
         }
-        let children = geometry.child_lists();
-        if children
-            .complete_body_regions(&body.id)
-            .is_none_or(|regions| regions.len() != 1)
-            || children.complete_shells(&geometry.regions[0]).is_none()
-        {
+        let shells = geometry.child_lists().complete_body_shells(&body.id);
+        if shells.is_none_or(|regions| regions.len() != 1) {
             return Err(CodecError::NotImplemented(
                 "Brep writing requires a body that states every region, shell, face, and loop"
                     .into(),

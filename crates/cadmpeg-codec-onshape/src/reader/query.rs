@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 use cadmpeg_container::compression::inflate_exact_into;
-use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_core::decode::{u64_from_index, DecodeContext, ExpandSpec};
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_core::CodecError;
 
 use base64::Engine;
 use serde_json::{Map, Value};
@@ -125,13 +126,19 @@ pub(super) fn resolved_leaves(source: &Value) -> Reading<Vec<Value>> {
     Ok(leaves)
 }
 
-pub(crate) fn resolved(query: &Value) -> Reading<Value> {
-    let source = super::text(query, "queryString")?;
+/// The argument of a stored `qCompressed` call.
+enum Compressed {
+    Literal(String),
+    /// A zlib member that states its expanded size.
+    Member {
+        size: u64,
+        bytes: Vec<u8>,
+    },
+}
+
+fn compressed(source: &str) -> Reading<Compressed> {
     if source.len() > BYTES {
         return Err("the compressed query exceeds the size limit".into());
-    }
-    if script::is_script(source) {
-        return script::resolved(source);
     }
     let source = source
         .trim()
@@ -147,26 +154,65 @@ pub(crate) fn resolved(query: &Value) -> Reading<Value> {
         return Err(refused());
     }
     let literal: String = serde_json::from_str(literal.trim()).map_err(|_| refused())?;
-    let expanded = if let Some(compressed) = literal.strip_prefix('&') {
-        let (size, data) = compressed.split_once('$').ok_or_else(refused)?;
-        let size = usize::from_str_radix(size, 16).map_err(|_| refused())?;
-        if size > BYTES {
-            return Err("the compressed query exceeds the size limit".into());
-        }
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(data)
-            .map_err(|_| refused())?;
-        let mut expanded = Vec::new();
-        inflate_exact_into(&bytes, true, u64_from_index(BYTES), |chunk| {
-            expanded.extend_from_slice(chunk);
-        })
+    let Some(member) = literal.strip_prefix('&') else {
+        return Ok(Compressed::Literal(literal));
+    };
+    let (size, data) = member.split_once('$').ok_or_else(refused)?;
+    let size = u64::from_str_radix(size, 16).map_err(|_| refused())?;
+    if size > u64_from_index(BYTES) {
+        return Err("the compressed query exceeds the size limit".into());
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data)
         .map_err(|_| refused())?;
-        if expanded.len() != size {
-            return Err("the compressed query length does not match its data".into());
+    Ok(Compressed::Member { size, bytes })
+}
+
+/// Charges `ctx` for the expansion of each compressed query in `record`. The
+/// reader of a query reports data that does not expand.
+pub(super) fn admit(ctx: &DecodeContext<'_>, record: &Value) -> Result<(), CodecError> {
+    match record {
+        Value::Array(items) => items.iter().try_for_each(|item| admit(ctx, item)),
+        Value::Object(fields) => {
+            if let Some(Ok(Compressed::Member { bytes, .. })) = fields
+                .get("queryString")
+                .and_then(Value::as_str)
+                .map(compressed)
+            {
+                let mut writer = ctx.begin_expand(ExpandSpec::Unknown)?;
+                let mut charged = Ok(());
+                let expanded = inflate_exact_into(&bytes, true, u64_from_index(BYTES), |chunk| {
+                    if charged.is_ok() {
+                        charged = writer.write(chunk);
+                    }
+                });
+                drop(expanded);
+                charged?;
+            }
+            fields.values().try_for_each(|field| admit(ctx, field))
         }
-        String::from_utf8(expanded).map_err(|_| refused())?
-    } else {
-        literal
+        _ => Ok(()),
+    }
+}
+
+pub(crate) fn resolved(query: &Value) -> Reading<Value> {
+    let source = super::text(query, "queryString")?;
+    if source.len() <= BYTES && script::is_script(source) {
+        return script::resolved(source);
+    }
+    let expanded = match compressed(source)? {
+        Compressed::Literal(literal) => literal,
+        Compressed::Member { size, bytes } => {
+            let mut expanded = Vec::new();
+            inflate_exact_into(&bytes, true, u64_from_index(BYTES), |chunk| {
+                expanded.extend_from_slice(chunk);
+            })
+            .map_err(|_| refused())?;
+            if u64_from_index(expanded.len()) != size {
+                return Err("the compressed query length does not match its data".into());
+            }
+            String::from_utf8(expanded).map_err(|_| refused())?
+        }
     };
     let mut reader = Reader {
         rest: expanded.strip_prefix('%').ok_or_else(refused)?,

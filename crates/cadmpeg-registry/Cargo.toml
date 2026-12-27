@@ -32,6 +32,7 @@ default = [
   "nx",
   "onshape",
   "plasticity",
+  "pln",
   "prc",
   "pvz",
   "rhino",
@@ -70,6 +71,7 @@ jt = ["_reader", "dep:cadmpeg-codec-jt"]
 nx = ["_reader", "dep:cadmpeg-codec-nx"]
 onshape = ["_reader", "dep:cadmpeg-codec-onshape", "step"]
 plasticity = ["_reader", "dep:cadmpeg-codec-plasticity"]
+pln = ["_reader", "dep:cadmpeg-codec-pln"]
 prc = ["_reader", "dep:cadmpeg-codec-prc"]
 pvz = ["_reader", "dep:cadmpeg-codec-pvz"]
 rhino = ["_binary", "dep:cadmpeg-codec-rhino"]
@@ -119,6 +121,7 @@ cadmpeg-codec-jt = { workspace = true, optional = true }
 cadmpeg-codec-nx = { workspace = true, optional = true }
 cadmpeg-codec-onshape = { workspace = true, optional = true }
 cadmpeg-codec-plasticity = { workspace = true, optional = true }
+cadmpeg-codec-pln = { workspace = true, optional = true }
 cadmpeg-codec-prc = { workspace = true, optional = true }
 cadmpeg-codec-pvz = { workspace = true, optional = true }
 cadmpeg-codec-rhino = { workspace = true, optional = true }

@@ -24,9 +24,9 @@ use cadmpeg_ir::design::container::{Container, Folder, OrderedKind};
 use cadmpeg_ir::design::feature::Feature;
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::refs::Member;
-use cadmpeg_ir::ids::{BodyId, IdentityKey, OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::ids::{IdentityKey, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::native::NativeToken;
-use cadmpeg_ir::products::{Occurrence, ProductDefinition};
+use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::unknown::part::{Cause, GivenUpPart};
@@ -129,11 +129,6 @@ impl AssemblyProjection {
                 )),
             );
         }
-        let root = self
-            .definitions
-            .iter()
-            .find(|definition| definition.is_root())
-            .map(|definition| definition.id.clone());
         decoded
             .ir
             .model
@@ -171,7 +166,12 @@ impl AssemblyProjection {
                 .own_mut(token)
                 .set_arena(ctx, mates::ARENA, &self.mates)?;
         }
-        if let Some(root) = root {
+        let root = decoded.ir.state_root_definition(
+            ctx,
+            root_definition_id(),
+            ExternalDocument::default(),
+        )?;
+        if let Some(root) = root.map(|root| root.id.clone()) {
             state_mirrors(ctx, &mut decoded.ir, &root, self.mirrors)?;
         }
         if ctx.depth() != DecodeDepth::Geometry && !self.joints.is_empty() {
@@ -273,27 +273,8 @@ fn state_mirrors(
         .into_iter()
         .map(|mirror| mirror.feature)
         .collect::<Vec<_>>();
-    let unproduced = scope_bodies(ir, root);
     ir.add_scope_group(root, container, features);
-    ir.scope_entry(root).unproduced = unproduced;
     Ok(())
-}
-
-fn scope_bodies(ir: &CadIr, root: &ProductDefinitionId) -> BTreeSet<BodyId> {
-    let spanned = ir.spanned_definitions(root);
-    let outside = ir
-        .model
-        .product_definitions
-        .iter()
-        .filter(|definition| !spanned.contains(definition.id.as_str()))
-        .flat_map(|definition| &definition.bodies)
-        .collect::<BTreeSet<_>>();
-    ir.geometry
-        .bodies
-        .iter()
-        .filter(|body| !outside.contains(&body.id))
-        .map(|body| body.id.clone())
-        .collect()
 }
 
 fn listed_mirrors(
@@ -670,10 +651,8 @@ fn state_joints(decoded: &mut Decoded, joints: Vec<Feature>) -> Result<(), Codec
     let ir = &mut decoded.ir;
     ir.design.containers.push(container);
     ir.design.features.extend(joints);
-    let unproduced = scope_bodies(ir, &root);
     let scope = ir.scope_entry(&root);
     scope.roots.push(id);
-    scope.unproduced = unproduced;
     scope.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
     Ok(())
 }

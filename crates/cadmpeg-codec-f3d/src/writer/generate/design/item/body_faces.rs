@@ -72,11 +72,8 @@ impl<'a> BodyFaces<'a> {
     ) -> Vec<(&'a Face, Option<&'a SolvedSurfaceGeometry>)> {
         self.records
             .children()
-            .stated_body_regions(body)
-            .iter()
-            .flat_map(|region| region.stated_shells())
-            .flat_map(|shell| self.records.children().stated_shell_faces(shell))
-            .map(|&face| {
+            .stated_body_faces(body)
+            .map(|face| {
                 let surface = self.records.surfaces(face.surface.as_str());
                 (face, surface.and_then(|surface| surface.geometry.solved()))
             })
