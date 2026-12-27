@@ -103,7 +103,8 @@ impl Brep {
         ordinals: bool,
     ) -> Result<(), CodecError> {
         let selected: Vec<_> = self
-            .body_selectors_for(selected_keys, ordinals)?
+            .body_selectors_for(selected_keys, ordinals)
+            .0
             .into_keys()
             .collect();
         self.retain_bodies(ctx, &selected)

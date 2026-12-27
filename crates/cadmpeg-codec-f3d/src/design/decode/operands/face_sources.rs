@@ -287,7 +287,7 @@ impl FaceSourceType {
             Self::SourceGroup => ("2CA5A1CD-C99B-4C9B-91AF-57989148E841", "Fusion", &[1]),
             Self::Profile => ("4BD53E5A-0B3E-45E5-AE8B-02044306485A", "Fusion", &[0]),
         };
-        registration.type_guid.as_str().eq_ignore_ascii_case(guid)
+        registration.is_type(guid)
             && registration.module == module
             && versions.contains(&registration.version)
     }

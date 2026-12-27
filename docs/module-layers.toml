@@ -66,13 +66,6 @@ decode = ["writer"]
 notes = ["decode"]
 points = ["decode"]
 
-[cadmpeg-codec-step.backward]
-archive = ["codec"]
-dialect = ["codec", "options"]
-parse = ["codec", "reader", "signature"]
-strings = ["parse"]
-writer = ["codec", "export"]
-
 [cadmpeg-codec-usd.backward]
 color = ["schema"]
 schema = ["brep"]
