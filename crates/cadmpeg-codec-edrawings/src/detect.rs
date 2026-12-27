@@ -12,7 +12,7 @@
 //! The file extension never takes part.
 
 use cadmpeg_container::PackageEvidence;
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Confidence;
 

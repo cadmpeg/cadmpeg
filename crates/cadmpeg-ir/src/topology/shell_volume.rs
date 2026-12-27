@@ -110,7 +110,6 @@ fn mean_point(points: &[Point3]) -> Option<Point3> {
 #[cfg(test)]
 mod tests {
     use super::{mean_chart_point, turn_about, ShellVolume};
-    use crate::math::portable::Portable;
     use crate::math::{Point2, Point3};
 
     fn square() -> Vec<Point3> {
