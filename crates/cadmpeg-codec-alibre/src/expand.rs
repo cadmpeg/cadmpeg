@@ -1164,11 +1164,8 @@ fn own(
 
 fn nested_visibility(steps: &[OccurrenceId], visible: bool) -> NestedOverride {
     NestedOverride {
-        path: steps.iter().cloned().collect(),
-        transform: None,
-        suppressed: None,
         visible: Some(visible),
-        representation: None,
+        ..NestedOverride::new(steps.iter().cloned().collect())
     }
 }
 
@@ -1451,14 +1448,10 @@ fn mate(
         }
     };
     Ok(Feature {
-        unstated: None,
-        id: joint_id(constraint),
         name: NonBlankString::new(constraint.name.clone()).map(|name| name.as_str().to_owned()),
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation: FeatureOperation::Joint(Box::new(Joint {
-                connectors: [first.connector, second.connector],
-                kind,
+        ..Feature::new(
+            joint_id(constraint),
+            FeatureDefinition::new(FeatureOperation::Joint(Box::new(Joint {
                 alignment,
                 native_options: NativeOptions::from([(
                     cadmpeg_ir::codec_name!("alibre:mate-logicals"),
@@ -1470,16 +1463,9 @@ fn mate(
                             .collect(),
                     ),
                 )]),
-                source_settings: NativeOptions::new(),
-            })),
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        native_ref: None,
+                ..Joint::new([first.connector, second.connector], kind)
+            }))),
+        )
     })
 }
 
@@ -1642,30 +1628,22 @@ fn configure(
                         OccurrenceOverride {
                             suppressed,
                             visible,
-                            representation: None,
-                            transform: None,
-                            configuration: None,
-                            prototype: None,
-                            grounded: None,
                             flexible,
                             nested,
+                            ..OccurrenceOverride::new()
                         },
                     );
                 }
             }
         }
         records.push(DesignConfiguration {
-            id: ConfigurationId::compose(&namespace, configuration.id),
-            scope: root.clone(),
             name: cadmpeg_core::text::NonBlankString::new(configuration.name.clone()),
             position: configuration.position,
-            parent: None,
-            comment: None,
-            overrides,
-            active_arrangements: BTreeSet::new(),
-            materials: Vec::new(),
-            unstated: None,
-            native_ref: None,
+            ..DesignConfiguration::new(
+                ConfigurationId::compose(&namespace, configuration.id),
+                root.clone(),
+                overrides,
+            )
         });
     }
     build.ir.design.configurations.extend(records);

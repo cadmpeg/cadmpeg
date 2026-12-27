@@ -481,10 +481,12 @@ impl Projector<'_, '_> {
             }
             for (key, value) in pairs {
                 ir.model.attributes.push(SourceAttribute {
-                    id: self.next_attr_id("doc"),
-                    target: AttributeTarget::Document.into(),
-                    name: key,
                     values: vec![Some(AttributeValue::String(value))],
+                    ..SourceAttribute::new(
+                        self.next_attr_id("doc"),
+                        AttributeTarget::Document.into(),
+                        key,
+                    )
                 });
                 self.maybe_admit(ir)?;
             }
@@ -537,10 +539,8 @@ impl Projector<'_, '_> {
             }
             for (key, value) in pairs {
                 ir.model.attributes.push(SourceAttribute {
-                    id: self.next_attr_id("node"),
-                    target: target.clone().into(),
-                    name: key,
                     values: vec![Some(AttributeValue::String(value))],
+                    ..SourceAttribute::new(self.next_attr_id("node"), target.clone().into(), key)
                 });
                 self.maybe_admit(ir)?;
             }
@@ -562,10 +562,12 @@ impl Projector<'_, '_> {
                     claimed.texts.insert(slot_id);
                     if emitted_keys.insert(attr_name.to_owned()) {
                         ir.model.attributes.push(SourceAttribute {
-                            id: self.next_attr_id("node"),
-                            target: target.clone().into(),
-                            name: attr_name.to_owned(),
                             values: vec![Some(AttributeValue::String(value.to_owned()))],
+                            ..SourceAttribute::new(
+                                self.next_attr_id("node"),
+                                target.clone().into(),
+                                attr_name.to_owned(),
+                            )
                         });
                         self.maybe_admit(ir)?;
                     }
@@ -592,12 +594,14 @@ impl Projector<'_, '_> {
                             } else if emitted_keys.insert("display name".to_owned()) {
                                 claimed.texts.insert(name_slot);
                                 ir.model.attributes.push(SourceAttribute {
-                                    id: self.next_attr_id("node"),
-                                    target: target.clone().into(),
-                                    name: "display name".to_owned(),
                                     values: vec![Some(AttributeValue::String(
                                         name_text.to_owned(),
                                     ))],
+                                    ..SourceAttribute::new(
+                                        self.next_attr_id("node"),
+                                        target.clone().into(),
+                                        "display name".to_owned(),
+                                    )
                                 });
                                 self.maybe_admit(ir)?;
                             }
@@ -976,8 +980,8 @@ impl Projector<'_, '_> {
                         _ => None,
                     };
                     Some(PrincipalInertia {
-                        moments: [mx, my, mz],
                         axes,
+                        ..PrincipalInertia::new([mx, my, mz])
                     })
                 } else {
                     None
@@ -999,12 +1003,8 @@ impl Projector<'_, '_> {
                     ir.model.physical_materials.len(),
                 );
                 ir.model.physical_materials.push(PhysicalMaterial {
-                    id: id.clone(),
                     name: Some(name),
-                    density: None,
-                    static_friction: None,
-                    dynamic_friction: None,
-                    restitution: None,
+                    ..PhysicalMaterial::new(id.clone())
                 });
                 id
             });
