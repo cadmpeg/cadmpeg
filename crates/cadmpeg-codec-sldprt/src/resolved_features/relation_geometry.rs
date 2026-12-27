@@ -1,11 +1,12 @@
 //! Relation point and solved geometry projection.
 
+use super::curve_cells::{marker_locus, Locus};
 use super::curves::slot_curve_and_center_indices;
-use super::endpoints::{inferred_point_coordinates_by_index, legacy_undetailed_profile_line};
-use super::grid::{located, native_cell, quantize, GridPoint, QUANTUM};
-use super::markers::{
-    marker_is_geometry_locus, marker_native_code, spatial_relation_marker_coordinates,
+use super::endpoints::{
+    inferred_point_coordinates_by_index, legacy_undetailed_profile_line, sorted_markers,
 };
+use super::grid::{located, native_cell, quantize, GridPoint, QUANTUM};
+use super::markers::{marker_native_code, spatial_relation_marker_coordinates};
 use super::measure;
 use super::names::operand_kind_name;
 use super::operands::{
@@ -61,6 +62,7 @@ use cadmpeg_ir::design::ids::{
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub(super) const RELATION_PARAMETER_ID_PROPERTY: &str = "sldprt_relation_id";
@@ -276,24 +278,20 @@ fn spatial_relation_point_line_entities(
         ParameterValue::Length(length) => length.get().abs(),
         _ => return None,
     };
-    let point_candidates = lane
-        .sketch_entities
+    let feature_markers =
+        sorted_markers(&lane.sketch_entities, Some(&relation.feature_ref), |_| true);
+    let point_markers = feature_markers
         .iter()
-        .filter(|marker| marker.feature_ref.as_deref() == Some(relation.feature_ref.as_str()))
         .filter_map(|marker| {
             let offset = usize::try_from(marker.offset()).ok()?;
             let code = marker_native_code(&lane.native_payload, offset)?;
             matches!(code, 2..=5).then_some(())?;
             Some((
-                marker,
+                *marker,
                 spatial_relation_marker_coordinates(&lane.native_payload, offset)?,
             ))
-        });
-    let mut point_markers = Vec::new();
-    for candidate in point_candidates {
-        point_markers.push(candidate);
-    }
-    point_markers.sort_unstable_by_key(|(left, _)| left.offset());
+        })
+        .collect::<Vec<_>>();
     let point_operand = relation.operands.first()?;
     let point_marker = point_operand
         .entity_ref
@@ -306,26 +304,18 @@ fn spatial_relation_point_line_entities(
         .or_else(|| point_markers.get(usize::from(point_operand.entity_index)))?;
     let (point_marker, point) = *point_marker;
 
-    let line_candidates = lane
-        .sketch_entities
+    let line_markers = feature_markers
         .iter()
-        .filter(|marker| {
-            marker.feature_ref.as_deref() == Some(relation.feature_ref.as_str())
-                && marker.object_index().is_some()
-        })
+        .filter(|marker| marker.object_index().is_some())
         .filter_map(|marker| {
             let offset = usize::try_from(marker.offset()).ok()?;
             (marker_native_code(&lane.native_payload, offset) == Some(0)).then_some(())?;
             Some((
-                marker,
+                *marker,
                 spatial_relation_marker_coordinates(&lane.native_payload, offset)?,
             ))
-        });
-    let mut line_markers = Vec::new();
-    for candidate in line_candidates {
-        line_markers.push(candidate);
-    }
-    line_markers.sort_unstable_by_key(|(left, _)| left.offset());
+        })
+        .collect::<Vec<_>>();
     let line_matches = line_markers.chunks_exact(2).filter_map(|pair| {
         let ((first_marker, first), (second_marker, second)) = (pair[0], pair[1]);
         (first != second
@@ -695,8 +685,9 @@ pub(crate) fn project_relation_point_geometry(
                 continue;
             };
             if is_compact_sketch(sketch)
-                && index_from_u64(marker.offset())
-                    .is_none_or(|offset| !marker_is_geometry_locus(&lane.native_payload, offset))
+                && index_from_u64(marker.offset()).is_none_or(|offset| {
+                    marker_locus(&lane.native_payload, offset) != Some(Locus::Geometry)
+                })
             {
                 continue;
             }
@@ -1190,15 +1181,13 @@ pub(crate) fn project_relation_solved_line_geometry(
             if !expected.is_finite() || expected < 0.0 {
                 continue;
             }
-            let mut points =
-                collect_handle_markers(lane.sketch_entities.iter(), feature, |marker| {
-                    marker.coordinates_m.is_some()
-                        && matches!(
-                            marker.kind(),
-                            SketchInputKind::Point | SketchInputKind::ConstrainedPoint
-                        )
-                });
-            points.sort_by_key(|left| left.offset());
+            let points = sorted_markers(lane.sketch_entities.iter(), Some(feature), |marker| {
+                marker.coordinates_m.is_some()
+                    && matches!(
+                        marker.kind(),
+                        SketchInputKind::Point | SketchInputKind::ConstrainedPoint
+                    )
+            });
             let named_ends = |operand_index: usize| {
                 let marker = relation_operand_marker(
                     relation,
@@ -1441,12 +1430,14 @@ pub(crate) fn project_relation_solved_point_geometry(
     nodes: &[Node],
     parameters: &[Parameter],
     lanes: &[FeatureInputLane],
+    losses: &mut Vec<LossNote>,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let placement = MarkerPlacement::new(nodes, sketches, entities, lanes);
     let values = RelationValues::new(None, nodes, parameters, lanes);
     let loci_by_marker = profile_loci_by_marker(ctx, nodes, sketches, entities, lanes)?;
 
     for lane in lanes {
+        let mut solved_points = HashMap::new();
         for relation in &lane.relation_instances {
             let feature = relation.feature_ref.as_str();
             let Some(family) = PointPointDistanceFamily::of(relation.family) else {
@@ -1470,7 +1461,12 @@ pub(crate) fn project_relation_solved_point_geometry(
                 (!refs.any(|drawn| drawn == geometry_ref)).then_some(geometry_ref)
             };
             if relation_uses_solver_points(relation) {
-                let coordinates_by_index = inferred_point_coordinates_by_index(ctx, lane, feature)?;
+                let coordinates_by_index = match solved_points.entry(feature) {
+                    Entry::Occupied(solved) => solved.into_mut(),
+                    Entry::Vacant(unsolved) => unsolved.insert(
+                        inferred_point_coordinates_by_index(ctx, lane, feature, losses)?,
+                    ),
+                };
                 let mut places = Vec::new();
                 let complete = relation
                     .operands
@@ -1572,25 +1568,6 @@ fn push_operand_point(
     }
 }
 
-pub(super) fn collect_handle_markers<'a>(
-    markers: impl Iterator<Item = &'a SketchInputEntity>,
-    feature: &str,
-    keep: impl Fn(&SketchInputEntity) -> bool,
-) -> Vec<&'a SketchInputEntity> {
-    let mut result = Vec::new();
-    for marker in markers {
-        if marker.feature_ref.as_deref() != Some(feature) || !keep(marker) {
-            continue;
-        }
-        result.push(marker);
-    }
-    result
-}
-
-fn sort_handle_markers(markers: &mut [&SketchInputEntity]) {
-    markers.sort_unstable_by_key(|left| left.offset());
-}
-
 /// The distance in millimetres between a centre and a rim point, where it is
 /// the radius that a dimension states.
 fn rim_radius(
@@ -1617,10 +1594,9 @@ pub(super) fn implicit_circle_marker<'a>(
         return None;
     }
     let relation_index = u32::from(operand.entity_index).checked_add(1)?;
-    let mut located = collect_handle_markers(lane.sketch_entities.iter(), feature, |marker| {
+    let mut located = sorted_markers(lane.sketch_entities.iter(), Some(feature), |marker| {
         marker.coordinates_m.is_some()
     });
-    sort_handle_markers(&mut located);
     let related = || {
         let relation = lane.sketch_entities.iter().find(|marker| {
             marker.feature_ref.as_deref() == Some(feature)
@@ -1803,14 +1779,13 @@ pub(super) fn declared_slot_handle_dimension_center<'a>(
     if slot_index != u32::from(operand.entity_index) || marker.local_id() != Some(slot_index) {
         return None;
     }
-    let mut points = collect_handle_markers(lane.sketch_entities.iter(), feature, |candidate| {
+    let points = sorted_markers(lane.sketch_entities.iter(), Some(feature), |candidate| {
         candidate.coordinates_m.is_some()
             && matches!(
                 candidate.kind(),
                 SketchInputKind::Point | SketchInputKind::ConstrainedPoint
             )
     });
-    sort_handle_markers(&mut points);
     let [first, second] = center_indices.map(|index| points.get(index).copied());
     let (Some(first), Some(second)) = (first, second) else {
         return None;
@@ -1844,7 +1819,7 @@ pub(super) fn declared_entity_handle_indexed_circle_dimension_center<'a>(
     else {
         return None;
     };
-    let mut markers = collect_handle_markers(lane.sketch_entities.iter(), feature, |marker| {
+    let markers = sorted_markers(lane.sketch_entities.iter(), Some(feature), |marker| {
         marker
             .coordinates_m
             .is_some_and(|coordinates| coordinates.into_iter().all(f64::is_finite))
@@ -1853,7 +1828,6 @@ pub(super) fn declared_entity_handle_indexed_circle_dimension_center<'a>(
                 SketchInputKind::Point | SketchInputKind::ConstrainedPoint
             )
     });
-    sort_handle_markers(&mut markers);
     if !markers.chunks_exact(2).remainder().is_empty() {
         return None;
     }
@@ -2108,10 +2082,8 @@ fn declared_entity_handle_declared_child_pairs<'a>(
     lane: &'a FeatureInputLane,
     feature: &str,
 ) -> Vec<[&'a SketchInputEntity; 2]> {
-    let mut feature_markers =
-        collect_handle_markers(lane.sketch_entities.iter(), feature, |_| true);
-    sort_handle_markers(&mut feature_markers);
-    let mut markers = collect_handle_markers(feature_markers.iter().copied(), feature, |marker| {
+    let feature_markers = sorted_markers(lane.sketch_entities.iter(), Some(feature), |_| true);
+    let markers = sorted_markers(feature_markers.iter().copied(), Some(feature), |marker| {
         marker.coordinates_m.is_some()
             && matches!(
                 marker.kind(),
@@ -2121,7 +2093,6 @@ fn declared_entity_handle_declared_child_pairs<'a>(
                     | SketchInputKind::Arc
             )
     });
-    sort_handle_markers(&mut markers);
     let mut pairs = Vec::new();
     for (center, radial) in markers.iter().zip(markers.iter().skip(1)) {
         let class_name = match center.kind() {
@@ -2184,10 +2155,9 @@ fn declared_entity_handle_adjacent_pairs<'a>(
     admits_kind: impl Fn(SketchInputKind) -> bool,
     admits_radial: impl Fn(&SketchInputEntity) -> bool,
 ) -> Vec<[&'a SketchInputEntity; 2]> {
-    let mut markers = collect_handle_markers(lane.sketch_entities.iter(), feature, |marker| {
+    let markers = sorted_markers(lane.sketch_entities.iter(), Some(feature), |marker| {
         marker.coordinates_m.is_some() && admits_kind(marker.kind())
     });
-    sort_handle_markers(&mut markers);
     let mut pairs = Vec::new();
     for (center, radial) in markers.iter().zip(markers.iter().skip(1)) {
         let Some(center_local_id) = center.local_id() else {
@@ -2493,7 +2463,7 @@ pub(crate) fn project_relation_bindings_with_cache(
         }
     }
     super::relation_table::project_relation_tables_with_cache(
-        cache,
+        input_lanes.context,
         constraints,
         &placement.sketches_by_feature,
         sketch_entities,
@@ -3084,6 +3054,7 @@ mod relation_geometry_tests {
             std::slice::from_ref(&feature),
             std::slice::from_ref(&parameter),
             std::slice::from_ref(&lane),
+            &mut Vec::new(),
         )
         .unwrap();
 

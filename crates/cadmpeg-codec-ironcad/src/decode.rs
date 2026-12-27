@@ -372,6 +372,7 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> LossNote {
         AsmLoss::PcurveUndecoded { .. } => IronCadLossCode::PcurveUndecoded,
         AsmLoss::UseCurveIntervalInvalid { .. } => IronCadLossCode::UseCurveIntervalInvalid,
         AsmLoss::HelixAxisAssumed { .. } => IronCadLossCode::HelixAxisAssumed,
+        AsmLoss::IntersectionWayAssumed { .. } => IronCadLossCode::IntersectionWayAssumed,
         AsmLoss::TolerantCoedgeExtensionUnsettled { .. }
         | AsmLoss::TolerantCoedgeExtensionTailUnread { .. } => {
             IronCadLossCode::BodyExtensionsRetained

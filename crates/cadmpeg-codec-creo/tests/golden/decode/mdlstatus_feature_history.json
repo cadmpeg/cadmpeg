@@ -881,12 +881,24 @@
         "code": {
           "kind": "namespaced",
           "value": {
+            "code": "feature.state-selection-unresolved",
+            "kind": "feature_history_retained",
+            "namespace": "creo"
+          }
+        },
+        "message": "The operations of these features retain disagreeing state candidates without a current-state selector: 40",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
             "code": "feature.datum-plane-unplaced",
             "kind": "feature_history_retained",
             "namespace": "creo"
           }
         },
-        "message": "1 datum plane feature(s) state no placed plane: no unique owned plane row, active datum outline, or complete local system fixes their origin and normal, so their parent references stay unread.",
+        "message": "Datum plane features state no placed plane: no unique owned plane row, active datum outline, or complete local system fixes their origin and normal, so their parent references stay unread: creo:model:feature#43",
         "severity": "warning"
       },
       {
@@ -898,7 +910,7 @@
             "namespace": "creo"
           }
         },
-        "message": "2 recognized non-sweep history feature(s) retain incomplete required construction operands (fillet=1, draft=1).",
+        "message": "Recognized non-sweep features retain incomplete required construction operands: creo:model:feature#41, creo:model:feature#44",
         "severity": "warning"
       },
       {
@@ -910,7 +922,7 @@
             "namespace": "creo"
           }
         },
-        "message": "2 history feature definition(s) retain only source-native semantics.",
+        "message": "Features retain only source-native semantics: creo:model:feature#42, creo:model:feature#45",
         "severity": "warning"
       },
       {
@@ -922,19 +934,7 @@
             "namespace": "creo"
           }
         },
-        "message": "1 typed history feature definition(s) retain an explicitly unresolved model-space construction.",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "feature.state-selection-unresolved",
-            "kind": "feature_history_retained",
-            "namespace": "creo"
-          }
-        },
-        "message": "1 operation(s) retain disagreeing state candidates without a current-state selector.",
+        "message": "Typed features retain an explicitly unresolved model-space construction: creo:model:feature#43",
         "severity": "warning"
       }
     ],

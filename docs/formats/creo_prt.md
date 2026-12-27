@@ -861,7 +861,7 @@ A decoder must not infer the kind of a row without a materialized parameter row 
 
 ### 3.2 Surface prototypes
 
-`srf_prim_ptr` records contain the surface prototype fields. The prototype block closes with `f1 f7 <entity_ref> e3`. Positional rows can follow a cylinder prototype close when `local_sys` is its last field. An `f9` scalar field body ends before that structural close, and a scalar field ending with bare `18` before it stores zero.
+`srf_prim_ptr` records contain the surface prototype fields. The prototype block closes with `f1 f7 <entity_ref> e3`. The close ends the prototype, not the surface row: the envelope, the row tail and the positional rows after it belong to the enclosing `srf_array`, also when `local_sys` is the last field of the prototype. The last `f9` field ends at the first close whose reference is nonzero, also when the field holds a scalar that has no reading. An `f9` scalar field body ends before that structural close, and a scalar field ending with bare `18` before it stores zero.
 In a named analytic surface-radius field, prefix `28` stores a positive
 eight-byte scalar: `3f` is the implicit first IEEE-754 byte and the seven bytes
 after the prefix are bytes one through seven. Prefix `2d` stores the positive
@@ -2952,6 +2952,11 @@ parameter origins leave the native chart unresolved. This witness establishes
 the axis placement; the circle's angular parameter sign does not select the
 axial direction.
 
+A cap circle and a reference circle of the same curve can place one cylinder at
+two positions. The position that touches more adjacent planes is used. When the
+count is equal, the cap circle is used and the loss
+`geometry.cylinder-position-assumed` names the cylinder.
+
 In a support-triple body, the slots are:
 
 ```text
@@ -3069,7 +3074,7 @@ plane equation because the support-frame normal has already selected the plane
 axis.
 
 When exactly one coordinate is held constant across both corners, its axis is the positive basis normal and its value is the model-space plane offset. The other two coordinate pairs need only be known to be distinct; their magnitudes are not required. In the absence of a complete local-system chart, the first positive basis direction perpendicular to the normal is the neutral parameter reference direction. The neutral reference direction supplies an export chart. Native pcurve
-coordinates require a complete stored local-system chart. A complete local-system chart takes precedence. For the first instance of a named plane prototype, a complete prototype `local_sys` that places the same plane is that chart. Zero or multiple held coordinates do not establish a plane equation from the outline.
+coordinates require a complete stored local-system chart. A complete local-system chart takes precedence. For the first instance of a named plane prototype, a complete prototype `local_sys` that places the same plane is that chart. When it places another plane, the outline gives the plane and the loss `geometry.plane-outline-assumed` names it. Zero or multiple held coordinates do not establish a plane equation from the outline.
 The held coordinate establishes only the plane equation. It does not establish
 the parameter-chart origin or either parameter direction. The same limit holds
 for two positional outline corners without a complete local system, and for a
@@ -3803,9 +3808,10 @@ incident carriers do not provide a unique supported join, retain the complete
 face paths and require their mapped endpoint pairs to agree. Positional
 endpoint paths and analytic vertex-domain intersections agree at the stored
 positional sample precision of `1e-7` relative. In the analytic vertex solver,
-the fixed-point candidate, endpoint-ambiguity, and analytic-candidate dedupe
-gates keep the strict `1e-9` relative comparison, while the fixed-endpoint
-conflict gate uses `1e-7` relative.
+the fixed-point candidate and endpoint-ambiguity gates compare stored chart
+samples and use the `1e-5` relative tolerance of those samples (§4.2). The
+analytic-candidate dedupe gate keeps the strict `1e-9` relative comparison, and
+the fixed-endpoint conflict gate uses `1e-7` relative.
 
 ### 4.2 `fc` curve bodies
 
@@ -6284,6 +6290,9 @@ line carrier. A linear pcurve with constant `u` through a cylindrical or
 conical face chart defines an exact generator line. Every positional and
 labeled path for that curve which maps through a placed face chart must produce
 the same ordered model-space endpoint pair and the same analytic carrier.
+When these carriers agree only within the precision of the stored samples, the
+path of a planar face gives the carrier. The stored angle of a curved face has
+an error that grows with the radius.
 A constant-`v` cylindrical path defines a circle. A constant-`v` conical path
 defines a circle for equal radial scales and an ellipse for unequal radial
 scales. Constant-`u` spherical paths define meridian circles and constant-`v`
@@ -6409,7 +6418,10 @@ minor radius; its center fixes the constant-`u` radial direction. The signed
 phase from that radial direction toward the surface axis fixes the pcurve `v`
 origin, and circle-frame handedness fixes a `v` direction of `+1` or `-1`.
 This affine pcurve retains the circle's native angle parameter and the edge
-parameter interval, including a full sphere meridian through both poles. A
+parameter interval, including a full sphere meridian through both poles. An
+edge interval that passes a sphere pole gives one pcurve for each part between
+the poles, in coedge order. Beyond a pole, the constant `u` changes by pi and
+the `v` direction reverses, so that `v` stays from `-pi/2` to `pi/2`. A
 displaced center, unequal radius, or misaligned meridian plane does not define
 this pcurve.
 
@@ -7370,7 +7382,7 @@ connectivity uses the first and last evaluated control points.
 
 A native curve-expression record states `entity_type: crv_fr_eqn` and whether the source record is a backup.
 
-A curve-from-equation entity stores `expression f8 <count>` followed by exactly `count` NUL-terminated UTF-8 source lines. `entity(crv_fr_eqn)` is the active equation record and `backup_ents(crv_fr_eqn)` is its separately identified backup record. Source-line order is significant. Lines beginning with `/*` are comments. Executable lines use `identifier = expression`; identifiers referenced on the right-hand side are expression dependencies. Identifier binding is ASCII case-insensitive while source spelling is retained. A dependency symbol may carry one or more colon-delimited alphanumeric or underscore scope segments; the complete scoped symbol is one dependency. Numeric literals, quoted UTF-8 string literals, previously assigned identifiers, the reserved immutable geometric constant `PI`, and parentheses form expressions. Literal contents are not dependencies. `PI` has the value π and is not a dependency. Operator precedence from highest to lowest is grouping and function calls, right-associative exponentiation `^`, unary `+`, `-`, `!`, and `~`, multiplication and division, addition and subtraction, one comparison, logical AND `&`, and logical OR `|`. Numeric `+` adds; string `+` concatenates. Comparisons are `==`, `>`, `>=`, `<`, `<=`, and the equivalent not-equal forms `!=`, `<>`, and `~=`. Strings admit equality and inequality comparisons. Comparisons and logical operators return numeric one or zero; zero is false and every nonzero scalar is true. Function names followed by an argument list are operators rather than dependencies. The scalar function set is `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `sinh`, `cosh`, `tanh`, `sign`, `mod`, `if`, `bound`, `dead`, `near`, `min`, `max`, `log`, `ln`, `exp`, `pow`, `sqrt`, `abs`, `ceil`, `floor`, and `dbl_in_tol`. Deterministic string functions are `itos`, `rtos`, `search`, `extract`, `string_length`, `string_starts`, `string_ends`, `string_match`, and `string_pattern`; function names are case-insensitive. `itos` rounds its numeric argument to an integer. `rtos(real)` uses the real's decimal representation, `rtos(real, decimals)` emits the requested fixed number of decimal places, and a true third argument selects scientific notation. Scientific exponents contain at least two digits and omit a leading plus sign. Both conversion functions return an empty string for zero. `search` returns the one-based character position of the first substring occurrence or zero. `extract` uses a one-based character position and character count. `string_match` tests exact whole-string equality. `string_pattern` applies its regular-expression pattern to the complete string; an invalid or resource-exceeding pattern remains unresolved. `rel_model_name()` returns the current model name from the unique counted part filename; `rel_model_type()` returns `part` for a part document. `exists(string)` returns true when the case-insensitive string names an identifier declared by any assignment in the same complete program, independent of source order or conditional activation, or a decoded section dimension identified by `d<external_id>`. A decoded section dimension initializes `d<external_id>` with its value when every occurrence of that identifier has one equal decoded value. Linear and schema-defined values retain their stored scalar; angular values convert from stored radians to relation degrees. An unresolved or conflicting occurrence leaves the value unresolved while preserving existence. A name absent from those decoded namespaces remains unresolved. Circular trigonometric arguments and inverse-trigonometric results use degrees. `log` is base ten and `ln` is natural logarithm. A right-hand reference to a uniquely assigned program identifier binds to that assignment independent of source order. Evaluate assignments in source order; an assignment remains symbolic when a dependency has not yet acquired a value or an operation is outside its domain. Reassigning an identifier in any letter case replaces its preceding value; an unresolved reassignment leaves the identifier unresolved for following lines.
+A curve-from-equation entity stores `expression f8 <count>` followed by exactly `count` NUL-terminated UTF-8 source lines. When a line holds bytes that are not UTF-8, U+FFFD replaces them, the other lines keep their values, and the loss `curve-expression.text-not-unicode` names the entity. `entity(crv_fr_eqn)` is the active equation record and `backup_ents(crv_fr_eqn)` is its separately identified backup record. Source-line order is significant. Lines beginning with `/*` are comments. Executable lines use `identifier = expression`; identifiers referenced on the right-hand side are expression dependencies. Identifier binding is ASCII case-insensitive while source spelling is retained. A dependency symbol may carry one or more colon-delimited alphanumeric or underscore scope segments; the complete scoped symbol is one dependency. Numeric literals, quoted UTF-8 string literals, previously assigned identifiers, the reserved immutable geometric constant `PI`, and parentheses form expressions. Literal contents are not dependencies. `PI` has the value π and is not a dependency. Operator precedence from highest to lowest is grouping and function calls, right-associative exponentiation `^`, unary `+`, `-`, `!`, and `~`, multiplication and division, addition and subtraction, one comparison, logical AND `&`, and logical OR `|`. Numeric `+` adds; string `+` concatenates. Comparisons are `==`, `>`, `>=`, `<`, `<=`, and the equivalent not-equal forms `!=`, `<>`, and `~=`. Strings admit equality and inequality comparisons. Comparisons and logical operators return numeric one or zero; zero is false and every nonzero scalar is true. Function names followed by an argument list are operators rather than dependencies. The scalar function set is `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `sinh`, `cosh`, `tanh`, `sign`, `mod`, `if`, `bound`, `dead`, `near`, `min`, `max`, `log`, `ln`, `exp`, `pow`, `sqrt`, `abs`, `ceil`, `floor`, and `dbl_in_tol`. Deterministic string functions are `itos`, `rtos`, `search`, `extract`, `string_length`, `string_starts`, `string_ends`, `string_match`, and `string_pattern`; function names are case-insensitive. `itos` rounds its numeric argument to an integer. `rtos(real)` uses the real's decimal representation, `rtos(real, decimals)` emits the requested fixed number of decimal places, and a true third argument selects scientific notation. Scientific exponents contain at least two digits and omit a leading plus sign. Both conversion functions return an empty string for zero. `search` returns the one-based character position of the first substring occurrence or zero. `extract` uses a one-based character position and character count. `string_match` tests exact whole-string equality. `string_pattern` applies its regular-expression pattern to the complete string; an invalid or resource-exceeding pattern remains unresolved. `rel_model_name()` returns the current model name from the unique counted part filename; `rel_model_type()` returns `part` for a part document. `exists(string)` returns true when the case-insensitive string names an identifier declared by any assignment in the same complete program, independent of source order or conditional activation, or a decoded section dimension identified by `d<external_id>`. A decoded section dimension initializes `d<external_id>` with its value when every occurrence of that identifier has one equal decoded value. Linear and schema-defined values retain their stored scalar; angular values convert from stored radians to relation degrees. An unresolved or conflicting occurrence leaves the value unresolved while preserving existence. A name absent from those decoded namespaces remains unresolved. Circular trigonometric arguments and inverse-trigonometric results use degrees. `log` is base ten and `ln` is natural logarithm. A right-hand reference to a uniquely assigned program identifier binds to that assignment independent of source order. Evaluate assignments in source order; an assignment remains symbolic when a dependency has not yet acquired a value or an operation is outside its domain. Reassigning an identifier in any letter case replaces its preceding value; an unresolved reassignment leaves the identifier unresolved for following lines.
 
 Tangent is undefined at angles congruent to 90 degrees modulo 180 degrees. `atan2` is undefined when both arguments are zero.
 Hyperbolic functions use their real domains; a finite input is evaluated, and a result that is not finite remains unresolved.
@@ -7429,6 +7441,8 @@ its `SOLVE` line through its `FOR` line, or through the end of the program when
 unterminated; no bounded line is interpreted as a sequential assignment.
 
 `itos` and `rtos` accept every non-string scalar in canonical relation units.
+`itos` gives the nearest integer. A zero result of `itos` and a zero argument of
+`rtos` give the empty string.
 The `rtos` decimal count and scientific selector are dimensionless.
 
 The context-dependent function names `cable_len`, `cable_thick`,
@@ -7580,7 +7594,7 @@ Parameter dependencies precede their consumers when the unique dependency
 graph is acyclic. A cyclic edge remains source metadata instead of forming an
 invalid neutral dependency order.
 
-The identifiers `r`, `theta`, and `z` define cylindrical curve coordinates over the normalized parameter `t` from zero through one. `theta` is in degrees. Constant positive `r` with affine `theta(t)` and affine `z(t)` is a circular helix: its angular travel divided by 360 is the signed revolution count, `z(1) - z(0)` is its signed axial rise, and `theta(0)` is its start angle. The source curve-equation entity retains its native placement axis as source data.
+The identifiers `r`, `theta`, and `z` define cylindrical curve coordinates over the normalized parameter `t` from zero through one. `theta` is in degrees, and a plain number that is added to an angle, or subtracted from it, in the program is in degrees also. `r` and `z` are plain numbers or lengths, and `theta` is a plain number or an angle; a program that gives one of them another dimension is not a helix. Constant positive `r` with affine `theta(t)` and affine `z(t)` is a circular helix: its angular travel divided by 360 is the signed revolution count, `z(1) - z(0)` is its signed axial rise, and `theta(0)` is its start angle. The source curve-equation entity retains its native placement axis as source data.
 
 A curve-equation entity carries its placement in `local_sys f9 <dimensions> <count> <body>`. The scalar body is bounded by the following named field and uses the stateful local-system lane; it is part of the equation entity rather than a reference to a separate coordinate-system entity. For `f9 04 03`, twelve explicit slots form four stored triples: slots 0 through 2 are the first radial direction, slots 3 through 5 are the zero rank marker, slots 6 through 8 are the second radial direction, and slots 9 through 11 are the origin. The explicit slot language includes the `18 e5` basis-vector triple and the standalone-zero forms defined for feature-definition local systems. Orthogonal equal-scale nonzero radial directions define the unit axis by their normalized cross product. The cylindrical coordinates map through this frame as `origin + u*r*cos(theta) + v*r*sin(theta) + axis*z`. When this frame is complete and the program is a circular helix, the curve-equation feature transfers as a neutral `Helix` with the frame-derived axis origin and direction, source radius, signed axial rise per revolution, revolution count, start angle, and clockwise sense. An incomplete frame retains `HelixNativeAxis` and its native axis reference.
 
@@ -8232,7 +8246,8 @@ The meaning of this attribute and of `ref_type = 0x027b` is open item AS-06,
 and attaching such a value charges `assembly.configuration-name-assumed`.
 
 `e1`, `e2`, and `e3` are the child x, y, and z axes in assembly coordinates.
-They form a right-handed orthonormal frame. `origin` is the child origin in
+They form an orthonormal frame, which is left-handed for a mirrored component.
+`origin` is the child origin in
 assembly coordinates and uses the assembly length unit. The placement maps a
 child point `p` to `origin + p.x * e1 + p.y * e2 + p.z * e3`. This is the
 solved placement of the component; the table does not store the placement
@@ -8241,7 +8256,7 @@ constraints.
 The key of the occurrence that a row places holds the row's `id`. When an
 earlier row stores the same `id`, the key also holds the offset of the row.
 
-A row whose frame is not a proper rigid placement is given up by the id of
+A row whose frame is not a rigid placement is given up by the id of
 the occurrence that it places. When a row does not match the row grammar, the
 reader gives up the bytes from that row to the end of the section as a
 `component-rows` part (§10). When a `NeuAsmSld` section holds a `members`
@@ -8331,8 +8346,8 @@ names the child model file. The second form names an instance of the family
 table of the model `generic`: the occurrence references the model file of
 `generic` and has `instance` as its configuration.
 
-The first three rows of `local_sys` are a rotation matrix in row-major order,
-and its columns are the child x, y, and z axes in assembly coordinates. The
+The first three rows of `local_sys` are a rotation or mirror matrix in row-major
+order, and its columns are the child x, y, and z axes in assembly coordinates. The
 fourth row is the child origin in assembly coordinates. For the slots
 `s0 .. s11`:
 
@@ -8342,7 +8357,7 @@ origin = (s9, s10, s11)
 ```
 
 The placement then follows the rule of the `members` table. The occurrence key
-and the rejection of a frame that is not a proper rigid placement also follow
+and the rejection of a frame that is not a rigid placement also follow
 that table.
 
 A component whose `placed_flag` is not `1` transfers as an occurrence without a
@@ -8368,7 +8383,7 @@ give-up is one entry.
 | `component-rows` part | A row holds a value form that the decoder does not read: a frame-slot token that §9.1 does not list, a `tha_ref` value other than `e1`, or an empty name or a name with a control character (§9). | `record.undecoded` |
 | `component-table` part | A `members` field opens no table array that the reader reads, its section holds more than one `members` field, or another `NeuAsmSld` section also holds a component table (§9). | `record.undecoded` |
 | `feature-table-rows` part | A feature table declares more rows than the reader decodes. | `record.undecoded` |
-| Placed occurrence | The row frame is not a proper rigid placement (§9). | `record.unreadable` |
+| Placed occurrence | The row frame is not a rigid placement (§9). | `record.unreadable` |
 | Legacy type-1, type-2, type-5, type-6, type-7, type-9, or type-11 value row | A scalar row without continuation rows holds text that breaks the scalar grammar of its type, or an array whose element runs all read has run counts that do not sum to the product of its extents (§1). | `record.unreadable` |
 | Legacy type-1, type-2, type-5, type-6, type-7, type-9, or type-11 value row | A scalar row has continuation rows, a type-2 or type-6 array header has no element rows, an element row holds text that the decoder does not read, a run-count product is larger than the decoder index width, or a real word decodes to a non-finite value (§1). A `[1]` array and its direct element rows give one entry. | `record.undecoded` |
 | Legacy type-3, type-4, or type-10 scalar value row | The row uses an undefined continuation form. | `record.undecoded` |

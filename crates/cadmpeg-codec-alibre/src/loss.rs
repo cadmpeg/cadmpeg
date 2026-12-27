@@ -25,6 +25,7 @@ pub(crate) enum AlibreLossCode {
     GeometryPcurveUndecoded,
     GeometryUseCurveIntervalInvalid,
     GeometryHelixAxisAssumed,
+    GeometryIntersectionWayAssumed,
     GeometrySupportChartUnresolved,
     HeaderMetadataUnresolved,
     HeaderScaleUnverified,
@@ -137,6 +138,10 @@ impl AlibreLossCode {
             ),
             Self::GeometryHelixAxisAssumed => warning(
                 "geometry.helix-axis-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::GeometryIntersectionWayAssumed => warning(
+                "geometry.intersection-way-assumed",
                 LossTaxonomy::DecodeDiagnostic,
             ),
             Self::GeometrySupportChartUnresolved => warning(
@@ -361,6 +366,7 @@ mod tests {
                 "geometry.pcurve-undecoded",
                 "geometry.use-curve-interval-invalid",
                 "geometry.helix-axis-assumed",
+                "geometry.intersection-way-assumed",
                 "geometry.support-chart-unresolved",
                 "header.metadata-unresolved",
                 "header.scale-unverified",

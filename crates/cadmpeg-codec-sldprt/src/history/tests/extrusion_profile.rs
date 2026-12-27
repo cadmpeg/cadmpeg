@@ -517,48 +517,55 @@ fn explicit_extrusion_end_conditions_are_stated() {
     }
 }
 
+fn between_limits(
+    extrusion: &str,
+) -> [cadmpeg_ir::design::ops::shared::Limit<cadmpeg_ir::scalar::Length>; 2] {
+    let mut source = sldprt_with_body(&triangle_body());
+    let keywords = format!("<Keywords>{extrusion}</Keywords>");
+    source.extend(make_block(
+        0x42,
+        "swXmlContents/KeyWords",
+        keywords.as_bytes(),
+    ));
+    let decoded = SldprtCodec
+        .decode(&mut Cursor::new(source), &DecodeOptions::default())
+        .unwrap();
+    let Some(cadmpeg_ir::design::ops::shared::Span::Between { start, end }) =
+        &extrude(decoded.ir(), "Boss").span
+    else {
+        panic!("span")
+    };
+    [(**start).clone(), (**end).clone()]
+}
+
 #[test]
 fn a_two_sided_extrusion_gives_its_one_depth_to_the_first_side() {
-    use cadmpeg_ir::design::ops::shared::{Limit, Span};
+    use cadmpeg_ir::design::ops::shared::Limit;
     for (name, first) in [("Travel", true), ("Depth2", false)] {
-        let mut source = sldprt_with_body(&triangle_body());
-        source.extend(make_block(0x42, "swXmlContents/KeyWords", format!(
-            r#"<Keywords><Extrusion Name="Boss" Type="BossExtrude" EndCondition="TwoSided"><Dimension Name="{name}">4mm</Dimension></Extrusion></Keywords>"#
-        ).as_bytes()));
-        let decoded = SldprtCodec
-            .decode(&mut Cursor::new(source), &DecodeOptions::default())
-            .unwrap();
-        let Some(Span::Between { start, end }) = &extrude(decoded.ir(), "Boss").span else {
-            panic!("span")
-        };
+        let [start, end] = between_limits(&format!(
+            r#"<Extrusion Name="Boss" Type="BossExtrude" EndCondition="TwoSided"><Dimension Name="{name}">4mm</Dimension></Extrusion>"#
+        ));
         let (stated, unread) = if first { (end, start) } else { (start, end) };
-        assert!(matches!(&**stated, Limit::Amount(_)), "{name}: {stated:?}");
-        assert!(matches!(&**unread, Limit::Unread), "{name}: {unread:?}");
+        assert!(matches!(stated, Limit::Amount(_)), "{name}: {stated:?}");
+        assert!(matches!(unread, Limit::Unread), "{name}: {unread:?}");
     }
 }
 
 #[test]
 fn explicit_second_extrusion_end_keeps_the_first() {
-    use cadmpeg_ir::design::ops::shared::{Limit, Span};
+    use cadmpeg_ir::design::ops::shared::Limit;
     for (attributes, expected_through_all) in [
         ("EndCondition2=\"ThroughAll\"", true),
         ("EndCondition2=\"Blind\"", false),
     ] {
-        let mut source = sldprt_with_body(&triangle_body());
-        source.extend(make_block(0x42, "swXmlContents/KeyWords", format!(
-            r#"<Keywords><Extrusion Name="Boss" Type="BossExtrude" {attributes}><Dimension Name="Depth">4mm</Dimension><Dimension Name="Depth2">6mm</Dimension></Extrusion></Keywords>"#
-        ).as_bytes()));
-        let decoded = SldprtCodec
-            .decode(&mut Cursor::new(source), &DecodeOptions::default())
-            .unwrap();
-        let Some(Span::Between { start, end }) = &extrude(decoded.ir(), "Boss").span else {
-            panic!("span")
-        };
-        assert!(matches!(&**end, Limit::Amount(_)));
+        let [start, end] = between_limits(&format!(
+            r#"<Extrusion Name="Boss" Type="BossExtrude" {attributes}><Dimension Name="Depth">4mm</Dimension><Dimension Name="Depth2">6mm</Dimension></Extrusion>"#
+        ));
+        assert!(matches!(end, Limit::Amount(_)));
         assert!(if expected_through_all {
-            matches!(&**start, Limit::ThroughAll)
+            matches!(start, Limit::ThroughAll)
         } else {
-            matches!(&**start, Limit::Amount(_))
+            matches!(start, Limit::Amount(_))
         });
     }
 }
