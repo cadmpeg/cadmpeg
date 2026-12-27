@@ -26,10 +26,8 @@ pub(super) fn bind_full_round_center(
     if operand.resolved_face_slots.len() == 1 || operand.resolved_active_face.is_some() {
         return None;
     }
-    let round = transition
-        .scope
-        .full_rounds()?
-        .round(operand.group_record_index()?)?;
+    let listed = transition.scope.full_rounds()?;
+    let round = listed.round(operand.group_record_index()?)?;
     if round.selection.record_index != operand.record_index() {
         return None;
     }
@@ -41,9 +39,15 @@ pub(super) fn bind_full_round_center(
     let bounds = transition
         .held
         .face_envelopes(transition.history, transition.previous);
+    let others = listed
+        .rounds
+        .iter()
+        .filter(|other| other.group_record_index != round.group_record_index)
+        .map(|other| center_point(&other.selection.center))
+        .collect::<Vec<_>>();
     let point = center_point(&round.selection.center);
-    let at_point =
-        bounds.and_then(|bounds| deleted_face_at(transition.topology, &bounds, &deleted, point));
+    let at_point = bounds
+        .and_then(|bounds| deleted_face_at(transition.topology, &bounds, &deleted, point, &others));
     let Some(face) = at_point else {
         return super::deleted_named_face::select(operand, transition);
     };
@@ -72,33 +76,45 @@ fn tolerance_at(point: Point3) -> f64 {
 
 /// The one face of `deleted` whose plane or cylinder and whose `bounds` hold
 /// `point`. The point is as old as the pick, and an earlier step can have moved
-/// the ends of the face since. Where the bounds of no face on such a carrier
-/// hold the point, it is the one face of `deleted` whose carrier does.
+/// the ends of the face since. Where no face on such a carrier can hold the
+/// point, it is the one face of `deleted` whose carrier does, unless one of
+/// `others`, the center points of the other full rounds, lies on that carrier
+/// too. A face without bounds can hold every point of its carrier.
 fn deleted_face_at<S: BuildHasher>(
     topology: &AsmHistoricalTopology,
     bounds: &AsmHistoricalEnvelopeCache,
     deleted: &HashSet<i64, S>,
     point: Point3,
+    others: &[Point3],
 ) -> Option<i64> {
-    let carriers = carriers_at(topology, point);
-    let on_carrier = topology
-        .face_surfaces
-        .iter()
-        .filter(|binding| carriers.contains(&binding.carrier))
-        .map(|binding| binding.entity);
-    let (gone, kept): (Vec<_>, Vec<_>) = on_carrier.partition(|face| deleted.contains(face));
-    let within = |faces: &[i64]| {
-        let holds = |face: &i64| bounds_hold(bounds, *face, point);
-        faces.iter().copied().filter(holds).collect::<Vec<_>>()
+    let faces_at = |point: Point3| {
+        let carriers = carriers_at(topology, point);
+        topology
+            .face_surfaces
+            .iter()
+            .filter(|binding| carriers.contains(&binding.carrier))
+            .map(|binding| binding.entity)
+            .collect::<Vec<_>>()
     };
-    match within(&gone)[..] {
-        [face] => Some(face),
-        [] if within(&kept).is_empty() => match gone[..] {
-            [face] => Some(face),
-            _ => None,
-        },
-        _ => None,
+    let (gone, kept): (Vec<_>, Vec<_>) = faces_at(point)
+        .into_iter()
+        .partition(|face| deleted.contains(face));
+    let holds = |face: i64| bounds_hold(bounds, face, point);
+    let can_hold = |face: &i64| holds(*face).unwrap_or(true);
+    let mut within = gone.iter().copied().filter(can_hold);
+    if let Some(face) = within.next() {
+        if within.next().is_some() {
+            return None;
+        }
+        if holds(face) == Some(true) {
+            return Some(face);
+        }
     }
+    let [face] = gone[..] else {
+        return None;
+    };
+    let shared = others.iter().any(|other| faces_at(*other).contains(&face));
+    (!shared && !kept.iter().any(can_hold)).then_some(face)
 }
 
 /// The planes and cylinders of `topology` that hold `point`.
@@ -116,20 +132,19 @@ fn carriers_at(topology: &AsmHistoricalTopology, point: Point3) -> HashSet<i64> 
     planes.chain(cylinders).collect()
 }
 
-fn bounds_hold(bounds: &AsmHistoricalEnvelopeCache, face: i64, point: Point3) -> bool {
+/// Whether the bounds of `face` hold `point`. `None` where the face has none.
+fn bounds_hold(bounds: &AsmHistoricalEnvelopeCache, face: i64, point: Point3) -> Option<bool> {
     let tolerance = tolerance_at(point);
-    bounds
-        .iter()
-        .filter(|bounds| bounds.entity == face)
-        .any(|bounds| {
-            [
-                (bounds.low.x, point.x, bounds.high.x),
-                (bounds.low.y, point.y, bounds.high.y),
-                (bounds.low.z, point.z, bounds.high.z),
-            ]
-            .into_iter()
-            .all(|(low, value, high)| low - tolerance <= value && value <= high + tolerance)
-        })
+    let bounds = bounds.iter().find(|bounds| bounds.entity == face)?;
+    Some(
+        [
+            (bounds.low.x, point.x, bounds.high.x),
+            (bounds.low.y, point.y, bounds.high.y),
+            (bounds.low.z, point.z, bounds.high.z),
+        ]
+        .into_iter()
+        .all(|(low, value, high)| low - tolerance <= value && value <= high + tolerance),
+    )
 }
 
 #[cfg(test)]
@@ -137,7 +152,7 @@ mod tests {
     use super::deleted_face_at;
     use cadmpeg_f3d_native::history_records::{
         AsmHistoricalCarrierBinding, AsmHistoricalCylinder, AsmHistoricalEnvelope,
-        AsmHistoricalEnvelopeCache, AsmHistoricalPlane, AsmHistoricalTopology,
+        AsmHistoricalPlane, AsmHistoricalTopology,
     };
     use cadmpeg_ir::math::{Point3, Vector3};
     use std::collections::HashSet;
@@ -191,7 +206,8 @@ mod tests {
     fn selected(deleted: &[i64], point: [f64; 3]) -> Option<i64> {
         let topology = topology();
         let deleted = deleted.iter().copied().collect::<HashSet<_>>();
-        deleted_face_at(&topology, &topology.face_envelopes, &deleted, point.into())
+        let bounds = &topology.face_envelopes;
+        deleted_face_at(&topology, bounds, &deleted, point.into(), &[])
     }
 
     #[test]
@@ -220,6 +236,36 @@ mod tests {
     }
 
     #[test]
+    fn a_face_without_bounds_can_hold_each_point_of_its_carrier() {
+        let topology = topology();
+        let at = |unread: i64, deleted: &[i64], point: [f64; 3]| {
+            let mut bounds = topology.face_envelopes.clone();
+            bounds.retain(|row| row.entity != unread);
+            let deleted = deleted.iter().copied().collect::<HashSet<_>>();
+            deleted_face_at(&topology, &bounds, &deleted, point.into(), &[])
+        };
+        let past = [1.0, 9.0, 3.0];
+        assert_eq!(at(2, &[1, 3], past), None, "the kept face");
+        assert_eq!(at(1, &[1, 3], past), Some(1));
+        assert_eq!(at(2, &[1, 2], [1.0, 1.0, 3.0]), None);
+        assert_eq!(at(2, &[1, 3], [1.0, 1.0, 3.0]), Some(1));
+    }
+
+    #[test]
+    fn a_carrier_with_the_center_points_of_two_rounds_selects_only_by_bounds() {
+        let topology = topology();
+        let deleted = HashSet::from([1, 3]);
+        let at = |point: [f64; 3], other: [f64; 3]| {
+            let bounds = &topology.face_envelopes;
+            deleted_face_at(&topology, bounds, &deleted, point.into(), &[other.into()])
+        };
+        let (within, past) = ([1.0, 1.0, 3.0], [1.0, 9.0, 3.0]);
+        assert_eq!(at(within, past), Some(1));
+        assert_eq!(at(past, within), None);
+        assert_eq!(at(past, [1.0, 1.0, 4.0]), Some(1));
+    }
+
+    #[test]
     fn a_center_point_holds_to_the_precision_of_its_coordinates() {
         let at = |height: f64| {
             let mut topology = topology();
@@ -227,8 +273,9 @@ mod tests {
             plane.origin = Point3::new(0.0, 0.0, 700.0);
             topology.surface_planes = vec![plane].into();
             let deleted = HashSet::from([1]);
-            let bounds = AsmHistoricalEnvelopeCache::default();
-            deleted_face_at(&topology, &bounds, &deleted, Point3::new(1.0, 1.0, height))
+            let bounds = &topology.face_envelopes;
+            let point = Point3::new(1.0, 1.0, height);
+            deleted_face_at(&topology, bounds, &deleted, point, &[])
         };
         assert_eq!(at(700.00005), Some(1));
         assert_eq!(at(700.0005), None);

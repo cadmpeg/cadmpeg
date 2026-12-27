@@ -19,6 +19,11 @@ use cadmpeg_ir::report::loss::LossKind;
 /// A Fillet scope whose prefix lists one full round of the member 21 of group
 /// 20, with the center point `center` in centimetres.
 fn full_round_scope(center: [f64; 3]) -> DesignParameterScope {
+    full_rounds_scope(&[center])
+}
+
+/// [`full_round_scope`] with one full round for each of `centers`.
+fn full_rounds_scope(centers: &[[f64; 3]]) -> DesignParameterScope {
     let face = |record_index: u32, point: [f64; 3]| {
         cadmpeg_core::json!({
             "record_index": record_index,
@@ -28,23 +33,27 @@ fn full_round_scope(center: [f64; 3]) -> DesignParameterScope {
             "point": point
         })
     };
-    let list = cadmpeg_core::json!({"rounds": [{
-        "record_index": 19,
-        "byte_offset": 0,
-        "group_record_index": 20,
-        "selection": {
-            "record_index": 21,
+    let round = |(first, center): (u32, &[f64; 3])| {
+        cadmpeg_core::json!({
+            "record_index": first,
             "byte_offset": 0,
-            "asset_id": "00000000-0000-0000-0000-00000000000a",
-            "context_id": "00000000-0000-0000-0000-00000000000b",
-            "identity_record_indices": [],
-            "tail_record_index": 1,
-            "tail_word": 0,
-            "tail_scalar": 0.0,
-            "center": face(25, center),
-            "sides": [face(27, [0.0; 3]), face(29, [0.0; 3])]
-        }
-    }]});
+            "group_record_index": first + 1,
+            "selection": {
+                "record_index": first + 2,
+                "byte_offset": 0,
+                "asset_id": "00000000-0000-0000-0000-00000000000a",
+                "context_id": "00000000-0000-0000-0000-00000000000b",
+                "identity_record_indices": [],
+                "tail_record_index": 1,
+                "tail_word": 0,
+                "tail_scalar": 0.0,
+                "center": face(first + 6, *center),
+                "sides": [face(first + 8, [0.0; 3]), face(first + 10, [0.0; 3])]
+            }
+        })
+    };
+    let rounds = (19..).step_by(20).zip(centers).map(round);
+    let list = cadmpeg_core::json!({"rounds": rounds.collect::<Vec<_>>()});
     let mut scope = operation_scope(DesignFeatureKind::Fillet);
     let DesignScopePayloadMut::Fillet(slot) = scope.payload_mut() else {
         panic!("fillet scope")
@@ -95,13 +104,13 @@ fn the_stored_point_of_a_full_round_selects_its_deleted_center_face() {
         result.face_surfaces.retain(|row| row.entity != face);
         result.face_envelopes.retain(|row| row.entity != face);
     }
-    let at = |center: [f64; 3]| -> (Vec<i64>, Vec<LossKind>) {
+    let at = |centers: &[[f64; 3]]| -> (Vec<i64>, Vec<LossKind>) {
         let mut operand = changed_boundary_operand();
         for reference in &mut operand.recipe_references {
             reference.token = "gone".into();
         }
         let states = (previous.clone(), result.clone());
-        bind_member(&full_round_scope(center), &[21], operand, states, &[])
+        bind_member(&full_rounds_scope(centers), &[21], operand, states, &[])
     };
     let center_point = vec![F3dLossCode::FeatureFilletFullRoundCenterPointAssumed.kind()];
     for (center, face) in [
@@ -112,11 +121,19 @@ fn the_stored_point_of_a_full_round_selects_its_deleted_center_face() {
         // The pick is older than the present ends of the face.
         ([0.4, 2.4, 3.0], 103),
     ] {
-        assert_eq!(at(center), (vec![face], center_point.clone()), "{center:?}");
+        assert_eq!(
+            at(&[center]),
+            (vec![face], center_point.clone()),
+            "{center:?}"
+        );
     }
     for center in [[2.4, 0.4, 2.0], [0.4, 2.4, 2.0], [0.4, 0.4, 2.5]] {
-        assert_eq!(at(center), (vec![], vec![]), "{center:?}");
+        assert_eq!(at(&[center]), (vec![], vec![]), "{center:?}");
     }
+    // The face 103 is the center face of one of two rounds on its plane.
+    let past = [0.4, 2.4, 3.0];
+    assert_eq!(at(&[past, [0.4, 0.4, 3.0]]), (vec![], vec![]));
+    assert_eq!(at(&[past, [0.4, 0.4, 2.0]]), (vec![103], center_point));
 }
 
 /// The faces and the loss codes of a member of `scope`, whose operation deletes
