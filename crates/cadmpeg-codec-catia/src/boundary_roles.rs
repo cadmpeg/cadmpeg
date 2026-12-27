@@ -50,17 +50,26 @@ fn polygon_boundaries_intersect(
     tolerance: f64,
     same_polygon: bool,
 ) -> bool {
+    let [left_box, right_box] = [left, right].map(chart_box);
+    let reaches = |a: Point2, b: Point2, [low, high]: [Point2; 2]| {
+        a.u.max(b.u) >= low.u - tolerance
+            && a.u.min(b.u) <= high.u + tolerance
+            && a.v.max(b.v) >= low.v - tolerance
+            && a.v.min(b.v) <= high.v + tolerance
+    };
     for (left_index, (&left_start, &left_end)) in left
         .iter()
         .zip(left.iter().cycle().skip(1))
         .take(left.len())
         .enumerate()
+        .filter(|(_, (&start, &end))| reaches(start, end, right_box))
     {
         for (right_index, (&right_start, &right_end)) in right
             .iter()
             .zip(right.iter().cycle().skip(1))
             .take(right.len())
             .enumerate()
+            .filter(|(_, (&start, &end))| reaches(start, end, left_box))
         {
             if same_polygon
                 && (left_index == right_index
@@ -169,12 +178,14 @@ fn outer_polygon(mut polygons: Vec<Vec<Point2>>, periodic_u: bool) -> OuterBound
     }
     if periodic_u {
         if let Some(outer) = largest_abs(&areas) {
-            align_periodic(&mut polygons, outer);
+            align_periodic(&mut polygons, outer, [Some(std::f64::consts::TAU), None]);
         }
     }
     match unique_largest(&areas, area_tolerance) {
         Some(outer)
-            if !polygons_conflict(&polygons, coordinate_tolerance)
+            if !polygons
+                .iter()
+                .any(|own| polygon_boundaries_intersect(own, own, coordinate_tolerance, true))
                 && holes_nest_once(&polygons, outer, coordinate_tolerance) =>
         {
             OuterBoundary::At(outer)
@@ -225,90 +236,60 @@ fn unique_largest(areas: &[f64], area_tolerance: f64) -> Option<usize> {
     (!tied).then_some(outer)
 }
 
-fn polygons_conflict(polygons: &[Vec<Point2>], tolerance: f64) -> bool {
-    for (index, polygon) in polygons.iter().enumerate() {
-        if polygon_boundaries_intersect(polygon, polygon, tolerance, true) {
-            return true;
-        }
-        for other in polygons.iter().skip(index + 1) {
-            if polygon_boundaries_intersect(polygon, other, tolerance, false) {
-                return true;
-            }
-        }
-    }
-    false
+/// Whether the holes `polygons[1..]` lie inside the outer boundary
+/// `polygons[0]`, apart from one another.
+pub(crate) fn holes_lie_inside(mut polygons: Vec<Vec<Point2>>, periods: [Option<f64>; 2]) -> bool {
+    align_periodic(&mut polygons, 0, periods);
+    let (tolerance, _, _) = polygon_metrics(&polygons);
+    holes_nest_once(&polygons, 0, tolerance)
 }
 
 fn holes_nest_once(polygons: &[Vec<Point2>], outer: usize, tolerance: f64) -> bool {
-    let holes = || {
-        polygons
+    let apart = polygons.iter().enumerate().all(|(index, polygon)| {
+        !polygons[index + 1..]
             .iter()
-            .enumerate()
-            .filter(move |(index, _)| *index != outer)
+            .any(|other| polygon_boundaries_intersect(polygon, other, tolerance, false))
+    });
+    let inside = |hole: &[Point2], of: &[Point2]| {
+        hole.first()
+            .is_some_and(|point| strictly_inside_planar_polygon(*point, of, tolerance))
     };
-    let inside = |point: &Point2, of: usize| {
-        strictly_inside_planar_polygon(*point, &polygons[of], tolerance)
+    apart
+        && polygons.iter().enumerate().all(|(index, hole)| {
+            index == outer
+                || polygons
+                    .iter()
+                    .enumerate()
+                    .all(|(of, polygon)| of == index || inside(hole, polygon) == (of == outer))
+        })
+}
+
+fn align_periodic(polygons: &mut [Vec<Point2>], outer: usize, [u, v]: [Option<f64>; 2]) {
+    let middle = |polygon: &[Point2]| {
+        let [low, high] = chart_box(polygon);
+        Point2::new(low.u.midpoint(high.u), low.v.midpoint(high.v))
     };
-    holes().all(|(index, hole)| {
-        hole.iter().all(|point| inside(point, outer))
-            && holes()
-                .filter(|(other, _)| *other != index)
-                .all(|(other, _)| !hole.iter().any(|point| inside(point, other)))
+    let shift = |value: f64, target: f64, period: Option<f64>| {
+        period.map_or(0.0, |period| nearest_turn(value, target, period) - value)
+    };
+    let target = middle(&polygons[outer]);
+    for polygon in polygons {
+        let from = middle(polygon);
+        let [du, dv] = [shift(from.u, target.u, u), shift(from.v, target.v, v)];
+        for point in polygon {
+            *point = Point2::new(point.u + du, point.v + dv);
+        }
+    }
+}
+
+fn chart_box(polygon: &[Point2]) -> [Point2; 2] {
+    let empty = [f64::INFINITY, f64::NEG_INFINITY].map(|at| Point2::new(at, at));
+    polygon.iter().fold(empty, |[low, high], point| {
+        [
+            Point2::new(low.u.min(point.u), low.v.min(point.v)),
+            Point2::new(high.u.max(point.u), high.v.max(point.v)),
+        ]
     })
-}
-
-fn align_periodic(polygons: &mut [Vec<Point2>], outer: usize) {
-    let Some(outer_polygon) = polygons.get(outer) else {
-        return;
-    };
-    let target = centroid(outer_polygon);
-    for (index, polygon) in polygons.iter_mut().enumerate() {
-        if index == outer {
-            continue;
-        }
-        let mut best = polygon.clone();
-        let mut best_distance = chart_distance(centroid(&best), target);
-        for periods in -2..=2 {
-            if periods == 0 {
-                continue;
-            }
-            let shifted = shift_chart(polygon, periods);
-            let distance = chart_distance(centroid(&shifted), target);
-            if distance < best_distance {
-                best_distance = distance;
-                best = shifted;
-            }
-        }
-        *polygon = best;
-    }
-}
-
-fn centroid(polygon: &[Point2]) -> Point2 {
-    let Ok(count) = u32::try_from(polygon.len()) else {
-        return Point2::new(0.0, 0.0);
-    };
-    if count == 0 {
-        return Point2::new(0.0, 0.0);
-    }
-    let count = f64::from(count);
-    let (u, v) = polygon
-        .iter()
-        .fold((0.0, 0.0), |(u, v), point| (u + point.u, v + point.v));
-    Point2::new(u / count, v / count)
-}
-
-const fn chart_distance(left: Point2, right: Point2) -> f64 {
-    let du = left.u - right.u;
-    let dv = left.v - right.v;
-    du * du + dv * dv
-}
-
-fn shift_chart(polygon: &[Point2], periods_u: i32) -> Vec<Point2> {
-    let du = f64::from(periods_u) * std::f64::consts::TAU;
-    polygon
-        .iter()
-        .map(|point| Point2::new(point.u + du, point.v))
-        .collect()
 }
 
 fn project_axial(
@@ -546,6 +527,36 @@ mod tests {
             ),
             unspecified
         );
+    }
+
+    #[test]
+    fn holes_of_a_trimmed_chart_lie_apart_inside_the_outer_ring() {
+        const TAU: f64 = std::f64::consts::TAU;
+        let ring = |[u0, v0, u1, v1]: [f64; 4]| {
+            [[u0, v0], [u1, v0], [u1, v1], [u0, v1]]
+                .map(cadmpeg_ir::math::Point2::from)
+                .to_vec()
+        };
+        let outer = [0.0, 0.0, 3.0, 3.0];
+        let small = [1.5, 1.5, 1.7, 1.7];
+        let shifted = [1.0 + TAU, 1.0, 2.0 + TAU, 2.0];
+        for (rings, expected) in [
+            (vec![outer], true),
+            (vec![outer, [1.0, 1.0, 2.0, 2.0]], true),
+            (vec![outer, shifted], true),
+            (vec![outer, shifted, small], false),
+            (
+                vec![outer, [1.0, 1.0, 2.0, 2.0], [2.2, 1.0, 2.8, 2.0]],
+                true,
+            ),
+            (vec![outer, [4.0, 1.0, 5.0, 2.0]], false),
+            (vec![outer, [1.0, 0.0, 2.0, 1.0]], false),
+            (vec![outer, [2.0, 1.0, 4.0, 2.0]], false),
+        ] {
+            let polygons = rings.iter().copied().map(ring).collect();
+            let inside = super::holes_lie_inside(polygons, [Some(TAU), None]);
+            assert_eq!(inside, expected, "{rings:?}");
+        }
     }
 
     fn cylinder() -> SurfaceGeometry {

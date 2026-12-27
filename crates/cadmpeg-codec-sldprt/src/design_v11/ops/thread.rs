@@ -22,7 +22,7 @@ use super::Reader;
 use crate::carchive::reader::{WalkedThread, WalkedThreadEnd};
 use crate::resolved_features::helix::axial_sweep;
 use crate::sole::unanimous;
-use crate::stored::NATIVE_TO_IR;
+use crate::stored::millimetres;
 
 const DIAMETER: &str = "D6";
 const PITCH: &str = "D7";
@@ -110,11 +110,7 @@ fn solid_hand(reader: &Reader<'_>, walked: &WalkedThread) -> Option<Hand> {
     let context = reader.context;
     let (point, along) = (&walked.axis[..3], &walked.axis[3..]);
     let axis = (
-        Point3::new(
-            point[0] * NATIVE_TO_IR,
-            point[1] * NATIVE_TO_IR,
-            point[2] * NATIVE_TO_IR,
-        ),
+        millimetres([point[0], point[1], point[2]])?.get(),
         Vector3::new(along[0], along[1], along[2]),
     );
     unanimous(

@@ -955,17 +955,11 @@ pub(crate) fn spatial_relation_marker_coordinates(payload: &[u8], offset: usize)
     {
         return None;
     }
-    let tagged_offsets = [56usize, 64]
-        .into_iter()
-        .filter_map(|relative| {
-            let tag = offset.checked_add(relative)?;
-            (payload.get(tag..tag + 2) == Some(&[0x0e, 0x00])).then_some(tag.checked_add(2)?)
-        })
-        .collect::<Vec<_>>();
-    let [coordinate_offset] = tagged_offsets.as_slice() else {
-        return None;
-    };
-    marker_spatial_point(payload, *coordinate_offset)
+    let coordinate_offset = sole([56usize, 64].into_iter().filter_map(|relative| {
+        let tag = offset.checked_add(relative)?;
+        (payload.get(tag..tag + 2) == Some(&[0x0e, 0x00])).then_some(tag.checked_add(2)?)
+    }))?;
+    marker_spatial_point(payload, coordinate_offset)
 }
 
 pub(super) fn spatial_vertex_coordinates(payload: &[u8]) -> Vec<FinitePoint3> {

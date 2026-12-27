@@ -291,11 +291,7 @@ fn unique_entity_from_link_intersection(
     }
     candidates.truncate(count);
     sort_marker_entity_ids(&mut candidates);
-    Ok(if candidates.len() == 1 {
-        candidates.into_iter().next()
-    } else {
-        None
-    })
+    Ok(sole(candidates))
 }
 
 pub(super) fn native_marker_relation_definition(

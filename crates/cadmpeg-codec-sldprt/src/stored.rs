@@ -16,8 +16,7 @@ pub(crate) fn finite_f64(bytes: &[u8], at: usize) -> Option<f64> {
 
 /// The three finite numbers at `at`.
 pub(crate) fn triple(bytes: &[u8], at: usize) -> Option<[f64; 3]> {
-    let value = |index: usize| finite_f64(bytes, at.checked_add(8 * index)?);
-    Some([value(0)?, value(1)?, value(2)?])
+    View::finite_f64s_le_at(bytes, at)
 }
 
 pub(crate) fn vector(bytes: &[u8], at: usize) -> Option<Vector3> {

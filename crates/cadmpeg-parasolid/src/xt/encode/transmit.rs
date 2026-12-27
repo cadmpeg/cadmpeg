@@ -1971,13 +1971,10 @@ struct EndFin<'a> {
 }
 
 fn end_fins<'a>(sources: &Sources<'a>) -> Result<Vec<EndFin<'a>>, CodecError> {
-    let mut use_senses: BTreeMap<&EdgeId, Vec<Sense>> = BTreeMap::new();
-    for coedge in &sources.ir.geometry.coedges {
-        use_senses
-            .entry(&coedge.edge)
-            .or_default()
-            .push(coedge.sense);
-    }
+    let coedges = &sources.ir.geometry.coedges;
+    let use_senses = cadmpeg_core::decode::unique_btree_index(
+        coedges.iter().map(|coedge| (&coedge.edge, coedge.sense)),
+    );
     let coedge_fins: BTreeSet<u32> = sources.fins.coedges.values().copied().collect();
     let mut found = Vec::new();
     for edge in &sources.ir.geometry.edges {
@@ -1993,9 +1990,9 @@ fn end_fins<'a>(sources: &Sources<'a>) -> Result<Vec<EndFin<'a>>, CodecError> {
         }
         if !coedge_fins.contains(&fins.starts) {
             let ends = edge_ends(edge)?;
-            let (vertex, sense) = match use_senses.get(&edge.id).map(Vec::as_slice) {
-                Some([Sense::Reversed]) => (&ends.end, Sense::Forward),
-                Some([Sense::Forward]) => (&ends.start, Sense::Reversed),
+            let (vertex, sense) = match use_senses.get(&edge.id) {
+                Some(Some(Sense::Reversed)) => (&ends.end, Sense::Forward),
+                Some(Some(Sense::Forward)) => (&ends.start, Sense::Reversed),
                 _ => (&ends.start, Sense::Forward),
             };
             found.push(EndFin {

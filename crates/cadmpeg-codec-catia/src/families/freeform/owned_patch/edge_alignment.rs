@@ -216,7 +216,7 @@ fn reproject_with_tolerance(
         )
     };
     let (pcurve, lift_error_mm) = match surface {
-        SolvedSurfaceGeometry::Nurbs(spline) => (project_spline(edge, spline, seed_fn)?, 0.0),
+        SolvedSurfaceGeometry::Nurbs(spline) => project_spline(edge, spline, seed_fn)?,
         analytic => {
             let range = edge.curve.full_knot_endpoints().endpoints();
             let project = |parameter| {
@@ -253,7 +253,7 @@ pub(super) fn project_spline(
     edge: &Use,
     spline: &NurbsSurface,
     seed: impl Fn(f64) -> Option<Point2>,
-) -> Option<PcurveGeometry> {
+) -> Option<(PcurveGeometry, f64)> {
     let range = edge.curve.full_knot_endpoints().endpoints();
     let lift = |uv: Point2| {
         eval::decode::nurbs_surface_point(EvaluationAdmission::Standard, spline, uv.u, uv.v)
@@ -276,8 +276,7 @@ pub(super) fn project_spline(
         (point.distance(lifted) <= GAP_MM).then_some([uv.u, uv.v, 0.0])
     };
     let project = memoize(project);
-    let (pcurve, _) = fit_on_surface(&edge.curve, project, &UV_FITS, GAP_MM, lift)?;
-    Some(pcurve)
+    fit_on_surface(&edge.curve, project, &UV_FITS, GAP_MM, lift)
 }
 
 #[cfg(test)]
@@ -318,6 +317,21 @@ mod tests {
             inferred_accuracy: None,
             lift_error_mm: 0.0,
         }
+    }
+
+    #[test]
+    fn a_projected_edge_states_its_distance_from_the_spline() {
+        use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurfaceAxis};
+        let axis = || NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false);
+        let above = 0.0005;
+        let row = |x| [0.0, 1.0].map(|y| Point3::new(x, y - 0.5, above)).to_vec();
+        let rows = vec![row(0.0), row(1.0)];
+        let grid = NurbsPoleGrid::from_lanes(rows, None).expect("grid");
+        let spline = NurbsSurface::new(axis(), axis(), grid, false).expect("surface");
+        let side = edge(vec![Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)], true);
+        let (_, error) =
+            project_spline(&side, &spline, |t| Some(Point2::new(t, 0.5))).expect("projected edge");
+        assert!((error - above).abs() < 1.0e-9, "{error}");
     }
 
     #[test]

@@ -87,10 +87,13 @@ pub(super) fn transfer(
                 .transpose()
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let mut owners = HashMap::<&str, usize>::new();
-    for member in sketches.iter().flatten().flat_map(|owned| &owned.members) {
-        *owners.entry(member.entity.id.as_str()).or_default() += 1;
-    }
+    let once_owned = cadmpeg_core::decode::unique_keys(
+        sketches
+            .iter()
+            .flatten()
+            .flat_map(|owned| &owned.members)
+            .map(|member| member.entity.id.as_str()),
+    );
     let mut transferred = Vec::new();
     let mut results = Vec::with_capacity(sketches.len());
     for (sketch, owned) in feature_transfer.sketches().zip(sketches) {
@@ -100,7 +103,7 @@ pub(super) fn transfer(
         };
         let mut leftover = false;
         for member in std::mem::take(&mut owned.members) {
-            let recorded = if owners.get(member.entity.id.as_str()) == Some(&1) {
+            let recorded = if once_owned.contains(member.entity.id.as_str()) {
                 owned.record(ctx, member)?
             } else {
                 Recorded::Unstated
