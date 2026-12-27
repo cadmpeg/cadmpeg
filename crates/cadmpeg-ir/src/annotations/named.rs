@@ -11,7 +11,7 @@ use crate::native::NativeRecord;
 
 #[doc(hidden)]
 pub fn deltas(ir: &CadIr) -> impl Iterator<Item = (&str, &Topology)> {
-    crate::give_up::stored(ir).map(|(id, delta)| (id, &delta.records))
+    crate::give_up::stored(ir).map(|(_, id, delta)| (id, &delta.records))
 }
 
 pub(crate) fn delta_records(ir: &CadIr) -> BTreeSet<(&str, &str)> {

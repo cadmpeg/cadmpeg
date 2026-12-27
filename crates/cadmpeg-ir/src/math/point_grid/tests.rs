@@ -114,3 +114,16 @@ fn the_first_near_point_is_the_first_of_a_scan() {
         }
     }
 }
+
+#[test]
+fn cell_range_does_not_overflow_to_infinity_bits() {
+    let tolerance = 1.0e307;
+    let reach = 1.5 * tolerance;
+    let grid = PointGrid::<[f64; 1], 1>::new(tolerance);
+    let low = grid.cell([1.75e308], -reach);
+    let high = grid.cell([1.75e308], reach);
+    assert!(
+        high[0].saturating_sub(low[0]) <= 16,
+        "low={low:?}, high={high:?}"
+    );
+}

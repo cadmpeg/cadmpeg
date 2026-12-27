@@ -196,7 +196,12 @@ fn object_index(view: &mut View<'_>) -> Option<u32> {
     }
 }
 
-fn parse_frame(mut view: View<'_>) -> Option<ParsedFrame<'_>> {
+enum FrameOutcome<'a> {
+    Admitted(ParsedFrame<'a>),
+    Refused,
+}
+
+fn parse_frame_outcome(mut view: View<'_>) -> Option<FrameOutcome<'_>> {
     let start = view.position();
     if view.array::<4>()? != MAGIC_VALUE {
         return None;
@@ -210,57 +215,69 @@ fn parse_frame(mut view: View<'_>) -> Option<ParsedFrame<'_>> {
             return None;
         }
     }
-    let weight = matrix_atom(&mut view).filter(|weight| *weight > 0.0)?;
-    rigid_transform(&matrix, weight)?;
+    let weight = matrix_atom(&mut view)?;
+    let valid_transform = weight > 0.0 && rigid_transform(&matrix, weight).is_some();
     trailer_index(&mut view)?;
     let part_reference = object_index(&mut view)?;
     trailer_index(&mut view)?;
     view.u8()?;
     let label = text_frame(&mut view)?;
     let identity = text_frame(&mut view).filter(|identity| !identity.is_empty())?;
-    Some(ParsedFrame {
-        length: view.position().checked_sub(start)?,
+    let length = view.position().checked_sub(start)?;
+    if !valid_transform {
+        return Some(FrameOutcome::Refused);
+    }
+    Some(FrameOutcome::Admitted(ParsedFrame {
+        length,
         matrix,
         weight,
         part_reference,
         label,
         identity,
-    })
+    }))
+}
+
+fn parse_frame(view: View<'_>) -> Option<ParsedFrame<'_>> {
+    match parse_frame_outcome(view)? {
+        FrameOutcome::Admitted(frame) => Some(frame),
+        FrameOutcome::Refused => None,
+    }
 }
 
 pub(in crate::native) fn assembly_placements(
     container: &Container<'_>,
-) -> Result<Vec<AssemblyPlacement>, CodecError> {
+) -> Result<(Vec<AssemblyPlacement>, Vec<u64>), CodecError> {
     let mut entries = container
         .entries
         .iter()
         .filter(|e| e.content() == EntryContent::PartPayload);
     let Some(entry) = entries.next() else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Vec::new()));
     };
     if entries.next().is_some() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Vec::new()));
     }
     let Some((offset, length)) = entry.file_span() else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Vec::new()));
     };
     let image = container.data.view();
     let Some(start) = usize::try_from(offset)
         .ok()
         .and_then(|n| image.start().checked_add(n))
     else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Vec::new()));
     };
     let Some(end) = usize::try_from(length)
         .ok()
         .and_then(|n| start.checked_add(n))
     else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Vec::new()));
     };
     let Some(payload) = image.child(start, end) else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Vec::new()));
     };
     let mut records = Vec::new();
+    let mut refused = Vec::new();
     for (relative, bytes) in payload.window().windows(MAGIC_VALUE.len()).enumerate() {
         if bytes != MAGIC_VALUE {
             continue;
@@ -268,8 +285,15 @@ pub(in crate::native) fn assembly_placements(
         let Some(candidate) = payload.child(start + relative, end) else {
             continue;
         };
-        let Some(frame) = parse_frame(candidate) else {
-            continue;
+        let frame = match parse_frame_outcome(candidate) {
+            Some(FrameOutcome::Admitted(frame)) => frame,
+            Some(FrameOutcome::Refused) => {
+                if let Some(source_offset) = offset.checked_add(u64_from_index(relative)) {
+                    refused.push(source_offset);
+                }
+                continue;
+            }
+            None => continue,
         };
         let Some(source_offset) = offset.checked_add(u64_from_index(relative)) else {
             continue;
@@ -298,7 +322,7 @@ pub(in crate::native) fn assembly_placements(
             source_offset,
         });
     }
-    Ok(records)
+    Ok((records, refused))
 }
 
 fn record_starts(records: &[ObjectRecord]) -> BTreeMap<(&str, u64), Option<&ObjectRecord>> {

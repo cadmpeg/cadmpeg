@@ -14,6 +14,7 @@ use cadmpeg_ir::products::{
     ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
 };
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::transform::Transform;
 
 use crate::ids::IdScope;
 use crate::loss::NxLossCode;
@@ -24,14 +25,16 @@ use crate::native::om::{ExpressionUnit, ParameterFormula};
 use crate::native::structure::FastLoadComponentOccurrence;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PartLengthUnit {
+pub(super) enum PartLengthUnit {
     Millimeter,
     Inch,
     Mixed,
     Undeclared,
 }
 
-fn part_length_unit<'a>(units: impl IntoIterator<Item = &'a ExpressionUnit>) -> PartLengthUnit {
+pub(super) fn part_length_unit<'a>(
+    units: impl IntoIterator<Item = &'a ExpressionUnit>,
+) -> PartLengthUnit {
     let (mut millimeter, mut inch) = (false, false);
     for unit in units {
         match unit {
@@ -204,6 +207,18 @@ pub(super) fn attach(
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     let placements = &model.om.assembly_placements;
+    let refused = &model.om.refused_assembly_placements;
+    if !refused.is_empty() {
+        let offsets = refused
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+        losses.push(NxLossCode::AssemblyPlacementFrameUnresolved.note(format!(
+            "Refused {} NX assembly placement frame(s) with a mirrored, non-rigid, or non-positive weight matrix at offset(s): {offsets}.",
+            refused.len()
+        )));
+    }
     let use_count = model.structure.occurrences.as_slice().len();
     if placements.is_empty() {
         if use_count != 0 {
@@ -220,18 +235,17 @@ pub(super) fn attach(
             .iter()
             .map(|expression: &ParameterFormula| &expression.unit),
     );
-    let reason = match unit {
-        PartLengthUnit::Millimeter | PartLengthUnit::Undeclared => None,
-        PartLengthUnit::Inch => Some("its length expressions declare inches"),
-        PartLengthUnit::Mixed => Some("its length expressions declare both millimeters and inches"),
+    let length_scale = match unit {
+        PartLengthUnit::Millimeter | PartLengthUnit::Undeclared => 1.0,
+        PartLengthUnit::Inch => 25.4,
+        PartLengthUnit::Mixed => {
+            losses.push(NxLossCode::AssemblyPlacementFrameUnresolved.note(format!(
+                "Withheld {} NX placement(s) and {use_count} FastLoad component use(s) from neutral output because the part does not establish the placement translation unit: its length expressions declare both millimeters and inches. Their placement frames and component uses remain in the NX native namespace.",
+                placements.len()
+            )));
+            return Ok(());
+        }
     };
-    if let Some(reason) = reason {
-        losses.push(NxLossCode::AssemblyPlacementFrameUnresolved.note(format!(
-            "Withheld {} NX placement(s) and {use_count} FastLoad component use(s) from neutral output because the part does not establish the placement translation unit: {reason}. Their placement frames and component uses remain in the NX native namespace.",
-            placements.len()
-        )));
-        return Ok(());
-    }
 
     let roster_prototypes = placement_prototypes(ctx, model)?;
     let named_children = reference_children(placements, &model.om.assembly_children);
@@ -344,7 +358,9 @@ pub(super) fn attach(
             }
         };
         let id = occurrence_id(&scope, &format!("placement-{}", placement.source_offset))?;
-        let mut occurrence = Occurrence::new(id.clone(), definition, placement.transform());
+        let transform =
+            scale_placement_transform(&placement.id, placement.transform(), length_scale, losses);
+        let mut occurrence = Occurrence::new(id.clone(), definition, transform);
         occurrence.name = name;
         occurrence.native_ref = native_record_id(placement.id.clone());
         ir.model.occurrences.push(occurrence);
@@ -361,14 +377,18 @@ pub(super) fn attach(
         .occurrences
         .sort_by(|left, right| left.id.cmp(&right.id));
 
-    losses.push(if unit == PartLengthUnit::Millimeter {
-        NxLossCode::AssemblyPlacementUnitFromExpressions.note(format!(
+    losses.push(match unit {
+        PartLengthUnit::Millimeter => NxLossCode::AssemblyPlacementUnitFromExpressions.note(format!(
             "The {resolved} emitted NX placement translation(s) use millimeters, the length unit that every numeric expression of the part declares."
-        ))
-    } else {
-        NxLossCode::AssemblyPlacementUnitAssumed.note(format!(
-            "The {resolved} emitted NX placement translation(s) use millimeters by assumption; the part declares no length expression."
-        ))
+        )),
+        PartLengthUnit::Inch => NxLossCode::AssemblyPlacementUnitFromExpressions.note(format!(
+            "The {resolved} emitted NX placement translation(s) convert inches to millimeters, the length unit that every numeric expression of the part declares."
+        )),
+        PartLengthUnit::Undeclared | PartLengthUnit::Mixed => {
+            NxLossCode::AssemblyPlacementUnitAssumed.note(format!(
+                "The {resolved} emitted NX placement translation(s) use millimeters by assumption; the part declares no length expression."
+            ))
+        }
     });
     losses.push(NxLossCode::AssemblyPlacementParentAssumed.note(format!(
         "The {resolved} emitted NX placement(s) are attached to the assembly root by assumption; the serialized parent relation of a placement is unresolved."
@@ -399,9 +419,31 @@ pub(super) fn attach(
     Ok(())
 }
 
+fn scale_placement_transform(
+    placement_id: &str,
+    transform: Option<Transform>,
+    length_scale: f64,
+    losses: &mut Vec<LossNote>,
+) -> Option<Transform> {
+    let transform = transform?;
+    if length_scale == 1.0 {
+        return Some(transform);
+    }
+    let scaled = cadmpeg_ir::scalar::PositiveReal::new(length_scale)
+        .and_then(|scale| transform.scaled_translation(scale));
+    if scaled.is_none() {
+        losses.push(NxLossCode::AssemblyPlacementFrameUnresolved.note(format!(
+            "Dropped transform of NX placement {placement_id}: scaling translation by {length_scale} overflowed finite coordinates."
+        )));
+    }
+    scaled
+}
+
 #[cfg(test)]
 mod tests {
-    use super::ExternalFilenames;
+    use cadmpeg_ir::transform::Transform;
+
+    use super::{scale_placement_transform, ExternalFilenames, NxLossCode};
 
     #[test]
     fn repeated_directories_resolve_by_one_exact_basename() {
@@ -419,5 +461,24 @@ mod tests {
             None
         );
         assert_eq!(ExternalFilenames::new(["widget.step"]).of("Widget"), None);
+    }
+
+    #[test]
+    fn scaled_translation_overflow_records_a_loss() {
+        let huge = Transform::affine([
+            [1.0, 0.0, 0.0, f64::MAX / 2.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+        ])
+        .unwrap();
+        let mut losses = Vec::new();
+        assert_eq!(
+            scale_placement_transform("nx:assembly:placement#42", Some(huge), 25.4, &mut losses),
+            None
+        );
+        assert!(losses.iter().any(|loss| {
+            loss.code == NxLossCode::AssemblyPlacementFrameUnresolved.kind()
+                && loss.message.contains("nx:assembly:placement#42")
+        }));
     }
 }
