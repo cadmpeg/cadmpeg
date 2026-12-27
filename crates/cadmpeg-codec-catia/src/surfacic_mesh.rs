@@ -2,7 +2,7 @@
 //! Display tessellation from a visualization table and trim chain.
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::{index_from_u32, u64_from_index, DecodeContext, View};
 use cadmpeg_ir::codec::DecodeBody;
@@ -17,13 +17,13 @@ use cadmpeg_ir::tessellation::{
 use cadmpeg_ir::topology::Face;
 
 use crate::display_mesh::TopologyIndex;
+use crate::face_carrier::points_on_carrier;
 use crate::face_carrier::FaceCarrier;
-use crate::families::standard::point_run::parse_count;
 use crate::grouped_mesh::{grouped_mesh, oriented, MeshPacket};
 use crate::loss::CatiaLossCode;
-use crate::mesh_owner::{group_vertices, points_on_carrier};
 use crate::surface_distance::{box_holds, point_box, vertex_rounding};
 use crate::visualization_table::{coordinate, TrimChain, VisualizationTable, VisualizationTables};
+use crate::wire::bytes::parse_count;
 
 // resource-cap: MAX_VERTICES = 2
 const MAX_VERTICES: usize = 2_000_000;
@@ -125,7 +125,7 @@ pub(crate) fn read_e5(
     let Some(faces) = e5_faces(ir) else {
         return Ok(None);
     };
-    let boxes = crate::compact_mesh::vertex_boxes(ir);
+    let boxes = crate::surfacic_mesh::vertex_boxes(ir);
     let topology = TopologyIndex::new(ir);
     let read = read_e5_mesh(
         ctx,
@@ -189,7 +189,7 @@ fn one_body_meshes(
     tables: &[VisualizationTable],
     (ir, topology): (&CadIr, &TopologyIndex<'_>),
     faces: &[&Face],
-    boxes: &crate::compact_mesh::VertexBoxes,
+    boxes: &crate::surfacic_mesh::VertexBoxes,
 ) -> Result<BodyMeshes, cadmpeg_core::decode::ResourceLimit> {
     let mut found = BodyMeshes::default();
     let Some(bodies) = faces_by_body(ir, faces).filter(|bodies| bodies.len() > 1) else {
@@ -948,6 +948,75 @@ fn cell_of(point: Point3) -> (i64, i64, i64) {
 
 fn cell_coord(value: f64) -> i64 {
     cadmpeg_core::convert::truncate_f64_to_i64((value / INDEX_CELL_MM).floor()).unwrap_or(0)
+}
+
+pub(crate) struct VertexBoxes {
+    pub(crate) model: Option<[f64; 6]>,
+    pub(crate) bodies: BTreeMap<BodyId, [f64; 6]>,
+}
+
+impl VertexBoxes {
+    pub(crate) fn all(&self) -> Vec<[f64; 6]> {
+        self.model
+            .iter()
+            .chain(self.bodies.values())
+            .copied()
+            .collect()
+    }
+}
+
+pub(crate) fn vertex_boxes(ir: &CadIr) -> VertexBoxes {
+    let geometry = &ir.geometry;
+    let points: HashMap<_, _> = geometry
+        .points
+        .iter()
+        .map(|point| (&point.id, point.position().get()))
+        .collect();
+    let positions: HashMap<_, _> = geometry
+        .vertices
+        .iter()
+        .filter_map(|vertex| Some((&vertex.id, *points.get(&vertex.point)?)))
+        .collect();
+    let all: Vec<Point3> = positions.values().copied().collect();
+    let model = point_box(&all);
+    if geometry.bodies.len() < 2 {
+        return VertexBoxes {
+            model,
+            bodies: BTreeMap::new(),
+        };
+    }
+    let faces = geometry.body_owners().of_faces(&geometry.faces);
+    let loops: HashMap<_, _> = geometry
+        .loops
+        .iter()
+        .filter_map(|ring| Some((&ring.id, *faces.get(&ring.face)?)))
+        .collect();
+    let ends: HashMap<_, _> = geometry
+        .edges
+        .iter()
+        .filter_map(|edge| Some((&edge.id, edge.ends.as_ref()?)))
+        .collect();
+    let mut bodies = BTreeMap::<&BodyId, Vec<Point3>>::new();
+    for coedge in &geometry.coedges {
+        if let (Some(body), Some(ends)) = (loops.get(&coedge.owner_loop), ends.get(&coedge.edge)) {
+            let points = [&ends.start, &ends.end]
+                .into_iter()
+                .filter_map(|vertex| positions.get(vertex).copied());
+            bodies.entry(body).or_default().extend(points);
+        }
+    }
+    let bodies = bodies
+        .into_iter()
+        .filter_map(|(body, points)| Some((body.clone(), point_box(&points)?)))
+        .collect();
+    VertexBoxes { model, bodies }
+}
+
+pub(crate) fn group_vertices(triangles: impl Iterator<Item = [usize; 3]>) -> Vec<usize> {
+    let mut vertices = triangles.flatten().collect::<Vec<_>>();
+    vertices.sort_unstable();
+    vertices.dedup();
+    vertices
 }
 
 #[cfg(test)]

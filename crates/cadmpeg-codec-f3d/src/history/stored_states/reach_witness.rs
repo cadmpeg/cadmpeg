@@ -208,7 +208,7 @@ impl<T: Copy> std::ops::Index<usize> for SmallU32Vec<T> {
 
 #[derive(Clone, Copy, Debug, Default)]
 struct InternBucket {
-    tag: u32,
+    hash: u64,
     node: u32,
 }
 
@@ -255,13 +255,15 @@ impl StringInterner {
     }
 
     #[inline]
-    fn hash_bytes(bytes: &[u8]) -> (usize, u32) {
+    fn hash_bytes(bytes: &[u8]) -> u64 {
         let mut hasher = FastBuildHasher::default().build_hasher();
         hasher.write(bytes);
-        let h = hasher.finish();
-        let low = usize::try_from(h & u64::from(u32::MAX)).unwrap_or(0);
-        let tag = u32::try_from(h >> 32).unwrap_or(0);
-        (low, tag)
+        hasher.finish()
+    }
+
+    #[inline]
+    fn bucket_index(hash: u64, mask: usize) -> usize {
+        usize::try_from(hash & u64::from(u32::MAX)).unwrap_or(0) & mask
     }
 
     #[inline]
@@ -287,15 +289,15 @@ impl StringInterner {
         if self.buckets.is_empty() {
             return None;
         }
-        let (low, tag) = Self::hash_bytes(bytes);
+        let hash = Self::hash_bytes(bytes);
         let mask = self.buckets.len() - 1;
-        let mut idx = low & mask;
+        let mut idx = Self::bucket_index(hash, mask);
         loop {
             let b = self.buckets[idx];
             if b.node == 0 {
                 return None;
             }
-            if b.tag == tag && self.name_bytes(b.node) == bytes {
+            if b.hash == hash && self.name_bytes(b.node) == bytes {
                 return Some(NodeId(b.node));
             }
             idx = (idx + 1) & mask;
@@ -334,12 +336,12 @@ impl StringInterner {
         self.buf.extend_from_slice(bytes);
         self.spans[node_idx] = NameSpan { start, len };
 
-        let (low, tag) = Self::hash_bytes(bytes);
+        let hash = Self::hash_bytes(bytes);
         let mask = self.buckets.len() - 1;
-        let mut idx = low & mask;
+        let mut idx = Self::bucket_index(hash, mask);
         loop {
             if self.buckets[idx].node == 0 {
-                self.buckets[idx] = InternBucket { tag, node: node.0 };
+                self.buckets[idx] = InternBucket { hash, node: node.0 };
                 self.len += 1;
                 return;
             }
@@ -355,13 +357,11 @@ impl StringInterner {
             if b.node == 0 {
                 continue;
             }
-            let bytes = self.name_bytes(b.node);
-            let (low, tag) = Self::hash_bytes(bytes);
-            let mut idx = low & mask;
+            let mut idx = Self::bucket_index(b.hash, mask);
             while next[idx].node != 0 {
                 idx = (idx + 1) & mask;
             }
-            next[idx] = InternBucket { tag, node: b.node };
+            next[idx] = *b;
         }
         self.buckets = next;
     }

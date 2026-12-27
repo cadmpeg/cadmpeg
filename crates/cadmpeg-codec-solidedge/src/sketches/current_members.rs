@@ -4,7 +4,7 @@
 
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 
-use super::{read_u32_list, CONSTRUCTION_SENTINEL, NO_MEMBER, WORD};
+use super::{CONSTRUCTION_SENTINEL, NO_MEMBER, WORD};
 use crate::layout::{
     profile_2d, profile_2d_current_members as current, profile_2d_trailing_relations as trailing,
 };
@@ -49,7 +49,7 @@ fn second_table(list: &Object<'_>, first_len: usize) -> Option<(Vec<u32>, usize)
     {
         return None;
     }
-    let (ids, rel_end) = read_u32_list(bytes, current::COUNT)?;
+    let (ids, rel_end) = crate::counted_words(bytes, current::COUNT)?;
     Some((ids, base.checked_add(rel_end)?))
 }
 
@@ -59,7 +59,7 @@ fn trailing_relations(list: &Object<'_>, after_second: usize) -> Vec<u32> {
     let Some(bytes) = list.bytes.get(after_second..) else {
         return Vec::new();
     };
-    let Some((ids, end)) = read_u32_list(bytes, trailing::COUNT) else {
+    let Some((ids, end)) = crate::counted_words(bytes, trailing::COUNT) else {
         return Vec::new();
     };
     let Some(after) = bytes.get(end..) else {

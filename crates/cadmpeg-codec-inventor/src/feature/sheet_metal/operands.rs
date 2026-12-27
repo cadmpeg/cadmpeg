@@ -618,6 +618,7 @@ pub(crate) fn collection_bend<'a>(
 #[cfg(test)]
 mod tests;
 
+pub(crate) const ATTACHMENT_SLOT: usize = 4;
 pub(crate) const JOINED_EDGE_SLOT: usize = 5;
 pub(crate) const SELECTION_LIST_SLOT: usize = 12;
 

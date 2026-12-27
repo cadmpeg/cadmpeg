@@ -1038,10 +1038,10 @@ fn apply_named_delta_compact(
 // `CurrentIndex` + `GlobalExtentMap` (`Whole` & `Partial` `local_to_global`)
 // ---------------------------------------------------------------------------
 
-#[derive(Clone, Copy)]
-struct HeadMatch {
+struct HeadMatch<R> {
     current: usize,
     diff: usize,
+    head_arc: Option<Arc<R>>,
 }
 
 #[derive(Clone, Copy)]
@@ -1198,13 +1198,27 @@ enum GlobalExtentMap {
     Unavailable,
 }
 
+#[derive(Default)]
+pub(super) struct Versions<'c> {
+    bodies: FastMap<&'c str, HeadMatch<cadmpeg_ir::topology::Body>>,
+    regions: FastMap<&'c str, HeadMatch<cadmpeg_ir::topology::Region>>,
+    shells: FastMap<&'c str, HeadMatch<cadmpeg_ir::topology::Shell>>,
+    faces: FastMap<&'c str, HeadMatch<cadmpeg_ir::topology::Face>>,
+    loops: FastMap<&'c str, HeadMatch<cadmpeg_ir::topology::Loop>>,
+    coedges: FastMap<&'c str, HeadMatch<cadmpeg_ir::topology::Coedge>>,
+    edges: FastMap<&'c str, HeadMatch<cadmpeg_ir::topology::Edge>>,
+    vertices: FastMap<&'c str, HeadMatch<cadmpeg_ir::topology::Vertex>>,
+    points: FastMap<&'c str, HeadMatch<cadmpeg_ir::topology::Point>>,
+    surfaces: FastMap<&'c str, HeadMatch<cadmpeg_ir::geometry::Surface>>,
+    curves: FastMap<&'c str, HeadMatch<cadmpeg_ir::geometry::Curve>>,
+    subds: FastMap<&'c str, HeadMatch<cadmpeg_ir::subd::SubdSurface>>,
+    pcurves: FastMap<&'c str, HeadMatch<cadmpeg_ir::geometry::pcurve::Pcurve>>,
+    procedural_surfaces: FastMap<&'c str, HeadMatch<cadmpeg_ir::geometry::ProceduralSurface>>,
+    procedural_curves: FastMap<&'c str, HeadMatch<cadmpeg_ir::geometry::ProceduralCurve>>,
+}
+
 macro_rules! versions {
     ($($field:ident $arm:ident),*) => {
-        #[derive(Default)]
-        pub(super) struct Versions<'c> {
-            $($field: FastMap<&'c str, HeadMatch>,)*
-        }
-
         #[derive(Clone, Copy)]
         enum ArenaKind {
             $($arm,)*
@@ -1347,6 +1361,7 @@ macro_rules! versions {
                                 entry.or_insert(HeadMatch {
                                     current: found,
                                     diff,
+                                    head_arc: Some(Arc::clone(record)),
                                 });
                             }
                         }
@@ -1511,8 +1526,16 @@ impl SnapshotRevisionDiff<'_> {
     }
 
     #[inline]
-    fn is_historical(&self, id: &str) -> bool {
-        let Some(slot) = crate::history::body_closures::stable_ref(id) else {
+    fn slot_of(key: RowOrderKey, id: &str) -> Option<i64> {
+        match key {
+            RowOrderKey::Asm(k) => Some(k.slot()),
+            RowOrderKey::Dense(_) => crate::history::body_closures::stable_ref(id),
+        }
+    }
+
+    #[inline]
+    fn is_historical(&self, key: RowOrderKey, id: &str) -> bool {
+        let Some(slot) = Self::slot_of(key, id) else {
             return false;
         };
         match self {
@@ -1524,68 +1547,73 @@ impl SnapshotRevisionDiff<'_> {
     }
 
     #[inline]
-    fn contains_changed(&self, id: &str) -> bool {
-        crate::history::body_closures::stable_ref(id)
-            .is_some_and(|slot| self.changed().contains(slot))
+    fn contains_changed(&self, key: RowOrderKey, id: &str) -> bool {
+        Self::slot_of(key, id).is_some_and(|slot| self.changed().contains(slot))
     }
 }
 
-fn version_edit<R: ArenaRecord + PartialEq + Clone>(
-    record: &Arc<R>,
-    positions: &FastMap<&str, HeadMatch>,
-    head: &[R],
-    current_local: &[R],
-    current: &Current<'_>,
+struct ArenaVersionCtx<'a, 'c, R> {
+    positions: &'a FastMap<&'a str, HeadMatch<R>>,
+    head: &'a [R],
+    current_local: &'a [R],
+    current: &'a Current<'c>,
     arena: TopologyArena,
+}
+
+fn version_edit<R: ArenaRecord + PartialEq + Clone>(
+    key: RowOrderKey,
+    record: &Arc<R>,
+    ctx: &ArenaVersionCtx<'_, '_, R>,
     revisions: &SnapshotRevisionDiff<'_>,
 ) -> RowEdit<R> {
-    if revisions.is_historical(record.record_identity()) {
+    if revisions.is_historical(key, record.record_identity()) {
         return RowEdit::Historical(Arc::clone(record));
     }
-    let matched_local = match positions.get(record.record_identity()) {
-        Some(&HeadMatch {
+    let matched_local = match ctx.positions.get(record.record_identity()) {
+        Some(HeadMatch {
             current: found,
             diff: usize::MAX,
-        }) if current_local[found] == **record => Some(found),
-        Some(&HeadMatch {
+            head_arc,
+        }) if head_arc
+            .as_ref()
+            .is_some_and(|arc| Arc::ptr_eq(arc, record))
+            || ctx.current_local[*found] == **record =>
+        {
+            Some(*found)
+        }
+        Some(HeadMatch {
             current: found,
             diff,
-        }) if diff != usize::MAX && head[diff] == **record => Some(found),
+            head_arc,
+        }) if *diff != usize::MAX
+            && (head_arc
+                .as_ref()
+                .is_some_and(|arc| Arc::ptr_eq(arc, record))
+                || ctx.head[*diff] == **record) =>
+        {
+            Some(*found)
+        }
         _ => None,
     };
     if let Some(found) = matched_local {
-        if let Some(handle) = current.global_handle(arena, found) {
+        if let Some(handle) = ctx.current.global_handle(ctx.arena, found) {
             return RowEdit::Current(handle);
         }
-        return RowEdit::Historical(Arc::new(current_local[found].clone()));
+        return RowEdit::Historical(Arc::new(ctx.current_local[found].clone()));
     }
     RowEdit::Historical(Arc::clone(record))
 }
 
 fn diff_paged_arena<R: ArenaRecord + PartialEq + Clone>(
     (before, after): (&PagedRowArena<R>, &PagedRowArena<R>),
-    (positions, head, current_local, current, arena): (
-        &FastMap<&str, HeadMatch>,
-        &[R],
-        &[R],
-        &Current<'_>,
-        TopologyArena,
-    ),
+    ctx: &ArenaVersionCtx<'_, '_, R>,
     revisions: &SnapshotRevisionDiff<'_>,
     (out_edits, out_removed): (&mut Vec<RowEdit<R>>, &mut Vec<RecordRef>),
     make_ref: impl Fn(&R) -> RecordRef,
 ) {
     if before.is_empty() {
-        for (_, row) in after.iter() {
-            out_edits.push(version_edit(
-                row,
-                positions,
-                head,
-                current_local,
-                current,
-                arena,
-                revisions,
-            ));
+        for (key, row) in after.iter() {
+            out_edits.push(version_edit(key, row, ctx, revisions));
         }
         return;
     }
@@ -1651,31 +1679,15 @@ fn diff_paged_arena<R: ArenaRecord + PartialEq + Clone>(
                 (None, None) => break,
             };
             if take_updated {
-                let (_, _, new) = updated_entries[u_idx];
+                let (uk, _, new) = updated_entries[u_idx];
                 u_idx += 1;
-                out_edits.push(version_edit(
-                    new,
-                    positions,
-                    head,
-                    current_local,
-                    current,
-                    arena,
-                    revisions,
-                ));
+                out_edits.push(version_edit(uk, new, ctx, revisions));
             } else {
                 let rk = revised_keys[r_idx];
                 r_idx += 1;
                 if let Some(row) = after.get(rk) {
-                    if revisions.contains_changed(row.record_identity()) {
-                        out_edits.push(version_edit(
-                            row,
-                            positions,
-                            head,
-                            current_local,
-                            current,
-                            arena,
-                            revisions,
-                        ));
+                    if revisions.contains_changed(rk, row.record_identity()) {
+                        out_edits.push(version_edit(rk, row, ctx, revisions));
                     }
                 }
             }
@@ -1713,24 +1725,16 @@ fn diff_paged_arena<R: ArenaRecord + PartialEq + Clone>(
     after_candidates.sort_by_key(|&(k, _)| k);
 
     let mut kept_ids: FastSet<&str> = FastSet::default();
-    for &(_, row) in &after_candidates {
+    for &(k, row) in &after_candidates {
         let id = row.record_identity();
         kept_ids.insert(id);
         let same_as_before = earlier_by_id
             .get(id)
             .is_some_and(|old| Arc::ptr_eq(old, row) || ***old == **row);
-        if same_as_before && !revisions.contains_changed(id) {
+        if same_as_before && !revisions.contains_changed(k, id) {
             continue;
         }
-        out_edits.push(version_edit(
-            row,
-            positions,
-            head,
-            current_local,
-            current,
-            arena,
-            revisions,
-        ));
+        out_edits.push(version_edit(k, row, ctx, revisions));
     }
 
     // Emit `delta.removed` strictly in ascending before-`RowOrderKey` order!
@@ -1762,13 +1766,13 @@ fn step_row_snapshots(
             $(
                 diff_paged_arena(
                     (&before.arenas.$field, &after.arenas.$field),
-                    (
-                        &versions.$field,
-                        &head_sparse.$field,
-                        &current.records.$field,
+                    &ArenaVersionCtx {
+                        positions: &versions.$field,
+                        head: &head_sparse.$field,
+                        current_local: &current.records.$field,
                         current,
-                        TopologyArena::$ta,
-                    ),
+                        arena: TopologyArena::$ta,
+                    },
                     revisions,
                     (&mut delta.records.$field, &mut delta.removed),
                     |row| RecordRef::$arm(row.id.clone()),
@@ -1824,14 +1828,17 @@ fn carry_owners_compact(
         ),
     })?
     .into_iter()
-    .map(|owner| {
+    .map(|(key, owner)| {
         version_edit(
+            key,
             owner,
-            &versions.surfaces,
-            &head_sparse.surfaces,
-            &current.records.surfaces,
-            current,
-            TopologyArena::Surfaces,
+            &ArenaVersionCtx {
+                positions: &versions.surfaces,
+                head: &head_sparse.surfaces,
+                current_local: &current.records.surfaces,
+                current,
+                arena: TopologyArena::Surfaces,
+            },
             revisions,
         )
     })
@@ -1857,14 +1864,17 @@ fn carry_owners_compact(
         ),
     })?
     .into_iter()
-    .map(|owner| {
+    .map(|(key, owner)| {
         version_edit(
+            key,
             owner,
-            &versions.curves,
-            &head_sparse.curves,
-            &current.records.curves,
-            current,
-            TopologyArena::Curves,
+            &ArenaVersionCtx {
+                positions: &versions.curves,
+                head: &head_sparse.curves,
+                current_local: &current.records.curves,
+                current,
+                arena: TopologyArena::Curves,
+            },
             revisions,
         )
     })
@@ -1875,6 +1885,9 @@ fn carry_owners_compact(
     Ok(())
 }
 
+type KeyedOwner<'t, R> = (RowOrderKey, &'t Arc<R>);
+type OwnerLookupError = (String, Option<String>);
+
 fn owners_of_compact<'t, P: ArenaRecord + Clone, R: ArenaRecord + Clone>(
     procedurals: &[RowEdit<P>],
     global_procedurals: &[P],
@@ -1882,7 +1895,7 @@ fn owners_of_compact<'t, P: ArenaRecord + Clone, R: ArenaRecord + Clone>(
     global_held: &[R],
     after: &'t PagedRowArena<R>,
     construction: impl Fn(&R) -> Option<&str>,
-) -> Result<Vec<&'t Arc<R>>, (String, Option<String>)> {
+) -> Result<Vec<KeyedOwner<'t, R>>, OwnerLookupError> {
     if procedurals.is_empty() {
         return Ok(Vec::new());
     }
@@ -1904,13 +1917,10 @@ fn owners_of_compact<'t, P: ArenaRecord + Clone, R: ArenaRecord + Clone>(
     }) {
         return Ok(Vec::new());
     }
-    let mut owners = FastMap::<&str, Option<&'t Arc<R>>>::default();
-    for record in after.values() {
+    let mut owners = FastMap::<&str, Option<(RowOrderKey, &'t Arc<R>)>>::default();
+    for (key, record) in after.iter() {
         if let Some(c) = construction(record.as_ref()) {
-            owners
-                .entry(c)
-                .and_modify(|owner| *owner = None)
-                .or_insert(Some(record));
+            cadmpeg_core::decode::insert_unique(&mut owners, c, (key, record));
         }
     }
     let ids = held
@@ -1923,13 +1933,13 @@ fn owners_of_compact<'t, P: ArenaRecord + Clone, R: ArenaRecord + Clone>(
         if stated.get(id).copied().unwrap_or(false) {
             continue;
         }
-        let Some(owner) = owners.get(id).copied().flatten() else {
+        let Some((key, owner)) = owners.get(id).copied().flatten() else {
             return Err((id.to_owned(), None));
         };
         if ids.contains(owner.record_identity()) {
             return Err((id.to_owned(), Some(owner.record_identity().to_owned())));
         }
-        out.push(owner);
+        out.push((key, owner));
     }
     Ok(out)
 }

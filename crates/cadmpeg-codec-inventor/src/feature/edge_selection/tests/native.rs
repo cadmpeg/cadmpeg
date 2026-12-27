@@ -7,9 +7,10 @@ use crate::feature::operation::{
 };
 use crate::feature::tests::{reference, reference_list, test_feature, test_label, test_property};
 use crate::feature::{
-    ClassId, FeatureInventory, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily,
-    CHAMFER_CLASS_ID, CORNER_CHAMFER_CLASS_ID, CORNER_ROUND_CLASS_ID, FILLET_CLASS_ID,
+    FeatureInventory, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, CHAMFER_CLASS_ID,
+    CORNER_CHAMFER_CLASS_ID, CORNER_ROUND_CLASS_ID, FILLET_CLASS_ID,
 };
+use crate::label::ClassId;
 use crate::pmdc::PmDcU32List;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 

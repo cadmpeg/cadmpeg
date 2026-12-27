@@ -29,7 +29,7 @@ use cadmpeg_ir::native::NativeToken;
 use cadmpeg_core::container::ContainerRole;
 
 use cadmpeg_asm::brep::annotations::annotate;
-use cadmpeg_asm::brep::loss::{AsmLoss, KindCounts, RetainedKind};
+use cadmpeg_asm::brep::loss::{settle_losses, AsmLoss, KindCounts};
 use cadmpeg_asm::brep::transfer::{transfer_typed, AsmTransferRemainder};
 use cadmpeg_core::decode::ArenaClass;
 use cadmpeg_core::decode::{DecodeContext, DecodeDepth, Product};
@@ -129,10 +129,11 @@ fn container_only_dimension_parameters(
         {
             let stream = cadmpeg_f3d_native::ids::native_stream(&parameter.id)
                 .unwrap_or(cadmpeg_f3d_native::ids::DEFAULT_STREAM);
-            dimensions
-                .entry((stream, parameter.record_index))
-                .and_modify(|unique| *unique = None)
-                .or_insert(Some(parameter));
+            cadmpeg_core::decode::insert_unique(
+                &mut dimensions,
+                (stream, parameter.record_index),
+                parameter,
+            );
         }
     }
     let mut parameters_by_id = std::collections::HashSet::new();
@@ -1556,7 +1557,7 @@ fn try_decode_text_model(
                     header,
                     terminator: stream.terminator,
                 }),
-                sha256: cadmpeg_ir::hash::digest::Sha256Digest::digest(bytes),
+                sha256: Some(cadmpeg_ir::hash::digest::Sha256Digest::digest(bytes)),
                 history_boundary: None,
                 cached_history_header: None,
                 lazy: false,
@@ -2302,10 +2303,6 @@ impl<'a> F3dDecodeSession<'a> {
         } = match pending {
             Some(PendingBeside::Direct(fork)) if self.ctx.commit_fork(&fork) => fork.value,
             Some(PendingBeside::Trace(beside, trace)) if self.ctx.accept_trace(&trace) => beside,
-            Some(PendingBeside::Single(fork)) if self.ctx.commit_fork(&fork) => match fork.value {
-                SingleBrepSlot::Beside(beside) => beside,
-                SingleBrepSlot::Stream(_) => decode_beside(self.ctx, self.scan, mode)?,
-            },
             _ => decode_beside(self.ctx, self.scan, mode)?,
         };
         prereqs.history_retained_allowance = allowance;
@@ -2684,6 +2681,23 @@ impl<'a> F3dDecodeSession<'a> {
             FinalizePath::Geometry(_) => self.report.losses.extend(unstated.losses()),
             FinalizePath::Bodyless(inputs) => inputs.occurrence_losses = unstated.losses(),
         }
+        self.report
+            .losses
+            .extend(crate::design::decode::removed_occurrences::apply_removals(
+                &mut self.ir.model.occurrences,
+                &parents,
+                &prereqs.design_component_occurrences,
+                prereqs
+                    .xref_table()
+                    .map_or(&[], |table| table.references.as_slice()),
+                crate::design::decode::removed_occurrences::decode_removals(
+                    self.ctx,
+                    self.scan,
+                    &prereqs.design_parameter_scopes,
+                    prereqs.feature_timelines().unwrap_or_default(),
+                )?,
+                &local_components,
+            ));
         self.report.losses.extend(local.losses);
         if matches!(finalize_path, FinalizePath::Geometry(_)) {
             self.report.losses.extend(apply_body_opacities(
@@ -5644,15 +5658,9 @@ struct BesidePrereqs {
     material_assets: materials::DecodedMaterialAssets,
 }
 
-enum SingleBrepSlot {
-    Stream(ModelStream),
-    Beside(BesidePrereqs),
-}
-
 enum PendingBeside {
     Direct(cadmpeg_core::decode::Forked<BesidePrereqs>),
     Trace(BesidePrereqs, cadmpeg_core::decode::DecodeTrace),
-    Single(cadmpeg_core::decode::Forked<SingleBrepSlot>),
 }
 
 fn decode_beside<'a>(
@@ -5922,37 +5930,17 @@ impl SelectedBreps {
         } else {
             (256 << 20, 128 << 20)
         };
-        if breps.len() == 1 && workers >= 2 {
-            let (streams, pending) = self.decode(ctx, scan, breps, workers);
-            merge(breps, streams)?;
-            self.solved.remove(&breps[0].name);
-            return Ok(pending);
-        }
-        let mut wave_ranges = Vec::new();
-        let mut pos = 0;
-        while pos < breps.len() {
-            let mut end = pos + 1;
-            let mut weight = breps[pos].uncompressed_len;
-            while end < breps.len() {
-                let next_w = breps[end].uncompressed_len;
-                let Some(sum) = weight.checked_add(next_w) else {
-                    break;
-                };
-                if sum > wave_bytes {
-                    break;
-                }
-                weight = sum;
-                end += 1;
-            }
-            wave_ranges.push(pos..end);
-            pos = end;
-        }
+        let waves: Vec<_> =
+            cadmpeg_core::decode::wave_ranges(breps, usize::MAX, wave_bytes, |brep| {
+                brep.uncompressed_len
+            })
+            .collect();
         let schedule = cadmpeg_core::decode::ForkOptions {
             workers,
             max_inflight_weight: Some(inflight_bytes),
         };
-        if wave_ranges.len() == 1 {
-            let wave = &breps[wave_ranges[0].clone()];
+        if let [range] = waves.as_slice() {
+            let wave = &breps[range.clone()];
             let (forks, wave_pending) = ctx.fork_each_with_beside(
                 schedule,
                 wave,
@@ -5994,7 +5982,7 @@ impl SelectedBreps {
             });
             let mut all_committed = true;
             let mut wave_err = None;
-            for range in wave_ranges {
+            for range in waves {
                 let wave = &breps[range];
                 let forks = ctx.fork_each_with(
                     schedule,
@@ -6032,73 +6020,6 @@ impl SelectedBreps {
         } else {
             None
         })
-    }
-
-    fn decode<'a>(
-        &'a self,
-        ctx: &'a DecodeContext<'a>,
-        scan: &'a ContainerScan<'a>,
-        breps: &'a [&'a BrepFacts],
-        workers: usize,
-    ) -> (Vec<Result<ModelStream, CodecError>>, Option<PendingBeside>) {
-        if breps.len() == 1 && workers >= 2 {
-            let slots = [true, false];
-            let forks = ctx.fork_each_with(
-                cadmpeg_core::decode::ForkOptions {
-                    workers,
-                    max_inflight_weight: None,
-                },
-                &slots,
-                |&is_brep| if is_brep { 2 } else { 1 },
-                |local, &is_brep| {
-                    if is_brep {
-                        self.stream(local, scan, breps[0])
-                            .ok()
-                            .map(SingleBrepSlot::Stream)
-                    } else {
-                        decode_beside(local, scan, self.prereq_mode)
-                            .ok()
-                            .map(SingleBrepSlot::Beside)
-                    }
-                },
-            );
-            let mut iter = forks.into_iter();
-            if let (Some(stream_fork), Some(beside_fork)) = (iter.next(), iter.next()) {
-                if ctx.commit_fork(&stream_fork) {
-                    if let SingleBrepSlot::Stream(stream) = stream_fork.value {
-                        return (vec![Ok(stream)], Some(PendingBeside::Single(beside_fork)));
-                    }
-                }
-            }
-            return (vec![self.stream(ctx, scan, breps[0])], None);
-        }
-        let (forks, pending) = ctx.fork_each_with_beside(
-            cadmpeg_core::decode::ForkOptions {
-                workers,
-                max_inflight_weight: None,
-            },
-            breps,
-            |candidate| candidate.uncompressed_len,
-            |local, candidate| self.stream(local, scan, candidate).ok(),
-            Some(|local: &DecodeContext<'_>| decode_beside(local, scan, self.prereq_mode).ok()),
-        );
-        let mut streams = forks
-            .into_iter()
-            .map_while(|fork| ctx.commit_fork(&fork).then_some(Ok(fork.value)))
-            .collect::<Vec<_>>();
-        let done = streams.len();
-        let remaining = &breps[done..];
-        for candidate in remaining {
-            streams.push(self.stream(ctx, scan, candidate));
-        }
-        (
-            streams,
-            if remaining.is_empty() {
-                pending.map(PendingBeside::Direct)
-            } else {
-                None
-            },
-        )
     }
 
     fn stream(
@@ -6456,7 +6377,7 @@ fn build_geometry_ir(
     }
     let mut ir = CadIr::empty();
     let (source_attributes, tolerances) =
-        source_attributes_and_tolerances(scan, Some(primary_model_brep))?;
+        source_attributes_and_tolerances(scan, Some(primary_model_brep));
     ir.tolerances = tolerances;
     let Brep {
         asm,
@@ -6503,35 +6424,10 @@ fn build_geometry_ir(
     Ok((ir, source_attributes, native, remainder))
 }
 
-const MIN_ANALYTIC_LINEAR_TOLERANCE_MM: f64 = 1.0e-7;
-
-fn admit_kernel_tolerances(
-    resabs: Option<f64>,
-    resnor: Option<f64>,
-) -> Result<Tolerances, CodecError> {
-    let mut tolerances = Tolerances::default();
-    if let Some(linear) =
-        resabs.and_then(|value| cadmpeg_ir::scalar::PositiveLength::new(value * 10.0))
-    {
-        if linear.get() < MIN_ANALYTIC_LINEAR_TOLERANCE_MM {
-            return Err(CodecError::NotImplemented(format!(
-                "kernel header resabs {} mm is below the analytic linear \
-                 tolerance floor {MIN_ANALYTIC_LINEAR_TOLERANCE_MM} mm",
-                linear.get()
-            )));
-        }
-        tolerances.linear = linear;
-    }
-    if let Some(angular) = resnor.and_then(cadmpeg_ir::scalar::PositiveAngle::new) {
-        tolerances.angular = angular;
-    }
-    Ok(tolerances)
-}
-
 fn source_attributes_and_tolerances(
     scan: &ContainerScan,
     brep: Option<&BrepFacts>,
-) -> Result<(std::collections::BTreeMap<String, String>, Tolerances), CodecError> {
+) -> (std::collections::BTreeMap<String, String>, Tolerances) {
     let mut attributes = std::collections::BTreeMap::new();
     if let Some(folder) = scan.design_asset_folder() {
         {
@@ -6568,18 +6464,22 @@ fn source_attributes_and_tolerances(
                     attributes.insert("save_date".to_owned(), copy);
                 }
             }
-            tolerances = admit_kernel_tolerances(h.linear, h.angular)?;
+            h.state_tolerances(&mut tolerances);
         }
     }
 
-    Ok((attributes, tolerances))
+    (attributes, tolerances)
 }
 
-fn kernel_loss(loss: &AsmLoss<'_>) -> Option<cadmpeg_ir::report::loss::LossNote> {
+fn kernel_loss(loss: &AsmLoss<'_>) -> cadmpeg_ir::report::loss::LossNote {
     let (code, message) = match loss {
-        AsmLoss::RecordRetained(
-            RetainedKind::Vertex | RetainedKind::Shell | RetainedKind::Unnamed,
-        ) => (F3dLossCode::SolvedRecordUntyped, format!("{loss}.")),
+        AsmLoss::RecordRetained(_)
+        | AsmLoss::SurfaceCacheUntyped { .. }
+        | AsmLoss::SurfaceFieldsUnprojected { .. }
+        | AsmLoss::UseCurveIntervalInvalid { .. }
+        | AsmLoss::TolerantCoedgeExtensionUnsettled { .. }
+        | AsmLoss::TolerantCoedgeExtensionTailUnread { .. }
+        | AsmLoss::RecordsUnread(_) => (F3dLossCode::SolvedRecordUntyped, format!("{loss}.")),
         AsmLoss::FaceBoundaryUnstated(_) => (
             F3dLossCode::TopologyFaceBoundaryUnstated,
             format!("ASM {loss}"),
@@ -6627,15 +6527,12 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> Option<cadmpeg_ir::report::loss::LossNote>
                 "{curves} helix curve record(s) store the zero vector as the axis; each curve keeps its stored center, major, minor and pitch vectors, apex factor and interval, and its axis is stated as the unit vector of the stored major x minor."
             ),
         ),
-        AsmLoss::RecordRetained(RetainedKind::Edge | RetainedKind::Carrier)
-        | AsmLoss::SurfaceCacheUntyped { .. }
-        | AsmLoss::SurfaceFieldsUnprojected { .. }
-        | AsmLoss::UseCurveIntervalInvalid { .. }
-        | AsmLoss::TolerantCoedgeExtensionUnsettled { .. }
-        | AsmLoss::TolerantCoedgeExtensionTailUnread { .. }
-        | AsmLoss::RecordsUnread { .. } => return None,
+        AsmLoss::UnmappedSupportChart { .. } => (
+            F3dLossCode::ProceduralSupportChartUnresolved,
+            loss.to_string(),
+        ),
     };
-    Some(code.note(message))
+    code.note(message)
 }
 
 /// The loss of the Design-referenced BREP `blobs` that the decoder does not
@@ -6707,18 +6604,7 @@ fn geometry_losses(decoded: &Brep) -> Vec<cadmpeg_ir::report::loss::LossNote> {
             ),
         );
     }
-    losses.extend(decoded.asm.losses().iter().filter_map(kernel_loss));
-    if s.other_records() > 0 {
-        push_loss_vec(
-            &mut losses,
-            F3dLossCode::SolvedRecordUntyped,
-            format_args!(
-                "{} solved-record application/refinement record(s) were not transferred: {}.",
-                s.other_records(),
-                KindCounts(&s.other_record_kinds)
-            ),
-        );
-    }
+    losses.extend(settle_losses(decoded.asm.losses(), &[], kernel_loss));
     push_loss_vec(
         &mut losses,
         F3dLossCode::MaterialNotTransferred,
@@ -6737,6 +6623,7 @@ struct MetadataIr {
 }
 
 fn append_metadata_unknown(
+    scan: &ContainerScan<'_>,
     unknowns: &mut Vec<UnknownRecord>,
     brep: &BrepFacts,
 ) -> Result<(), CodecError> {
@@ -6748,7 +6635,14 @@ fn append_metadata_unknown(
             "F3D BREP name cannot form an unknown-record identity: {error}"
         ))
     })?;
-    let digest = brep.sha256.as_str().to_owned();
+    let digest = match &brep.sha256 {
+        Some(sha) => sha.as_str().to_owned(),
+        None => scan.with_entry_bytes(&brep.name, |bytes| {
+            Ok(cadmpeg_ir::hash::digest::Sha256Digest::digest(bytes)
+                .as_str()
+                .to_owned())
+        })?,
+    };
     unknowns.push(UnknownRecord::unavailable(
         id,
         0,
@@ -6764,10 +6658,10 @@ fn build_metadata_ir(scan: &ContainerScan) -> Result<MetadataIr, CodecError> {
     let mut unknowns = Vec::new();
 
     let brep = container::select_fallback_brep(scan);
-    let (attributes, tolerances) = source_attributes_and_tolerances(scan, brep)?;
+    let (attributes, tolerances) = source_attributes_and_tolerances(scan, brep);
     ir.tolerances = tolerances;
     if let Some(brep) = brep {
-        append_metadata_unknown(&mut unknowns, brep)?;
+        append_metadata_unknown(scan, &mut unknowns, brep)?;
     }
 
     Ok(MetadataIr {

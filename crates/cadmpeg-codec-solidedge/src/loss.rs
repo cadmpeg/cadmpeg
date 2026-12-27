@@ -11,6 +11,7 @@ cadmpeg_ir::loss_codes! {
 pub(crate) enum SolidEdgeLossCode {
     ContainerNoncanonical,
     ContainerClusterTableAssumed,
+    ContainerStreamsUndecoded,
     DrawingSheetFramingAssumed,
     DrawingSheetReferenceUnresolved,
     DrawingSheetPrefixUnread,
@@ -247,6 +248,7 @@ pub(crate) enum SolidEdgeLossCode {
     DisplayMeshVertexColorUnread,
     DisplayMeshFaceUnbound,
     DisplayMeshSizeOverstated,
+    FeatureEdgeStopAssumed,
     FeatureNotAppliedAssumed,
 }
 }
@@ -386,6 +388,10 @@ impl SolidEdgeLossCode {
                 "container.cluster-table-assumed",
                 LossTaxonomy::DecodeDiagnostic,
             ),
+            Self::ContainerStreamsUndecoded => (
+                "container.streams-undecoded",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
             Self::FamilyReplacementAssumed => {
                 ("family.replacement-assumed", LossTaxonomy::DecodeDiagnostic)
             }
@@ -487,10 +493,12 @@ impl SolidEdgeLossCode {
                 ("sketch.relation-disagrees", LossTaxonomy::DecodeDiagnostic)
             }
             Self::SketchDimensionDrivingAssumed => (
-                "sketch.dimension-driving-assumed", LossTaxonomy::DecodeDiagnostic,
+                "sketch.dimension-driving-assumed",
+                LossTaxonomy::DecodeDiagnostic,
             ),
             Self::SketchDimensionFormulaUnread => (
-                "sketch.dimension-formula-unread", LossTaxonomy::RecordNotTyped,
+                "sketch.dimension-formula-unread",
+                LossTaxonomy::RecordNotTyped,
             ),
             Self::FeatureFolderNameUnread => (
                 "feature.folder-name-unread",
@@ -1042,6 +1050,9 @@ impl SolidEdgeLossCode {
                 "display.mesh-size-overstated",
                 LossTaxonomy::DecodeDiagnostic,
             ),
+            Self::FeatureEdgeStopAssumed => {
+                ("feature.edge-stop-assumed", LossTaxonomy::DecodeDiagnostic)
+            }
             Self::FeatureNotAppliedAssumed => (
                 "feature.not-applied-assumed",
                 LossTaxonomy::DecodeDiagnostic,

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Rectangular-pattern operands and bounded neutral projection.
 
+use super::result::FeatureResult;
 use super::{
-    charge_history_feature, history, history_feature_id, length_reference, resolve_property,
-    result::FeatureResult, result_from_collection, PmDcFeatureProperty, PmDcFeaturePropertyKind,
-    PmDcPatternFamily, PmDcPatternFeature, ProjectionIndex, WORK_AXIS_TYPE,
+    charge_history_feature, history, length_reference, resolve_property, result_from_collection,
+    PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcPatternFamily, PmDcPatternFeature,
+    ProjectionIndex,
 };
 use crate::layout::{
     pm_dc_content_header as header, pm_dc_content_header_v28 as header_v28,
@@ -17,7 +18,9 @@ use crate::layout::{
 };
 use crate::pmdc::{content_header, state_content_header};
 use crate::reader::Cursor;
+use crate::record_identity::history_feature_id;
 use crate::record_identity::{Located, RecordPayload, RecordTypeId};
+use crate::sketch::spatial::WORK_AXIS_TYPE;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Vector3;
@@ -134,11 +137,7 @@ impl Operands {
             let key = (record.token.as_str().to_owned(), record.ordinal);
             operands.lengths.insert(key.clone(), record.payload_len());
             let type_id = hex_type(&record.type_id);
-            operands
-                .raw
-                .entry(key)
-                .and_modify(|value| *value = None)
-                .or_insert(type_id);
+            cadmpeg_core::decode::insert_unique_with(&mut operands.raw, key, || type_id);
         }
         for record in records {
             let key = (
@@ -153,11 +152,7 @@ impl Operands {
             } else {
                 None
             };
-            operands
-                .records
-                .entry(key)
-                .and_modify(|value| *value = None)
-                .or_insert(value);
+            cadmpeg_core::decode::insert_unique_with(&mut operands.records, key, || value);
         }
         operands
     }
@@ -172,10 +167,7 @@ impl Operands {
     }
 
     pub(super) fn note_record(&mut self, token: &str, ordinal: u32, type_id: [u8; 16]) {
-        self.raw
-            .entry((token.to_owned(), ordinal))
-            .and_modify(|value| *value = None)
-            .or_insert(Some(type_id));
+        cadmpeg_core::decode::insert_unique(&mut self.raw, (token.to_owned(), ordinal), type_id);
     }
 
     fn resolves(&self, token: &str, reference: crate::pmdc::PmDcReference) -> bool {
@@ -208,14 +200,11 @@ impl Operands {
         };
         ctx.charge_entities(1, "admit Inventor pattern count binding")?;
         let parameter = parameter.record_ordinal().map(|_| parameter);
-        match self.count_bindings.entry((token.to_owned(), ordinal)) {
-            std::collections::hash_map::Entry::Vacant(entry) => {
-                entry.insert(parameter);
-            }
-            std::collections::hash_map::Entry::Occupied(mut entry) => {
-                entry.insert(None);
-            }
-        }
+        cadmpeg_core::decode::insert_unique_with(
+            &mut self.count_bindings,
+            (token.to_owned(), ordinal),
+            || parameter,
+        );
         Ok(())
     }
 
@@ -241,14 +230,11 @@ impl Operands {
             cadmpeg_core::decode::u64_from_index(source.window().len()),
         );
         ctx.charge_entities(1, "admit Inventor rectangular-pattern operand")?;
-        match self.records.entry((token.to_owned(), ordinal)) {
-            std::collections::hash_map::Entry::Vacant(entry) => {
-                entry.insert(Some(operand));
-            }
-            std::collections::hash_map::Entry::Occupied(mut entry) => {
-                entry.insert(None);
-            }
-        }
+        cadmpeg_core::decode::insert_unique(
+            &mut self.records,
+            (token.to_owned(), ordinal),
+            operand,
+        );
         Ok(())
     }
 

@@ -5,9 +5,9 @@ use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{Expression, Neutral, Node};
 use cadmpeg_ir::design::parameter::ParameterDefinition;
 
-use crate::decode::ModelingGraphScope;
 use crate::formula::{transfer_parameters, FormulaTransfer};
 use crate::native::CatiaNative;
+use crate::object_graph::ModelingGraphScope;
 use crate::test_support::test_product::{
     definition, entity, length, linked_identity, plain, stream, tag, with_list, with_text,
     ProductRecord, DOCUMENT,

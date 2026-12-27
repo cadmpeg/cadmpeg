@@ -3119,15 +3119,11 @@
                 "source_settings": {},
                 "span": {
                   "end": {
-                    "kind": "amount",
-                    "value": {
-                      "kind": "literal",
-                      "value": 39.99999999999915
-                    }
+                    "kind": "through_all"
                   },
                   "kind": "between",
                   "start": {
-                    "kind": "at_origin"
+                    "kind": "through_all"
                   }
                 }
               }
@@ -17699,7 +17695,7 @@
     },
     "tolerances": {
       "angular": 1e-10,
-      "linear": 1e-6
+      "linear": 9.999999999999999e-6
     },
     "units": {
       "angle": "radian",
@@ -18235,7 +18231,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "15524784d551c6066a71a26852a33a9f205a4776fbf591135c8180005daa542f",
+    "content_digest": "cd786e7791536cea3835c240390aa74e3c2c3fe6d41f82d0dd785995864808c7",
     "decode_digest": "03c05ecf71888373235c49c01568f4930ee66ef907a791c00cfac59510b3e8c0",
     "file_digests": {},
     "retained_records": {

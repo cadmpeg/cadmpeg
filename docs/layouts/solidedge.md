@@ -705,7 +705,7 @@ Parsed by:
 
 ## `sketch_dim_header`
 
-Spec §5.5 · layout: byte offsets · size: 13 B
+Spec §5.5 · layout: byte offsets · size: 18 B
 
 Parsed by:
 - `crates/cadmpeg-codec-solidedge/src/sketches/relations/dimensions.rs`
@@ -715,11 +715,15 @@ Parsed by:
 | 8 | 1 | `kind` | `u8` | little | spec | \| 8 \| `u8` dimension kind \| |
 | 11 | 1 | `orientation` | `u8` | little | spec | \| 11 \| `u8` linear orientation flags |
 | 12 | 1 | `radial_flag` | `u8` | little | spec | \| 12 \| `u8` radial-difference flag |
+| 15 | 1 | `state` | `u8` | little | spec | \| 15 \| `u8` state flags; bit `0x01` is set for a driving dimension \| |
+| 17 | 1 | `measure` | `u8` | little | spec | \| 17 \| `u8` legacy measure flags; bit `0x01` selects an axis distance \| |
 
 Unstated regions:
 
 - `0..8` (8 B): The object frame (§3.1).
 - `9..11` (2 B): Header bytes between the kind byte and the linear orientation flags.
+- `13..15` (2 B): Header bytes before the dimension state.
+- `16..17` (1 B): Header byte before the legacy measure flags.
 
 Cross-checked against code:
 
@@ -741,6 +745,88 @@ Unstated regions:
 
 - `4..26` (22 B): Type code, curve parameter and sub-indices before the selector.
 - `30..38` (8 B): Trailing words in the operand entry.
+
+## `sketch_dim_legacy_counts`
+
+Spec §5.5 · layout: byte offsets · size: 116 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sketches/relations/dimensions.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 88 | 4 | `short` | `u32` | little | spec | The additional operand-count offsets are `112`, `92` and `88`. |
+| 92 | 4 | `compact` | `u32` | little | spec | The additional operand-count offsets are `112`, `92` and `88`. |
+| 112 | 4 | `standard` | `u32` | little | spec | The additional operand-count offsets are `112`, `92` and `88`. |
+
+Unstated regions:
+
+- `0..88` (88 B): Uninterpreted prefix bytes.
+- `96..112` (16 B): Uninterpreted prefix bytes.
+
+## `sketch_dim_legacy_operand`
+
+Spec §5.5 · layout: byte offsets · size: 38 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sketches/relations/dimensions.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `entity` | `u32` | little | spec | Each additional operand starts with a `u32` curve identifier at entry offset 0. |
+| 18 | 4 | `point_index` | `u32` | little | spec | A 38-byte legacy operand stores the point index at entry offset 18. |
+
+Unstated regions:
+
+- `4..18` (14 B): Uninterpreted bytes before the point index.
+- `22..38` (16 B): Uninterpreted operand bytes.
+
+## `sketch_dim_compact_operand`
+
+Spec §5.5 · layout: byte offsets · size: 30 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sketches/relations/dimensions.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `entity` | `u32` | little | spec | Each additional operand starts with a `u32` curve identifier at entry offset 0. |
+
+Unstated regions:
+
+- `4..30` (26 B): Uninterpreted operand bytes.
+
+## `sketch_dim_short_operand`
+
+Spec §5.5 · layout: byte offsets · size: 22 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sketches/relations/dimensions.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `entity` | `u32` | little | spec | Each additional operand starts with a `u32` curve identifier at entry offset 0. |
+
+Unstated regions:
+
+- `4..22` (18 B): Uninterpreted operand bytes.
+
+## `sketch_dim_after_operands`
+
+Spec §5.5 · layout: byte offsets · size: 24 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sketches/relations/dimensions.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 4 | `reference_line` | `u32` | little | spec | The `u32` eight bytes after that operand names a reference line, |
+| 16 | 8 | `value` | `f64` | little | spec | The value starts 16 bytes after the |
+
+Unstated regions:
+
+- `0..8` (8 B): Uninterpreted fields after the operand list.
+- `12..16` (4 B): Uninterpreted field before the measured value.
 
 ## `double_value`
 
@@ -1074,7 +1160,7 @@ Unstated regions:
 Spec §9.1 · layout: byte offsets · size: 20 B
 
 Parsed by:
-- `crates/cadmpeg-codec-solidedge/src/assembly/collection.rs`
+- `crates/cadmpeg-codec-solidedge/src/collection.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -3901,7 +3987,7 @@ Parsed by:
 Spec §4.2 · layout: byte offsets · size: 48 B
 
 Parsed by:
-- `crates/cadmpeg-codec-solidedge/src/features/part_groups.rs`
+- `crates/cadmpeg-codec-solidedge/src/part_groups.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -3919,7 +4005,7 @@ Unstated regions:
 Spec §4.2 · layout: byte offsets · size: 104 B
 
 Parsed by:
-- `crates/cadmpeg-codec-solidedge/src/features/part_groups.rs`
+- `crates/cadmpeg-codec-solidedge/src/part_groups.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |

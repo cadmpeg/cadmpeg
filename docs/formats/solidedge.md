@@ -1346,6 +1346,7 @@ values keep the dimension unread.
 
 The additional operand-count offsets are `112`, `92` and `88`.
 The shorter operand widths are 30 bytes at count offset 92 and 22 bytes at count offset 88.
+Each additional operand starts with a `u32` curve identifier at entry offset 0.
 A 38-byte legacy operand stores the point index at entry offset 18.
 Index `0` selects a line start, circle centre, arc centre or point; index `1`
 selects a line end or arc start; index `2` selects a line midpoint or arc end.
@@ -1586,6 +1587,10 @@ When a profile has points on both sides of the axis, the decoder assumes
 positive rotation for side `2` and negative rotation for side `1`, and charges
 `feature.revolve-sense-assumed`. A partial turn with such a profile stays
 unresolved. An edit from a full turn to a partial turn requires a side choice.
+A spline with poles on both sides of the axis can lie on one side of it. The
+decoder then reads the side from the other curves of the profile and charges
+`feature.revolve-sense-assumed`. Where no other curve lies off the axis, the
+rules for a profile on both sides apply.
 
 Extent kind `72` ends at a key point. Its slot at name-end + 184 names a
 `CLSID_JMKeyPointExtent` object of 360 or 368 bytes. The object stores:
@@ -1962,6 +1967,26 @@ Its object identifiers after the end of its function name are:
 72 bytes after the name. A round of the three edges that meet at one corner
 holds three sets of kind `1`, one for each edge, each with its own radius.
 
+The face that a round makes continues past the end of a stored edge. Where it
+leaves the body, the round ends. Where it does not leave the body, the round
+changes the next tangent edge too, except in one save (DR-5238). For an arc and
+the straight edges that are tangent to it, the saves show:
+
+| Corner | Stored edge | Tangent edge | Changed |
+| --- | --- | --- | --- |
+| convex | straight | arc | no |
+| convex | arc | straight | yes |
+| concave | straight | arc | yes |
+| concave | arc | straight | no |
+
+The proxies do not store the changed edges, and they do not state on which side
+of an edge the body is. When every stored edge reads and each end of every
+curved edge of the round meets another stored edge, the decoder states the
+stored edges as a selection with propagation off. When a straight edge of this
+selection has an end that meets no other stored edge, the decoder assumes that
+no concave corner follows and charges `feature.edge-stop-assumed`. In all other
+cases it does not state the propagation.
+
 A radius slot can name a `Double Value Object` in place of a `CLSID_JDim`. The
 decoder reads its value (§6.1) as the constant radius of the set in metres and
 charges `feature.round-radius-assumed`. A value that is not a positive length
@@ -1996,6 +2021,15 @@ The table gives the offsets of a chamfer with one edge set. A chamfer of type
 offset 128, and the first setback is at offset 136 + 20·n. The count `n` is
 the number of consecutive proxy identifiers. A chamfer of another type with
 several edge sets stays unresolved (DR-5237).
+
+The face of a chamfer continues past the end of a stored edge, but a chamfer
+does not change a tangent edge that is not stored. Solid Edge refuses a chamfer
+of only an arc of a convex corner between straight edges, and also a chamfer of
+the arc and one of the two straight edges. When every stored edge of a chamfer
+reads, the decoder states its edges as a selection with propagation off, except
+that the edges of a `SEGetSmoothEdgeSeq` selector keep the tangent-connected
+selection of §7.6. When a stored edge does not read, the selection states no
+propagation.
 
 Chamfer type `41` has one setback on both faces. Type `43` has two setbacks;
 the first setback is on the reference face. Type `42` has a setback on the
@@ -4801,7 +4835,7 @@ thickness side. The start of the walk is read in this way:
   the other members.
 - When the profile has one member, the walk follows its stored direction.
 - When the first listed member has a neighbour at each end, the walk goes
-  towards the neighbour that is listed first.
+  towards the stored start of that member, matching §6.2.
 
 The decoder charges `sheet-metal.contour-thickness-assumed` for each stated
 thickness side. It charges the code also when the slot at offset 96 does not
@@ -4981,9 +5015,10 @@ then zero or more counted blocks, then closing byte `0xED`. A word other than
 The decoder emits a face or body style as a neutral appearance only when a
 body, face, triangle-group, or `DefaultStyles` fallback binding uses it. Each
 emitted appearance carries its name, its diffuse RGB colour and opacity
-`1.0 - transparency`, and the four scalar properties (`shininess`,
-`transparency`, `reflectivity`, `refraction`). View styles are not emitted as
-surface appearances.
+`1.0 - transparency`, the four scalar properties (`shininess`, `transparency`,
+`reflectivity`, `refraction`), and the remaining RGBA channels (`ambient.*`,
+`specular.*`, `secondary.*`, `emission.*`, each with `.r`, `.g`, `.b`, `.a`).
+View styles are not emitted as surface appearances.
 
 `Display/Styles/DefaultStyles` is 12 bytes (`default_styles`): little-endian
 `u32 1`, `u32` model style key, and `u32` construction style key. When a body

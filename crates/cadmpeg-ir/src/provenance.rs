@@ -37,7 +37,15 @@ pub enum SourceGeometryRole {
 /// native object identifier, not an IR arena identifier. `instance_path`
 /// contains native instance identifiers in outermost-to-innermost order; an
 /// empty path means that the object is not nested in an instance.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    cadmpeg_derive::StructuralOrd,
+    cadmpeg_derive::New,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SourceObjectAssociation {

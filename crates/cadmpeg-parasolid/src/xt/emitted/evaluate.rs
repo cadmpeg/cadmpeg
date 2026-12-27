@@ -355,9 +355,12 @@ pub(super) fn local_nurbs_surface_foot(
             project_axis(v_periodic, v_start, v_end, v),
         )
     };
-    let fetch_jet = |uv: (f64, f64), span_hint: &mut Option<[usize; 2]>| {
+    let mut patch = cadmpeg_ir::eval::NurbsSurfaceSpanPatch::new(nurbs);
+    let fetch_jet = |uv: (f64, f64),
+                     span_hint: &mut Option<[usize; 2]>,
+                     patch: &mut cadmpeg_ir::eval::NurbsSurfaceSpanPatch<'_>| {
         let Some(jet) = cadmpeg_ir::eval::finite_or_refusal(
-            cadmpeg_ir::eval::nurbs_surface_foot_jet_with_hint(ctx, nurbs, uv.0, uv.1, span_hint),
+            cadmpeg_ir::eval::nurbs_surface_foot_jet_with_patch(ctx, patch, uv.0, uv.1, span_hint),
         )?
         else {
             return Ok::<_, CodecError>(None);
@@ -399,14 +402,14 @@ pub(super) fn local_nurbs_surface_foot(
         let want_second = use_second && (!near_settled || force_second);
         force_second = false;
         let (mut p, mut du, mut dv, mut second) = if want_second {
-            let Some(jet) = fetch_jet(uv, span_hint)? else {
+            let Some(jet) = fetch_jet(uv, span_hint, &mut patch)? else {
                 return Ok(None);
             };
             jet
         } else {
             let Some(partials) = cadmpeg_ir::eval::finite_or_refusal(
-                cadmpeg_ir::eval::nurbs_surface_partials_with_hint(
-                    ctx, nurbs, uv.0, uv.1, span_hint,
+                cadmpeg_ir::eval::nurbs_surface_partials_with_patch(
+                    ctx, &mut patch, uv.0, uv.1, span_hint,
                 ),
             )?
             else {
@@ -447,7 +450,7 @@ pub(super) fn local_nurbs_surface_foot(
         if !want_second && (off_surface || gn_stalled) {
             use_second = true;
             if iter == 0 || gn_stalled {
-                let Some((jp, jdu, jdv, jsecond)) = fetch_jet(uv, span_hint)? else {
+                let Some((jp, jdu, jdv, jsecond)) = fetch_jet(uv, span_hint, &mut patch)? else {
                     return Ok(None);
                 };
                 p = jp;

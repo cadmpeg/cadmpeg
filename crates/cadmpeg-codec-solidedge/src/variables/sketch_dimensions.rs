@@ -5,8 +5,8 @@ use cadmpeg_ir::design::options::NativeOption;
 
 use super::{
     build_formula_expression, build_literal_expression, collect_formulas, constraint_member,
-    features_in_scope, parameter_id, parse_assoc_relation, same_value, sketch_profiles_in_scope, BoundParam,
-    ReadValue, ASSOC_AFTER_SIG_LEN, ASSOC_RELATION_CLASS,
+    features_in_scope, parameter_id, parse_assoc_relation, same_value, sketch_profiles_in_scope,
+    BoundParam, ReadValue, ASSOC_AFTER_SIG_LEN, ASSOC_RELATION_CLASS,
 };
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
@@ -72,7 +72,11 @@ pub(super) fn project(
         let Some((value, quantity)) = value else {
             continue;
         };
-        let Some(sketch) = ir.design.sketches.iter().find(|sketch| sketch.id == constraint.sketch)
+        let Some(sketch) = ir
+            .design
+            .sketches
+            .iter()
+            .find(|sketch| sketch.id == constraint.sketch)
         else {
             continue;
         };
@@ -88,9 +92,10 @@ pub(super) fn project(
     }
     let mut ignored = Vec::new();
     let (formulas, external) = collect_formulas(ctx, cluster, types, &mut ignored);
-    for object in cluster.objects().filter(|object| {
-        types.class_name(object.form, object.flags) == Some(ASSOC_RELATION_CLASS)
-    }) {
+    for object in cluster
+        .objects()
+        .filter(|object| types.class_name(object.form, object.flags) == Some(ASSOC_RELATION_CLASS))
+    {
         if parse_assoc_relation(ctx, object.bytes).is_ok() {
             continue;
         }
@@ -99,12 +104,16 @@ pub(super) fn project(
             .and_then(|length| assoc_relation_header::LEN.checked_add(length))
             .and_then(|end| end.checked_add(ASSOC_AFTER_SIG_LEN))
             .and_then(|port| {
-                View::u32_le_at(object.bytes, port.checked_add(assoc_relation_port::OBJECT_ID)?)
+                View::u32_le_at(
+                    object.bytes,
+                    port.checked_add(assoc_relation_port::OBJECT_ID)?,
+                )
             });
         if output.is_some_and(|output| measured.contains_key(&output)) {
-            losses.push(SolidEdgeLossCode::SketchDimensionFormulaUnread.note(
-                "a sketch dimension formula record does not read",
-            ));
+            losses.push(
+                SolidEdgeLossCode::SketchDimensionFormulaUnread
+                    .note("a sketch dimension formula record does not read"),
+            );
         }
     }
     let mut by_oid = BTreeMap::new();
@@ -123,24 +132,33 @@ pub(super) fn project(
         if parameter.id != parameter_id(member) {
             continue;
         }
-        by_oid.insert(member, BoundParam {
-            id: parameter.id.clone(),
-            kind: parameter.kind.clone(),
-            value: match &parameter.value {
-                Some(ParameterValue::Number(value)) => Some(value.get()),
-                _ => None,
+        by_oid.insert(
+            member,
+            BoundParam {
+                id: parameter.id.clone(),
+                kind: parameter.kind.clone(),
+                value: match &parameter.value {
+                    Some(ParameterValue::Number(value)) => Some(value.get()),
+                    _ => None,
+                },
             },
-        });
+        );
     }
     let mut required: BTreeSet<u32> = measured
         .iter()
         .filter(|(member, value)| {
-            value.driven || formulas.contains_key(*member)
-                || external.contains_key(*member) || by_oid.contains_key(*member)
+            value.driven
+                || formulas.contains_key(*member)
+                || external.contains_key(*member)
+                || by_oid.contains_key(*member)
         })
         .map(|(member, _)| *member)
         .collect();
-    let mut pending: Vec<u32> = required.iter().copied().chain(by_oid.keys().copied()).collect();
+    let mut pending: Vec<u32> = required
+        .iter()
+        .copied()
+        .chain(by_oid.keys().copied())
+        .collect();
     let mut visited = BTreeSet::new();
     while let Some(member) = pending.pop() {
         if !visited.insert(member) {
@@ -158,16 +176,19 @@ pub(super) fn project(
         let Some(value) = measured.get(member) else {
             continue;
         };
-        by_oid.entry(*member).and_modify(|parameter| {
-            if parameter.kind.is_none() || parameter.value.is_none() || value.driven {
-                parameter.kind = Some(ValueKind::Quantity(value.quantity));
-                parameter.value = Some(value.value);
-            }
-        }).or_insert_with(|| BoundParam {
-            id: parameter_id(*member),
-            kind: Some(ValueKind::Quantity(value.quantity)),
-            value: Some(value.value),
-        });
+        by_oid
+            .entry(*member)
+            .and_modify(|parameter| {
+                if parameter.kind.is_none() || parameter.value.is_none() || value.driven {
+                    parameter.kind = Some(ValueKind::Quantity(value.quantity));
+                    parameter.value = Some(value.value);
+                }
+            })
+            .or_insert_with(|| BoundParam {
+                id: parameter_id(*member),
+                kind: Some(ValueKind::Quantity(value.quantity)),
+                value: Some(value.value),
+            });
     }
     let Some(dialect) = NonBlankString::new("solidedge").map(ExpressionDialect::Native) else {
         return Ok(());
@@ -184,19 +205,29 @@ pub(super) fn project(
         let Some(formula) = formula else {
             continue;
         };
-        if formula.inputs.iter().all(|input| by_oid.contains_key(input)) {
+        if formula
+            .inputs
+            .iter()
+            .all(|input| by_oid.contains_key(input))
+        {
             let mut formula_losses = Vec::new();
             parameter.definition = ParameterDefinition::Expression(build_formula_expression(
-                formula, &by_oid, parameter.kind.as_ref(), &dialect, &mut formula_losses,
+                formula,
+                &by_oid,
+                parameter.kind.as_ref(),
+                &dialect,
+                &mut formula_losses,
             ));
             if formula_losses.is_empty() {
                 continue;
             }
         }
-        losses.push(SolidEdgeLossCode::SketchDimensionFormulaUnread.note(format!(
+        losses.push(
+            SolidEdgeLossCode::SketchDimensionFormulaUnread.note(format!(
             "the formula of variable {:#x} reads a sketch dimension and is not fully transferred",
             formula.output,
-        )));
+        )),
+        );
     }
     for member in &required {
         let Some(measured) = measured.get(member) else {
@@ -212,10 +243,18 @@ pub(super) fn project(
         let mut unread = external.contains_key(member);
         if !measured.driven {
             if let Some(formula) = formulas.get(member) {
-                if formula.inputs.iter().all(|input| by_oid.contains_key(input)) {
+                if formula
+                    .inputs
+                    .iter()
+                    .all(|input| by_oid.contains_key(input))
+                {
                     let mut formula_losses = Vec::new();
                     expression = build_formula_expression(
-                        formula, &by_oid, read.kind.as_ref(), &dialect, &mut formula_losses,
+                        formula,
+                        &by_oid,
+                        read.kind.as_ref(),
+                        &dialect,
+                        &mut formula_losses,
                     );
                     unread |= !formula_losses.is_empty();
                 } else {
@@ -224,14 +263,19 @@ pub(super) fn project(
             }
         }
         if unread {
-            losses.push(SolidEdgeLossCode::SketchDimensionFormulaUnread.note(format!(
-                "the formula of sketch dimension {member:#x} is not fully transferred; \
+            losses.push(
+                SolidEdgeLossCode::SketchDimensionFormulaUnread.note(format!(
+                    "the formula of sketch dimension {member:#x} is not fully transferred; \
                  its stored value is kept"
-            )));
+                )),
+            );
         }
-        if let Some(parameter) = ir.design.parameters.iter_mut().find(|parameter| {
-            parameter.scope == *definition && parameter.id == id
-        }) {
+        if let Some(parameter) = ir
+            .design
+            .parameters
+            .iter_mut()
+            .find(|parameter| parameter.scope == *definition && parameter.id == id)
+        {
             parameter.owner = Some(ParameterOwner::Feature(measured.owner.clone()));
             if measured.driven {
                 parameter.definition = ParameterDefinition::Driven;
@@ -240,13 +284,21 @@ pub(super) fn project(
             } else if parameter.value.is_none() || parameter.kind.is_none() {
                 parameter.kind = read.kind;
                 parameter.value = FiniteReal::new(measured.value).map(ParameterValue::Number);
-                if !formulas.contains_key(member) || formulas.get(member).is_some_and(|formula| {
-                    formula.inputs.iter().all(|input| by_oid.contains_key(input))
-                }) {
+                if !formulas.contains_key(member)
+                    || formulas.get(member).is_some_and(|formula| {
+                        formula
+                            .inputs
+                            .iter()
+                            .all(|input| by_oid.contains_key(input))
+                    })
+                {
                     parameter.definition = ParameterDefinition::Expression(expression);
                 }
             } else if formulas.get(member).is_some_and(|formula| {
-                formula.inputs.iter().all(|input| by_oid.contains_key(input))
+                formula
+                    .inputs
+                    .iter()
+                    .all(|input| by_oid.contains_key(input))
             }) {
                 parameter.definition = ParameterDefinition::Expression(expression);
             }
@@ -277,8 +329,8 @@ pub(super) fn project(
         });
     }
     for constraint in &mut ir.design.sketch_constraints {
-        let Some(member) = constraint_member(constraint, &scope)
-            .filter(|member| required.contains(member))
+        let Some(member) =
+            constraint_member(constraint, &scope).filter(|member| required.contains(member))
         else {
             continue;
         };

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The compiled format registry.
 
+use cadmpeg_core::scan::{DesignScan, ScanBudget, StopReason};
 use cadmpeg_ir::codec::write::{CadirEncoder, Encoder};
 use cadmpeg_ir::codec::{Codec, FormatId};
 
-use crate::{ForcedInput, Format};
+use crate::Format;
 
 type DecoderConstructor = fn() -> Box<dyn Codec>;
 type EncoderConstructor = fn() -> Box<dyn Encoder>;
@@ -41,7 +42,10 @@ type ScanConstructor = fn(
     feature = "prc",
     feature = "rvt",
     feature = "jt",
-    feature = "dwg"
+    feature = "dwg",
+    feature = "zw3d",
+    feature = "plasticity",
+    feature = "dgn"
 ))]
 macro_rules! scan_backend {
     (F3D) => {
@@ -51,6 +55,27 @@ macro_rules! scan_backend {
         None
     };
 }
+
+/// Explicit input selection that bypasses content detection.
+#[derive(Debug, Clone, Copy)]
+pub enum ForcedInput {
+    /// Force the registered native codec witnessed by this descriptor.
+    Codec(&'static NativeDescriptor),
+    /// Force CADIR JSON parsing.
+    Cadir,
+}
+
+impl PartialEq for ForcedInput {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Codec(left), Self::Codec(right)) => std::ptr::eq(*left, *right),
+            (Self::Cadir, Self::Cadir) => true,
+            (Self::Codec(_), Self::Cadir) | (Self::Cadir, Self::Codec(_)) => false,
+        }
+    }
+}
+
+impl Eq for ForcedInput {}
 
 /// Opaque witness that a compiled format has a native decoder.
 #[derive(Debug, Clone, Copy)]
@@ -78,7 +103,7 @@ impl NativeDescriptor {
         if let Some(scan) = self.scanner {
             return scan(input, budget);
         }
-        crate::scan::no_design_scan(self.id.as_str(), budget)
+        no_design_scan(self.id.as_str(), budget)
     }
 }
 
@@ -116,7 +141,10 @@ pub(crate) enum FormatKind {
         feature = "prc",
         feature = "rvt",
         feature = "jt",
-        feature = "dwg"
+        feature = "dwg",
+        feature = "zw3d",
+        feature = "plasticity",
+        feature = "dgn"
     ))]
     Native(NativeDescriptor),
 }
@@ -198,7 +226,10 @@ impl FormatDescriptor {
                 feature = "prc",
                 feature = "rvt",
                 feature = "jt",
-                feature = "dwg"
+                feature = "dwg",
+                feature = "zw3d",
+                feature = "plasticity",
+                feature = "dgn"
             ))]
             FormatKind::Native(native) => native.id,
         }
@@ -237,7 +268,10 @@ impl FormatDescriptor {
                 feature = "prc",
                 feature = "rvt",
                 feature = "jt",
-                feature = "dwg"
+                feature = "dwg",
+                feature = "zw3d",
+                feature = "plasticity",
+                feature = "dgn"
             ))]
             FormatKind::Native(native) => native.input_extensions,
         }
@@ -274,7 +308,10 @@ impl FormatDescriptor {
                 feature = "prc",
                 feature = "rvt",
                 feature = "jt",
-                feature = "dwg"
+                feature = "dwg",
+                feature = "zw3d",
+                feature = "plasticity",
+                feature = "dgn"
             ))]
             FormatKind::Native(native) => ForcedInput::Codec(native),
         }
@@ -300,7 +337,10 @@ impl FormatDescriptor {
     feature = "prc",
     feature = "rvt",
     feature = "jt",
-    feature = "dwg"
+    feature = "dwg",
+    feature = "zw3d",
+    feature = "plasticity",
+    feature = "dgn"
 ))]
 macro_rules! reader {
     ($name:ident, $id:expr, $input_exts:expr, $decoder:expr) => {
@@ -429,6 +469,24 @@ reader!(JT, cadmpeg_ir::format_id!("jt"), &["jt"], || Box::new(
 reader!(DWG, cadmpeg_ir::format_id!("dwg"), &["dwg"], || {
     Box::new(cadmpeg_codec_dwg::DwgCodec)
 });
+#[cfg(feature = "zw3d")]
+reader!(
+    ZW3D,
+    cadmpeg_ir::format_id!("zw3d"),
+    &["z3", "z3prt", "z3asm"],
+    || Box::new(cadmpeg_codec_zw3d::Zw3dCodec)
+);
+#[cfg(feature = "plasticity")]
+reader!(
+    PLASTICITY,
+    cadmpeg_ir::format_id!("plasticity"),
+    &["plasticity"],
+    || { Box::new(cadmpeg_codec_plasticity::PlasticityCodec) }
+);
+#[cfg(feature = "dgn")]
+reader!(DGN, cadmpeg_ir::format_id!("dgn"), &["dgn"], || {
+    Box::new(cadmpeg_codec_dgn::DgnCodec)
+});
 #[cfg(feature = "inventor")]
 reader!(
     INVENTOR,
@@ -448,13 +506,19 @@ writable!(
     || Box::new(cadmpeg_codec_sldprt::SldprtCodec)
 );
 #[cfg(feature = "catia")]
-reader!(CATIA, cadmpeg_ir::format_id!("catia"), &["catpart"], || {
-    Box::new(cadmpeg_codec_catia::CatiaCodec)
-});
+reader!(
+    CATIA,
+    cadmpeg_ir::format_id!("catia"),
+    &["catpart", "catproduct", "catdrawing"],
+    || Box::new(cadmpeg_codec_catia::CatiaCodec)
+);
 #[cfg(feature = "creo")]
-reader!(CREO, cadmpeg_ir::format_id!("creo"), &["prt"], || Box::new(
-    cadmpeg_codec_creo::CreoCodec
-));
+reader!(
+    CREO,
+    cadmpeg_ir::format_id!("creo"),
+    &["prt", "asm", "drw"],
+    || Box::new(cadmpeg_codec_creo::CreoCodec)
+);
 #[cfg(feature = "nx")]
 reader!(NX, cadmpeg_ir::format_id!("nx"), &["prt"], || Box::new(
     cadmpeg_codec_nx::NxCodec
@@ -689,6 +753,12 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&FormatDescriptor] = &[
     &RVT,
     #[cfg(feature = "dwg")]
     &DWG,
+    #[cfg(feature = "zw3d")]
+    &ZW3D,
+    #[cfg(feature = "plasticity")]
+    &PLASTICITY,
+    #[cfg(feature = "dgn")]
+    &DGN,
     #[cfg(feature = "xt")]
     &XT,
     #[cfg(feature = "3dxml")]
@@ -742,6 +812,15 @@ pub fn input_names() -> Result<Vec<&'static str>, crate::registry::RegistryLoadE
         names.extend(crate::registry::format_words(descriptor.id().as_str())?);
     }
     Ok(names)
+}
+
+pub(crate) fn no_design_scan(format: &str, budget: &ScanBudget<'_>) -> DesignScan {
+    let mut scan = DesignScan::new(Some(format));
+    scan.finish(
+        budget,
+        Err(StopReason::Unsupported("reader has no design scan".into())),
+    );
+    scan
 }
 
 #[cfg(test)]

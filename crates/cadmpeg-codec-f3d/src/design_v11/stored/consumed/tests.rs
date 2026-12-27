@@ -5,6 +5,7 @@ use cadmpeg_ir::design::evaluation::{
     Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
 use cadmpeg_ir::design::ids::EvaluationId;
+use cadmpeg_ir::design::refs::Evaluated;
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::topology::{Body, BodyKind};
@@ -30,9 +31,9 @@ fn run(ir: &mut CadIr, scope: &Scope, pairs: &[(u64, &str)]) -> (Restated, Vec<L
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
     let mut held = PairBodies::new();
     for (suffix, key) in pairs {
-        held.entry((STREAM.to_owned(), *suffix))
-            .and_modify(|held| *held = None)
-            .or_insert_with(|| Some(body(key)));
+        cadmpeg_core::decode::insert_unique_with(&mut held, (STREAM.to_owned(), *suffix), || {
+            Some(body(key))
+        });
     }
     let mut found = Vec::new();
     let restated = restate(&ctx, ir, scope, &held, &mut found).unwrap();

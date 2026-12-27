@@ -473,7 +473,7 @@ fn registered_components<'a>(
 ) -> impl Iterator<Item = u64> + 'a {
     stream
         .strip_prefix("f3d:")
-        .and_then(cadmpeg_f3d_native::ids::decode_identity_key_component)
+        .and_then(cadmpeg_core::text::percent_decoded)
         .into_iter()
         .flat_map(move |entry| {
             types
@@ -486,6 +486,12 @@ fn registered_components<'a>(
         })
         .flat_map(|design_type| design_type.entities.values().copied())
 }
+
+// Every untyped, linked, and typed inline-GUID component binding carries a u32
+// length of 36 (`[36, 0, 0, 0]`): either the 36-char UTF-16 context UUID or the
+// 36-byte ASCII inline type GUID.
+static LEN36_FINDER: std::sync::LazyLock<memchr::memmem::Finder<'static>> =
+    std::sync::LazyLock::new(|| memchr::memmem::Finder::new(&[36, 0, 0, 0]));
 
 pub(crate) fn decode_component_naming_spaces(
     scan: &ContainerScan,
@@ -518,10 +524,7 @@ pub(crate) fn decode_component_naming_spaces(
             .map(|header| (header.offset, header.record_index))
             .collect::<Vec<_>>();
         let mut by_component = ComponentBindings::new();
-        // Every untyped, linked, and typed inline-GUID component binding
-        // carries a u32 length of 36 (`[36, 0, 0, 0]`): either the 36-char
-        // UTF-16 context UUID or the 36-byte ASCII inline type GUID.
-        let len36_offsets: Vec<usize> = memchr::memmem::find_iter(bytes, &[36, 0, 0, 0]).collect();
+        let len36_offsets: Vec<usize> = LEN36_FINDER.find_iter(bytes).collect();
         for reserved_len in COMPONENT_UUID_RESERVED_LENGTHS {
             let prefix_len = 1 + 8 + reserved_len;
             for &uuid_offset in &len36_offsets {
@@ -962,11 +965,13 @@ fn filter_unambiguous_design_primary_frames<'a>(
     mut frames: Vec<DesignPrimaryFrame<'a>>,
     meta: &crate::metastream::MetaStream,
 ) -> Vec<DesignPrimaryFrame<'a>> {
-    let mut registered = FastMap::<u64, usize>::default();
-    for entity_id in meta.types.iter().flat_map(|row| row.entities.values()) {
-        *registered.entry(*entity_id).or_default() += 1;
-    }
-    frames.retain(|frame| registered.get(&frame.entity_id) == Some(&1));
+    let registered: FastMap<_, _> =
+        cadmpeg_core::decode::unique_entries(meta.types.iter().flat_map(|row| {
+            row.entities
+                .values()
+                .map(move |&entity_id| (entity_id, row))
+        }));
+    frames.retain(|frame| registered.contains_key(&frame.entity_id));
     frames
 }
 
@@ -1351,7 +1356,7 @@ pub(crate) fn classify_origin_entity(
 ) -> OriginClassification {
     let Some(entry) = stream
         .strip_prefix("f3d:")
-        .and_then(cadmpeg_f3d_native::ids::decode_identity_key_component)
+        .and_then(cadmpeg_core::text::percent_decoded)
     else {
         return OriginClassification::Unknown;
     };
@@ -1440,7 +1445,7 @@ fn origin_run_entries(first: u64) -> Option<HashMap<u64, OriginEntity>> {
 pub(crate) fn sole_origin(types: &[SegmentType], stream: &str) -> HashMap<u64, OriginEntity> {
     let Some(entry) = stream
         .strip_prefix("f3d:")
-        .and_then(cadmpeg_f3d_native::ids::decode_identity_key_component)
+        .and_then(cadmpeg_core::text::percent_decoded)
     else {
         return HashMap::new();
     };
@@ -1465,7 +1470,7 @@ pub(crate) fn component_origins(
 ) -> HashMap<String, HashMap<u64, OriginEntity>> {
     let Some(entry) = stream
         .strip_prefix("f3d:")
-        .and_then(cadmpeg_f3d_native::ids::decode_identity_key_component)
+        .and_then(cadmpeg_core::text::percent_decoded)
     else {
         return HashMap::new();
     };
@@ -1542,7 +1547,7 @@ pub(crate) fn is_construction_axis_entity(
 fn has_origin_role(types: &[SegmentType], stream: &str, identity: u64, role: OriginRole) -> bool {
     stream
         .strip_prefix("f3d:")
-        .and_then(cadmpeg_f3d_native::ids::decode_identity_key_component)
+        .and_then(cadmpeg_core::text::percent_decoded)
         .is_some_and(|entry| {
             with_origin_summary(types, &entry, |summary| {
                 summary.roles.get(&identity) == Some(&role)
@@ -1565,37 +1570,20 @@ pub(super) fn stream_types_by_class_tag<'a>(
 }
 
 pub(crate) fn meta_scope_matches_bulk(scope: &str, bulk_entry_name: &str) -> bool {
-    let Some(prefix) = bulk_entry_name.strip_suffix("BulkStream.dat") else {
-        return false;
-    };
-    let Some(encoded) = scope
-        .strip_prefix("f3d:")
-        .and_then(|scope| scope.strip_suffix("MetaStream.dat"))
-    else {
-        return false;
-    };
-    let mut observed = encoded.bytes().peekable();
-    for character in prefix.chars() {
-        if character == '@' && observed.next_if_eq(&b'@').is_some() {
-            continue;
-        }
-        let mut buffer = [0; 4];
-        let bytes = character.encode_utf8(&mut buffer).as_bytes();
-        if cadmpeg_ir::ids::IdentityKeyTail::escapes(character) {
-            const HEX: &[u8; 16] = b"0123456789ABCDEF";
-            for byte in bytes {
-                if observed.next() != Some(b'%')
-                    || observed.next() != Some(HEX[usize::from(byte >> 4)])
-                    || observed.next() != Some(HEX[usize::from(byte & 0x0f)])
-                {
-                    return false;
-                }
-            }
-        } else if !bytes.iter().all(|byte| observed.next() == Some(*byte)) {
-            return false;
-        }
-    }
-    observed.next().is_none()
+    scope
+        .strip_prefix(cadmpeg_f3d_native::ids::SCHEME_PREFIX)
+        .is_some_and(|encoded| encoded_meta_matches_bulk(encoded, bulk_entry_name))
+}
+
+/// Whether `encoded`, the percent-encoded entry name of a `MetaStream.dat`,
+/// names the partner of `bulk_entry_name`.
+pub(crate) fn encoded_meta_matches_bulk(encoded: &str, bulk_entry_name: &str) -> bool {
+    encoded
+        .strip_suffix("MetaStream.dat")
+        .zip(bulk_entry_name.strip_suffix("BulkStream.dat"))
+        .is_some_and(|(encoded, prefix)| {
+            cadmpeg_f3d_native::ids::encoded_identity_key_component_matches(encoded, prefix)
+        })
 }
 
 pub(crate) fn local_reference(

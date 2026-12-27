@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::chunks::FramingError;
+use crate::class_wrapper::{
+    AttributeUserdata, AttributeUserdataDescriptor, ClassUserdata, UserdataDescriptor,
+};
 use crate::loss::RhinoLossCode;
-use crate::objects::AttributeUserdataDescriptor;
-use crate::objects::ClassUserdata;
-use crate::objects::UserdataDescriptor;
 use crate::objects::USER_STRING_LIST;
 use crate::presentation::first_user_string_records;
 use crate::presentation::legacy_rdk_material_instance_id;
@@ -29,7 +29,6 @@ use crate::wire::Uuid;
 use std::ops::Range;
 
 use crate::chunks::ArchiveVersion;
-use crate::objects::AttributeUserdata;
 
 fn assert_presentation_native_limit<T: serde::Serialize>(
     payload: &T,
@@ -612,7 +611,7 @@ fn legacy_rdk_payload(xml: &str, terminated: bool, suffix: &[u8]) -> Vec<u8> {
 
 fn legacy_rdk_descriptor(payload_range: Range<usize>) -> UserdataDescriptor {
     UserdataDescriptor::Known(ClassUserdata {
-        save_context: Some(crate::objects::UserdataSaveContext {
+        save_context: Some(crate::class_wrapper::UserdataSaveContext {
             last_saved_as_goo: false,
             archive_version: 5,
             writer_version: 0,

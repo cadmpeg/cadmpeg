@@ -13,7 +13,8 @@ use super::geometry::{
     point_vector, rational_four_arc_circle, straight_parameter_scale,
 };
 use super::records;
-use super::{decode_with_purpose, id, AsmBrep, DecodePurpose, FastSet, Reachable};
+use super::{decode_with_purpose, id, AsmBrep, DecodePurpose, Reachable};
+use crate::fast_hash::FastSet;
 use crate::ids::IdFormat;
 use crate::nurbs;
 use crate::sab::{Record, Token};
@@ -721,7 +722,7 @@ fn emit_attributes(
         brep,
         records,
         &view,
-        &super::FastMap::default(),
+        &crate::fast_hash::FastMap::default(),
         &mut reach,
         &mut IdCache::new(FORMAT, &view),
         FORMAT,
@@ -876,7 +877,7 @@ fn standard_attribute_chain_uses_forward_links_and_first_exact_color() {
             let index = i64::try_from(attribute.index).expect("index fits");
             (index, attribute)
         })
-        .collect::<super::FastMap<_, _>>();
+        .collect::<crate::fast_hash::FastMap<_, _>>();
 
     let (carrier, decoded) =
         attribute_chain_color_carrier(&entity, |index| by_index.get(&index).copied()).unwrap();
@@ -1229,7 +1230,7 @@ fn carrierless_edge_retains_raw_parameter_range_without_a_domain() {
     let by_index = records
         .iter()
         .map(|record| (i64::try_from(record.index).expect("index fits"), record))
-        .collect::<super::FastMap<_, _>>();
+        .collect::<crate::fast_hash::FastMap<_, _>>();
     let mut brep = AsmBrep::default();
     let reach = Reachable {
         edges: FastSet::from_iter([1]),
@@ -1263,7 +1264,7 @@ fn carrierless_edge_retains_raw_parameter_range_without_a_domain() {
 #[test]
 fn tolerant_edge_tail_admits_only_nonnegative_finite_source_tolerance() {
     for (source_tolerance, expected_tolerance, expected_tails) in [
-        (0.5, Some(0.5 * crate::nurbs::reader::LEN_TO_MM), 1),
+        (0.5, Some(0.5 * crate::units::LEN_TO_MM), 1),
         (-1.0, None, 0),
         (f64::NAN, None, 0),
     ] {
@@ -1294,7 +1295,7 @@ fn tolerant_edge_tail_admits_only_nonnegative_finite_source_tolerance() {
         let by_index = records
             .iter()
             .map(|record| (i64::try_from(record.index).expect("index fits"), record))
-            .collect::<super::FastMap<_, _>>();
+            .collect::<crate::fast_hash::FastMap<_, _>>();
         let reach = Reachable {
             edges: FastSet::from_iter([1]),
             vertices: FastSet::from_iter([2, 3]),

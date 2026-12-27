@@ -17269,7 +17269,7 @@
       "$ref": "#/$defs/Identity"
     },
     "EvaluationStatus": {
-      "description": "The status of stored solved values.",
+      "description": "The status of stored solved values, in order of severity.",
       "oneOf": [
         {
           "description": "The source does not flag the values.",
@@ -54061,6 +54061,34 @@
                 "relief",
                 "transition_form",
                 "transition_radius"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A bend child that joins its preceding wall to no edge and leaves the\nbody unchanged.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "unchanged_bend"
+            },
+            "value": {
+              "type": "object",
+              "properties": {
+                "plate": {
+                  "description": "The preceding wall.",
+                  "$ref": "#/$defs/FeatureId"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "plate"
               ]
             }
           },

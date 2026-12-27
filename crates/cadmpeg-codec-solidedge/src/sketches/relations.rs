@@ -17,15 +17,15 @@ use cadmpeg_ir::design::ops::sketch::{
     SketchEntity, SketchRelation,
 };
 use cadmpeg_ir::design::options::NativeOptions;
-use cadmpeg_ir::design::sketch_measure::Shape;
 use cadmpeg_ir::design::selection::PrincipalEntity;
+use cadmpeg_ir::design::sketch_measure::Shape;
 use cadmpeg_ir::ids::IdentityKey;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::units::FinitePoint2;
 
 use super::current_members::curve_ends;
 use super::KEYPOINT_CLASS;
-use crate::features::ListedIndex;
+use crate::feature_list::ListedIndex;
 use crate::layout::{align_2d, intersect_2d, keypoint_2d, point_on_2d};
 use crate::proxy::PROXY_CLASS;
 use crate::psm::{Cluster, Object, TypeTable};
@@ -115,9 +115,8 @@ impl RelationCtx<'_, '_> {
             "null operand"
         } else if ids.iter().any(|&id| {
             self.cluster
-                .object(id)
-                .and_then(|object| self.types.class_name(object.form, object.flags))
-                == Some(PROXY_CLASS)
+                .object_of_class(self.types, id, PROXY_CLASS)
+                .is_some()
         }) {
             "proxy operand"
         } else {

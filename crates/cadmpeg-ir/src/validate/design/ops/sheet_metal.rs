@@ -65,6 +65,7 @@ fn has_bend(kind: &SheetMetalKind) -> bool {
         | SheetMetalKind::FlatPattern { .. }
         | SheetMetalKind::Native(_) => true,
         SheetMetalKind::AttachedPlate { .. }
+        | SheetMetalKind::UnchangedBend { .. }
         | SheetMetalKind::UnchangedCorner { .. }
         | SheetMetalKind::ApplyRule { .. }
         | SheetMetalKind::Wall { .. }
@@ -699,7 +700,7 @@ pub(super) fn check_sheet_metal(
             for constraint in constraints {
                 assembly::check_joint(index, site, constraint, findings);
                 let names_tool = constraint.connectors.iter().any(|connector| {
-                    let wire = super::wire_strings(connector);
+                    let wire = crate::string_values::strings_in(connector);
                     wire.contains(tool.definition.as_str())
                 });
                 let has_context = constraint.connectors.iter().any(|connector| match connector {
@@ -744,6 +745,7 @@ pub(super) fn check_sheet_metal(
         }
         SheetMetalKind::AttachedPlate { .. }
         | SheetMetalKind::AttachedBend { .. }
+        | SheetMetalKind::UnchangedBend { .. }
         | SheetMetalKind::UnchangedCorner { .. }
         | SheetMetalKind::ApplyRule { .. }
         | SheetMetalKind::FlatPattern { fixed: None }
