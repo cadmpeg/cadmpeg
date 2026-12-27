@@ -270,9 +270,14 @@ fn incomplete_element_result_items_do_not_allocate_or_project_values() {
 
 #[test]
 fn overdeclared_fem_counts_charge_parameter_count_overdeclared() {
+    use cadmpeg_core::decode::DecodeDepth;
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+    use std::io::Cursor;
+
     let cases = [
         (
             "136",
+            "nodes",
             vec![OwnedTestEntity::new(
                 136,
                 0,
@@ -283,10 +288,12 @@ fn overdeclared_fem_counts_charge_parameter_count_overdeclared() {
         ),
         (
             "138",
+            "nodes",
             vec![OwnedTestEntity::new(138, 0, "DISP", "00000000", "138,2,1;")],
         ),
         (
             "146",
+            "nodes",
             vec![OwnedTestEntity::new(
                 146,
                 3,
@@ -297,6 +304,7 @@ fn overdeclared_fem_counts_charge_parameter_count_overdeclared() {
         ),
         (
             "148",
+            "elements",
             vec![OwnedTestEntity::new(
                 148,
                 3,
@@ -307,6 +315,7 @@ fn overdeclared_fem_counts_charge_parameter_count_overdeclared() {
         ),
         (
             "418",
+            "case_references",
             vec![OwnedTestEntity::new(
                 418,
                 0,
@@ -316,22 +325,59 @@ fn overdeclared_fem_counts_charge_parameter_count_overdeclared() {
             )],
         ),
     ];
-    for (label, entities) in cases {
+    let overdeclared = crate::loss::IgesLossCode::ParameterCountOverdeclared.kind();
+    for (label, list_field, entities) in cases {
         let bytes = owned_test_file_with_global(&entities, GLOBAL_V5_0);
-        // Check that D1 charges iges/parameter.count-overdeclared and refuses in strict mode.
-        let result = decode(bytes.clone());
-        let overdeclared = crate::loss::IgesLossCode::ParameterCountOverdeclared.kind();
+        for depth in [DecodeDepth::Design, DecodeDepth::Container] {
+            let result = crate::IgesCodec
+                .decode(
+                    &mut Cursor::new(bytes.clone()),
+                    &DecodeOptions {
+                        demand: depth.into(),
+                        ..DecodeOptions::default()
+                    },
+                )
+                .unwrap();
+            let report = result.report();
+            assert_eq!(
+                report
+                    .losses
+                    .iter()
+                    .filter(|loss| loss.code == overdeclared)
+                    .count(),
+                1,
+                "type {label} depth {depth:?}: {:?}",
+                report.losses
+            );
+            let charged = super::codes_charged_to(report, 1);
+            assert_eq!(
+                charged
+                    .iter()
+                    .filter(|code| **code == overdeclared.local_code())
+                    .count(),
+                1,
+                "type {label} depth {depth:?}: {charged:?}"
+            );
+            if depth == DecodeDepth::Design {
+                let record =
+                    &result.ir().native.namespace_any("iges").unwrap().arenas()["fem_entities"][0];
+                assert!(
+                    record.fields().unwrap()[list_field]
+                        .as_array()
+                        .unwrap()
+                        .is_empty(),
+                    "type {label} field {list_field} should be empty"
+                );
+            }
+        }
+        let mut strict = DecodeOptions::default();
+        strict.strictness.pinned = true;
+        let rejection = super::strict_rejection(bytes, &strict);
         assert_eq!(
-            result
-                .report()
-                .losses
-                .iter()
-                .filter(|loss| loss.code == overdeclared)
-                .count(),
-            1,
-            "type {label}: {:?}",
-            result.report().losses
+            rejection.loss().code,
+            overdeclared,
+            "type {label}: {:#?}",
+            rejection.loss()
         );
-        super::assert_overdeclared_contract(&bytes, 1);
     }
 }

@@ -160,9 +160,10 @@ const _: () = assert!(
 
 const WRITER_ENTITY_TYPES: &[u32] = &[
     100, 102, 104, 108, 110, 116, 120, 122, 123, 124, 126, 128, 141, 142, 143, 144, 186, 190, 192,
-    194, 196, 198, 314, 406, 502, 504, 508, 510, 514,
+    194, 196, 198, 308, 314, 406, 408, 502, 504, 508, 510, 514,
 ];
 
+mod assemblies;
 mod bounded_faces;
 mod covered_uses;
 mod degrade;
@@ -228,8 +229,8 @@ const SYNTHESIS_COVERAGE: ArenaDispositions = {
         procedural_surfaces: Reported,
         procedural_curves: Dropped,
         assets: Omitted,
-        product_definitions: Omitted,
-        occurrences: Omitted,
+        product_definitions: Reported,
+        occurrences: Reported,
         drawings: Omitted,
         tessellations: Omitted,
         point_clouds: Omitted,
@@ -328,13 +329,31 @@ enum PresentationOwner<'a> {
     Face(&'a cadmpeg_ir::topology::Face),
 }
 
+/// The presentation of an entity that is known by its name and colour alone.
+fn named_presentation(
+    name: Option<&str>,
+    (color, color_definition): (DirectoryColor, Option<ColorDefinition>),
+) -> Presentation {
+    let name = name.filter(|name| writable_name(name));
+    let label = name.filter(|name| name.len() <= 8 && name.trim() == *name);
+    Presentation {
+        label: label.map(str::to_owned),
+        name: name.map(str::to_owned),
+        color,
+        color_definition,
+        visible: None,
+        body: None,
+        face: None,
+    }
+}
+
 fn presentation(
     token: NativeToken,
     ir: &CadIr,
     display: &DisplayIndex<'_>,
     owner: PresentationOwner<'_>,
 ) -> Presentation {
-    let (name, (color, color_definition), visible, body, face) = match owner {
+    let (name, color, visible, body, face) = match owner {
         PresentationOwner::Body(body) => (
             body.name.as_deref(),
             directory_color(token, ir, display, &body.id, body.color),
@@ -350,16 +369,11 @@ fn presentation(
             Some(face.id.clone()),
         ),
     };
-    let name = name.filter(|name| writable_name(name));
-    let label = name.filter(|name| name.len() <= 8 && name.trim() == *name);
     Presentation {
-        label: label.map(str::to_owned),
-        name: name.map(str::to_owned),
-        color,
-        color_definition,
         visible,
         body,
         face,
+        ..named_presentation(name, color)
     }
 }
 
@@ -703,26 +717,10 @@ fn joined_parts(
     let mut presentations = BTreeMap::new();
     let mut losses = Vec::new();
     let mut minimum_resolution = ir.tolerances.linear.get();
-    for part in parts {
-        let offset = entities.len();
-        for mut entity in part.entities {
-            if offset != 0 {
-                entity.parameter_body = with_references(&entity.parameter_body, |index| {
-                    index
-                        .checked_add(offset)
-                        .map(reference_marker)
-                        .ok_or_else(|| CodecError::Malformed("IGES entity index overflows".into()))
-                })?;
-            }
-            entities.push(entity);
-        }
-        presentations.extend(
-            part.presentations
-                .into_iter()
-                .map(|(index, presentation)| (offset + index, presentation)),
-        );
-        losses.extend(part.losses);
+    for mut part in parts {
         minimum_resolution = minimum_resolution.max(part.minimum_resolution);
+        losses.append(&mut part.losses);
+        append_part(&mut entities, &mut presentations, part)?;
     }
     let mut presented = presentations
         .iter()
@@ -763,6 +761,31 @@ fn joined_parts(
         split_bodies: BTreeMap::new(),
         losses,
     })
+}
+
+fn append_part(
+    entities: &mut Vec<Entity>,
+    presentations: &mut BTreeMap<usize, Presentation>,
+    part: WrittenPart,
+) -> Result<(), CodecError> {
+    let offset = entities.len();
+    for mut entity in part.entities {
+        if offset != 0 {
+            entity.parameter_body = with_references(&entity.parameter_body, |index| {
+                index
+                    .checked_add(offset)
+                    .map(reference_marker)
+                    .ok_or_else(|| CodecError::Malformed("IGES entity index overflows".into()))
+            })?;
+        }
+        entities.push(entity);
+    }
+    presentations.extend(
+        part.presentations
+            .into_iter()
+            .map(|(index, value)| (offset + index, value)),
+    );
+    Ok(())
 }
 
 /// The entities that state `ir`, which holds complete topology only, with the
@@ -1478,7 +1501,7 @@ impl crate::IgesVersion {
         }
         match entity.type_code {
             100 | 102 | 116 | 120 | 122 | 123 | 124 | 126 | 128 | 141 | 142 | 143 | 144 | 186
-            | 314 => entity.form == 0,
+            | 308 | 314 | 408 => entity.form == 0,
             108 => {
                 matches!(self, crate::IgesVersion::V4_0 | crate::IgesVersion::V5_0)
                     && entity.form == 0
@@ -4035,7 +4058,9 @@ fn validate_trimmed_sheet_topology<'a>(
 }
 
 fn is_decoder_free_geometry_body(body: &cadmpeg_ir::topology::Body) -> bool {
-    body.id.as_str() == "iges:model:body#free-geometry" && body.kind == BodyKind::Wire
+    body.id.as_str() == "iges:model:body#free-geometry"
+        && body.kind == BodyKind::Wire
+        && body.name.as_deref() == Some("IGES free geometry")
 }
 
 fn face_loop_order<'a>(
@@ -4876,11 +4901,35 @@ fn directory_sequences(entities: &[Entity]) -> Result<Vec<u32>, CodecError> {
 /// `written` gives for the index it names.
 fn with_references(
     parameter_body: &[u8],
-    written: impl Fn(usize) -> Result<String, CodecError>,
+    mut written: impl FnMut(usize) -> Result<String, CodecError>,
 ) -> Result<Vec<u8>, CodecError> {
     let mut replaced = Vec::new();
     let mut index = 0;
     while index < parameter_body.len() {
+        if index == 0 || parameter_body[index - 1] == b',' {
+            let mut end = index;
+            while parameter_body.get(end).is_some_and(u8::is_ascii_digit) {
+                end += 1;
+            }
+            if end > index && parameter_body.get(end) == Some(&b'H') {
+                let count = std::str::from_utf8(&parameter_body[index..end])
+                    .ok()
+                    .and_then(|value| value.parse::<usize>().ok())
+                    .ok_or_else(|| {
+                        CodecError::Malformed("IGES Hollerith count overflows".into())
+                    })?;
+                let payload_end = end
+                    .checked_add(1)
+                    .and_then(|end| end.checked_add(count))
+                    .filter(|end| *end <= parameter_body.len())
+                    .ok_or_else(|| {
+                        CodecError::Malformed("IGES Hollerith payload is incomplete".into())
+                    })?;
+                replaced.extend_from_slice(&parameter_body[index..payload_end]);
+                index = payload_end;
+                continue;
+            }
+        }
         if parameter_body[index] == b'@' && parameter_body.get(index + 1) == Some(&b'R') {
             let Some(end_offset) = parameter_body[index + 2..]
                 .iter()
@@ -5816,15 +5865,21 @@ fn surface_entities_for_ir(
     }
 }
 
+struct SweptDirectrix<'a> {
+    id: &'a CurveId,
+    geometry: &'a CurveGeometry,
+    carrier_interval: [f64; 2],
+    parameter_interval: IncreasingParameterInterval,
+    entity_label: &'a str,
+    curve_role: &'a str,
+    version: crate::IgesVersion,
+    base_index: usize,
+}
+
 fn swept_profile_ends(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
-    directrix: &CurveId,
-    geometry: &CurveGeometry,
-    carrier_interval: [f64; 2],
-    parameter_interval: IncreasingParameterInterval,
-    entity_label: &str,
-    curve_role: &str,
+    profile: &SweptDirectrix<'_>,
 ) -> Result<
     (
         cadmpeg_ir::units::FinitePoint3,
@@ -5832,16 +5887,17 @@ fn swept_profile_ends(
     ),
     CodecError,
 > {
-    let start_label = format!("{entity_label} {curve_role} start");
-    let end_label = format!("{entity_label} {curve_role} terminate");
+    let start_label = format!("{} {} start", profile.entity_label, profile.curve_role);
+    let end_label = format!("{} {} terminate", profile.entity_label, profile.curve_role);
     if matches!(
-        geometry,
+        profile.geometry,
         CurveGeometry::Solved(SolvedCurveGeometry::Composite { .. })
     ) {
-        let span = curve_reference_span(ctx, ir, directrix, geometry)?;
-        if !same_range(span.range.get(), parameter_interval.endpoints()) {
+        let span = curve_reference_span(ctx, ir, profile.id, profile.geometry)?;
+        if !same_range(span.range.get(), profile.parameter_interval.endpoints()) {
             return Err(CodecError::NotImplemented(format!(
-                "IGES {entity_label} composite {curve_role} range is not its canonical Type 102 range"
+                "IGES {} composite {} range is not its canonical Type 102 range",
+                profile.entity_label, profile.curve_role
             )));
         }
         return Ok((
@@ -5850,16 +5906,16 @@ fn swept_profile_ends(
         ));
     }
     let evaluation_interval = if matches!(
-        geometry,
+        profile.geometry,
         CurveGeometry::Solved(SolvedCurveGeometry::Line(_))
     ) {
-        carrier_interval
+        profile.carrier_interval
     } else {
-        parameter_interval.endpoints()
+        profile.parameter_interval.endpoints()
     };
     let end_point = |parameter, label: &str| match cadmpeg_ir::eval::decode::curve_point(
         cadmpeg_ir::eval::admission::EvaluationAdmission::Write(ctx),
-        geometry,
+        profile.geometry,
         parameter,
     ) {
         Ok(point) => Ok(point),
@@ -5879,41 +5935,40 @@ fn append_directrix_entity(
     ctx: &DecodeContext<'_>,
     entities: &mut Vec<Entity>,
     ir: &CadIr,
-    version: crate::IgesVersion,
-    directrix: &CurveId,
-    geometry: &CurveGeometry,
+    profile: &SweptDirectrix<'_>,
     span: &CurveSpan,
-    base_index: usize,
-    entity_label: &str,
-    curve_role: &str,
 ) -> Result<usize, CodecError> {
     let local_index = append_curve_entity(
         ctx,
         entities,
         ir,
         CurveEntityRequest {
-            version,
-            curve_id: directrix,
-            geometry,
+            version: profile.version,
+            curve_id: profile.id,
+            geometry: profile.geometry,
             span: Some(span),
             sense: Sense::Forward,
             status: EntityStatus::PhysicallyDependent,
-            reference_offset: base_index,
+            reference_offset: profile.base_index,
         },
     )?;
     if matches!(
-        geometry,
+        profile.geometry,
         CurveGeometry::Solved(SolvedCurveGeometry::Composite { .. })
     ) && entities[local_index].type_code != 102
     {
         return Err(CodecError::NotImplemented(format!(
-            "IGES {} Type 102 requires at least two constituent entities, so the {entity_label} \
-             composite {curve_role} {directrix} of one constituent has no entity with its \
+            "IGES {} Type 102 requires at least two constituent entities, so the {} \
+             composite {} {} of one constituent has no entity with its \
              parameter range",
-            version.name()
+            profile.version.name(),
+            profile.entity_label,
+            profile.curve_role,
+            profile.id
         )));
     }
-    base_index
+    profile
+        .base_index
         .checked_add(local_index)
         .ok_or_else(|| CodecError::Malformed("IGES entity index overflows".into()))
 }
@@ -5980,16 +6035,17 @@ fn extrusion_surface_entities(
         procedural,
         [start_parameter, terminate_parameter],
     )?;
-    let (start, end) = swept_profile_ends(
-        ctx,
-        ir,
-        directrix,
-        &geometry,
+    let profile = SweptDirectrix {
+        id: directrix,
+        geometry: &geometry,
         carrier_interval,
         parameter_interval,
-        "Type 122",
-        "directrix",
-    )?;
+        entity_label: "Type 122",
+        curve_role: "directrix",
+        version,
+        base_index,
+    };
+    let (start, end) = swept_profile_ends(ctx, ir, &profile)?;
     let inferred_target = admitted_point(
         start.translated(direction.get(), 1.0),
         "Type 122 inferred terminate point",
@@ -6007,18 +6063,8 @@ fn extrusion_surface_entities(
         end: end.get(),
     };
     let mut entities = Vec::new();
-    let directrix_index = append_directrix_entity(
-        ctx,
-        &mut entities,
-        ir,
-        version,
-        directrix,
-        &geometry,
-        &directrix_span,
-        base_index,
-        "Type 122",
-        "directrix",
-    )?;
+    let directrix_index =
+        append_directrix_entity(ctx, &mut entities, ir, &profile, &directrix_span)?;
     let [target_x, target_y, target_z] = target.coordinates();
     entities.push(Entity {
         type_code: 122,
@@ -6145,16 +6191,17 @@ fn revolution_surface_entities(
         procedural,
         [start_parameter, terminate_parameter],
     )?;
-    let (start, end) = swept_profile_ends(
-        ctx,
-        ir,
-        directrix,
-        &geometry,
+    let profile = SweptDirectrix {
+        id: directrix,
+        geometry: &geometry,
         carrier_interval,
         parameter_interval,
-        "Type 120",
-        "generatrix",
-    )?;
+        entity_label: "Type 120",
+        curve_role: "generatrix",
+        version,
+        base_index,
+    };
+    let (start, end) = swept_profile_ends(ctx, ir, &profile)?;
     let axis_direction = axis_direction.to_unit_length();
     let (axis_geometry, axis_span) =
         match revolution_axis_curve(ir, axis_origin.get(), *axis_direction.as_raw(), None).filter(
@@ -6196,18 +6243,8 @@ fn revolution_surface_entities(
         Some(&axis_span),
         version,
     )?];
-    let directrix_index = append_directrix_entity(
-        ctx,
-        &mut entities,
-        ir,
-        version,
-        directrix,
-        &geometry,
-        &generatrix_span,
-        base_index,
-        "Type 120",
-        "generatrix",
-    )?;
+    let directrix_index =
+        append_directrix_entity(ctx, &mut entities, ir, &profile, &generatrix_span)?;
     entities.push(Entity {
         type_code: 120,
         form: 0,
@@ -8468,7 +8505,7 @@ fn generated_line_font(version: crate::IgesVersion, entity_type: u32, form: i64)
         106 => i64::from(!matches!(form, 1..=3)),
         116 | 124 => 0,
         100 | 102 | 104 | 108 | 110 | 112 | 114 | 118 | 120 | 122 | 126 | 128 | 130 | 140 | 142
-        | 144 => 1,
+        | 144 | 308 | 408 => 1,
         _ => 0,
     }
 }

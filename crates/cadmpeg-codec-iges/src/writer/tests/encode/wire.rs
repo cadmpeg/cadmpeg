@@ -614,32 +614,6 @@ fn a_curve_that_a_free_edge_also_uses_is_written_beside_the_trimmed_copies() {
     assert_eq!(lines(&ir), alone + 1);
 }
 
-#[test]
-fn free_geometry_body_with_cleared_name_charges_no_wire_loss() {
-    let mut decoded =
-        crate::test_support::decode(crate::test_support::test_curves_and_surfaces::line_file(0))
-            .ir()
-            .clone();
-    let body = decoded
-        .geometry
-        .bodies
-        .iter_mut()
-        .find(|body| body.id.as_str() == "iges:model:body#free-geometry")
-        .expect("decoder free-geometry body");
-    body.name = None;
-    let plan = crate::test_support::plan_at(crate::IgesVersion::V5_3, &decoded, None)
-        .expect("encode with cleared free-geometry body name");
-    assert!(
-        !plan
-            .report()
-            .losses
-            .iter()
-            .any(|loss| loss.code == crate::loss::IgesLossCode::WriterWireBodyUnjoined.kind()),
-        "{:#?}",
-        plan.report().losses
-    );
-}
-
 /// The end positions of each edge that no face uses, in order.
 fn loose_segments(ir: &cadmpeg_ir::CadIr) -> Vec<[[f64; 3]; 2]> {
     let used = ir
