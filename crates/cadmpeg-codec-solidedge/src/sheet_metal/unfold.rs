@@ -22,7 +22,7 @@ use cadmpeg_ir::scalar::Angle;
 use self::bends::bend_faces;
 use super::{millimetres, option_key};
 use crate::extents::{named, slot};
-use crate::features::{project_part_functions, Listed};
+use crate::feature_list::{project_part_functions, Listed};
 use crate::layout::unfold_slots;
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::PROXY_CLASS;

@@ -3194,7 +3194,7 @@ impl SurfacePartials<FinitePoint3, FiniteVector3> {
 
 /// Point, first partials, and optional approximate binary64 second partials
 /// (`[duu, duv, dvv]`) for Newton Hessian formation during foot projection.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, cadmpeg_derive::New)]
 pub struct SurfaceFootJet<P = Point3, V = Vector3> {
     /// Surface point at `(u, v)`.
     pub point: P,

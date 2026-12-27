@@ -6,7 +6,7 @@ use crate::up_axis::UpAxis;
 /// Scene settings for an encoder of a scene format. Build them with
 /// `..SceneOptions::DEFAULT`: a release can add a field. An encoder whose format
 /// has no such setting does not read them.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, cadmpeg_derive::New)]
 pub struct SceneOptions {
     /// The up axis of the scene. The encoder turns the model so that its
     /// up direction is this axis. `None` keeps the up axis of the source, and writes Z where the

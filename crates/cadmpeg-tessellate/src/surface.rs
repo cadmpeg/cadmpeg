@@ -29,8 +29,8 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
-use crate::face::Refusal;
 use crate::plane::{angle, cross, distance, length, Uv};
+use crate::refusal::Refusal;
 
 const SEAM_RATIO: f64 = 1e-9;
 const MISS_RATIO: f64 = 1e-6;
@@ -392,7 +392,7 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
             return Ok(Some(VertexSample {
                 point: boundary.unwrap_or(p.point),
                 normal,
-                scales: crate::refine::scales(p),
+                scales: scales(p),
             }));
         }
         let point = match boundary {
@@ -726,6 +726,20 @@ fn circular_cone_normal_curvature(
         return None;
     }
     Some(half_angle.portable_cos().abs() / rho.abs())
+}
+
+pub(crate) const METRIC_FLOOR: f64 = 1e-6;
+
+pub(crate) fn scales(partials: cadmpeg_ir::eval::SurfacePartials) -> [f64; 2] {
+    let (u, v) = (
+        crate::plane::length(partials.du),
+        crate::plane::length(partials.dv),
+    );
+    let floor = u.max(v) * METRIC_FLOOR;
+    if floor.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
+        return [1.0, 1.0];
+    }
+    [u.max(floor), v.max(floor)]
 }
 
 #[cfg(test)]

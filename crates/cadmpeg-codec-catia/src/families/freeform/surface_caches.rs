@@ -30,10 +30,10 @@ use cadmpeg_ir::AnnotationBuilder;
 
 use super::owned_patch::surface_fit;
 use super::standard_carriers::rolling_ball_form;
-use crate::edge_sections::support::Support;
 use crate::families::a5a8::records::EPS_OWNED_ROLLING_BALL;
 use crate::loss::CatiaLossCode;
 use crate::places::first_by_id;
+use crate::support::Support;
 
 const EDGE_STEPS: u32 = 8;
 const DOMAIN_MARGIN: f64 = 0.125;

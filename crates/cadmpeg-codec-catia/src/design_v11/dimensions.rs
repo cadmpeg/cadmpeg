@@ -32,16 +32,18 @@ use super::names::{Names, Stated};
 use super::operands::{listed_reads, sketch_curves, BodyIdentities, Open, Reader};
 use super::placements::{Placements, Sketched};
 use super::tree::{Item, SetKind, Tree};
-use super::{classes, pattern_runs, Records, Selections};
+use super::{pattern_runs, Records, Selections};
+use crate::classes;
 use crate::formula::record::Parameter;
 use crate::ids::neutral_history_id;
+use crate::math::degrees_to_radians;
 use crate::native::entity_record::CatiaEntityRecord;
 use crate::native::named_records::{NamedRecord, NamedRecords};
 use crate::native::CatiaNative;
 use crate::operation::{
     Operands, Operation, OwnedScalar, Record as OperationRecord, ScalarKind as Kind,
 };
-use crate::sketch::record::SketchRecord;
+use crate::sketch_record::SketchRecord;
 
 pub(super) struct FeatureFacts {
     pub(super) name: Option<String>,
@@ -541,10 +543,6 @@ impl OwnedScalar {
             native_ref: native_record_id(self.native_ref.clone()),
         })
     }
-}
-
-pub(crate) fn degrees_to_radians(degrees: f64) -> f64 {
-    degrees * std::f64::consts::PI / 180.0
 }
 
 fn unique_names(source: &[String]) -> Vec<String> {

@@ -101,7 +101,7 @@ impl<'a> PathResolver<'a> {
 
 /// One occurrence of a path, resolved through the configuration of its
 /// scope that applies to it (§4, §5.11).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, cadmpeg_derive::New)]
 pub struct ResolvedOccurrence {
     /// The prototype in force.
     pub prototype: ProductDefinitionId,

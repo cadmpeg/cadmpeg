@@ -8,9 +8,9 @@
 //! the section that the record states for it.
 
 use crate::nurbs::core::surface_block;
-use crate::nurbs::reader::{millimetres, LEN_TO_MM};
 use crate::nurbs::toks::Cur;
 use crate::sab::Token;
+use crate::units::{millimetres, LEN_TO_MM};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3, NurbsSurface};
 use cadmpeg_ir::math::Point3;
 

@@ -148,10 +148,30 @@ fn deleted_members(
         .filter(|index| seen.insert(*index))
         .filter(|index| table_entry_values.contains(index) && !records.contains_index(*index))
         .filter(|index| {
-            memchr::memmem::find_iter(bytes, &index.to_le_bytes()).all(|at| {
-                (at >= frame.start && at.checked_add(4).is_some_and(|last| last <= frame.end))
-                    || table_entry_offsets.contains(&at)
-            })
+            let needle = index.to_le_bytes();
+            let pivot = needle.iter().position(|&b| b != 0).unwrap_or(0);
+            let anchor = needle[pivot];
+            let tail = needle.len() - 1 - pivot;
+            let mut pos = 0;
+            while pos + needle.len() <= bytes.len() {
+                let Some(rel) = memchr::memchr(anchor, &bytes[pos + pivot..bytes.len() - tail])
+                else {
+                    break;
+                };
+                let at = pos + rel;
+                if bytes[at..at + needle.len()] == needle {
+                    let ok = (at >= frame.start
+                        && at.checked_add(4).is_some_and(|last| last <= frame.end))
+                        || table_entry_offsets.contains(&at);
+                    if !ok {
+                        return false;
+                    }
+                    pos = at + needle.len();
+                } else {
+                    pos = at + 1;
+                }
+            }
+            true
         })
         .collect::<Vec<_>>();
     let table_bytes = bytes.get(table.offset..table.end)?.to_vec();
@@ -233,16 +253,17 @@ fn owner_timestamp_table(bytes: &[u8], owner: u32) -> Option<TimestampTable> {
     tables.next().is_none().then_some(table)
 }
 
+static LEN3_FINDER: std::sync::LazyLock<memchr::memmem::Finder<'static>> =
+    std::sync::LazyLock::new(|| memchr::memmem::Finder::new(&[3, 0, 0, 0]));
+
 pub(in crate::design::decode) fn timestamp_table_spans_by_owner(
     bytes: &[u8],
 ) -> std::collections::HashMap<u32, Option<std::ops::Range<usize>>> {
-    cadmpeg_core::decode::unique_index(memchr::memmem::find_iter(bytes, &[3, 0, 0, 0]).filter_map(
-        |at| {
-            let raw = crate::metastream::raw_indexed_record_header_at(bytes, at)?;
-            let (owner, table) = raw_timestamp_table(bytes, raw)?;
-            Some((owner, table.offset..table.end))
-        },
-    ))
+    cadmpeg_core::decode::unique_index(LEN3_FINDER.find_iter(bytes).filter_map(|at| {
+        let raw = crate::metastream::raw_indexed_record_header_at(bytes, at)?;
+        let (owner, table) = raw_timestamp_table(bytes, raw)?;
+        Some((owner, table.offset..table.end))
+    }))
 }
 
 #[cfg(test)]

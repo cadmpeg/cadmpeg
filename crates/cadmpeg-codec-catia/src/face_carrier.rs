@@ -23,7 +23,7 @@ use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector3};
 
 use crate::display_mesh::TopologyIndex;
 use crate::nurbs::nurbs_surface_parameter_domain;
-use crate::surface_distance::on_nurbs_surface;
+use crate::surface_distance::{on_nurbs_surface, vertex_rounding};
 use crate::swept_distance::SweptCarrier;
 
 const SAMPLE_STATIONS: usize = 128;
@@ -405,6 +405,22 @@ fn offset_search(
         let [u, v] = foot.parameters.map(FiniteReal::get);
         (Point2::new(u, v), foot.distance)
     }))
+}
+
+pub(crate) fn points_on_carrier(
+    ctx: &DecodeContext<'_>,
+    carrier: &FaceCarrier<'_>,
+    points: impl IntoIterator<Item = Point3>,
+    sag: f64,
+) -> Result<bool, ResourceLimit> {
+    let mut parameters = None;
+    for point in points {
+        let allowance = sag + vertex_rounding(point);
+        if !carrier.holds(ctx, point, allowance, &mut parameters)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 #[cfg(test)]

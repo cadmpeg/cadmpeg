@@ -15,10 +15,11 @@ use crate::nurbs::proc_surface::{
     EmbeddedRollingBallThirdSide, EmbeddedVariableBlend, EmbeddedVertexBlend,
     EmbeddedVertexBlendBoundary, EmbeddedVertexBlendBoundaryGeometry, RevisionSurfaceTail,
 };
-use crate::nurbs::reader::{millimetres, Nullable, LEN_TO_MM};
+use crate::nurbs::reader::Nullable;
 use crate::nurbs::support_chart::SupportChart;
 use crate::nurbs::toks::{self, Cur, SubtypeTable};
 use crate::sab::Token;
+use crate::units::{millimetres, LEN_TO_MM};
 use cadmpeg_ir::geometry::blends::{
     BlendCrossSection, RollingBallSide, RollingBallSideExtension, RollingBallSupportCurve,
     RollingBallSupportSurface,

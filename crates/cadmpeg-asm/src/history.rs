@@ -1099,7 +1099,7 @@ pub fn historical_record_archive(
     let active_count = i64::try_from(frames.active.len()).ok()?;
     let total = frames.active.len() + frames.archived.len();
     let mut revision_entities =
-        crate::brep::FastMap::with_capacity_and_hasher(total, FastBuildHasher::default());
+        crate::fast_hash::FastMap::with_capacity_and_hasher(total, FastBuildHasher::default());
     for entity_ref in 0..active_count {
         revision_entities.insert(entity_ref, entity_ref);
     }

@@ -157,12 +157,20 @@ mod sldprt {
         f.extend_from_slice(&make_block(
             0x20,
             "Contents/Config-0-Partition",
-            &parasolid_with_body("partition body", "SCH_SW_33103_11000", partition)?,
+            &parasolid_with_body(
+                ": TRANSMIT FILE (partition) created by modeller version 3501251",
+                "SCH_3501251_35102_13006",
+                partition,
+            )?,
         )?);
         f.extend_from_slice(&make_block(
             0x21,
             "Contents/Config-0-Deltas",
-            &parasolid_with_body("deltas body", "SCH_SW_33103_11000", &[])?,
+            &parasolid_with_body(
+                ": TRANSMIT FILE (deltas) created by modeller version 3501251",
+                "SCH_3501251_35102_13006",
+                &[],
+            )?,
         )?);
         Ok(f)
     }
@@ -398,22 +406,22 @@ mod sldprt {
         fn material_name_length_counts_utf16_units_and_refuses_overflow() {
             let file =
                 sldprt_with_body_and_material(&[], "é", [0, 0, 0]).expect("short material name");
-            let marker = [0x9e, 0x14, 0x01, 0x00];
+            let marker = [0x14, 0x00, 0x06, 0x00, 0x08, 0x00];
             let at = super::sldprt_with_body(&[])
                 .expect("base SLDPRT seed")
                 .len();
             assert_eq!(&file[at..at + marker.len()], marker);
             let name_len = usize::try_from(
-                cadmpeg_core::decode::View::u32_le_at(&file, at + 20)
+                cadmpeg_core::decode::View::u32_le_at(&file, at + 22)
                     .expect("material block name length"),
             )
             .expect("host name length");
-            let payload_len = cadmpeg_core::decode::View::u32_le_at(&file, at + 16)
+            let payload_len = cadmpeg_core::decode::View::u32_le_at(&file, at + 18)
                 .expect("material block payload length");
             let payload_len = usize::try_from(payload_len).expect("host payload length");
             let arena = DecodeArena::new();
             let (ctx, root) = DecodeContext::from_root_bytes(
-                &file[at + 24 + name_len..],
+                &file[at + 26 + name_len..],
                 &arena,
                 &DecodePolicy::default(),
             )

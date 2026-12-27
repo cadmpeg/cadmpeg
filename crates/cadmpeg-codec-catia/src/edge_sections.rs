@@ -38,11 +38,10 @@ use crate::places::first_by_id;
 
 mod exact;
 mod fit;
-pub(crate) mod support;
 mod trace;
 
+use crate::support::{Foot, Support};
 use fit::{SectionPoint, Sides};
-use support::{Foot, Support};
 use trace::{Outlines, Trace};
 
 const LARGEST_TOLERANCE_MM: f64 = 0.1;

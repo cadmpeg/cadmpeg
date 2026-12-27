@@ -488,6 +488,19 @@ pub(crate) enum ExpressionUnit {
     Native(String),
 }
 
+#[must_use]
+pub(crate) fn unit_for(token: &str) -> Option<ExpressionUnit> {
+    if token.is_empty() || !token.bytes().all(|byte| byte.is_ascii_graphic()) {
+        return None;
+    }
+    Some(match token {
+        "mm" => ExpressionUnit::Millimeter,
+        "in" => ExpressionUnit::Inch,
+        "degrees" => ExpressionUnit::Degree,
+        token => ExpressionUnit::Native(token.to_string()),
+    })
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct NumericExpression<'a> {
     pub(crate) object_id: Option<u32>,
@@ -4012,7 +4025,7 @@ fn numeric_expression_at(
     let text = std::str::from_utf8(bytes.get(relative..text_end)?).ok()?;
     let text = text.strip_prefix("(Number [")?;
     let (unit, rest) = text.split_once("]) ")?;
-    let unit = crate::om_tokens::unit_for(unit)?;
+    let unit = unit_for(unit)?;
     let (name, value_tail) = rest.split_once(": ")?;
     if name.is_empty()
         || !name

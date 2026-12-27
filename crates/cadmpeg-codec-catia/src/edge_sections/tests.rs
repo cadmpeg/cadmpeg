@@ -39,8 +39,8 @@ use cadmpeg_ir::topology::{
 };
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, UnitVector3};
 
-use super::support::Support;
 use super::trace::{Outlines, MAX_TRACE_STEPS_PER_ITEM};
+use crate::support::Support;
 
 const ORIGIN: Point3 = Point3 {
     x: 0.0,

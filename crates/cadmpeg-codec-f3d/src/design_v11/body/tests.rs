@@ -381,7 +381,11 @@ impl Document {
             ));
         }
         read.tolerances = self.ir.tolerances;
-        read.sketch_components = self.sketch_components.clone();
+        read.sketch_components = self
+            .sketch_components
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
         let mut features = [Feature {
             unstated: None,
             id: self.id(),

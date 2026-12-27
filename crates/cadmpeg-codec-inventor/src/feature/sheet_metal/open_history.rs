@@ -72,13 +72,13 @@ fn selectors_by_token<'a>(
                 .filter_map(|record| {
                     Some((
                         record.ordinal,
-                        historical::source(record.payload, version).ok()?,
+                        crate::pmdc::state_source_index(record.payload, version).ok()?,
                     ))
                 }),
         );
         let mut parsed = Vec::new();
         for record in &table.records {
-            if record.type_id != super::super::edge_selection::SELECTOR_TYPE {
+            if record.type_id != crate::sketch::projection::SELECTOR_TYPE {
                 continue;
             }
             let selector = match historical::parse(ctx, record.payload, version) {
