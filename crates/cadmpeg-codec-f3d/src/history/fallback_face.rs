@@ -254,7 +254,7 @@ pub(super) fn withdraw_unnamed_face(
 /// the faces `changed` by the operation.
 pub(super) fn withdraw_neighbor_faces(
     operand: &mut DesignFaceOperand,
-    changed: &HashSet<i64>,
+    changed: &FastSet<i64>,
     withdrawals: &mut Withdrawals,
 ) {
     let names = |faces: &dyn Fn(i64) -> bool| {
